@@ -15,14 +15,14 @@ const DOMAIN_ATOM = /[A-Za-z0-9.-]/u;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
-// A plus attached to prose is not evidence of a country code. Include marks,
-// astral emoji and invisible format controls: uncertain attachment must redact.
-const PLUS_WORD_END = /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Component}\p{Cf}＋]$/u;
+// Unicode separators and ASCII whitespace, excluding invisible format controls
+// such as BOM (which JavaScript's \s also accepts).
+const PLUS_WHITESPACE = /[\t\n\v\f\r\p{Z}]/u;
 const ID_ATOM = /[A-Za-z0-9_-]/;
 /** Horizontal whitespace and punctuation can join complete digit groups. */
-const PHONE_SEPARATOR = /^[\t\p{Zs}().-]+$/u;
+const PHONE_SEPARATOR = /^[\t\p{Zs}().－．-]+$/u;
 /** Only an uninterrupted hyphen/period join makes adjacent groups one number. */
-const PHONE_CONTINUATION = /^[.-]+$/;
+const PHONE_CONTINUATION = /^[.－．-]+$/;
 type RedactSubject = {
   subjectEmail: string;
   emails: readonly string[];
@@ -101,6 +101,8 @@ type PhoneGroup = PhoneSpan & {
   digits: string;
   leadingZeros: number;
   international: boolean;
+  /** A literal/encoded plus allows an optional trunk even in attached prose. */
+  plusPrefixed: boolean;
   /** Raw digits from the beginning of this run through this group. */
   rawEnd: number;
   trunk: boolean;
@@ -130,10 +132,11 @@ function phoneRuns(value: string): PhoneGroup[][] {
     const prefixLength = (match[1]?.length ?? 0) + (match[2]?.length ?? 0);
     const spaced = (match[2]?.length ?? 0) > 0;
     // The token requires digits immediately after the plus/horizontal spaces.
-    // Retain spaced punctuation in output. Inspect up to two UTF-16 units so
-    // an astral letter or emoji before the plus is a complete code point.
+    // Retain spaced punctuation in output. Only start-of-input or immediately
+    // preceding whitespace makes a spaced plus an unambiguous country prefix.
+    // Inspect one unit: all these separators are BMP; no earlier line can vote.
     const international = !!match[1] &&
-      !PLUS_WORD_END.test(value.slice(Math.max(0, match.index - 2), match.index)) &&
+      (!spaced || match.index === 0 || PLUS_WHITESPACE.test(value[match.index - 1]!)) &&
       isOutside(value[match.index - 1], PHONE_GLUE);
     const start = match.index + (spaced ? prefixLength : 0);
     const end = match.index + match[0].length;
@@ -154,8 +157,9 @@ function phoneRuns(value: string): PhoneGroup[][] {
     run.push({
       start, end, digits, areaClose: areaClose(start), leadingZeros: /^0*/.exec(digits)![0].length,
       international,
+      plusPrefixed: !!match[1],
       rawEnd: (prior?.rawEnd ?? 0) + digits.length,
-      trunk: digits === '0' && prior?.international === true &&
+      trunk: digits === '0' && prior?.plusPrefixed === true &&
         /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',
     });
   }

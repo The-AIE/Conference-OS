@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { isDeepStrictEqual } from 'node:util';
 import { planErasure } from '@/lib/data-subject-rights/erasure-plan';
 import { subjectCoverageContext } from '@/lib/data-subject-rights/coverage';
+import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
 import { COVERAGE_MODELS } from '@/lib/data-subject-rights/coverage-models';
 import { redactString, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { redactString as mainRedact, valueMentionsSubject as mainMentions } from '../fixtures/data-subject-rights/main-redact';
@@ -191,7 +192,7 @@ function checkPhoneSurfaces(input: string, expected: string, phones = ['55512345
   expect(valueMentionsSubject({ nested: [input] }, [], subject.phones)).toBe(mentions);
   const spec = COVERAGE_MODELS.find(item => item.model === 'KarmaLedgerEntry')!;
   const metadata = { [input]: { nested: [input], keep: 'unrelated' } };
-  const delta = planErasure(spec, { id: 'row-1', clerkUserId: null, metadata }, { owned: true },
+  const delta = planErasure(spec, { id: 'row-1', clerkUserId: `erased.${'a'.repeat(64)}`, metadata }, { owned: true },
     subjectCoverageContext({ subjectEmail: subject.subjectEmail, phones, clerkIds: [] }));
   const expectedDelta = mentions ? { metadata: { [expected]: { nested: [expected], keep: 'unrelated' } } } : {};
   expect(isDeepStrictEqual(delta, expectedDelta)).toBe(true);
@@ -288,4 +289,24 @@ it('keeps multiline phone groups as an explicit JSON and discovery boundary', ()
     }
     checkPhoneSurfaces(`555-123-4567${line}555-987-6543`, `[redacted]${line}555-987-6543`);
   }
+});
+
+
+it('redacts full-width separators in free text and JSON without cutting a longer number', () => {
+  for (const separator of ['－', '．', '-－', '.．']) {
+    const text = `５５５${separator}１２３${separator}４５６７`;
+    checkPhoneSurfaces(text, '[redacted]');
+    checkPhoneSurfaces(`電話${text}です`, '電話[redacted]です');
+    checkPhoneSurfaces(`＋１${separator}${text}`, '[redacted]');
+    for (const neighbour of [
+      `５５５${separator}１２３${separator}４５６８`, `${text}${separator}９９９`,
+      `９９９${separator}${text}`, `＋４４${separator}${text}`,
+    ]) checkPhoneSurfaces(neighbour, neighbour);
+  }
+});
+
+it('pins the full phone prefix and multiline limitation shown to operators', () => {
+  expect(KNOWN_LIMITS).toContain(
+    'Free-text and JSON phone matching treats explicit +, full-width ＋, or %2B/%2b immediately followed by digits as country-code starts unless preceded by ASCII token glue. Across horizontal whitespace, a plus counts only at start of input or immediately after ASCII whitespace or Unicode separators, including line breaks. Every other preceding character leaves international classification false: punctuation, symbols, private-use characters, letters, marks and controls (including BOM) cannot suppress a following subject span. Full-width digits, hyphens and periods are recognized in free text and JSON; whole-column lookup still uses ASCII digits. Subject 5551234567 leaves + 44 555 123 4567 and %2B 44 555 123 4567 unchanged, including after a line break. Spaced prefixes remain outside replacement spans: + 1 555 123 4567 becomes + [redacted]. A spaced plus attached to any non-whitespace text does not suppress a following subject phone. Line breaks do not join a prefix to its digits or join digit groups, avoiding combinations across unrelated lines; review multiline values separately. Such a group blocks subsequent starts only while its digits through the candidate end total at most 15; beyond that, whitespace or parentheses permit subsequent starts. Leading 00 is canonicalized within a tested span but never blocks subsequent starts. Erasure recall takes priority: subject 5551234567 redacts the local span in 0044 555 123 4567 but leaves +44 555 123 4567 unchanged. NANP leading 1 is the exception: +1 555 123 4567, +15551234567, 1-555-123-4567, 1 555 123 4567, 1 (555) 123-4567, and %2B15551234567 all match subject 5551234567; subject +15551234567 or %2B15551234567 also matches 555-123-4567, while bare subject 15551234567 does not. A literal (0) group directly after an explicit country-code group is skipped for matching, so +44 (0) 20 7946 0958 matches 442079460958. Whole-column phone lookup compares canonical digits with only the same NANP leading-1 equivalence. Whole-column phone lookup does not recognize extensions: 555-123-4567x2 does not match subject 5551234567. In free text and JSON only, numeric attached x/ext phone extensions are redacted with the base number. Spaced extensions are not consumed: 555-123-4567 x5551234567 becomes [redacted] x5551234567 and retains the second copy. Free text cannot distinguish an extension from an identically shaped product code: SKU 1234567x2 is redacted for subject phone 1234567. Other ASCII token boundaries, including hash and underscore, remain unchanged.',
+  );
 });
