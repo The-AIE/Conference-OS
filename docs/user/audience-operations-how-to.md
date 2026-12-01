@@ -160,7 +160,7 @@ attendee data even if the source report was easy to open.
 ## Run scholarships
 
 The public description can include an operator-configured program name, rules,
-link and decision timing. Ask the site operator to configure
+link, decision timing and optional `workshopAccess` text. Ask the site operator to configure
 `SCHOLARSHIP_PROGRAMS_JSON` using the fictional
 [example](../../config/examples/scholarship-programs.example.json). Without a
 valid entry, the page uses generic wording and promises no decision date.

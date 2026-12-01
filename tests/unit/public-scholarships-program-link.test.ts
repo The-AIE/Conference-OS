@@ -62,6 +62,7 @@ describe('public scholarships page description', () => {
     expect(html).toContain('do not include travel, lodging or transportation');
     expect(html).toContain('Example Region applicants are awarded first');
     expect(html).not.toContain('We believe in making tech events accessible');
+    expect(html).toContain(programExample['example-conf-2027'].workshopAccess);
   });
 
   it('puts the rules in the meta description for Example Conf 2027', async () => {
@@ -89,4 +90,13 @@ describe('public scholarships page description', () => {
      expect(html).not.toContain('organizer.example.invalid');
      expect(scholarshipProgramInfo('example-conf-2027')).toBeNull();
    }
+ });
+
+ it('invalid workshop access uses generic copy instead of rendering unvalidated configuration', async () => {
+   vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify({
+     'example-conf-2027': { ...programExample['example-conf-2027'], workshopAccess: 123 },
+   }));
+   const html = await render('example-conf-2027', 'Example Conf');
+   expect(html).toContain('Access to all sessions and workshops');
+   expect(html).not.toContain('training workshop access depends');
  });

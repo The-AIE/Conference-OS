@@ -25,6 +25,8 @@ export interface ScholarshipProgramInfo {
    * This is program copy on the event entry below, not page text.
    */
   decisionTiming: string;
+  /** Optional event-specific session and workshop access description. */
+  workshopAccess?: string;
 }
 
 const programSchema = z.record(z.string(), z.object({
@@ -32,6 +34,7 @@ const programSchema = z.record(z.string(), z.object({
   url: z.string().url().refine((url) => /^https?:\/\//.test(url)),
   terms: z.string().min(1),
   decisionTiming: z.string().min(1),
+  workshopAccess: z.string().min(1).optional(),
 }));
 const log = createLogger('scholarship-program-info');
 
