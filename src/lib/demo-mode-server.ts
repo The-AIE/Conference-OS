@@ -2,13 +2,15 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Keep Prisma-backed demo queries server-only. Client components must use the pure types,
  * constants, projection, and validation in ./demo-mode instead.
  */
 
-import { PUBLICLY_LISTED_VISIBILITY_WHERE, isPubliclyListedVisibility } from "@/lib/event-access";
+import { isPubliclyListedVisibility } from "@/lib/event-access";
 import { prisma } from '@/lib/db';
 import { scoreDemoEventSponsorCompleteness } from '@/lib/demo-mode';
 
@@ -29,7 +31,7 @@ export async function getDemoEnabledEvents(): Promise<{
   return prisma.event.findMany({
     where: {
       demoMode: true,
-      ...PUBLICLY_LISTED_VISIBILITY_WHERE,
+      ...publicEventListingWhere(),
       status: { in: ['PUBLISHED', 'COMING_SOON'] },
     },
     select: {
@@ -77,7 +79,7 @@ export async function resolveRepresentativeDemoEventSponsor(
       };
 
   const events = await prisma.event.findMany({
-    where: { ...eventWhere, ...PUBLICLY_LISTED_VISIBILITY_WHERE },
+    where: { ...eventWhere, ...publicEventListingWhere() },
     select: {
       id: true,
       slug: true,

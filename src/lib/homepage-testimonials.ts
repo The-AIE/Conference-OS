@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import "server-only";
 
@@ -10,7 +12,6 @@ import {
   prepareHomepageTestimonials,
   type HomepageTestimonial,
 } from "@/lib/homepage-testimonial-packet";
-import { PUBLICLY_LISTED_VISIBILITY_WHERE } from "@/lib/event-access";
 import { prisma } from "@/lib/db";
 import type {
   SectionData,
@@ -82,7 +83,7 @@ export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
       where: {
         status: "APPROVED",
         isHighlighted: true,
-        event: PUBLICLY_LISTED_VISIBILITY_WHERE,
+        event: publicEventListingWhere(),
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],

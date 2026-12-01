@@ -2,8 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { createLogger } from "@/lib/logger";
-import { PUBLICLY_LISTED_VISIBILITY_WHERE, isPubliclyListedVisibility } from "@/lib/event-access";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import {
@@ -37,7 +38,7 @@ export async function loadHomepageData() {
         where: {
           status: "PUBLISHED",
           startDate: { gt: new Date() },
-          OR: [{ visibility: null }, { visibility: "PUBLIC" }],
+          ...publicEventListingWhere(),
         },
         orderBy: { startDate: "asc" },
         include: { venue: true },
@@ -47,7 +48,7 @@ export async function loadHomepageData() {
           status: { in: ["PUBLISHED", "COMPLETED"] },
           AND: [
             { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
-            { OR: [{ visibility: null }, { visibility: "PUBLIC" }] },
+            publicEventListingWhere(),
           ],
           sessions: {
             some: { isPublished: true, speakerName: { not: null } },
@@ -60,7 +61,7 @@ export async function loadHomepageData() {
         where: {
           isPublished: true,
           speakerCompany: { not: null },
-          event: { AND: [PUBLICLY_LISTED_VISIBILITY_WHERE, { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }] },
+          event: { AND: [publicEventListingWhere(), { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }] },
         },
         select: { speakerCompany: true },
         distinct: ["speakerCompany"],
@@ -82,7 +83,7 @@ export async function loadHomepageData() {
     // The catch stays on this query so a missing Organization table cannot
     // blank past events, speakers, or posts.
     const organization = await prisma.organization
-      .findFirst({ include: { featuredEvent: { include: { venue: true } } } })
+      .findFirst({ include: { featuredEvent: { where: publicEventListingWhere(), include: { venue: true } } } })
       .catch((error: unknown) => {
         log.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
         return null;
@@ -127,8 +128,8 @@ export async function loadHomepageData() {
       sponsors: sponsorsPage.items,
       sponsorsTruncated: sponsorsPage.truncated,
       speakerCompanyRows,
-      organization: organization?.featuredEvent && !isPubliclyListedVisibility(organization.featuredEvent.visibility)
-        ? { ...organization, featuredEvent: null }
+      organization: organization && !organization.featuredEvent
+        ? { ...organization, featuredEvent: null, featuredEventId: null }
         : organization,
       pastEvents: pastEventsPage.items,
       pastEventsPage,

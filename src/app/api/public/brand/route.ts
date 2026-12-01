@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
   try {
     const parsed = parseQuery(brandQuerySchema, request);
     if (parsed instanceof Response) return parsed;
-    const slug = parsed.slug;
+    const slug = parsed.slug?.trim();
 
     // With no slug, use the Organization singleton brand so non-event pages reflect the logo configured
     // at /organizer/organization.
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
     }
 
     const access = await requirePublicEventAccess(request, slug);
-    if (!access.ok) return access.response;
+    if (!access.ok) return errorResponse(access.response.status === 404 ? 'ERR_API_002' : 'ERR_AUTH_001');
 
     const brand = await getPublicBrand(slug);
     if (!brand) {

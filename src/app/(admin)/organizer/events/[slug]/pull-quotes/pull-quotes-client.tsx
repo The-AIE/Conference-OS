@@ -34,6 +34,7 @@ type SessionRow = {
   speakerName: string | null;
   startTime: string;
   hasRecording: boolean;
+  isPublished: boolean;
   hasDescription: boolean;
   quotes: QuoteRow[];
 };
@@ -254,7 +255,7 @@ export function PullQuotesClient({
             )}
             {active.quotes.map((q) => {
               const draft = editDrafts[q.id] ?? q.quoteText;
-              const canCard = q.status === 'SELECTED' || q.status === 'PUBLISHED';
+              const canCard = q.status === 'PUBLISHED' && active.isPublished;
               return (
                 <article
                   key={q.id}

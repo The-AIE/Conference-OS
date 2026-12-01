@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Bound public homepage and event overview preview queries at the database. Full directory routes
@@ -10,7 +12,6 @@
 
 import type { Prisma } from '@prisma/client';
 import { COMMUNITY_PARTNER_TIER_NAME } from '@/lib/community-partners-core';
-import { PUBLICLY_LISTED_VISIBILITY_WHERE } from '@/lib/event-access';
 import { prisma } from '@/lib/db';
 import {
   MAX_SPEAKER_WALL_LIMIT,
@@ -110,10 +111,6 @@ export function slicePreviewPage<T>(
   };
 }
 
-function publicEventVisibilityWhere(): Prisma.EventWhereInput {
-  return PUBLICLY_LISTED_VISIBILITY_WHERE;
-}
-
 /** Prisma fragment matching {@link isCommunityPartnerTier}. */
 export function communityPartnerTierWhere(): Prisma.SponsorTierWhereInput {
   return {
@@ -151,12 +148,12 @@ export function upcomingEventsWhere(now: Date): Prisma.EventWhereInput {
   return {
     status: 'PUBLISHED',
     endDate: { gte: now },
-    ...publicEventVisibilityWhere(),
+    ...publicEventListingWhere(),
   };
 }
 
 export function pastEventsWhere(): Prisma.EventWhereInput {
-  return { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE };
+  return { status: 'COMPLETED', ...publicEventListingWhere() };
 }
 
 export function upcomingEventsKeysetWhere(
@@ -329,12 +326,12 @@ export async function loadSitewideSponsorsPreview(): Promise<{
   truncated: boolean;
 }> {
   const fetched = await prisma.sponsor.findMany({
-    where: { events: { some: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...PUBLICLY_LISTED_VISIBILITY_WHERE } } } },
+    where: { events: { some: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...publicEventListingWhere() } } } },
     select: {
       id: true, companyName: true, logoUrl: true, website: true,
       events: {
         where: {
-          event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...publicEventVisibilityWhere() },
+          event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...publicEventListingWhere() },
         },
         orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
         take: 1,
@@ -400,7 +397,7 @@ function pastSpeakerSessionsWhere(
     isPublished: true,
     speakerName,
     speakerPhoto: { not: null },
-    event: { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE },
+    event: { status: 'COMPLETED', ...publicEventListingWhere() },
   };
 }
 
@@ -439,7 +436,7 @@ async function loadLinkedAccountsByName(
     where: {
       isPublished: true,
       speakerClerkUserId: { not: null },
-      event: { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE },
+      event: { status: 'COMPLETED', ...publicEventListingWhere() },
     },
     select: { speakerName: true, speakerClerkUserId: true },
     distinct: ['speakerName', 'speakerClerkUserId'],
@@ -859,7 +856,7 @@ export async function loadSpeakerWallSessions(
     ...new Set(curatedNames.filter((name) => name.trim().length > 0)),
   ].slice(0, SPEAKER_WALL_CURATED_NAME_BUDGET);
   const events = await prisma.event.findMany({
-    where: { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE },
+    where: { status: 'COMPLETED', ...publicEventListingWhere() },
     select: { id: true, startDate: true },
     orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
     take: SPEAKER_WALL_EVENT_BUDGET,

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Share directory sections for upcoming conferences, meetups, and archives so the root listing and
@@ -34,7 +36,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
     where: {
       status: { in: ['PUBLISHED', 'COMPLETED'] },
       // Exclude private events so they remain accessible only by link.
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      ...publicEventListingWhere(),
       ...(mode === 'upcoming' ? { status: 'PUBLISHED' as const, endDate: { gte: now } } : {}),
       ...(mode === 'past' ? { AND: [{ OR: [
         { status: 'COMPLETED' as const },

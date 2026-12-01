@@ -23,7 +23,9 @@ vi.mock('@/lib/auth', async (importOriginal) => ({
 import DemoEventsPage from '@/app/(admin)/organizer/events/page';
 import DemoCheckinPage from '@/app/(public)/checkin/page';
 import { sponsorsInboxEventAccessWhere } from '@/lib/support/unrouted-inbound';
+import { publicEventListingWhere } from '@/lib/public-event-listing';
 import sitemap from '@/app/sitemap';
+import { getFeaturedEventRefundDeadlineLabel } from '@/lib/legal-documents-db';
 import { GET as llmsFull } from '@/app/llms-full.txt/route';
 import { GET as nextEvent } from '@/app/api/public/next-event/route';
 import { fetchAllPublishedSpeakerSessions } from '@/lib/speaker-directory';
@@ -56,9 +58,9 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown> = 
     return actual === value;
   });
 }
-const events = [null, 'PUBLIC', 'PRIVATE'].map((visibility, i) => ({
+const events = [null, 'PUBLIC', 'PRIVATE', 'PUBLIC', 'PUBLIC', 'PUBLIC'].map((visibility, i) => ({
   id: `event-${i}`, slug: `event-${i}`, name: `Event ${i}`, visibility,
-  status: 'COMPLETED', scheduleStatus: 'PUBLISHED',
+  timezone: 'UTC', status: ['COMPLETED', 'COMPLETED', 'COMPLETED', 'DRAFT', 'COMING_SOON', 'CANCELLED'][i], scheduleStatus: 'PUBLISHED',
   startDate: new Date('2026-01-01'), endDate: new Date('2026-01-03'),
   _count: { faqItems: 0 },
 }));
@@ -81,6 +83,27 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe('private events stay out of site-wide listings (#528)', () => {
+  it('requires published status and preserves visibility when composed with a search OR (#528)', () => {
+    for (const visibility of [null, 'PUBLIC', 'PRIVATE']) {
+      for (const status of ['DRAFT', 'COMING_SOON', 'PUBLISHED', 'COMPLETED', 'CANCELLED']) {
+        const where = { ...publicEventListingWhere(), OR: [{ name: 'Match' }] };
+        expect(matches({ visibility, status, name: 'Match' }, where)).toBe(visibility !== 'PRIVATE' && ['PUBLISHED', 'COMPLETED'].includes(status));
+      }
+    }
+  });
+  it.each(events)('filters featured and legal event $id with status $status', async (event) => {
+    db.organization.findFirst.mockImplementation(async (args) => ({ featuredEventId: event.id, featuredEvent: matches(event, args?.include?.featuredEvent?.where) ? event : null }));
+    db.event.findFirst.mockImplementation(async ({ where }) => where.id && matches(event, where) ? event : null);
+    const data = await loadHomepageData();
+    const deadline = await getFeaturedEventRefundDeadlineLabel();
+    if (event.id === 'event-0' || event.id === 'event-1') {
+      expect(data.organization?.featuredEventId).toBe(event.id);
+      expect(deadline).not.toBeNull();
+    } else {
+      expect(data.organization?.featuredEventId).toBeNull();
+      expect(deadline).toBeNull();
+    }
+  });
   it('keeps private events out of sitemap URLs while retaining public speakers and sessions links', async () => {
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://events.example');
     const urls = (await sitemap()).map((entry) => entry.url);
@@ -126,7 +149,7 @@ describe('private events stay out of site-wide listings (#528)', () => {
     expect(data.testimonials?.map((q) => q.id)).toEqual(['quote-0', 'quote-1']);
   });
   it('omits private demos from organizer, checkin and sponsor-support cross-event listings', async () => {
-    const demoEvents = events.map((event) => ({ ...event, status: 'PUBLISHED', demoMode: true }));
+    const demoEvents = events.slice(0, 3).map((event) => ({ ...event, status: 'PUBLISHED', demoMode: true }));
     db.event.findMany.mockImplementation(async ({ where }) => demoEvents.filter((event) => matches(event, where)));
     for (const page of [DemoEventsPage, DemoCheckinPage]) {
       const html = renderToStaticMarkup(await page());
@@ -153,7 +176,7 @@ describe('private events stay out of site-wide listings (#528)', () => {
     }
   });
   it('does not reveal private events through demo discovery', async () => {
-    db.event.findMany.mockImplementation(async ({ where }) => events.map((e) => ({ ...e, status: 'PUBLISHED', demoMode: true })).filter((e) => matches(e, where)));
+    db.event.findMany.mockImplementation(async ({ where }) => events.slice(0, 3).map((e) => ({ ...e, status: 'PUBLISHED', demoMode: true })).filter((e) => matches(e, where)));
     expect((await getDemoEnabledEvents()).map((e) => e.id)).toEqual(['event-0', 'event-1']);
   });
   it('does not load private speaker sessions or their linked account profiles', async () => {
@@ -180,9 +203,10 @@ describe('private events stay out of site-wide listings (#528)', () => {
     expect((await loadSitewideSponsorsPreview()).items.map((s) => s.id)).toEqual(['sponsor-0', 'sponsor-1']);
   });
   it('excludes private speaker companies and a curated private featured event', async () => {
-    db.organization.findFirst.mockResolvedValue({ featuredSpeakerNames: [], featuredEvent: events[2] });
+    db.organization.findFirst.mockImplementation(async ({ include }) => ({ featuredSpeakerNames: [], featuredEventId: events[2].id, featuredEvent: matches(events[2], include.featuredEvent.where) ? events[2] : null }));
     const data = await loadHomepageData();
     expect(data.speakerCompanyRows.map((s) => s.speakerCompany)).toEqual(['Company 0', 'Company 1']);
     expect(data.organization?.featuredEvent).toBeNull();
+    expect(data.organization?.featuredEventId).toBeNull();
   });
 });

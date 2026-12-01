@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /*
  * Keep legal-document database loaders server-only. Pure helpers in src/lib/legal-documents.ts must
@@ -109,8 +111,8 @@ export async function getFeaturedEventRefundDeadlineLabel(): Promise<
     const organization = await getOrganization();
     if (!organization?.featuredEventId) return null;
 
-    const event = await prisma.event.findUnique({
-      where: { id: organization.featuredEventId },
+    const event = await prisma.event.findFirst({
+      where: { id: organization.featuredEventId, ...publicEventListingWhere() },
       select: { startDate: true, timezone: true },
     });
     if (!event) return null;

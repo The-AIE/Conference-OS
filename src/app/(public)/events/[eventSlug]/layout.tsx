@@ -39,7 +39,7 @@ import {
   CSP_NONCE_HEADER,
   sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
-import { isPrivateVisibility } from '@/lib/event-access';
+import { isPrivateVisibility, isPubliclyListedVisibility } from '@/lib/event-access';
 import {
   isEventAccessPath,
   resolveEventAccessGate,
@@ -150,10 +150,11 @@ export default async function EventPublicLayout({
 
   // Show the full demo role bar only after explicit opt-in through the UI-only cookie. Ordinary
   // public visits retain the attendee view and a compact opt-in notice.
-  const demoSession = event.demoMode
+  const demoEnabled = event.demoMode === true && isPubliclyListedVisibility(event.visibility);
+  const demoSession = demoEnabled
     ? await readDemoSessionCookies()
     : { active: false, eventSlug: null as string | null };
-  const showFullDemoBar = event.demoMode === true && demoSession.active;
+  const showFullDemoBar = demoEnabled && demoSession.active;
 
   // Resolve event, organization, and fallback branding through resolveEventThemeCss so events inherit
   // unset values. Do not bypass that cascade with raw Event theme columns.
@@ -239,7 +240,7 @@ export default async function EventPublicLayout({
        */}
       {showFullDemoBar ? (
         <DemoRoleSelector eventSlug={eventSlug} />
-      ) : event.demoMode === true ? (
+      ) : demoEnabled ? (
         <DemoOptInBanner eventSlug={eventSlug} />
       ) : null}
 

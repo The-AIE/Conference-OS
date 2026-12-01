@@ -2,11 +2,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import 'server-only';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
-import { PUBLICLY_LISTED_VISIBILITY_WHERE, isPubliclyListedVisibility } from '@/lib/event-access';
+import { isPubliclyListedVisibility } from '@/lib/event-access';
 import {
   DEMO_EVENT_SLUG_COOKIE,
   DEMO_SESSION_COOKIE,
@@ -36,7 +38,7 @@ export async function isDemoPreviewStillEnabled(
     return event?.demoMode === true && isPubliclyListedVisibility(event.visibility);
   }
   const anyDemo = await prisma.event.findFirst({
-    where: { demoMode: true, ...PUBLICLY_LISTED_VISIBILITY_WHERE },
+    where: { demoMode: true, ...publicEventListingWhere() },
     select: { id: true },
   });
   return anyDemo != null;

@@ -20,15 +20,16 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('next/og', () => ({
   ImageResponse: class extends Response {
-    constructor() {
+    constructor(_body: unknown, options: ResponseInit) {
       super('rendered-image', {
         status: 200,
-        headers: { 'Content-Type': 'image/png' },
+        headers: { 'Content-Type': 'image/png', ...options.headers },
       });
     }
   },
 }));
 
+import { eventAccessCookieName, issueEventAccessToken } from '@/lib/event-access';
 import { ROUTE_AUTH_INVENTORY } from '@/lib/route-auth-inventory';
 import { GET as getQuoteCardData } from '../../src/app/api/public/quote-card-data/route';
 import { GET as getQuoteCard } from '../../src/app/api/og/quote-card/route';
@@ -198,8 +199,20 @@ describe('quote-card OG route', () => {
     const response = await getQuoteCard(new NextRequest(
       'https://events.example/api/og/quote-card?eventSlug=event-one&quoteId=quote-one',
     ));
-    expect(response.status).toBe(502);
+    expect(response.status).toBe(401);
     expect(await response.text()).toBe('Quote card data unavailable');
+  });
+
+  it('forwards only this event unlock and renders an uncacheable private card (#528)', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
+    mocks.findFirst.mockResolvedValue({ id: 'quote-one', quoteText: 'Published quote', status: 'PUBLISHED', session: { speakerName: 'Speaker', isPublished: true }, event: { slug: 'event-one', name: 'Event' } });
+    mocks.fetch.mockImplementation(async (url: URL, init: RequestInit) => getQuoteCardData(new NextRequest(url, { headers: init.headers })));
+    const name = eventAccessCookieName('event-one');
+    const cookie = `${name}=${issueEventAccessToken('event-one')}`;
+    const response = await getQuoteCard(new NextRequest('https://events.example/api/og/quote-card?eventSlug=event-one&quoteId=quote-one', { headers: { cookie: `${cookie}; unrelated=value` } }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(mocks.fetch.mock.calls[0][1].headers).toEqual({ Cookie: cookie });
   });
 
   it('never trusts request host for data fetch', async () => {

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import 'server-only';
 
@@ -20,7 +22,6 @@ import {
   type ResolvedSection,
 } from '@/lib/homepage-sections';
 import { splitHomepagePlanBySurface } from '@/lib/homepage-surfaces';
-import { isPubliclyListedVisibility } from '@/lib/event-access';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 
@@ -96,7 +97,7 @@ function effectivePlan(
 
 export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignState> {
   const organization = await prisma.organization
-    .findFirst({ select: { id: true, featuredEventId: true, featuredEvent: { select: { visibility: true } } } })
+    .findFirst({ select: { id: true, featuredEventId: true, featuredEvent: { where: publicEventListingWhere(), select: { visibility: true } } } })
     .catch((error: unknown) => {
       log.warn('homepage campaign organization load failed; using defaults', {
         code: databaseErrorCode(error),
@@ -104,7 +105,7 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
       return null;
     });
 
-  const featuredEventId = isPubliclyListedVisibility(organization?.featuredEvent?.visibility)
+  const featuredEventId = organization?.featuredEvent
     ? organization?.featuredEventId ?? null
     : null;
   const snapshot = await loadHomepageSectionSnapshot(organization?.id ?? null);

@@ -1,0 +1,39 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { EVENT_READER_EXCEPTIONS, unguardedEventReads } from './public-event-listing-guard.mjs';
+
+const page = 'src/app/(public)/new-index/page.tsx';
+const unsafe = 'prisma.event.findMany({ where: { status: "PUBLISHED" } });';
+test('rejects every unfiltered Event read and nested featured lookup independently', () => {
+  assert.deepEqual(unguardedEventReads(page, unsafe), [1]);
+  assert.deepEqual(unguardedEventReads(page, 'prisma.organization.findFirst({include:{featuredEvent:true}})'), [1]);
+  assert.deepEqual(unguardedEventReads(page, 'prisma.event.findFirst({where: publicEventListingWhere()});\n' + unsafe), [2]);
+  assert.deepEqual(unguardedEventReads(page, '// publicEventListingWhere()\n' + unsafe), [2]);
+  assert.deepEqual(unguardedEventReads(page, 'prisma.event.findMany({where:publicEventListingWhere()})'), []);
+  assert.deepEqual(unguardedEventReads(page, 'prisma.organization.findFirst({include:{featuredEvent:{where:publicEventListingWhere()}}})'), []);
+});
+test('exceptions are exact entries, not directory grants', () => {
+  for (const path of Object.keys(EVENT_READER_EXCEPTIONS)) {
+    assert.deepEqual(unguardedEventReads(path, unsafe), []);
+    assert.deepEqual(unguardedEventReads(path.replace(/\.(tsx|ts)$/, '-new.$1'), unsafe), [1]);
+  }
+  assert.deepEqual(unguardedEventReads('src/app/(public)/events/[eventSlug]/page.tsx', unsafe), []);
+  assert.deepEqual(unguardedEventReads('src/app/(public)/events/page.tsx', unsafe), [1]);
+});
+test('site-wide public pages and APIs use the shared listing predicate for Event reads', () => {
+  function walk(path) {
+    return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
+      const child = join(path, entry.name);
+      return entry.isDirectory() ? walk(child) : /\.tsx?$/.test(child) ? [child] : [];
+    });
+  }
+  const failures = ['src/app/(public)', 'src/app/api/public'].flatMap(walk).flatMap((path) =>
+    unguardedEventReads(path, readFileSync(path, 'utf8')).map((line) => `${path}:${line}`));
+  assert.deepEqual(failures, []);
+});

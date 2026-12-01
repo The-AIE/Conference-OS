@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /*
  * NEXT_UP: a spotlight for the nearest upcoming public event.
@@ -337,7 +339,7 @@ export const loadNextUpData: SectionDataLoader = async () => {
     where: {
       status: 'PUBLISHED',
       endDate: { gte: new Date() },
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      ...publicEventListingWhere(),
     },
     orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
     select: {

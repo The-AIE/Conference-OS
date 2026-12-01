@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { useId, type ReactNode } from 'react';
 import type { HomeRenderContext } from '@/components/homepage-renderers';
@@ -89,7 +91,7 @@ export const loadTrackRecordData: SectionDataLoader = async () => {
           status: { in: ['PUBLISHED', 'COMPLETED'] },
           eventType: 'CONFERENCE',
           // A private conference must never mark a week on the public ribbon.
-          OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+          ...publicEventListingWhere(),
           startDate: { lte: new Date(now.getTime() + 7 * DAY_MS) },
           endDate: { gte: new Date(now.getTime() - 371 * DAY_MS) },
         },

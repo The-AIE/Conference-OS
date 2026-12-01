@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Server-side public brand payload for the shared public shell header.
@@ -15,7 +17,6 @@
  */
 
 import { prisma } from '@/lib/db';
-import { isPubliclyListedVisibility } from '@/lib/event-access';
 import {
   isEventSellableTicketsSoldOut,
   publicTicketCtaLabel,
@@ -200,7 +201,7 @@ async function loadFamilyNav(
         parentSiteUrl: true,
         parentSiteName: true,
         featuredEventId: true,
-        featuredEvent: { select: { slug: true, visibility: true } },
+        featuredEvent: { where: publicEventListingWhere(), select: { slug: true, visibility: true } },
       },
     })
     .catch(() => null);
@@ -211,7 +212,7 @@ async function loadFamilyNav(
 
   // The featured event's identity, nav and ticket CTA, reusing the route's
   // own load when the route is the featured event.
-  const featuredSlug = isPubliclyListedVisibility(organization.featuredEvent?.visibility)
+  const featuredSlug = organization.featuredEvent
     ? organization.featuredEvent?.slug ?? null : null;
   const [parentBarNav, pastEvents, featured] = await Promise.all([
     getSiteParentBarNav(),

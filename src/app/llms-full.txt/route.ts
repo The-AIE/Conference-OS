@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { prisma } from "@/lib/db";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import { buildLlmsFull } from "@/lib/llms-full";
@@ -24,7 +26,7 @@ export async function GET(): Promise<Response> {
     const rows = await prisma.event.findMany({
       where: {
         status: { in: ["PUBLISHED", "COMPLETED"] },
-        OR: [{ visibility: null }, { visibility: "PUBLIC" }],
+        ...publicEventListingWhere(),
       },
       orderBy: { startDate: "asc" },
       select: { name: true, slug: true },

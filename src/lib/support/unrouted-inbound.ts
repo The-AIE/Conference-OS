@@ -2,12 +2,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import 'server-only';
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import { PUBLICLY_LISTED_VISIBILITY_WHERE } from '@/lib/event-access';
 import { resolveCrmLinkForSender } from '@/lib/support/crm-link';
 import {
   createCaseAtNumber,
@@ -255,7 +256,7 @@ export async function resolveUnroutedInboundToEvent(input: {
 export function sponsorsInboxEventAccessWhere(
   demoOnly: boolean,
 ): Prisma.EventWhereInput | undefined {
-  return demoOnly ? { demoMode: true, ...PUBLICLY_LISTED_VISIBILITY_WHERE } : undefined;
+  return demoOnly ? { demoMode: true, ...publicEventListingWhere() } : undefined;
 }
 
 /** Sponsors-queue cases the all-events inbox may list under the existing admin/demo boundary. */

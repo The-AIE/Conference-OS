@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Load parent-site and featured-event navigation on the server. Keep Prisma out of the client-safe
@@ -27,7 +29,7 @@ export function pastEventsNavWhere(
     status: { in: ['PUBLISHED', 'COMPLETED'] },
     eventType: 'CONFERENCE',
     endDate: { lt: now },
-    OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+    ...publicEventListingWhere(),
     ...(featuredEventId ? { id: { not: featuredEventId } } : {}),
   };
 }

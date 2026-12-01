@@ -23,6 +23,14 @@ import { GET as brand } from '@/app/api/public/brand/route';
 import { isEventDemoEnabled, isDemoModeEventSponsor } from '@/lib/demo-mode-server';
 import { isDemoPreviewStillEnabled } from '@/lib/demo-mode-session-server';
 
+function matches(row: Record<string, unknown>, where: Record<string, unknown> = {}): boolean {
+  return Object.entries(where).every(([key, value]) => {
+    if (key === 'AND') return (value as Record<string, unknown>[]).every((v) => matches(row, v));
+    if (key === 'OR') return (value as Record<string, unknown>[]).some((v) => matches(row, v));
+    if (value && typeof value === 'object' && 'in' in value) return (value.in as unknown[]).includes(row[key]);
+    return row[key] === value;
+  });
+}
 const event = {
   id: 'event', slug: 'hidden-event', name: 'Private featured gathering',
   visibility: 'PRIVATE', accessPasswordHash: 'stored-hash', demoMode: true,
@@ -40,10 +48,10 @@ beforeEach(() => {
   db.ticketType.findMany.mockResolvedValue([]);
 });
 it.each([null, 'PUBLIC', 'PRIVATE'])('About and family navigation respect featured visibility %s (#528)', async (visibility) => {
-  db.organization.findFirst.mockResolvedValue({
+  db.organization.findFirst.mockImplementation(async ({ select }) => ({
     name: 'Organization', parentSiteUrl: 'https://parent.example',
-    featuredEventId: event.id, featuredEvent: { ...event, visibility },
-  });
+    featuredEventId: event.id, featuredEvent: matches({ ...event, visibility }, select.featuredEvent.where) ? { ...event, visibility } : null,
+  }));
   db.event.findUnique.mockResolvedValue({ ...event, visibility });
   const html = renderToStaticMarkup(await AboutPage());
   const family = await getPublicFamilyNav();
@@ -73,7 +81,7 @@ it('rejects private demo opt-in and invalidates an existing scoped preview (#528
   expect(await isDemoPreviewStillEnabled(event.slug)).toBe(false);
 });
 it('does not activate an unscoped preview when only private demos exist (#528)', async () => {
-  db.event.findFirst.mockImplementation(async ({ where }) => where.OR ? null : event);
+  db.event.findFirst.mockImplementation(async ({ where }) => matches(event, where) ? event : null);
   expect(await isDemoPreviewStillEnabled(null)).toBe(false);
 });
 

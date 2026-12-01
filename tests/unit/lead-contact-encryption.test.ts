@@ -15,13 +15,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 
-// Keep the real encryption/decryption with repeatable test-only key/IV inputs.
-// Random base64url can contain short names by chance, making leak checks flaky.
-vi.mock("node:crypto", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:crypto")>()),
-  randomBytes: (size: number) => Buffer.alloc(size, 1),
-}));
-
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
   boothStaffTokenCreate: vi.fn(),
@@ -121,8 +114,8 @@ const SPONSOR_ID = "sponsor_1";
 const OTHER_SPONSOR_ID = "sponsor_other";
 
 const CONTACT = {
-  firstName: "Ada",
-  lastName: "Lovelace",
+  firstName: "SyntheticAttendeeGivenName",
+  lastName: "SyntheticAttendeeFamilyName",
   email: "ada@example.com",
   companyName: "Analytical Engines",
   jobTitle: "Engineer",
@@ -249,7 +242,7 @@ describe("lead contact field encryption (#1120)", () => {
       expect(isEncryptedSecret(sealed.companyName!)).toBe(true);
       expect(isEncryptedSecret(sealed.jobTitle!)).toBe(true);
       expect(sealed.email).not.toContain("ada@example.com");
-      expect(sealed.firstName).not.toContain("Ada");
+      expect(sealed.firstName).not.toContain("SyntheticAttendeeGivenName");
 
       const opened = withOpenedLeadContactFields(sealed, SPONSOR_ID);
       expect(opened).toEqual(CONTACT);
@@ -396,8 +389,8 @@ describe("lead contact field encryption (#1120)", () => {
         expect(isEncryptedSecret(value), column).toBe(true);
       }
       expect(row.email).not.toContain("ada@example.com");
-      expect(row.firstName).not.toContain("Ada");
-      expect(row.lastName).not.toContain("Lovelace");
+      expect(row.firstName).not.toContain("SyntheticAttendeeGivenName");
+      expect(row.lastName).not.toContain("SyntheticAttendeeFamilyName");
       expect(row.companyName).not.toContain("Analytical");
       expect(row.jobTitle).not.toContain("Engineer");
     });
@@ -497,8 +490,8 @@ describe("lead contact field encryption (#1120)", () => {
       mocks.crmContactFindUnique.mockResolvedValueOnce({
         id: "contact_1",
         email: "mixed.case@example.com",
-        firstName: "Ada",
-        lastName: "Lovelace",
+        firstName: "SyntheticAttendeeGivenName",
+        lastName: "SyntheticAttendeeFamilyName",
         companyName: "Analytical Engines Inc",
         jobTitle: "Engineer",
         phone: null,

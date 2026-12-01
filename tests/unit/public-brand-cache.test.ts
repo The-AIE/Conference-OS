@@ -77,6 +77,17 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     });
   });
 
+  it('normalizes whitespace and keeps unknown-slug registry errors (#528)', async () => {
+    mocks.organizationFindFirst.mockResolvedValue({ name: 'Organization' });
+    mocks.getSiteHeaderNav.mockResolvedValue([]);
+    expect((await GET(makeRequest('  '))).status).toBe(200);
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const response = await GET(makeRequest(' missing '));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: 'ERR_API_002' });
+    expect(mocks.eventFindUnique.mock.calls.at(-1)?.[0].where.slug).toBe('missing');
+  });
+
   it('still allows the site-level (no-slug) branch its longer cache', async () => {
     mocks.organizationFindFirst.mockResolvedValue({
       name: 'Test Org',

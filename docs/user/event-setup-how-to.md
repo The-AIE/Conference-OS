@@ -262,3 +262,13 @@ in the shared featured-event navigation. Private events cannot be opened as
 anonymous demo previews. Public quote
 cards require a published quote and session; selected quotes are not public
 previews. Draft recap summaries are withheld from attendee page data.
+
+Site-wide discovery requires both public visibility (including legacy blank
+visibility) and a Published or Completed status. Draft, Coming Soon, Cancelled,
+and private events do not contribute event details, speakers, testimonials,
+sponsor logos, or featured-event content. Sponsors with no eligible event are
+also omitted. Site-wide legal pages use the featured event's refund date only
+when that event meets the same rule; otherwise they use the generic deadline.
+The organizer's quote-card preview and download controls appear only after both
+the quote and its session are published. Password-protected cards require an
+unlocked browser; an unlocked request forwards only that event's access cookie.
