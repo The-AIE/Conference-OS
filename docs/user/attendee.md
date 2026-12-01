@@ -173,3 +173,29 @@ join link after checking that registration; event staff and site administrators
 can also join. An anonymous visit or a standalone webinar signup does not
 unlock the live room. Published recordings remain available after the session
 ends without requiring registration.
+
+
+### Attendee directory and messages
+
+When enabled, `/events/<event-slug>/directory` is available to signed-in attendees
+with a confirmed or checked-in registration for that event, event owners and administrators,
+and site administrators. Signing up for an account or another event is insufficient.
+Only visible profiles attached to confirmed or checked-in registrations appear.
+Checking in preserves directory, profile settings, QR connection, and messaging access.
+Pending, unclaimed group-reserved, cancelled (including fully refunded), and disputed
+registrations cannot appear or send or receive new peer messages.
+Ticket transfer removes the former holder's profile and messaging history; the
+former holder loses directory access unless they have another confirmed or checked-in registration
+or staff access.
+
+Hiding your directory profile stops new incoming peer messages. The **Existing
+two-way conversations only** policy requires an earlier message in each direction
+within that event; failed or blocked attempts do not count. A one-sided message or
+a directory/QR connection alone is insufficient. Both people must allow messages
+while establishing that exchange before switching to this policy.
+
+Profile links must use HTTPS. Directory photos must use an allowed UploadThing
+host (`utfs.io` and its subdomains, `uploadthing.com` and its subdomains, or an
+`ufs.sh` subdomain). Unsafe older links and photos are omitted from public cards;
+this can also hide an external account avatar. Replace them in directory settings
+with a permitted URL. These rules apply after upgrading without a data migration.

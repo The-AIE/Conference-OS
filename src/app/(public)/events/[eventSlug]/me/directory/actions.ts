@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import { revalidatePath } from 'next/cache';
 import { requireAuth } from '@/lib/auth';
 import {
@@ -80,7 +81,7 @@ export async function saveDirectoryProfileAction(
     where: {
       eventId: event.id,
       clerkUserId: userId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     select: {
       id: true,
@@ -96,7 +97,7 @@ export async function saveDirectoryProfileAction(
     orderBy: { createdAt: 'desc' },
   });
   if (!registration) {
-    return { success: false, error: 'No confirmed registration for this event' };
+    return { success: false, error: 'No confirmed or checked-in registration for this event' };
   }
 
   if (typeof input.visible !== 'boolean') {
@@ -177,13 +178,13 @@ export async function regenerateConnectQrAction(input: {
     where: {
       eventId: event.id,
       clerkUserId: userId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     select: { id: true },
     orderBy: { createdAt: 'desc' },
   });
   if (!registration) {
-    return { success: false, error: 'No confirmed registration for this event' };
+    return { success: false, error: 'No confirmed or checked-in registration for this event' };
   }
 
   const issued = await getOrCreateDisplayableConnectToken(
