@@ -10,7 +10,7 @@ import { EVENT_READER_EXCEPTIONS, unguardedEventReads, listingPredicateSpreads }
 
 const page = 'src/app/(public)/new-index/page.tsx';
 const unsafe = 'prisma.event.findMany({ where: { status: "PUBLISHED" } });';
-test('rejects every unfiltered Event read and nested featured lookup independently', () => {
+test('rejects every unfiltered Event read and nested featured lookup independently', { timeout: 30_000 }, () => {
   assert.deepEqual(unguardedEventReads(page, unsafe), [1]);
   assert.deepEqual(unguardedEventReads(page, 'const output = {featuredEvent: null};'), []);
   assert.deepEqual(unguardedEventReads(page, 'prisma.organization.findFirst({include:{featuredEvent:true}})'), [1]);
@@ -19,7 +19,7 @@ test('rejects every unfiltered Event read and nested featured lookup independent
   assert.deepEqual(unguardedEventReads(page, 'prisma.event.findMany({where:publicEventListingWhere()})'), []);
   assert.deepEqual(unguardedEventReads(page, 'prisma.organization.findFirst({include:{featuredEvent:{where:publicEventListingWhere()}}})'), []);
 });
-test('exceptions are exact entries, not directory grants', () => {
+test('exceptions are exact entries, not directory grants', { timeout: 30_000 }, () => {
   for (const path of Object.keys(EVENT_READER_EXCEPTIONS)) {
     assert.deepEqual(unguardedEventReads(path, unsafe), []);
     assert.deepEqual(unguardedEventReads(path.replace(/\.(tsx|ts)$/, '-new.$1'), unsafe), [1]);
@@ -27,7 +27,7 @@ test('exceptions are exact entries, not directory grants', () => {
   assert.deepEqual(unguardedEventReads('src/app/(public)/events/[eventSlug]/page.tsx', unsafe), []);
   assert.deepEqual(unguardedEventReads('src/app/(public)/events/page.tsx', unsafe), [1]);
 });
-test('site-wide public pages and APIs use the shared listing predicate for Event reads', () => {
+test('site-wide public pages and APIs use the shared listing predicate for Event reads', { timeout: 30_000 }, () => {
   function walk(path) {
     return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
       const child = join(path, entry.name);
@@ -45,7 +45,7 @@ test('site-wide public pages and APIs use the shared listing predicate for Event
   assert.deepEqual(failures, []);
 });
 
-test('listing conditions cannot be spread beside caller AND, OR, NOT, or conditional filters (#528)', () => {
+test('listing conditions cannot be spread beside caller AND, OR, NOT, or conditional filters (#528)', { timeout: 30_000 }, () => {
   assert.deepEqual(listingPredicateSpreads(page, 'const where = { ...publicEventListingWhere(), status: "PUBLISHED" }'), []);
   for (const own of ['AND', "['AND']: []", "['A' + 'ND']: []", 'OR', 'NOT', 'AND: [{status: "PUBLISHED"}]', 'OR: [{name: "Match"}]', 'NOT: {status: "DRAFT"}', '...(past ? {AND: [{status: "COMPLETED"}]} : {})']) {
     for (const props of [`...publicEventListingWhere(), ${own}`, `${own}, ...publicEventListingWhere()`]) {
@@ -55,7 +55,7 @@ test('listing conditions cannot be spread beside caller AND, OR, NOT, or conditi
   }
 });
 
-test('all source readers avoid listing spreads beside logical conditions (#528)', () => {
+test('all source readers avoid listing spreads beside logical conditions (#528)', { timeout: 30_000 }, () => {
   function walk(path) {
     return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
       const child = join(path, entry.name);
