@@ -3,16 +3,19 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clientIpFromRequest, clientIpFromHeaders, checkRateLimit, _resetRateLimitForTests } from '@/lib/rate-limit';
+import { clientIpFromRequest, clientIpFromHeaders, checkRateLimit, assertPublicActionRateLimit, _resetRateLimitForTests } from '@/lib/rate-limit';
 import { clientIpFromHeaders as embedIp, evaluateEmbedAccess } from '@/lib/embed-access';
 import { clientIpForEventAccess } from '@/lib/event-access-server';
-import { clientKey } from '@/lib/agent-guardrails';
+import { rateLimit as agentRateLimit, clientKey } from '@/lib/agent-guardrails';
 import { recordEulaAcceptance } from '@/lib/legal/eula-acceptance';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
 
+import { verifyEventAccessPasswordAction } from '@/app/(public)/events/[eventSlug]/access/actions';
+import { _resetEventAccessRateLimitForTests } from '@/lib/event-access';
+
 const state = vi.hoisted(() => ({ headers: new Headers(), rows: [] as Record<string, unknown>[] }));
 vi.mock('next/headers', () => ({ headers: async () => state.headers }));
-vi.mock('@/lib/db', () => ({ prisma: { eulaAcceptance: { create: async ({ data }: { data: Record<string, unknown> }) => {
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: async () => ({ visibility: 'PUBLIC', accessPasswordHash: null }) }, eulaAcceptance: { create: async ({ data }: { data: Record<string, unknown> }) => {
   state.rows.push(data); return { id: 'acceptance', version: data.version };
 } } } }));
 
@@ -117,4 +120,79 @@ it('cannot poison stored EULA evidence or consent source addresses', async () =>
   await recordEulaAcceptance({ acceptedByClerkId: 'user' });
   expect(state.rows[0].ipAddress).toBeUndefined();
   expect(await resolveConsentSourceIp()).toBeUndefined();
+});
+
+// Exercise every adapter with unavailable transport data, including duplicate
+// platform headers (Headers combines them into a list, which must be rejected).
+it.each([
+  ['default', '', undefined, null],
+  ['self-hosted missing chain', '', '2', null],
+  ['Vercel missing', '1', '2', null],
+  ['Vercel malformed', '1', '2', 'not-an-address'],
+  ['Vercel repeated', '1', '2', '192.0.2.1, 192.0.2.2'],
+] as const)('shares conservative adapter budgets and omits evidence: %s', async (_label, vercel, hops, platform) => {
+  vi.stubEnv('VERCEL', vercel);
+  vi.stubEnv('TRUSTED_PROXY_HOPS', hops);
+  for (let i = 1; i <= 6; i++) {
+    state.headers = forged(`203.0.113.${i}`);
+    if (platform === null) state.headers.delete('x-vercel-forwarded-for');
+    else state.headers.set('x-vercel-forwarded-for', platform);
+    expect(clientIpFromRequest({ headers: state.headers })).toBe('unknown');
+    expect(await clientIpFromHeaders()).toBe('unknown');
+    expect(await clientIpForEventAccess()).toBe('unknown');
+    expect(clientKey(new Request('https://example.test', { headers: state.headers }), 'event')).toBe('event:unknown');
+    expect((await assertPublicActionRateLimit('533-action', 'publicSensitive')).ok).toBe(i <= 5);
+    expect(embedIp(state.headers)).toBeNull();
+    expect(evaluateEmbedAccess({ enabled: true, allowedDomains: [], allowedCidrs: ['203.0.113.0/24'],
+      requestHost: null, clientIp: embedIp(state.headers) }).allowed).toBe(false);
+    expect(await resolveConsentSourceIp()).toBeUndefined();
+    await recordEulaAcceptance({ acceptedByClerkId: 'user' });
+  }
+  expect(state.rows).toHaveLength(6);
+  expect(state.rows.every(row => row.ipAddress === undefined)).toBe(true);
+  expect(JSON.stringify(state.rows)).not.toContain('203.0.113');
+});
+
+it.each(['198.51.100.7', '2001:0db8::1', '::ffff:192.0.2.1'])(
+  'Vercel platform address survives forged alternatives: %s', (platform) => {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', 'invalid');
+    for (let i = 1; i <= 3; i++) {
+      const headers = forged(`203.0.113.${i}`);
+      headers.set('x-vercel-forwarded-for', platform);
+      expect(clientIpFromRequest({ headers })).toBe(
+        platform === '198.51.100.7' ? platform : platform.startsWith('2001') ? '2001:db8::1' : '192.0.2.1');
+    }
+  },
+);
+it.each(['192.0.2.1', 'not-an-address'])('rejects repeated platform header containing %s', value => {
+  vi.stubEnv('VERCEL', '1');
+  const headers = forged('203.0.113.9');
+  headers.set('x-vercel-forwarded-for', '192.0.2.1');
+  headers.append('x-vercel-forwarded-for', value);
+  expect(clientIpFromRequest({ headers })).toBe('unknown');
+});
+it.each(['192.0.2.1, bad', 'bad, 10.0.0.1', '192.0.2.1,', ',10.0.0.1'])(
+  'rejects malformed trusted suffix %s without fallback', chain => {
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '2');
+    const headers = forged('203.0.113.9');
+    headers.set('x-forwarded-for', chain);
+    expect(clientIpFromRequest({ headers })).toBe('unknown');
+  },
+);
+
+it.each(['', '1'])('keeps event unlock and agent budgets for unknown addresses (Vercel=%s)', async vercel => {
+  vi.stubEnv('VERCEL', vercel);
+  _resetEventAccessRateLimitForTests();
+  const now = vercel ? 10_000_000 : 20_000_000;
+  for (let i = 1; i <= 16; i++) {
+    state.headers = forged(`203.0.113.${i}`);
+    state.headers.delete('x-vercel-forwarded-for');
+    const key = clientKey(new Request('https://example.test', { headers: state.headers }), `event-${vercel}`);
+    expect(agentRateLimit(key, now).ok).toBe(i <= 15);
+    const result = await verifyEventAccessPasswordAction({ eventSlug: 'event', password: '' });
+    if (i <= 10) expect(result).toEqual({ ok: true, redirectTo: '/events/event' });
+    else expect(result).toEqual({ ok: false, error: 'Too many attempts. Please wait a few minutes and try again.' });
+  }
+  _resetEventAccessRateLimitForTests();
 });

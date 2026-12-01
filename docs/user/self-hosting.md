@@ -81,7 +81,9 @@ location / {
 Without a proxy, the resolver uses the transport socket when the calling
 adapter supplies it. Next.js App Router's Request and `headers()` APIs expose
 no socket, so `next start` with `TRUSTED_PROXY_HOPS=0` cannot distinguish client
-addresses: clients share the `unknown` limiter bucket, IP audit/consent fields
+addresses: clients share the `unknown` limiter bucket within each endpoint quota.
+Requests, including anonymous bug reports, remain usable until that shared limit
+is reached; an unknown address alone does not cause a 503. IP audit/consent fields
 are omitted, and CIDR-only embeds deny access. Use the proxy configuration above
 when distinct per-client limits are needed. Invalid hop counts, malformed
 addresses, missing platform headers, and incomplete proxy chains also fail

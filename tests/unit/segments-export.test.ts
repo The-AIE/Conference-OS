@@ -358,6 +358,22 @@ describe("segment export route authorization", () => {
     expect(rows.map((row) => row.ip)).toEqual(['198.51.100.7', '198.51.100.7']);
   });
 
+  it.each([['default', '', '0'], ['Vercel missing platform header', '1', '1']])(
+    'exports with no forged address in audit evidence: %s', async (_label, vercel, hops) => {
+      vi.stubEnv('VERCEL', vercel);
+      vi.stubEnv('TRUSTED_PROXY_HOPS', hops);
+      for (const ip of ['203.0.113.5', '203.0.113.6']) {
+        const response = await GET(new NextRequest(
+          'https://example.test/organizer/events/ai-summit/segments/export?segmentId=seg_1',
+          { headers: { 'x-forwarded-for': ip, 'x-real-ip': ip, 'cf-connecting-ip': ip } },
+        ), { params: Promise.resolve({ slug: 'ai-summit' }) });
+        expect(response.status).toBe(200);
+      }
+      expect(dbMocks.auditLogCreate.mock.calls.map(([arg]) => arg.data.ip)).toEqual([null, null]);
+      expect(JSON.stringify(dbMocks.auditLogCreate.mock.calls)).not.toContain('203.0.113.');
+    },
+  );
+
 });
 
 afterEach(() => vi.unstubAllEnvs());
