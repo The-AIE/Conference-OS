@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { DEV_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
 
@@ -89,7 +90,7 @@ const NONPROD_URL =
   "postgresql://user:pass@localhost/neondb?sslmode=require";
 // #45: an operator's own dev branch, on no list; only a stamp opens it.
 const UNLISTED_DEV_URL =
-  "postgresql://user:pass@ep-quiet-river-a1b2c3d4-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@${DEV_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** Wrap a mock client so it carries a DisposableDatabaseStamp row. */
 function withStamp(client: PurgeClient, target: string | null): PurgeClient {

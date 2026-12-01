@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { DEV_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
 import { describe, expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ const DEMO_PROD_URL =
   `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 const OTHER_NONPROD_URL =
-  "postgresql://u:p@ep-bold-base-avsfy12a-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@${DEV_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** ATA install production (second default protected-host marker). */
 const ATA_PROD_HOST = `${PINNED_ENDPOINT}`;
@@ -287,7 +288,7 @@ describe("migrate deploy policy (#678 / #1290)", () => {
     });
     expect(msg).toContain("#1365");
     expect(msg).not.toContain("production-migrate");
-    expect(msg).toContain("ep-bold-base-avsfy12a");
+    expect(msg).toContain(`${DEV_ENDPOINT}`);
   });
 
   // The binding invariant (#1365): identity, not VERCEL_ENV, decides. A

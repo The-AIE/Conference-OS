@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { DEV_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
 
@@ -15,7 +16,7 @@ import {
 const PRODUCTION_URL =
   `postgresql://user:pass@${PROD_ENDPOINT}-pooler.c-5.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const SHARED_PREVIEW_URL =
-  "postgresql://user:pass@ep-bold-base-avsfy12a-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@${DEV_ENDPOINT}-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const DEMO_HOST_MARKER = "ep-dedicated-demo-example";
 const DEMO_URL =
   `postgresql://user:pass@${DEMO_HOST_MARKER}-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
