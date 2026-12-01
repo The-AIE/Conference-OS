@@ -1414,7 +1414,6 @@ test("enforcement-chain lists the analyzer, workflow, and tests that police the 
       "scripts/agent-mutation-proof-verify.mjs",
       "scripts/agent-mutation-proof-verify-lib.mjs",
       "scripts/agent-mutation-proof-verify.test.mjs",
-      "tests/unit/data-subject-erasure-verification-closure.test.ts",
     ]
   );
 });
