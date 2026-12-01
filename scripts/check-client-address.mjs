@@ -8,7 +8,14 @@ import path from 'node:path';
 import ts from 'typescript';
 import { isMainModule } from './lib/is-main.mjs';
 
-const ADDRESS_HEADERS = new Set(['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'cf-connecting-ip', 'forwarded']);
+const ADDRESS_HEADERS = new Set([
+  'x-forwarded-for',
+  'x-vercel-forwarded-for',
+  'x-real-ip',
+  'cf-connecting-ip',
+  'forwarded',
+  'true-client-ip',
+]);
 const ALLOWED_FILE = 'src/lib/client-address.ts';
 
 function literal(node) {

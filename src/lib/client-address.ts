@@ -20,7 +20,12 @@ function normalizeAddress(raw: string | null | undefined): string | null {
   // lists and hostnames; return one canonical spelling for limiter buckets.
   if (!address.includes(':') || !/^[\da-f:.]+$/i.test(address)) return null;
   try {
-    return new URL(`http://[${address}]`).hostname.slice(1, -1);
+    const normalized = new URL(`http://[${address}]`).hostname.slice(1, -1);
+    const mapped = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/i.exec(normalized);
+    if (!mapped) return normalized;
+    const high = Number.parseInt(mapped[1], 16);
+    const low = Number.parseInt(mapped[2], 16);
+    return `${high >>> 8}.${high & 0xff}.${low >>> 8}.${low & 0xff}`;
   } catch {
     return null;
   }

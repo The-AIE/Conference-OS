@@ -15,6 +15,7 @@ for (const source of [
   'headers.get("X-Real-IP")',
   'req.headers["cf-connecting-ip"]',
   'h.get(`forwarded`)',
+  'headers.get("true-client-ip")',
   'const name = "x-vercel-forwarded-for"; h.get(name)',
   'h.get("x-forwarded" + "-for")',
   'request.ip',

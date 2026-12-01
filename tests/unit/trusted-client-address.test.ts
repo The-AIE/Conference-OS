@@ -90,6 +90,14 @@ it('rejects a short proxy chain and canonicalizes IPv6 bucket addresses', () => 
   expect(clientIpFromRequest({ headers })).toBe('2001:db8::1');
 });
 
+it('normalizes IPv4-mapped addresses for IPv4 CIDR checks', () => {
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  const headers = new Headers({ 'x-forwarded-for': '::ffff:192.0.2.1' });
+  expect(clientIpFromRequest({ headers })).toBe('192.0.2.1');
+  expect(evaluateEmbedAccess({ enabled: true, allowedDomains: [], allowedCidrs: ['192.0.2.0/24'],
+    requestHost: null, clientIp: embedIp(headers) }).allowed).toBe(true);
+});
+
 it('cannot reset a real abuse counter by rotating forged headers', async () => {
   for (let i = 1; i <= 3; i++) {
     const result = await checkRateLimit({ bucket: '533-abuse', limit: 2, windowMs: 60_000,
