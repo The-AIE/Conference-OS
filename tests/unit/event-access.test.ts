@@ -100,12 +100,12 @@ describe('event access (#116)', () => {
           NEXT_PUBLIC_APP_ENV: 'production',
         })
       ).toThrow(/EVENT_ACCESS_SECRET/);
-      // Dev / NODE_ENV alone still issues with public fallback.
+      // Self-hosted NODE_ENV=production must also refuse the public fallback (#534).
       expect(() =>
         issueEventAccessToken('private-dinner', NOW, {
           NODE_ENV: 'production',
         })
-      ).not.toThrow();
+      ).toThrow(/EVENT_ACCESS_SECRET/);
     });
 
     it('rejects tampered, forged, wrong-secret, and expired tokens', () => {
