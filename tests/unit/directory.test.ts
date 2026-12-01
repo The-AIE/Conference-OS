@@ -4,6 +4,12 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { getEventMemberAccess } from '@/lib/event-member';
+
+vi.mock('@/lib/event-member', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/event-member')>(),
+  getEventMemberAccess: vi.fn(async () => null),
+}));
 import {
   browseDirectory,
   cardMatchesDirectoryQuery,
@@ -228,7 +234,7 @@ describe('browseDirectory', () => {
         findMany,
         upsert: vi.fn(),
       },
-      registration: { findFirst: vi.fn() },
+      registration: { findFirst: vi.fn(async () => registration) },
     };
 
     const viewer = { subjectId: 'user_viewer' };
@@ -290,5 +296,41 @@ describe('feature flag still gates browse', () => {
         ATTENDEE_DIRECTORY_FLAG
       )
     ).toBe(true);
+  });
+});
+
+
+describe('directory eligibility (#530)', () => {
+  it.each(['missing', 'PENDING', 'CANCELLED', 'REFUNDED', 'other-event', 'transferred-away'])(
+    'denies a %s viewer without loading cards', async (state) => {
+      const findMany = vi.fn(async () => [{ ...makeProfile(), registration }]);
+      const eligible = { ...registration, clerkUserId: 'viewer', status: 'CONFIRMED' };
+      const row = state === 'missing' ? null : {
+        ...eligible,
+        ...(state === 'other-event' ? { eventId: 'elsewhere' } : {}),
+        ...(state === 'transferred-away' ? { clerkUserId: 'new-holder' } : {}),
+        ...(['PENDING', 'CANCELLED', 'REFUNDED'].includes(state) ? { status: state } : {}),
+      };
+      const db: DirectoryProfileDb = {
+        directoryProfile: { findUnique: vi.fn(), upsert: vi.fn(), findMany },
+        registration: { findFirst: vi.fn(async ({ where }) =>
+          row && Object.entries(where).every(([key, value]) => row[key as keyof typeof row] === value) ? row : null) },
+      };
+      expect(await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } }))
+        .toEqual({ cards: [], totalVisible: 0, query: '' });
+      expect(findMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('allows event management staff without a registration', async () => {
+    vi.mocked(getEventMemberAccess).mockResolvedValueOnce({
+      kind: 'member', clerkUserId: 'staff', eventMemberRole: 'ADMIN', memberId: 'member',
+    });
+    const db: DirectoryProfileDb = {
+      directoryProfile: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn(async () => [{ ...makeProfile(), registration }]) },
+      registration: { findFirst: vi.fn(async () => null) },
+    };
+    expect((await browseDirectory('evt_1', db, { viewer: { subjectId: 'staff' } })).cards).toHaveLength(1);
+    expect(getEventMemberAccess).toHaveBeenCalledWith('evt_1');
   });
 });

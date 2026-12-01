@@ -399,6 +399,7 @@ export function directoryListingWhere(eventId: string) {
   return {
     eventId,
     visible: true,
+    registration: { eventId, status: 'CONFIRMED' },
   } as const;
 }
 

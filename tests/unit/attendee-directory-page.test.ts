@@ -20,6 +20,7 @@ const TOTAL_VISIBLE = 7;
 
 const mocks = vi.hoisted(() => ({
   browseDirectory: vi.fn(),
+  getEventMemberAccess: vi.fn(async () => null),
   eventFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
   redirect: vi.fn((url: string) => {
@@ -28,6 +29,11 @@ const mocks = vi.hoisted(() => ({
   notFound: vi.fn(() => {
     throw new Error('NOT_FOUND');
   }),
+}));
+
+vi.mock('@/lib/event-member', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/event-member')>(),
+  getEventMemberAccess: mocks.getEventMemberAccess,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -190,6 +196,12 @@ describe('attendee directory page sign-in gate', () => {
     ).rejects.toThrow(
       `REDIRECT:/auth-retry?returnPath=${encodeURIComponent('/events/nebula-summit/directory?q=navy')}`
     );
+    expect(mocks.browseDirectory).not.toHaveBeenCalled();
+  });
+
+  it('denies a signed-in account without an event registration before browsing', async () => {
+    setIdentityProviderForTests(testProvider({ subject: 'user_viewer' }));
+    await expect(AttendeeDirectoryBrowsePage(pageProps())).rejects.toThrow('NOT_FOUND');
     expect(mocks.browseDirectory).not.toHaveBeenCalled();
   });
 

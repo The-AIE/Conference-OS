@@ -258,6 +258,7 @@ describe('directoryListingWhere', () => {
     expect(directoryListingWhere('evt_1')).toEqual({
       eventId: 'evt_1',
       visible: true,
+      registration: { eventId: 'evt_1', status: 'CONFIRMED' },
     });
   });
 });
@@ -389,5 +390,22 @@ describe('feature flag attendee_directory', () => {
     expect(
       mergeEventFeatures({ attendee_directory: false }, { attendee_directory: true })
     ).toEqual({ attendee_directory: true });
+  });
+});
+
+
+describe('registration-filtered directory listings (#530)', () => {
+  it('excludes cancelled, refunded, and pending rows before pagination', async () => {
+    const db: DirectoryProfileDb = {
+      registration: { findFirst: vi.fn() },
+      directoryProfile: {
+        findUnique: vi.fn(), upsert: vi.fn(),
+        findMany: vi.fn(async ({ where }) => ['CONFIRMED', 'CANCELLED', 'REFUNDED', 'PENDING'].filter(status => {
+          const filter = where.registration as { status?: string } | undefined;
+          return !filter?.status || filter.status === status;
+        }).map(status => ({ ...makeProfile({ id: status, visible: true }), registration }))),
+      },
+    };
+    expect((await listPublicDirectoryCards('evt_1', db)).map(card => card.profileId)).toEqual(['CONFIRMED']);
   });
 });
