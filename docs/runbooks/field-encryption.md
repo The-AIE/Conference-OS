@@ -66,9 +66,9 @@ live in `src/lib/field-encryption.ts`.
 
 ## Reads and plaintext writes
 
-The generic secret helpers treat every write argument as plaintext:
+The generic field helpers treat non-empty write arguments as plaintext:
 
-| Value | Read with `openSecret` | Write with `sealSecret` (key set) |
+| Value | Read with `openField` | Write with `sealField` (key set) |
 |---|---|---|
 | `enc:v1:…` | Decrypt with AAD | Encrypt the literal string; do not pass stored ciphertext |
 | Legacy plaintext | Pass through | Encrypt plaintext |
@@ -79,7 +79,7 @@ Registration answers use their specialized helpers: native answer writes reject
 `enc:v1:` input, and trusted maintenance uses `resealRegistrationAnswerValue`
 with the persisted question classification and row IDs (see below).
 
-Empty string is intentionally never sealed so disconnect paths that clear
+`sealField` leaves empty strings unsealed so disconnect paths that clear
 `accessToken` keep working with simple truthiness checks.
 
 ## Field inventory
