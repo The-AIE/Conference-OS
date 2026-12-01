@@ -4,12 +4,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { EVENT_READER_EXCEPTIONS, unguardedEventReads, listingPredicateSpreads } from './public-event-listing-guard.mjs';
+import { EVENT_READER_EXCEPTIONS, unguardedEventReads, listingPredicateSpreads, inspectPublicEventSource, scanPublicEventFiles, publicEventSourcePaths } from './public-event-listing-guard.mjs';
 
 const page = 'src/app/(public)/new-index/page.tsx';
 const unsafe = 'prisma.event.findMany({ where: { status: "PUBLISHED" } });';
+test('caps findings and input size before building unbounded diagnostics (#528)', { timeout: 30_000 }, () => {
+  assert.throws(() => unguardedEventReads(page, unsafe.repeat(101)), /finding limit/);
+  assert.throws(() => listingPredicateSpreads(page, ' '.repeat(1_048_577)), /source limit/);
+});
 test('rejects every unfiltered Event read and nested featured lookup independently', { timeout: 30_000 }, () => {
   assert.deepEqual(unguardedEventReads(page, unsafe), [1]);
   assert.deepEqual(unguardedEventReads(page, 'const output = {featuredEvent: null};'), []);
@@ -28,21 +30,7 @@ test('exceptions are exact entries, not directory grants', { timeout: 30_000 }, 
   assert.deepEqual(unguardedEventReads('src/app/(public)/events/page.tsx', unsafe), [1]);
 });
 test('site-wide public pages and APIs use the shared listing predicate for Event reads', { timeout: 30_000 }, () => {
-  function walk(path) {
-    return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
-      const child = join(path, entry.name);
-      return entry.isDirectory() ? walk(child) : /\.tsx?$/.test(child) ? [child] : [];
-    });
-  }
-  const readers = ['src/app/(public)', 'src/app/api/public'].flatMap(walk).concat([
-    'src/lib/terms-acceptance.ts', 'src/lib/legal-documents-db.ts', 'src/lib/homepage-data.ts',
-    'src/lib/homepage-campaign-server.ts', 'src/lib/public-ticket-remaining.ts',
-    'src/components/homepage/tickets.tsx', 'src/components/homepage/program-days.tsx',
-    'src/components/homepage/session-library-config.ts',
-  ]);
-  const failures = readers.flatMap((path) =>
-    unguardedEventReads(path, readFileSync(path, 'utf8')).map((line) => `${path}:${line}`));
-  assert.deepEqual(failures, []);
+  assert.deepEqual(repositoryFindings().unguarded, []);
 });
 
 test('listing conditions cannot be spread beside caller AND, OR, NOT, or conditional filters (#528)', { timeout: 30_000 }, () => {
@@ -56,12 +44,26 @@ test('listing conditions cannot be spread beside caller AND, OR, NOT, or conditi
 });
 
 test('all source readers avoid listing spreads beside logical conditions (#528)', { timeout: 30_000 }, () => {
-  function walk(path) {
-    return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
-      const child = join(path, entry.name);
-      return entry.isDirectory() ? walk(child) : /\.tsx?$/.test(child) ? [child] : [];
-    });
-  }
-  assert.deepEqual(walk('src').flatMap((path) => listingPredicateSpreads(path, readFileSync(path, 'utf8'))
-    .map((line) => `${path}:${line}`)), []);
+  assert.deepEqual(repositoryFindings().spreads, []);
+});
+
+// Cache only the bounded scalar report, never file contents or parsed trees.
+let repositoryReport;
+function repositoryFindings() {
+  return repositoryReport ??= scanPublicEventFiles(publicEventSourcePaths());
+}
+test('reads files once and bounds traversal, enumeration and aggregate findings (#528)', { timeout: 30_000 }, () => {
+  assert.throws(() => [...publicEventSourcePaths('src', { entries: 0 })], /entries limit/);
+  const reads = [];
+  const source = (path) => { reads.push(path); return unsafe; };
+  assert.deepEqual(scanPublicEventFiles([page, page], source), { unguarded: [`${page}:1`], spreads: [] });
+  assert.deepEqual(reads, [page]);
+  assert.throws(() => scanPublicEventFiles([page, page], source, { files: 1 }), /files limit/);
+  assert.throws(() => scanPublicEventFiles([page], () => ' '.repeat(8_388_609)), /bytes limit/);
+  assert.throws(() => inspectPublicEventSource(page, unsafe, { source: 1000, nodes: 2, finding: 100 }), /nodes limit/);
+  assert.throws(() => scanPublicEventFiles([page, page + '.tsx'], source, { finding: 1 }), /finding limit/);
+  assert.deepEqual(scanPublicEventFiles(['src/lib/unrelated.ts'], () => unsafe), { unguarded: [], spreads: [] });
+  const collision = 'const where = {...publicEventListingWhere(), AND: []}';
+  assert.deepEqual(scanPublicEventFiles(['src/lib/unrelated.ts'], () => collision).spreads, ['src/lib/unrelated.ts:1']);
+  assert.throws(() => listingPredicateSpreads(page, (collision + ';').repeat(101)), /finding limit/);
 });
