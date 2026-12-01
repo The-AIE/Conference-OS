@@ -312,6 +312,10 @@ vi.mock('@/lib/bot-protection', () => ({
   assertNotBot: mocks.assertNotBot,
 }));
 vi.mock('@/lib/auth', () => ({
+  resolveCurrentIdentity: async () => {
+    const actor = await mocks.getCurrentUser();
+    return actor ? { status: 'ok', subject: actor.id, actor } : { status: 'unauthenticated' };
+  },
   getCurrentUser: mocks.getCurrentUser,
   isClerkConfigured: false,
 }));
@@ -551,6 +555,7 @@ describe('public verify and invite action allowlists', () => {
     expect(mocks.issueAndSendContactVerification).toHaveBeenCalledWith({
       registrationId: 'reg_resend',
       channels: 'email',
+      expectedTransferCount: 0,
     });
     expect(result.error).toBeUndefined();
     expect(sortedKeys(result)).toEqual(['data']);

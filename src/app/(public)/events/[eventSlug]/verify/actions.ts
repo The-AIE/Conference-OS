@@ -8,7 +8,7 @@ import { redactEmail, redactPhone } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
 import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
-import { getCurrentUser } from '@/lib/auth';
+import { resolveCurrentIdentity } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import {
@@ -50,7 +50,8 @@ async function loadOwnedRegistration(
   confirmationToken?: string | null
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
-  const user = await getCurrentUser().catch(() => null);
+  const identity = await resolveCurrentIdentity().catch(() => null);
+  const user = identity?.status === 'ok' && identity.actor?.id === identity.subject ? identity.actor : null;
   const registration = await prisma.registration.findFirst({
     where: { id: registrationId, event: { slug: eventSlug } },
     select: {
@@ -77,7 +78,7 @@ async function loadOwnedRegistration(
       actorClerkUserId: user?.id ?? null,
       registrationEmail: registration.email,
       actorVerifiedEmails: actorVerifiedEmails(user),
-      hasAnonymousOwnerProof: hasAnonProof,
+      hasAnonymousOwnerProof: hasAnonProof && (identity?.status === 'unauthenticated' || identity?.status === 'unconfigured'),
     })
   ) {
     return null;

@@ -17,7 +17,7 @@ import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
 import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
 import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
-import { getCurrentUser, getCurrentSubject } from '@/lib/auth';
+import { resolveCurrentIdentity, getCurrentSubject } from '@/lib/auth';
 import {
   formatEventDateInTimeZone,
   formatTicketRefundTransferDeadline,
@@ -220,11 +220,12 @@ export default async function ConfirmationPage({
     );
   }
 
-  const actor = await getCurrentUser().catch(() => null);
+  const identity = await resolveCurrentIdentity().catch(() => null);
+  const actor = identity?.status === 'ok' && identity.actor?.id === identity.subject ? identity.actor : null;
   const canManage = canAccessRegistrationAsOwner({
     registrationClerkUserId: registration.clerkUserId, registrationEmail: registration.email,
     actorClerkUserId: actor?.id ?? null, actorVerifiedEmails: actorVerifiedEmails(actor),
-    hasAnonymousOwnerProof: Boolean(capability),
+    hasAnonymousOwnerProof: Boolean(capability) && (identity?.status === 'unauthenticated' || identity?.status === 'unconfigured'),
   });
 
   const ticketPrice = registration.ticketType.price;

@@ -9,6 +9,7 @@ import { _resetRateLimitForTests, _setRateLimitBackendForTests } from '@/lib/rat
 
 const state = vi.hoisted(() => ({
   actor: null as { id: string; verifiedEmails?: string[] } | null,
+  identityFailure: '' as '' | 'missing actor' | 'wrong subject' | 'transient error' | 'throw',
   transferCount: 0,
   cookie: undefined as string | undefined,
   cookieThrows: false,
@@ -20,7 +21,16 @@ const state = vi.hoisted(() => ({
   findFirst: vi.fn(),
   cookieGet: vi.fn(),
 }));
-vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => state.actor }));
+vi.mock('@/lib/auth', () => ({
+  getCurrentUser: async () => state.actor,
+  resolveCurrentIdentity: async () => {
+    if (state.identityFailure === 'throw') throw new Error('Identity unavailable');
+    if (state.identityFailure === 'transient error') return { status: 'transient_error' };
+    if (state.identityFailure === 'missing actor') return { status: 'ok', subject: 'user_other', actor: null };
+    if (state.identityFailure === 'wrong subject') return { status: 'ok', subject: 'user_other', actor: { id: 'user_owner' } };
+    return state.actor ? { status: 'ok', subject: state.actor.id, actor: state.actor } : { status: 'unauthenticated' };
+  },
+}));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-forwarded-for': '192.0.2.27' }),
   cookies: async () => {
@@ -71,6 +81,7 @@ beforeEach(() => {
   vi.stubEnv('RATE_LIMIT_DISABLED', 'true');
   _resetRateLimitForTests();
   state.actor = null;
+  state.identityFailure = '';
   state.transferCount = 0;
   state.owner = 'anon_attendee';
   state.email = 'attendee@example.test';
@@ -97,6 +108,13 @@ describe.each([null, 'anon_attendee'])('anonymous owner proof (#527), owner=%s',
     expect(canAccessRegistrationAsOwner({ registrationClerkUserId: owner, actorClerkUserId: null })).toBe(false);
   });
   describe.each(actions)('$name', ({ name, run, denied }) => {
+    it.each(['missing actor', 'wrong subject', 'transient error', 'throw'] as const)('rejects %s identity even with a current signed capability', async (failure) => {
+      state.identityFailure = failure;
+      state.owner = 'user_owner';
+      expect(await run(token())).toEqual(denied);
+      expect(state.writes).toEqual([]);
+      expect(state.deliveries).toEqual([]);
+    });
     it.each(['unsigned', 'expired', 'other event', 'other registration', 'tampered'])('rejects %s cookie proof without writes or delivery', async (kind) => {
       state.cookie = kind === 'unsigned' ? base.registrationId
         : kind === 'expired' ? token(undefined, undefined, -1)

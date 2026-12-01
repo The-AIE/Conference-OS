@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
   deliveries: [] as string[],
 }));
 vi.mock('@/lib/logger', async (importOriginal) => ({ ...await importOriginal<typeof Logger>(), logWarn: state.warn }));
-vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => state.actor }));
+vi.mock('@/lib/auth', () => ({ resolveCurrentIdentity: async () => state.actor ? { status: 'ok', subject: state.actor.id, actor: state.actor } : { status: 'unauthenticated' } }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-forwarded-for': state.ip }),
   cookies: async () => ({ get: () => undefined }),

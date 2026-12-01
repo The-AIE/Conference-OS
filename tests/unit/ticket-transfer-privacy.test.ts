@@ -16,7 +16,7 @@ const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, failAt: '', 
 vi.mock('@/lib/db', () => ({ prisma: seam.db }));
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: async () => ({ ok: true }) }));
 vi.mock('@/lib/resend', () => ({ sendEmail: async () => ({ success: true }), isResendConfigured: () => true }));
-vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => seam.actor ? { id: seam.actor, email: seam.actorEmail } : null, getCurrentSubject: async () => seam.actor }));
+vi.mock('@/lib/auth', () => ({ resolveCurrentIdentity: async () => seam.actor ? { status: 'ok', subject: seam.actor, actor: { id: seam.actor, email: seam.actorEmail } } : { status: 'unauthenticated' }, getCurrentSubject: async () => seam.actor }));
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: seam.cookie }) }) }));
 vi.mock('@/lib/registration-verify-server', async (importOriginal) => ({
   ...await importOriginal<typeof VerificationServer>(),

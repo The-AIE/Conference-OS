@@ -69,7 +69,7 @@ const mocks = vi.hoisted(() => ({
   onWebinar: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => ({ id: 'user_owner' }) }));
+vi.mock('@/lib/auth', () => ({ resolveCurrentIdentity: async () => ({ status: 'ok', subject: 'user_owner', actor: { id: 'user_owner' } }) }));
 vi.mock('@/lib/registration-owner-proof', () => ({ readAnonymousOwnerProof: async () => false }));
 
 vi.mock('@/lib/bot-protection', () => ({

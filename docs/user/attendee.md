@@ -59,7 +59,8 @@ The signed confirmation cookie works in the same browser. Signed-in attendees
 must match the registration account or its email using a verified account email.
 If your signed-in account does not match, the confirmation page asks you to sign
 out and reopen the link, or sign in with a matching account, before showing the
-verification and transfer controls.
+verification and transfer controls. If your sign-in identity cannot be resolved,
+these actions stay unavailable until your identity can be checked.
 A ticket transfer invalidates the previous holder’s confirmation link and cookie.
 Verification status responses mask the email username and show only the last
 four phone digits. Resends are limited to five requests per minute per IP,
