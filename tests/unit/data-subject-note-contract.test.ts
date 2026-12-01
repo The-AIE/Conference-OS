@@ -5,7 +5,8 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
-import { FIXED_REQUEST_NOTES, isFixedRequestNote, COPIED_IDENTITY_RETENTION_NOTE } from '@/lib/data-subject-rights/alias';
+import { RETENTION_REASONS, retentionNote } from "@/lib/data-subject-rights/retention";
+import { FIXED_REQUEST_NOTES, isFixedRequestNote } from '@/lib/data-subject-rights/alias';
 
 // Drift contract over every ledger note writer, including conditional branches.
 // The source determines formats, never the allowlist. Nonliteral slots are
@@ -32,11 +33,11 @@ function assertNoteFormats(module: string, text: string) {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return [...formats(node.left), ...formats(node.right)];
     if (ts.isStringLiteralLike(node)) return [node.text];
     if (ts.isConditionalExpression(node)) return [...formats(node.whenTrue), ...formats(node.whenFalse)];
-    if (module === 'erasure-orchestration' && ts.isTemplateExpression(node) && node.getText(source) === '`${notes} ${COPIED_IDENTITY_RETENTION_NOTE}`') {
-      const binding = checker.getSymbolAtLocation(node.templateSpans[1].expression)?.declarations?.[0];
+    if (module === 'erasure-orchestration' && ts.isCallExpression(node) && node.expression.getText(source) === 'retentionNote' && node.arguments.length === 2 && node.arguments[0].getText(source) === 'reason') {
+      const binding = checker.getSymbolAtLocation(node.expression)?.declarations?.[0];
       const declaration = binding && ts.isImportSpecifier(binding) ? binding.parent.parent.parent : undefined;
-      if (!binding || !ts.isImportSpecifier(binding) || binding.propertyName || !declaration || !ts.isImportDeclaration(declaration) || declaration.moduleSpecifier.getText(source) !== "'./alias'") throw new Error('Unreviewed copied-identity note binding');
-      return formats(node.templateSpans[0].expression).map(note => `${note} ${COPIED_IDENTITY_RETENTION_NOTE}`);
+      if (!binding || !ts.isImportSpecifier(binding) || binding.propertyName || !declaration || !ts.isImportDeclaration(declaration) || declaration.moduleSpecifier.getText(source) !== '"./retention"') throw new Error('Unreviewed retention note binding');
+      return formats(node.arguments[1]).flatMap(fallback => [fallback, ...RETENTION_REASONS.map(reason => retentionNote(reason, fallback))]);
     }
     if (ts.isTemplateExpression(node)) return [node.head.text + node.templateSpans.map(span => `0${span.literal.text}`).join('')];
     if (ts.isIdentifier(node)) {
@@ -102,8 +103,8 @@ it.each(['requests', 'alias'])('rejects unguarded note forwarding in %s', module
 
 it('rejects private slots replacing the exact copied-identity retention suffix', () => {
   const text = readFileSync('src/lib/data-subject-rights/erasure-orchestration.ts', 'utf8');
-  expect(() => assertNoteFormats('erasure-orchestration', text.replace("from './alias'", "from './other'"))).toThrow();
+  expect(() => assertNoteFormats('erasure-orchestration', text.replace('from "./retention"', 'from "./other"'))).toThrow();
   for (const replacement of ['subjectEmail', 'request.subjectEmail']) {
-    expect(() => assertNoteFormats('erasure-orchestration', text.replace('${COPIED_IDENTITY_RETENTION_NOTE}', '${' + replacement + '}'))).toThrow();
+    expect(() => assertNoteFormats('erasure-orchestration', text.replace("retentionNote(reason,", "retentionNote(" + replacement + ","))).toThrow();
   }
 });

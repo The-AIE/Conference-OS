@@ -11,12 +11,14 @@ import { requestTicketTransferLink } from '../register/transfer/actions';
 interface RequestTransferLinkProps {
   eventSlug: string;
   registrationId: string;
+  confirmationToken?: string | null;
   cutoffLabel: string;
 }
 
 export default function RequestTransferLink({
   eventSlug,
   registrationId,
+  confirmationToken,
   cutoffLabel,
 }: RequestTransferLinkProps) {
   const [isSending, setIsSending] = useState(false);
@@ -28,7 +30,7 @@ export default function RequestTransferLink({
     setIsSending(true);
     setMessage(null);
     setError(null);
-    const result = await requestTicketTransferLink({ eventSlug, registrationId });
+    const result = await requestTicketTransferLink({ eventSlug, registrationId, confirmationToken });
     setIsSending(false);
     if (result.error) setError(result.error);
     else setMessage(result.data?.message || 'Check your email for a secure link.');

@@ -10,11 +10,11 @@ const directory = "src/lib/data-subject-rights/";
 // Exact reviewed functions protect the claim, snapshot and terminal transition.
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
- "copied-identity": {"copiedEmailMatches":"966c4d776ffb45422fa43eb229467c48954c53a8eff2a9a3d7f266d07fe3561f","parentIdentityEmail":"5210cd9efd5ac61f8b9fb74d676146fe373674d4b990fba260104fe4a1d4a9d8","readContactRegistrations":"cb0b028841423fc09f4420f8a5c19d0706446bdb31d05f8b0fc384fdd89b5a67"},
- "erasure-discovery": { "discoverSubjectRows": "3751502ee0fffb108cd260e424cb627cd7427773f46b7988edf975e10d18859e", "readSubjectRows": "f11092311b0020994140ffa3be8be0020636b6af5c97b3570739c8220c99b4d5", "discoverErasure": "e0f1b749356653cb75be17fffde27517a4c23e5ebbd81c533694bea1d9826af7", "inspectErasureObservation": "fb63bd034989a610b3acb4348409b0d01b60e19410908223dde03ab1931b1bef", "erasureRowCount": "62a403b15b3b9666194c3503569ace7d171257c368c9e43a17574e33857463bd" },
- "erasure-pass": { "executeErasurePass": "a36840f753b6895ec889a775a656b710f641fd705fa13a10b6be669371e340a9" },
+ "copied-identity": {"copiedEmailMatches":"770bf11b4f25772047935571c04f8554859625524336a14debf07b0aac2ffb69","parentIdentityEmail":"ca91f0f85684c92fc22f26f63b42a895fa5bf5f95903583102e78a870b12fee4","readContactRegistrations":"a0cc1bfd8f6f9d28a2affee066bf86efa8e32f8df6d7b2b2c6b236422483d2a8"},
+ "erasure-discovery": { "discoverSubjectRows": "39ee47ad70eb3e68d6baff4fe0bbe7d814b8806f86e8ac95f875fbca665683c6", "readSubjectRows": "5b8341f930409fe52b26f8ab8ff0a39ed2bec87fd34b4cfd2edfeb1c87a12ef6", "discoverErasure": "dcddcede47cef0c28692b409cf4d0402356cb27e8823adbae48f0d84ee19f703", "inspectErasureObservation": "6bb418518877bed0776894a422f9c12f0f9d2b8e78951aaba53a626e0cd74b2c", "erasureRowCount": "62a403b15b3b9666194c3503569ace7d171257c368c9e43a17574e33857463bd" },
+ "erasure-pass": { "executeErasurePass": "aa616c12938ea838c54d7a2e9b03a28da89058c26e97abb641fe8c1e3111c829" },
  "erasure-orchestration": {
-"eraseDataSubject": "7389d0f874343924cd16bd21bc64dc821b101c9e60d12815e3bfb69cff73b4ff"
+"eraseDataSubject": "ab9f47f5d234ad90ff078f2d8f6573e39743d1e551969001d18e1172239df267"
  },
  "erasure-verification": {
   "verifyErasure": "b27f490289c80c5e62908fb3694139a88d20d43e67c81f7b0fac8e40f463aca3"
@@ -30,7 +30,7 @@ const contracts: Record<string, Record<string, string>> = {
  }
 };
 const imports: Record<string, string[]> = {
- "erasure-orchestration": ["./alias:erasureKeyBytes,COPIED_IDENTITY_RETENTION_NOTE", "./requests:createErasureRequest,completeErasureRequest,failErasureRequest", "./receipts:processReceipt", "./coverage:subjectCoverageContext", "./phone-lookup:subjectPhoneDigits", "./erasure-discovery:discoverErasure", "./erasure-pass:executeErasurePass", "./erasure-verification:verifyErasure", "./subject:anonymizeEmail,isAnonymizedEmail,isValidSubjectEmail,normalizeSubjectEmail,VolunteerWaiverErasureManualReviewError"],
+ "erasure-orchestration": ["./alias:erasureKeyBytes", "./retention:retentionReason,retentionNote", "./requests:createErasureRequest,completeErasureRequest,failErasureRequest", "./receipts:processReceipt", "./coverage:subjectCoverageContext", "./phone-lookup:subjectPhoneDigits", "./erasure-discovery:discoverErasure", "./erasure-pass:executeErasurePass", "./erasure-verification:verifyErasure", "./subject:anonymizeEmail,isAnonymizedEmail,isValidSubjectEmail,normalizeSubjectEmail,VolunteerWaiverErasureManualReviewError"],
  "erasure-verification": ["@prisma/client:Prisma", "./alias:canonicalLedgerDelta", "./requests:assertErasureClaim", "./erasure-discovery:discoverErasure,inspectErasureObservation", "./erasure-adapters:readErasureRows", "./subject:ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,ERASE_DATA_SUBJECT_TX_TIMEOUT_MS"],
 };
 function source(module: string) { return readFileSync(`${directory}${module}.ts`, "utf8"); }
@@ -54,19 +54,19 @@ function guard(module: string, text: string) {
 }
 it.each(Object.keys(contracts))("guards reviewed verification transitions in %s", module => guard(module, source(module)));
 it.each([
- ["copied-identity", "normalizeSubjectEmail(email) === normalizeSubjectEmail(parentEmail)", "true"],
+ ["copied-identity", "emailValueMatches(email, [parentEmail])", "true"],
  ["copied-identity", 'subjectKind: "REGISTRATION"', 'subjectKind: "SPEAKER"'],
  ["copied-identity", "seen.size >= 5000", "false"],
  ["copied-identity", "previous && isAnonymizedEmail(current)", "previous && true"],
  ["erasure-discovery", "registrationEmails[row.id] = parentIdentityEmail", "registrationEmails[row.id] = unreviewedIdentity"],
- ["erasure-pass", "identityEmail: observation.subject.registrationEmails?.[row.id]", "identityEmail: undefined"],
+ ["erasure-pass", "...(identityEmail ? { identityEmail } : {})", "...{}"],
  ["erasure-orchestration", "copiedIdentityRetained ||= observation.copiedIdentityRetained === true", "copiedIdentityRetained ||= false"],
  ["erasure-discovery", "throw new SubjectRowLimitError()", 'throw new Error("ERASURE_ROW_LIMIT_EXCEEDED")'],
  ["erasure-verification", '!observation.subject.clerkIds.includes(String(row.clerkUserId))', "true"],
  ["erasure-verification", '["Registration", "CfpSubmission"].includes(model)', 'model === "Registration"'],
  ["erasure-orchestration", "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"],
  ["erasure-orchestration", "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained ||= false"],
- ["erasure-orchestration", "This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request.", "Linked account rows under other addresses were retained."],
+ ["erasure-orchestration", "retentionNote(reason,", "retentionNote(undefined,"],
  ["erasure-verification", "sameSnapshot: true", "sameSnapshot: false"],
  ["erasure-verification", "inspectErasureObservation(tx, observation, true)", "inspectErasureObservation(tx, observation, false)"],
  ["erasure-verification", "ledgers.length !== observation.ledgerIds.length", "false"],

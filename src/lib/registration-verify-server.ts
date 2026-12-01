@@ -3,10 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { checkRateLimit } from '@/lib/rate-limit';
+import { logWarn } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
 import {
+  VERIFY_RESEND_COOLDOWN_MS,
+  VERIFY_RESEND_DAILY_CAP,
   buildEmailVerifyUrl,
   escapeVerifyEmailHtml,
   evaluateEmailVerification,
@@ -18,6 +22,7 @@ import {
 } from '@/lib/registration-verify';
 
 export type DeliveryStatus =
+  | 'limited'
   | 'sent'
   | 'skipped_unconfigured'
   | 'failed'
@@ -50,8 +55,10 @@ function publicOrigin(): string {
  */
 export async function issueAndSendContactVerification(input: {
   registrationId: string;
-  /** When true, only re-issue email. When 'phone', only phone. Default both. */
+  /** When email, only re-issue email. When 'phone', only phone. Default both. */
   channels?: 'email' | 'phone' | 'both';
+  /** Holder generation authorized by the resend action; omitted for initial issuance. */
+  expectedTransferCount?: number;
   now?: Date;
 }): Promise<IssueContactVerificationResult> {
   const now = input.now ?? new Date();
@@ -72,10 +79,55 @@ export async function issueAndSendContactVerification(input: {
       smsConsent: true,
       emailVerifiedAt: true,
       phoneVerifiedAt: true,
+      emailVerifyExpiresAt: true,
+      phoneVerifyExpiresAt: true,
+      transferCount: true,
       event: { select: { slug: true, name: true } },
     },
   });
   if (!registration) return result;
+  if (input.expectedTransferCount !== undefined &&
+      (registration.transferCount ?? 0) !== input.expectedTransferCount) return result;
+
+  // Reserve cooldown before daily capacity so concurrent losers do not spend it.
+  // Both windows belong to the current holder and use the existing limiter store.
+  const reserve = async (channel: 'email' | 'phone', hash: string, expiresAt: Date): Promise<'limited' | 'failed' | 'already_verified' | 'not_applicable' | null> => {
+    const email = channel === 'email';
+    const previous = email ? registration.emailVerifyExpiresAt : registration.phoneVerifyExpiresAt;
+    const key = `${registration.id}:${registration.transferCount ?? 0}`;
+    const cooldown = await checkRateLimit({
+      bucket: `public:verify-cooldown:${channel}`, key, limit: 1,
+      windowMs: VERIFY_RESEND_COOLDOWN_MS, now: now.getTime(), failOpenOnBackendError: false,
+    });
+    if (!cooldown.allowed) return cooldown.backendError ? 'failed' : 'limited';
+    const daily = await checkRateLimit({
+      bucket: `public:verify-issuance:${channel}`,
+      key,
+      limit: VERIFY_RESEND_DAILY_CAP,
+      windowMs: 24 * 60 * 60 * 1000,
+      now: now.getTime(),
+      failOpenOnBackendError: false,
+    });
+    if (!daily.allowed) return daily.backendError ? 'failed' : 'limited';
+    const updated = await prisma.registration.updateMany({
+      where: {
+        id: registration.id,
+        transferCount: registration.transferCount,
+        ...(email ? { emailVerifiedAt: null, emailVerifyExpiresAt: previous }
+          : { phoneVerifiedAt: null, phoneVerifyExpiresAt: previous }),
+      },
+      data: email ? { emailVerifyTokenHash: hash, emailVerifyExpiresAt: expiresAt }
+        : { phoneVerifyCodeHash: hash, phoneVerifyExpiresAt: expiresAt },
+    });
+    if (updated.count === 1) return null;
+    const latest = await prisma.registration.findUnique({
+      where: { id: registration.id },
+      select: { transferCount: true, emailVerifiedAt: true, phoneVerifiedAt: true },
+    });
+    if (!latest || latest.transferCount !== registration.transferCount) return 'not_applicable';
+    if (email ? latest.emailVerifiedAt : latest.phoneVerifiedAt) return 'already_verified';
+    return 'limited';
+  };
 
   const doEmail = channels === 'email' || channels === 'both';
   const doPhone = channels === 'phone' || channels === 'both';
@@ -85,34 +137,32 @@ export async function issueAndSendContactVerification(input: {
       result.email = 'already_verified';
     } else {
       const issued = issueEmailVerifyToken(now);
-      await prisma.registration.update({
-        where: { id: registration.id },
-        data: {
-          emailVerifyTokenHash: issued.tokenHash,
-          emailVerifyExpiresAt: issued.expiresAt,
-        },
-      });
-      result.emailExpiresAt = issued.expiresAt;
-
-      if (!isResendConfigured()) {
-        result.email = 'skipped_unconfigured';
+      const blocked = await reserve('email', issued.tokenHash, issued.expiresAt);
+      if (blocked) {
+        result.email = blocked;
       } else {
-        const link = buildEmailVerifyUrl(
-          publicOrigin(),
-          registration.event.slug,
-          issued.token
-        );
-        const eventName = escapeVerifyEmailHtml(registration.event.name);
-        const delivery = await sendEmail({
-          to: registration.email,
-          subject: `Verify your email for ${registration.event.name}`,
-          html: `<p>Thanks for registering for <strong>${eventName}</strong>.</p><p><a href="${link}">Confirm your email address</a></p><p>This single-use link expires ${escapeVerifyEmailHtml(issued.expiresAt.toUTCString())}. If you did not register, you can ignore this message.</p>`,
-          text: `Thanks for registering for ${registration.event.name}. Confirm your email: ${link}\nThis single-use link expires ${issued.expiresAt.toUTCString()}.`,
-          idempotencyKey: `email-verify:${registration.id}:${issued.tokenHash.slice(0, 16)}`,
-        });
-        if (delivery.success) result.email = 'sent';
-        else if (delivery.skipped) result.email = 'skipped_unconfigured';
-        else result.email = 'failed';
+        result.emailExpiresAt = issued.expiresAt;
+
+        if (!isResendConfigured()) {
+          result.email = 'skipped_unconfigured';
+        } else {
+          const link = buildEmailVerifyUrl(
+            publicOrigin(),
+            registration.event.slug,
+            issued.token
+          );
+          const eventName = escapeVerifyEmailHtml(registration.event.name);
+          const delivery = await sendEmail({
+            to: registration.email,
+            subject: `Verify your email for ${registration.event.name}`,
+            html: `<p>Thanks for registering for <strong>${eventName}</strong>.</p><p><a href="${link}">Confirm your email address</a></p><p>This single-use link expires ${escapeVerifyEmailHtml(issued.expiresAt.toUTCString())}. If you did not register, you can ignore this message.</p>`,
+            text: `Thanks for registering for ${registration.event.name}. Confirm your email: ${link}\nThis single-use link expires ${issued.expiresAt.toUTCString()}.`,
+            idempotencyKey: `email-verify:${registration.id}:${issued.tokenHash.slice(0, 16)}`,
+          });
+          if (delivery.success) result.email = 'sent';
+          else if (delivery.skipped) result.email = 'skipped_unconfigured';
+          else result.email = 'failed';
+        }
       }
     }
   }
@@ -128,29 +178,32 @@ export async function issueAndSendContactVerification(input: {
       result.phone = 'already_verified';
     } else {
       const issued = issuePhoneVerifyCode(now);
-      await prisma.registration.update({
-        where: { id: registration.id },
-        data: {
-          phoneVerifyCodeHash: issued.codeHash,
-          phoneVerifyExpiresAt: issued.expiresAt,
-        },
-      });
-      result.phoneExpiresAt = issued.expiresAt;
-
-      if (!isTwilioConfigured()) {
-        result.phone = 'skipped_unconfigured';
+      const blocked = await reserve('phone', issued.codeHash, issued.expiresAt);
+      if (blocked) {
+        result.phone = blocked;
       } else {
-        const delivery = await sendSms({
-          to: consentedPhone,
-          body: `Your ${registration.event.name} verification code is ${issued.code}. It expires in 15 minutes. If you did not register, ignore this message.`,
-        });
-        if (delivery.success) result.phone = 'sent';
-        else if (delivery.skipped) result.phone = 'skipped_unconfigured';
-        else result.phone = 'failed';
+        result.phoneExpiresAt = issued.expiresAt;
+
+        if (!isTwilioConfigured()) {
+          result.phone = 'skipped_unconfigured';
+        } else {
+          const delivery = await sendSms({
+            to: consentedPhone,
+            body: `Your ${registration.event.name} verification code is ${issued.code}. It expires in 15 minutes. If you did not register, ignore this message.`,
+          });
+          if (delivery.success) result.phone = 'sent';
+          else if (delivery.skipped) result.phone = 'skipped_unconfigured';
+          else result.phone = 'failed';
+        }
       }
     }
   }
 
+  if (!input.channels && [result.email, result.phone].some(status => status === 'limited' || status === 'failed')) {
+    logWarn('Initial contact verification unavailable', {
+      scope: 'registration-verify', email: result.email, phone: result.phone,
+    });
+  }
   return result;
 }
 

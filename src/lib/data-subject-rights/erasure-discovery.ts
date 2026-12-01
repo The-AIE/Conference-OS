@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readAll } from "./paged-scan";
 import { isDeepStrictEqual } from "node:util";
 import { discoverLedgerIds, subjectLedgerKey } from "./alias";
 import { coverageRowMatches, contactOwnsDependents, harvestSubjectCoverage, subjectCoverageContext, type CoverageContext } from "./coverage";
@@ -12,7 +13,7 @@ import { canonicalReceiptDelta } from "./receipts";
 import { planErasure, type ErasureDelta } from "./erasure-plan";
 import { readErasureRows, type ErasureRow } from "./erasure-adapters";
 import { VolunteerWaiverErasureManualReviewError, type DataSubjectDb } from "./subject";
-import { readContactRegistrations, parentIdentityEmail } from "./copied-identity";
+import { readContactRegistrations, parentIdentityEmail, copiedEmailMatches } from "./copied-identity";
 export const ERASURE_POLICIES = Object.freeze([...PRIMARY_MODELS, ...COVERAGE_MODELS].sort((a, b) => a.model.localeCompare(b.model)));
 // These projections contain raw third-party values. Keep them in memory only: never
 // persist, log, or return them as a job step result (P5 / lane 489e).
@@ -25,7 +26,7 @@ export type ErasureObservation = {
   subject: CoverageContext; ids: Readonly<Record<string, readonly string[]>>; ledgerIds: readonly string[];
   retained: readonly RetainedErasureRow[];
 };
-export type ErasureTarget = { model: string; row: ErasureRow; delta: ErasureDelta };
+export type ErasureTarget = { model: string; row: ErasureRow; delta: ErasureDelta; identityEmail?: string };
 /** Distinguishes the shared discovery budget from provider or database failures. */
 export class SubjectRowLimitError extends Error {
   constructor() { super("ERASURE_ROW_LIMIT_EXCEEDED"); }
@@ -40,7 +41,7 @@ function freeze<T>(value: T): T {
 }
 /** Shared indexed discovery for fixed-identity erasure and export. */
 export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageContext, maxRows = 5000, passReceiptIds: readonly string[] = []) {
-  const subject = subjectCoverageContext({ subjectEmail: input.subjectEmail, phones: input.phones, clerkIds: input.clerkIds });
+  const subject = { ...subjectCoverageContext({ subjectEmail: input.subjectEmail, phones: input.phones, clerkIds: input.clerkIds }), contactEmails: input.contactEmails };
   if (!Number.isSafeInteger(maxRows) || maxRows < 1 || maxRows > 5000) throw new Error("Invalid erasure pass budget");
   let phoneOnlyRetained = false, copiedIdentityRetained = false;
   const candidates = new Set<string>();
@@ -50,18 +51,18 @@ export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageCont
     if (candidates.size > maxRows) throw new SubjectRowLimitError();
   };
   const options = { onCopiedIdentityMismatch: () => { copiedIdentityRetained = true; }, excludePhoneOnly: true, onPhoneOnly: () => { phoneOnlyRetained = true; }, onCandidate };
-  const primary = await harvestSubjectCoverage(db, subject, { ...options, models: PRIMARY_MODELS.filter(s => !s.ownedVia) });
+  const registrationEmails: Record<string, string> = {}, cfpEmails: Record<string, string> = {};
+  const primary = await harvestSubjectCoverage(db, subject, { ...options, models: PRIMARY_MODELS.filter(s => !s.ownedVia),
+    onOwnedRow: (model, row) => {
+      if (model === "Registration") registrationEmails[row.id] = parentIdentityEmail(row.email, input.registrationEmails?.[row.id], subject.subjectEmail);
+      if (model === "CfpSubmission") cfpEmails[row.id] = parentIdentityEmail(row.email, input.cfpEmails?.[row.id], subject.subjectEmail);
+    },
+  });
   subject.registrationIds = primary.idsByDelegate.registration ?? [];
-  const registrations = await readErasureRows(db, "Registration", subject.registrationIds);
-  if (registrations.length !== subject.registrationIds.length) throw new Error("ERASURE_INCOMPLETE_READ");
-  subject.registrationEmails = Object.fromEntries(registrations.map(row => [row.id,
-    parentIdentityEmail(row.email, input.registrationEmails?.[row.id], subject.subjectEmail)]));
-  subject.contactRegistrations = await readContactRegistrations(db, subject.registrationIds, onCandidate);
+  subject.registrationEmails = registrationEmails;
   subject.cfpIds = primary.idsByDelegate.cfpSubmission ?? [];
-  const submissions = await readErasureRows(db, "CfpSubmission", subject.cfpIds);
-  if (submissions.length !== subject.cfpIds.length) throw new Error("ERASURE_INCOMPLETE_READ");
-  subject.cfpEmails = Object.fromEntries(submissions.map(row => [row.id,
-    parentIdentityEmail(row.email, input.cfpEmails?.[row.id], subject.subjectEmail)]));
+  subject.cfpEmails = cfpEmails;
+  subject.contactRegistrations = await readContactRegistrations(db, subject.registrationIds, onCandidate);
   subject.volunteerIds = primary.idsByDelegate.volunteerProfile ?? [];
   const rest = await harvestSubjectCoverage(db, subject, { ...options, models: [...PRIMARY_MODELS.filter(s => s.ownedVia), ...COVERAGE_MODELS] });
   const ids = Object.fromEntries(ERASURE_POLICIES.map(s => [s.model, [...primary.idsByDelegate[s.delegate] ?? [], ...rest.idsByDelegate[s.delegate] ?? []]]));
@@ -70,23 +71,19 @@ export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageCont
 /** Read-only discovery. The pass binds email/account to the claim and re-reads rows;
  * retained projections are trusted in-memory continuity evidence, never external input. */
 export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = [], maxRows = 5000, options: { sameSnapshot?: boolean; passReceiptIds?: readonly string[] } = {}): Promise<ErasureObservation> {
-  const { subject, ids, phoneOnlyRetained, copiedIdentityRetained, onCandidate } = await discoverSubjectRows(db, { ...input, cfpEmails: Object.fromEntries(retained.filter(row => row.model === "CfpSubmission" && row.identityEmail).map(row => [row.id, row.identityEmail!])), registrationEmails: Object.fromEntries(retained.filter(row => row.model === "Registration" && row.identityEmail).map(row => [row.id, row.identityEmail!])) }, maxRows, options.passReceiptIds);
+  const { subject, ids, phoneOnlyRetained, copiedIdentityRetained, onCandidate } = await discoverSubjectRows(db, { ...input, contactEmails: Object.fromEntries(retained.filter(row => row.model === "CrmContact" && row.identityEmail).map(row => [row.id, row.identityEmail!])), cfpEmails: Object.fromEntries(retained.filter(row => row.model === "CfpSubmission" && row.identityEmail).map(row => [row.id, row.identityEmail!])), registrationEmails: Object.fromEntries(retained.filter(row => row.model === "Registration" && row.identityEmail).map(row => [row.id, row.identityEmail!])) }, maxRows, options.passReceiptIds);
   const ledgerIds = [...new Set(await discoverLedgerIds(db, subject.subjectEmail))].sort();
   ledgerIds.forEach(id => onCandidate("DataSubjectRequest", id));
   const key = subjectLedgerKey(subject.subjectEmail);
   for (const model of ["AuditLog", "DomainEvent"] as const) {
     const candidates = await findReceiptIds(db, model, key);
     if (model === "AuditLog") for (let offset = 0; offset < ledgerIds.length; offset += 100) {
-      let cursor: string | undefined;
-      for (;;) {
-        const page = await db.auditLog.findMany({ where: { entityType: "DataSubjectRequest", entityId: { in: ledgerIds.slice(offset, offset + 100) }, action: { in: [...DATA_SUBJECT_PROCESS_ACTIONS] } },
-          orderBy: { id: "asc" }, take: 100, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
-        if (!Array.isArray(page) || page.some(r => !r.id || r.id === cursor)) throw new Error("Invalid receipt discovery");
-        page.forEach(r => onCandidate(model, r.id));
-        candidates.push(...page.map(r => r.id));
-        if (page.length < 100) break;
-        cursor = page[page.length - 1].id;
-      }
+      await readAll({ findMany: args => db.auditLog.findMany(args as Parameters<DataSubjectDb["auditLog"]["findMany"]>[0]) }, { model },
+        { entityType: "DataSubjectRequest", entityId: { in: ledgerIds.slice(offset, offset + 100) }, action: { in: [...DATA_SUBJECT_PROCESS_ACTIONS] } }, row => {
+          onCandidate(model, row.id);
+          candidates.push(row.id);
+          return false;
+        });
     }
     candidates.forEach(id => onCandidate(model, id));
     const rows = await readErasureRows(db, model, candidates);
@@ -123,26 +120,32 @@ export async function readSubjectRows(db: DataSubjectDb, observation: Pick<Erasu
     if (requiredIds && requiredIds[model].some(id => !readIds.has(id))) throw new Error("ERASURE_INCOMPLETE_READ");
     current.set(model, rows);
   }
-  const context = { ...observation.subject, phones: [], registrationIds: [] as string[], cfpIds: [] as string[], volunteerIds: [] as string[] };
+  const contactEmails: Record<string, string> = {};
+  const context = { ...observation.subject, contactEmails, phones: [], registrationIds: [] as string[], cfpIds: [] as string[], volunteerIds: [] as string[] };
   const cfpEmails: Record<string, string> = {}, registrationEmails: Record<string, string> = {};
   context.cfpEmails = cfpEmails;
   context.registrationEmails = registrationEmails;
   context.contactRegistrations = {};
   const contacts: string[] = [];
   for (const model of roots) {
-   if (model === "CrmContact") context.contactRegistrations = await readContactRegistrations(db, context.registrationIds);
+   if (model === "CrmContact") context.contactRegistrations = requiredIds ? observation.subject.contactRegistrations ?? {} : await readContactRegistrations(db, context.registrationIds);
    for (const row of current.get(model) ?? []) {
     const spec = ERASURE_POLICIES.find(s => s.model === model)!;
     if (!coverageRowMatches(spec, row, context)) throw new Error("Erasure ownership changed");
     if (model === "Registration") {
       context.registrationIds.push(row.id);
       registrationEmails[row.id] = parentIdentityEmail(row.email, observation.subject.registrationEmails?.[row.id], context.subjectEmail);
+      if (observation.subject.registrationEmails?.[row.id] && !copiedEmailMatches(registrationEmails[row.id], observation.subject.registrationEmails[row.id])) throw new Error("Erasure ownership changed");
     }
     if (model === "CfpSubmission") {
       context.cfpIds.push(row.id);
       cfpEmails[row.id] = parentIdentityEmail(row.email, observation.subject.cfpEmails?.[row.id], context.subjectEmail);
+      if (observation.subject.cfpEmails?.[row.id] && !copiedEmailMatches(cfpEmails[row.id], observation.subject.cfpEmails[row.id])) throw new Error("Erasure ownership changed");
     }
-    if (model === "CrmContact" && contactOwnsDependents(row, context)) contacts.push(row.id);
+    if (model === "CrmContact" && contactOwnsDependents(row, context)) {
+      contacts.push(row.id);
+      contactEmails[row.id] = parentIdentityEmail(row.email, observation.subject.contactEmails?.[row.id], context.subjectEmail, row.id);
+    }
     if (model === "VolunteerProfile") context.volunteerIds.push(row.id);
   }
   }
@@ -168,7 +171,8 @@ export async function inspectErasureObservation(db: DataSubjectDb, observation: 
       if (spec.ownedVia || !prior || !Object.entries(prior.projection).every(([field, value]) => isDeepStrictEqual(row[field], value))) throw new Error("Erasure ownership changed");
       delta = {};
     }
-    targets.push({ model: spec.model, row, delta });
+    const identities = spec.model === "Registration" ? context.registrationEmails : spec.model === "CfpSubmission" ? context.cfpEmails : spec.model === "CrmContact" ? context.contactEmails : undefined;
+    targets.push({ model: spec.model, row, delta, ...(identities?.[row.id] ? { identityEmail: identities[row.id] } : {}) });
   }
   return targets;
 }

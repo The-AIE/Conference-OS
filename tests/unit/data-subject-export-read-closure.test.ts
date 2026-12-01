@@ -7,7 +7,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 const source = () => readFileSync("src/lib/data-subject-rights/export-read.ts", "utf8");
 const imports: Record<string, readonly string[]> = {
-  "./copied-identity": ["copiedEmailMatches"],
+  "./copied-identity": ["COPIED_REGISTRATION_MODELS", "copiedEmailMatches"],
   "@/lib/identity/provider": ["findUserIdsWithVerifiedEmail"],
   "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "isValidSubjectEmail", "normalizeSubjectEmail", "subjectEmailLookupValues"],
   "./coverage": ["coverageRowMatches", "subjectCoverageContext"],

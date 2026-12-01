@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eraseDataSubject, exportDataSubject } from "@/lib/data-subject-rights";
+import { RETENTION_CODES, retentionNote, retentionReason } from "@/lib/data-subject-rights/retention";
 import { EXPORT_POLICIES } from "@/lib/data-subject-rights/export-fields";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { database, email, fixture, policies } from "./erasure-pass-fixture";
@@ -55,4 +56,32 @@ it("public export and erasure dispatch the same personal catalog model set", asy
   expect(erased.rows(spec.delegate).find(row => row.id === "neighbor")).toEqual(fixture(spec.model, true).row);
  }
  expect(vi.mocked(findUserIdsWithVerifiedEmail)).toHaveBeenCalledWith(email);
+});
+
+// Full sentences are independently pinned by data-subject-retention.test.ts on main.
+it.each(Array.from({ length: 16 }, (_, mask) => mask))("public completion preserves every retained flag combination %s", async mask => {
+  const codes = RETENTION_CODES.filter((_, bit) => mask & (1 << bit));
+  const reason = retentionReason(codes);
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(codes.includes("UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY") ? ["unsupported-provider-id"] : []);
+  const registration = { ...fixture("Registration").row, clerkUserId: codes.includes("UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED") ? "user_Other" : null };
+  const copy = { ...fixture("VirtualRegistration", true).row, registrationId: "subject" };
+  const phone = { ...fixture("ScholarshipApplication", true).row, registrationId: null, phone: "5551234567" };
+  const state = database({ registration: [registration],
+    virtualRegistration: codes.includes("COPIED_IDENTITY_ROWS_RETAINED") ? [copy] : [],
+    scholarshipApplication: codes.includes("PHONE_ONLY_ROWS_RETAINED") ? [phone] : [],
+  });
+  const snapshots: { isolation: string; status: unknown }[] = [];
+  state.control.afterCommit = isolation => snapshots.push({ isolation, status: state.rows("dataSubjectRequest")[0]?.status });
+  const result = await eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" });
+  expect(result).toMatchObject({ status: "COMPLETED", reason });
+  expect(state.rows("registration")[0]).toMatchObject(fixture("Registration").terminal);
+  expect(state.rows("virtualRegistration")).toEqual(codes.includes("COPIED_IDENTITY_ROWS_RETAINED") ? [copy] : []);
+  expect(state.rows("scholarshipApplication")).toEqual(codes.includes("PHONE_ONLY_ROWS_RETAINED") ? [phone] : []);
+  expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "COMPLETED", notes: retentionNote(reason, "Erasure completed after catalog verification.") });
+  expect(state.rows("auditLog").at(-1)?.diff).toMatchObject({ status: "COMPLETED", ...(reason ? { reason } : {}) });
+  expect(state.rows("domainEvent")[0].payload).toMatchObject({ status: "COMPLETED", ...(reason ? { reason } : {}) });
+  expect(snapshots).toEqual([
+    { isolation: "Serializable", status: "PROCESSING" }, { isolation: "Serializable", status: "PROCESSING" },
+    { isolation: "RepeatableRead", status: "PROCESSING" }, { isolation: "Serializable", status: "COMPLETED" },
+  ]);
 });

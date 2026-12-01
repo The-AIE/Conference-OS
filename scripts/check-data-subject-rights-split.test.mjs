@@ -327,8 +327,8 @@ const INTENDED_DECLARATION_CHANGES = {
   "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
   // Historical guard still needs this helper; its comment now identifies the active collector.
   "subject.ts:findSubjectRegistrations": "c7a210f7149b3bf3e3e4d98b1f80a6f5191bbfab75e7653337313e9fad10ee2c",
-  // M2 exposes the fixed retained-account reason in the operator result.
-  "subject.ts:EraseDataSubjectResult": "58a252b4bb26a705367ffd124a20ab1a4089abd3d5a92e995697d38d847912bf",
+  // Retained reasons reference independently validated codes in the operator result.
+  "subject.ts:EraseDataSubjectResult": "9e7060963856a02bc75da974dff244587814da27484938faa5d4d8baa7a30178",
   // P5 resolves the exact entry bridge to the live catalog orchestration body.
   "erase.ts:eraseDataSubject": ERASURE_ACTIVATION.sha256,
   // PR 3 activates projected exports with atomic completion and no history writes.
@@ -442,8 +442,8 @@ test("the live guard rejects unlisted declarations in unchanged and activated mo
 test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
   for (const [fileName, oldText, newText] of [
     ["subject.ts", "catalog orchestrator, and public export uses the collector.", "legacy erasure, and public export uses the collector."],
-    ["subject.ts", "reason?: 'PHONE_ONLY_ROWS_RETAINED'", "reason?: 'UNREVIEWED_RETAINED_CODE'"],
-    ["subject.ts", "'COPIED_IDENTITY_ROWS_RETAINED'", "'UNREVIEWED_COPIED_REASON'"],
+    ["subject.ts", 'reason?: RetentionReason', "reason?: 'UNREVIEWED_RETAINED_CODE'"],
+    ["subject.ts", 'reason?: RetentionReason', 'reason?: UnreviewedReason'],
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
     ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
@@ -466,7 +466,7 @@ test("the live guard rejects loss of verification account-retention evidence", (
   for (const [before, after] of [
     ["unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained ||= false"],
     ["unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"],
-    ["This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request.", "Linked account rows under other addresses were retained."],
+    ["retentionNote(reason,", "retentionNote(undefined,"],
   ]) {
     const files = liveFiles().map(file => file.name === "erase.ts" ? { ...file, text: file.text.replace(before, after) } : file);
     assert.ok(files.find(file => file.name === "erase.ts").text.includes(after));

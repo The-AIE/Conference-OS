@@ -304,3 +304,12 @@ it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "Medi
   const field = model === "SessionSignup" ? "name" : "firstName";
   expect((await collectSubjectExport(state.db, { subjectEmail: email })).models[model][0][field]).toBe(state.tables[delegate][0][field]);
 });
+
+it("exports a directly owned CRM contact created before its registration transfer", async () => {
+  const state = setup("CrmContact");
+  state.tables.registration = [{ ...exportRow("Registration"), transferredAt: date }];
+  state.tables.crmContact[0].createdAt = new Date(date.getTime() - 1000);
+  state.tables.crmContactLink = [{ ...exportRow("CrmContactLink"), contactId: state.tables.crmContact[0].id, subjectKind: "REGISTRATION", subjectId: "subject" }];
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  expect(result.models.CrmContact[0].firstName).toBe(state.tables.crmContact[0].firstName);
+});

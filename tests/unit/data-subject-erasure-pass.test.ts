@@ -405,3 +405,15 @@ it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "Medi
  await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("ownership changed");
  expect(state.rows(spec.delegate)).toEqual(before);
 });
+
+it("harvests parent identities once and reuses contact links only in the same snapshot", async () => {
+ const state = setup();
+ const observation = await discoverErasure(state.db, subject);
+ for (const delegate of ["registration", "cfpSubmission"]) expect(state.calls.filter(c => c.delegate === delegate && c.method === "findMany")).toHaveLength(1);
+ const linkScans = () => state.calls.filter(c => c.delegate === "crmContactLink" && c.method === "findMany" && "subjectKind" in (c.args.where as object)).length;
+ expect(linkScans()).toBe(1);
+ await inspectErasureObservation(state.db, observation, true);
+ expect(linkScans()).toBe(1);
+ await executeErasurePass(state.db, observation, state.claim);
+ expect(linkScans()).toBe(2);
+});
