@@ -28,11 +28,16 @@ test("maintenance inventory rejects a raw client and a missing policy consumer",
     assert.throws(() => inventory({ ...original, [file]: original[file] + "\nnew pg.Client({ connectionString: url });" }));
   }
 });
+function assertGuide(text, file) {
+  for (const phrase of ["migration ledger, rehearsal rollback, DSAR index verifier", "disposable-stamp guard, and rehearsal initializer", "certificate chain and the URL's DNS name or IP address", "sslmode=require&sslaccept=strict", "no separate Prisma URL is required"])
+    assert.ok(text.includes(phrase), `${file}: ${phrase}`);
+  assert.doesNotMatch(text, /Both maintenance clients|two Node `pg` maintenance clients|DNS targets also\s+verify hostnames|use a separate Prisma config/);
+}
 test("deployment guides describe the full inventory and exact identity policy", () => {
-  for (const file of ["docs/DEPLOYMENT.md", "docs/user/self-hosting.md"]) {
-    const text = readFileSync(file, "utf8");
-    for (const phrase of ["migration ledger, rehearsal rollback, DSAR index verifier", "disposable-stamp guard, and rehearsal initializer", "certificate chain and the URL's DNS name or IP address", "sslmode=require&sslaccept=strict", "no separate Prisma URL is required"])
-      assert.ok(text.includes(phrase), `${file}: ${phrase}`);
-    assert.doesNotMatch(text, /Both maintenance clients|two Node `pg` maintenance clients|DNS targets also verify hostnames|use a separate Prisma config/);
-  }
+  for (const file of ["docs/DEPLOYMENT.md", "docs/user/self-hosting.md"]) assertGuide(readFileSync(file, "utf8"), file);
+});
+test("documentation guard refuses retained contradictory claims including wrapped lines", () => {
+  const text = readFileSync("docs/DEPLOYMENT.md", "utf8");
+  for (const oldClaim of ["Both maintenance clients", "two Node `pg` maintenance clients", "DNS targets also\nverify hostnames", "use a separate Prisma config"])
+    assert.throws(() => assertGuide(`${text}\n${oldClaim}`, "negative fixture"));
 });
