@@ -4,7 +4,7 @@
  */
 "use client";
 
-import { UNPAID_ORDER_HOLD_NOTICE, CANCELLED_GROUP_PAYMENT_NOTICE } from "../inventory-policy";
+import { UNPAID_ORDER_HOLD_NOTICE, CANCELLED_GROUP_PAYMENT_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

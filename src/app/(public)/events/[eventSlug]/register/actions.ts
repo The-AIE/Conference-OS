@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { UNPAID_ORDER_HOLD_MS } from './inventory-policy';
+import { UNPAID_ORDER_HOLD_MS } from '@/lib/ticketing/inventory-policy';
 import { createLogger } from "@/lib/logger";
 import { applyDiscountCents } from '@/lib/ticket-price';
 import { prisma } from '@/lib/db';

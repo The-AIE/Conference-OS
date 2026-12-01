@@ -18,3 +18,25 @@ export function inventoryHoldCutoffs(now: Date) {
 }
 export const CANCELLED_GROUP_PAYMENT_NOTICE =
   "This group order is cancelled and its seats are not confirmed. If you paid, contact the organizer to check whether your refund has succeeded, is pending, or needs manual reconciliation.";
+
+export function effectiveInventoryExpiresAt(registration: {
+  createdAt: Date;
+  inventoryExpiresAt: Date | null;
+}): Date {
+  const createdAt = registration.createdAt.getTime();
+  return new Date(Math.min(
+    registration.inventoryExpiresAt?.getTime() ?? createdAt + LEGACY_PENDING_HOLD_MS,
+    createdAt + UNPAID_ORDER_HOLD_MS,
+  ));
+}
+
+
+// Each window is an alternative way a PENDING row can still own inventory.
+// Both query adapters consume these same bounds; null means a legacy row.
+export function pendingHoldWindows(now: Date) {
+  const { unpaidHoldCutoff, legacyHoldCutoff } = inventoryHoldCutoffs(now);
+  return [
+    { createdAfter: unpaidHoldCutoff, expiresAfter: now },
+    { createdAfter: new Date(Math.max(unpaidHoldCutoff.getTime(), legacyHoldCutoff.getTime())), expiresAfter: null },
+  ];
+}

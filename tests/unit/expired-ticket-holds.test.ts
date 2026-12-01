@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ updateMany: vi.fn(), invalidate: vi.fn(), even
 vi.mock("@/lib/db", () => ({ prisma: { event: { findMany: mocks.eventFindMany }, registration: { updateMany: mocks.updateMany }, $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({ registration: { updateMany: mocks.updateMany } }) } }));
 vi.mock("next/cache", () => ({ revalidateTag: mocks.invalidate }));
 import { expiredTicketHolds } from "@/inngest/expired-ticket-holds";
-import { UNPAID_ORDER_HOLD_MINUTES, UNPAID_ORDER_HOLD_NOTICE, CANCELLED_GROUP_PAYMENT_NOTICE, inventoryHoldCutoffs } from "@/app/(public)/events/[eventSlug]/register/inventory-policy";
+import { UNPAID_ORDER_HOLD_MINUTES, UNPAID_ORDER_HOLD_NOTICE, CANCELLED_GROUP_PAYMENT_NOTICE, inventoryHoldCutoffs } from "@/lib/ticketing/inventory-policy";
 
 // Exercise the registered handler with real cleanup and cache invalidation.
 type Sweep = { fn: (context: { step: { run: (id: string, work: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown> };

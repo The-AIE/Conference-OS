@@ -102,6 +102,10 @@ export async function GET(request: NextRequest) {
       );
     if (order.status !== "PENDING")
       return fail("This group order can no longer be paid");
+    // Provider lookup may cross the deadline; check the clock after it returns.
+    const existing = order.stripeCheckoutSessionId
+      ? await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId)
+      : null;
     const reservationDeadline = order.seats.reduce<Date | null>(
       (earliest, seat) => {
         const deadline = seat.registration ? effectiveInventoryExpiresAt(seat.registration) : null;
@@ -121,15 +125,16 @@ export async function GET(request: NextRequest) {
       )
     ) {
       if (order.stripeCheckoutSessionId) {
-        const existing = await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId);
-        if (existing.status === "complete" && existing.payment_status === "paid") {
+        if (existing?.status === "complete" && existing.payment_status === "paid") {
           return NextResponse.redirect(`${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`);
         }
-        if (existing.status === "open") await stripe.checkout.sessions.expire(order.stripeCheckoutSessionId);
+        if (existing?.status === "open") await stripe.checkout.sessions.expire(order.stripeCheckoutSessionId);
       }
       await runInventoryTransactionWithClient(prisma, async tx => {
         const expired = await tx.groupOrder.updateMany({
-          where: { id: order.id, status: "PENDING" },
+          // A session linked after our read has not been closed. Leave that
+          // order pending so a retry can close it before expiring inventory.
+          where: { id: order.id, status: "PENDING", stripeCheckoutSessionId: order.stripeCheckoutSessionId },
           data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
         });
         if (expired.count === 1) await tx.registration.updateMany({
@@ -140,10 +145,7 @@ export async function GET(request: NextRequest) {
       invalidatePublicTicketRemainingCounts();
       return fail("The group seat hold expired; create a new order");
     }
-    if (order.stripeCheckoutSessionId) {
-      const existing = await stripe.checkout.sessions.retrieve(
-        order.stripeCheckoutSessionId,
-      );
+    if (existing) {
       if (existing.status === "open" && existing.url)
         return NextResponse.redirect(existing.url);
       // Stripe paid but webhook may not have flipped paymentStatus yet —

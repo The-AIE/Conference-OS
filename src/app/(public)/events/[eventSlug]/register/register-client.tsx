@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { UNPAID_ORDER_HOLD_NOTICE } from "./inventory-policy";
+import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';

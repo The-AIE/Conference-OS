@@ -506,3 +506,48 @@ it('does not cancel seats when payment wins the checkout-expiry race (#524)', as
   await GET(checkoutRequest());
   expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
 });
+
+
+it.each([30 * 60_000 - 1, 30 * 60_000, 30 * 60_000 + 1, 60 * 60_000 - 1, 60 * 60_000, 60 * 60_000 + 1])('respects the hold boundary on a cancel-url repeat click at %i ms (#524)', async age => {
+  vi.useFakeTimers();
+  try {
+    const start = new Date('2026-12-01T12:00:00Z');
+    vi.setSystemTime(start.getTime() + age);
+    const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_boundary' });
+    for (const seat of order.seats) { seat.registration.createdAt = start; seat.registration.inventoryExpiresAt = new Date(start.getTime() + 3600_000); }
+    mocks.groupOrderFindUnique.mockResolvedValue(order);
+    mocks.sessionRetrieve.mockResolvedValue({ status: 'open', url: 'https://checkout.stripe.test/boundary' });
+    mocks.sessionExpire.mockResolvedValue({ status: 'expired' });
+    const response = await GET(checkoutRequest());
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    if (age < 3600_000) {
+      expect(response.headers.get('location')).toBe('https://checkout.stripe.test/boundary');
+      expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.sessionExpire).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.sessionExpire).toHaveBeenCalledWith('cs_boundary');
+      expect(mocks.groupOrderUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'EXPIRED', paymentStatus: 'EXPIRED' } }));
+    }
+  } finally { vi.useRealTimers(); }
+});
+it('rechecks the deadline after retrieving a live session (#524)', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+    const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_slow' });
+    for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 3600_000 + 1);
+    mocks.groupOrderFindUnique.mockResolvedValue(order);
+    mocks.sessionRetrieve.mockImplementation(async () => { vi.advanceTimersByTime(2); return { status: 'open', url: 'https://checkout.stripe.test/slow' }; });
+    mocks.sessionExpire.mockResolvedValue({ status: 'expired' });
+    expect(new URL((await GET(checkoutRequest())).headers.get('location')!).searchParams.get('error')).toBe('The group seat hold expired; create a new order');
+    expect(mocks.sessionExpire).toHaveBeenCalledWith('cs_slow');
+  } finally { vi.useRealTimers(); }
+});
+it.each([-1, 0, 1])('never submits a new session near Stripe minimum at offset %i (#524)', async offset => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 30 * 60_000 + offset);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  await GET(checkoutRequest());
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled();
+});

@@ -13,6 +13,11 @@ import {
 } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 
+import { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
+import { activePendingWhere, expiredPendingWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { getDiscountCodePageWithClient } from '@/lib/ticketing-data';
+import { parseDiscountCodeQuery } from '@/lib/ticketing-query';
+
 const HOUR = 60 * 60 * 1000;
 
 describeWithPostgres("unpaid order inventory holds (#524)", (getDb) => {
@@ -119,4 +124,24 @@ describeWithPostgres("unpaid order inventory holds (#524)", (getDb) => {
       }
     });
   }
+  it('agrees across pure, Prisma and SQL hold policies before, at and after every cutoff (#524)', async () => {
+    const db = getDb().client;
+    for (const kind of ['ceiling', 'explicit', 'legacy'] as const) {
+      const f = await fixture('invoice', kind === 'ceiling' ? HOUR : kind === 'legacy' ? 45 * 60_000 : 10 * 60_000);
+      const discount = await db.discountCode.create({ data: { eventId: f.scope.eventId, code: `BOUNDARY-${randomUUID()}`, discountPercent: 10 } });
+      const row = await db.registration.update({ where: { id: f.row.id }, data: { discountCodeId: discount.id,
+        inventoryExpiresAt: kind === 'legacy' ? null : kind === 'explicit' ? f.now : f.row.inventoryExpiresAt } });
+      expect(effectiveInventoryExpiresAt(row)).toEqual(f.now);
+      for (const offset of [-1, 0, 1]) {
+        const now = new Date(f.now.getTime() + offset);
+        const active = offset < 0 ? 1 : 0;
+        expect(Number(effectiveInventoryExpiresAt(row) > now)).toBe(active);
+        expect(await db.registration.count({ where: { ...f.scope, ...activePendingWhere(now) } })).toBe(active);
+        expect(await db.registration.count({ where: expiredPendingWhere(f.scope, now) })).toBe(1 - active);
+        const page = await getDiscountCodePageWithClient(db, f.scope.eventId, parseDiscountCodeQuery({}), now);
+        expect(page.rows[0].activeHoldCount).toBe(active);
+      }
+    }
+  });
+
 });

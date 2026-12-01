@@ -10,7 +10,9 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
-import { UNPAID_ORDER_HOLD_MS, LEGACY_PENDING_HOLD_MS, inventoryHoldCutoffs } from './inventory-policy';
+import { UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+
+export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 
 const CHECKOUT_MINIMUM_LIFETIME_MS = 32 * 60 * 1000;
 const CHECKOUT_EXPIRY_BUCKET_MS = 5 * 60 * 1000;
@@ -62,17 +64,6 @@ export function checkoutExpiresAtFromReservation(
   return new Date(inventoryExpiresAt.getTime() - WEBHOOK_GRACE_MS);
 }
 
-export function effectiveInventoryExpiresAt(registration: {
-  createdAt: Date;
-  inventoryExpiresAt: Date | null;
-}): Date {
-  const createdAt = registration.createdAt.getTime();
-  return new Date(Math.min(
-    registration.inventoryExpiresAt?.getTime() ?? createdAt + LEGACY_PENDING_HOLD_MS,
-    createdAt + UNPAID_ORDER_HOLD_MS,
-  ));
-}
-
 export function hasActiveInventoryReservation(
   registration: {
     status: string;
@@ -90,14 +81,10 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    createdAt: { gt: inventoryHoldCutoffs(now).unpaidHoldCutoff },
-    OR: [
-      { inventoryExpiresAt: { gt: now } },
-      {
-        inventoryExpiresAt: null,
-        createdAt: { gt: inventoryHoldCutoffs(now).legacyHoldCutoff },
-      },
-    ],
+    OR: pendingHoldWindows(now).map(window => ({
+      createdAt: { gt: window.createdAfter },
+      inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
+    })),
   };
 }
 

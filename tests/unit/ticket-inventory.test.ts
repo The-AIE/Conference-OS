@@ -410,9 +410,8 @@ describe('derived inventory counts', () => {
             eventId: 'event-1',
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
-            createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') },
             OR: [
-              { inventoryExpiresAt: { gt: now } },
+              { inventoryExpiresAt: { gt: now }, createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') } },
               {
                 inventoryExpiresAt: null,
                 createdAt: { gt: new Date('2026-07-19T03:15:00.000Z') },

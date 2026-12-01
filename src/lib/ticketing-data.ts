@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { inventoryHoldCutoffs } from "@/app/(public)/events/[eventSlug]/register/inventory-policy";
+import { activePendingInventorySql } from "@/lib/ticketing/inventory-sql";
 import {
   Prisma,
   type PrismaClient,
@@ -380,10 +380,6 @@ export async function getDiscountCodePageWithClient(
     ? Prisma.sql`AND dc.code ILIKE ${`%${query.search}%`}`
     : Prisma.empty;
   const orderBy = discountCodeOrder(query);
-  // Mirrors inventory-core's compatibility window for pre-expiry-column
-  // PENDING registrations without relying on mutable ticket pricing.
-  const { unpaidHoldCutoff, legacyHoldCutoff } = inventoryHoldCutoffs(now);
-
   const rawRows = await client.$queryRaw<DiscountCodeRawRow[]>(Prisma.sql`
     WITH "CompletedRegistrationUsage" AS (
       SELECT
@@ -445,15 +441,7 @@ export async function getDiscountCodePageWithClient(
       FROM "Registration" r
       WHERE r."eventId" = ${eventId}
         AND r."discountCodeId" IS NOT NULL
-        AND r.status::text = 'PENDING'
-        AND r."createdAt" > ${unpaidHoldCutoff}
-        AND (
-          r."inventoryExpiresAt" > ${now}
-          OR (
-            r."inventoryExpiresAt" IS NULL
-            AND r."createdAt" > ${legacyHoldCutoff}
-          )
-        )
+        AND ${activePendingInventorySql(now)}
       GROUP BY r."discountCodeId"
     )
     SELECT

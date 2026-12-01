@@ -4,7 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { UNPAID_ORDER_HOLD_NOTICE } from "@/app/(public)/events/[eventSlug]/register/inventory-policy";
+import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';

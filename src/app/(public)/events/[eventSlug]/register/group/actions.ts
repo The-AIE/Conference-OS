@@ -4,7 +4,7 @@
  */
 "use server";
 
-import { UNPAID_ORDER_HOLD_MS } from "../inventory-policy";
+import { UNPAID_ORDER_HOLD_MS } from "@/lib/ticketing/inventory-policy";
 import { createLogger } from "@/lib/logger";
 import { nanoid } from "nanoid";
 import { Prisma } from "@prisma/client";
