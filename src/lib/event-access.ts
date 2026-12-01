@@ -80,7 +80,7 @@ export function isEventAccessPath(pathname: string, eventSlug: string): boolean 
 export const EVENT_CAPABILITY_ROUTES = [
   ['/events/[^/]+/register/group', '(public)/events/[eventSlug]/register/group/page.tsx', 'prisma.groupOrder.findFirst'],
   ['/events/[^/]+/reviewer', '(public)/events/[eventSlug]/reviewer/page.tsx', 'getEventCfpReviewerAccess'],
-  ['/events/[^/]+/invite/([^/]+)', '(public)/events/[eventSlug]/invite/[claimToken]/page.tsx', 'hashInviteClaimToken'],
+  ['/events/[^/]+/invite/([^/]+)', '(public)/events/[eventSlug]/invite/[claimToken]/page.tsx', 'prisma.invitee.findUnique'],
   ['/events/[^/]+/sponsor-claim/([^/]+)', '(public)/events/[eventSlug]/sponsor-claim/[claimToken]/page.tsx', 'findCompTicketByClaimToken'],
   ['/events/[^/]+/reviewer-invite/([^/]+)', '(public)/events/[eventSlug]/reviewer-invite/[token]/page.tsx', 'verifyCfpReviewerInviteToken'],
   ['/events/[^/]+/register/group/claim/([^/]+)', '(public)/events/[eventSlug]/register/group/claim/[claimToken]/page.tsx', 'prisma.groupSeat.findUnique'],

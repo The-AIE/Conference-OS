@@ -263,8 +263,9 @@ it.each(['media/confirm?id=application', 'media-partners/confirm?id=application'
   const response = await enforceEventAccess(requestFor(`/events/gated/${path}`)); expect([response?.status, await response?.text()]).toEqual([404, '']);
 });
 it('rejects a bearer allowlist entry without its handler token check (#528)', () => {
-  const handlers = Object.fromEntries(EVENT_CAPABILITY_ROUTES.map(([, file]) => [file, readFileSync(`src/app/${file}`, 'utf8')]));
-  expect(eventCapabilityAccessViolations(handlers)).toEqual([]);
+  const handlers = Object.fromEntries(EVENT_CAPABILITY_ROUTES.map(([, file]) => [file, readFileSync(`src/app/${file}`, 'utf8')])); expect(eventCapabilityAccessViolations(handlers)).toEqual([]);
+  const invite = '(public)/events/[eventSlug]/invite/[claimToken]/page.tsx';
+  expect(eventCapabilityAccessViolations({ ...handlers, [invite]: handlers[invite].replace('prisma.invitee.findUnique(', 'removedLookup(') })).toContain(invite);
   for (const [, file, check] of EVENT_CAPABILITY_ROUTES) {
     for (const source of ['', `// ${check}(token)`, `const s = "${check}(token)";`, handlers[file].replaceAll(`${check}(`, 'removedCheck(')]) {
       expect(eventCapabilityAccessViolations({ ...handlers, [file]: source }), file).toContain(file);
@@ -279,6 +280,5 @@ it('keeps the claimed reviewer session scoped to its draft queue (#528)', async 
   expect(await enforceEventAccess(requestFor('/events/gated/reviewer', { headers }))).toBeNull();
   for (const path of ['/events/gated/reviewer/child', '/events/other/reviewer', '/events/gated/schedule']) expect((await enforceEventAccess(requestFor(path, { headers })))?.status).toBe(404);
   for (const cookie of ['', `${CFP_REVIEWER_SESSION_COOKIE}=wrong`]) expect((await enforceEventAccess(requestFor('/events/gated/reviewer', { headers: { cookie } })))?.status).toBe(404);
-  mocks.cfpReviewer.mockResolvedValue(null);
-  expect((await enforceEventAccess(requestFor('/events/gated/reviewer', { headers })))?.status).toBe(404);
+  mocks.cfpReviewer.mockResolvedValue(null); expect((await enforceEventAccess(requestFor('/events/gated/reviewer', { headers })))?.status).toBe(404);
 });

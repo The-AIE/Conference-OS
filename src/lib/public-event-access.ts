@@ -159,7 +159,7 @@ export async function hasEventTicketAccess(req: NextRequest, slug: string, pathn
         const row = proof && await prisma.cfpReviewer.findFirst({ where: { id: proof.rid, eventId: proof.eid, status: { not: 'REMOVED' }, event: { slug } }, select: { eventId: true, event: { select: { slug: true } } } });
         return !!row && row.event.slug === slug && row.eventId === proof.eid;
       }
-      case 'hashInviteClaimToken': {
+      case 'prisma.invitee.findUnique': {
         if (!isInviteClaimTokenShape(token)) return false;
         const row = await prisma.invitee.findUnique({ where: { claimTokenHash: hashInviteClaimToken(token) }, include: { inviteList: { include: { event: { select: { slug: true } } } } } });
         return !!row && !inviteClaimUnavailableReason({ ...row, eventSlug: row.inviteList.event.slug, expectedEventSlug: slug });
