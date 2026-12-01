@@ -44,7 +44,7 @@ export const PORTRAIT_PUBLIC_PREFIX = "/avatars/space-jam" as const;
 
 /**
  * Primary protected host fragment (same as seed guards / B-5).
- * Sourced from config/protected-database-hosts.json.
+ * Sourced from the install map and private operator identifiers.
  */
 export const PRODUCTION_HOST_MARKER: string =
   DEFAULT_PROTECTED_DATABASE_HOSTS[0];

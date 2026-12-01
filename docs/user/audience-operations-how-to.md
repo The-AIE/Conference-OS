@@ -159,6 +159,12 @@ attendee data even if the source report was easy to open.
 
 ## Run scholarships
 
+The public description can include an operator-configured program name, rules,
+link and decision timing. Ask the site operator to configure
+`SCHOLARSHIP_PROGRAMS_JSON` using the fictional
+[example](../../config/examples/scholarship-programs.example.json). Without a
+valid entry, the page uses generic wording and promises no decision date.
+
 1. Open **Audience → Scholarships** and configure categories, eligibility,
    application dates, public instructions, and fulfillment process.
 2. Test `/events/<event-slug>/scholarships` and the application confirmation.

@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 /**
  * Unit tests for scripts/purge-seeded-events.ts (#1454).
  *
@@ -81,7 +84,7 @@ const BATCH_A = "seed-fixture:20260826T000000Z:aaaaaaaa";
 const BATCH_B = "seed-fixture:20260826T000000Z:bbbbbbbb";
 
 const PROD_URL =
-  "postgresql://user:pass@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
   "postgresql://user:pass@localhost/neondb?sslmode=require";
 // #45: an operator's own dev branch, on no list; only a stamp opens it.
@@ -1221,7 +1224,7 @@ describe("CLI main() — named event, production guard, partitioned dry run", ()
       db: withStamp(
         client,
         // the target PROD_URL would have if production were not excluded
-        JSON.stringify(["ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech", 5432, "neondb", []])
+        JSON.stringify([`${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech`, 5432, "neondb", []])
       ),
       argv: ["--apply", "--event", "clean-prod-2"],
       env: { DATABASE_URL: PROD_URL },

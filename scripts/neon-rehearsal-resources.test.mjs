@@ -3,6 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import "../tests/fixtures/operator-identifiers.mjs";
+
+
+
+
 /**
  * Paired tests for the rehearsal resource module.
  *

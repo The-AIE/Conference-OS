@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 /**
  * Unit tests for scripts/backfill-site-integration-settings.ts (#1481).
  *
@@ -29,13 +32,13 @@ const PROD_URL = `postgresql://u:p@${PRODUCTION_HOST_MARKER}-pooler.us-east-2.aw
 const NONPROD_URL =
   "postgresql://u:p@localhost/db";
 const DEMO_PROD_URL =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
+  `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`;
 const HOST_REDIRECT_URL =
-  "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
+  `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`;
 
 describe("backfill-site-integration-settings prod-host guard (#1481)", () => {
   it("uses the same production host marker as seed guards", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
   });
 
   it("refuses production host without BACKFILL_FORCE", () => {

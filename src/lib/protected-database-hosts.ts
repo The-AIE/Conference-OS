@@ -12,9 +12,12 @@
  * disposable database. Keep the TypeScript and script implementations identical.
  */
 
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { domainToASCII } from "node:url";
 
 import installDatabaseMap from "../../config/install-database-map.json";
+
+const resolvedInstallDatabaseMap = resolveOperatorIdentifiers(installDatabaseMap);
 
 type InstallEntry = {
   slug?: string;
@@ -129,9 +132,9 @@ export function deriveProtectedDatabaseHosts(map: InstallDatabaseMap): string[] 
   return out;
 }
 
-/** Default protected hosts derived from the committed install map. */
+/** Default protected hosts derived from committed topology and private operator identifiers. */
 export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze(
-  deriveProtectedDatabaseHosts(installDatabaseMap),
+  deriveProtectedDatabaseHosts(resolvedInstallDatabaseMap),
 );
 
 /**
@@ -140,7 +143,7 @@ export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze
  * the back-compat single-marker value.
  */
 export const PRODUCTION_DATABASE_HOST_MARKER: string =
-  canonicalProductionEndpointFingerprint(installDatabaseMap);
+  canonicalProductionEndpointFingerprint(resolvedInstallDatabaseMap);
 
 /**
  * Resolve protected hosts by trimming nonblank PROTECTED_DATABASE_HOSTS entries and unioning them
@@ -317,11 +320,11 @@ export function deriveSafeDatabaseHostFingerprints(
 
 /** Production fingerprints for the env guard, including pinBranch: null. */
 export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS: readonly string[] =
-  Object.freeze(deriveAllProductionEndpointFingerprints(installDatabaseMap));
+  Object.freeze(deriveAllProductionEndpointFingerprints(resolvedInstallDatabaseMap));
 
 /** Empty default: only local hosts are proven safe without a database stamp. */
 export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
-  deriveSafeDatabaseHostFingerprints(installDatabaseMap),
+  deriveSafeDatabaseHostFingerprints(resolvedInstallDatabaseMap),
 );
 
 export type ProvenSafeDatabaseHostOptions = {

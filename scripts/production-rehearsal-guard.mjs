@@ -17,6 +17,7 @@
  * names are real exports. CLI remains prepare and cleanup only.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
@@ -340,8 +341,15 @@ export function readTrustedInstallMap(checkoutDir, installName) {
   } catch {
     throw new Error("trusted install map is unreadable");
   }
+  let parsed;
   try {
-    return bindSealedInstall(JSON.parse(output), installName);
+    parsed = JSON.parse(output);
+  } catch {
+    throw new Error("trusted install map is unreadable");
+  }
+  const resolved = resolveOperatorIdentifiers(parsed);
+  try {
+    return bindSealedInstall(resolved, installName);
   } catch (err) {
     if (err instanceof Error && err.message === "trusted install map does not match the sealed target") {
       throw err;

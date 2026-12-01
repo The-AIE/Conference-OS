@@ -24,18 +24,21 @@
  *   1 — missing auth, API error, or production not ready
  */
 
+import { loadInstallMap } from "./resolve-deployment-database-url.mjs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+
+const canonical = loadInstallMap().installs["conference-os-vercel"].neon;
 
 /** Canonical ConferenceOS Neon projects (see docs/RELEASING.md). */
 export const CANONICAL_PROJECTS = Object.freeze([
   {
-    id: "quiet-dust-32833531",
+    id: canonical.production.projectId,
     role: "production",
-    name: "neon-aquamarine-mountain",
+    name: canonical.production.projectName,
   },
   {
-    id: "late-bird-18331789",
+    id: canonical.preview.projectId,
     role: "nonprod",
     name: "conference-os-nonprod",
   },
@@ -265,7 +268,7 @@ function printHuman(report) {
     console.log("✗ NOT READY — production cannot recover far enough for event week.");
     console.log("  Mark actions (billing / console):");
     console.log("    1. Neon Console → org Billing → upgrade off Free (Launch for ≤7d, Scale for ≤30d).");
-    console.log("    2. Project quiet-dust-32833531 → Settings → Instant restore → set history window ≥ 7 days.");
+    console.log(`    2. Project ${canonical.production.projectId} → Settings → Instant restore → set history window ≥ 7 days.`);
     console.log("    3. Re-run: npm run neon:pitr-status");
     console.log("  Code/docs already ship the check + nonprod drill + runbook (issue #90).");
     console.log("  Runbook: docs/runbooks/neon-pitr-restore.md");

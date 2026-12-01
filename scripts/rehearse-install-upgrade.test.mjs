@@ -3,6 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
+import "../tests/fixtures/operator-identifiers.mjs";
+
+
+
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import path from "node:path";
@@ -83,7 +89,7 @@ test("analyzeBuildLogs missing signals is not a pass", () => {
 
 test("assertRehearsalDatabaseIsNonprod refuses protected host", () => {
   const bad =
-    "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/db";
+    `postgresql://u:p@${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech/db`;
   const good =
     "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/db";
   assert.equal(assertRehearsalDatabaseIsNonprod(bad).ok, false);

@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { z } from 'zod';
+import { createLogger } from '@/lib/logger';
+
 /**
  * Per-event scholarship program details shown in the public
  * /events/{slug}/scholarships page description: the program's rules and a
@@ -24,16 +27,25 @@ export interface ScholarshipProgramInfo {
   decisionTiming: string;
 }
 
-const SCHOLARSHIP_PROGRAMS: Readonly<Record<string, ScholarshipProgramInfo>> = {
-  'all-things-ai-2027': {
-    name: 'Ada Lovelace Scholarship',
-    url: 'https://allthingsai.org/ai-scholarships#ada-lovelace-scholarship',
-    terms:
-      'Every recipient gets a full-price conference ticket with the same access as a paid attendee. Scholarships do not include travel, lodging or transportation assistance. North Carolina applicants are awarded first, then out-of-state applicants based on need.',
-    decisionTiming:
-      "We'll make the awards in 2027, most likely in early March, and we'll email you with our decision.",
-  },
-};
+const programSchema = z.record(z.string(), z.object({
+  name: z.string().min(1),
+  url: z.string().url().refine((url) => /^https?:\/\//.test(url)),
+  terms: z.string().min(1),
+  decisionTiming: z.string().min(1),
+}));
+const log = createLogger('scholarship-program-info');
+
+/** Optional operator copy. Invalid configuration keeps the neutral description. */
+function configuredPrograms(): Readonly<Record<string, ScholarshipProgramInfo>> {
+  const raw = process.env.SCHOLARSHIP_PROGRAMS_JSON;
+  if (!raw?.trim()) return {};
+  try {
+    return programSchema.parse(JSON.parse(raw));
+  } catch {
+    log.error('SCHOLARSHIP_PROGRAMS_JSON is invalid; using generic scholarship descriptions');
+    return {};
+  }
+}
 
 /**
  * Events without a program entry make no promise about response time:
@@ -45,8 +57,9 @@ export const DEFAULT_SCHOLARSHIP_DECISION_TIMING =
 export function scholarshipProgramInfo(
   eventSlug: string,
 ): ScholarshipProgramInfo | null {
-  return Object.hasOwn(SCHOLARSHIP_PROGRAMS, eventSlug)
-    ? SCHOLARSHIP_PROGRAMS[eventSlug]
+  const programs = configuredPrograms();
+  return Object.hasOwn(programs, eventSlug)
+    ? programs[eventSlug]
     : null;
 }
 

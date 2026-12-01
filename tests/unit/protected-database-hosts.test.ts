@@ -3,10 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { describe, expect, it } from "vitest";
 
-import installDatabaseMap from "../../config/install-database-map.json";
-import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.json";
+import template from "../../config/install-database-map.json";
+import protectedDatabaseHostsConfig from "../../config/protected-database-hosts.example.json";
 import {
   SAFE_DATABASE_HOST_FINGERPRINTS,
   deriveSafeDatabaseHostFingerprints,
@@ -26,11 +30,13 @@ import {
   validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
 
+const installDatabaseMap = resolveOperatorIdentifiers(template);
+
 const FICTIONAL_SAFE = ["ep-example-nonprod"];
 
-const CANONICAL_MARKER = "ep-noisy-wildflower-amb4t05z";
-const ATA_MARKER = "ep-misty-poetry-awxezivj";
-const DEMO_MARKER = "ep-divine-mud-aub01pjx";
+const CANONICAL_MARKER = `${PROD_ENDPOINT}`;
+const ATA_MARKER = `${PINNED_ENDPOINT}`;
+const DEMO_MARKER = `${DEMO_ENDPOINT}`;
 
 describe("resolveProtectedDatabaseHosts", () => {
   it("falls back to the checked-in default list when unset", () => {
@@ -403,9 +409,9 @@ describe("protected-host resolver lockstep (#1396)", () => {
     ).toBe(false);
 
     const asciiProd =
-      "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+      `${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
     const fullwidthProd =
-      "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+      `${[...PROD_ENDPOINT].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
     expect(nodeResolver.normalizeDatabaseHost(fullwidthProd)).toBe(
       normalizeDatabaseHost(fullwidthProd),
     );
@@ -433,7 +439,7 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
     expect(nodeResolver.isProvenSafeDatabaseHost("localhost", FICTIONAL_SAFE)).toBe(true);
     expect(
       nodeResolver.isProvenSafeDatabaseHost(
-        "ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech", FICTIONAL_SAFE),
+        `${DEMO_ENDPOINT}-pooler.us-east-1.aws.neon.tech`, FICTIONAL_SAFE),
     ).toBe(false);
     expect(nodeResolver.isProvenSafeDatabaseHost("safe.example", FICTIONAL_SAFE)).toBe(false);
 
@@ -499,9 +505,9 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
 const BARE_SAFE_ID = "ep-example-nonprod";
 const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ";
 const ASCII_PROD_HOST =
-  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+  `${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
 const FULLWIDTH_PROD_HOST =
-  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+  `${[...PROD_ENDPOINT].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
 const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
 const UNKNOWN_BARE_AUTHORITY =
   "postgresql://u:p@ep-totally-unknown-xx0000/app";

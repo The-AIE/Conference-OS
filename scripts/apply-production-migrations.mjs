@@ -39,6 +39,7 @@
  * except via the explicit, validated rehearsal-target path.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -384,7 +385,7 @@ export function loadInstallProductionNeonTarget(
   fsModule = fs
 ) {
   const raw = fsModule.readFileSync(mapPath, "utf8");
-  const parsed = JSON.parse(raw);
+  const parsed = resolveOperatorIdentifiers(JSON.parse(raw));
   const entry = parsed?.installs?.[install];
   if (!entry) {
     const known = Object.keys(parsed?.installs ?? {}).join(", ") || "(none)";

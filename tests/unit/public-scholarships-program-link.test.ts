@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import programExample from "../../config/examples/scholarship-programs.example.json";
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prisma = vi.hoisted(() => ({ event: { findUnique: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma }));
@@ -32,7 +33,7 @@ import ScholarshipPage, {
 import { scholarshipProgramInfo } from '@/lib/scholarship-program-info';
 
 const LOVELACE_URL =
-  'https://allthingsai.org/ai-scholarships#ada-lovelace-scholarship';
+  'https://organizer.example.invalid/scholarships';
 
 async function render(slug: string, name: string) {
   prisma.event.findUnique.mockResolvedValue({
@@ -45,25 +46,28 @@ async function render(slug: string, name: string) {
   );
 }
 
+beforeEach(() => vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify(programExample)));
+afterEach(() => vi.unstubAllEnvs());
+
 describe('public scholarships page description', () => {
   beforeEach(() => prisma.event.findUnique.mockReset());
 
-  it('links All Things AI 2027 to the Ada Lovelace page and states the rules', async () => {
-    const html = await render('all-things-ai-2027', 'All Things AI 2027');
+  it('links Example Conf 2027 to the Example page and states the rules', async () => {
+    const html = await render('example-conf-2027', 'Example Conf 2027');
     expect(html).toContain(`href="${LOVELACE_URL}"`);
-    expect(html).toContain('How the Ada Lovelace Scholarship works');
+    expect(html).toContain('How the Example Scholarship works');
     expect(html).toContain(
       'full-price conference ticket with the same access as a paid attendee',
     );
     expect(html).toContain('do not include travel, lodging or transportation');
-    expect(html).toContain('North Carolina applicants are awarded first');
+    expect(html).toContain('Example Region applicants are awarded first');
     expect(html).not.toContain('We believe in making tech events accessible');
   });
 
-  it('puts the rules in the meta description for All Things AI 2027', async () => {
-    prisma.event.findUnique.mockResolvedValue({ name: 'All Things AI 2027' });
+  it('puts the rules in the meta description for Example Conf 2027', async () => {
+    prisma.event.findUnique.mockResolvedValue({ name: 'Example Conf 2027' });
     const meta = await generateMetadata({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2027' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2027' }),
     });
     expect(meta.description).toContain('same access as a paid attendee');
   });
@@ -76,3 +80,13 @@ describe('public scholarships page description', () => {
     expect(scholarshipProgramInfo('constructor')).toBeNull();
   });
 });
+
+ it('missing and invalid operator configuration keep the generic description', async () => {
+   for (const raw of ['', '{', '{"example-conf-2027":{"url":"javascript:alert(1)"}}']) {
+     vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', raw);
+     const html = await render('example-conf-2027', 'Example Conf');
+     expect(html).toContain('We believe in making tech events accessible');
+     expect(html).not.toContain('organizer.example.invalid');
+     expect(scholarshipProgramInfo('example-conf-2027')).toBeNull();
+   }
+ });

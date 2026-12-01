@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 /**
  * Unit tests for EventBrite bulk import (#1142): normalize, dedupe,
  * dry-run/live posture, and production host guard. No network, no DB.
@@ -452,7 +455,7 @@ describe("eventbrite dry-run / live CLI posture", () => {
 
 describe("eventbrite production host guard", () => {
   it("uses the same production host marker as seed-demo", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
   });
 
   it("refuses prod host without force", () => {

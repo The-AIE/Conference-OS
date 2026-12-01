@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 /**
  * Disposable-database stamps (#45): the stamp target, the stamp check,
  * the seed guard that honours it, and the `db:stamp-disposable` command.
@@ -38,7 +41,7 @@ const OTHER_DEV_URL =
   "postgresql://u:p@ep-calm-lake-e5f6a7b8-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require";
 // Canonical production endpoint from config/install-database-map.json.
 const PROD_URL =
-  "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech/neondb";
+  `postgresql://u:p@${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb`;
 const SELF_HOSTED_PROD_URL =
   "postgresql://u:p@db.acme-events.example:5432/conferenceos?sslmode=require";
 
@@ -52,7 +55,7 @@ function target(host: string, port: number, database: string, selectors: string[
  * test that still refuses it proves the production check, not a mismatch.
  */
 const PROD_LITERAL_TARGET = target(
-  "ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech",
+  `${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
   5432,
   "neondb",
 );
@@ -158,7 +161,7 @@ describe("disposableStampTarget", () => {
   });
 
   it("returns null when a production selector hides behind a dev host", () => {
-    const url = `${DEV_URL}&options=endpoint%3Dep-noisy-wildflower-amb4t05z`;
+    const url = `${DEV_URL}&options=endpoint%3D${PROD_ENDPOINT}`;
     expect(disposableStampTarget(url)).toBeNull();
   });
 
@@ -574,7 +577,7 @@ describe("existing-data stamp override", () => {
     { DATABASE_URL: SELF_HOSTED_PROD_URL, PROTECTED_DATABASE_HOSTS: "db.acme-events.example" },
     { DATABASE_URL: `${DEV_URL}&host=another.example` },
     { DATABASE_URL: `${DEV_URL}&hostaddr=203.0.113.42` },
-    { DATABASE_URL: `${DEV_URL}&options=endpoint%3Dep-noisy-wildflower-amb4t05z` },
+    { DATABASE_URL: `${DEV_URL}&options=endpoint%3D${PROD_ENDPOINT}` },
     { DATABASE_URL: "postgresql://u@db.example" },
     { DATABASE_URL: "not a url" },
     { DATABASE_URL: "" },

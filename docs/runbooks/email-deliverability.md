@@ -9,7 +9,7 @@ record shapes to paste once Resend issues them.
 **ESP in Conference OS:** [Resend](https://resend.com) (`RESEND_API_KEY`,
 `src/lib/resend.ts`).  
 **Default From identity in code today:**
-`Conference OS <noreply@conferenceos.app>`, used only when nothing else is
+`Conference OS <noreply@example.invalid>`, used only when nothing else is
 configured. Set `RESEND_FROM_EMAIL` to an address on a domain you have verified
 in Resend. Organizer broadcasts and their test sends resolve From with
 `resolveBroadcastFrom` (`src/lib/resend.ts`): the event's Resend
@@ -53,16 +53,16 @@ Agents ship the runbook, bootstrap hints, and bounce/complaint webhook only.
 
 | Purpose | Suggested host | Example |
 |---|---|---|
-| Product / app | Apex or `app.` | `conferenceos.app` / `app.conferenceos.app` |
-| **Transactional + organizer email From** | **Sending subdomain** | `mail.conferenceos.app` or `updates.conferenceos.app` |
+| Product / app | Apex or `app.` | `example.invalid` / `app.example.invalid` |
+| **Transactional + organizer email From** | **Sending subdomain** | `mail.example.invalid` or `updates.example.invalid` |
 | Reply-To inboxes (human) | Real mailboxes on the brand domain | `hello@…`, `sponsors@…` (see #48) |
 
 **Why a subdomain for sending:** isolates reputation from the website apex,
 matches Resend’s guidance, and lets you rotate or abandon a burned subdomain
 without moving the marketing site.  
-**If you keep the current code default** (`noreply@conferenceos.app`), verify
-**`conferenceos.app`** (or change the From host in env/config and verify that
-host instead). Do not send production volume from an unverified domain or from
+**The code default** (`noreply@example.invalid`) is fictional and cannot be
+verified for delivery. Set a real From host in env/config and verify that
+host. Do not send production volume from an unverified domain or from
 Resend’s shared onboarding domain.
 
 **Alignment with #99:** pick the long-term brand domain once; do not warm a
@@ -73,7 +73,7 @@ throwaway domain you will abandon at launch.
 ## 2. Resend: add domain and copy records
 
 1. Open [resend.com/domains](https://resend.com/domains) → **Add Domain**.
-2. Enter the sending domain (e.g. `conferenceos.app` or `mail.conferenceos.app`).
+2. Enter the sending domain (e.g. `example.invalid` or `mail.example.invalid`).
 3. Optional but recommended: custom return-path subdomain (default often
    `send`) under advanced options — keeps bounce handling on your domain.
 4. Resend shows a **Records** table. Copy each row into DNS **exactly**
@@ -106,9 +106,9 @@ Public DNS check examples (after publish):
 
 ```bash
 # Replace hosts with the exact names Resend shows
-dig TXT resend._domainkey.conferenceos.app +short
-dig TXT conferenceos.app +short | grep spf
-dig TXT _dmarc.conferenceos.app +short
+dig TXT resend._domainkey.example.invalid +short
+dig TXT example.invalid +short | grep spf
+dig TXT _dmarc.example.invalid +short
 ```
 
 ---
@@ -119,7 +119,7 @@ Resend verifies SPF/DKIM; **you** still publish DMARC. Start monitor-only:
 
 | Name | Type | Value (start here) |
 |---|---|---|
-| `_dmarc.conferenceos.app` | `TXT` | `v=DMARC1; p=none; rua=mailto:dmarcreports@conferenceos.app;` |
+| `_dmarc.example.invalid` | `TXT` | `v=DMARC1; p=none; rua=mailto:dmarcreports@example.invalid;` |
 
 Use a real mailbox (or a dedicated alias) that can receive aggregate reports.
 After 1–2 weeks of clean reports and confirmed `dmarc=pass` on production

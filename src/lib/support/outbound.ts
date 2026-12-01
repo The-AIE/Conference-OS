@@ -62,7 +62,7 @@ export {
 function generateOutboundMessageId(caseId: string): string {
   const rand = randomBytes(8).toString('hex');
   const safeCase = caseId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'case';
-  return `support-${safeCase}-${rand}@conferenceos.app`;
+  return `support-${safeCase}-${rand}@example.invalid`;
 }
 
 /**
@@ -208,7 +208,7 @@ export async function sendSupportCaseReply(
     supportCase.queue.inboundAddress?.trim() ||
     process.env.SUPPORT_FROM_EMAIL?.trim() ||
     process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS Support <noreply@conferenceos.app>';
+    'Conference OS Support <noreply@example.invalid>';
   const fromLabel =
     input.fromName?.trim() ||
     supportCase.queue.name ||
@@ -271,7 +271,7 @@ export async function sendSupportCaseReply(
             fromAddress.includes('<')
               ? fromAddress.replace(/^.*<([^>]+)>.*$/, '$1')
               : fromAddress
-          ) ?? 'noreply@conferenceos.app',
+          ) ?? 'noreply@example.invalid',
         toEmails: storedToEmails,
         subject,
         bodyText: prepared.bodyText,

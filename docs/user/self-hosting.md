@@ -296,3 +296,39 @@ Read the release diff, back up the database, test against an isolated copy, run
 the full validation suite, and rehearse applicable migrations before updating a
 production branch. After deployment, verify the live SHA, migrations, public
 routes, protected access, and required providers before announcing success.
+
+## Private infrastructure inventory
+
+Before building or starting the app, set `CONFERENCEOS_DATABASE_IDENTIFIERS`
+to a JSON object matching
+[`config/database-identifiers.example.json`](../../config/database-identifiers.example.json).
+Replace every fictional value with the verified private inventory. Store the JSON
+outside git (or in a gitignored `.env`), and supply it to trusted build, server,
+CI, migration and maintenance processes. Bare Node scripts read process.env;
+they do not automatically load `.env`.
+
+The committed install map retains the reviewed install keys and branch policy.
+`scripts/lib/operator-identifiers.mjs` resolves its `@operator/` slots; a missing,
+malformed or incomplete value refuses database operations, including import of
+the host guards. There is no example fallback and no replacement-map switch.
+The production denylist still includes every install; `PROTECTED_DATABASE_HOSTS`
+only adds hosts. The former protected-host JSON snapshot is removed; its
+`.example.json` counterpart is documentation only. Remote disposability still
+requires a matching database stamp, and a stamp never overrides a known
+production host. Vercel Production continues to refuse any disposable stamp.
+
+Supply this value to production-migrate and rehearsal jobs from trusted owner
+configuration before merging the migration to private identifiers. GitHub secrets
+are not automatically exported: the owner must arrange job environment injection.
+This change does not edit those workflows or any hosted configuration.
+
+For the live hosting-rule check, set `VERCEL_TEAM_ID` (fictional example:
+`team_example`); an absent team refuses before fetch. Configure the existing
+`NEXT_PUBLIC_APP_URL` and `RESEND_FROM_EMAIL` for public links and delivery.
+Unconfigured public origins and email fallbacks use reserved `example.invalid`
+values, never another operator's production host. Support queues can also supply
+their own sender through queue settings or `SUPPORT_FROM_EMAIL`.
+
+Optional `SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed program copy; see the
+[fictional example](../../config/examples/scholarship-programs.example.json).
+Invalid data is logged without its contents and uses generic scholarship copy.

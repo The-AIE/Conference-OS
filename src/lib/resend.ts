@@ -18,7 +18,7 @@ export function isResendConfigured(): boolean {
 export function resolveDefaultFrom(): string {
   return (
     process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS <noreply@conferenceos.app>'
+    'Conference OS <noreply@example.invalid>'
   );
 }
 

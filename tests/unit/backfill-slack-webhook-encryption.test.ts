@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import {
@@ -37,7 +40,7 @@ describe('backfill-slack-webhook-encryption', () => {
   });
 
   it('uses the same production host marker as seed guards', () => {
-    expect(PRODUCTION_HOST_MARKER).toBe('ep-noisy-wildflower-amb4t05z');
+    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
   });
 
   it('refuses production host without BACKFILL_FORCE', () => {
@@ -64,13 +67,13 @@ describe('backfill-slack-webhook-encryption', () => {
   it('refuses demo production without BACKFILL_FORCE (#1481)', () => {
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db',
+        `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`,
         undefined
       )
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db',
+        `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`,
         '1'
       )
     ).toBe(false);
@@ -79,13 +82,13 @@ describe('backfill-slack-webhook-encryption', () => {
   it('refuses the ?host= production redirect without BACKFILL_FORCE (#1481)', () => {
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech',
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
         undefined
       )
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech',
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
         '1'
       )
     ).toBe(false);

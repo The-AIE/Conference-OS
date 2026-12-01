@@ -12,7 +12,7 @@
  * though their code is fine (#678).
  *
  * Canonical shared production (`conference-os-vercel` → Neon endpoint
- * `ep-noisy-wildflower-amb4t05z`) applies outside the Vercel build (#1290):
+ * the private canonical production endpoint) applies outside the Vercel build (#1290):
  * scripts/apply-production-migrations.mjs via the manually dispatched
  * production-migrate.yml workflow, pinned to `release`. The production Vercel
  * build keeps the read-only drift CHECK but must never apply.
@@ -33,7 +33,7 @@
  * PRs skip the lock entirely.
  *
  * Preview/branch builds also refuse to apply against *any* host in
- * config/protected-database-hosts.json (or the PROTECTED_DATABASE_HOSTS
+ * the install map and private operator identifiers (or the PROTECTED_DATABASE_HOSTS
  * override). Those markers are install production databases, not only the
  * canonical shared production host. A silent skip is not acceptable — the
  * decision fails closed and names the resolved host (#1097).

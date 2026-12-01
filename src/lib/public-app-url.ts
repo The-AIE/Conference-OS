@@ -6,10 +6,10 @@
 import { configuredPublicOrigin } from "@/lib/speaker-share";
 
 /**
- * Use demo.conferenceos.io only as the final public-origin fallback. The apex conferenceos.io hosts
- * a separate marketing deployment.
+ * Unconfigured installs use a reserved fictional host. Configure NEXT_PUBLIC_APP_URL
+ * or the hosting provider origin before sending public links.
  */
-export const DEFAULT_PUBLIC_APP_ORIGIN = "https://demo.conferenceos.io";
+export const DEFAULT_PUBLIC_APP_ORIGIN = "https://app.example.invalid";
 
 /**
  * Resolve the public site origin for robots/sitemap/canonical/OG URLs.

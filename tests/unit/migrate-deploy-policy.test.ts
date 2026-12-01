@@ -2,6 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
+import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
 import { describe, expect, it, vi } from "vitest";
 import {
   evaluateMigrateDeploy,
@@ -16,20 +19,20 @@ import {
 
 /** Canonical shared Mercury production (docs/DEPLOYMENT.md). */
 const CANONICAL_PROD_URL =
-  "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** conference-os-demo Production-scoped Neon fingerprint. */
-const DEMO_PROD_HOST = "ep-divine-mud-aub01pjx";
+const DEMO_PROD_HOST = `${DEMO_ENDPOINT}`;
 const DEMO_PROD_URL =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 const OTHER_NONPROD_URL =
   "postgresql://u:p@ep-bold-base-avsfy12a-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
 /** ATA install production (second default protected-host marker). */
-const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_HOST = `${PINNED_ENDPOINT}`;
 const ATA_PROD_URL =
-  "postgresql://u:p@ep-misty-poetry-awxezivj-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://u:p@${PINNED_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 /** Empty env so process.env.DATABASE_URL cannot leak into pure unit tests. */
 const EMPTY_ENV = {};
@@ -60,10 +63,10 @@ describe("migrate deploy policy (#678 / #1290)", () => {
   });
 
   it("never runs migrate deploy against the canonical production database host (#1290 / #1365)", () => {
-    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_DATABASE_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
     expect(
       isCanonicalProductionDatabaseHost(
-        "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+        `${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech`,
       ),
     ).toBe(true);
 

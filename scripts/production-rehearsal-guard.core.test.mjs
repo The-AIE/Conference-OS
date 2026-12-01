@@ -3,6 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import "../tests/fixtures/operator-identifiers.mjs";
+
+
+
+
 /**
  * Focused node:test proofs for the production rehearsal guard behaviours
  * that #405 changes: ready readback, expiry mismatch, an unknown child id
@@ -53,8 +58,14 @@ const NOW = 1_700_000_000_000;
 const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const CLEANUP_UNRESOLVED = "cleanup admission is unresolved";
 
-const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCRIPT = join(SOURCE_ROOT, "scripts", "production-rehearsal-guard.mjs");
+const SCRIPT = fileURLToPath(new URL("./production-rehearsal-guard.mjs", import.meta.url));
+// Synthetic committed topology; no lane or private git objects enter this suite.
+const SOURCE_ROOT = mkdtempSync(join(tmpdir(), "core-source-"));
+mkdirSync(join(SOURCE_ROOT, "config"));
+writeFileSync(join(SOURCE_ROOT, "config/install-database-map.json"), JSON.stringify(installMap));
+for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+  execFileSync("git", args, { cwd: SOURCE_ROOT, stdio: "pipe" });
+}
 const gitEnv = {
   ...process.env,
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -95,7 +106,7 @@ const sourceHead = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
   encoding: "utf8",
 }).trim();
 const repo = makeRepo(sourceHead);
-const temps = [repo.dir];
+const temps = [repo.dir, SOURCE_ROOT];
 
 test.after(() => {
   for (const dir of temps) rmSync(dir, { recursive: true, force: true });

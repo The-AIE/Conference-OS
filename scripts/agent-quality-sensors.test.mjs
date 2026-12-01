@@ -1399,6 +1399,7 @@ test("enforcement-chain lists the analyzer, workflow, and tests that police the 
   assert.deepEqual(
     [...MUTATION_PROOF_ENFORCEMENT_PATHS],
     [
+      "scripts/lib/operator-identifiers.mjs",
       "scripts/check-middleware-split.mjs",
       "src/lib/marketing-consent-contract.ts",
       "scripts/agent-mutation-proof.mjs",
@@ -1533,3 +1534,11 @@ test("privacy verification guard requires mutation evidence without widening ord
   assert.deepEqual(ordinary.guardFiles, []);
   assert.equal(ordinary.passed, true);
 });
+
+ test("operator identifier mutation scope is exact", () => {
+   for (const path of ["scripts/lib/operator-identifiers.mjs.bak", "scripts/lib/operator-identifiers.test.mjs", "other/operator-identifiers.mjs"]) {
+     const result = mutationProof("", [path]);
+     assert.equal(result.passed, true, path);
+     assert.deepEqual(result.guardFiles, [], path);
+   }
+ });

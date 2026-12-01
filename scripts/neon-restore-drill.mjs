@@ -9,7 +9,7 @@
  * Proves we can create a branch from a point-in-time parent, wait until it is
  * ready, optionally SELECT 1, then delete the drill branch.
  *
- * DEFAULT TARGET: conference-os-nonprod only (late-bird-18331789).
+ * DEFAULT TARGET: conference-os-nonprod only (private canonical preview project).
  * Refuses production project ids unless --allow-prod-branch is passed, and even
  * then only creates a *child* branch — it never runs `branches restore` against
  * main (that is a human emergency path; see the runbook).
@@ -24,11 +24,13 @@
  * Exit 0 on success, 1 on failure.
  */
 
+import { loadInstallMap } from "./resolve-deployment-database-url.mjs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export const NONPROD_PROJECT_ID = "late-bird-18331789";
-export const PROD_PROJECT_ID = "quiet-dust-32833531";
+const canonical = loadInstallMap().installs["conference-os-vercel"].neon;
+export const NONPROD_PROJECT_ID = canonical.preview.projectId;
+export const PROD_PROJECT_ID = canonical.production.projectId;
 export const DEFAULT_PARENT = "main";
 
 export function parseArgs(argv) {

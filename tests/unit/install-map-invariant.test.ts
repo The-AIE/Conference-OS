@@ -4,9 +4,10 @@
  */
 
 // Locks the invariant from #2412: the committed config/install-database-map.json
-// is the only source of the protected-host set, in both guard twins, whatever
-// the process environment says. Tests only; no behaviour change.
+// fixes the install topology in both twins. #539 resolves mandatory private
+// identifier slots; replacement-map env flags still cannot remove an install.
 
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import committedMap from "../../config/install-database-map.json";
+import template from "../../config/install-database-map.json";
 import {
   assertBuildDatabaseIsolation as assertBuildDatabaseIsolationMjs,
   isProductionDatabaseHost as isProductionDatabaseHostMjs,
@@ -26,6 +27,8 @@ import {
   validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
 import * as tsHosts from "@/lib/protected-database-hosts";
+
+const committedMap = resolveOperatorIdentifiers(template);
 
 const ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -40,7 +43,7 @@ const installs = Object.entries(committedMap.installs) as Array<
 const sorted = (values: readonly string[]) =>
   [...values].map((value) => value.toLowerCase()).sort();
 
-// Expected sets are derived here from the committed JSON alone, so a hardcoded
+// Expected sets are derived from committed topology and explicit fictional IDs; a hardcoded
 // extra (or missing) host in either twin makes the equality fail.
 const EXPECTED_ALL = sorted(
   installs.map(([, install]) => install.neon.production.endpointFingerprint),

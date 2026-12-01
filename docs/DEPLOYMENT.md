@@ -1,5 +1,14 @@
 # Deployment — canonical production (reverified 2026-08-02)
 
+Database identifier slots now require private `CONFERENCEOS_DATABASE_IDENTIFIERS`
+in every trusted build/runtime/operator process. See
+[self-hosting: private inventory](./user/self-hosting.md#private-infrastructure-inventory).
+The committed map supplies topology only; IDs resolve at runtime. The old
+`config/protected-database-hosts.json` snapshot is removed; its example is not a
+runtime input. Production-migrate/rehearsal environment injection is an owner
+prerequisite before merge. No hosted configuration is changed by this code.
+
+
 Single source of truth for where ConferenceOS deploys. Verified from the live Vercel + Neon config, not inferred. If tooling or another doc disagrees, this file wins.
 
 Customer installs (e.g. `conference-os-ata` / events.allthingsai.org) are

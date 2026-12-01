@@ -8,6 +8,7 @@
  * failure must never fail the Stripe webhook.
  */
 
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { format } from 'date-fns';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
@@ -38,8 +39,7 @@ export type RegistrationConfirmationEmailInput = {
 function resolveOrigin(appOrigin?: string): string {
   const raw =
     appOrigin?.trim() ||
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    'https://conferenceos.app';
+    resolvePublicAppOrigin();
   return raw.replace(/\/$/, '');
 }
 

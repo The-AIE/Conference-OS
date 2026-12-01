@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 import { describe, expect, it } from "vitest";
 import {
   assertAiSpaceJamSeedTarget,
@@ -10,7 +13,7 @@ import {
 } from "../../scripts/seed-ai-space-jam";
 
 const PRODUCTION_URL =
-  "postgresql://user:pass@ep-noisy-wildflower-amb4t05z-pooler.c-5.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@${PROD_ENDPOINT}-pooler.c-5.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const SHARED_PREVIEW_URL =
   "postgresql://user:pass@ep-bold-base-avsfy12a-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
 const DEMO_HOST_MARKER = "ep-dedicated-demo-example";
@@ -29,13 +32,13 @@ describe("AI Space Jam seed target guard (#1061)", () => {
     expect(
       validateAiSpaceJamSeedTarget(
         PRODUCTION_URL,
-        "ep-noisy-wildflower-amb4t05z",
+        `${PROD_ENDPOINT}`,
       ),
     ).toContain("refuses protected Production database host");
     expect(() =>
       assertAiSpaceJamSeedTarget(
         PRODUCTION_URL,
-        "ep-noisy-wildflower-amb4t05z",
+        `${PROD_ENDPOINT}`,
       ),
     ).toThrow("seed target refused");
   });

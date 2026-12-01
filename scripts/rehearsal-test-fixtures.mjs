@@ -10,6 +10,7 @@
  * leak checks, and the branch or endpoint page envelope.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ import { join } from "node:path";
  * @param {string | URL} here import.meta.url of the caller, or a file URL.
  */
 export function readInstallMap(here) {
-  return JSON.parse(readFileSync(new URL("../config/install-database-map.json", here), "utf8"));
+  return resolveOperatorIdentifiers(JSON.parse(readFileSync(new URL("../config/install-database-map.json", here), "utf8")));
 }
 
 /**

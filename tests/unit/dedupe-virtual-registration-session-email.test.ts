@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
+
+
 import { describe, expect, it } from "vitest";
 import {
   compareWinnerRank,
@@ -35,7 +38,7 @@ describe("isForbiddenProductionHost", () => {
   it("blocks production host without DEDUP_FORCE", () => {
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-noisy-wildflower-amb4t05z.us-east-2.aws.neon.tech/neondb",
+        `postgresql://u:p@${PROD_ENDPOINT}.us-east-2.aws.neon.tech/neondb`,
         undefined,
       ),
     ).toBe(true);
@@ -44,7 +47,7 @@ describe("isForbiddenProductionHost", () => {
   it("allows production host with DEDUP_FORCE=1", () => {
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-noisy-wildflower-amb4t05z.us-east-2.aws.neon.tech/neondb",
+        `postgresql://u:p@${PROD_ENDPOINT}.us-east-2.aws.neon.tech/neondb`,
         "1",
       ),
     ).toBe(false);
@@ -62,13 +65,13 @@ describe("isForbiddenProductionHost", () => {
   it("refuses demo production without DEDUP_FORCE (#1481)", () => {
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db",
+        `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`,
         undefined,
       ),
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db",
+        `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`,
         "1",
       ),
     ).toBe(false);
@@ -77,13 +80,13 @@ describe("isForbiddenProductionHost", () => {
   it("refuses the ?host= production redirect without DEDUP_FORCE (#1481)", () => {
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech",
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
         undefined,
       ),
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech",
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
         "1",
       ),
     ).toBe(false);

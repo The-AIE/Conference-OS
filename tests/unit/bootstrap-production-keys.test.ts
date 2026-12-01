@@ -20,6 +20,7 @@ function runDoctorResult(
       cwd: repoRoot,
       encoding: 'utf8',
       env: {
+        CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS,
         NODE_ENV: 'test',
         PATH: process.env.PATH ?? '',
         ...keys,

@@ -120,7 +120,7 @@ export async function sendSupportAutoAck(
         direction: 'OUTBOUND',
         messageId,
         inReplyTo: input.inReplyToMessageId || null,
-        fromEmail: fromAddress?.toLowerCase() || 'noreply@conferenceos.app',
+        fromEmail: fromAddress?.toLowerCase() || 'noreply@example.invalid',
         toEmails: [input.toEmail.toLowerCase()],
         subject: replySubject,
         bodyText,

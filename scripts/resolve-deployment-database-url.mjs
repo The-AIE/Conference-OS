@@ -40,6 +40,7 @@
  * Operator runbook: docs/runbooks/tenant-upgrade-pipeline.md.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -136,7 +137,7 @@ function need(argv, i, flag) {
  * @param {string} mapPath
  */
 export function loadInstallMap(mapPath = DEFAULT_MAP_PATH) {
-  const raw = JSON.parse(readFileSync(mapPath, "utf8"));
+  const raw = resolveOperatorIdentifiers(JSON.parse(readFileSync(mapPath, "utf8")));
   if (!raw?.installs || typeof raw.installs !== "object") {
     throw new Error(`Install map missing installs object: ${mapPath}`);
   }

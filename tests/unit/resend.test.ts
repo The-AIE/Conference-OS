@@ -157,7 +157,7 @@ describe('Resend email adapter', () => {
 
     expect(mocks.send).toHaveBeenCalledWith(
       expect.objectContaining({
-        from: 'Conference OS <noreply@conferenceos.app>',
+        from: 'Conference OS <noreply@example.invalid>',
       }),
       { idempotencyKey: undefined }
     );
