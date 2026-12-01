@@ -13,9 +13,13 @@ contract is [`.env.example`](../.env.example), backed by
 
 ## Runtime requirements
 
-`DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are the only variables required to
-boot. Optional integrations are enabled only when their documented variables
-are present. The application must still start when an optional provider is not
+Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Preview
+and production also require signing material through `NEXTAUTH_SECRET` or
+`CLERK_SECRET_KEY`; production-mode boot fails closed without it. Preview
+encryption keys remain optional unless `NEXT_PUBLIC_APP_ENV=production`; see
+the [field-encryption key rules](./runbooks/field-encryption.md#key-material).
+Optional integrations are enabled only when their documented variables are
+present. The application must still start when an optional provider is not
 configured.
 
 Use a PostgreSQL 16 database that you control. For serverless deployments, use

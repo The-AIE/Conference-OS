@@ -161,10 +161,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
   if (value === null && nullable) return kind === "json" && !emitVerbatim ? REDACTED : null;
   if (kind === "answer") {
     if (value === undefined) invalid();
-    let opened: unknown;
-    try { opened = isSealedJsonField(value) ? openRegistrationAnswerValue(value) : value; }
-    catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
-    return jsonValue(opened, identity, limits, 0, undefined, emitVerbatim);
+    return jsonValue(value, identity, limits, 0, undefined, emitVerbatim);
   }
   if (kind === "json" || kind === "strings") {
     if (kind === "strings") {
@@ -241,6 +238,11 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
     const authored = typeof declared === "object" && "authored" in declared;
     const treatment = authored && (restricted || (declared.ownerEmailField !== undefined && !partyMatches(declared.ownerEmailField)))
       ? { ...declared, authored: "other" as const } : declared;
-    return [field, fieldValue(props[field]!.value, treatment, fixed, rowNumber, limits)];
+    let value = props[field]!.value;
+    if (model === 'RegistrationAnswer' && field === 'value') {
+      try { value = openRegistrationAnswerValue(value, { registrationId: String(row.registrationId ?? ''), questionId: String(row.questionId ?? '') }); }
+      catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
+    }
+    return [field, fieldValue(value, treatment, fixed, rowNumber, limits)];
   }));
 }
