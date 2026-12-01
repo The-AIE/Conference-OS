@@ -68,7 +68,7 @@ function endsInsideQuotedField(line: string): boolean {
 }
 
 /**
- * Parse the ORBITAL booth CSV. Blank lines are skipped; any row that fails to
+ * Parse the Orbital booth CSV. Blank lines are skipped; any row that fails to
  * parse cleanly is reported in `malformed` (by line number) rather than
  * thrown, so one bad row does not stop the whole file from seeding.
  *

@@ -18,7 +18,7 @@
  * retiring an assigned, held, or sponsor-linked space reports a conflict and
  * exits non-zero without changing that space.
  *
- * Usage: npx tsx scripts/seed-orbital-booths.ts --event-slug=ai-space-jam
+ * Usage: npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027
  */
 
 import fs from 'node:fs';
@@ -66,10 +66,10 @@ export function eventSlugFromArgv(argv: readonly string[]): string {
   return eventSlug;
 }
 
-/** Floor -> venue-level layout. Matches the two map images already committed. */
+/** CSV layouts stay separate from the main seed's illustrative B/M booth sets. */
 const FLOOR_LAYOUTS: Record<number, { name: string; floorPlanUrl: string }> = {
-  1: { name: 'Comet Plaza', floorPlanUrl: '/venues/orbital-assembly-hall/plaza.svg' },
-  2: { name: 'Starlight Loft', floorPlanUrl: '/venues/orbital-assembly-hall/loft.svg' },
+  1: { name: 'CSV Comet Plaza', floorPlanUrl: '/venues/orbital-assembly-hall/plaza.svg' },
+  2: { name: 'CSV Starlight Loft', floorPlanUrl: '/venues/orbital-assembly-hall/loft.svg' },
 };
 
 function jsonWrite(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
@@ -98,7 +98,7 @@ export type RunSeedOrbitalBoothsOptions = {
 };
 
 /**
- * Seed ORBITAL booth inventory for one event.
+ * Seed Orbital booth inventory for one event.
  *
  * Returns the process exit code. The CLI assigns a non-zero code to
  * `process.exitCode`. A client is constructed only once this run needs one,

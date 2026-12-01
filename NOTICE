@@ -165,6 +165,7 @@ Files: docs/case-study-assets
 Files: docs/review/528
 Files: docs/reviews/518
 Files: docs/reviews/529
+Files: docs/reviews/541
 Files: docs/screenshots
 Directory rules in this section cover every descendant file, including image
 manifests. The brand directory contains the ConferenceOS wordmark and orbit

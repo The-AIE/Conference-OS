@@ -134,11 +134,17 @@ with your event URLs when configuring a real installation.
 
 ## Manage the shared venue, room, and booth-layout library
 
-The demo uses the fictional Orbital Assembly Hall. Its original SVG maps and
+The main seed uses fictional Orbital Assembly Hall; AI Space Jam uses its own
+Mission Assembly Hall in Example City. The original Orbital SVG maps and
 16-row booth inventory are illustrations, not real venue plans. The optional
 `scripts/seed-orbital-booths.ts --event-slug=<slug>` command previews inventory
 changes; `--apply` writes them after the script checks the database and venue.
-Use venue-approved plans and inventory for a real event.
+For the main seed, use `--event-slug=example-conf-2027`. Imports use separate
+**CSV Comet Plaza** and **CSV Starlight Loft** layouts and preserve the main seed's
+sample booths. Space Jam creates its own event booth inventory during its seed.
+Use venue-approved plans and inventory for a real event. The community Triangle
+map's orange diamond marks the mean of Raleigh, Durham and Chapel Hill town
+centers, labelled **Regional hub**.
 
 Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.

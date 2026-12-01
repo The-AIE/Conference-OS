@@ -570,7 +570,7 @@ export async function seedExampleArchive2026(
   };
 }
 
-async function seedDatabase(prisma: PrismaClient) {
+export async function seedDatabase(prisma: PrismaClient) {
   const seedBatch = makeSeedBatch('seed');
   console.log('🌱 Seeding Example Conf sample data (2026 archive + 2027 upcoming)...');
 

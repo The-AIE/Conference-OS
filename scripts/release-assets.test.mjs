@@ -100,7 +100,10 @@ function unsafeLinks(value) {
 
 test('demo chrome and seed links use reserved example domains', () => {
   assert.deepEqual(unsafeLinks(example), []);
-  for (const file of ['prisma/seed.ts', 'scripts/seed-ai-space-jam.ts', 'scripts/seed-orbital-summit-2026.ts']) {
+  for (const file of globSync('prisma/seed-data/*.json', { cwd: root })) {
+    assert.deepEqual(unsafeLinks(JSON.parse(readFileSync(resolve(root, file), 'utf8'))), [], file);
+  }
+  for (const file of ['prisma/seed.ts', ...globSync('scripts/seed*.ts', { cwd: root })]) {
     const source = readFileSync(resolve(root, file), 'utf8');
     const links = [...source.matchAll(/(?:\w*Url|website|href):\s*["'](https?:\/\/[^"']+)/g)].map((m) => m[1]);
     assert.deepEqual(unsafeLinks(links), [], file);

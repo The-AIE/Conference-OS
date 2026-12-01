@@ -1573,7 +1573,7 @@ type BoothFloorSeed = {
 };
 
 /**
- * Fictional Orbital Assembly Hall expo floor for AI Space Jam (#1798).
+ * Fictional Mission Assembly Hall expo floor for AI Space Jam (#1798).
  *
  * Geometry is percentage coords of a notional floor plan ({x,y,w,h}, 0–100).
  * The organizer Booths tab and the sponsor BoothPicker render inventory as a
@@ -2230,7 +2230,7 @@ const PLAYBOOK_TASK_STATUS_OVERRIDES: Record<
 
 const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
   {
-    title: "Walk Orbital Assembly Hall load-in path with venue ops",
+    title: "Walk Mission Assembly Hall load-in path with venue ops",
     description:
       "Confirm dock hours, freight elevator, and the badge-print staging alcove before the room block is released.",
     milestone: "Venue & ops",
@@ -2673,40 +2673,40 @@ const VENDORS: Array<{
   notes?: string;
 }> = [
   {
-    name: "Orbital Assembly Hall",
+    name: "Mission Assembly Hall",
     contactName: "Mara Holt",
-    contactEmail: "mara.holt@orbital-hall.example.invalid",
-    contactPhone: "+1 555 0101",
-    website: "https://orbital-hall.example.invalid",
+    contactEmail: "mara.holt@mission-hall.example.invalid",
+    contactPhone: "+1 202 555 0101",
+    website: "https://mission-hall.example.invalid",
     // Main hall + breakouts package quote (matches Venue expense budget sum)
     quoteAmountCents: 7_300_000,
-    quoteReference: "Q-ORBITAL-ASJ-27-014",
+    quoteReference: "Q-MISSION-ASJ-27-014",
     notes: "Facility master agreement; includes load-in windows and house power.",
   },
   {
-    name: "ORBITAL Network Services",
+    name: "Signal Harbor Networks",
     contactName: "Dev Patel",
-    contactEmail: "dev.patel@orbital-network.example.invalid",
-    contactPhone: "+1 555 0102",
-    website: "https://orbital-network.example.invalid",
+    contactEmail: "dev.patel@signal-harbor.example.invalid",
+    contactPhone: "+1 202 555 0102",
+    website: "https://signal-harbor.example.invalid",
     quoteAmountCents: 450_000,
-    quoteReference: "Q-ORBITALNET-8821",
+    quoteReference: "Q-SIGNALHARBOR-8821",
     notes: "Dedicated uplink + spare last-mile path for livestream.",
   },
   {
-    name: "ORBITAL Security",
+    name: "Comet Watch Security",
     contactName: "Jules Ortega",
-    contactEmail: "jules.ortega@orbital-security.example.invalid",
-    contactPhone: "+1 555 0103",
+    contactEmail: "jules.ortega@comet-watch.example.invalid",
+    contactPhone: "+1 202 555 0103",
     quoteAmountCents: 320_000,
-    quoteReference: "Q-ORBITALSEC-4410",
+    quoteReference: "Q-COMETWATCH-4410",
     notes: "Overnight lockup + badge-door coverage both nights.",
   },
   {
     name: "Orbit Catering Co.",
     contactName: "Sable Quinn",
     contactEmail: "sable.quinn@orbit-catering.example.invalid",
-    contactPhone: "+1 555 0110",
+    contactPhone: "+1 202 555 0110",
     website: "https://orbit-catering.example.invalid",
     // Coffee + lunch service combined quote
     quoteAmountCents: 6_000_000,
@@ -2717,7 +2717,7 @@ const VENDORS: Array<{
     name: "Downtown Skyline Events",
     contactName: "Noah Reyes",
     contactEmail: "noah.reyes@skyline-events.example.invalid",
-    contactPhone: "+1 555 0111",
+    contactPhone: "+1 202 555 0111",
     website: "https://skyline-events.example.invalid",
     quoteAmountCents: 1_500_000,
     quoteReference: "Q-SKY-REC-09",
@@ -2727,7 +2727,7 @@ const VENDORS: Array<{
     name: "Launchpad AV",
     contactName: "Ivy Chen",
     contactEmail: "ivy.chen@launchpad-av.example.invalid",
-    contactPhone: "+1 555 0120",
+    contactPhone: "+1 202 555 0120",
     website: "https://launchpad-av.example.invalid",
     // Main stage + breakout AV package
     quoteAmountCents: 4_300_000,
@@ -2738,7 +2738,7 @@ const VENDORS: Array<{
     name: "Signal Relay Media",
     contactName: "Theo Marsh",
     contactEmail: "theo.marsh@signal-relay.example.invalid",
-    contactPhone: "+1 555 0121",
+    contactPhone: "+1 202 555 0121",
     website: "https://signal-relay.example.invalid",
     quoteAmountCents: 1_800_000,
     quoteReference: "Q-SRM-LIVE-33",
@@ -2748,7 +2748,7 @@ const VENDORS: Array<{
     name: "Nebula Ads Desk",
     contactName: "Priya Nadir",
     contactEmail: "priya.nadir@nebula-ads.example.invalid",
-    contactPhone: "+1 555 0130",
+    contactPhone: "+1 202 555 0130",
     website: "https://nebula-ads.example.invalid",
     quoteAmountCents: 2_700_000,
     quoteReference: "Q-NAD-SOC-2027",
@@ -2758,7 +2758,7 @@ const VENDORS: Array<{
     name: "Perigee Design",
     contactName: "Ellis Quinn",
     contactEmail: "ellis.quinn@perigee-design.example.invalid",
-    contactPhone: "+1 555 0131",
+    contactPhone: "+1 202 555 0131",
     website: "https://perigee-design.example.invalid",
     quoteAmountCents: 900_000,
     quoteReference: "Q-PDG-SIGN-12",
@@ -2768,7 +2768,7 @@ const VENDORS: Array<{
     name: "Thread Orbit",
     contactName: "Mira Solis",
     contactEmail: "mira.solis@thread-orbit.example.invalid",
-    contactPhone: "+1 555 0140",
+    contactPhone: "+1 202 555 0140",
     website: "https://thread-orbit.example.invalid",
     quoteAmountCents: 1_200_000,
     quoteReference: "Q-TO-TEE-440",
@@ -2778,7 +2778,7 @@ const VENDORS: Array<{
     name: "Real-Time Events",
     contactName: "Kip Halberd",
     contactEmail: "kip.halberd@realtime-events.example.invalid",
-    contactPhone: "+1 555 0141",
+    contactPhone: "+1 202 555 0141",
     website: "https://realtime-events.example.invalid",
     quoteAmountCents: 350_000,
     quoteReference: "Q-RTE-BADGE-07",
@@ -2790,7 +2790,7 @@ const VENDORS: Array<{
     name: "Apogee Freight Collective",
     contactName: "Reed Calder",
     contactEmail: "reed.calder@apogee-freight.example.invalid",
-    contactPhone: "+1 555 0150",
+    contactPhone: "+1 202 555 0150",
     website: "https://apogee-freight.example.invalid",
     quoteAmountCents: 875_000,
     quoteReference: "Q-AFC-INBOUND-19",
@@ -2800,7 +2800,7 @@ const VENDORS: Array<{
     name: "Stellar Floor Staffing",
     contactName: "Noor Hale",
     contactEmail: "noor.hale@stellar-floor.example.invalid",
-    contactPhone: "+1 555 0151",
+    contactPhone: "+1 202 555 0151",
     website: "https://stellar-floor.example.invalid",
     quoteAmountCents: 640_000,
     quoteReference: "Q-SFS-CREW-2027",
@@ -2810,7 +2810,7 @@ const VENDORS: Array<{
     name: "Lumen Print & Signage",
     contactName: "Anya Cruz",
     contactEmail: "anya.cruz@lumen-print.example.invalid",
-    contactPhone: "+1 555 0152",
+    contactPhone: "+1 202 555 0152",
     website: "https://lumen-print.example.invalid",
     quoteAmountCents: 420_000,
     quoteReference: "Q-LPS-PRINT-55",
@@ -2820,7 +2820,7 @@ const VENDORS: Array<{
     name: "Helios Captioning Co.",
     contactName: "Len Voss",
     contactEmail: "len.voss@helios-caption.example.invalid",
-    contactPhone: "+1 555 0153",
+    contactPhone: "+1 202 555 0153",
     website: "https://helios-caption.example.invalid",
     quoteAmountCents: 280_000,
     quoteReference: "Q-HCC-CART-2027",
@@ -2830,7 +2830,7 @@ const VENDORS: Array<{
     name: "Aperture Drift Studio",
     contactName: "Cora Baines",
     contactEmail: "cora.baines@aperture-drift.example.invalid",
-    contactPhone: "+1 555 0154",
+    contactPhone: "+1 202 555 0154",
     website: "https://aperture-drift.example.invalid",
     quoteAmountCents: 510_000,
     quoteReference: "Q-ADS-PHOTO-08",
@@ -2858,28 +2858,28 @@ const EXPENSES: Array<{
     items: [
       {
         description: "Main hall + breakout package (2 days)",
-        vendor: "Orbital Assembly Hall",
+        vendor: "Mission Assembly Hall",
         budgetedCents: 5_500_000,
         actualCents: 5_200_000,
         paid: true,
       },
       {
         description: "Meeting rooms (breakouts + workshop lab)",
-        vendor: "Orbital Assembly Hall",
+        vendor: "Mission Assembly Hall",
         budgetedCents: 1_800_000,
         actualCents: 1_750_000,
         paid: true,
       },
       {
         description: "Internet / dedicated uplink",
-        vendor: "ORBITAL Network Services",
+        vendor: "Signal Harbor Networks",
         budgetedCents: 450_000,
         actualCents: 480_000,
         paid: false,
       },
       {
         description: "Security & overnight lockup",
-        vendor: "ORBITAL Security",
+        vendor: "Comet Watch Security",
         budgetedCents: 320_000,
       },
     ],
@@ -3726,7 +3726,7 @@ const FAQ_ITEMS: Array<{
     category: "Getting here",
     question: "Where is the conference, and where do I park?",
     answer:
-      "Orbital Assembly Hall, 1 Agent Concourse. The pier garage underneath is the reliable option and validates for the full two days at the registration desk. Street parking on Improbability Drive exists but rarely stays where you left it.",
+      "Mission Assembly Hall, 1 Agent Concourse. The pier garage underneath is the reliable option and validates for the full two days at the registration desk. Street parking on Improbability Drive exists but rarely stays where you left it.",
   },
   {
     category: "Getting here",
@@ -3857,7 +3857,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   const existing = await prisma.venue.findFirst({
-    where: { name: "Orbital Assembly Hall" },
+    where: { name: "Mission Assembly Hall" },
     select: { id: true, name: true },
   });
   if (existing) {
@@ -3867,13 +3867,13 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
 
   const created = await prisma.venue.create({
     data: {
-      name: "Orbital Assembly Hall",
+      name: "Mission Assembly Hall",
       address: "1 Agent Concourse",
-      city: "Raleigh",
-      state: "NC",
-      zip: "27601",
+      city: "Example City",
+      state: "EX",
+      zip: "00000",
       country: "US",
-      website: "https://orbital-assembly-hall.example.invalid",
+      website: "https://mission-assembly-hall.example.invalid",
       parkingInfo: "Demo venue — fictional space-themed hall for AI Space Jam.",
       accessibilityInfo: "Step-free main entrances; elevators to all breakout levels.",
       wifiNetwork: "AI-Space-Jam-Demo",
@@ -3945,9 +3945,9 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
     data: {
       name: "The Heart of Gold",
       address: "42 Improbability Drive",
-      city: "Raleigh",
-      state: "NC",
-      zip: "27601",
+      city: "Example City",
+      state: "EX",
+      zip: "00000",
       country: "US",
       website: "https://heart-of-gold.example.invalid",
       mapUrl: "https://maps.example.invalid/heart-of-gold",
@@ -3957,7 +3957,7 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
         "Step-free entry from the pier, lift to the observation deck, and quiet seating at the stern. Staff have been asked not to recite the specials unless invited to.",
       wifiNetwork: "HeartOfGold-Guest",
       wifiPassword: "bring-a-towel",
-      emergencyContact: "Reception desk, +1 555 0142 (answers on the second ring, always)",
+      emergencyContact: "Reception desk, +1 202 555 0142 (answers on the second ring, always)",
       rooms: {
         create: [
           {
@@ -4260,12 +4260,8 @@ async function clearEventProductionHub(
 
 // ─── Main ──────────────────────────────────────────────────
 
-async function main() {
-  assertAiSpaceJamSeedTarget();
-
-  const prisma = createPrismaClient();
-
-  try {
+/** Database writes shared by the guarded CLI and disposable integration tests. */
+export async function seedAiSpaceJamDatabase(prisma: PrismaClient) {
     // ── HARD SAFETY: only ever operate on slug ai-space-jam ──
     const seedBatch = makeSeedBatch("seed-ai-space-jam");
 
@@ -5317,8 +5313,7 @@ async function main() {
     // INSERT — expo floor BoothSpace inventory (#1798)
     // ═══════════════════════════════════════════════════════
     // Geometry is stored for a future overlay; the current Booths tab and
-    // sponsor picker render a CSS grid and do not require mapUrl. No
-    // Orbital Assembly Hall floor-plan asset exists under public/, and the
+    // sponsor picker render a CSS grid and do not require mapUrl.
     // This inventory uses independent notional geometry, without a map overlay.
     console.log(`\n🗺️  Expo floor at ${venue.name}…`);
     const delFloor = await prisma.boothSpace.deleteMany({
@@ -6099,6 +6094,13 @@ async function main() {
       `   media partner applications: ${MEDIA_PARTNER_APPLICATIONS.length}`
     );
     console.log("════════════════════════════════════════\n");
+}
+
+async function main() {
+  assertAiSpaceJamSeedTarget();
+  const prisma = createPrismaClient();
+  try {
+    await seedAiSpaceJamDatabase(prisma);
   } finally {
     await prisma.$disconnect();
   }

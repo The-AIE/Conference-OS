@@ -33,8 +33,8 @@ export const TRIANGLE_TOWNS = [
 
 export type TriangleTownKey = (typeof TRIANGLE_TOWNS)[number]['key'];
 
-/** The Orbital Assembly Hall, where every light's path ends. */
-export const VENUE = { label: 'Orbital Assembly Hall', lat: 35.7727, lng: -78.6392 } as const;
+/** Mean of the three Triangle town centers: a neutral hub, not a venue address. */
+export const REGIONAL_HUB = { label: 'Regional hub', lat: 35.8956, lng: -78.8642 } as const;
 
 const BOUNDS = { minLat: 35.61, maxLat: 36.04, minLng: -79.12, maxLng: -78.4 } as const;
 const PADDING = 36;
@@ -90,8 +90,8 @@ export function triangleTown(
 
 /**
  * Transparent pointer target on a town light. The 44px targets are the town
- * summaries beside the map: Raleigh and the venue are only a few units apart,
- * so a CSS-sized hit circle on the light would cover the venue.
+ * summaries beside the map: RTP and the hub are only a few units apart,
+ * so a CSS-sized hit circle on the light would cover the hub.
  */
 export const LIGHT_HIT_RADIUS = 9;
 

@@ -595,9 +595,9 @@ type EventMemberBlueprint = {
 };
 
 const EVENT_MEMBERS: EventMemberBlueprint[] = [
-  { email: "nora.helm@orbital-summit.demo", role: "OWNER" },
-  { email: "kit.ops@orbital-summit.demo", role: "ADMIN" },
-  { email: "juno.panel@orbital-summit.demo", role: "REVIEWER" },
+  { email: "nora.helm@orbital-summit.example.invalid", role: "OWNER" },
+  { email: "kit.ops@orbital-summit.example.invalid", role: "ADMIN" },
+  { email: "juno.panel@orbital-summit.example.invalid", role: "REVIEWER" },
 ];
 
 const SESSIONS: SessionBlueprint[] = [
@@ -929,7 +929,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Ryn",
     lastName: "Solstice",
-    email: "ryn.solstice@orbital-summit.demo",
+    email: "ryn.solstice@orbital-summit.example.invalid",
     organization: "Deorbit Systems",
     jobTitle: "Flight Director",
     ticketName: "Early Bird",
@@ -940,7 +940,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Tess",
     lastName: "Okoye",
-    email: "tess.okoye@orbital-summit.demo",
+    email: "tess.okoye@orbital-summit.example.invalid",
     organization: "Halcyon Robotics",
     jobTitle: "Reliability Lead",
     ticketName: "General Admission",
@@ -951,7 +951,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Ivo",
     lastName: "Brandt",
-    email: "ivo.brandt@orbital-summit.demo",
+    email: "ivo.brandt@orbital-summit.example.invalid",
     organization: "Apogee Cloud",
     jobTitle: "Platform Engineer",
     ticketName: "Early Bird",
@@ -962,7 +962,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Nessa",
     lastName: "Quill",
-    email: "nessa.quill@orbital-summit.demo",
+    email: "nessa.quill@orbital-summit.example.invalid",
     organization: "Cascade Compute",
     jobTitle: "Ops Analyst",
     ticketName: "General Admission",
@@ -973,7 +973,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Pax",
     lastName: "Meridian",
-    email: "pax.meridian@orbital-summit.demo",
+    email: "pax.meridian@orbital-summit.example.invalid",
     organization: "Meridian Health",
     jobTitle: "Crew Physician",
     ticketName: "General Admission",
@@ -984,7 +984,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Lumen",
     lastName: "Hart",
-    email: "lumen.hart@orbital-summit.demo",
+    email: "lumen.hart@orbital-summit.example.invalid",
     organization: "Northstar Freight",
     jobTitle: "Logistics Lead",
     ticketName: "Crew / Ops Pass",
@@ -995,7 +995,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Soren",
     lastName: "Vale",
-    email: "soren.vale@orbital-summit.demo",
+    email: "soren.vale@orbital-summit.example.invalid",
     organization: "Occultation Systems",
     jobTitle: "Research Engineer",
     ticketName: "Early Bird",
@@ -1006,7 +1006,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Yara",
     lastName: "Kestrel",
-    email: "yara.kestrel@orbital-summit.demo",
+    email: "yara.kestrel@orbital-summit.example.invalid",
     organization: "Vacuum Dynamics",
     jobTitle: "Systems Engineer",
     ticketName: "General Admission",
@@ -1017,7 +1017,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Oren",
     lastName: "Peck",
-    email: "oren.peck@orbital-summit.demo",
+    email: "oren.peck@orbital-summit.example.invalid",
     organization: "Terminal Velocity",
     jobTitle: "Site Lead",
     ticketName: "General Admission",
@@ -1028,7 +1028,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Indira",
     lastName: "Moss",
-    email: "indira.moss@orbital-summit.demo",
+    email: "indira.moss@orbital-summit.example.invalid",
     organization: "Kepler Institute of Coordination",
     jobTitle: "Fellow",
     ticketName: "Scholarship Comp",
@@ -1039,7 +1039,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Quin",
     lastName: "Adler",
-    email: "quin.adler@orbital-summit.demo",
+    email: "quin.adler@orbital-summit.example.invalid",
     organization: "Stellar Dynamics",
     jobTitle: "Product Manager",
     ticketName: "General Admission",
@@ -1050,7 +1050,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Bryn",
     lastName: "Voss",
-    email: "bryn.voss@orbital-summit.demo",
+    email: "bryn.voss@orbital-summit.example.invalid",
     organization: "Aether Ops",
     jobTitle: "Community Organizer",
     ticketName: "Scholarship Comp",
@@ -1141,7 +1141,7 @@ const SPONSORS: Array<{
     website: "https://osculating-systems.example.invalid",
     description: "Closed-loop ops tooling for constrained venues.",
     contactName: "Sera Voss",
-    contactEmail: "sponsors@osculating-systems.demo",
+    contactEmail: "sponsors@osculating-systems.example.invalid",
     tierName: "Presenting",
     boothNumber: "C-01",
     paid: true,
@@ -1152,7 +1152,7 @@ const SPONSORS: Array<{
     website: "https://deorbit-systems.example.invalid",
     description: "End-of-life planning and safe teardown playbooks.",
     contactName: "Kai Morrow",
-    contactEmail: "hello@deorbit-systems.demo",
+    contactEmail: "hello@deorbit-systems.example.invalid",
     tierName: "Gold",
     boothNumber: "C-02",
     paid: true,
@@ -1162,7 +1162,7 @@ const SPONSORS: Array<{
     website: "https://apogee-cloud.example.invalid",
     description: "Ground-segment infrastructure that degrades gracefully.",
     contactName: "Anya Cruz",
-    contactEmail: "partners@apogee-cloud.demo",
+    contactEmail: "partners@apogee-cloud.example.invalid",
     tierName: "Gold",
     boothNumber: "C-03",
     paid: true,
@@ -1172,7 +1172,7 @@ const SPONSORS: Array<{
     website: "https://cascade-compute.example.invalid",
     description: "Edge models for power-constrained programs.",
     contactName: "Ellis Quinn",
-    contactEmail: "sponsors@cascade-compute.demo",
+    contactEmail: "sponsors@cascade-compute.example.invalid",
     tierName: "Gold",
     paid: true,
   },
@@ -1181,7 +1181,7 @@ const SPONSORS: Array<{
     website: "https://northstar-freight.example.invalid",
     description: "Cargo sequencing for late kits and visiting vehicles.",
     contactName: "Priya Nadir",
-    contactEmail: "sales@northstar-freight.demo",
+    contactEmail: "sales@northstar-freight.example.invalid",
     tierName: "Silver",
     paid: true,
   },
@@ -1190,7 +1190,7 @@ const SPONSORS: Array<{
     website: "https://halcyon-robotics.example.invalid",
     description: "Dexterous tools for cramped modules.",
     contactName: "Jonas Kestrel",
-    contactEmail: "hello@halcyon-robotics.demo",
+    contactEmail: "hello@halcyon-robotics.example.invalid",
     tierName: "Silver",
     paid: true,
   },
@@ -1199,7 +1199,7 @@ const SPONSORS: Array<{
     website: "https://meridian-health.example.invalid",
     description: "Human-factors systems for multi-day closed environments.",
     contactName: "Maren Holt",
-    contactEmail: "partnerships@meridian-health.demo",
+    contactEmail: "partnerships@meridian-health.example.invalid",
     tierName: "Silver",
     paid: true,
   },
@@ -1280,7 +1280,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     await prisma.venue.update({
       where: { id: venue.id },
       data: {
-        address: "Unity Node Docking Port, Truss Segment S0",
+        address: "Orbital demo setting — no postal address",
         city: "Low Earth Orbit",
         state: "LEO",
         zip: "00000",
@@ -1299,7 +1299,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     venue = await prisma.venue.create({
       data: {
         name: VENUE_NAME,
-        address: "Unity Node Docking Port, Truss Segment S0",
+        address: "Orbital demo setting — no postal address",
         city: "Low Earth Orbit",
         state: "LEO",
         zip: "00000",
@@ -1600,9 +1600,9 @@ async function main() {
       ticketSaleOpen: false,
       scholarshipOpen: false,
       cfpOpen: false,
-      supportEmail: "sponsors@orbital-summit.demo",
-      codeOfConduct: `Orbital Summit Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@orbital-summit.demo. Sample past-event policy content.`,
-      privacyPolicy: `Orbital Summit Privacy Policy\n\nWe collected registration data only to operate the event. Contact sponsors@orbital-summit.demo for data requests. Sample past-event policy content.`,
+      supportEmail: "sponsors@orbital-summit.example.invalid",
+      codeOfConduct: `Orbital Summit Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@orbital-summit.example.invalid. Sample past-event policy content.`,
+      privacyPolicy: `Orbital Summit Privacy Policy\n\nWe collected registration data only to operate the event. Contact sponsors@orbital-summit.example.invalid for data requests. Sample past-event policy content.`,
       termsOfService: `Orbital Summit Terms of Service\n\nTickets and sponsorships were subject to these demo terms. Not a real commercial offer.`,
       refundPolicy: `Orbital Summit Refund Policy\n\nPast event — registration is closed. Refund windows closed with the event.`,
     };
@@ -2100,7 +2100,7 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     // INSERT — offsite events (published social / venue extras)
     // ═══════════════════════════════════════════════════════
-    // mapsUrl is never set: ISS is fictional LEO content with no real map.
+    // This fictional event has no terrestrial map or postal address.
     console.log("\n🛸 Offsite events…");
     let offsiteCount = 0;
     for (const o of OFFSITE_EVENTS) {

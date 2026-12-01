@@ -15,7 +15,7 @@ import {
   MAP_HEIGHT,
   MAP_WIDTH,
   TRIANGLE_TOWNS,
-  VENUE,
+  REGIONAL_HUB,
   defaultTown,
   mapViewBox,
   placeTownKey,
@@ -154,8 +154,8 @@ describe('PLACE map geography (#1983)', () => {
     expect(parsed.sectors[0].organizations.map((item) => item.town)).toEqual([undefined, undefined]);
   });
 
-  it('projects every town and the venue inside the map, the right way round', () => {
-    for (const town of [...TRIANGLE_TOWNS, VENUE]) {
+  it('projects every town and the hub inside the map, the right way round', () => {
+    for (const town of [...TRIANGLE_TOWNS, REGIONAL_HUB]) {
       const point = project(town.lat, town.lng);
       expect(point.x).toBeGreaterThan(0);
       expect(point.x).toBeLessThan(MAP_WIDTH);
@@ -274,7 +274,7 @@ describe('PLACE map render (#2098)', () => {
     expect(html).toContain('data-place-map');
     expect(host.querySelectorAll('[data-place-light]')).toHaveLength(placed.length);
     expect(host.querySelectorAll('[data-place-path]')).toHaveLength(placed.length);
-    expect(host.querySelector('[data-place-venue]')).not.toBeNull();
+    expect(host.querySelector('[data-place-hub]')).not.toBeNull();
     expect(host.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(lightRadius(host, 'raleigh')).toBe(townLightRadius(2));
     expect(lightRadius(host, 'durham')).toBe(townLightRadius(2));
@@ -419,7 +419,7 @@ describe('PLACE map render (#2098)', () => {
     };
   }
 
-  it('draws each town path to the venue once, when the map is first seen', () => {
+  it('draws each town path to the hub once, when the map is first seen', () => {
     const { animate, animation, enter } = stubMotion(false);
     render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
     const motions = townGroups(SECTORS, 'all').length + 1;
@@ -486,4 +486,10 @@ describe('place map marks', () => {
     expect(rendered).toContain('text-base font-medium text-white">Fidelity');
     expect(rendered).toContain('text-base font-medium text-white">Red Hat');
   });
+});
+
+it('marks a neutral regional hub instead of claiming a fictional venue at a real building', () => {
+  expect(REGIONAL_HUB).toEqual({ label: 'Regional hub', lat: 35.8956, lng: -78.8642 });
+  const html = renderToStaticMarkup(renderPlace({} as HomeRenderContext, CONFIG) as never);
+  expect(hostFrom(html).textContent).toContain('Regional hub');
 });
