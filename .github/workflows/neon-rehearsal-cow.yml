@@ -211,6 +211,11 @@ jobs:
             "${DEST}/neon-rehearsal-resources.mjs" \
             "${DEST}/lib/is-main.mjs" \
             "${DEST}/config/install-database-map.json"
+          # Older trusted revisions do not import this dependency.
+          if [ -f scripts/lib/maintenance-database-policy.mjs ]; then
+            cp scripts/lib/maintenance-database-policy.mjs "${DEST}/lib/maintenance-database-policy.mjs"
+            chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
+          fi
 
       - name: Authenticate caller
         env:
@@ -450,6 +455,11 @@ jobs:
             "${DEST}/neon-rehearsal-rollback.mjs" \
             "${DEST}/schema-diff-guard.mjs" \
             "${DEST}/lib/is-main.mjs"
+          # Older trusted revisions do not import this dependency.
+          if [ -f scripts/lib/maintenance-database-policy.mjs ]; then
+            cp scripts/lib/maintenance-database-policy.mjs "${DEST}/lib/maintenance-database-policy.mjs"
+            chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
+          fi
 
       - uses: actions/setup-node@v7
         with:
@@ -826,6 +836,7 @@ jobs:
             scripts/neon-rehearsal-rollback.mjs
             scripts/schema-diff-guard.mjs
             scripts/lib/is-main.mjs
+            scripts/lib/maintenance-database-policy.mjs
             package.json
             package-lock.json
             prisma.config.ts
@@ -844,6 +855,11 @@ jobs:
             "${DEST}/neon-rehearsal-rollback.mjs" \
             "${DEST}/schema-diff-guard.mjs" \
             "${DEST}/lib/is-main.mjs"
+          # Older trusted revisions do not import this dependency.
+          if [ -f scripts/lib/maintenance-database-policy.mjs ]; then
+            cp scripts/lib/maintenance-database-policy.mjs "${DEST}/lib/maintenance-database-policy.mjs"
+            chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
+          fi
 
       - uses: actions/setup-node@v7
         with:
