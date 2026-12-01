@@ -41,6 +41,10 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 // #518: pass req.nextUrl.pathname alongside nonce to select the standalone
 // consent CSP. These pairs cover the entire declaration, including directives.
 const APPROVED_DECLARATION_EDITS = new Map([
+  ["if:isClerkConfigured", {
+    before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95",
+    after: "932aac8282c2f6b5fa6101a77cb19d915a0f180583695645f785a72febcb4a86",
+  }],
   ["nextWithCsp", {
     before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
     after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
@@ -53,7 +57,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   // retain static-file exclusions while gating generated event routes.
   ["middleware", {
     before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1",
-    after: "17928dbda9dd29cfc2628779485794a998790ae8be0f8a67965652b3bb4efdd1",
+    after: "75261788f9578e3c495b34a51d5be6b805e84b27850ed5cbdfd12ac4244191db",
   }],
   ["config", {
     before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b",
@@ -396,8 +400,14 @@ function diffAnchored(baseAnchored, afterAnchored) {
       problems.push(`mismatch: ${name} missing after split`);
       continue;
     }
-    if (normalizeDeclarationText(text) !== normalizeDeclarationText(found)) {
-      problems.push(`mismatch: ${name} text differs`);
+    const left = normalizeDeclarationText(text);
+    const right = normalizeDeclarationText(found);
+    if (left !== right) {
+      const approved = APPROVED_DECLARATION_EDITS.get(name);
+      if (!approved || createHash("sha256").update(left).digest("hex") !== approved.before ||
+          createHash("sha256").update(right).digest("hex") !== approved.after) {
+        problems.push(`mismatch: ${name} text differs`);
+      }
     }
   }
   for (const name of afterMap.keys()) {

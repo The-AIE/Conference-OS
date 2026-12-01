@@ -74,6 +74,13 @@ if (isClerkConfigured) {
 
     clerkMw = clerk.clerkMiddleware(
       async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
+        // Clerk handles renewal redirects and cookies before invoking this callback.
+        const eventAccessResponse = await enforceEventAccess(request);
+        if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);
+        const embedResponse = await handleEmbedRoute(request);
+        if (embedResponse) return embedResponse;
+        const domainRewrite = await rewriteCustomDomainHost(request);
+        if (domainRewrite) return domainRewrite;
         if (
           isProtectedRoute(request) &&
           !isDemoOrganizerPreviewBypass(request) &&
@@ -129,10 +136,17 @@ export default async function middleware(req: NextRequest) {
     return withCspHeader(NextResponse.redirect(normalizedUrl), req);
   }
 
+  if (clerkMw) {
+    return applyPublicCacheHeaders(
+      req,
+      captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse)
+    );
+  }
+
   const eventAccessResponse = await enforceEventAccess(req);
   if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
 
-  // Handle embed framing before Clerk so unauthenticated embeds can work.
+  // Handle embed framing for deployments without Clerk.
   const embedResponse = await handleEmbedRoute(req);
   if (embedResponse) {
     return embedResponse;
@@ -144,13 +158,6 @@ export default async function middleware(req: NextRequest) {
     return applyPublicCacheHeaders(
       req,
       captureMarketingAttribution(req, domainRewrite),
-    );
-  }
-
-  if (clerkMw) {
-    return applyPublicCacheHeaders(
-      req,
-      captureMarketingAttribution(req, (await clerkMw(req)) as NextResponse)
     );
   }
 

@@ -232,6 +232,7 @@ test("event access accepts only the exact declaration changes and required addit
   assert.equal(evaluateSources(files.map((file) => file.source).join("\n"), files).status, "ok", "post-merge baseline");
   for (const [name, before, after] of [
     ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);", "if (false) return withCspHeader(eventAccessResponse, req);"],
+    ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);", "if (false) return withCspHeader(eventAccessResponse, request);"],
     ["src/middleware.ts", 'runtime: "nodejs"', 'runtime: "edge"'],
     ["src/middleware.ts", 'matcher: [', 'matcher: ["/events/:path*",'],
     ["src/lib/middleware/custom-domain.ts", "if (accessResponse) return withCspHeader(accessResponse, req);", "if (false) return withCspHeader(accessResponse, req);"],

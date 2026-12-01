@@ -32,3 +32,11 @@ it.each([quote, speaker])('passes request credentials only to the configured car
   expect(String(fetch.mock.calls[0][0])).toMatch(/^https:\/\/conference\.example\/api\/public\//);
   expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'no-store', headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } });
 });
+
+it.each([quote, speaker])('never forwards credentials to an HTTP card-data origin (#528)', async (handler) => {
+  vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://conference.example');
+  const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' }));
+  vi.stubGlobal('fetch', fetch);
+  await handler(new NextRequest('https://conference.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } }));
+  expect(fetch.mock.calls[0][1].headers.cookie).toBe('');
+});

@@ -5,6 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from '@/lib/prisma-factory';
+import { eventAccessCookieName, issueEventAccessToken } from '@/lib/event-access';
 const prisma = createPrismaClient();
 test.afterAll(async () => { await prisma.$disconnect(); });
 test('private content never enters HTML or direct child RSC responses (#528)', async ({ request }) => {
@@ -16,7 +17,7 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
     startDate: new Date('2026-01-01'), endDate: new Date('2026-01-03'),
     sessions: { create: { title: sentinel, speakerName: 'Probe speaker', isPublished: true,
       startTime: new Date('2026-01-02T10:00:00Z'), endTime: new Date('2026-01-02T11:00:00Z') } },
-  } });
+  }, include: { sessions: { select: { id: true } } } });
   try {
     for (const path of [
       `/api/public/quote-card-data?eventSlug=${slug}&quoteId=probe`,
@@ -31,6 +32,11 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       expect(await response.text()).not.toContain(sentinel);
       expect(response.headers()['cache-control']).toBe('private, no-store');
     }
+    const unlocked = await request.get(`/api/public/session-card-data?eventSlug=${slug}&sessionId=${event.sessions[0].id}`, {
+      headers: { cookie: `${eventAccessCookieName(slug)}=${issueEventAccessToken(slug, 'probe-hash')}` },
+    });
+    expect(unlocked.status()).toBe(200);
+    expect((await unlocked.json()).sessionTitle).toBe(sentinel);
     const scenarios: Record<string, string>[] = [{}, { RSC: '1', 'next-url': `/events/${slug}/access`, 'x-pathname': `/events/${slug}/access`, 'x-invoke-path': `/events/${slug}/access` }];
     for (const headers of scenarios) {
       let url = `/events/${slug}/schedule`;

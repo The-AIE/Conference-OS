@@ -496,8 +496,11 @@ function middlewareEdgeImportProblems(
         continue;
       }
       if (isSiblingRelative(spec)) continue;
-      const eventAccessImport = file.name === "src/lib/middleware/event-access.ts" && EVENT_ACCESS_IMPORTS.has(spec);
-      if (!allowed.has(spec) && !eventAccessImport) {
+      if (EVENT_ACCESS_IMPORTS.has(spec)) {
+        if (file.name !== "src/lib/middleware/event-access.ts") problems.push(`${file.name} imports ${spec}, which only src/lib/middleware/event-access.ts may import`);
+        continue;
+      }
+      if (!allowed.has(spec)) {
         problems.push(
           `${file.name} imports ${spec}, which the base middleware modules do not`,
         );
@@ -515,6 +518,7 @@ describe("middleware module imports", () => {
     const source = 'import "@/lib/event-access"; import "@/lib/public-event-access";';
     expect(middlewareEdgeImportProblems([{ name, source }], allowed)).toEqual([]);
     expect(middlewareEdgeImportProblems([{ name: "src/lib/middleware/other.ts", source }], allowed)).toHaveLength(2);
+    expect(middlewareEdgeImportProblems([{ name: "src/lib/middleware/other.ts", source }], new Set([...allowed, ...EVENT_ACCESS_IMPORTS]))).toHaveLength(2);
     expect(middlewareEdgeImportProblems([{ name, source: 'import "@/lib/db";' }], allowed)).toEqual([
       `${name} imports @/lib/db, which the base middleware modules do not`,
     ]);
