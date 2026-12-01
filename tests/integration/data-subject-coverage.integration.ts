@@ -15,6 +15,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { harvestSubjectCoverage, subjectCoverageContext } from '../../src/lib/data-subject-rights/coverage';
 import { COVERAGE_MODELS } from '../../src/lib/data-subject-rights/coverage-models';
+import { PRIMARY_MODELS } from '../../src/lib/data-subject-rights/primary-models';
 import { EMAIL_COLUMNS, findReceiptIds } from '../../src/lib/data-subject-rights/email-lookup';
 import { findIdsByPhone, phoneValueMatches, PHONE_COLUMNS } from '../../src/lib/data-subject-rights/phone-lookup';
 import { verifyDsarIndexes } from '../../scripts/dsar-index-validity.mjs';
@@ -27,6 +28,8 @@ const sql = new pg.Client({ connectionString: url });
 const email = 'synthetic-ada@example.invalid';
 async function main() {
   await sql.connect();
+  // Diagnose interrupted concurrent builds by index name before the catalog
+  // assertion filters invalid indexes out of the usable lookup paths.
   await verifyDsarIndexes(url, 'prisma/migrations');
   // Validate the live catalog after the entire migration history, not historical
   // CREATE statements which might be undone by a subsequent DROP INDEX.
@@ -38,27 +41,38 @@ async function main() {
     WHERE ns.nspname = 'public' AND i.indisvalid AND i.indpred IS NULL`);
   const leading = (table: string, expression: string) => indexes.rows.some(row =>
     row.table === table && row.expressions[0]?.replace(/::text/g, '') === expression);
-  for (const spec of COVERAGE_MODELS.filter(s => s.ownership === 'owned')) {
+  const missingIndexes: string[] = [];
+  let anchorChecks = 0;
+  for (const spec of [...PRIMARY_MODELS, ...COVERAGE_MODELS].filter(s => s.ownership === 'owned')) {
     for (const field of [...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ['actorId'] : [])]) {
-      assert.ok(leading(spec.model, /[A-Z]/.test(field) ? `"${field}"` : field), `${spec.model}.${field} needs a live leading index`);
+      anchorChecks++;
+      if (!leading(spec.model, /[A-Z]/.test(field) ? `"${field}"` : field)) {
+        missingIndexes.push(`${spec.model}.${field} needs a live leading index`);
+      }
     }
   }
   for (const [table, columns] of Object.entries(EMAIL_COLUMNS)) for (const column of columns) {
     const field = /[A-Z]/.test(column) ? `"${column}"` : column;
-    assert.ok(leading(table, `lower(${field})`), `${table}.${column} needs a live email index`);
+    if (!leading(table, `lower(${field})`)) missingIndexes.push(`${table}.${column} needs a live email index`);
   }
   for (const [table, columns] of Object.entries(PHONE_COLUMNS)) for (const column of columns) {
     const field = /[A-Z]/.test(column) ? `"${column}"` : column;
-    assert.ok(leading(table, `regexp_replace(${field}, '[^0-9]', '', 'g')`), `${table}.${column} needs a live phone index`);
+    if (!leading(table, `regexp_replace(${field}, '[^0-9]', '', 'g')`)) missingIndexes.push(`${table}.${column} needs a live phone index`);
   }
+  assert.deepEqual(missingIndexes, [], `Missing DSAR lookup indexes:\n${missingIndexes.join('\n')}`);
   await sql.query('SET enable_seqscan = off');
   await sql.query('SET plan_cache_mode = force_generic_plan');
+  // The catalog checks above prove anchor index availability, not that the
+  // planner chooses them for a whole discovery OR query. These checks below
+  // exercise index eligibility for SQL captured from production helpers.
+  let indexPlans = 0;
   for (const table of ['AuditLog', 'DomainEvent'] as const) {
     await findReceiptIds({ $queryRaw: async (query: { text: string; values: unknown[] }) => {
       await sql.query(`PREPARE receipt_lookup (text, text[]) AS ${query.text}`);
       const plan = await sql.query("EXPLAIN (FORMAT JSON) EXECUTE receipt_lookup ('synthetic-ada@example.invalid', ARRAY['', 'n']::text[])");
       await sql.query('DEALLOCATE receipt_lookup');
       assert.match(JSON.stringify(plan.rows), new RegExp(`${table}_dsar_receipt_tokens_idx`));
+      indexPlans++;
       return [];
     } }, table, email);
   }
@@ -66,6 +80,7 @@ async function main() {
     for (const phone of ['0044 20 7946 0958', '5551234567', '15551234567']) await findIdsByPhone({ $queryRaw: async (query: { text: string; values: unknown[] }) => {
       const plan = await sql.query(`EXPLAIN (FORMAT JSON) ${query.text}`, query.values);
       assert.match(JSON.stringify(plan.rows), new RegExp(`${table}_${columns[0]}_digits_idx`));
+      indexPlans++;
       return [];
     } }, table as keyof typeof PHONE_COLUMNS, columns[0], [phone]);
   }
@@ -201,7 +216,7 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF/U+2003 encoded-plus JS/SQL parity; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF/U+2003 encoded-plus JS/SQL parity; ${anchorChecks} model anchor catalog checks; ${indexPlans} helper index-eligibility plans (receipt lookups use generic plans and partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),
