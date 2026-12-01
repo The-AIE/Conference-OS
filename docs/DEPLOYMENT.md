@@ -93,6 +93,17 @@ There is no exemption variable. Preview and Development skip this database
 read, and local `npm run build` does not run this script. The env-only hardening
 report does not perform the read either.
 
+The shared migration-ledger TLS parser also validates URLs in Preview and
+Development. In every environment, both `pgConfigForDatabaseUrl` and
+`sslForDatabaseUrl` accept only `disable`, `prefer`, `require`, `verify-ca`, and
+`verify-full` when `sslmode` is supplied; `allow` and `no-verify` now refuse with
+`DATABASE_URL_TLS_AMBIGUOUS`. Omitted modes remain supported outside the production
+stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
+configuration. The DSAR index verifier also refuses malformed URLs before opening
+a client when its migration prefix contains DSAR indexes; older prefixes without
+those indexes return before URL validation. Production's stricter requirements
+below remain additional constraints.
+
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a
 fixed, secret-free failure code. There is no warning-and-continue path and no

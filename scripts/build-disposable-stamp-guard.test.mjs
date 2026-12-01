@@ -98,7 +98,7 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
     for (const name of ["connectionTimeoutMillis", "statement_timeout", "query_timeout"]) assert.equal(config.poolOptions[name], 10_000);
     assert.equal(Number(config.statement_timeout), 10_000); assert.equal(Number(config.query_timeout), 10_000);
   }
-  // Preview/development ledger connections retain their preexisting TLS policy.
+  // Loopback and remote require-mode ledger connections retain their TLS policy.
   assert.equal(new pg.Client(pgConfigForDatabaseUrl("postgresql://localhost/app")).ssl, false);
   assert.deepEqual(new pg.Client(pgConfigForDatabaseUrl("postgresql://database.example/app?sslmode=require")).ssl, { rejectUnauthorized: false });
 });
