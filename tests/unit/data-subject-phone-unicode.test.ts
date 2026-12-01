@@ -3,6 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { expect, it } from 'vitest';
+import { isDeepStrictEqual } from 'node:util';
+import { planErasure } from '@/lib/data-subject-rights/erasure-plan';
+import { subjectCoverageContext } from '@/lib/data-subject-rights/coverage';
+import { COVERAGE_MODELS } from '@/lib/data-subject-rights/coverage-models';
 import { redactString, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { redactString as mainRedact, valueMentionsSubject as mainMentions } from '../fixtures/data-subject-rights/main-redact';
 
@@ -147,7 +151,7 @@ it('never loses main recall across a seeded generated corpus of subject-containi
     const separator = separators[next(separators.length)]!;
     const forms = [digits, `${digits.slice(0, 3)}${separator}${digits.slice(3, 6)}${separator}${digits.slice(6)}`,
       `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`, `+1 ${digits}`, `00 ${digits}`];
-    const word = words[next(words.length)]![1];
+    const word = [...words.map(([, word]) => word), '.', ')', '€', '•', 'tel:', ':', '\ue000', '\u0000', '\u0001'][next(words.length + 9)]!;
     // Free prose attached to a plus is deliberately distinct from a real
     // foreign country code. Those intentional main corrections have mirrors above.
     const contexts = ['', `${word}+ 12 `, `${word}%2B\t12 `, `${word}: `, 'Call ', 'ticket 0042 '];
@@ -173,5 +177,115 @@ it('preserves generated foreign neighbours across width, prefix and separator va
     const text = `${words[index % words.length]![1]}: ${plus}${space}${index % 2 ? wide(number) : number}`;
     expect(redactString(text, subject) === text).toBe(true);
     expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+  }
+});
+
+
+// Boolean assertions keep subject-bearing values out of failure diagnostics.
+function checkPhoneSurfaces(input: string, expected: string, phones = ['5551234567']) {
+  const subject = bag(phones);
+  const mentions = input !== expected;
+  expect(redactString(input, subject) === expected).toBe(true);
+  expect(valueMentionsSubject(input, [], subject.phones)).toBe(mentions);
+  expect(valueMentionsSubject({ [input]: null }, [], subject.phones)).toBe(mentions);
+  expect(valueMentionsSubject({ nested: [input] }, [], subject.phones)).toBe(mentions);
+  const spec = COVERAGE_MODELS.find(item => item.model === 'KarmaLedgerEntry')!;
+  const metadata = { [input]: { nested: [input], keep: 'unrelated' } };
+  const delta = planErasure(spec, { id: 'row-1', clerkUserId: null, metadata }, { owned: true },
+    subjectCoverageContext({ subjectEmail: subject.subjectEmail, phones, clerkIds: [] }));
+  const expectedDelta = mentions ? { metadata: { [expected]: { nested: [expected], keep: 'unrelated' } } } : {};
+  expect(isDeepStrictEqual(delta, expectedDelta)).toBe(true);
+}
+
+it('restores frozen-main recall after every non-whitespace prefix category on all phone surfaces', () => {
+  for (const prefix of ['.', ')', '€', '•', 'tel:', ':', '\ue000', '\uf8ff', '\u{f0000}', '\u0000', '\u0001', '\u007f', '\u0085']) {
+    for (const plus of ['+', '%2B', '%2b', '＋']) {
+      for (const code of ['12', '44']) {
+        const text = `${prefix}${plus} ${code} 555 123 4567`;
+        const expected = `${prefix}${plus} ${code} [redacted]`;
+        expect(mainRedact(text, bag()) === expected).toBe(true);
+        expect(mainMentions(text, [], bag().phones)).toBe(true);
+        checkPhoneSurfaces(text, expected);
+        const neighbour = `${prefix}${plus} ${code} 555 987 6543`;
+        checkPhoneSurfaces(neighbour, neighbour);
+      }
+    }
+  }
+  for (const text of ['+ 44 555 123 4567', 'Café: + 44 555 123 4567', 'tel:+44 555 123 4567', '+ 49 555 987 6543']) {
+    checkPhoneSurfaces(text, text);
+  }
+});
+
+it('compares all BMP and deterministic astral prefix code points to frozen-main recall', () => {
+  const subject = bag();
+  let compared = 0;
+  const failures: number[] = [];
+  // All BMP scalar values, then a fixed stride across every supplementary plane.
+  // No character-category allowlist: punctuation, private use and controls count.
+  for (let cp = 0; cp <= 0x10ffff; cp += cp < 0x10000 ? 1 : 257) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const prefix = String.fromCodePoint(cp);
+    if (/\s/u.test(prefix)) continue;
+    for (const plus of ['+', '%2B', '＋']) {
+      const text = `${prefix}${plus} 12 555 123 4567`;
+      const baseline = mainRedact(text, subject);
+      if (baseline === text) continue;
+      compared += 1;
+      if (redactString(text, subject) !== baseline || !valueMentionsSubject(text, [], subject.phones) ||
+          !valueMentionsSubject({ [text]: null }, [], subject.phones)) failures.push(cp);
+    }
+  }
+  expect(compared).toBeGreaterThan(190000);
+  expect(failures.length).toBe(0);
+}, 60000);
+
+it('isolates line-final prose from country-code classification across line breaks and controls', () => {
+  for (const line of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+    for (const control of ['', '\u200d', '\u200f', '\u0000']) {
+      for (const plus of ['+', '%2B', '%2b', '＋']) {
+        // A control before the line break must not let earlier prose affect it.
+        const prefix = `Note${control}${line}`;
+        const foreign = `${prefix}${plus} 44 555 123 4567`;
+        checkPhoneSurfaces(foreign, foreign);
+        const local = `${prefix}${plus} 1 555 123 4567`;
+        checkPhoneSurfaces(local, `${prefix}${plus} [redacted]`);
+        for (const gap of ['', ' ']) {
+          const text = `${prefix}${plus}${gap}44 (0) 20 7946 0958`;
+          checkPhoneSurfaces(text, `${prefix}${gap ? plus + gap : ''}[redacted]`, ['442079460958']);
+          const neighbour = `${prefix}${plus}${gap}44 (0) 20 7946 0959`;
+          checkPhoneSurfaces(neighbour, neighbour, ['442079460958']);
+          // A control immediately before plus is attached text, not whitespace.
+          if (control) {
+            const attached = `Note${line}${control}${plus}${gap}44 (0) 20 7946 0958`;
+            checkPhoneSurfaces(attached, `Note${line}${control}${gap ? plus + gap : ''}[redacted]`, ['442079460958']);
+          }
+        }
+      }
+    }
+  }
+});
+
+it('redacts international trunk forms attached to Unicode scripts and combining sequences', () => {
+  for (const [, word] of words.filter(([, word]) => !/^[A-Za-z]+$/.test(word))) {
+    for (const plus of ['+', '%2B', '%2b', '＋']) {
+      for (const gap of ['', ' ', '\t', '\u00a0']) {
+        const text = `${word}${plus}${gap}44 (0) 20 7946 0958`;
+        const expected = `${word}${gap ? plus + gap : ''}[redacted]`;
+        const subject = bag(['442079460958']);
+        if (!gap && plus !== '＋') expect(mainRedact(text, subject) === expected).toBe(true);
+        checkPhoneSurfaces(text, expected, ['442079460958']);
+        const neighbour = `${word}${plus}${gap}44 (0) 20 7946 0959`;
+        checkPhoneSurfaces(neighbour, neighbour, ['442079460958']);
+      }
+    }
+  }
+});
+
+it('keeps multiline phone groups as an explicit JSON and discovery boundary', () => {
+  for (const line of ['\n', '\r\n']) {
+    for (const text of [`555-123-${line}4567`, `555 123${line}4567`, `555-123-${line}4568`]) {
+      checkPhoneSurfaces(text, text);
+    }
+    checkPhoneSurfaces(`555-123-4567${line}555-987-6543`, `[redacted]${line}555-987-6543`);
   }
 });
