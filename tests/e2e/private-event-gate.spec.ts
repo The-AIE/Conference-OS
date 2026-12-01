@@ -5,14 +5,15 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from '@/lib/prisma-factory';
-import { eventAccessCookieName, issueEventAccessToken } from '@/lib/event-access';
+import bcrypt from 'bcryptjs';
 const prisma = createPrismaClient();
 test.afterAll(async () => { await prisma.$disconnect(); });
-test('private content never enters HTML or direct child RSC responses (#528)', async ({ request }) => {
+test('private content never enters HTML or direct child RSC responses (#528)', async ({ request, page }) => {
+  const password = randomUUID();
   const slug = `private-probe-${randomUUID()}`;
   const sentinel = `Unlisted session ${randomUUID()}`;
   const event = await prisma.event.create({ data: {
-    name: 'Private probe', slug, visibility: 'PRIVATE', accessPasswordHash: 'probe-hash',
+    name: 'Private probe', slug, visibility: 'PRIVATE', accessPasswordHash: await bcrypt.hash(password, 10),
     status: 'COMPLETED', scheduleStatus: 'PUBLISHED',
     startDate: new Date('2026-01-01'), endDate: new Date('2026-01-03'),
     sessions: { create: { title: sentinel, speakerName: 'Probe speaker', isPublished: true,
@@ -32,11 +33,16 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       expect(await response.text()).not.toContain(sentinel);
       expect(response.headers()['cache-control']).toBe('private, no-store');
     }
-    const unlocked = await request.get(`/api/public/session-card-data?eventSlug=${slug}&sessionId=${event.sessions[0].id}`, {
-      headers: { cookie: `${eventAccessCookieName(slug)}=${issueEventAccessToken(slug, 'probe-hash')}` },
-    });
-    expect(unlocked.status()).toBe(200);
-    expect((await unlocked.json()).sessionTitle).toBe(sentinel);
+    await page.goto(`/events/${slug}/access?next=/events/${slug}/schedule`);
+    await page.getByLabel('Access password').fill(password);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.waitForURL((url) => url.pathname === `/events/${slug}/schedule`);
+    const unlocked = await page.evaluate(async (url) => {
+      const response = await fetch(url);
+      return { status: response.status, body: await response.text() };
+    }, `/api/public/session-card-data?eventSlug=${slug}&sessionId=${event.sessions[0].id}`);
+    expect(unlocked.status).toBe(200);
+    expect(JSON.parse(unlocked.body).title).toBe(sentinel);
     const scenarios: Record<string, string>[] = [{}, { RSC: '1', 'next-url': `/events/${slug}/access`, 'x-pathname': `/events/${slug}/access`, 'x-invoke-path': `/events/${slug}/access` }];
     for (const headers of scenarios) {
       let url = `/events/${slug}/schedule`;
