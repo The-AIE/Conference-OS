@@ -5,7 +5,6 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { THEME_FONTS } from '@/lib/theme';
 import { getOrganization } from '@/lib/organization';
