@@ -167,17 +167,19 @@ export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
   const client = new ClientImpl(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
   }));
+  let connectFailure;
   try {
     try {
       await client.connect();
     } catch (error) {
-      throw safeDatabaseConnectionError(error);
+      connectFailure = safeDatabaseConnectionError(error);
+      throw connectFailure;
     }
     return await applyLedgerRenames(client, options);
   } catch (error) {
     throw new Error(
       `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`,
-      { cause: safeDatabaseConnectionError(error) }
+      error === connectFailure ? { cause: connectFailure } : undefined
     );
   } finally {
     if (typeof client.end === "function") {
