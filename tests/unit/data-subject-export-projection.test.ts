@@ -48,7 +48,7 @@ function fixtureProvenance(policy: ExportPolicy): ExportProvenance {
 }
 function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1, provenance?: ExportProvenance) {
   const policy = EXPORT_POLICIES.find(p => p.model === model)!;
-  return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal, provenance ?? fixtureProvenance(policy));
+  return projectExportRow(model, { ...fixture(policy), registrationId: "subject", questionId: "diet", question: { label: "Dietary needs" }, ...overrides }, subject, ordinal, provenance ?? fixtureProvenance(policy));
 }
 afterEach(() => vi.unstubAllEnvs());
 

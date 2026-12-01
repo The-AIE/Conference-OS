@@ -16,6 +16,8 @@ import {
   toRegistrationAnswerCreateRows,
 } from '@/lib/registration-answer-encryption';
 
+const context = { registrationId: 'reg_1', questionId: 'q_diet', question: { label: 'Dietary needs' } };
+
 function setTestKey(bytes = randomBytes(32)): void {
   process.env.SECRETS_ENCRYPTION_KEY = bytes.toString('base64');
 }
@@ -65,7 +67,7 @@ describe('registration answer encryption (#95)', () => {
     expect(isEncryptedSecret(sealed as string)).toBe(true);
     expect((sealed as string).startsWith(SECRETS_ENCRYPTION_PREFIX)).toBe(true);
     expect(sealed).not.toContain('peanut');
-    expect(openRegistrationAnswerValue(sealed)).toBe(plain);
+    expect(openRegistrationAnswerValue(sealed, context)).toBe(plain);
   });
 
   it('does not seal non-sensitive answers', () => {
@@ -78,10 +80,10 @@ describe('registration answer encryption (#95)', () => {
 
   it('dual-reads legacy plaintext sensitive answers', () => {
     setTestKey();
-    expect(openRegistrationAnswerValue('Legacy gluten-free note')).toBe(
+    expect(openRegistrationAnswerValue('Legacy gluten-free note', context)).toBe(
       'Legacy gluten-free note'
     );
-    expect(openRegistrationAnswerValue(['dairy-free', 'nut-free'])).toEqual([
+    expect(openRegistrationAnswerValue(['dairy-free', 'nut-free'], context)).toEqual([
       'dairy-free',
       'nut-free',
     ]);
@@ -103,7 +105,7 @@ describe('registration answer encryption (#95)', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]!.registrationId).toBe('reg_1');
     expect(isEncryptedSecret(rows[0]!.value as string)).toBe(true);
-    expect(openRegistrationAnswerValue(rows[0]!.value)).toBe('vegan');
+    expect(openRegistrationAnswerValue(rows[0]!.value, context)).toBe('vegan');
     expect(rows[1]!.value).toBe('M');
   });
 
@@ -114,6 +116,18 @@ describe('registration answer encryption (#95)', () => {
     );
     // sealJsonField without key returns plaintext JSON text for objects;
     // for strings it may return the string itself via sealSecret behavior.
-    expect(openRegistrationAnswerValue(sealed)).toBe('kosher meals');
+    expect(openRegistrationAnswerValue(sealed, context)).toBe('kosher meals');
+  });
+});
+
+
+describe('reserved answer prefix (#534)', () => {
+  const context = { registrationId: 'reg_1', questionId: 'q_1', question: { label: 'T-shirt size' } };
+  it('never decrypts a non-sensitive answer with an encryption prefix', () => {
+    expect(openRegistrationAnswerValue('enc:v1:AAAA', context)).toBe('enc:v1:AAAA');
+  });
+  it.each(['Dietary requirements', 'T-shirt size'])('rejects reserved-prefix input for %s', label => {
+    expect(() => toRegistrationAnswerCreateRows('reg_1', [{ questionId: 'q_1', value: 'enc:v1:AAAA' }], [{ id: 'q_1', label }]))
+      .toThrow('Registration answers must not begin with enc:v1:.');
   });
 });

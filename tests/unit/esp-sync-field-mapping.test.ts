@@ -342,3 +342,15 @@ describe("bulkSyncEvent — binding resolved once (#1253)", () => {
     expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(3);
   });
 });
+
+
+it('syncs mapped ticket fields despite malformed answer ciphertext (#534)', async () => {
+  mocks.providerGetContact.mockResolvedValue(null);
+  mocks.registrationFindUnique.mockResolvedValue({ ...BASE_REGISTRATION, answers: [{ questionId: 'q1', value: 'enc:v1:AAAA' }] });
+  mocks.registrationQuestionFindMany.mockResolvedValue([{ id: 'q1', label: 'Dietary needs' }]);
+  mocks.eventIntegrationFindUnique.mockResolvedValue({ config: { fieldMappings: [
+    { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
+  ] } });
+  expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
+});

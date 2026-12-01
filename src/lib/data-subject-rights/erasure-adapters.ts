@@ -20,7 +20,7 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
     let batch: unknown;
     switch (model) {
       case "Registration": batch = await db.registration.findMany(args); break;
-      case "RegistrationAnswer": batch = await db.registrationAnswer.findMany(args); break;
+      case "RegistrationAnswer": batch = await db.registrationAnswer.findMany({ ...args, include: { question: { select: { label: true } } } }); break;
       case "ScholarshipApplication": batch = await db.scholarshipApplication.findMany(args); break;
       case "VirtualRegistration": batch = await db.virtualRegistration.findMany(args); break;
       case "TicketOrder": batch = await db.ticketOrder.findMany(args); break;

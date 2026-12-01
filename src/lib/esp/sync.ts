@@ -19,7 +19,7 @@ import {
   reconstructSignupRoutingConfig,
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
-import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
+import { openRegistrationAnswerForReport } from "@/lib/registration-answer-encryption";
 import {
   resolveEspBinding,
   type SiteEspBinding,
@@ -36,6 +36,7 @@ async function resolveMappedCustomFields(
   config: unknown,
   registration: {
     eventId: string;
+    id: string;
     ticketType: { name: string };
     checkInAt: Date | null;
     answers: readonly { questionId: string; value: unknown }[];
@@ -67,7 +68,10 @@ async function resolveMappedCustomFields(
     ...registration,
     answers: registration.answers.map((answer) => ({
       ...answer,
-      value: openRegistrationAnswerValue(answer.value),
+      value: openRegistrationAnswerForReport(answer.value, {
+        registrationId: registration.id, questionId: answer.questionId,
+        question: { label: questions.find(q => q.id === answer.questionId)?.label ?? "" },
+      }),
     })),
   });
   const customFields = applyFieldMapping(sourceData, mappings);
@@ -199,6 +203,7 @@ export async function syncRegistration(
         integration?.config,
         {
           eventId: registration.event.id,
+          id: registration.id,
           ticketType: registration.ticketType,
           checkInAt: registration.checkInAt,
           answers: registration.answers,
