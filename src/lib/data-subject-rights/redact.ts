@@ -15,6 +15,9 @@ const DOMAIN_ATOM = /[A-Za-z0-9.-]/u;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
+// A plus attached to prose is not evidence of a country code. Include marks,
+// astral emoji and invisible format controls: uncertain attachment must redact.
+const PLUS_WORD_END = /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Component}\p{Cf}＋]$/u;
 const ID_ATOM = /[A-Za-z0-9_-]/;
 /** Horizontal whitespace and punctuation can join complete digit groups. */
 const PHONE_SEPARATOR = /^[\t\p{Zs}().-]+$/u;
@@ -123,16 +126,19 @@ function phoneRuns(value: string): PhoneGroup[][] {
     }
     return closes.get(start - 1) ?? Infinity;
   };
-  for (const match of value.matchAll(/(?:(\+|%2[bB])([\t\p{Zs}]*))?[0-9]+/gu)) {
+  for (const match of value.matchAll(/(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9０-９]+/gu)) {
     const prefixLength = (match[1]?.length ?? 0) + (match[2]?.length ?? 0);
     const spaced = (match[2]?.length ?? 0) > 0;
-    // Retain spaced punctuation in the output, but preserve its country-code
-    // intent. A plus attached to ASCII glue (Google+, C++, 18+) is prose;
-    // matching the following subject phone must still be possible there.
+    // The token requires digits immediately after the plus/horizontal spaces.
+    // Retain spaced punctuation in output. Inspect up to two UTF-16 units so
+    // an astral letter or emoji before the plus is a complete code point.
+    const international = !!match[1] &&
+      !PLUS_WORD_END.test(value.slice(Math.max(0, match.index - 2), match.index)) &&
+      isOutside(value[match.index - 1], PHONE_GLUE);
     const start = match.index + (spaced ? prefixLength : 0);
     const end = match.index + match[0].length;
     const previous = run.at(-1);
-    if (!previous || /^[+%]/.test(match[0]) || !PHONE_SEPARATOR.test(value.slice(previous.end, start))) run = [];
+    if (!previous || !!match[1] || !PHONE_SEPARATOR.test(value.slice(previous.end, start))) run = [];
     // A letter-digit token such as v1 is not a phone group. The next group
     // starts a fresh run, allowing v1.15551234567 without matching inside v1.
     if (!isOutside(value[start - 1], PHONE_GLUE)) {
@@ -140,11 +146,14 @@ function phoneRuns(value: string): PhoneGroup[][] {
       continue;
     }
     if (run.length === 0) runs.push(run);
-    const digits = match[0].slice(prefixLength);
+    // Width folding is local and one code unit for one code unit; all spans
+    // still address the original text, including unchanged neighbours.
+    const digits = match[0].slice(prefixLength).replace(/[０-９]/g,
+      digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
     const prior = run.at(-1);
     run.push({
       start, end, digits, areaClose: areaClose(start), leadingZeros: /^0*/.exec(digits)![0].length,
-      international: !!match[1] && (!spaced || isOutside(value[match.index - 1], PHONE_GLUE)),
+      international,
       rawEnd: (prior?.rawEnd ?? 0) + digits.length,
       trunk: digits === '0' && prior?.international === true &&
         /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',

@@ -314,13 +314,19 @@ for subject phone `1234567`. Longer digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
-An explicit `+` or `%2B`/`%2b` marks a country-code start in free text or
-JSON, including across horizontal whitespace (tabs and Unicode space separators).
+An explicit `+`, full-width `＋`, or `%2B`/`%2b` followed by digits marks a
+country-code start in free text or JSON, including across horizontal whitespace
+(tabs and Unicode space separators). Full-width digits are also recognized in
+free text and JSON; whole-column lookup still uses ASCII digits.
 For subject `5551234567`, both `+ 44 555 123 4567` and `%2B 44 555 123 4567`
 stay unchanged. Spaced prefixes remain outside replacement spans: the subject's
-`+ 1 555 123 4567` becomes `+ [redacted]`. A spaced plus attached to ASCII
-prose such as `Google+` or `18+` does not suppress a following subject phone.
-Line breaks do not join a prefix to its digits.
+`+ 1 555 123 4567` becomes `+ [redacted]`. A plus attached to a Unicode
+letter, mark, number, emoji or invisible format control does not suppress a
+following subject phone. This includes `Google+`, `Café+`, `की+`, and `😀+`:
+`Café+ 12 555 123 4567` becomes `Café+ 12 [redacted]`. A separated real
+country code such as `Café: + 44 555 123 4567` stays unchanged.
+Line breaks do not join a prefix to its digits or join digit groups:
+`555-123-\n4567` stays unchanged. Review such multiline values separately.
 An explicit prefix blocks later starts while the digits from that
 prefix through the candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
 starts after whitespace or parentheses are allowed again: in

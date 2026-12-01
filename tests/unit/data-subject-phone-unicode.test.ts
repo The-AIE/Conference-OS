@@ -161,3 +161,17 @@ it('never loses main recall across a seeded generated corpus of subject-containi
   expect(compared).toBeGreaterThan(10000);
   expect(failures).toEqual([]);
 });
+
+it('preserves generated foreign neighbours across width, prefix and separator variants', () => {
+  for (let index = 0; index < 2000; index += 1) {
+    const digits = `555${String(index).padStart(7, '0')}`;
+    const subject = bag([digits]);
+    const code = ['44', '49', '81', '91'][index % 4];
+    const plus = ['+', '%2B', '%2b', '＋'][Math.floor(index / 4) % 4];
+    const space = [' ', '\t', '\u00a0', '\u2003'][Math.floor(index / 16) % 4];
+    const number = `${code}${space}${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+    const text = `${words[index % words.length]![1]}: ${plus}${space}${index % 2 ? wide(number) : number}`;
+    expect(redactString(text, subject) === text).toBe(true);
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+  }
+});
