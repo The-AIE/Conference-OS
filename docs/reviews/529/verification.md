@@ -172,3 +172,85 @@ mounting regression; unrelated auth code was left unchanged.
 
 Hosted checks and independent maintainer/privacy review remain pending; this
 lane does not merge the PR or enable auto-merge.
+
+
+## Fix round 2 — 2026-12-01
+
+Merged `origin/main` at `597d0806f474891a5fd4ac1267934ae8d6de707d` before
+editing. Read the entire Grok review and all six owner review threads; the
+threads were already resolved. Both Medium findings are fixed; no High,
+Medium, or Low finding is deferred or refuted.
+
+### Changes and red-first evidence
+
+The browser, tracking API, middleware, and registration helper now share one
+raw-cookie parser. Exactly one literal `marketing-consent=granted` grants
+consent. Duplicate cookies (either order, including repeated grants), percent
+encoding, missing, malformed and unknown choices do not grant consent.
+Real NextRequest route and middleware regressions reject these headers;
+registration tests prove no historic identifiers or submitted UTMs are joined.
+Before the fix, four suites reported **16 failed | 59 passed**.
+
+The cookie policy now describes actual blocked-write behavior. Without a
+saved choice, Decline dismisses the mounted prompt without granting tracking;
+Accept leaves it open. Failed changes of a saved choice keep that choice and
+the prompt open. Both legal policies qualify withdrawal on persistence. Full
+rendered-text snapshots failed before these corrections and pass afterward;
+the revision date is December 1. The organizer guide describes these limits.
+
+The middleware declaration guard retains one exact before/after hash pair.
+Mutation classification adds only two exact paths, with negative tests for
+neighboring paths. An initial executor attempt returned `ERROR: no-mutants`
+for hash-only edits. The parser's conditions are now mutation subjects.
+After adding an assertion distinguishing declined from undecided, the
+CI-style executor reported `MUTATION_PROOF_VERDICT=KILLED`: all three condition
+mutants killed, no survivors. A separate declaration-name-only waiver caused
+two expected exact-pair test failures (#529 and #518); the restored guard
+passed all 12 tests. The historical declaration baseline is reachable from
+`origin/main`. Final-head mutation proof and remote SHA are recorded in the PR.
+
+### Local verification
+
+- Prisma generation and typecheck passed.
+- Lint at 6 GiB passed: zero errors, 133 warnings. The final exact-path unit
+  expectation also passed targeted lint.
+- Full Vitest suite, two workers: **984 files; 16,531 passed, 15 TODOs**.
+- All script tests, concurrency two: **1,864 passed, one skipped, zero failures**.
+- Production build passed with a migrated disposable PostgreSQL 16 database
+  bound to loopback. No schema, workflow, dependency, or scanner exception changed.
+- A live API probe sent 12 absent/invalid/ambiguous consent headers: all
+  returned 204, minted no visitor/UTM cookies, and stored zero PageViews.
+  The exact granted header minted a visitor cookie and stored one PageView.
+- Production-browser tests at 1440×1000 and 390×844 confirmed blocked Decline
+  dismisses the prompt, blocked Accept keeps it open, and neither writes a
+  consent cookie. Both screenshots were refreshed and visually inspected.
+  The initially assumed `/opt/pw-browsers` location was absent; the successful
+  run used the already-installed default browser cache.
+- Attribution Playwright suite: **4 passed (12.4 seconds)**, including setup,
+  original paid-revenue assertions, and undecided/declined registration flows.
+  These checks exercised real database persistence against `next start`.
+
+Every new commit in this round is signed off and ends with
+`Agent-Vendor: codex`. The inherited, already-pushed `0a008791` has its sign-off
+after its vendor trailer; it remains unchanged to preserve pushed history.
+DCO passes the whole PR range. The checker rejects literal `HEAD` with
+`Usage: node scripts/check-dco.mjs <base-sha> <head-sha>`; successful runs use
+resolved base and head SHAs. Hosted checks are not awaited; no merge or
+auto-merge is performed.
+
+| Finding | Outcome | Evidence |
+|---|---|---|
+| Grok Medium: blocked-cookie policy disagrees with Decline dismissal | Fixed; policy distinguishes no saved choice, failed Accept, and failed changes of saved choices. Withdrawal prose now requires a persisted decline. | `src/app/(public)/cookies/page.tsx:117`; full policy snapshots and blocked-write banner tests |
+| Grok Medium: decoded/duplicate consent can grant a non-choice | Fixed; one raw-cookie parser rejects encoding, duplicates, missing, unknown and malformed choices. API, middleware, and registration use it. | `src/lib/marketing-attribution.ts:10`; browser, route, middleware and registration regressions |
+| mrhinkle: revenue E2E must accept consent | Prior fix retained; Accept is clicked and original revenue assertions remain. | `tests/e2e/marketing-attribution.spec.ts:66` |
+| mrhinkle: Safari lifetime claim | Prior fix retained; policy and guide disclose the possible seven-day cap and renewed choice. | `src/app/(public)/cookies/page.tsx:153`; `docs/user/outreach-reporting-how-to.md` |
+| mrhinkle: blocked Decline must dismiss | Retained; local dismissal never grants consent; failed withdrawal keeps the saved grant visible. | `tests/unit/marketing-consent.test.ts:559` |
+| mrhinkle: campaign lost before acceptance | Prior documented limitation retained; only current URL is captured after acceptance. | `docs/user/outreach-reporting-how-to.md` |
+| mrhinkle: shared gate/cookie list | Shared raw-cookie parser and `TRACKING_COOKIE_NAMES` used throughout; API cleanup intentionally also covers direct handler invocation. | `src/app/api/track/route.ts:65`; `src/lib/middleware/attribution.ts:27`; `src/lib/marketing-attribution-server.ts:23` |
+| mrhinkle: dead tracker-presence plumbing | Prior removal retained; public Cookie preferences remains unconditional. | `src/components/analytics/cookie-preferences-button.tsx:10`; standalone rendering test |
+
+## Review findings not changed
+
+No High or Medium finding is refuted or deferred. Grok reported no Low findings.
+All six GitHub review threads were already resolved when this round started.
+The owner-requested behaviors remain implemented or explicitly documented above.
