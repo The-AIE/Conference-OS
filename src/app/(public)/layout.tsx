@@ -4,7 +4,9 @@
  */
 
 import type { ReactNode } from 'react';
-import { headers } from 'next/headers';
+import { eventAccessCookieName } from '@/lib/event-access';
+import { resolvePublicEventAccess } from '@/lib/public-event-access';
+import { cookies, headers } from 'next/headers';
 import {
   emptyPublicBrand,
   eventSlugFromPathname,
@@ -36,7 +38,12 @@ export default async function PublicLayout({
     h.get('x-invoke-path')?.trim() ||
     h.get('next-url')?.trim() ||
     '';
-  const eventSlug = eventSlugFromPathname(pathname);
+  let eventSlug = eventSlugFromPathname(pathname);
+  if (eventSlug) {
+    const store = await cookies();
+    const access = await resolvePublicEventAccess(eventSlug, store.get(eventAccessCookieName(eventSlug))?.value);
+    if (!access.ok) eventSlug = '';
+  }
   const isHomepage = pathname === '/';
   const installChrome = loadSiteChrome();
   // Hide the SSR ticket CTA when the viewer already holds a seat. Keep the public JSON brand API

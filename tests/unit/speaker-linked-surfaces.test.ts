@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -527,7 +529,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
         where: {
           isPublished: true,
           speakerClerkUserId: { not: null },
-          event: { status: 'COMPLETED' },
+          event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
         },
         distinct: ['speakerName', 'speakerClerkUserId'],
       }),

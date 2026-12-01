@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
 import { requireCheckinAdminOrDemoSession } from '@/lib/auth';
@@ -30,7 +32,7 @@ export default async function CheckinIndexPage() {
 
   const events = await prisma.event.findMany({
     where: demoOnly
-      ? { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }
+      ? { AND: [publicEventListingWhere(), { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }] }
       : {
           OR: [
             { startDate: { gte: windowStart, lte: windowEnd } },

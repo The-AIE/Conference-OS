@@ -112,7 +112,7 @@ describe('request-scoped homepage campaign state', () => {
     vi.clearAllMocks();
     mocks.findFirst.mockResolvedValue({
       id: 'org-1',
-      featuredEventId: 'event-1',
+      featuredEventId: 'event-1', featuredEvent: { visibility: 'PUBLIC' },
     });
     mocks.loadHomepageSectionSnapshot.mockResolvedValue(snapshot());
   });
@@ -235,7 +235,7 @@ describe('home and featured-event surfaces (#1983)', () => {
   });
 
   it('approves a phase anchor only when it exists on both surfaces', async () => {
-    mocks.findFirst.mockResolvedValue({ id: 'org-1', featuredEventId: 'event-1' });
+    mocks.findFirst.mockResolvedValue({ id: 'org-1', featuredEventId: 'event-1', featuredEvent: { visibility: 'PUBLIC' } });
     mocks.loadCampaignPhase.mockImplementation(async (input) => {
       const resolved = phase();
       return input.isHomepageAnchorReady({ href: resolved.primaryCta.href, phase: resolved })
@@ -274,3 +274,9 @@ describe('home and featured-event surfaces (#1983)', () => {
   });
 });
 
+
+it('does not publish a private featured event campaign on the homepage (#528)', async () => {
+  mocks.findFirst.mockImplementation(async ({ select }) => ({ id: 'org-1', featuredEventId: 'private-event', featuredEvent: select.featuredEvent.where ? null : { visibility: 'PRIVATE' } }));
+  await resolveHomepageCampaignState();
+  expect(mocks.loadCampaignPhase).toHaveBeenLastCalledWith(expect.objectContaining({ eventId: null }));
+});

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { NextResponse } from 'next/server';
 import { isNextControlFlowError } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
@@ -69,12 +71,7 @@ function resolveBarCta(event: {
 export async function GET() {
   try {
     const event = await prisma.event.findFirst({
-      where: {
-        status: 'PUBLISHED',
-        startDate: { gte: new Date() },
-        // Exclude private events because the countdown bar is public marketing.
-        OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-      },
+      where: { AND: [publicEventListingWhere(), { status: 'PUBLISHED', startDate: { gte: new Date() } }] },
       orderBy: { startDate: 'asc' },
       select: {
         name: true,

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Share directory sections for upcoming conferences, meetups, and archives so the root listing and
@@ -32,14 +34,13 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
   const now = new Date();
   const events = await prisma.event.findMany({
     where: {
-      status: { in: ['PUBLISHED', 'COMPLETED'] },
-      // Exclude private events so they remain accessible only by link.
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
-      ...(mode === 'upcoming' ? { status: 'PUBLISHED' as const, endDate: { gte: now } } : {}),
-      ...(mode === 'past' ? { AND: [{ OR: [
-        { status: 'COMPLETED' as const },
-        { status: 'PUBLISHED' as const, endDate: { lt: now } },
-      ] }] } : {}),
+      AND: [publicEventListingWhere(),
+        mode === 'upcoming' ? { status: 'PUBLISHED', endDate: { gte: now } }
+          : mode === 'past' ? { OR: [
+            { status: 'COMPLETED' },
+            { status: 'PUBLISHED', endDate: { lt: now } },
+          ] } : {},
+      ],
     },
     include: {
       venue: true,

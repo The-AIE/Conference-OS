@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { redirect } from "next/navigation";
+import { isPubliclyListedVisibility } from "@/lib/event-access";
 import { headers } from "next/headers";
 import type { NextResponse } from "next/server";
 import { buildSignInUrl, normalizeReturnPath } from "@/lib/auth-redirect";
@@ -535,9 +536,9 @@ export async function requireAdminOrDemoEvent(
     const { prisma } = await import("@/lib/db");
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
-    if (event?.demoMode === true) {
+    if (event?.demoMode === true && isPubliclyListedVisibility(event.visibility)) {
       demoModeConfirmed = true;
       const { readDemoSessionCookies } = await import(
         "@/lib/demo-mode-session-server"

@@ -76,7 +76,7 @@ vi.mock('@/lib/event-theme-css', () => ({
 }));
 
 vi.mock('@/components/demo-discovery', () => ({
-  DemoOptInBanner: () => null,
+  DemoOptInBanner: () => createElement('div', null, 'Demo opt-in'),
   DemoRoleSelector: () => null,
 }));
 
@@ -134,6 +134,13 @@ describe('event product footer legal links match the public layout', () => {
   afterEach(() => {
     if (previous === undefined) delete process.env.SITE_CHROME_CONFIG;
     else process.env.SITE_CHROME_CONFIG = previous;
+  });
+
+  it.each(['PRIVATE', 'PUBLIC'])('demo opt-in agrees with eligibility for %s (#528)', async (visibility) => {
+    mocks.navItems.mockResolvedValue([]);
+    mocks.event.mockResolvedValue({ id: 'event', name: 'Event', demoMode: true, visibility, features: null, pageConfig: {} });
+    const html = renderToStaticMarkup(await EventPublicLayout({ children: null, params: Promise.resolve({ eventSlug: 'event' }) }));
+    expect(html.includes('Demo opt-in')).toBe(visibility === 'PUBLIC');
   });
 
   it('keeps the product legal list on event pages when no SITE legal rows are saved', async () => {
