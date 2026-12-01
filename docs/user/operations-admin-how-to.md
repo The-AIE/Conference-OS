@@ -326,6 +326,10 @@ and periods are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
 beside full-width digits, hyphens and periods. Longer all-full-width groups stay
 intact, and full-width country prefixes still protect foreign-number suffixes.
+A full-width plus glued between ASCII token glue and the subject digits still
+allows those digits to be discovered and erased. Foreign-prefix protection
+ends at digit 15 even inside a group containing both ASCII and full-width
+digits; candidates ending after it still use the existing boundary rules.
 For subject `5551234567`, both `+ 44 555 123 4567` and `%2B 44 555 123 4567`
 stay unchanged. Spaced prefixes remain outside replacement spans: the subject's
 `+ 1 555 123 4567` becomes `+ [redacted]`.

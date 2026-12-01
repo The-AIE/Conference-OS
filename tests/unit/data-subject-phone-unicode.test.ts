@@ -171,6 +171,7 @@ it('never loses main recall across a seeded generated corpus of subject-containi
     const join = ['', '-', ' '][Math.floor(index / 64) % 3]!;
     const continuation = ['－', '．'][Math.floor(index / 192) % 2]!;
     const shapes = [
+      { text: `${['', 'Call', '.', '\n', 'Call\n', '#', '_'][index % 7]}＋${digits}`, phone: digits },
       { text: `９${join}${digits}`, phone: digits },
       { text: `${digits}${join}９`, phone: digits },
       { text: `${digits}${continuation}999`, phone: digits },
@@ -337,7 +338,7 @@ it('redacts full-width separators in free text and JSON without cutting a longer
 
 it('pins the full phone prefix and multiline limitation shown to operators', () => {
   expect(KNOWN_LIMITS).toContain(
-    'Free-text and JSON phone matching treats explicit +, full-width ＋, or %2B/%2b immediately followed by digits as country-code starts unless preceded by ASCII token glue. Across horizontal whitespace, a plus counts only at start of input or immediately after ASCII whitespace or Unicode separators, including line breaks. Every other preceding character leaves international classification false: punctuation, symbols, private-use characters, letters, marks and controls (including BOM) cannot suppress a following subject span. Full-width digits, hyphens and periods are recognized in free text and JSON; whole-column lookup still uses ASCII digits. ASCII spans retain their original boundaries beside full-width digits, hyphens and periods; full-width country prefixes still protect foreign-number suffixes. Longer all-full-width groups remain intact. Subject 5551234567 leaves + 44 555 123 4567 and %2B 44 555 123 4567 unchanged, including after a line break. Spaced prefixes remain outside replacement spans: + 1 555 123 4567 becomes + [redacted]. A spaced plus attached to any non-whitespace text does not suppress a following subject phone. Line breaks do not join a prefix to its digits or join digit groups, avoiding combinations across unrelated lines; review multiline values separately. Such a group blocks subsequent starts only while its digits through the candidate end total at most 15; beyond that, whitespace or parentheses permit subsequent starts. Leading 00 is canonicalized within a tested span but never blocks subsequent starts. Erasure recall takes priority: subject 5551234567 redacts the local span in 0044 555 123 4567 but leaves +44 555 123 4567 unchanged. NANP leading 1 is the exception: +1 555 123 4567, +15551234567, 1-555-123-4567, 1 555 123 4567, 1 (555) 123-4567, and %2B15551234567 all match subject 5551234567; subject +15551234567 or %2B15551234567 also matches 555-123-4567, while bare subject 15551234567 does not. A literal (0) group directly after an explicit country-code group is optional for matching: both the international sequence without that zero and the literal sequence including it can match. Thus +44 (0) 20 7946 0958 matches 442079460958 or 4402079460958, including spaced or full-width plus forms. Whole-column phone lookup compares canonical digits with only the same NANP leading-1 equivalence. Whole-column phone lookup does not recognize extensions: 555-123-4567x2 does not match subject 5551234567. In free text and JSON only, numeric attached x/ext phone extensions are redacted with the base number. Spaced extensions are not consumed: 555-123-4567 x5551234567 becomes [redacted] x5551234567 and retains the second copy. Free text cannot distinguish an extension from an identically shaped product code: SKU 1234567x2 is redacted for subject phone 1234567. Other ASCII token boundaries, including hash and underscore, remain unchanged.',
+    'Free-text and JSON phone matching treats explicit +, full-width ＋, or %2B/%2b immediately followed by digits as country-code starts unless preceded by ASCII token glue. Across horizontal whitespace, a plus counts only at start of input or immediately after ASCII whitespace or Unicode separators, including line breaks. Every other preceding character leaves international classification false: punctuation, symbols, private-use characters, letters, marks and controls (including BOM) cannot suppress a following subject span. Full-width digits, hyphens and periods are recognized in free text and JSON; whole-column lookup still uses ASCII digits. ASCII spans retain their original boundaries beside full-width digits, hyphens and periods; full-width country prefixes still protect foreign-number suffixes. A glued full-width plus also preserves ASCII subject-digit recall after ASCII token glue. Foreign-prefix protection ends at digit 15 even inside a folded group; candidates ending after it still use the existing boundary rules. Longer all-full-width groups remain intact. Subject 5551234567 leaves + 44 555 123 4567 and %2B 44 555 123 4567 unchanged, including after a line break. Spaced prefixes remain outside replacement spans: + 1 555 123 4567 becomes + [redacted]. A spaced plus attached to any non-whitespace text does not suppress a following subject phone. Line breaks do not join a prefix to its digits or join digit groups, avoiding combinations across unrelated lines; review multiline values separately. Such a group blocks subsequent starts only while its digits through the candidate end total at most 15; beyond that, whitespace or parentheses permit subsequent starts. Leading 00 is canonicalized within a tested span but never blocks subsequent starts. Erasure recall takes priority: subject 5551234567 redacts the local span in 0044 555 123 4567 but leaves +44 555 123 4567 unchanged. NANP leading 1 is the exception: +1 555 123 4567, +15551234567, 1-555-123-4567, 1 555 123 4567, 1 (555) 123-4567, and %2B15551234567 all match subject 5551234567; subject +15551234567 or %2B15551234567 also matches 555-123-4567, while bare subject 15551234567 does not. A literal (0) group directly after an explicit country-code group is optional for matching: both the international sequence without that zero and the literal sequence including it can match. Thus +44 (0) 20 7946 0958 matches 442079460958 or 4402079460958, including spaced or full-width plus forms. Whole-column phone lookup compares canonical digits with only the same NANP leading-1 equivalence. Whole-column phone lookup does not recognize extensions: 555-123-4567x2 does not match subject 5551234567. In free text and JSON only, numeric attached x/ext phone extensions are redacted with the base number. Spaced extensions are not consumed: 555-123-4567 x5551234567 becomes [redacted] x5551234567 and retains the second copy. Free text cannot distinguish an extension from an identically shaped product code: SKU 1234567x2 is redacted for subject phone 1234567. Other ASCII token boundaries, including hash and underscore, remain unchanged.',
   );
 });
 
@@ -416,6 +417,46 @@ it('preserves foreign country-code suffixes when only the country digits are ful
         for (const prefix of ['', '\n', '電話: ']) {
           const input = `${prefix}${plus}${gap}${code} 555 123 4567`;
           checkPhoneSurfaces(input, input);
+        }
+      }
+    }
+  }
+});
+
+it('retains frozen-main recall after a glued full-width plus on every phone surface', () => {
+  const phone = ['555', '123', '4567'].join('');
+  for (const prefix of ['', 'Call', '#', '_', '.', '(', '\n', 'Call\n', 'Call\r\n']) {
+    const input = `${prefix}＋${phone}`;
+    const subject = bag([phone]);
+    const baseline = mainRedact(input, subject);
+    expect(baseline !== input).toBe(true);
+    expect(mainMentions(input, [], subject.phones)).toBe(true);
+    const expected = `${prefix}${/[A-Za-z#_]$/.test(prefix) ? '＋' : ''}[redacted]`;
+    checkPhoneSurfaces(input, expected, [phone]);
+    expect(mainRedact(expected, subject) === expected).toBe(true);
+  }
+});
+
+it('maps foreign protection through digit fifteen inside a mixed-width group on every phone surface', () => {
+  const phone = ['555', '123', '4567'].join('');
+  for (const plus of ['+', '%2B', '%2b', '＋']) {
+    for (const gap of ['', ' ', '\t', '\u00a0']) {
+      for (const code of ['４４', '４9', '8１', '９１']) {
+        for (const prefix of ['', '\n', 'Call: ']) {
+          for (const leading of [0, 2, 3, 4]) {
+            for (const trailing of [0, 1, 3, 4, 6]) {
+              const before = `${prefix}${plus}${gap}${code} ${'９'.repeat(leading)}`;
+              const after = '９'.repeat(trailing);
+              const input = `${before}${phone}${after}`;
+              // Candidate ends at digit 12, 14, 15, or 16 of the folded run.
+              const expected = leading <= 3 ? input : `${before}[redacted]${after}`;
+              checkPhoneSurfaces(input, expected, [phone]);
+              checkPhoneSurfaces(`${input}; ${phone}`, `${expected}; [redacted]`, [phone]);
+              // ASCII continuation still blocks candidates beyond digit 15.
+              const longer = `${before}${phone}9${after}`;
+              checkPhoneSurfaces(longer, longer, [phone]);
+            }
+          }
         }
       }
     }

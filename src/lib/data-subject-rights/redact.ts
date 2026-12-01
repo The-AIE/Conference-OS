@@ -132,8 +132,9 @@ function phoneRuns(value: string, asciiOnly = false): PhoneGroup[][] {
   };
   // Keep an ASCII view as well as the width-folded view. Width folding must
   // not turn a boundary of an existing ASCII subject span into extra digits.
+  // In that view a full-width plus remains a boundary, including after glue.
   const tokens = asciiOnly
-    ? /(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9]+/gu
+    ? /(?:(\+|%2[bB])([\t\p{Zs}]*))?[0-9]+/gu
     : /(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9０-９]+/gu;
   const separator = asciiOnly ? /^[\t\p{Zs}().-]+$/u : PHONE_SEPARATOR;
   for (const match of value.matchAll(tokens)) {
@@ -171,14 +172,16 @@ function phoneRuns(value: string, asciiOnly = false): PhoneGroup[][] {
         /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',
     });
   }
-  if (!asciiOnly && /[０-９－．]/u.test(value)) {
+  if (!asciiOnly && /[０-９－．＋]/u.test(value)) {
     const asciiRuns = phoneRuns(value, true);
     // The ASCII boundary view must not lose a full-width country prefix.
     // Carry its protected suffix interval forward in source order (linear time).
-    const countries = runs.filter(groups => groups[0]!.international).map(groups => ({
-      start: groups[0]!.start,
-      end: groups.findLast(group => group.rawEnd <= 15)?.end ?? groups[0]!.start,
-    }));
+    const countries = runs.filter(groups => groups[0]!.international).map(groups => {
+      const last = groups.find(group => group.rawEnd >= 15) ?? groups.at(-1)!;
+      // Folding preserves offsets: locate digit 15 inside its group, even
+      // when that group extends beyond the protected international span.
+      return { start: groups[0]!.start, end: last.end - Math.max(0, last.rawEnd - 15) };
+    });
     let country = 0;
     for (const groups of asciiRuns) {
       for (const group of groups) {
