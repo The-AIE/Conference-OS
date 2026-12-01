@@ -474,6 +474,11 @@ function isSiblingRelative(spec: string): boolean {
   return spec.startsWith("./") && !spec.includes("..");
 }
 
+// #529: the pure consent contract is shared by the browser and server.
+const APPROVED_EDGE_IMPORTS = new Map([
+  ["src/lib/middleware/attribution.ts", new Set(["@/lib/marketing-consent-contract"])],
+]);
+
 function middlewareEdgeImportProblems(
   files: readonly { name: string; source: string }[],
   allowed: ReadonlySet<string>,
@@ -492,7 +497,7 @@ function middlewareEdgeImportProblems(
         continue;
       }
       if (isSiblingRelative(spec)) continue;
-      if (!allowed.has(spec)) {
+      if (!allowed.has(spec) && !APPROVED_EDGE_IMPORTS.get(file.name)?.has(spec)) {
         problems.push(
           `${file.name} imports ${spec}, which base src/middleware.ts does not`,
         );
@@ -543,6 +548,16 @@ describe("middleware module edge imports", () => {
     ).toEqual([]);
   });
 
+  it("allows only the exact extracted consent contract import (#529)", () => {
+    const exact = { name: "src/lib/middleware/attribution.ts", source: 'import "@/lib/marketing-consent-contract";' };
+    expect(middlewareEdgeImportProblems([exact], allowed)).toEqual([]);
+    for (const file of [
+      { ...exact, name: "src/lib/middleware/other.ts" },
+      { ...exact, source: 'import "@/lib/marketing-consent-contract-extra";' },
+      { ...exact, source: 'import "@/lib/marketing-consent";' },
+    ]) expect(middlewareEdgeImportProblems([file], allowed)).toHaveLength(1);
+  });
+
   it("fails closed when it cannot evaluate", () => {
     expect(() => middlewareEdgeImportProblems([], allowed)).toThrow(/cannot evaluate/);
     expect(() =>
@@ -556,7 +571,7 @@ describe("middleware module edge imports", () => {
     ).toThrow(/cannot parse/);
   });
 
-  it("R4 src/lib/middleware imports only what base middleware.ts imported", () => {
+  it("R4 src/lib/middleware uses base imports plus the exact consent exception", () => {
     const baseAllowed = baseMiddlewareSpecifiers();
     const dir = path.join(process.cwd(), "src/lib/middleware");
     let names: string[];

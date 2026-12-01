@@ -14,7 +14,8 @@ import {
   getPublicFamilyNav,
 } from '@/lib/public-brand';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
-import { SiteAnalytics, SiteConsentBanner, siteHasTrackers } from '@/components/analytics/site-analytics';
+import { MarketingConsentBanner } from '@/components/analytics/marketing-consent-banner';
+import { SiteAnalytics } from '@/components/analytics/site-analytics';
 import { getPublicSiteAnnouncement } from '@/lib/site-announcement-public';
 import { getSiteFooterOverride } from '@/lib/nav-items-query';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
@@ -80,13 +81,12 @@ export default async function PublicLayout({
       siteFooterLegal={siteFooterLegal}
       footerBlurb={orgBranding.blurb}
       footerRegionLine={orgBranding.location ?? null}
-      marketingTrackersPresent={siteHasTrackers()}
       siteChrome={installChrome}
     >
       <SiteAnalytics position="before" />
       {children}
       <SiteAnalytics position="after" />
-      <SiteConsentBanner />
+      <MarketingConsentBanner />
     </PublicLayoutClient>
   );
 }

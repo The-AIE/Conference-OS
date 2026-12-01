@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { isGuardSensorFile } from "./agent-quality-sensors-lib.mjs";
 import { evaluateSources } from "./check-middleware-split.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -232,5 +233,89 @@ test("moved declarations preserve every eslint and TypeScript directive verbatim
     assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: plain }]).status, "mismatch", `removed ${directive}`);
     assert.equal(evaluateSources(plain, [{ name: "part.ts", source: guarded }]).status, "mismatch", `added ${directive}`);
     if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
+  }
+});
+
+// Literal declarations keep this exact-pair proof stable after #529 merges.
+test("only the exact consent-gated attribution declaration is accepted (#529)", () => {
+  const before = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
+  // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
+  // event visits would force private/no-store responses and prevent public HTML cache hits.
+  if (!hasUtmTouch(currentTouch) && !refCode) return response;
+
+  const cookieOptions = {
+    httpOnly: true,
+    maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
+    path: "/",
+    sameSite: "lax" as const,
+    secure: req.nextUrl.protocol === "https:",
+  };
+  const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+  if (!visitorId) {
+    response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {
+      ...cookieOptions,
+      maxAge: 365 * 24 * 60 * 60,
+    });
+  }
+
+  if (hasUtmTouch(currentTouch)) {
+    const firstTouch =
+      decodeUtmTouch(req.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+      currentTouch;
+    response.cookies.set(
+      ATTRIBUTION_FIRST_COOKIE,
+      encodeUtmTouch(firstTouch),
+      cookieOptions,
+    );
+    response.cookies.set(
+      ATTRIBUTION_LAST_COOKIE,
+      encodeUtmTouch(currentTouch),
+      cookieOptions,
+    );
+  }
+
+  // Persist inbound referral codes for conversion attribution. Count clicks in page/server helpers
+  // because middleware does not access the database.
+  if (refCode) {
+    response.cookies.set(REFERRAL_COOKIE, refCode, {
+      ...cookieOptions,
+      maxAge: REFERRAL_COOKIE_MAX_AGE,
+    });
+  }
+
+  return response;
+}`;
+  const after = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  if (parseMarketingConsent(req.headers.get("cookie")) === "denied") {
+    expireTrackingCookies(req, response);
+  }
+  // /api/track owns attribution writes, including acceptance on the landing page.
+  return response;
+}`;
+  const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/attribution.ts", source }]);
+  assert.equal(evaluate(after).status, "ok");
+  for (const changed of [
+    after.replace('parseMarketingConsent(req.headers.get("cookie"))', '"granted"'),
+    after.replace('req.headers.get("cookie")', '(name) => req.cookies.get(name)?.value'),
+    after.replace("expireTrackingCookies(req, response)", "void 0"),
+    after.replace('=== "denied"', '!== "granted"'),
+    after + "\nfunction extra() {}\n",
+    after + "\n" + after,
+  ]) {
+    assert.notEqual(changed, after);
+    assert.equal(evaluate(changed).status, "mismatch", changed);
+  }
+  const wrongBase = before.replace('crypto.randomUUID()', '"fixed"');
+  assert.notEqual(wrongBase, before);
+  assert.equal(evaluate(after, wrongBase).status, "mismatch");
+});
+
+test("mutation proof recognizes only the exact middleware declaration guard path (#529)", () => {
+  assert.equal(isGuardSensorFile("scripts/check-middleware-split.mjs"), true);
+  assert.equal(isGuardSensorFile("src/lib/marketing-consent-contract.ts"), true);
+  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs", "src/lib/marketing-attribution.ts", "src/lib/marketing-consent.ts", "src/lib/marketing-consent-contract-extra.ts", "src/lib/marketing-consent-contract.test.ts", "src/lib/marketing-attribution-extra.ts", "src/lib/marketing-attribution.test.ts"]) {
+    assert.equal(isGuardSensorFile(path), false, path);
   }
 });

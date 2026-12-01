@@ -80,11 +80,6 @@ interface PublicLayoutClientProps {
   footerBlurb?: string | null;
   /** Organization.location for the footer region line; blank renders nothing. */
   footerRegionLine?: string | null;
-  /**
-   * True when the site-level analytics plan has a tracker configured.
-   * Event pages OR their own provider when only the event has trackers.
-   */
-  marketingTrackersPresent?: boolean;
   /** Install chrome. Omitted uses the neutral product palette. */
   siteChrome?: SiteChromeConfig | null;
 }
@@ -488,7 +483,6 @@ export default function PublicLayoutClient({
   siteFooterLegal = null,
   footerBlurb = null,
   footerRegionLine = null,
-  marketingTrackersPresent = false,
   siteChrome = null,
 }: PublicLayoutClientProps) {
   const installChrome = siteChrome ?? neutralSiteChrome();
@@ -1054,7 +1048,7 @@ export default function PublicLayoutClient({
 
 
   return (
-    <MarketingTrackersProvider present={marketingTrackersPresent}>
+    <MarketingTrackersProvider>
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
       <div
         className={`public-theme vt-public-shell flex min-h-screen flex-col ${
