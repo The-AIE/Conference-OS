@@ -57,10 +57,14 @@ origin-isolation requirements in [`docs/user/self-hosting.md`](../user/self-host
 
 `POST /api/public/bug-reports` (bucket `public:bug-report`, #2341) uses
 preset `publicSensitive` (5 requests per 60 seconds, fail closed — stricter
-than `publicBurst`). `rateLimitResponse` maps exhaustion to 429 and a limiter
-backend error to 503. When `clientIpFromRequest` returns `"unknown"` or a
-blank address, the route returns 503 before `checkRateLimitPreset`, so the
-shared `"unknown"` bucket never accumulates, and it does not write a report.
+than `publicBurst`). Unknown or blank client addresses share the conservative
+`public:bug-report` limiter identity and pass through `checkRateLimitPreset`.
+Valid reports that pass validation and BotID checks with an empty honeypot
+remain usable and are stored until that endpoint quota is exhausted.
+Exhaustion returns 429; 503 is reserved for limiter-backend or BotID failure.
+An unknown or blank address alone does not cause 503, skip the limiter, or
+prevent storage. This shared quota does not trust unconfigured proxy headers
+or relax address validation or rate limits.
 
 ## Monitoring
 

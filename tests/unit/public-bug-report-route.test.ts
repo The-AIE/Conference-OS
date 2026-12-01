@@ -22,6 +22,7 @@ afterAll(() => {
 });
 
 import { NextRequest } from 'next/server';
+import { readFileSync } from 'node:fs';
 import {
   RATE_LIMIT_PRESETS,
   _resetRateLimitForTests,
@@ -352,6 +353,31 @@ describe('POST /api/public/bug-reports (#2341)', () => {
     expect(res.status).toBe(503);
     expect(mocks.bugReportCreate).not.toHaveBeenCalled();
     expect(mocks.assertNotBot).not.toHaveBeenCalled();
+  });
+
+  it('pins the runbook to the shared unknown-address quota and outage behavior (#533)', () => {
+    const runbook = readFileSync(
+      new URL('../../docs/runbooks/rate-limiting.md', import.meta.url),
+      'utf8',
+    );
+    const paragraph = runbook.split('`POST /api/public/bug-reports`')[1]
+      ?.split('## Monitoring')[0]?.replace(/\s+/g, ' ').trim();
+
+    // Independent prose contract: the route tests below exercise stored rows,
+    // shared quota exhaustion, and BotID outages; the backend outage is above.
+    // Pin the entire paragraph so contradictory claims cannot be appended.
+    expect(paragraph).toBe(
+      '(bucket `public:bug-report`, #2341) uses preset `publicSensitive` ' +
+      '(5 requests per 60 seconds, fail closed — stricter than `publicBurst`). ' +
+      'Unknown or blank client addresses share the conservative `public:bug-report` ' +
+      'limiter identity and pass through `checkRateLimitPreset`. Valid reports ' +
+      'that pass validation and BotID checks with an empty honeypot remain usable ' +
+      'and are stored until that endpoint quota is exhausted. Exhaustion returns ' +
+      '429; 503 is reserved for limiter-backend or BotID failure. An unknown or ' +
+      'blank address alone does not cause 503, skip the limiter, or prevent storage. ' +
+      'This shared quota does not trust unconfigured proxy headers or relax address ' +
+      'validation or rate limits.',
+    );
   });
 
   it.each([
