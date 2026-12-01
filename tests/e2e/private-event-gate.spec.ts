@@ -19,7 +19,10 @@ const test = base.extend({ baseURL: [async ({}, provide) => {
       server.once('error', reject); server.once('exit', () => reject(new Error('Private-event test server exited before startup')));
     });
     // Readiness must not wait for the unrelated homepage's cold database/render work.
-    await expect.poll(async () => (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5_000) })).status, { timeout: 30_000 }).toBe(200);
+    // Retry connection failures and aborted requests within the readiness budget.
+    await expect.poll(async () => {
+      try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5_000) })).status; } catch { return 0; }
+    }, { timeout: 30_000 }).toBe(200);
     await provide(url);
   } finally {
     if (server.exitCode === null) {
