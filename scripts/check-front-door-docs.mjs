@@ -37,6 +37,7 @@
 
 import {
   globSync,
+  existsSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -210,10 +211,10 @@ function unclosedFenceLine(text) {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (fence) {
-      if (line.startsWith(fence)) fence = null;
+      if (new RegExp(`^ {0,3}${fence}`).test(line)) fence = null;
       continue;
     }
-    const open = /^(```+|~~~+)/.exec(line);
+    const open = /^ {0,3}(```+|~~~+)/.exec(line);
     if (open) {
       fence = open[1];
       openedAt = i + 1;
@@ -227,10 +228,10 @@ function maskFencesAndInlineCode(text) {
   let fence = null;
   const masked = lines.map((line) => {
     if (fence) {
-      if (line.startsWith(fence)) fence = null;
+      if (new RegExp(`^ {0,3}${fence}`).test(line)) fence = null;
       return ' '.repeat(line.length);
     }
-    const open = /^(```+|~~~+)/.exec(line);
+    const open = /^ {0,3}(```+|~~~+)/.exec(line);
     if (open) {
       fence = open[1];
       return ' '.repeat(line.length);
@@ -282,10 +283,10 @@ function headingSlugs(text) {
   let fence = null;
   for (const line of lines) {
     if (fence) {
-      if (line.startsWith(fence)) fence = null;
+      if (new RegExp(`^ {0,3}${fence}`).test(line)) fence = null;
       continue;
     }
-    const open = /^(```+|~~~+)/.exec(line);
+    const open = /^ {0,3}(```+|~~~+)/.exec(line);
     if (open) {
       fence = open[1];
       continue;
@@ -394,6 +395,47 @@ function checkLinks(root, file, text) {
     }
   }
   return violations;
+}
+
+function markdownFilesUnder(root, rel = '') {
+  const dir = join(root, rel);
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      files.push(...markdownFilesUnder(root, child));
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      files.push(child);
+    }
+  }
+  return files;
+}
+
+export function checkRepositoryMarkdownLinks(root) {
+  const rootFiles = readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => entry.name);
+  const docsDir = join(root, 'docs');
+  const docsFiles = existsSync(docsDir) && statSync(docsDir).isDirectory()
+    ? markdownFilesUnder(root, 'docs')
+    : [];
+  const violations = [];
+  for (const file of [...rootFiles, ...docsFiles].sort()) {
+    const text = readFileSync(join(root, file), 'utf8');
+    const openFence = unclosedFenceLine(text);
+    if (openFence !== 0) {
+      violations.push(
+        violation(
+          'unclosed-fence',
+          file,
+          openFence,
+          'a code fence is still open at end of file; links after it were not evaluated'
+        )
+      );
+    }
+    violations.push(...checkLinks(root, file, text));
+  }
+  return { ok: violations.length === 0, violations };
 }
 
 /**
@@ -726,7 +768,18 @@ function isDirectRun() {
 
 function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const result = checkFrontDoorDocs(root);
+  const frontDoor = checkFrontDoorDocs(root);
+  const repositoryLinks = checkRepositoryMarkdownLinks(root);
+  const duplicateKeys = new Set(
+    frontDoor.violations.map((item) => `${item.code}:${item.file}:${item.line}:${item.detail}`)
+  );
+  const violations = [
+    ...frontDoor.violations,
+    ...repositoryLinks.violations.filter(
+      (item) => !duplicateKeys.has(`${item.code}:${item.file}:${item.line}:${item.detail}`)
+    ),
+  ];
+  const result = { ok: violations.length === 0, violations };
   if (result.ok) {
     console.log('[front-door] OK');
     return;

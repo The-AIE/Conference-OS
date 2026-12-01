@@ -27,7 +27,6 @@ Audience legend:
 | POST | `/api/admin/sessions/{sessionId}/suggest-images` | session | clerk_admin | `src/app/api/admin/sessions/[sessionId]/suggest-images/route.ts` |
 | GET | `/api/checkout` | public | rate_limited_public | `src/app/api/checkout/route.ts` |
 | GET | `/api/checkout/group` | public | rate_limited_public | `src/app/api/checkout/group/route.ts` |
-| GET | `/api/comms/ticklers` | platform | cron_secret (501 stub) | `src/app/api/comms/ticklers/route.ts` |
 | GET | `/api/docs` | public | none | `src/app/api/docs/route.ts` |
 | POST | `/api/events/{eventSlug}/notify` | public | rate_limited_public | `src/app/api/events/[eventSlug]/notify/route.ts` |
 | GET | `/api/events/{eventSlug}/tickets/validate-discount` | public | rate_limited_public | `src/app/api/events/[eventSlug]/tickets/validate-discount/route.ts` |

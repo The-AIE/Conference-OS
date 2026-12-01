@@ -856,7 +856,10 @@ All admin pages live under `src/app/(admin)/admin/` and require the `admin` role
 
 ### Server Actions Reference
 
-All server actions are defined in `src/app/(admin)/admin/actions.ts`. Every action calls `requireRole(["admin"])` (or `["admin", "reviewer"]` for CFP scoring).
+This action list is a historical design snapshot. Current organizer mutations
+are colocated with their routes under `src/app/(admin)/organizer/`; inspect the
+relevant `actions.ts` and the authorization helpers it calls before changing a
+workflow.
 
 **Events:**
 | Action | Signature | Description |
@@ -1515,7 +1518,9 @@ ESP is configured per-event in the admin panel (Settings > ESP tab). Each regist
 
 ### Webinar Providers
 
-**File:** `src/lib/webinar/index.ts` + provider-specific files.
+Current webinar-related helpers live in `src/lib/webinar-providers.ts`,
+`src/lib/webinar-csv-import.ts`, and `src/lib/esp/`. The provider matrix below
+is historical and must not be treated as an implemented API contract.
 
 Supports virtual and hybrid events via:
 
@@ -1539,7 +1544,8 @@ Virtual sessions are linked to regular sessions via the `VirtualSession` model. 
 
 ### Monday.com Sync
 
-**File:** `src/lib/monday.ts`
+There is no current Monday.com synchronization module. The subsection below is
+an unimplemented historical design, not shipped behavior.
 
 Bidirectional sync with Monday.com boards via their GraphQL API.
 
@@ -1555,7 +1561,9 @@ Bidirectional sync with Monday.com boards via their GraphQL API.
 
 ### Twilio SMS
 
-**File:** `src/lib/sms.ts`
+The current Twilio transport helper is `src/lib/twilio.ts`; inbound SMS is
+handled by `src/app/api/webhooks/twilio/sms/route.ts`. The function list below
+is historical and is not the current module interface.
 
 Two functions:
 - `sendSms({ to, body })` -- Send an immediate SMS

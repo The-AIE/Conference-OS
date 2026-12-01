@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   checkFrontDoorDocs,
+  checkRepositoryMarkdownLinks,
   countQuickstartCommands,
   repoPathFromToken,
 } from './check-front-door-docs.mjs';
@@ -88,6 +89,26 @@ test('a missing relative link fails, and the markdown still parses', () => {
     const result = checkFrontDoorDocs(root);
     assert.equal(result.ok, false);
     assert.ok(codes(result).includes('broken-relative-link'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a missing relative link in a nested documentation file fails', () => {
+  const root = writeFixture({
+    'docs/guides/setup.md': '# Setup\n\n[Missing](../missing.md)\n',
+  });
+  try {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some(
+        (item) =>
+          item.code === 'broken-relative-link' &&
+          item.file === 'docs/guides/setup.md'
+      ),
+      JSON.stringify(result.violations)
+    );
   } finally {
     cleanup(root);
   }
@@ -171,6 +192,17 @@ test('a broken link inside a fence is not a link; the same link outside is', () 
   } finally {
     cleanup(fencedRoot);
     cleanup(liveRoot);
+  }
+});
+
+test('an indented fenced example is not parsed as a link', () => {
+  const readme = `# Hi\n\n  \`\`\`md\n  [Example](./no-such-file.md)\n  \`\`\`\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
   }
 });
 

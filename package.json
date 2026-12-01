@@ -14,6 +14,7 @@
     "prebuild": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs && node --conditions=react-server --import tsx scripts/check-content-pack.ts",
     "build": "next build",
     "docs:case-study-pdf": "node scripts/build-conferenceos-case-study-pdf.mjs",
+    "docs:check": "node scripts/check-front-door-docs.mjs",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "typecheck:ci": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit",
