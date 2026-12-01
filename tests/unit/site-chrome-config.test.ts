@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -19,6 +19,7 @@ import {
 import { loadSiteChrome, resolvePublicAsset } from '@/lib/site-chrome-load';
 
 const EXAMPLE = join(process.cwd(), 'config/examples/site-chrome.example.json');
+const RETIRED_RESIDUE = /product-horizontal|product-favicon|all things ai|all things open|the aie network|allthingsai|allthingsopen|theaie\.net|aie-network|Why the Triangle|why-the-triangle|How We Dogfood AI|dogfooding-ai|Build an Agent Day|build-an-agent-day/i;
 const RESIDUE = /allthingsai|allthingsopen|theaie\.net|ATAI_|isAllThingsAi|example-conference|example\.invalid|Example Conference|example-icons-v1/i;
 
 /** ProcessEnv requires NODE_ENV. Tests pass only the chrome key. */
@@ -145,6 +146,32 @@ describe('omitted fields stay neutral', () => {
 });
 
 describe('example install file', () => {
+  it('contains no retired marks or page labels', () => {
+    expect(readFileSync(EXAMPLE, 'utf8')).not.toMatch(RETIRED_RESIDUE);
+  });
+
+  it('ships every referenced asset, including icon aliases and the probe', () => {
+    const example = JSON.parse(readFileSync(EXAMPLE, 'utf8'));
+    const assets: string[] = [];
+    function visit(value: unknown, key = '') {
+      if (typeof value === 'string') {
+        if (key === 'probeIcoRelativePath') assets.push(value);
+        else if (value.startsWith('/') && key !== 'href' && key !== 'pathEquals' && key !== 'pathPrefix') {
+          assets.push(value.slice(1));
+        }
+      } else if (Array.isArray(value)) {
+        value.forEach((child) => visit(child, key));
+      } else if (value && typeof value === 'object') {
+        Object.entries(value).forEach(([childKey, child]) => visit(child, childKey));
+      }
+    }
+    visit(example);
+    expect(assets.length).toBeGreaterThan(0);
+    for (const asset of assets) {
+      expect(statSync(resolvePublicAsset(asset)).isFile(), asset).toBe(true);
+    }
+  });
+
   it('parses and carries the downstream choices outside code', () => {
     const text = readFileSync(EXAMPLE, 'utf8');
     const chrome = parseSiteChromeJson(text);
@@ -159,7 +186,7 @@ describe('example install file', () => {
     expect(chrome.footer.partners).toHaveLength(2);
     expect(chrome.marquee).toEqual({ tile: 'compact', preferPlaceMarks: true });
     expect(chrome.marks['employer-17.example.invalid']).toBe('symbol');
-    expect(chrome.icons?.recognizePathnames).toContain('/brand/example-icons-v1/favicon.ico');
+    expect(chrome.icons?.recognizePathnames).toContain('/brand/conferenceos-favicon.ico');
     expect(fontFaceCss(chrome)).toContain('/fonts/montserrat-400.woff2');
     expect(text).toMatch(RESIDUE);
   });
@@ -169,11 +196,11 @@ describe('icon kit selection', () => {
   const chrome = parseSiteChromeJson(readFileSync(EXAMPLE, 'utf8'));
 
   it('returns null when the install has no kit', () => {
-    expect(resolveChromeIcons({ faviconUrl: '/brand/example-icons-v1/favicon.ico' }, neutralSiteChrome())).toBeNull();
+    expect(resolveChromeIcons({ faviconUrl: '/brand/conferenceos-favicon.ico' }, neutralSiteChrome())).toBeNull();
   });
 
   it('expands a recognized pathname and ignores every other URL', () => {
-    const bundled = resolveChromeIcons({ faviconUrl: 'https://events.example/brand/example-icons-v1/favicon.ico' }, chrome);
+    const bundled = resolveChromeIcons({ faviconUrl: 'https://events.example/brand/conferenceos-favicon.ico' }, chrome);
     expect(bundled?.kind).toBe('bundle');
     expect(bundled?.icons.icon.length).toBeGreaterThan(1);
     expect(resolveChromeIcons({ faviconUrl: '/brand/other.svg' }, chrome)).toBeNull();
@@ -195,9 +222,9 @@ describe('icons.probeIcoRelativePath segments', () => {
   it('accepts a nested public path and stores it unchanged', () => {
     const chrome = parseSiteChrome({
       presentation: 'compact',
-      icons: iconKit('brand/example-icons-v1/favicon.ico'),
+      icons: iconKit('brand/conferenceos-favicon.ico'),
     });
-    expect(chrome.icons?.probeIcoRelativePath).toBe('brand/example-icons-v1/favicon.ico');
+    expect(chrome.icons?.probeIcoRelativePath).toBe('brand/conferenceos-favicon.ico');
   });
 
   it.each(['brand//favicon.ico', './favicon.ico', 'brand/./favicon.ico', 'brand/favicon.ico/'])(

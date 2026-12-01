@@ -76,7 +76,7 @@ import {
   resetSiteAccessSnapshotForTests,
 } from "../../src/lib/access-directory-server";
 
-const MARK = {
+const ALEX = {
   id: "user_alex",
   email: "alex@example.invalid",
   verifiedPrimaryEmail: "alex@example.invalid",
@@ -118,17 +118,17 @@ beforeEach(() => {
   mocks.requireAuthorized.mockResolvedValue("user_alex");
   mocks.eventFindMany.mockResolvedValue([{ id: "evt_example_conf", name: "Example Conf 2027", slug: "example-conf-2027" }]);
   mocks.memberFindMany.mockResolvedValue([
-    memberRow({ id: "mem_mark", email: "alex@example.invalid", userId: "user_alex", role: "OWNER" }),
+    memberRow({ id: "mem_alex", email: "alex@example.invalid", userId: "user_alex", role: "OWNER" }),
     memberRow({ id: "mem_taylor", email: "taylor@example.com", userId: "user_taylor", role: "ADMIN" }),
     memberRow({ id: "mem_rev", email: "reviewer@university.example.invalid", role: "REVIEWER" }),
   ]);
   mocks.scanSiteAccessAccounts.mockResolvedValue({
     status: "complete",
-    accounts: [MARK],
+    accounts: [ALEX],
     accountsScanned: 3660,
     pagesRead: 8,
   });
-  mocks.lookupAccessAccountsByIds.mockResolvedValue([MARK, TAYLOR]);
+  mocks.lookupAccessAccountsByIds.mockResolvedValue([ALEX, TAYLOR]);
   mocks.lookupAccessAccountsByEmails.mockResolvedValue([]);
   mocks.headers.mockResolvedValue(new Headers({ host: "cos.example.com" }));
 });
@@ -168,7 +168,7 @@ describe("Users & roles page", () => {
   it("shows a visible error when the account scan hits its safety bound", async () => {
     mocks.scanSiteAccessAccounts.mockResolvedValue({
       status: "incomplete",
-      accounts: [MARK],
+      accounts: [ALEX],
       accountsScanned: 25000,
       pagesRead: 50,
     });
@@ -244,7 +244,7 @@ describe("account snapshot age bound on the page", () => {
     // A site admin granted in the Clerk dashboard in the meantime.
     mocks.scanSiteAccessAccounts.mockResolvedValue({
       status: "complete",
-      accounts: [MARK, ADA_ADMIN],
+      accounts: [ALEX, ADA_ADMIN],
       accountsScanned: 3661,
       pagesRead: 8,
     });
@@ -290,7 +290,7 @@ describe("account snapshot age bound on the page", () => {
     mocks.scanSiteAccessAccounts.mockImplementation(async () => {
       // 49 pages at 6.5 s each finish 318.5 s after the scan started.
       vi.setSystemTime(new Date("2026-09-12T15:05:18.500Z"));
-      return { status: "complete", accounts: [MARK], accountsScanned: 24000, pagesRead: 49 };
+      return { status: "complete", accounts: [ALEX], accountsScanned: 24000, pagesRead: 49 };
     });
 
     const directory = await loadAccessDirectory();
@@ -329,7 +329,7 @@ describe("account snapshot age bound on the page", () => {
       // 0:01: another account is granted site admin in the Clerk dashboard.
       mocks.scanSiteAccessAccounts.mockResolvedValue({
         status: "complete",
-        accounts: [MARK, ADA_ADMIN],
+        accounts: [ALEX, ADA_ADMIN],
         accountsScanned: 3661,
         pagesRead: 8,
       });
@@ -341,7 +341,7 @@ describe("account snapshot age bound on the page", () => {
       mocks.lookupAccessAccountsByIds.mockImplementation(async () => {
         // The cached scan was fresh when read at 4:59; this lookup takes 10 s.
         vi.setSystemTime(new Date("2026-09-12T15:05:09Z"));
-        return [MARK, TAYLOR];
+        return [ALEX, TAYLOR];
       });
 
       const directory = await loadAccessDirectory();
@@ -405,7 +405,7 @@ describe("account snapshot age bound on the page", () => {
       vi.setSystemTime(new Date("2026-09-12T15:06:00Z"));
       mocks.lookupAccessAccountsByIds.mockImplementation(async () => {
         vi.setSystemTime(new Date("2026-09-12T15:06:10Z"));
-        return [MARK, TAYLOR];
+        return [ALEX, TAYLOR];
       });
 
       const text = decode(renderToStaticMarkup(await UsersAndRolesPage()));

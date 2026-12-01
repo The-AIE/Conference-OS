@@ -569,7 +569,7 @@ describe("sample-archive residue and manifest fail-closed (#2235)", () => {
       0
     );
 
-    const planted = [{ company: "Northstar Cognition Labs", site: "https://ata.example.invalid" }];
+    const planted = [{ company: "Northstar Cognition Labs", site: "https://2026.allthingsai.org" }];
     writeFileSync(archivePath, JSON.stringify(planted, null, 2) + "\n");
     updateRealContentManifestDigests({ root: dir, log: () => {} });
     const errors = [];

@@ -68,7 +68,7 @@ function readMigrationDirectories(): string[] {
 }
 
 describe('migration ledger alignment (#380)', () => {
-  it('anchors the the pinned install commit the checksum literals came from', () => {
+  it('anchors the pinned install commit the checksum literals came from', () => {
     expect(ATA_EVENTS_SITE_SHA).toBe(
       '5c02f03ab107fa3ba3097669a09fcc5c030f8d93',
     );
@@ -93,7 +93,7 @@ describe('migration ledger alignment (#380)', () => {
     }
   });
 
-  it('matches the the pinned install sha256 of every shared migration.sql', () => {
+  it('matches the pinned install sha256 of every shared migration.sql', () => {
     const actual = new Set(readMigrationDirectories());
     const shared = ATA_MIGRATION_DIRECTORIES.filter((name) => actual.has(name));
     // Every ata name is shared. A shorter intersection is a missing migration,

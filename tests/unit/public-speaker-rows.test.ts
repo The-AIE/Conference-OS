@@ -905,7 +905,7 @@ describe('speakers page CFP invitation (#2079)', () => {
       expect(markup).toContain('Create or manage your profile');
       expect(markup).not.toContain('Speak at Northwind Summit');
       expect(markup).not.toContain(`/events/${SLUG}/speak`);
-      expect(markup).not.toContain('tenant.example.invalid');
+      expect(markup).not.toContain('allthingsai.org');
       if (withSpeakers) {
         expect(markup).toContain('data-card="Ada Lovelace');
       } else {

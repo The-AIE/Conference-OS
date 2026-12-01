@@ -69,7 +69,7 @@ use the illustrated [ConferenceOS user handbook](./user/README.md).
 | **Result** | In roughly five months, a broad prototype became a large proprietary product repository with thousands of commits, hundreds of merged pull requests, hundreds of application and API routes, an extensive test corpus, and a screenshot-backed operator handbook. |
 | **What worked** | Rapid vertical prototyping, bounded agent lanes, independent review, tests written around business invariants, explicit provider boundaries, and documentation treated as a product surface. |
 | **What did not** | Big-bang prompts, shared checkouts, unlimited parallelism, stale-branch reviews, trusting check names or summaries, and relying on prose alone to enforce consequential approval rules. |
-| **Transferable lesson** | A non-programmer can direct significant software when domain judgment becomes precise acceptance criteria and agent output is treated as an untrusted candidate until evidence and the right human authority make it releasable. The scalable product is not only the application; it is the orchestration harness-like control harness that makes this operating model reproducible across applications, agents, and coding harnesses. |
+| **Transferable lesson** | A non-programmer can direct significant software when domain judgment becomes precise acceptance criteria and agent output is treated as an untrusted candidate until evidence and the right human authority make it releasable. The scalable product is not only the application; it is the orchestration harness that makes this operating model reproducible across applications, agents, and coding harnesses. |
 
 > **Dated repository snapshot**
 >

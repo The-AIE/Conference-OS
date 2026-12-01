@@ -304,3 +304,12 @@ Read the release diff, back up the database, test against an isolated copy, run
 the full validation suite, and rehearse applicable migrations before updating a
 production branch. After deployment, verify the live SHA, migrations, public
 routes, protected access, and required providers before announcing success.
+
+### Outbound bot contact
+
+The link checker and Meetup GraphQL/iCal clients include a contact URL in their
+User-Agent only when `NEXT_PUBLIC_APP_URL` is an explicit valid HTTP(S) origin.
+Set it to your install's public origin without credentials, a path, query, or
+fragment. If it is absent or invalid, requests retain their product/version
+identifier and omit the contact URL. Hosting aliases and the public URL helper's
+fallback are not used as bot contacts.

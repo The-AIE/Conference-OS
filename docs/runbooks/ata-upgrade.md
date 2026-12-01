@@ -106,10 +106,11 @@ appear within a minute or two), trigger it directly instead:
 ```bash
 git worktree add /tmp/cos-ata-preview ata/<descriptive-name>
 cd /tmp/cos-ata-preview
-vercel link --yes --project conference-os-ata --scope the-aie
+: "${VERCEL_TEAM_ID:?Set from the owner-verified .vercel/project.json orgId for this install}"
+vercel link --yes --project conference-os-ata --scope "$VERCEL_TEAM_ID"
 # Same cwd: deploy uses .vercel/project.json. Do not pass --project
 # (CLI v50 rejects it; -p on deploy is --public).
-vercel deploy --yes --scope the-aie
+vercel deploy --yes --scope "$VERCEL_TEAM_ID"
 ```
 
 Check the build log for the `[database-env-isolation]` hardening check —

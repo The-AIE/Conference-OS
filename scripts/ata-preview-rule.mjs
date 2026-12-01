@@ -52,7 +52,7 @@ export const INSTALL_MAP = "config/install-database-map.json";
 export const ATA_PROJECT = "conference-os-ata";
 export const DEMO_PROJECT = "conference-os-demo";
 
-/** Team id recorded in docs/DEPLOYMENT.md (the-aie). Not a secret. */
+/** Legacy binding; #590 replaces this constant with required VERCEL_TEAM_ID. */
 export const VERCEL_TEAM_ID = "team_uY30O2yqZCvo3E2BptyJQmXi";
 
 const MARKER = "ata-preview-rule";

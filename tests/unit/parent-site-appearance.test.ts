@@ -91,7 +91,7 @@ describe('parent-site chrome resolves only tenant fields', () => {
 
   it('returns the four tenant fields for any https parent, including one that used to be special', () => {
     const row = { href: 'https://example.org/organizer-row', label: 'Organizer row', external: true as const };
-    for (const parentSiteUrl of ['https://example.org', 'https://tenant.example.invalid', 'https://acme.example/path']) {
+    for (const parentSiteUrl of ['https://example.org', 'https://allthingsai.org', 'https://acme.example/path']) {
       expect(parentSiteChrome(family({ parentSiteUrl, parentNav: [row] }))).toEqual({
         parentSiteUrl,
         parentSiteName: 'Example Conf',

@@ -149,7 +149,7 @@ describe('retired conference brands stay out of public surfaces', () => {
     'All Things AI',
     'All Things Open',
     'The AIE Network',
-    'tenant.example.invalid',
+    'allthingsai.org',
     'ATA_LOGO_URL',
   ];
 

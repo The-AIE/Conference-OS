@@ -3,14 +3,14 @@
   "header": {
     "homeAriaLabel": "Example Conference — Home",
     "logo": {
-      "src": "/brand/example-logo.png",
+      "src": "/brand/conferenceos-mark.svg",
       "alt": "Example Conference",
-      "width": 160,
+      "width": 32,
       "height": 32
     },
     "background": {
       "color": "#1257db",
-      "image": "/brand/example-navigation.svg",
+      "image": "/brand/navigation-sky-v2.svg",
       "size": "100% 100%",
       "position": "center",
       "repeat": "no-repeat"
@@ -69,7 +69,7 @@
           { "label": "Save the Date for Example Conference 2027", "href": "/events/example-conference-2027/save-the-date" },
           { "label": "Executive AI Summit", "href": "https://example.invalid/executive-summit" },
           { "label": "Meetups", "href": "https://example.invalid/meetups" },
-          { "label": "Build an Agent Day", "href": "https://example.invalid/build-an-agent-day" },
+          { "label": "Workshop Day", "href": "https://example.invalid/workshop-day" },
           { "label": "All Events", "href": "/" }
         ]
       },
@@ -86,13 +86,13 @@
         "label": "About",
         "children": [
           { "label": "Our Story", "href": "https://example.invalid/about" },
-          { "label": "How We Dogfood AI", "href": "https://example.invalid/about/dogfooding-ai" },
+          { "label": "Community Projects", "href": "https://example.invalid/about/projects" },
           { "label": "News", "href": "https://example.invalid/newsletter" },
           { "label": "Advisory Board", "href": "https://example.invalid/advisory-board" },
           { "label": "The Industry", "href": "https://example.invalid/ai-industry" },
           { "label": "AI Skills for Work", "href": "https://example.invalid/ai-fluency" },
           { "label": "Build the AI Future", "href": "https://example.invalid/build-the-ai-future" },
-          { "label": "Why the Triangle?", "href": "https://example.invalid/why-the-triangle" }
+          { "label": "Explore the City", "href": "https://example.invalid/explore-the-city" }
         ]
       }
     ],
@@ -157,19 +157,19 @@
     "partners": [
       {
         "href": "https://community.example.invalid",
-        "src": "/sponsors/example-community.svg",
+        "src": "/brand/conferenceos-mark.svg",
         "alt": "Example Community",
         "imageClass": "h-10 brightness-0 invert sm:h-12"
       },
       {
         "href": "https://network.example.invalid",
-        "src": "/sponsors/aie-network-white.svg",
+        "src": "/brand/conferenceos-mark.svg",
         "alt": "Example Network",
         "imageClass": "h-7 sm:h-9"
       }
     ],
     "logo": {
-      "src": "/brand/example-logo.png",
+      "src": "/brand/conferenceos-mark.svg",
       "alt": "Example Conference",
       "imageClass": "mb-4 h-7 w-auto brightness-0 invert"
     },
@@ -251,22 +251,17 @@
   },
   "icons": {
     "recognizePathnames": [
-      "/brand/example-conference-favicon.svg",
-      "/brand/example-icons-v1/favicon.ico",
-      "/brand/example-icons-v1/favicon.svg",
-      "/brand/example-icons-v1/favicon-32x32.png",
-      "/brand/example-icons-v1/favicon-16x16.png",
-      "/brand/example-icons-v1/apple-touch-icon.png"
+      "/brand/conferenceos-mark.svg",
+      "/brand/conferenceos-favicon.ico",
+      "/brand/conferenceos-apple-touch-icon.png"
     ],
     "icon": [
-      { "url": "/brand/example-icons-v1/favicon.ico", "sizes": "48x48" },
-      { "url": "/brand/example-icons-v1/favicon.svg", "type": "image/svg+xml" },
-      { "url": "/brand/example-icons-v1/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
-      { "url": "/brand/example-icons-v1/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
+      { "url": "/brand/conferenceos-favicon.ico" },
+      { "url": "/brand/conferenceos-mark.svg", "type": "image/svg+xml" }
     ],
     "apple": [
-      { "url": "/brand/example-icons-v1/apple-touch-icon.png", "sizes": "180x180" }
+      { "url": "/brand/conferenceos-apple-touch-icon.png", "sizes": "180x180" }
     ],
-    "probeIcoRelativePath": "brand/example-icons-v1/favicon.ico"
+    "probeIcoRelativePath": "brand/conferenceos-favicon.ico"
   }
 }
