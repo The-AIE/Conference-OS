@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { eventTicketPath, isEventAccessPath } from "@/lib/event-access";
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Suspense } from "react";
@@ -198,6 +199,11 @@ export default async function RootLayout({
   // components cannot call headers(). Leave it undefined during static generation or tests so
   // clerk-js receives a matching nonce only when available.
   const headerList = await headers();
+  const pathname = headerList.get('x-pathname') ?? '';
+  const slug = /^\/events\/([^/]+)\//.exec(pathname)?.[1];
+  if (slug && (isEventAccessPath(pathname, slug) || eventTicketPath(pathname, slug))) {
+    return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased">{children}</body></html>;
+  }
   const rawNonce = headerList.get(CSP_NONCE_HEADER);
   const nonce =
     rawNonce && rawNonce.length > 0 ? rawNonce : undefined;

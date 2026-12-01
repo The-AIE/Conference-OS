@@ -192,9 +192,7 @@ export, so include an as-of time when decisions depend on it.
 
 ## Share a tokenized report safely
 
-Shared report links also require event access: a published/completed public event,
-a valid event unlock cookie, or event staff access. A report token alone does not
-unlock a private or unpublished event.
+Shared report tokens do not bypass the [event access rules](./event-setup-how-to.md).
 
 A route such as `/reports/<report-token>` grants access without an organizer
 sign-in. The complete URL is a bearer credential.

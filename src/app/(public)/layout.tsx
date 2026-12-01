@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { eventTicketPath, isEventAccessPath } from '@/lib/event-access';
 import type { ReactNode } from 'react';
 import { headers } from 'next/headers';
 import {
@@ -37,6 +38,7 @@ export default async function PublicLayout({
     h.get('next-url')?.trim() ||
     '';
   const eventSlug = eventSlugFromPathname(pathname);
+  if (eventSlug && (isEventAccessPath(pathname, eventSlug) || eventTicketPath(pathname, eventSlug))) return <>{children}</>;
   const isHomepage = pathname === '/';
   const installChrome = loadSiteChrome();
   // Hide the SSR ticket CTA when the viewer already holds a seat. Keep the public JSON brand API

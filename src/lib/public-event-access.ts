@@ -10,13 +10,16 @@
  * Other requests fail closed in both middleware and route handlers.
  */
 
+import { verifyConfirmationToken } from '@/lib/confirmation-token';
+import { hashVerifySecret, isEmailVerifyTokenShape } from '@/lib/registration-verify';
+import { hashTransferToken, isTransferTokenShape } from '@/lib/ticket-transfer';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getEventMemberAccess } from '@/lib/event-member';
 import { getIdentityProvider } from '@/lib/identity/provider';
 import {
-  eventAccessCookieName,
+  eventAccessCookieName, eventTicketPath,
   eventNeedsPasswordGate,
   hasValidEventAccessCookie,
   type EventVisibilityValue,
@@ -75,7 +78,7 @@ export async function resolvePublicEventAccess(
       : { status: 'unconfigured' as const };
   } : undefined;
   if (!await getEventMemberAccess(event.id, resolveIdentity)) {
-    return eventNeedsPasswordGate(event.visibility, event.accessPasswordHash)
+    return published && eventNeedsPasswordGate(event.visibility, event.accessPasswordHash)
       ? { ok: false, status: 401, error: 'This event requires an access password' }
       : { ok: false, status: 404, error: 'Event not found' };
   }
@@ -134,4 +137,24 @@ export async function resolveEventAccessReference(kind: 'embed' | 'report' | 'do
     ? await prisma.embedConfig.findUnique({ where: { token: value }, select })
     : await prisma.promoterReport.findUnique({ where: { token: value }, select });
   return record?.event.slug;
+}
+
+/** A ticket capability authorizes its exact service page, never the event's content. */
+export async function hasEventTicketAccess(req: NextRequest, slug: string, pathname: string): Promise<boolean> {
+  const path = eventTicketPath(pathname, slug);
+  if (!path || !['GET', 'HEAD', 'POST'].includes(req.method)) return false;
+  const token = path.split('/')[2] ?? req.nextUrl.searchParams.get('token') ?? '';
+  const event = { slug };
+  if (path === 'confirmation') {
+    const proof = verifyConfirmationToken(token, slug);
+    return !!proof && !!await prisma.registration.findFirst({ where: { id: proof.rid, event, transferCount: proof.tc ?? 0 }, select: { id: true } });
+  }
+  if (path.startsWith('verify')) return isEmailVerifyTokenShape(token) && !!await prisma.registration.findFirst({
+    where: { event, emailVerifyTokenHash: hashVerifySecret(token), emailVerifyExpiresAt: { gt: new Date() } }, select: { id: true },
+  });
+  if (!isTransferTokenShape(token)) return false;
+  const hash = hashTransferToken(token);
+  if (await prisma.registration.findFirst({ where: { event, transferTokenHash: hash, transferTokenExpiresAt: { gte: new Date() } }, select: { id: true } })) return true;
+  const completed = await prisma.auditLog.findFirst({ where: { actorId: `transfer:${hash}`, action: 'REGISTRATION_TRANSFERRED' }, select: { entityId: true } });
+  return !!completed && !!await prisma.registration.findFirst({ where: { id: completed.entityId, event }, select: { id: true } });
 }

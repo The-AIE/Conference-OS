@@ -4,20 +4,28 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), headers: vi.fn() }));
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: mocks.findUnique } } }));
-vi.mock('next/headers', () => ({ headers: mocks.headers, cookies: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findUnique: vi.fn(), registration: vi.fn(), staff: vi.fn(), brand: vi.fn(), banner: vi.fn(), headers: vi.fn() }));
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: mocks.findUnique, findFirst: mocks.banner }, registration: { findFirst: mocks.registration }, auditLog: { findFirst: async () => null }, embedConfig: { findUnique: async () => ({ event: { slug: 'gated' } }) }, promoterReport: { findUnique: async () => ({ event: { slug: 'gated' } }) } } }));
+vi.mock('@/lib/event-member', () => ({ getEventMemberAccess: mocks.staff }));
+vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error(url); }, notFound: () => { throw new Error('not found'); } }));
+vi.mock('next/headers', () => ({ headers: mocks.headers, cookies: async () => ({ get: () => undefined }) }));
+import DemoPreviewPage from '@/app/(public)/demo-preview/page';
+import { resolvePublicEventAccess } from '@/lib/public-event-access';
+import { EVENT_API_ACCESS_EXCEPTIONS, EVENT_API_MIDDLEWARE_ROUTES, eventApiAccessViolations } from '@/lib/event-api-access-guard';
 import middleware, { config, isProtectedRouteFallback } from '@/middleware';
 import { enforceEventAccess } from '@/lib/middleware/event-access';
 import { eventAccessCookieName, evaluateEventAccessGate, issueEventAccessToken } from '@/lib/event-access';
+import { issueConfirmationToken } from '@/lib/confirmation-token';
 import { clientIpForEventAccess } from '@/lib/event-access-server';
 
 beforeEach(() => {
-  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' });
+  mocks.staff.mockResolvedValue(null);
+  vi.stubEnv('EVENT_ACCESS_SECRET', 'unit-signing-key');
+  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', demoMode: true, status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' });
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 it.each(['/events/gated/schedule', '/events/gated/new-child', '/events/gated/export.csv'])('gates %s before rendering even with spoofed navigation headers', async (path) => {
   const req = new NextRequest(`http://localhost${path}`, { headers: {
     RSC: '1', 'x-pathname': '/events/gated/access', 'x-invoke-path': '/events/gated/access', 'next-url': '/events/gated/access',
@@ -44,7 +52,6 @@ it('keys attempts on the platform address rather than a spoofed forwarding chain
   mocks.headers.mockResolvedValue(new Headers({ 'x-vercel-forwarded-for': '192.0.2.10', 'x-forwarded-for': '192.0.2.99' }));
   expect(await clientIpForEventAccess()).toBe('192.0.2.10');
 });
-
 it('fails closed when the event lookup fails', async () => {
   mocks.findUnique.mockRejectedValue(new Error('database unavailable'));
   const res = await middleware(new NextRequest('http://localhost/events/gated/schedule'));
@@ -59,8 +66,7 @@ it('allows published public events and denies private events without a password'
 });
 
 // Enumerate the routing contract: any newly added event page/route is automatically checked.
-const eventRoot = 'src/app/(public)/events/[eventSlug]';
-const childPaths = readdirSync(eventRoot, { recursive: true, encoding: 'utf8' })
+const childPaths = readdirSync('src/app/(public)/events/[eventSlug]', { recursive: true, encoding: 'utf8' })
   .filter((file) => /(?:^|\/)(?:page|route)\.tsx?$/.test(file))
   .map((file) => `/events/gated/${file.replace(/(?:page|route)\.tsx?$/, '').replace(/\[[^/]+\]/g, 'child')}`)
   .filter((path) => path !== '/events/gated/access/');
@@ -80,15 +86,6 @@ it('covers every event page and route, including future additions, in the middle
     expect(unlocked.status, path).toBe(isProtectedRouteFallback(path) ? 307 : 200);
     expect(unlocked.headers.get('location') ?? '', path).not.toContain('/events/gated/access');
     if (!isProtectedRouteFallback(path)) expect(unlocked.headers.get('cache-control'), path).toBe('private, no-store');
-  }
-});
-it('rejects stale and forged cookies at the middleware boundary (#528)', async () => {
-  vi.stubEnv('EVENT_ACCESS_SECRET', 'unit-signing-key');
-  for (const token of [issueEventAccessToken('gated', 'old-hash'), 'forged.cookie']) {
-    const response = await middleware(new NextRequest('http://localhost/events/gated/schedule', {
-      headers: { cookie: `${eventAccessCookieName('gated')}=${token}` },
-    }));
-    expect(response.status).toBe(307);
   }
 });
 it('gates custom-domain rewrites without caching the access redirect (#528)', async () => {
@@ -111,4 +108,182 @@ it.each(['GET', 'POST'])('preserves public request headers and body for %s navig
     for (const [name, value] of Object.entries(headers)) expect(response.headers.get(`x-middleware-request-${name}`)).toBe(value);
     expect(await request.text()).toBe(method === 'POST' ? 'fixture body' : '');
   }
+});
+it.each(['GET', 'POST'])('hides draft and invite-only access pages like missing slugs for %s (#528)', async (method) => {
+  for (const event of [null, { status: 'DRAFT', visibility: 'PRIVATE', accessPasswordHash: 'hash' }, { status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: null }]) {
+    mocks.findUnique.mockResolvedValue(event && { id: 'gated', slug: 'gated', ...event });
+    for (const path of ['access', 'access/child', 'register', 'register/group/claim/bearer', 'register/transfer/bearer', 'volunteer', 'calendar.ics']) {
+      const response = await middleware(new NextRequest(`http://localhost/events/gated/${path}`, { method, headers: path === 'access' ? { cookie: `${eventAccessCookieName('gated')}=${issueEventAccessToken('gated', 'hash')}` } : {} }));
+      expect([response.status, await response.text()], path).toEqual([404, '']);
+    }
+  }
+});
+
+it('preserves only valid issued ticket links on a draft event (#528)', async () => {
+  vi.stubEnv('CONFIRMATION_TOKEN_SECRET', 'unit-signing-key'); vi.useFakeTimers({ now: new Date('2026-01-01') });
+  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', status: 'DRAFT', visibility: 'PUBLIC', accessPasswordHash: null });
+  const token = issueConfirmationToken('registration', 'gated'); const expiresAt = new Date();
+  for (const path of [`confirmation?token=${token}`, `verify/email?token=${'v'.repeat(43)}`, `register/transfer/${'t'.repeat(43)}`]) {
+    mocks.registration.mockImplementation(async ({ where }) => (!where.transferTokenExpiresAt || (where.transferTokenExpiresAt.gt ? expiresAt > where.transferTokenExpiresAt.gt : expiresAt >= where.transferTokenExpiresAt.gte)) ? { id: 'registration' } : null);
+    for (const method of ['GET', 'POST']) expect(await enforceEventAccess(new NextRequest(`http://localhost/events/gated/${path}`, { method }))).toBeNull();
+    mocks.registration.mockResolvedValue(null);
+    expect((await enforceEventAccess(new NextRequest(`http://localhost/events/gated/${path}`)))?.status).toBe(404);
+  }
+  for (const path of ['/preferences?token=fixture', '/api/webhooks/stripe', '/api/webhooks/resend', '/api/webhooks/twilio/sms']) expect(await enforceEventAccess(new NextRequest(`http://localhost${path}`))).toBeNull();
+});
+
+it.each(['/events/gated.svg/access', '/events/gated/schedule/hidden.svg'])('does not exempt dynamic event content by extension: %s (#528)', (path) => {
+  expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: path })).toBe(true);
+});
+
+const paths = [...Object.values(EVENT_API_MIDDLEWARE_ROUTES), '/api/public/session-card-data?eventSlug=gated&sessionId=session'];
+it.each(paths)('denies protected content before the handler: %s (#528)', async (path) => {
+  for (const host of ['localhost', 'private.example']) {
+    const response = await middleware(new NextRequest(`https://${host}${path}`, { headers: { host } }));
+    expect(response.status).toBe(path.startsWith('/api/') ? 401 : 307);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.text()).not.toContain('current-hash');
+  }
+});
+it.each(paths)('permits an event-bound unlock: %s (#528)', async (path) => {
+  const response = await middleware(new NextRequest(`http://localhost${path}`, { headers: {
+    cookie: `${eventAccessCookieName('gated')}=${issueEventAccessToken('gated', 'current-hash')}`,
+  } }));
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+});
+it.each(['DRAFT', 'CANCELLED', 'COMING_SOON'])('hides unpublished %s events from anonymous requests (#528)', async (status) => {
+  mocks.findUnique.mockResolvedValue({ id: 'event', slug: 'gated', status, visibility: 'PUBLIC', accessPasswordHash: null });
+  expect(await resolvePublicEventAccess('gated', undefined)).toMatchObject({ ok: false, status: 404 });
+});
+it('denies private events without an unlock, but admits event staff (#528)', async () => {
+  mocks.findUnique.mockResolvedValue({ id: 'event', slug: 'gated', status: 'DRAFT', visibility: 'PRIVATE', accessPasswordHash: null });
+  expect(await resolvePublicEventAccess('gated', undefined)).toMatchObject({ ok: false, status: 404 });
+  mocks.staff.mockResolvedValue({ kind: 'member', eventMemberRole: 'ADMIN' });
+  expect(await resolvePublicEventAccess('gated', undefined)).toMatchObject({ ok: true });
+});
+it.each(readdirSync('public/events', { recursive: true, encoding: 'utf8' }).filter((path) => path.includes('.')))('keeps exact public event assets accessible without lookups: %s (#528)', async (asset) => {
+  expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: `/events/${asset}` })).toBe(true);
+  expect((await middleware(new NextRequest(`http://localhost/events/${asset}`))).status).toBe(200);
+  expect(mocks.findUnique).not.toHaveBeenCalled();
+  expect((await middleware(new NextRequest(`http://localhost/events/${asset}/child`))).status).toBe(307);
+});
+it('still matches generated event documents and icons (#528)', () => {
+  for (const path of ['calendar.ics', 'sponsors/prospectus/pdf', 'icon/dark', 'apple-icon']) {
+    expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: `/events/gated/${path}` })).toBe(true);
+  }
+});
+it.each(['/events/gated/schedule', '/api/public/brand?slug=gated'])('rejects forged, rotated, and other-event cookies at %s (#528)', async (path) => {
+  for (const token of ['forged.cookie', issueEventAccessToken('gated', 'old-hash'), issueEventAccessToken('other-event', 'current-hash')]) {
+    const response = await middleware(new NextRequest(`https://conference.example${path}`, {
+      headers: { cookie: `${eventAccessCookieName('gated')}=${token}` },
+    }));
+    expect(response.status).toBe(path.startsWith('/api/') ? 401 : 307);
+  }
+});
+it('uses the first decoded query value just like parseQuery and rejects lookup failures (#528)', async () => {
+  await middleware(new NextRequest('https://conference.example/api/public/brand?slug=%67ated&slug=other'));
+  expect(mocks.findUnique.mock.calls.at(-1)?.[0].where).toEqual({ slug: 'gated' });
+  mocks.findUnique.mockRejectedValue(new Error('unavailable'));
+  const response = await middleware(new NextRequest('https://conference.example/api/public/brand?slug=gated'));
+  expect(response.status).toBe(503);
+  expect(await response.text()).toBe('');
+});
+
+it.each(['/embed/fixture-capability/schedule', '/reports/fixture-capability', '/demo-preview?event=gated'])('gates other event content at %s (#528)', async (path) => {
+  const response = await middleware(new NextRequest(`https://conference.example${path}`));
+  if (path.startsWith('/demo-preview')) {
+    expect(response.status).toBe(200);
+    await expect(DemoPreviewPage({ searchParams: Promise.resolve({ event: 'gated' }) })).rejects.toThrow('/events/gated/access');
+  } else {
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toContain('/events/gated/access');
+  }
+});
+it('keeps non-demo organizer sign-in reachable for unpublished events (#528)', async () => {
+  mocks.findUnique.mockResolvedValue({ id: 'event', slug: 'gated', demoMode: false, status: 'DRAFT' });
+  expect((await middleware(new NextRequest('https://conference.example/demo-preview?event=gated'))).status).toBe(200);
+  await expect(DemoPreviewPage({ searchParams: Promise.resolve({ event: 'gated' }) })).rejects.toThrow('/sign-in?');
+  expect(mocks.staff).not.toHaveBeenCalled();
+});
+it('denies private custom-domain metadata from the public API (#528)', async () => {
+  const { GET } = await import('@/app/api/public/custom-domain/route');
+  const response = await GET(new NextRequest('https://conference.example/api/public/custom-domain?host=private.example'));
+  expect(response.status).toBe(401);
+  expect(await response.text()).not.toContain('PUBLISHED');
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+});
+
+const sources = Object.fromEntries(readdirSync('src/app/api', { recursive: true, encoding: 'utf8' })
+  .filter((path) => /(?:^|\/)route\.tsx?$/.test(path))
+  .map((path) => [`src/app/api/${path}`, readFileSync(`src/app/api/${path}`, 'utf8')]));
+it('inventories every API handler, including event-owned record identifiers (#528)', () => {
+  expect(eventApiAccessViolations(sources)).toEqual([]);
+  for (const [path, reason] of Object.entries(EVENT_API_ACCESS_EXCEPTIONS)) {
+    expect(sources, path).toHaveProperty(path);
+    expect(reason.length, path).toBeGreaterThan(20);
+  }
+});
+it('rejects new event-slug and owned-record handlers without an actual gate call (#528)', () => {
+  for (const source of [
+    'export async function GET(req) { return lookup(req.eventSlug); }',
+    'export async function GET(req) { return lookup(req.sessionId); }',
+    'import { requirePublicEventAccess } from "@/lib/public-event-access";',
+    '// requirePublicEventAccess(req, slug)',
+    'const example = "requirePublicEventAccess(req, slug)";',
+  ]) expect(eventApiAccessViolations({ 'src/app/api/new/route.ts': source })).toEqual(['src/app/api/new/route.ts']);
+  expect(eventApiAccessViolations({ 'src/app/api/new/route.ts': 'await requirePublicEventAccess(req, slug)' })).toEqual([]);
+});
+it('exceptions apply to exact paths only, and deleting a gate fails (#528)', () => {
+  const unregistered = 'src/app/api/new/route.ts';
+  expect(eventApiAccessViolations({ [unregistered]: 'return event;' }, Object.create({ [unregistered]: 'inherited exception' }))).toEqual([unregistered]);
+  const existing = 'src/app/api/public/session-card-data/route.ts';
+  expect(eventApiAccessViolations({ [existing]: sources[existing].replace('await requirePublicEventAccess(req, eventSlug)', 'undefined') })).toEqual([existing]);
+  for (const path of Object.keys(EVENT_API_ACCESS_EXCEPTIONS)) {
+    const neighbor = path.replace('/route.', '/extra/route.');
+    expect(eventApiAccessViolations({ [neighbor]: 'return event;' })).toEqual([neighbor]);
+    expect(eventApiAccessViolations({ [path]: 'return event;' }, {})).toEqual([path]);
+  }
+});
+
+it('every middleware exception actually resolves and denies its event before a handler (#528)', async () => {
+  for (const [path, url] of Object.entries(EVENT_API_MIDDLEWARE_ROUTES)) {
+    expect(sources, path).toHaveProperty(path);
+    expect((await enforceEventAccess(new NextRequest(`https://conference.example${url}`)))?.status, path).toBe(401);
+    expect(eventApiAccessViolations({ [path]: 'return event;' }, {}, {})).toEqual([path]);
+  }
+});
+
+vi.mock('@/lib/public-brand', () => ({ getPublicBrand: mocks.brand }));
+vi.mock('next/og', () => ({ ImageResponse: class extends Response {
+  constructor(_element: unknown, options: ResponseInit) { super('image', options); }
+} }));
+import { GET as brand } from '@/app/api/public/brand/route';
+import { GET as banner } from '@/app/api/events/[eventSlug]/banner/route';
+import { GET as quote } from '@/app/api/og/quote-card/route';
+import { GET as speaker } from '@/app/api/og/speaker-card/route';
+it('does not share-cache event branding or generated banner bytes (#528)', async () => {
+  mocks.brand.mockResolvedValue({ eventSlug: 'gated', name: 'Confidential' });
+  mocks.banner.mockResolvedValue({ bannerUrl: 'data:image/png;base64,aW1hZ2U=' });
+  const req = new NextRequest('http://localhost/api/public/brand?slug=gated');
+  expect((await brand(req)).headers.get('cache-control')).toBe('private, no-store');
+  expect((await banner(req, { params: Promise.resolve({ eventSlug: 'gated' }) })).headers.get('cache-control')).toBe('private, no-store');
+});
+it.each([quote, speaker])('passes request credentials only to the configured card-data origin and prevents shared caching (#528)', async (handler) => {
+  vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://conference.example');
+  const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' }));
+  vi.stubGlobal('fetch', fetch);
+  const response = await handler(new NextRequest('https://spoofed.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'unrelated=private; cos_evt_access_gated=fixture; __session=staff-session' } }));
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(String(fetch.mock.calls[0][0])).toMatch(/^https:\/\/conference\.example\/api\/public\//);
+  expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'no-store', headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } });
+});
+
+it.each([quote, speaker])('never forwards credentials to an HTTP card-data origin (#528)', async (handler) => {
+  vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://conference.example');
+  const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' }));
+  vi.stubGlobal('fetch', fetch);
+  await handler(new NextRequest('https://conference.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } }));
+  expect(fetch.mock.calls[0][1].headers.cookie).toBe('');
 });

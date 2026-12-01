@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -118,7 +120,7 @@ beforeEach(() => {
   );
   state.handlers.event = {
     findUnique: () => ({
-      visibility: 'PRIVATE',
+      status: 'PUBLISHED', visibility: 'PRIVATE',
       accessPasswordHash: HASH,
       organizerEmail: ORGANIZER,
     }),
@@ -133,11 +135,11 @@ describe('verifyEventAccessPasswordAction public allowlist', () => {
     expect(state.clientIpForEventAccess).not.toHaveBeenCalled();
   });
 
-  it('does not allocate durable attempt buckets for nonexistent event slugs (#528)', async () => {
+  it.each([null, 'DRAFT'])('does not allocate durable attempt buckets for missing or unpublished events: %s (#528)', async (status) => {
     const hit = vi.fn(async () => ({ count: 1, resetAt: Date.now() + 60_000 }));
     _setRateLimitStoreForTests({ hit });
     vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
-    state.handlers.event.findUnique = () => null;
+    state.handlers.event.findUnique = () => status ? { status, visibility: 'PRIVATE', accessPasswordHash: HASH } : null;
     try {
       expect(await verifyEventAccessPasswordAction({ eventSlug: 'nonexistent', password: 'wrong' }))
         .toEqual({ ok: false, error: 'Event not found.' });
@@ -214,4 +216,23 @@ describe('verifyEventAccessPasswordAction public allowlist', () => {
       '// server-action-guard: public — /events/[eventSlug]/access checks the shared event password after checkEventAccessRateLimit'
     );
   });
+});
+
+vi.mock('@/app/(admin)/organizer/events/[slug]/settings/actions', () => ({ updateEventVisibility: vi.fn() }));
+import { getFieldHelp } from '@/lib/field-help';
+import VisibilitySection, { SAVING_ACCESS_HINT } from '@/app/(admin)/organizer/events/[slug]/settings/sections/visibility';
+it('describes the enforced public, private, and password access rules in full (#528)', () => {
+  expect(SAVING_ACCESS_HINT).toBe('Saving will require guests to unlock event pages, downloads, APIs, and share images.');
+  expect(getFieldHelp('event-settings.visibility')?.hint).toBe('Published public events are open to visitors. Private events require an unlock password or event staff access.');
+  for (const hasAccessPassword of [false, true]) {
+    const text = renderToStaticMarkup(createElement(VisibilitySection, { event: {
+      id: 'event', slug: 'gated', visibility: 'PRIVATE', hasAccessPassword,
+    } })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toContain('Published and completed public events can be viewed without an unlock.');
+    expect(text).toContain('Hidden from listings. Event staff can open it. Add a password to let guests unlock access.');
+    expect(text).toContain(hasAccessPassword
+      ? 'Clear access password (only event staff will retain access)'
+      : 'No password: only event staff can view this private event.');
+    if (hasAccessPassword) expect(text).toContain('A password is set. Guests must unlock event pages, downloads, APIs, and share images.');
+  }
 });

@@ -32,8 +32,7 @@ test('a bearer link transfers one confirmed ticket and voids its old QR', async 
   const newEmail = `bob-${unique}@example.com`.toLowerCase();
   const event = await prisma.event.create({
     data: {
-      status: 'PUBLISHED',
-      visibility: 'PUBLIC',
+      status: 'DRAFT',
       name: `Ticket transfer ${unique}`,
       slug: `ticket-transfer-${unique}`,
       startDate: new Date('2027-04-01T14:00:00.000Z'),
@@ -176,12 +175,16 @@ test('an account holder can verify signed out and resends share durable registra
     await page.screenshot({ path: testInfo.outputPath('verification-mobile.png'), fullPage: true });
     // A transfer revokes the same capability at the confirmation page as well as in action tests.
     await prisma.registration.update({ where: { id: registration.id }, data: { transferCount: 1 } });
-    await page.goto(url);
-    await expect(page.getByRole('heading', { name: "We couldn't find this order" })).toBeVisible();
+    const revoked = await page.goto(url);
+    expect([revoked!.status(), await revoked!.text()]).toEqual([404, '']);
     const currentProof = issueConfirmationToken(registration.id, event.slug, undefined, undefined, undefined, 1)!;
     await page.goto(`/events/${event.slug}/confirmation?token=${encodeURIComponent(currentProof)}`);
     await page.getByRole('button', { name: 'Resend verification email' }).click();
     await expect(page.getByText(/^(We sent a new verification link to your email\.|Email verification is temporarily unavailable\. Contact the event organizer if you need help confirming your address\.)$/)).toBeVisible();
+    const emailToken = 'v'.repeat(43);
+    await prisma.registration.update({ where: { id: registration.id }, data: { emailVerifyTokenHash: hashVerifySecret(emailToken), emailVerifyExpiresAt: new Date(Date.now() + 60000) } });
+    await page.goto(`/events/${event.slug}/verify?token=${emailToken}`);
+    await expect.poll(async () => (await prisma.registration.findUniqueOrThrow({ where: { id: registration.id } })).emailVerifiedAt).not.toBeNull();
   } finally {
     await prisma.rateLimitBucket.deleteMany({ where: { id: { contains: registration.id } } });
     await prisma.event.delete({ where: { id: event.id } });

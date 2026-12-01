@@ -58,12 +58,13 @@ export async function verifyEventAccessPasswordAction(input: {
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
+      status: true,
       visibility: true,
       accessPasswordHash: true,
     },
   });
 
-  if (!event) {
+  if (!event || !['PUBLISHED', 'COMPLETED'].includes(event.status)) {
     return { ok: false, error: 'Event not found.' };
   }
 

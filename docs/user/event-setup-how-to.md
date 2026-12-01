@@ -60,17 +60,13 @@ Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
 
-Event pages, downloads, event-scoped APIs, and generated share images require a
-published or completed public event, a valid event unlock cookie, or event staff
-access. Private events without a password and unpublished events require staff
-access unless the visitor holds a valid unlock. Schedule embeds, shared promoter reports, and demo previews use the same event
-access rule. Embed domain/IP restrictions and report tokens remain additional
-requirements. Static assets remain public. Changing the event password invalidates earlier unlock cookies. The
-access form allows ten attempts per event and client address in fifteen minutes
-when rate limiting is enabled. Production defaults to shared database buckets;
-local, test, and preview environments default to in-memory buckets.
-Configure `EVENT_ACCESS_SECRET` (or the existing `NEXTAUTH_SECRET` /
-`CLERK_SECRET_KEY` fallback) outside development to sign unlock cookies.
+Event pages, downloads, APIs, share images, embeds and shared reports require a published/completed public event, a valid event unlock cookie, or event staff access. Embed restrictions and report tokens remain additional requirements. Shipped static assets remain public.
+
+Draft events and private events without passwords have no anonymous access page. Published password prompts show only “Private event”, password instructions, an “Access password” field and “Continue”; no event branding, social links, content, custom markup or trackers appear.
+
+Valid issued confirmation, verification and ticket-transfer links still work after returning to draft, with ticket details only. Without staff access or a current unlock, new registration, group claims and volunteer interest remain closed. Unsubscribe links and signed webhooks still work.
+
+Changing the event password invalidates earlier unlock cookies. When rate limiting is enabled, the form allows ten attempts per event/client address in fifteen minutes (shared database buckets in production; in-memory buckets locally, in tests and previews). Configure `EVENT_ACCESS_SECRET` (or `NEXTAUTH_SECRET` / `CLERK_SECRET_KEY`) outside development.
 
 ## Receive registration and CFP emails
 

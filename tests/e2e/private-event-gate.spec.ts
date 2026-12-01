@@ -38,17 +38,20 @@ const test = base.extend({ baseURL: async ({}, provide) => {
 } });
 const prisma = createPrismaClient();
 test.afterAll(async () => { await prisma.$disconnect(); });
-test('private content never enters HTML or direct child RSC responses (#528)', async ({ request, page }) => {
+test('private content never enters HTML or direct child RSC responses (#528)', async ({ request, page }, testInfo) => {
   const password = randomUUID();
   const slug = `private-probe-${randomUUID()}`;
   const sentinel = `Unlisted session ${randomUUID()}`;
   const event = await prisma.event.create({ data: {
-    name: 'Private probe', slug, visibility: 'PRIVATE', accessPasswordHash: await bcrypt.hash(password, 10),
-    status: 'COMPLETED', scheduleStatus: 'PUBLISHED',
+    name: 'Private probe', description: 'Hidden description', logoUrl: '/hidden-logo.svg', xHandle: 'hidden-social', customHeadScripts: '<meta name="hidden-head" content="private">', gaMeasurementId: 'G-PRIVATEPROBE', slug, visibility: 'PRIVATE', accessPasswordHash: await bcrypt.hash(password, 10),
+    status: 'PUBLISHED', scheduleStatus: 'PUBLISHED',
     startDate: new Date('2026-01-01'), endDate: new Date('2026-01-03'),
     sessions: { create: { title: sentinel, speakerName: 'Probe speaker', isPublished: true,
       startTime: new Date('2026-01-02T10:00:00Z'), endTime: new Date('2026-01-02T11:00:00Z') } },
   }, include: { sessions: { select: { id: true } } } });
+  const sponsor = await prisma.sponsor.create({ data: { companyName: 'Hidden sponsor', contactName: 'Fixture', contactEmail: 'fixture@example.invalid' } });
+  const tier = await prisma.sponsorTier.create({ data: { eventId: event.id, name: 'Hidden tier', price: 0, benefits: [], logoSize: 'small' } });
+  await prisma.eventSponsor.create({ data: { eventId: event.id, sponsorId: sponsor.id, tierId: tier.id } });
   try {
     for (const path of [
       `/api/public/quote-card-data?eventSlug=${slug}&quoteId=probe`,
@@ -63,7 +66,18 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       expect(await response.text()).not.toContain(sentinel);
       expect(response.headers()['cache-control']).toBe('private, no-store');
     }
+    for (const headers of [{}, { RSC: '1' }] as Record<string, string>[]) {
+      const response = await request.get(`/events/${slug}/access`, { headers });
+      expect(response.status()).toBe(200);
+      expect(response.headers()['content-type']).toContain(headers.RSC ? 'text/x-component' : 'text/html');
+      const body = await response.text();
+      for (const copy of ['Private event', 'Enter the access password shared with you to continue.']) expect(body).toContain(copy);
+      for (const privateItem of ['Private probe', 'Hidden description', 'hidden-logo', 'hidden-social', 'hidden-head', 'G-PRIVATEPROBE', sentinel, 'Probe speaker', 'Hidden sponsor']) expect(body).not.toContain(privateItem);
+    }
     await page.goto(`/events/${slug}/access?next=/events/${slug}/schedule`);
+    expect(await page.locator('body').innerText()).toBe('Private event\n\nEnter the access password shared with you to continue.\n\nAccess password\nContinue');
+    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `docs/screenshots/issue-528-${testInfo.project.name === 'mobile' ? 'mobile' : 'desktop'}.png`, fullPage: true });
+    await expect(page.getByPlaceholder('Enter password')).toBeVisible();
     await page.getByLabel('Access password').fill(password);
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.waitForURL((url) => url.pathname === `/events/${slug}/schedule`);
@@ -87,7 +101,16 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       expect.soft(response.status()).toBe(307);
       expect.soft(response.headers().location).toContain(`/events/${slug}/access`);
     }
-  } finally { await prisma.event.delete({ where: { id: event.id } }); }
+    for (const data of [{ status: 'DRAFT' as const }, { status: 'PUBLISHED' as const, accessPasswordHash: null }]) {
+      await prisma.event.update({ where: { id: event.id }, data });
+      for (const headers of [{}, { RSC: '1' }] as Record<string, string>[]) for (const client of [request, page.request]) {
+        for (const path of [`/events/${slug}/access`, `/events/missing-${slug}/access`]) {
+          const response = await client.get(path, { headers });
+          expect([response.status(), await response.text()]).toEqual([404, '']);
+        }
+      }
+    }
+  } finally { await prisma.event.delete({ where: { id: event.id } }); await prisma.sponsor.delete({ where: { id: sponsor.id } }); }
 });
 
 test('public event assets load without an event lookup or unlock (#528)', async ({ request }) => {

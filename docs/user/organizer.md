@@ -237,9 +237,7 @@ questions. See the [staff guide](./staff.md) and
 
 ## Shared reports
 
-Shared report links also require event access: a published/completed public event,
-a valid event unlock cookie, or event staff access. A report token alone does not
-unlock a private or unpublished event.
+Shared report tokens do not bypass the [event access rules](./event-setup-how-to.md).
 
 A tokenized report link grants access to the report without an organizer sign-in. Treat the URL like a bearer credential: share it only with the intended recipient, do not place it in public channels, and revoke or replace the link if it is exposed. The report remains scoped to the event that created it.
 

@@ -10,9 +10,9 @@
  * timing-safe verification.
  */
 
-import { createHmac } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { resolveSigningSecret, verifySignature } from '@/lib/hmac-signing-secret';
+import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
 import { checkRateLimitPreset, _resetRateLimitForTests } from '@/lib/rate-limit';
 
 /** Cookie Max-Age / token TTL: 24 hours (short-lived unlock). */
@@ -54,13 +54,32 @@ function passwordSigningKey(hash: string, env: EventAccessCookieEnv): string {
 function signBody(body: string, hash: string, env: EventAccessCookieEnv): string {
   return createHmac('sha256', passwordSigningKey(hash, env)).update(body).digest('base64url');
 }
-function verifySig(body: string, sig: string, hash: string, env: EventAccessCookieEnv): boolean {
-  return verifySignature({ payload: body, signature: sig, secret: passwordSigningKey(hash, env), encoding: 'base64url' });
+function verifySig(
+  body: string,
+  sig: string,
+  hash: string,
+  env: EventAccessCookieEnv = process.env
+): boolean {
+  const expected = signBody(body, hash, env);
+  try {
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Only the exact password form is exempt; callers pass the request URL pathname. */
 export function isEventAccessPath(pathname: string, eventSlug: string): boolean {
   return pathname === `/events/${eventSlug}/access` || pathname === `/events/${eventSlug}/access/`;
+}
+
+/** Exact ticket service pages retain their own capability checks and use no event chrome. */
+export function eventTicketPath(pathname: string, slug: string): string | null {
+  const path = pathname.startsWith(`/events/${slug}/`) ? pathname.slice(`/events/${slug}/`.length).replace(/\/$/, '') : '';
+  return /^(confirmation|verify(?:\/email)?|register\/transfer(?:\/[A-Za-z0-9_-]{43})?)$/.test(path) ? path : null;
 }
 
 /** True when the event is PRIVATE (explicit). Null/PUBLIC = not private. */
