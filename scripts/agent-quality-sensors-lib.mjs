@@ -58,6 +58,7 @@ export const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
   "scripts/agent-mutation-proof-verify.mjs",
   "scripts/agent-mutation-proof-verify-lib.mjs",
   "scripts/agent-mutation-proof-verify.test.mjs",
+  "tests/unit/data-subject-erasure-verification-closure.test.ts",
 ]);
 const TEST_FILENAME = /\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/i;
 const MUTATION_PROOF_VALUE = /^(.+?)\s*->\s+(\S+)(?:\s+(.+))?$/;

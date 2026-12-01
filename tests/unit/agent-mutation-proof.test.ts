@@ -246,6 +246,7 @@ describe("isGuardSensorFile", () => {
       "scripts/agent-mutation-proof-verify.mjs",
       "scripts/agent-mutation-proof-verify-lib.mjs",
       "scripts/agent-mutation-proof-verify.test.mjs",
+      "tests/unit/data-subject-erasure-verification-closure.test.ts",
     ]);
     for (const path of MUTATION_PROOF_ENFORCEMENT_PATHS) {
       expect(isGuardSensorFile(path)).toBe(true);
