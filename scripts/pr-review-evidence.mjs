@@ -507,9 +507,8 @@ export function evaluateReviewEvidence({
     classification?.schema === true ||
     classification?.tierC === true ||
     classification?.majorBump === true;
-  // The owner is out of the review loop (Gibson D-014, Mark 2026-10-08:
-  // "Remove me from the loop"). The 2026-10-05 carve-outs (control/agent-rule
-  // files, secrets/billing, schema/migrations) no longer require the owner:
+  // The owner is out of the review loop. Control/agent-rule
+  // files, secrets/billing, and schema/migrations no longer require the owner:
   // every head is cleared by a trusted provider whose capabilities cover the
   // classification (`schema` for schema heads, `tier-c-delegated` for Tier-C
   // and major bumps, `routine` otherwise). The classifier's ownerRequired /

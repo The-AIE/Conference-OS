@@ -122,7 +122,7 @@ async function requestOnce(
       signal: controller.signal,
       headers: {
         // Identify ourselves; some hosts block empty UA.
-        'User-Agent': 'ConferenceOS-LinkCheck/1.0 (+https://demo.conferenceos.io)',
+        'User-Agent': 'ConferenceOS-LinkCheck/1.0',
         Accept: '*/*',
       },
     });

@@ -185,7 +185,7 @@ describe('config-driven parent chrome', () => {
     );
   });
 
-  it('renders https://allthingsai.org like any other parent', async () => {
+  it('renders https://tenant.example.invalid like any other parent', async () => {
     const neutral = family();
     await render(siteBrand(neutral), '/', '');
     const neutralClass = container.querySelector('[data-parent-bar]')?.className;
@@ -193,9 +193,9 @@ describe('config-driven parent chrome', () => {
     expect(container.querySelector('[data-testid="public-footer"]')?.textContent).toContain('Powered by ConferenceOS');
 
     const former = family({
-      parentSiteUrl: 'https://allthingsai.org',
+      parentSiteUrl: 'https://tenant.example.invalid',
       parentSiteName: 'Example Conf',
-      parentNav: [{ href: 'https://allthingsai.org/organizer-row', label: 'Organizer row', external: true }],
+      parentNav: [{ href: 'https://tenant.example.invalid/organizer-row', label: 'Organizer row', external: true }],
     });
     await render(siteBrand(former), '/', '');
     expect(container.querySelector('[data-header-layout="atai-site"]')).toBeNull();
@@ -203,7 +203,7 @@ describe('config-driven parent chrome', () => {
     const row = [...container.querySelectorAll('nav[aria-label="Example Conf"] a')].find(
       (anchor) => anchor.textContent === 'Organizer row',
     );
-    expect(row?.getAttribute('href')).toBe('https://allthingsai.org/organizer-row');
+    expect(row?.getAttribute('href')).toBe('https://tenant.example.invalid/organizer-row');
     expect(container.textContent).not.toContain('Produced by');
     expect(container.querySelector('[data-testid="public-footer"]')).not.toBeNull();
   });

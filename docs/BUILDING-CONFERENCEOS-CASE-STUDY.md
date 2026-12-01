@@ -26,12 +26,12 @@ authority. Failures were not merely repaired. The useful ones were translated
 into reproducible controls so the next agent, model, and pull request inherited
 the lesson.
 
-This is the bridge from ConferenceOS to **the Gibson**.
+This is the bridge from ConferenceOS to **the orchestration harness**.
 
-The Gibson is not intended to be another coding agent. It is a control harness
+The orchestration harness is not intended to be another coding agent. It is a control harness
 for managing the coding harnesses: the operational layer above Claude Code,
 Codex, Grok, Devin, and whatever comes next. A coding harness helps a model
-inspect a repository, run tools, edit files, and propose changes. The Gibson's
+inspect a repository, run tools, edit files, and propose changes. The orchestration harness's
 job is different. It must decide what work is ready, assign it without lane
 collisions, preserve provenance, route the candidate to an independent reviewer,
 collect exact-head evidence, enforce risk-specific gates, expose the real
@@ -49,14 +49,14 @@ boundary, and make every automated claim inspectable.
 The larger opportunity is not merely faster coding. It is giving a domain
 expert the leverage of an AI software organization while retaining the
 operational disciplines of a serious engineering team. ConferenceOS shows both
-the promise and the cost of doing that manually. The Gibson is the attempt to
+the promise and the cost of doing that manually. The orchestration harness is the attempt to
 turn those hard-won operating patterns into infrastructure: a repeatable system
 for coordinating many agent harnesses, learning from their different failure
 modes, and producing evidence that a human can responsibly trust.
 
 This case study tells that story. It explains how ConferenceOS was designed
 and built, what worked, what failed, which controls proved necessary, and what
-must be generalized into the Gibson. For instructions on operating the product,
+must be generalized into the orchestration harness. For instructions on operating the product,
 use the illustrated [ConferenceOS user handbook](./user/README.md).
 
 ## Executive summary
@@ -69,7 +69,7 @@ use the illustrated [ConferenceOS user handbook](./user/README.md).
 | **Result** | In roughly five months, a broad prototype became a large proprietary product repository with thousands of commits, hundreds of merged pull requests, hundreds of application and API routes, an extensive test corpus, and a screenshot-backed operator handbook. |
 | **What worked** | Rapid vertical prototyping, bounded agent lanes, independent review, tests written around business invariants, explicit provider boundaries, and documentation treated as a product surface. |
 | **What did not** | Big-bang prompts, shared checkouts, unlimited parallelism, stale-branch reviews, trusting check names or summaries, and relying on prose alone to enforce consequential approval rules. |
-| **Transferable lesson** | A non-programmer can direct significant software when domain judgment becomes precise acceptance criteria and agent output is treated as an untrusted candidate until evidence and the right human authority make it releasable. The scalable product is not only the application; it is the Gibson-like control harness that makes this operating model reproducible across applications, agents, and coding harnesses. |
+| **Transferable lesson** | A non-programmer can direct significant software when domain judgment becomes precise acceptance criteria and agent output is treated as an untrusted candidate until evidence and the right human authority make it releasable. The scalable product is not only the application; it is the orchestration harness-like control harness that makes this operating model reproducible across applications, agents, and coding harnesses. |
 
 > **Dated repository snapshot**
 >

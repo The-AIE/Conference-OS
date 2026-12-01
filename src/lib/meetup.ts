@@ -153,7 +153,7 @@ export async function meetupGraphql<T = unknown>(
         "Content-Type": "application/json",
         Accept: "application/json",
         "User-Agent":
-          "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://demo.conferenceos.io)",
+          "Mozilla/5.0 (compatible; ConferenceOS/1.0)",
       },
       body: JSON.stringify({ query, variables }),
       cache: "no-store",
@@ -650,7 +650,7 @@ async function fetchMeetupIcs(url: string = MEETUP_ICAL_URL): Promise<string> {
   const res = await fetch(url, {
     headers: {
       "User-Agent":
-        "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://demo.conferenceos.io)",
+        "Mozilla/5.0 (compatible; ConferenceOS/1.0)",
       Accept: "text/calendar",
     },
     cache: "no-store",
