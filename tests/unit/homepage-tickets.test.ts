@@ -486,7 +486,7 @@ describe("TICKETS featured-event loader", () => {
 
     expect(mocks.eventFindUnique).toHaveBeenCalledTimes(1);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
-      where: { ...publicEventListingWhere(), id: "featured-event" },
+      where: { id: "featured-event", AND: [publicEventListingWhere()] },
       select: {
         externalTicketUrl: true,
         timezone: true,

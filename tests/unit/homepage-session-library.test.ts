@@ -324,7 +324,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
     });
     expect(FIND_EVENTS).toHaveBeenCalledTimes(1);
     expect(FIND_EVENTS).toHaveBeenCalledWith({
-      where: { slug: 'past-event', ...publicEventListingWhere() },
+      where: { AND: [publicEventListingWhere(), { slug: 'past-event' }] },
       select: { id: true, slug: true },
       take: 2,
     });
@@ -340,7 +340,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
           status: { in: ['PUBLISHED', 'COMPLETED'] },
           AND: [
             { OR: [{ scheduleStatus: null }, { scheduleStatus: 'PUBLISHED' }] },
-            { ...publicEventListingWhere() },
+            publicEventListingWhere(),
           ],
         },
       },
@@ -519,7 +519,7 @@ describe('SESSION_LIBRARY data preparation and loading', () => {
       sessionLibraries: [],
     });
     expect(FIND_EVENTS).toHaveBeenCalledWith({
-      where: { slug: 'past-event', ...publicEventListingWhere() },
+      where: { AND: [publicEventListingWhere(), { slug: 'past-event' }] },
       select: { id: true, slug: true },
       take: 2,
     });

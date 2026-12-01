@@ -289,9 +289,9 @@ describe("loadNextUpData", () => {
     mocks.eventFindFirst.mockResolvedValue(null);
     await loadNextUpData({ orgId: null, featuredEventId: null });
     const query = mocks.eventFindFirst.mock.calls[0][0];
-    expect(query.where.status).toBe("PUBLISHED");
-    expect(query.where.endDate.gte).toBeInstanceOf(Date);
-    expect(query.where.AND).toEqual(publicEventListingWhere().AND);
+    expect(query.where.AND).toEqual([publicEventListingWhere(), {
+      status: "PUBLISHED", endDate: { gte: expect.any(Date) },
+    }]);
     expect(query.orderBy).toEqual([{ startDate: "asc" }, { id: "asc" }]);
   });
 

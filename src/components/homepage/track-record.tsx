@@ -88,12 +88,12 @@ export const loadTrackRecordData: SectionDataLoader = async () => {
       }),
       prisma.event.findMany({
         where: {
-          status: { in: ['PUBLISHED', 'COMPLETED'] },
-          eventType: 'CONFERENCE',
-          // A private conference must never mark a week on the public ribbon.
-          ...publicEventListingWhere(),
-          startDate: { lte: new Date(now.getTime() + 7 * DAY_MS) },
-          endDate: { gte: new Date(now.getTime() - 371 * DAY_MS) },
+          AND: [publicEventListingWhere(), {
+            status: { in: ['PUBLISHED', 'COMPLETED'] },
+            eventType: 'CONFERENCE',
+            startDate: { lte: new Date(now.getTime() + 7 * DAY_MS) },
+            endDate: { gte: new Date(now.getTime() - 371 * DAY_MS) },
+          }],
         },
         select: { startDate: true, endDate: true },
       }),

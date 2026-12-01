@@ -35,11 +35,7 @@ export async function loadHomepageData() {
     ] = await Promise.all([
       loadUpcomingEventsPage(),
       prisma.event.findFirst({
-        where: {
-          status: "PUBLISHED",
-          startDate: { gt: new Date() },
-          ...publicEventListingWhere(),
-        },
+        where: { AND: [publicEventListingWhere(), { status: "PUBLISHED", startDate: { gt: new Date() } }] },
         orderBy: { startDate: "asc" },
         include: { venue: true },
       }),

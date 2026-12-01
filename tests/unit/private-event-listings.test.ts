@@ -89,7 +89,7 @@ describe('private events stay out of site-wide listings (#528)', () => {
   it('requires published status and preserves visibility when composed with a search OR (#528)', () => {
     for (const visibility of [null, 'PUBLIC', 'PRIVATE']) {
       for (const status of ['DRAFT', 'COMING_SOON', 'PUBLISHED', 'COMPLETED', 'CANCELLED']) {
-        const where = { ...publicEventListingWhere(), OR: [{ name: 'Match' }] };
+        const where = { AND: [publicEventListingWhere(), { OR: [{ name: 'Match' }] }] };
         expect(matches({ visibility, status, name: 'Match' }, where)).toBe(visibility !== 'PRIVATE' && ['PUBLISHED', 'COMPLETED'].includes(status));
       }
     }

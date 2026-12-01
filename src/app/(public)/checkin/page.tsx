@@ -32,7 +32,7 @@ export default async function CheckinIndexPage() {
 
   const events = await prisma.event.findMany({
     where: demoOnly
-      ? { demoMode: true, ...publicEventListingWhere(), status: { in: ['PUBLISHED', 'COMING_SOON'] } }
+      ? { AND: [publicEventListingWhere(), { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }] }
       : {
           OR: [
             { startDate: { gte: windowStart, lte: windowEnd } },

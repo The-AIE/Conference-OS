@@ -29,11 +29,7 @@ export async function getDemoEnabledEvents(): Promise<{
   endDate: Date;
 }[]> {
   return prisma.event.findMany({
-    where: {
-      demoMode: true,
-      ...publicEventListingWhere(),
-      status: { in: ['PUBLISHED', 'COMING_SOON'] },
-    },
+    where: { AND: [publicEventListingWhere(), { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }] },
     select: {
       id: true,
       slug: true,
@@ -79,7 +75,7 @@ export async function resolveRepresentativeDemoEventSponsor(
       };
 
   const events = await prisma.event.findMany({
-    where: { ...eventWhere, ...publicEventListingWhere() },
+    where: { AND: [publicEventListingWhere(), eventWhere] },
     select: {
       id: true,
       slug: true,

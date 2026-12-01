@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { EVENT_READER_EXCEPTIONS, unguardedEventReads } from './public-event-listing-guard.mjs';
+import { EVENT_READER_EXCEPTIONS, unguardedEventReads, listingPredicateSpreads } from './public-event-listing-guard.mjs';
 
 const page = 'src/app/(public)/new-index/page.tsx';
 const unsafe = 'prisma.event.findMany({ where: { status: "PUBLISHED" } });';
@@ -43,4 +43,25 @@ test('site-wide public pages and APIs use the shared listing predicate for Event
   const failures = readers.flatMap((path) =>
     unguardedEventReads(path, readFileSync(path, 'utf8')).map((line) => `${path}:${line}`));
   assert.deepEqual(failures, []);
+});
+
+test('listing conditions cannot be spread beside caller AND, OR, NOT, or conditional filters (#528)', () => {
+  assert.deepEqual(listingPredicateSpreads(page, 'const where = { ...publicEventListingWhere(), status: "PUBLISHED" }'), []);
+  for (const own of ['AND', "['AND']: []", "['A' + 'ND']: []", 'OR', 'NOT', 'AND: [{status: "PUBLISHED"}]', 'OR: [{name: "Match"}]', 'NOT: {status: "DRAFT"}', '...(past ? {AND: [{status: "COMPLETED"}]} : {})']) {
+    for (const props of [`...publicEventListingWhere(), ${own}`, `${own}, ...publicEventListingWhere()`]) {
+      assert.deepEqual(listingPredicateSpreads(page, `const where = {${props}}`), [1]);
+    }
+    assert.deepEqual(listingPredicateSpreads(page, `const where = {AND: [publicEventListingWhere(), {${own}}]}`), []);
+  }
+});
+
+test('all source readers avoid listing spreads beside logical conditions (#528)', () => {
+  function walk(path) {
+    return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
+      const child = join(path, entry.name);
+      return entry.isDirectory() ? walk(child) : /\.tsx?$/.test(child) ? [child] : [];
+    });
+  }
+  assert.deepEqual(walk('src').flatMap((path) => listingPredicateSpreads(path, readFileSync(path, 'utf8'))
+    .map((line) => `${path}:${line}`)), []);
 });

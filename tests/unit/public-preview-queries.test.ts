@@ -79,10 +79,10 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.upcomingEvents.fetched,
         orderBy: upcomingEventsOrderBy(),
-        where: expect.objectContaining({
+        where: { AND: [publicEventListingWhere(), {
           status: 'PUBLISHED',
           endDate: { gte: new Date('2026-08-29T00:00:00.000Z') },
-        }),
+        }] },
       })
     );
     expect(PUBLIC_PREVIEW_BUDGETS.upcomingEvents).toEqual({
@@ -97,7 +97,7 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.pastEvents.fetched,
         orderBy: pastEventsOrderBy(),
-        where: { status: 'COMPLETED', ...publicEventListingWhere() },
+        where: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
       })
     );
   });
@@ -111,7 +111,7 @@ describe('public preview query shapes (#1698)', () => {
         select: {
           id: true, companyName: true, logoUrl: true, website: true,
           events: {
-            where: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...publicEventListingWhere() } },
+            where: { event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] } },
             orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
             take: 1,
             select: { event: { select: { startDate: true } } },
@@ -624,7 +624,7 @@ describe('public preview query shapes (#1698)', () => {
           isPublished: true,
           speakerName: { not: null },
           speakerPhoto: { not: null },
-          event: { status: 'COMPLETED', ...publicEventListingWhere() },
+          event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
         },
         select: {
           id: true,

@@ -300,11 +300,11 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
 
 describe('sponsors inbox demo-mode filter (#1745)', () => {
   it('mirrors events/page.tsx: demo sessions only see demoMode events', () => {
-    expect(sponsorsInboxEventAccessWhere(true)).toEqual({ demoMode: true, ...publicEventListingWhere() });
+    expect(sponsorsInboxEventAccessWhere(true)).toEqual({ AND: [publicEventListingWhere(), { demoMode: true }] });
     expect(sponsorsInboxEventAccessWhere(false)).toBeUndefined();
     expect(allEventsSponsorsCaseWhere(true)).toEqual({
       queue: { slug: 'sponsors' },
-      event: { demoMode: true, ...publicEventListingWhere() },
+      event: { AND: [publicEventListingWhere(), { demoMode: true }] },
     });
     expect(allEventsSponsorsCaseWhere(false)).toEqual({
       queue: { slug: 'sponsors' },

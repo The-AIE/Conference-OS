@@ -291,7 +291,7 @@ export const loadProgramDaysData: SectionDataLoader = async ({
     // writers must store an instant that resolves to the intended calendar value.
     const { prisma } = await import('@/lib/db');
     const event = await prisma.event.findUnique({
-      where: { ...publicEventListingWhere(), id: featuredEventId },
+      where: { id: featuredEventId, AND: [publicEventListingWhere()] },
       select: {
         timezone: true,
         eventDays: {

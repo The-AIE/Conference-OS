@@ -71,12 +71,7 @@ function resolveBarCta(event: {
 export async function GET() {
   try {
     const event = await prisma.event.findFirst({
-      where: {
-        status: 'PUBLISHED',
-        startDate: { gte: new Date() },
-        // Exclude private events because the countdown bar is public marketing.
-        ...publicEventListingWhere(),
-      },
+      where: { AND: [publicEventListingWhere(), { status: 'PUBLISHED', startDate: { gte: new Date() } }] },
       orderBy: { startDate: 'asc' },
       select: {
         name: true,

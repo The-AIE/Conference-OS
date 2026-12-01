@@ -256,7 +256,7 @@ export async function resolveUnroutedInboundToEvent(input: {
 export function sponsorsInboxEventAccessWhere(
   demoOnly: boolean,
 ): Prisma.EventWhereInput | undefined {
-  return demoOnly ? { demoMode: true, ...publicEventListingWhere() } : undefined;
+  return demoOnly ? { AND: [publicEventListingWhere(), { demoMode: true }] } : undefined;
 }
 
 /** Sponsors-queue cases the all-events inbox may list under the existing admin/demo boundary. */

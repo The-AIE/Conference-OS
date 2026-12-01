@@ -115,7 +115,7 @@ async function featuredEventDeadlineLabel(
 ): Promise<string | null> {
   if (!featuredEventId || !db.event?.findUnique) return null;
   const event = await db.event.findUnique({
-    where: { ...publicEventListingWhere(), id: featuredEventId },
+    where: { id: featuredEventId, AND: [publicEventListingWhere()] },
     select: { startDate: true, timezone: true },
   });
   if (!event) return null;

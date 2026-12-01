@@ -34,14 +34,13 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
   const now = new Date();
   const events = await prisma.event.findMany({
     where: {
-      status: { in: ['PUBLISHED', 'COMPLETED'] },
-      // Exclude private events so they remain accessible only by link.
-      ...publicEventListingWhere(),
-      ...(mode === 'upcoming' ? { status: 'PUBLISHED' as const, endDate: { gte: now } } : {}),
-      ...(mode === 'past' ? { AND: [{ OR: [
-        { status: 'COMPLETED' as const },
-        { status: 'PUBLISHED' as const, endDate: { lt: now } },
-      ] }] } : {}),
+      AND: [publicEventListingWhere(),
+        mode === 'upcoming' ? { status: 'PUBLISHED', endDate: { gte: now } }
+          : mode === 'past' ? { OR: [
+            { status: 'COMPLETED' },
+            { status: 'PUBLISHED', endDate: { lt: now } },
+          ] } : {},
+      ],
     },
     include: {
       venue: true,

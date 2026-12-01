@@ -31,13 +31,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     // Published and past events and their public subpages
     const events = await prisma.event.findMany({
-      where: {
-        // COMPLETED events are the public past-event archives (talks, speakers,
-        // sponsors); they stay indexable.
-        status: { in: ["PUBLISHED", "COMPLETED"] },
-        // Exclude private events from the public sitemap to preserve their unlisted status.
-        ...publicEventListingWhere(),
-      },
+      where: { AND: [publicEventListingWhere(), { status: { in: ["PUBLISHED", "COMPLETED"] } }] },
       select: {
         slug: true,
         updatedAt: true,

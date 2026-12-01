@@ -38,7 +38,7 @@ export async function isDemoPreviewStillEnabled(
     return event?.demoMode === true && isPubliclyListedVisibility(event.visibility);
   }
   const anyDemo = await prisma.event.findFirst({
-    where: { demoMode: true, ...publicEventListingWhere() },
+    where: { AND: [publicEventListingWhere(), { demoMode: true }] },
     select: { id: true },
   });
   return anyDemo != null;

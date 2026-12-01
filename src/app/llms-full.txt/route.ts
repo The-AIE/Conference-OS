@@ -24,10 +24,7 @@ export async function GET(): Promise<Response> {
     // Same population as sitemap.xml: public events, including COMPLETED past
     // events (the 2025 and 2026 archives).
     const rows = await prisma.event.findMany({
-      where: {
-        status: { in: ["PUBLISHED", "COMPLETED"] },
-        ...publicEventListingWhere(),
-      },
+      where: { AND: [publicEventListingWhere(), { status: { in: ["PUBLISHED", "COMPLETED"] } }] },
       orderBy: { startDate: "asc" },
       select: { name: true, slug: true },
     });

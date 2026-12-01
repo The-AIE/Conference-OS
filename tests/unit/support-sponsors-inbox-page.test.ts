@@ -61,14 +61,14 @@ describe('All events — Sponsors inbox (#1745)', () => {
       expect.objectContaining({
         where: {
           queue: { slug: 'sponsors' },
-          event: { demoMode: true, ...publicEventListingWhere() },
+          event: { AND: [publicEventListingWhere(), { demoMode: true }] },
         },
       }),
     );
     expect(mocks.unroutedFindMany).not.toHaveBeenCalled();
     expect(mocks.eventFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { demoMode: true, ...publicEventListingWhere() },
+        where: { AND: [publicEventListingWhere(), { demoMode: true }] },
       }),
     );
     expect(html).toContain('Demo Mode');

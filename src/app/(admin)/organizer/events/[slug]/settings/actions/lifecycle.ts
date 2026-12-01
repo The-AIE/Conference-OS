@@ -315,7 +315,7 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
           shouldClear = true;
         } else if (!sessionSlug) {
           const remaining = await prisma.event.findFirst({
-            where: { demoMode: true, ...publicEventListingWhere() },
+            where: { AND: [publicEventListingWhere(), { demoMode: true }] },
             select: { id: true },
           });
           shouldClear = remaining == null;

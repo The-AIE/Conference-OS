@@ -346,7 +346,7 @@ describe('PROGRAM_DAYS loader and registry integration', () => {
 
     expect(mocks.eventFindUnique).toHaveBeenCalledTimes(1);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
-      where: { ...publicEventListingWhere(), id: 'featured-event' },
+      where: { id: 'featured-event', AND: [publicEventListingWhere()] },
       select: {
         timezone: true,
         eventDays: {

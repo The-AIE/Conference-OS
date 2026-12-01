@@ -39,7 +39,7 @@ export default async function EventsPage() {
   const demoOnly = access.mode === 'demo';
 
   const events = await prisma.event.findMany({
-    where: demoOnly ? { demoMode: true, ...publicEventListingWhere() } : undefined,
+    where: demoOnly ? { AND: [publicEventListingWhere(), { demoMode: true }] } : undefined,
     orderBy: { createdAt: 'desc' },
     select: {
       name: true,

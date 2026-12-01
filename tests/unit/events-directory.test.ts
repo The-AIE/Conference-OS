@@ -1,5 +1,4 @@
 /** @vitest-environment jsdom */
-import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 
 /**
@@ -453,9 +452,6 @@ describe('separate upcoming and past directories (#2167)', () => {
     expect(html).not.toContain('ended-event');
     expect(html).not.toContain('completed-future-event');
     expect(html).not.toContain('Archive');
-    expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      status: 'PUBLISHED', endDate: { gte: now }, ...publicEventListingWhere(),
-    }) }));
   });
 
   it('archives ended and completed events without loading upcoming meetups', async () => {
@@ -468,10 +464,53 @@ describe('separate upcoming and past directories (#2167)', () => {
     expect(html).not.toContain('later-event');
     expect(html).not.toContain('Upcoming events');
     expect(mocks.fetchDisplayMeetupEvents).not.toHaveBeenCalled();
-    expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      ...publicEventListingWhere(),
-      AND: [{ OR: [{ status: 'COMPLETED' }, { status: 'PUBLISHED', endDate: { lt: now } }] }],
-    }) }));
+  });
+
+  it.each(['all', 'upcoming', 'past'] as const)('filters fixture rows before rendering the %s directory (#528)', async (mode) => {
+    const fixtures = [
+      ['draft-public', 'DRAFT', 'PUBLIC', null],
+      ['published-private', 'PUBLISHED', 'PRIVATE', null],
+      ['published-password', 'PUBLISHED', 'PRIVATE', 'fixture-password-hash'],
+      ['published-public', 'PUBLISHED', 'PUBLIC', null],
+      ['completed-private', 'COMPLETED', 'PRIVATE', null],
+      ['completed-public', 'COMPLETED', 'PUBLIC', null],
+      ['published-legacy', 'PUBLISHED', null, null],
+    ].flatMap(([slug, status, visibility, accessPasswordHash]) => ['ended', 'future'].map((time) => ({
+      ...event(`${slug}-${time}`, '2026-01-01', time === 'ended' ? '2026-01-02' : '2027-01-01'),
+      status, visibility, accessPasswordHash,
+    })));
+    function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
+      return Object.entries(where).every(([key, value]) => {
+        if (key === 'AND' || key === 'OR') {
+          const results = (value as Record<string, unknown>[]).map((part) => matches(row, part));
+          return key === 'AND' ? results.every(Boolean) : results.some(Boolean);
+        }
+        if (value && typeof value === 'object') {
+          const filter = value as Record<string, unknown>;
+          if ('in' in filter) return (filter.in as unknown[]).includes(row[key]);
+          if ('gte' in filter) return (row[key] as Date) >= (filter.gte as Date);
+          if ('lt' in filter) return (row[key] as Date) < (filter.lt as Date);
+          throw new Error(`Unsupported fixture predicate: ${key}`);
+        }
+        return row[key] === value;
+      });
+    }
+    const returned: string[] = [];
+    mocks.eventFindMany.mockImplementation(async ({ where }) => {
+      const rows = fixtures.filter((row) => matches(row, where));
+      returned.push(...rows.map((row) => row.slug));
+      return rows;
+    });
+    const html = renderToStaticMarkup(await EventsDirectory({ mode }));
+    const expected = mode === 'upcoming'
+      ? ['published-public-future', 'published-legacy-future']
+      : ['published-public-ended', 'completed-public-ended', 'completed-public-future', 'published-legacy-ended',
+        ...(mode === 'all' ? ['published-public-future', 'published-legacy-future'] : [])];
+    expect(returned.sort()).toEqual(expected.sort());
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    expect(Array.from(root.querySelectorAll('a[href^="/events/"]')).map((a) => a.getAttribute('href')).sort())
+      .toEqual(expected.map((slug) => `/events/${slug}`).sort());
   });
 
   it.each(['upcoming', 'past'] as const)('has an honest empty state for %s', async (mode) => {

@@ -336,11 +336,7 @@ export function renderNextUp(
 export const loadNextUpData: SectionDataLoader = async () => {
   const { prisma } = await import('@/lib/db');
   const event = await prisma.event.findFirst({
-    where: {
-      status: 'PUBLISHED',
-      endDate: { gte: new Date() },
-      ...publicEventListingWhere(),
-    },
+    where: { AND: [publicEventListingWhere(), { status: 'PUBLISHED', endDate: { gte: new Date() } }] },
     orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
     select: {
       slug: true,

@@ -26,11 +26,12 @@ export function pastEventsNavWhere(
   featuredEventId: string | null
 ): Prisma.EventWhereInput {
   return {
-    status: { in: ['PUBLISHED', 'COMPLETED'] },
-    eventType: 'CONFERENCE',
-    endDate: { lt: now },
-    ...publicEventListingWhere(),
-    ...(featuredEventId ? { id: { not: featuredEventId } } : {}),
+    AND: [publicEventListingWhere(), {
+      status: { in: ['PUBLISHED', 'COMPLETED'] },
+      eventType: 'CONFERENCE',
+      endDate: { lt: now },
+      ...(featuredEventId ? { id: { not: featuredEventId } } : {}),
+    }],
   };
 }
 

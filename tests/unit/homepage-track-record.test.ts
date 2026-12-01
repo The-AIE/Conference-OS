@@ -231,7 +231,7 @@ describe('TRACK_RECORD loader', () => {
     expect(result).toEqual({});
     expect(EVENTS).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ eventType: 'CONFERENCE', status: { in: ['PUBLISHED', 'COMPLETED'] } }),
+        where: { AND: [publicEventListingWhere(), expect.objectContaining({ eventType: 'CONFERENCE', status: { in: ['PUBLISHED', 'COMPLETED'] } })] },
       }),
     );
   });
@@ -241,7 +241,7 @@ describe('TRACK_RECORD loader', () => {
     await loadTrackRecordData(ARGS);
     expect(EVENTS).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ ...publicEventListingWhere() }),
+        where: { AND: expect.arrayContaining([publicEventListingWhere()]) },
       }),
     );
   });

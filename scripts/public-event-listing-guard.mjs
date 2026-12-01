@@ -41,3 +41,21 @@ export function unguardedEventReads(path, source) {
   visit(file);
   return failures;
 }
+
+/** Reject spreads that can overwrite listing conditions (including conditional spreads). */
+export function listingPredicateSpreads(path, source) {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const failures = [];
+  function visit(node) {
+    if (ts.isSpreadAssignment(node) && ts.isCallExpression(node.expression)
+      && node.expression.expression.getText(file) === 'publicEventListingWhere'
+      && node.parent.properties.some((other) => other !== node && (ts.isSpreadAssignment(other)
+        || (other.name && (ts.isComputedPropertyName(other.name)
+          || ['AND', 'OR', 'NOT'].includes(other.name.getText(file).replace(/['"]/g, ''))))))) {
+      failures.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return failures;
+}

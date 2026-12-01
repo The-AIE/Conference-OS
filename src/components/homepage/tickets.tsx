@@ -442,7 +442,7 @@ export const loadTicketsData: SectionDataLoader = async (
 
     const { prisma } = await import("@/lib/db");
     const event = await prisma.event.findUnique({
-      where: { ...publicEventListingWhere(), id: featuredEventId },
+      where: { id: featuredEventId, AND: [publicEventListingWhere()] },
       select: {
         externalTicketUrl: true,
         timezone: true,

@@ -529,7 +529,7 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
         where: {
           isPublished: true,
           speakerClerkUserId: { not: null },
-          event: { status: 'COMPLETED', ...publicEventListingWhere() },
+          event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
         },
         distinct: ['speakerName', 'speakerClerkUserId'],
       }),

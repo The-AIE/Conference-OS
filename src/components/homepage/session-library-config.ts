@@ -89,7 +89,7 @@ export async function createSessionLibraryEventResolver(
   return async (eventSlug: string): Promise<string | null> => {
     if (normalizeEventSlug(eventSlug) !== eventSlug) return null;
     const matches = await prisma.event.findMany({
-      where: { slug: eventSlug, ...publicEventListingWhere() },
+      where: { AND: [publicEventListingWhere(), { slug: eventSlug }] },
       select: { id: true, slug: true },
       take: 2,
     });
