@@ -9,10 +9,8 @@ import {
   buildPublicAnalyticsPlan,
   type AnalyticsSnippet,
   type PublicAnalyticsInput,
-  type PublicAnalyticsPlan,
 } from "@/lib/analytics-tags";
 import { ConsentGatedSnippets } from "@/components/analytics/consent-gated-snippets";
-import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
 import { configuredTrackerVendors } from "@/lib/tracker-hosts";
 
 /** Server-only. Read per request; not inlined at build. */
@@ -49,16 +47,6 @@ export function publicAnalyticsInputForEvent(
   };
 }
 
-export function planHasSnippets(plan: PublicAnalyticsPlan): boolean {
-  return plan.before.length + plan.event.length + plan.after.length > 0;
-}
-
-/** Site-level tags are the before/after buckets. LinkedIn stays on the event bucket. */
-export function siteHasTrackers(env: NodeJS.ProcessEnv = process.env): boolean {
-  const plan = buildPublicAnalyticsPlan(siteAnalyticsEnv(env));
-  return plan.before.length + plan.after.length > 0;
-}
-
 export function AnalyticsSnippets({
   snippets,
   nonce,
@@ -68,11 +56,6 @@ export function AnalyticsSnippets({
 }) {
   if (snippets.length === 0) return null;
   return <ConsentGatedSnippets snippets={snippets} nonce={nonce} />;
-}
-
-/** The consent prompt, only when the site-level plan includes a tracker. */
-export function SiteConsentBanner() {
-  return siteHasTrackers() ? <MarketingConsentBanner /> : null;
 }
 
 export async function SiteAnalytics({

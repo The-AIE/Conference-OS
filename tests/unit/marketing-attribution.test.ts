@@ -2,9 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { hasMarketingConsent, parseMarketingConsent } from "@/lib/marketing-consent-contract";
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { NextResponse } from "next/server";
 import {
+  TRACKING_COOKIE_NAMES,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_COOKIE_MAX_LENGTH,
   ATTRIBUTION_LAST_COOKIE,
@@ -153,4 +156,46 @@ describe("attribution report date boundaries", () => {
       through: new Date("2026-11-02T05:00:00.000Z"),
     });
   });
+});
+
+
+it.each([undefined, null, "", "denied", "yes", "GRANTED", "granted"])(
+  "requires the exact marketing consent cookie value %s (#529)", (value) => {
+    expect(hasMarketingConsent(value == null ? value : `__Host-cos_consent=${value}`)).toBe(value === "granted");
+  },
+);
+
+it("lists every first-party attribution cookie for withdrawal (#529)", () => {
+  expect(TRACKING_COOKIE_NAMES).toEqual(["cos_vid", "cos_utm_first", "cos_utm_last", "cos_ref", "cos_ref_counted"]);
+});
+
+it.each([
+  ["other=granted", false],
+  ["other=x; __Host-cos_consent=granted; extra=y", true],
+  ["__Host-cos_consent=granted ", false],
+  ["__Host-cos_consent =granted", false],
+  ["__Host-cos_consent=granted; __Host-cos_consent =denied", false],
+  ["__Host-cos_consent=granted; __Host-cos_consent=", false],
+] as const)("reads the exact raw consent cookie in %s (#529)", (header, expected) => {
+  expect(hasMarketingConsent(header)).toBe(expected);
+});
+
+it("preserves exact declaration and mutation-subject entries (#529)", () => {
+  expect(execFileSync(process.execPath, ["--test", "scripts/check-middleware-split.test.mjs"], { encoding: "utf8" })).toContain("# fail 0");
+});
+
+it.each([
+  ["__Host-cos_consent=granted", "granted"],
+  ["__Host-cos_consent=denied", "denied"],
+  ["__Host-cos_consent=unknown", null],
+  ["__Host-cos_consent=granted; __Host-cos_consent=denied", "denied"],
+  ["__Host-cos_consent=denied; __Host-cos_consent=granted", "denied"],
+  ["__Host-cos_consent=unknown; __Host-cos_consent=denied", "denied"],
+  ["__Host-cos_consent=granted; __Host-cos_consent=granted", "granted"],
+] as const)("preserves the banner choice for raw cookie %s (#529)", (header, expected) => {
+  expect(parseMarketingConsent(header)).toBe(expected);
+});
+
+it("never accepts the legacy generic consent cookie (#529)", () => {
+  expect(hasMarketingConsent("marketing-consent=granted")).toBe(false);
 });

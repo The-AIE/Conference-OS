@@ -2,21 +2,31 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { MARKETING_CONSENT_RESET_KEY, hasMarketingConsent } from "@/lib/marketing-consent-contract";
 import "server-only";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import {
   mergeClickIdsOntoAttribution,
   registrationAttributionDataFromCookies,
+  type RegistrationAttributionData,
   type UtmTouchInput,
 } from "@/lib/marketing-attribution";
 
 export async function registrationAttributionData(
   current: UtmTouchInput | undefined,
   eventId: string,
-) {
+): Promise<Partial<RegistrationAttributionData>> {
+  // Re-check at registration, even when a previous visit was consented.
+  if (
+    !hasMarketingConsent((await headers()).get("cookie"))
+  ) {
+    return {};
+  }
+
   const cookieStore = await cookies();
+  if (cookieStore.get(MARKETING_CONSENT_RESET_KEY)) return {};
   const fromCookies = registrationAttributionDataFromCookies(
     (name) => cookieStore.get(name)?.value,
     current,

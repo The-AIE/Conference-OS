@@ -5,18 +5,29 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { useMarketingConsent } from '@/lib/hooks/use-marketing-consent';
+import { readMarketingConsent } from '@/lib/marketing-consent';
+import { useMarketingTrackersPresent } from '@/components/analytics/marketing-trackers-context';
 import { useParams, usePathname } from 'next/navigation';
 import {
   clickIdsFromSearchParams,
   hasClickIds,
+  utmTouchFromSearchParams,
 } from '@/lib/marketing-attribution';
 
 export function AnalyticsTracker() {
+  const consent = useMarketingConsent();
+  const trackingAllowed = useMarketingTrackersPresent();
   const pathname = usePathname();
   const params = useParams();
   const lastTracked = useRef<string | null>(null);
 
   useEffect(() => {
+    // Re-read the cookie before dispatch so a stale tab cannot track after withdrawal.
+    if (!trackingAllowed || consent !== 'granted' || readMarketingConsent() !== 'granted') {
+      lastTracked.current = null;
+      return;
+    }
     if (!pathname || pathname === lastTracked.current) return;
     lastTracked.current = pathname;
 
@@ -28,6 +39,8 @@ export function AnalyticsTracker() {
       path: pathname,
       eventSlug,
       referrer: document.referrer || null,
+      ref: new URLSearchParams(window.location.search).get("ref"),
+      utm: utmTouchFromSearchParams(new URLSearchParams(window.location.search)),
       ...(hasClickIds(clickIds) ? { clickIds } : {}),
     });
 
@@ -36,8 +49,8 @@ export function AnalyticsTracker() {
       headers: { 'Content-Type': 'application/json' },
       body: payload,
       keepalive: true,
-    }).catch(() => {});
-  }, [pathname, params]);
+    }).catch(() => { /* Tracking failures must not interrupt navigation. */ });
+  }, [pathname, params, consent, trackingAllowed]);
 
   return null;
 }
