@@ -123,9 +123,14 @@ function phoneRuns(value: string): PhoneGroup[][] {
     }
     return closes.get(start - 1) ?? Infinity;
   };
-  for (const match of value.matchAll(/(?:\+|%2[bB])?[0-9]+/g)) {
-    const start = match.index;
-    const end = start + match[0].length;
+  for (const match of value.matchAll(/(?:(\+|%2[bB])([\t\p{Zs}]*))?[0-9]+/gu)) {
+    const prefixLength = (match[1]?.length ?? 0) + (match[2]?.length ?? 0);
+    const spaced = (match[2]?.length ?? 0) > 0;
+    // Retain spaced punctuation in the output, but preserve its country-code
+    // intent. A plus attached to ASCII glue (Google+, C++, 18+) is prose;
+    // matching the following subject phone must still be possible there.
+    const start = match.index + (spaced ? prefixLength : 0);
+    const end = match.index + match[0].length;
     const previous = run.at(-1);
     if (!previous || /^[+%]/.test(match[0]) || !PHONE_SEPARATOR.test(value.slice(previous.end, start))) run = [];
     // A letter-digit token such as v1 is not a phone group. The next group
@@ -135,11 +140,11 @@ function phoneRuns(value: string): PhoneGroup[][] {
       continue;
     }
     if (run.length === 0) runs.push(run);
-    const digits = match[0].replace(/^(?:\+|%2[bB])/, '');
+    const digits = match[0].slice(prefixLength);
     const prior = run.at(-1);
     run.push({
       start, end, digits, areaClose: areaClose(start), leadingZeros: /^0*/.exec(digits)![0].length,
-      international: /^(?:\+|%2[bB])/.test(match[0]),
+      international: !!match[1] && (!spaced || isOutside(value[match.index - 1], PHONE_GLUE)),
       rawEnd: (prior?.rawEnd ?? 0) + digits.length,
       trunk: digits === '0' && prior?.international === true &&
         /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',

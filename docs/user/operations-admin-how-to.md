@@ -314,13 +314,14 @@ for subject phone `1234567`. Longer digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
-Only an explicit `+` or `%2B`/`%2b` directly adjoining digits marks a
-country-code start in free text or JSON. As an accepted over-redaction, a plus
-separated from its digits by whitespace is not treated as a country-code prefix:
-for subject `5551234567`, `+ 44 555 123 4567` becomes `+ 44 [redacted]`.
-The same limit applies to `%2B 44 555 123 4567`. Attempts to suppress this rare
-match caused missed subject phones, so erasure recall takes priority (#491 item 1).
-A directly adjoining prefix blocks later starts while the digits from that
+An explicit `+` or `%2B`/`%2b` marks a country-code start in free text or
+JSON, including across horizontal whitespace (tabs and Unicode space separators).
+For subject `5551234567`, both `+ 44 555 123 4567` and `%2B 44 555 123 4567`
+stay unchanged. Spaced prefixes remain outside replacement spans: the subject's
+`+ 1 555 123 4567` becomes `+ [redacted]`. A spaced plus attached to ASCII
+prose such as `Google+` or `18+` does not suppress a following subject phone.
+Line breaks do not join a prefix to its digits.
+An explicit prefix blocks later starts while the digits from that
 prefix through the candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
 starts after whitespace or parentheses are allowed again: in
 `+1 555 987 6543 555-123-4567`, the second number can match `5551234567`.
