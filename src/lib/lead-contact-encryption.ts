@@ -6,7 +6,7 @@ import "server-only";
 
 /**
  * Normalize lead contact input before encryptField, which always treats it as plaintext; sealField
- * or sealSecret would interpret enc:v1: input and create a cross-tenant decryption oracle. Bind
+ * and sealSecret now both treat caller input literally. Bind
  * AES-256-GCM authenticated data to both field and EventSponsor ID, with no field-only or event-ID
  * fallback.
  */
@@ -22,15 +22,10 @@ import {
 } from "@/lib/field-encryption";
 import { isProductionSecretsEnvironment } from "@/lib/secrets-encryption-key-guard";
 
-/** Submitted contact values matching this must be rejected at the API boundary. */
-export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
-
 /**
- * Explicit local/dev escape hatch for Lead PII writes when the key is
- * missing. Honored only when neither VERCEL_ENV nor NEXT_PUBLIC_APP_ENV
- * is `production` (`isProductionSecretsEnvironment`; NODE_ENV alone is
- * not production). Do not reuse ALLOW_MISSING_SECRETS_ENCRYPTION_KEY
- * (that only bypasses the boot guard).
+ * Explicit local/dev escape hatch for Lead PII writes when the key is missing.
+ * Honored only outside production as defined by isProductionSecretsEnvironment.
+ * ALLOW_MISSING_SECRETS_ENCRYPTION_KEY does not bypass production validation.
  */
 export const ALLOW_PLAINTEXT_PII_DEV = "ALLOW_PLAINTEXT_PII_DEV";
 
@@ -53,8 +48,8 @@ const LEAD_CONTACT_FIELD_NAMES = [
 export function isUntrustedCiphertextInput(value: unknown): boolean {
   if (typeof value !== "string") return false;
   return (
-    UNTRUSTED_CIPHERTEXT_INPUT.test(value) ||
-    UNTRUSTED_CIPHERTEXT_INPUT.test(value.trim())
+    isEncryptedSecret(value) ||
+    isEncryptedSecret(value.trim())
   );
 }
 

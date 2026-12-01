@@ -11,15 +11,13 @@ import type {
 import {
   applyFieldMapping,
   buildSourceData,
-  buildSourceFieldCatalog,
-  CUSTOM_QUESTION_MAPPING_ENABLED,
+  STATIC_SOURCE_FIELDS,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
 import {
   reconstructSignupRoutingConfig,
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
-import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import {
   resolveEspBinding,
   type SiteEspBinding,
@@ -32,44 +30,26 @@ const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
  * Resolve extra Beehiiv fields from event mappings. Return undefined when none apply so callers
  * leave customFields unset for events that have not opted in.
  */
-async function resolveMappedCustomFields(
+function resolveMappedCustomFields(
   config: unknown,
   registration: {
-    eventId: string;
     ticketType: { name: string };
     checkInAt: Date | null;
-    answers: readonly { questionId: string; value: unknown }[];
   },
-): Promise<Record<string, string> | undefined> {
+): Record<string, string> | undefined {
   const rawMappings = (config as Record<string, unknown> | null)
     ?.fieldMappings;
   if (!Array.isArray(rawMappings) || rawMappings.length === 0) {
     return undefined;
   }
 
-  // Match the editor's active-question catalog so deactivated questions cannot remain eligible only
-  // in the runtime path. The permanent question-mapping policy below still excludes their answers.
-  const questions = await prisma.registrationQuestion.findMany({
-    where: { eventId: registration.eventId, active: true },
-    select: { id: true, label: true },
-  });
-  // Keep question mapping permanently disabled under the consent policy documented by
-  // CUSTOM_QUESTION_MAPPING_ENABLED in field-mapping.ts.
-  const catalog = buildSourceFieldCatalog(
-    CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
-  );
-  const allowedSourceKeys = new Set(catalog.map((f) => f.key));
+  // This runtime supports only static sources; question-answer disclosure is not supported.
+  const allowedSourceKeys = new Set(STATIC_SOURCE_FIELDS.map((f) => f.key));
 
   const mappings = parseStoredFieldMappings(rawMappings, allowedSourceKeys);
   if (mappings.length === 0) return undefined;
 
-  const sourceData = buildSourceData({
-    ...registration,
-    answers: registration.answers.map((answer) => ({
-      ...answer,
-      value: openRegistrationAnswerValue(answer.value),
-    })),
-  });
+  const sourceData = buildSourceData({ ...registration, answers: [] });
   const customFields = applyFieldMapping(sourceData, mappings);
   return Object.keys(customFields).length > 0 ? customFields : undefined;
 }
@@ -112,17 +92,8 @@ export async function syncRegistration(
         jobTitle: true,
         espSynced: true,
         checkInAt: true,
-        answers: {
-          select: { questionId: true, value: true },
-        },
         event: {
-          select: {
-            id: true,
-            slug: true,
-            espProvider: true,
-            espListId: true,
-            espEnabled: true,
-          },
+          select: { id: true, slug: true, espProvider: true, espListId: true, espEnabled: true },
         },
         ticketType: {
           select: {
@@ -195,13 +166,11 @@ export async function syncRegistration(
         select: { config: true },
       });
 
-      mappedCustomFields = await resolveMappedCustomFields(
+      mappedCustomFields = resolveMappedCustomFields(
         integration?.config,
         {
-          eventId: registration.event.id,
           ticketType: registration.ticketType,
           checkInAt: registration.checkInAt,
-          answers: registration.answers,
         },
       );
 
