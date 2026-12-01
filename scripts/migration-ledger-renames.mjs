@@ -16,13 +16,13 @@
  */
 
 import pg from "pg";
-import { pgConfigForDatabaseUrl } from "./neon-rehearsal-rollback.mjs";
+import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 export {
   pgConfigForDatabaseUrl,
   sslForDatabaseUrl,
   isDatabaseUrlTlsAmbiguous,
   isDatabaseUrlTargetAmbiguous,
-} from "./neon-rehearsal-rollback.mjs";
+} from "./lib/maintenance-database-policy.mjs";
 import { redactDatabaseCredentials } from "./schema-diff-guard.mjs";
 
 /** @type {readonly { from: string, to: string }[]} */
@@ -170,14 +170,14 @@ export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
   try {
     try {
       await client.connect();
-    } catch {
-      // TLS errors can include hostnames, certificate subjects and peer material.
-      throw new Error("Database maintenance connection failed; check connectivity and TLS configuration.");
+    } catch (error) {
+      throw safeDatabaseConnectionError(error);
     }
     return await applyLedgerRenames(client, options);
   } catch (error) {
     throw new Error(
-      `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`
+      `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`,
+      { cause: safeDatabaseConnectionError(error) }
     );
   } finally {
     if (typeof client.end === "function") {

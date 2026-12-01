@@ -31,6 +31,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
+import { pgConfigForDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 import { parse as parsePgConnectionString } from "pg-connection-string";
 
 import { isMainModule } from "./lib/is-main.mjs";
@@ -933,7 +934,7 @@ export async function readPrismaMigrationLedger(databaseUrl, cwd) {
   const sql = ledgerSelect(rehearsalLedgerSchema(sealedUrl));
   const require = createRequire(join(absolute, "package.json"));
   const pg = require("pg");
-  const client = new pg.Client({ connectionString: sealedUrl });
+  const client = new pg.Client(pgConfigForDatabaseUrl(sealedUrl, {}, { verifyFull: true }));
   await client.connect();
   try {
     const result = await client.query(sql);

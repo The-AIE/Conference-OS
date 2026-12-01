@@ -5,8 +5,7 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
-import { checkServerIdentity } from "node:tls";
-import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
+import { pgConfigForDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 
 // Only fixed errors cross the build boundary: no driver messages or values.
 const messages = {
@@ -92,9 +91,6 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     const { connectionString, ...config } = pgConfigForDatabaseUrl(parsed.toString(), {
       connectionTimeoutMillis: 10_000, statement_timeout: 10_000, query_timeout: 10_000,
     }, { verifyFull: true });
-    const host = new URL(connectionString).hostname.replace(/^\[|\]$/g, "");
-    // Bind certificate identity to the validated DNS target on pg's socket.
-    config.ssl.checkServerIdentity = (_servername, certificate) => checkServerIdentity(host, certificate);
     if (typeof config.ssl.ca === "string") validateSingleRootCertificate(config.ssl.ca);
     let loadedModule;
     try { loadedModule = await (options.loadPrismaClient ?? (() => import("./lib/prisma-client.mjs")))(); }

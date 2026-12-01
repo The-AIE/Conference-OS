@@ -186,50 +186,41 @@ Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
 from the current URL. There is no exemption variable. Preview and Development
 skip this database read; local `npm run build` does not run it.
 
-The shared migration-ledger TLS parser also validates URLs in Preview and
-Development. In every environment, both `pgConfigForDatabaseUrl` and
-`sslForDatabaseUrl` accept only `disable`, `prefer`, `require`, `verify-ca`, and
-`verify-full` when `sslmode` is supplied; `allow` and `no-verify` now refuse with
-`DATABASE_URL_TLS_AMBIGUOUS`. Omitted modes remain supported outside the production
-stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
-configuration. The DSAR index verifier also refuses malformed URLs before opening
-a client when its migration prefix contains DSAR indexes; older prefixes without
-those indexes return before URL validation. Production's stricter requirements
-below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
-ledger connections verify certificates, including on loopback; DNS targets also
-verify hostnames.
-Both maintenance clients (migration ledger and rehearsal rollback) use the same
-TLS policy. With no `sslmode`, `localhost`, `127.0.0.1`, and `::1` use no TLS
-for local development; all other hosts verify the certificate chain and the
-URL hostname (or IP address). Explicit `prefer`, `require`, and `verify-full`
-always require verified TLS, even on loopback; `prefer` does not fall back to
-plaintext. `verify-ca` verifies the chain only, so use `verify-full` to authenticate
-the intended server. `disable` explicitly disables TLS; use it only for a trusted
-local development connection. URL TLS parameters are removed before passing the
-resolved policy to `pg`, preventing the driver from overriding it.
+The dependency-neutral policy in `scripts/lib/maintenance-database-policy.mjs`
+is consumed by the migration ledger, rehearsal rollback, DSAR index verifier,
+disposable-stamp guard, and rehearsal initializer. The DSAR verifier checks the
+URL only when its migration prefix contains DSAR indexes. The initializer first
+seals its child URL and the stamp guard applies the stricter production rules below.
+For ledger, rollback and DSAR Node clients, omitted `sslmode` keeps `localhost`,
+`127.0.0.1`, and `::1` non-TLS for local development; other hosts verify both the
+certificate chain and the URL's DNS name or IP address. Explicit `prefer`,
+`require`, and `verify-full` require those same checks even on loopback, without
+plaintext fallback. Explicit `verify-ca` checks only the chain; `disable` disables
+TLS. Use `verify-full` to authenticate the intended server. Malformed URLs,
+conflicting target fields, duplicate TLS modes, `allow`, `no-verify`, `ssl`,
+`sslcert`, `sslkey`, `sslpassword`, `sslaccept`, and `uselibpqcompat` overrides
+are refused. URL TLS parameters are stripped before pg parses the connection,
+so they cannot replace the resolved policy. Credentials are decoded and encoded
+once, including reserved characters and literal percent escapes.
 
-For a private CA, provision a readable PEM CA file on the operator's machine,
-then set `sslmode=verify-full` and `sslrootcert` to its absolute, URL-encoded path
-in the maintenance connection URL. The server certificate must cover the URL's
-DNS name or IP address. `sslrootcert` is accepted only with `verify-full` or
-`verify-ca`; omit it for Node's default trust store. The maintenance clients also
-accept `sslrootcert=system` as the default Node trust store (not a request to load
-OS roots). This differs from the production stamp guard's rejection below.
-`sslnegotiation=postgres` (the default) and `direct` are supported by these `pg`
-clients; direct negotiation requires a server that supports it and cannot be
-combined with `sslmode=disable`. `PGSSLNEGOTIATION` supplies the negotiation mode
-only when the URL omits it. `PGSSLMODE` does not override this explicit policy.
-The `ssl`, `sslcert`, `sslkey`, and `sslpassword` URL parameters are rejected;
-these maintenance clients do not support client-certificate authentication.
+For a private CA, provide a readable PEM file and use `sslmode=verify-full`
+with `sslrootcert` set to its absolute, URL-encoded path. The server certificate
+must cover the URL's DNS name or IP address. Node clients accept roots with
+`verify-full` or `verify-ca`; omitted roots and `sslrootcert=system` use Node's
+default trust store. Production's single-root restrictions below still apply.
+Node clients support `sslnegotiation=postgres` and `direct` for TLS connections;
+`PGSSLNEGOTIATION` supplies the default only when the URL omits it. `PGSSLMODE`
+cannot replace the explicit policy. Client-certificate authentication is unsupported.
 
-These settings describe the two Node `pg` maintenance clients. Prisma CLI
-commands invoked during migration or rollback have their own TLS parser. For
-private-CA staging rehearsals, retain `sslmode=verify-full&sslrootcert` for the
-Node clients and use a separate Prisma config with `sslmode=require`,
-`sslaccept=strict`, and `sslcert` pointing to the same CA file for Prisma CLI
-commands. Do not reuse `sslcert` in the Node clients' URL. Production builds use
-the stricter, single-certificate policy and CLI translation described below.
-
+Every Prisma subprocess launched by rehearsal capture or rollback, including
+`db pull`, `migrate diff`, and the mutating `db execute`, translates the original
+URL to `sslmode=require&sslaccept=strict`; a private `sslrootcert` becomes
+Prisma's `sslcert` pointing to the same file. Credentials and DNS/IP targets are
+preserved. These CLI calls refuse remote non-TLS, chain-only `verify-ca`, direct
+negotiation, and ambiguous or malformed settings before spawning. Loopback
+non-TLS development remains supported. Supply the original maintenance URL;
+no separate Prisma URL is required. Prisma's default trust store may differ from
+Node's; provide the same explicit private CA when both need a custom trust root.
 
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a

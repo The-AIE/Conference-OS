@@ -3,16 +3,19 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TLSSocket, createSecureContext } from "node:tls";
-import { test } from "node:test";
+import { TLSSocket, createSecureContext, rootCertificates } from "node:tls";
+import { after, test } from "node:test";
 import pg from "pg";
+import { inspect } from "node:util";
+import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
+import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
-import { createPgClient, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
+import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
 
 // Exercise the constructors used by each maintenance path, not just the helper.
 async function driverConfig(maintenancePath, url) {
@@ -20,20 +23,25 @@ async function driverConfig(maintenancePath, url) {
   class RecordingClient {
     constructor(options) { config = options; }
     async connect() {}
-    async query() { return { rows: [{ rel: null }] }; }
+    async query() { return { rows: maintenancePath === "dsar"
+      ? [{ name: "dsar_test", valid: true, definition: 'CREATE INDEX "dsar_test" ON "probe" ("id");' }]
+      : [{ rel: null }] }; }
     async end() {}
   }
   if (maintenancePath === "ledger") {
     await connectAndApplyLedgerRenames(url, { Client: RecordingClient });
+  } else if (maintenancePath === "dsar") {
+    await verifyDsarIndexes(url, fixtureDir, { Client: RecordingClient });
   } else {
     createPgClient(url, { ClientImpl: RecordingClient });
   }
   return config;
 }
 
-function certificateFixture(t) {
+const certificateDirectories = new Set();
+function certificateFixture() {
   const dir = mkdtempSync(path.join(tmpdir(), "cos-maintenance-tls-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  certificateDirectories.add(dir);
   const ca = path.join(dir, "ca.pem"), caKey = path.join(dir, "ca.key");
   const key = path.join(dir, "server.key"), csr = path.join(dir, "server.csr");
   const cert = path.join(dir, "server.pem"), extensions = path.join(dir, "extensions.cnf");
@@ -45,12 +53,27 @@ function certificateFixture(t) {
   writeFileSync(extensions, "subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n");
   openssl(["x509", "-req", "-in", csr, "-CA", ca, "-CAkey", caKey, "-CAcreateserial",
     "-out", cert, "-days", "1", "-extfile", extensions]);
-  return { ca, context: createSecureContext({ key: readFileSync(key), cert: readFileSync(cert) }) };
+  return { dir, ca, context: createSecureContext({ key: readFileSync(key), cert: readFileSync(cert) }) };
 }
+
+// Policy tables need a readable CA, never a subprocess or generated key.
+const fixtureDir = mkdtempSync(path.join(tmpdir(), "cos-maintenance-policy-"));
+mkdirSync(path.join(fixtureDir, "001_dsar_test"));
+writeFileSync(path.join(fixtureDir, "001_dsar_test/migration.sql"), 'CREATE INDEX "dsar_test" ON "probe" ("id");');
+const policyCa = path.join(fixtureDir, "ca.pem"); writeFileSync(policyCa, rootCertificates[0]);
+const opensslAvailable = spawnSync("openssl", ["version"], { stdio: "ignore" }).status === 0;
+let certificates;
+function sharedCertificates() { return certificates ??= certificateFixture(); }
+after(() => {
+  assert.ok(certificateDirectories.size <= 1);
+  for (const dir of [fixtureDir, ...certificateDirectories]) {
+    rmSync(dir, { recursive: true, force: true }); assert.equal(existsSync(dir), false);
+  }
+});
 
 for (const maintenancePath of ["ledger", "rollback"]) {
   test(`${maintenancePath}: effective TLS driver configuration`, async (t) => {
-    const fixture = certificateFixture(t);
+    const fixture = { ca: policyCa };
     for (const [name, host, query, expected] of [
       ["plain remote", "database.example", "", true],
       ["prefer", "database.example", "sslmode=prefer", true],
@@ -96,7 +119,8 @@ for (const maintenancePath of ["ledger", "rollback"]) {
   });
 
   test(`${maintenancePath}: real pg TLS authenticates chain and hostname`, { timeout: 20_000 }, async (t) => {
-    const fixture = certificateFixture(t);
+    if (!opensslAvailable) return t.skip("openssl unavailable; policy tables still run");
+    const fixture = sharedCertificates();
     for (const [name, host, trusted, expectedStartup] of [
       ["trusted CA accepted", "localhost", true, true],
       ["wrong host refused", "127.0.0.1", true, false],
@@ -131,10 +155,7 @@ for (const maintenancePath of ["ledger", "rollback"]) {
         } finally { await client.end(); }
         assert.equal(sslRequests, 1);
         assert.equal(startup, expectedStartup);
-        if (!trusted) {
-          await assert.rejects(rollbackMain(["capture"], { env: { DATABASE_URL: url.toString() } }),
-            { message: "Database maintenance connection failed; check connectivity and TLS configuration." });
-        }
+
       } finally {
         for (const socket of sockets) socket.destroy();
         await new Promise((resolve) => server.close(resolve));
@@ -150,14 +171,14 @@ test("ledger connection failures omit driver identity and certificate details", 
     async end() {}
   }
   await assert.rejects(connectAndApplyLedgerRenames("postgresql://reader@database.example/app", { Client: RefusingClient }),
-    { message: "Migration ledger rename preflight failed: Database maintenance connection failed; check connectivity and TLS configuration." });
+    { message: "Migration ledger rename preflight failed: Database maintenance connection failed (connection; DATABASE_CONNECTION)." });
 });
 
 test("trusted rollback copy resolves drivers from the workspace", (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "cos-pinned-rollback-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, "lib"));
-  for (const file of ["neon-rehearsal-rollback.mjs", "schema-diff-guard.mjs", "lib/is-main.mjs"]) {
+  for (const file of ["neon-rehearsal-rollback.mjs", "schema-diff-guard.mjs", "lib/is-main.mjs", "lib/maintenance-database-policy.mjs"]) {
     cpSync(path.join("scripts", file), path.join(dir, file));
   }
   const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
@@ -166,4 +187,206 @@ test("trusted rollback copy resolves drivers from the workspace", (t) => {
     if (client.connectionParameters.ssl.rejectUnauthorized !== true) process.exit(1);
   `], { encoding: "utf8", env: { ...process.env, COPIED_MODULE: path.join(dir, "neon-rehearsal-rollback.mjs") } });
   assert.equal(output, "");
+});
+
+for (const maintenancePath of ["ledger", "rollback"]) {
+  test(`${maintenancePath}: real main path gates all work on verified TLS`, { timeout: 20_000 }, async (t) => {
+    if (!opensslAvailable) return t.skip("openssl unavailable; policy tables still run");
+    const fixture = sharedCertificates();
+    for (const [name, host, trusted, accepted] of [
+      ["trusted success", "localhost", true, true],
+      ["trusted wrong host", "127.0.0.1", true, false],
+      ["untrusted refusal", "localhost", false, false],
+    ]) await t.test(name, async () => {
+      let startup = 0, queries = 0, prisma = 0, writes = 0;
+      const files = new Map();
+      const sockets = new Set();
+      const server = net.createServer(socket => {
+        sockets.add(socket); socket.on("error", () => {});
+        socket.once("data", packet => {
+          assert.equal(packet.readInt32BE(4), 80877103); socket.write("S");
+          const secure = new TLSSocket(socket, { isServer: true, secureContext: fixture.context });
+          sockets.add(secure); secure.on("error", () => {});
+          secure.once("data", () => {
+            startup++;
+            secure.write(Buffer.from([82, 0, 0, 0, 8, 0, 0, 0, 0, 90, 0, 0, 0, 5, 73]));
+            secure.on("data", () => secure.end());
+          });
+        });
+      });
+      await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+      class ReadOnlyClient extends pg.Client {
+        constructor(options) { super({ ...options, connectionTimeoutMillis: 2_000 }); }
+        async query(sql) {
+          queries++;
+          if (maintenancePath === "ledger") { assert.match(sql, /^(BEGIN|ROLLBACK|SELECT to_regclass)/); return { rows: [{ rel: null }] }; }
+          assert.match(sql, /^\s*SELECT/i);
+          return { rows: sql === PRISMA_MIGRATIONS_EXISTS_SQL ? [{ exists: true }]
+            : sql === CATALOG_COLUMNS_SQL ? [{ table_name: "probe", column_name: "id" }] : [] };
+        }
+      }
+      const url = new URL(`postgresql://reader@${host}:${server.address().port}/app?sslmode=verify-full`);
+      if (trusted) url.searchParams.set("sslrootcert", fixture.ca);
+      try {
+        const action = maintenancePath === "ledger"
+          ? () => connectAndApplyLedgerRenames(url.toString(), { Client: ReadOnlyClient })
+          : () => rollbackMain(["capture", "--dir", path.join(fixtureDir, "never-written")], {
+            env: { DATABASE_URL: url.toString() }, ClientImpl: ReadOnlyClient,
+            log: () => {},
+            runPrisma: args => {
+              prisma++; assert.ok(args[1] === "pull" || args[1] === "diff");
+              return { status: 0, stderr: "", stdout: args[1] === "pull"
+                ? "model Probe { id Int @id }" : 'CREATE TABLE "Probe" ("id" INTEGER);' };
+            },
+            fsModule: {
+              mkdirSync: () => { writes++; }, readdirSync: () => [],
+              writeFileSync: (file, value) => { writes++; files.set(file, value); },
+              readFileSync: file => { assert.ok(files.has(file)); return files.get(file); },
+              existsSync: file => files.has(file),
+            },
+          });
+        if (accepted) assert.deepEqual(await action(), maintenancePath === "ledger" ? [] : 0);
+        else await assert.rejects(action, error => {
+          const diagnostic = maintenancePath === "ledger" ? error.cause : error;
+          assert.equal(diagnostic.category, "tls");
+          assert.equal(diagnostic.code, trusted ? "ERR_TLS_CERT_ALTNAME_INVALID" : "UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+          return true;
+        });
+        assert.equal(startup, accepted ? 1 : 0);
+        assert.equal(queries, accepted ? (maintenancePath === "ledger" ? 3 : 9) : 0);
+        assert.equal(prisma, accepted && maintenancePath === "rollback" ? 2 : 0);
+        assert.equal(writes, accepted && maintenancePath === "rollback" ? 6 : 0);
+        assert.equal(files.size, accepted && maintenancePath === "rollback" ? 5 : 0);
+        assert.equal(existsSync(path.join(fixtureDir, "never-written")), false);
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise(resolve => server.close(resolve));
+      }
+    });
+  });
+}
+
+test("certificate fixtures contain no committed key material", () => {
+  const files = execFileSync("git", ["ls-files", "scripts", "tests"], { encoding: "utf8" }).trim().split("\n");
+  const marker = "-----BEGIN " + "PRIVATE KEY-----";
+  for (const file of files) assert.equal(new RegExp(marker + "\\s+[A-Za-z0-9+/=\\s]{64,}-----END " + "PRIVATE KEY-----").test(readFileSync(file, "utf8")), false, file);
+});
+
+for (const consumer of ["ledger", "rollback", "dsar"]) {
+  test(`${consumer}: credentials round-trip into pg without URL overrides`, async () => {
+    for (const value of ["a@b", "a:b", "a/b", "a%b", "a b", "é用户", "%40", "%2F", "%25"]) {
+      const url = new URL("postgresql://database.example/app");
+      url.username = encodeURIComponent(value); url.password = encodeURIComponent(value);
+      const config = await driverConfig(consumer, url.toString());
+      const actual = new pg.Client(config).connectionParameters;
+      assert.equal(actual.user, value); assert.equal(actual.password, value);
+    }
+  });
+  test(`${consumer}: downgrade and malformed policies never construct a client`, async () => {
+    for (const query of ["sslmode=no-verify", "ssl=true", "sslaccept=accept_invalid_certs", "sslmode=disable&sslmode=require", "uselibpqcompat=true", "password=x&password=y", "sslrootcert=x&sslrootcert=y"]) {
+      await assert.rejects(driverConfig(consumer, `postgresql://reader@database.example/app?${query}`));
+    }
+    await assert.rejects(driverConfig(consumer, "postgresql://reader:%GG@database.example/app"));
+  });
+  test(`${consumer}: DNS and IP identities cannot be substituted`, async () => {
+    for (const host of ["database.example", "203.0.113.5", "[2001:db8::5]"]) {
+      const config = await driverConfig(consumer, `postgresql://reader@${host}/app?sslmode=verify-full`);
+      const ssl = new pg.Client(config).ssl;
+      const check = ssl.checkServerIdentity ?? (await import("node:tls")).checkServerIdentity;
+      const identity = host.replace(/[\[\]]/g, "");
+      assert.equal(check(identity, { subjectaltname: `${host.includes(":") || /^\d/.test(host) ? "IP Address" : "DNS"}:${identity}` }), undefined);
+      assert.equal(check(identity, { subjectaltname: "DNS:wrong.example" }).code, "ERR_TLS_CERT_ALTNAME_INVALID");
+    }
+  });
+}
+
+test("verifyFull uses the same DNS and IP identity policy", () => {
+  for (const host of ["database.example", "203.0.113.5", "[2001:db8::5]"]) {
+    const { ssl } = pgConfigForDatabaseUrl(`postgresql://reader@${host}/app`, {}, { verifyFull: true });
+    assert.equal(ssl.rejectUnauthorized, true);
+    assert.equal(typeof ssl.checkServerIdentity, "function");
+    const identity = host.replace(/[\[\]]/g, "");
+    assert.equal(ssl.checkServerIdentity("localhost", { subjectaltname: `${host === "database.example" ? "DNS" : "IP Address"}:${identity}` }), undefined);
+    assert.equal(ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:wrong.example" }).code, "ERR_TLS_CERT_ALTNAME_INVALID");
+  }
+});
+
+test("Prisma subprocesses receive verified TLS and intact credentials", (t) => {
+  const dir = mkdtempSync(path.resolve(".audit/prisma-tls-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ca = path.join(dir, "root.pem"); writeFileSync(ca, rootCertificates[0]);
+  for (const host of ["database.example", "203.0.113.5", "[2001:db8::5]"]) {
+    for (const query of ["", "sslmode=verify-full", `sslmode=verify-full&sslrootcert=${encodeURIComponent(ca)}`]) {
+      const input = new URL(`postgresql://${host}/app?${query}`);
+      input.username = encodeURIComponent("a@é%40"); input.password = encodeURIComponent("b:/ %25");
+      for (const args of [["db", "pull", "--print"], ["migrate", "diff", "--from-config-datasource", "--to-empty", "--script"], ["db", "execute", "--file", "rollback.sql"]]) {
+        let call;
+        const run = createPrismaRunner({ env: { DATABASE_URL: input.toString() }, spawnImpl: (...values) => { call = values; return { status: 0 }; } });
+        run(args);
+        assert.deepEqual(call[1], args);
+        const url = new URL(call[2].env.DATABASE_URL);
+        assert.equal(decodeURIComponent(url.username), "a@é%40"); assert.equal(decodeURIComponent(url.password), "b:/ %25");
+        assert.equal(url.hostname, host); assert.equal(url.searchParams.get("sslmode"), "require");
+        assert.equal(url.searchParams.get("sslaccept"), "strict");
+        assert.equal(url.searchParams.get("sslcert"), query.includes("sslrootcert") ? ca : null);
+        assert.equal(url.searchParams.has("sslrootcert"), false);
+      }
+    }
+  }
+  for (const input of ["invalid", "postgresql://reader:%GG@database.example/app", ...["sslmode=disable", "sslmode=verify-ca", "sslaccept=accept_invalid_certs", "sslmode=require&sslmode=disable", "host=elsewhere", "sslnegotiation=direct", "sslrootcert=missing"].map(q => `postgresql://reader@database.example/app?${q}`)]) {
+    let spawned = false;
+    assert.throws(() => createPrismaRunner({ env: { DATABASE_URL: input }, spawnImpl: () => { spawned = true; } })(["db", "execute", "--file", "rollback.sql"]));
+    assert.equal(spawned, false);
+  }
+});
+
+test("connection diagnostics preserve only safe classifications and sanitized causes", () => {
+  for (const [code, category] of [["28P01", "authentication"], ["28000", "authentication"], ["3D000", "database_missing"], ["ENOTFOUND", "dns"], ["EAI_AGAIN", "dns"], ["ECONNREFUSED", "refused"], ["ETIMEDOUT", "timeout"], ["ERR_TLS_CERT_ALTNAME_INVALID", "tls"], ["CERT_HAS_EXPIRED", "tls"], ["ERR_TLS_UNKNOWN", "tls"], ["invented-sensitive-value", "connection"]]) {
+    const raw = Object.assign(new Error("private peer material and credentials"), { code, cert: { raw: "certificate contents" } });
+    const error = safeDatabaseConnectionError(raw);
+    assert.equal(error.category, category); assert.equal(error.cause.category, category);
+    if (category !== "connection" && code !== "ERR_TLS_UNKNOWN") assert.equal(error.code, code);
+    const printed = inspect(error); assert.doesNotMatch(printed, /private peer|credentials|certificate contents|invented-sensitive/);
+    assert.notEqual(error.cause, raw);
+  }
+  assert.equal(safeDatabaseConnectionError(new Error("timeout expired")).category, "timeout");
+  assert.equal(safeDatabaseConnectionError(new Error("Connection terminated due to connection timeout")).category, "timeout");
+});
+
+test("maintenance policy imports without dependencies from a non-repository cwd", (t) => {
+  const dir = mkdtempSync(path.resolve(".audit/import-tls-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
+  writeFileSync(path.join(dir, "package.json"), "{}");
+  writeFileSync(path.join(dir, "node_modules/pg/index.js"), 'throw new Error("unexpected cwd driver");');
+  const modulePath = path.resolve("scripts/lib/maintenance-database-policy.mjs");
+  execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(modulePath)}); await import(${JSON.stringify(path.resolve("scripts/migration-ledger-renames.mjs"))}); const { createPgClient } = await import(${JSON.stringify(path.resolve("scripts/neon-rehearsal-rollback.mjs"))}); if (!createPgClient("postgresql://reader@database.example/app").connectionParameters.ssl.rejectUnauthorized) process.exit(1);`], { cwd: dir });
+  const source = readFileSync(modulePath, "utf8");
+  assert.doesNotMatch(source, /from ["'](?!node:)|createRequire|process\.cwd/);
+});
+
+
+test("ledger and rollback preserve safe connect diagnostics before any work", async () => {
+  for (const code of ["28P01", "3D000", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "ERR_TLS_CERT_ALTNAME_INVALID"]) {
+    for (const consumer of ["ledger", "rollback"]) {
+      let ended = 0;
+      const url = "postgresql://reader@database.example/app";
+      class RefusingClient {
+        async connect() { throw Object.assign(new Error(url + " peer material"), { code }); }
+        async query() { assert.fail("connection failure reached a query"); }
+        async end() { ended++; }
+      }
+      const action = consumer === "ledger"
+        ? () => connectAndApplyLedgerRenames(url, { Client: RefusingClient })
+        : () => rollbackMain(["capture"], { env: { DATABASE_URL: url }, ClientImpl: RefusingClient,
+          runPrisma: () => assert.fail("connection failure reached Prisma") });
+      await assert.rejects(action, error => {
+        const diagnostic = consumer === "ledger" ? error.cause : error;
+        assert.equal(diagnostic.code, code); assert.equal(diagnostic.cause.code, code);
+        assert.ok(!inspect(error).includes(url)); assert.doesNotMatch(inspect(error), /peer material/);
+        return true;
+      });
+      assert.equal(ended, 1);
+    }
+  }
 });

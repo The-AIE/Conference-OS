@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { sslForDatabaseUrl } from "../../scripts/lib/maintenance-database-policy.mjs";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -65,7 +66,6 @@ import {
   sanitizeRollbackSql,
   schemaPrismaChanged,
   sqlForLedgerDelete,
-  sslForUrl,
 } from "../../scripts/neon-rehearsal-rollback.mjs";
 
 type WorkflowStep = {
@@ -542,7 +542,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     });
   });
 
-  describe("safeErrorText / sslForUrl / assertPrismaSchema", () => {
+  describe("safeErrorText / sslForDatabaseUrl / assertPrismaSchema", () => {
     it("redacts connection strings and password fragments", () => {
       const cleaned = safeErrorText(
         "fail postgresql://u:s3cret@ep-x.neon.tech/neondb password=s3cret more",
@@ -553,8 +553,8 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     });
 
     it("disables SSL on localhost and requires it otherwise", () => {
-      expect(sslForUrl("postgresql://u:p@localhost:5432/db")).toBe(false);
-      expect(sslForUrl("postgresql://u:p@ep-x.neon.tech/db")).toEqual({
+      expect(sslForDatabaseUrl("postgresql://u:p@localhost:5432/db")).toBe(false);
+      expect(sslForDatabaseUrl("postgresql://u:p@ep-x.neon.tech/db")).toEqual({
         rejectUnauthorized: true,
       });
     });
