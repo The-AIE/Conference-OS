@@ -12,7 +12,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type React from "react";
-import { createElement, type ReactNode } from "react";
+/** @vitest-environment jsdom */
+import { act, createElement, useState, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { ClerkContextProvider, useUser } from "@clerk/shared/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,7 +64,7 @@ vi.mock("@/components/clerk-provider-wrapper", () => ({
   }) => {
     const { children, ...rest } = props;
     mocks.clerkWrapperProps.push(rest);
-    return createElement("div", { "data-clerk-wrapper": "1" }, children);
+    return createElement(ClerkContextProvider, { clerk: { loaded: true, user: null, addListener: () => () => {} } } as never, children);
   },
 }));
 vi.mock("@/components/demo-discovery", () => ({
@@ -90,6 +93,8 @@ vi.mock("react", async () => {
   };
 });
 vi.mock("../../src/app/globals.css", () => ({}));
+vi.mock("@/lib/demo-mode-session-server", () => ({ readDemoSessionCookies: vi.fn(async () => ({ active: false, eventSlug: null })) }));
+import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
 
 import RootLayout from "../../src/app/layout";
 import { CSP_NONCE_HEADER } from "../../src/lib/security-headers";
@@ -103,8 +108,25 @@ async function renderRootLayout(children: ReactNode = "page") {
 }
 
 describe("root layout Clerk nonce plumbing (#1166)", () => {
+  it.each(['/events/gated/confirmation', '/events/gated/access', '/reports/issued'])('keeps Clerk context on client navigation from %s without loading private chrome (#528)', async (pathname) => {
+    mocks.headersGet.mockImplementation((name: string) => name === 'x-pathname' ? pathname : name === CSP_NONCE_HEADER ? 'navigation-nonce' : null);
+    function Schedule() { const { isSignedIn } = useUser(); return createElement('p', null, `Schedule: ${isSignedIn ? 'signed in' : 'signed out'}`); }
+    function Navigation() {
+      const [schedule, navigate] = useState(false);
+      return schedule ? createElement(Schedule) : createElement('a', { href: '/events/gated/schedule', onClick: (event: React.MouseEvent) => { event.preventDefault(); navigate(true); } }, 'View Schedule');
+    }
+    // Replace only the page subtree, as Next client navigation does; the root remains mounted.
+    const tree = await RootLayout({ children: createElement(Navigation) }); const container = document.createElement('div'); const mounted = createRoot(container); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    try {
+      await act(async () => mounted.render(tree.props.children.props.children));
+      expect(container.innerHTML).toBe('<a href="/events/gated/schedule">View Schedule</a>');
+      await act(async () => container.querySelector('a')!.click());
+      expect(container.textContent).toBe('Schedule: signed out'); expect(mocks.clerkWrapperProps).toEqual([{ nonce: 'navigation-nonce' }]);
+      expect(readDemoSessionCookies).not.toHaveBeenCalled();
+    } finally { await act(async () => mounted.unmount()); }
+  });
   beforeEach(() => {
-    mocks.headersGet.mockReset();
+    mocks.headersGet.mockReset(); vi.mocked(readDemoSessionCookies).mockClear();
     mocks.clerkWrapperProps.length = 0;
   });
 

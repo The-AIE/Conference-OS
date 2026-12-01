@@ -199,14 +199,13 @@ export default async function RootLayout({
   // components cannot call headers(). Leave it undefined during static generation or tests so
   // clerk-js receives a matching nonce only when available.
   const headerList = await headers();
+  const nonce = headerList.get(CSP_NONCE_HEADER) || undefined;
   const pathname = headerList.get('x-pathname') ?? '';
   const slug = /^\/events\/([^/]+)\//.exec(pathname)?.[1];
   if (eventCapabilityRoute(pathname) || (slug && (isEventAccessPath(pathname, slug) || eventTicketPath(pathname, slug)))) {
-    return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased">{children}</body></html>;
+    // The root persists across client navigation; identity context does not load event chrome.
+    return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased"><ClerkProviderWrapper {...(nonce ? { nonce } : {})}>{children}</ClerkProviderWrapper></body></html>;
   }
-  const rawNonce = headerList.get(CSP_NONCE_HEADER);
-  const nonce =
-    rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
 
   // Require both the demo cookie and Event.demoMode and invalidate stale cookies on the server so
   // client-only paths agree. The existing headers() read already makes this layout dynamic.

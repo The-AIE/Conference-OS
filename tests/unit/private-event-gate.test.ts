@@ -52,8 +52,7 @@ it('keys attempts on the platform address rather than a spoofed forwarding chain
   expect(await clientIpForEventAccess()).toBe('192.0.2.10');
 });
 it('fails closed when the event lookup fails', async () => {
-  mocks.findUnique.mockRejectedValue(new Error('database unavailable'));
-  const res = await middleware(requestFor('/events/gated/schedule')); expect(res.status).toBe(503); expect(await res.text()).toBe('');
+  mocks.findUnique.mockRejectedValue(new Error('database unavailable')); const res = await middleware(requestFor('/events/gated/schedule')); expect(res.status).toBe(503); expect(await res.text()).toBe('');
 });
 it('allows published public events and denies private events without a password', async () => {
   for (const visibility of [null, 'PUBLIC', 'PRIVATE']) {
@@ -106,8 +105,7 @@ it('preserves only valid issued ticket links on a draft event (#528)', async () 
   for (const path of [`confirmation?token=${token}`, `verify/email?token=${'v'.repeat(43)}`, `register/transfer/${'t'.repeat(43)}`]) {
     mocks.registration.mockImplementation(async ({ where }) => (!where.transferTokenExpiresAt || (where.transferTokenExpiresAt.gt ? expiresAt > where.transferTokenExpiresAt.gt : expiresAt >= where.transferTokenExpiresAt.gte)) ? { id: 'registration' } : null);
     for (const method of ['GET', 'POST']) expect(await enforceEventAccess(requestFor(`/events/gated/${path}`, { method }))).toBeNull();
-    mocks.registration.mockResolvedValue(null);
-    expect((await enforceEventAccess(requestFor(`/events/gated/${path}`)))?.status).toBe(404);
+    mocks.registration.mockResolvedValue(null); expect((await enforceEventAccess(requestFor(`/events/gated/${path}`)))?.status).toBe(404);
   }
   for (const path of ['/preferences?token=fixture', '/api/webhooks/stripe', '/api/webhooks/resend', '/api/webhooks/twilio/sms']) expect(await enforceEventAccess(requestFor(path))).toBeNull();
 });
@@ -132,8 +130,7 @@ it.each(['DRAFT', 'CANCELLED', 'COMING_SOON'])('hides unpublished %s events from
 it('denies private events without an unlock, but admits event staff (#528)', async () => {
   mocks.findUnique.mockResolvedValue({ id: 'event', slug: 'gated', status: 'DRAFT', visibility: 'PRIVATE', accessPasswordHash: null });
   expect(await resolvePublicEventAccess('gated', undefined)).toMatchObject({ ok: false, status: 404 });
-  mocks.staff.mockResolvedValue({ kind: 'member', eventMemberRole: 'ADMIN' });
-  expect(await resolvePublicEventAccess('gated', undefined)).toMatchObject({ ok: true });
+  mocks.staff.mockResolvedValue({ kind: 'member', eventMemberRole: 'ADMIN' }); expect(await resolvePublicEventAccess('gated', undefined)).toMatchObject({ ok: true });
 });
 it.each(readdirSync('public/events', { recursive: true, encoding: 'utf8' }).filter((path) => path.includes('.')))('keeps exact public event assets accessible without lookups: %s (#528)', async (asset) => {
   expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: `/events/${asset}` })).toBe(true); expect((await middleware(requestFor(`/events/${asset}`))).status).toBe(200); expect(mocks.findUnique).not.toHaveBeenCalled();
@@ -187,8 +184,7 @@ it('rejects new event-slug and owned-record handlers without an actual gate call
   for (const source of [
     'export async function GET(req) { return lookup(req.eventSlug); }',
     'export async function GET(req) { return lookup(req.sessionId); }',
-    'import { requirePublicEventAccess } from "@/lib/public-event-access";',
-    '// requirePublicEventAccess(req, slug)',
+    'import { requirePublicEventAccess } from "@/lib/public-event-access";', '// requirePublicEventAccess(req, slug)',
     'const example = "requirePublicEventAccess(req, slug)";',
   ]) expect(eventApiAccessViolations({ 'src/app/api/new/route.ts': source })).toEqual(['src/app/api/new/route.ts']);
   expect(eventApiAccessViolations({ 'src/app/api/new/route.ts': 'await requirePublicEventAccess(req, slug)' })).toEqual([]);
@@ -196,11 +192,9 @@ it('rejects new event-slug and owned-record handlers without an actual gate call
 it('exceptions apply to exact paths only, and deleting a gate fails (#528)', () => {
   const unregistered = 'src/app/api/new/route.ts';
   expect(eventApiAccessViolations({ [unregistered]: 'return event;' }, Object.create({ [unregistered]: 'inherited exception' }))).toEqual([unregistered]);
-  const existing = 'src/app/api/public/session-card-data/route.ts';
-  expect(eventApiAccessViolations({ [existing]: sources[existing].replace('await requirePublicEventAccess(req, eventSlug)', 'undefined') })).toEqual([existing]);
+  const existing = 'src/app/api/public/session-card-data/route.ts'; expect(eventApiAccessViolations({ [existing]: sources[existing].replace('await requirePublicEventAccess(req, eventSlug)', 'undefined') })).toEqual([existing]);
   for (const path of Object.keys(EVENT_API_ACCESS_EXCEPTIONS)) {
-    const neighbor = path.replace('/route.', '/extra/route.');
-    expect(eventApiAccessViolations({ [neighbor]: 'return event;' })).toEqual([neighbor]); expect(eventApiAccessViolations({ [path]: 'return event;' }, {})).toEqual([path]);
+    const neighbor = path.replace('/route.', '/extra/route.'); expect(eventApiAccessViolations({ [neighbor]: 'return event;' })).toEqual([neighbor]); expect(eventApiAccessViolations({ [path]: 'return event;' }, {})).toEqual([path]);
   }
 });
 it('every middleware exception actually resolves and denies its event before a handler (#528)', async () => {
@@ -219,28 +213,23 @@ import { GET as quote } from '@/app/api/og/quote-card/route';
 import { GET as speaker } from '@/app/api/og/speaker-card/route';
 it('does not share-cache event branding or generated banner bytes (#528)', async () => {
   mocks.brand.mockResolvedValue({ eventSlug: 'gated', name: 'Confidential' }); mocks.banner.mockResolvedValue({ bannerUrl: 'data:image/png;base64,aW1hZ2U=' });
-  const req = requestFor('/api/public/brand?slug=gated');
-  expect((await brand(req)).headers.get('cache-control')).toBe('private, no-store'); expect((await banner(req, { params: Promise.resolve({ eventSlug: 'gated' }) })).headers.get('cache-control')).toBe('private, no-store');
+  const req = requestFor('/api/public/brand?slug=gated'); expect((await brand(req)).headers.get('cache-control')).toBe('private, no-store'); expect((await banner(req, { params: Promise.resolve({ eventSlug: 'gated' }) })).headers.get('cache-control')).toBe('private, no-store');
 });
+function mockCardFetch() { const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' })); vi.stubGlobal('fetch', fetch); return fetch; }
 it.each([quote, speaker])('passes request credentials only to the configured card-data origin and prevents shared caching (#528)', async (handler) => {
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://conference.example');
-  const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' }));
-  vi.stubGlobal('fetch', fetch);
-  const response = await handler(new NextRequest('https://spoofed.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'unrelated=private; cos_evt_access_gated=fixture; __session=staff-session' } }));
+  const fetch = mockCardFetch();   const response = await handler(new NextRequest('https://spoofed.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'unrelated=private; cos_evt_access_gated=fixture; __session=staff-session' } }));
   expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('private, no-store'); expect(String(fetch.mock.calls[0][0])).toMatch(/^https:\/\/conference\.example\/api\/public\//);
   expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'no-store', headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } });
 });
 it.each([quote, speaker])('never forwards credentials to an HTTP card-data origin (#528)', async (handler) => {
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://conference.example');
-  const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' }));
-  vi.stubGlobal('fetch', fetch);
-  await handler(new NextRequest('https://conference.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } }));
+  const fetch = mockCardFetch();   await handler(new NextRequest('https://conference.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } }));
   expect(fetch.mock.calls[0][1].headers.cookie).toBe('');
 });
 it.each(['invite', 'sponsor-claim', 'reviewer-invite', 'register/group/claim', 'group-order', 'media/resources', 'media-download', 'connect', 'embed', 'report'])('retains only the issued %s capability on DRAFT (#528)', async (family) => {
   vi.stubEnv('CFP_REVIEWER_INVITE_SECRET', 'unit-signing-key');
-  const event = { id: 'gated', slug: 'gated', name: 'Private name', status: 'DRAFT', visibility: 'PUBLIC', accessPasswordHash: null };
-  mocks.findUnique.mockImplementation(async ({ where }) => where.slug === 'gated' ? event : null);
+  const event = { id: 'gated', slug: 'gated', name: 'Private name', status: 'DRAFT', visibility: 'PUBLIC', accessPasswordHash: null }; mocks.findUnique.mockImplementation(async ({ where }) => where.slug === 'gated' ? event : null);
   const issued = issueCfpReviewerInviteToken({ eventId: event.id, reviewerId: 'reviewer' }); const token = family === 'reviewer-invite' ? issued.token : 't'.repeat(43); const expires = new Date(Date.now() + 60_000);
   mocks.invitee.mockImplementation(async ({ where }) => where.claimTokenHash === hashInviteClaimToken(token) ? { status: 'SENT', suppressed: false, claimTokenHash: where.claimTokenHash, claimTokenExpiresAt: expires, inviteList: { event } } : null);
   mocks.sponsorCompTicket.mockImplementation(async ({ where }) => where.claimTokenHash === hashCompClaimToken(token) ? { status: 'SENT', claimTokenExpiresAt: expires, event } : null);
@@ -254,13 +243,11 @@ it.each(['invite', 'sponsor-claim', 'reviewer-invite', 'register/group/claim', '
   const path = family === 'group-order' ? `/events/gated/register/group?order=${token}` : family === 'embed' ? `/embed/${token}/schedule` : family === 'report' ? `/reports/${token}` : family === 'media-download' ? `/api/events/gated/media/resources/${token}/download` : `/events/gated/${family}/${token}`;
   expect(await enforceEventAccess(requestFor(path)), family).toBeNull();
   for (const denied of [path.replace(token, 'wrong'), path.replace(token, ''), path.replace('/gated/', '/missing/'), path.includes('?') ? path.replace('?', '/child?') : `${path}/child`]) {
-    if (denied === path) continue;
-    const response = await enforceEventAccess(requestFor(denied)); expect([response?.status, await response?.text()], denied).toEqual([404, '']);
+    if (denied === path) continue; const response = await enforceEventAccess(requestFor(denied)); expect([response?.status, await response?.text()], denied).toEqual([404, '']);
   }
 });
 it.each(['media/confirm?id=application', 'media-partners/confirm?id=application', 'scholarships/confirm?id=application', 'save-the-date', 'register/group/claim', 'invite', 'volunteers'])('does not treat %s as a bearer token (#528)', async (path) => {
-  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', status: 'DRAFT', visibility: 'PUBLIC' });
-  const response = await enforceEventAccess(requestFor(`/events/gated/${path}`)); expect([response?.status, await response?.text()]).toEqual([404, '']);
+  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', status: 'DRAFT', visibility: 'PUBLIC' }); const response = await enforceEventAccess(requestFor(`/events/gated/${path}`)); expect([response?.status, await response?.text()]).toEqual([404, '']);
 });
 it('rejects a bearer allowlist entry without its handler token check (#528)', () => {
   const handlers = Object.fromEntries(EVENT_CAPABILITY_ROUTES.map(([, file]) => [file, readFileSync(`src/app/${file}`, 'utf8')])); expect(eventCapabilityAccessViolations(handlers)).toEqual([]);
@@ -270,8 +257,7 @@ it('rejects a bearer allowlist entry without its handler token check (#528)', ()
     for (const source of ['', `// ${check}(token)`, `const s = "${check}(token)";`, handlers[file].replaceAll(`${check}(`, 'removedCheck(')]) {
       expect(eventCapabilityAccessViolations({ ...handlers, [file]: source }), file).toContain(file);
     }
-    expect(eventCapabilityAccessViolations({ ...handlers, [file]: undefined as unknown as string })).toContain(file);
-  }
+    expect(eventCapabilityAccessViolations({ ...handlers, [file]: undefined as unknown as string })).toContain(file); }
 });
 it('keeps the claimed reviewer session scoped to its draft queue (#528)', async () => {
   vi.stubEnv('CFP_REVIEWER_INVITE_SECRET', 'unit-signing-key');
