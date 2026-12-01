@@ -1105,6 +1105,30 @@ describe('Stripe inventory webhook', () => {
     expect(rejectedDurableRows()).toHaveLength(1);
   });
 
+  it.each([2, 1])('settles cleanup-cancelled group seats atomically with capacity %i (#524)', async (capacity) => {
+    const seats = ['seat-1', 'seat-2'].map(id => ({ ...expiredGroupSeat(id, 'ticket-1', capacity), status: 'CANCELLED' }));
+    const mem = createInventoryMemory({ registrations: seats, groupOrders: [groupOrderForSeats(seats, capacity)] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(mem.registrations.map(row => row.status)).toEqual(capacity === 2 ? ['GROUP_RESERVED', 'GROUP_RESERVED'] : ['CANCELLED', 'CANCELLED']);
+    expect(mem.groupOrders?.[0]?.status).toBe(capacity === 2 ? 'ACTIVE' : 'CANCELLED');
+    expect(new Set(refundCalls().map(call => call.idempotencyKey)).size).toBe(capacity === 2 ? 0 : 1);
+  });
+
+  it('durably reconciles a failed refund of cleanup-cancelled group seats on retry (#524)', async () => {
+    const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 0), status: 'CANCELLED' };
+    const mem = createInventoryMemory({ registrations: [seat], groupOrders: [groupOrderForSeats([seat], 0)] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    mocks.refundsCreate.mockResolvedValue({ id: 're_cleanup', status: 'failed', failure_reason: 'declined' });
+    for (let retry = 0; retry < 2; retry++) expect((await POST(webhookRequest())).status).toBe(200);
+    expect(pendingRefundRows).toEqual([expect.objectContaining({ stripeRefundId: 're_cleanup', status: 'FAILED', subjectId: 'group-order-1' })]);
+    expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    expect(rejectedDurableRows()[0]?.summary).toBe('Captured payment not confirmed — group order cancelled, refund FAILED (manual reconciliation required)');
+  });
+
   it('refunds a legacy group payment after the one-hour ceiling when inventory was reassigned (#524)', async () => {
     const seat = expiredGroupSeat('seat-1', 'ticket-1', 50);
     seat.createdAt = new Date(Date.now() - 60 * 60 * 1000);

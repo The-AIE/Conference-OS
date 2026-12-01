@@ -462,3 +462,24 @@ it("rejects a legacy group checkout past the one-hour ceiling (#524)", async () 
     where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" }, data: { status: "CANCELLED" },
   });
 });
+
+it('reopens a live group checkout in the last thirty minutes without releasing seats (#524)', async () => {
+  const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_live' });
+  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.sessionRetrieve.mockResolvedValue({ status: 'open', url: 'https://checkout.stripe.com/live' });
+  const response = await GET(checkoutRequest());
+  expect(response.headers.get('location')).toBe('https://checkout.stripe.com/live');
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
+});
+it('refuses a too-short new checkout without cancelling a valid hold (#524)', async () => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  const response = await GET(checkoutRequest());
+  expect(decodeURIComponent(response.headers.get('location')!)).toContain('Too little time remains to open a new card checkout. Your seats remain held until the hold expires.');
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+});
