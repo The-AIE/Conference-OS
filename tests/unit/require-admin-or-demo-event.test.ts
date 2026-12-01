@@ -75,6 +75,14 @@ describe("requireAdminOrDemoEvent", () => {
     vi.clearAllMocks();
   });
 
+  it("does not grant organizer preview for a private demo even with an active public demo session (#528)", async () => {
+    mocks.auth.mockResolvedValue({ userId: null });
+    mocks.findUnique.mockResolvedValue({ demoMode: true, visibility: "PRIVATE" });
+    mocks.readDemoSessionCookies.mockResolvedValue({ active: true, eventSlug: "public-demo" });
+    const { requireAdminOrDemoEvent } = await freshAuth();
+    await expect(requireAdminOrDemoEvent("private-demo")).rejects.toThrow();
+  });
+
   it("returns admin mode (readOnly false) for a real admin", async () => {
     mocks.auth.mockResolvedValue({ userId: "user_admin" });
     mocks.currentUser.mockResolvedValue({
@@ -200,7 +208,7 @@ describe("requireAdminOrDemoEvent", () => {
     });
     expect(mocks.findUnique).toHaveBeenCalledWith({
       where: { slug: "demo-event" },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
   });
 

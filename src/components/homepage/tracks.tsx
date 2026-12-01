@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import {
   Building2,
@@ -86,7 +88,7 @@ export const loadTracksData: SectionDataLoader = async ({
   const tracks = await prisma.track.findMany({
     // Select only listed tracks; keynotes and other session formats stay on the schedule without
     // becoming track choices.
-    where: { eventId: featuredEventId, listed: true },
+    where: { eventId: featuredEventId, event: publicEventListingWhere(), listed: true },
     orderBy: [{ orderIndex: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     select: {
       id: true,

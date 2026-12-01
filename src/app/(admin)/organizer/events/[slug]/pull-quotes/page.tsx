@@ -33,6 +33,7 @@ export default async function PullQuotesPage({
       speakerName: true,
       startTime: true,
       recordingUrl: true,
+      isPublished: true,
       description: true,
       pullQuotes: {
         orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
@@ -60,6 +61,7 @@ export default async function PullQuotesPage({
     speakerName: s.speakerName,
     startTime: s.startTime.toISOString(),
     hasRecording: Boolean(s.recordingUrl),
+    isPublished: s.isPublished,
     hasDescription: Boolean(s.description && s.description.length >= 80),
     quotes: s.pullQuotes.map((q) => {
       const urls = buildPullQuoteCardUrls(origin, event.slug, q.id);

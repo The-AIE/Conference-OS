@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import {
   bestFieldRank,
@@ -177,7 +179,7 @@ export async function searchPublicContent(
   const publicEventFilter = {
     AND: [
       { status: { in: [...PUBLIC_EVENT_STATUSES] } },
-      { OR: [{ visibility: null }, { visibility: "PUBLIC" as const }] },
+      publicEventListingWhere(),
     ],
   };
 

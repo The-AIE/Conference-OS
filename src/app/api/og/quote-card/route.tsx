@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { eventAccessCookieName } from '@/lib/event-access';
 import { ImageResponse } from 'next/og';
 import type { NextRequest } from 'next/server';
 import {
@@ -13,7 +14,8 @@ import {
   speakerInitials,
 } from '@/lib/speaker-share';
 
-export const runtime = 'edge';
+// The canonical event-cookie helper uses Node cryptography.
+export const runtime = 'nodejs';
 
 /** Launchpad / product defaults when event theme is unset. */
 const DEFAULT_PRIMARY = '#307fe2';
@@ -47,7 +49,12 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/quote-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('quoteId', quoteId);
-  const apiRes = await fetch(dataUrl, { cache: 'no-store' });
+  const cookieName = eventAccessCookieName(eventSlug);
+  const unlock = req.cookies.get(cookieName)?.value;
+  const apiRes = await fetch(dataUrl, {
+    cache: 'no-store',
+    headers: unlock ? { Cookie: `${cookieName}=${unlock}` } : {},
+  });
 
   interface QuoteCardData {
     quoteText: string;
@@ -64,7 +71,8 @@ export async function GET(req: NextRequest) {
 
   if (!apiRes.ok) {
     return new Response('Quote card data unavailable', {
-      status: apiRes.status === 404 ? 404 : 502,
+      status: [401, 404].includes(apiRes.status) ? apiRes.status : 502,
+      headers: { 'Cache-Control': 'private, no-store' },
     });
   }
 
@@ -260,6 +268,7 @@ export async function GET(req: NextRequest) {
     {
       width: 1200,
       height: 630,
+      headers: { 'Cache-Control': 'private, no-store' },
     },
   );
 }
