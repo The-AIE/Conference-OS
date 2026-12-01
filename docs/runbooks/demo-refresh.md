@@ -24,8 +24,9 @@ origin is the alias that project serves. It is not stored in this file.
   against a database. The script changes only the `ai-space-jam` event, but it
   is still a destructive refresh of that event's child rows.
 - The seeder has no Production override. It also requires the non-secret
-  `DEMO_DATABASE_HOST_MARKER` from `docs/DEPLOYMENT.md` to match the actual
-  `DATABASE_URL` hostname before Prisma is constructed.
+  `DEMO_DATABASE_HOST_MARKER` runtime value to match the dedicated demo
+  endpoint fingerprint in the actual `DATABASE_URL` hostname before Prisma is
+  constructed. The marker is not stored in documentation.
 - Use a **separate git worktree** for every mutating session; treat the shared
   checkout as read-only. Do not run destructive or irreversible Production-scope
   demo data operations outside a **claimed, logged task**.

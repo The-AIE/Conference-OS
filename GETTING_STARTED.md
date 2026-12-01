@@ -441,9 +441,9 @@ Scheduled work runs through **Inngest**, not Vercel cron. `vercel.json` contains
 only a `buildCommand` and has no `crons` key; the handler is
 `src/app/api/inngest/route.ts`.
 
-The `/api/comms/schedule` and `/api/reports/daily` endpoints documented in
-earlier versions of this guide **do not exist** — do not build against them.
-`/api/comms/ticklers` is the one route under `/api/comms/`.
+The `/api/comms/schedule`, `/api/comms/ticklers`, and `/api/reports/daily`
+endpoints documented in earlier versions of this guide **do not exist** — do
+not build against them. Scheduled work has no route under `/api/comms/`.
 
 `CRON_SECRET` still guards the endpoints that accept externally-triggered work.
 

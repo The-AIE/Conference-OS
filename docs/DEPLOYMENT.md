@@ -1,9 +1,9 @@
 # Deployment
 
-This guide describes the deployment behavior implemented in this repository.
-It deliberately does not record any operator's project identifiers, domains,
-database endpoints, account names, or production state. A self-hoster supplies
-those values in the hosting provider and keeps them out of the repository.
+This guide describes repository deployment behavior, not live hosted services.
+Operators supply account, domain, endpoint, and production-state values through
+their provider. Compatibility code and focused runbooks may retain provider
+identifiers while issue #539 is completed; this guide does not duplicate them.
 
 For a first deployment, start with
 [`user/self-hosting.md`](./user/self-hosting.md). For release promotion and
@@ -48,7 +48,22 @@ stamp. See the source and tests for the exact policy:
 - `scripts/build.mjs`
 - `scripts/migrate-deploy-policy.mjs`
 - `scripts/database-env-guard.mjs`
-- `scripts/production-database-stamp-guard.ts`
+- `scripts/build-disposable-stamp-guard.mjs`
+- `scripts/stamp-disposable-database.ts`
+
+## Deployment variable inventory
+
+`.env.example` is the canonical full inventory. Deployment safety adds:
+
+- `EXPECTED_DATABASE_HOST`: required in Production and optional elsewhere; the
+  resolved `DATABASE_URL` hostname must contain this non-URL fingerprint.
+- `PROTECTED_DATABASE_HOSTS`: optional additions to the derived production
+  fingerprints; it cannot remove a derived fingerprint.
+- `DEMO_DATABASE_HOST_MARKER`: the verified demo endpoint fingerprint supplied
+  at runtime to `scripts/seed-ai-space-jam.ts`, never a committed host or URL.
+
+If the binding blocks deployment, verify the environment and resolved URL, then
+correct the mismatch; never weaken the check or copy Production to nonproduction.
 
 ## Environment isolation
 

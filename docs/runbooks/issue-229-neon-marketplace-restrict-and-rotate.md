@@ -14,7 +14,7 @@ Related:
 - Blocks-launch issue: #229
 - Predecessor isolation: #88
   (Preview/Development cut over to `the nonproduction resource named in the committed install map`)
-- Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
+- Deployment safety policy: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Install / operator notes: [`docs/runbooks/production-setup.md`](./production-setup.md)
 - Risk register: [`docs/RISKS.md`](../RISKS.md)
 - App guards: `src/lib/database-url.ts`, `scripts/database-env-guard.mjs`,

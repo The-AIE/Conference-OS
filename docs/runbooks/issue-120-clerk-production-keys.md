@@ -17,7 +17,7 @@ Related:
 - Install doctor (prefix check): `npm run bootstrap -- --prod` (`scripts/bootstrap.ts`)
 - Build-time hard-assert: `scripts/build.mjs` → `scripts/clerk-production-keys.mjs`
 - Startup hard-assert: `src/lib/clerk-production-keys.ts` (imported from auth + middleware)
-- Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
+- Deployment safety policy: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Auth setup overview: [`docs/runbooks/production-setup.md`](./production-setup.md) §2
 
 ---

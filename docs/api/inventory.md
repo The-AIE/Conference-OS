@@ -90,6 +90,7 @@ Do not document or integrate against:
 - `/api/v1/events/{slug}/comms`
 - `/api/v1/events/{slug}/reports`
 - `/api/comms/schedule`
+- `/api/comms/ticklers`
 - `/api/reports/daily`
 - `/organizer/api-docs` (use OpenAPI + `docs/api/`; MCP UI is `/organizer/docs`)
 

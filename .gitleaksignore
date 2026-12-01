@@ -1,7 +1,6 @@
-# Transitional scanner fingerprints for the source repository's existing
-# commit graph. They do not describe the public tree and are meaningless after
-# history is rewritten. Do not add an entry without verifying the match is a
-# false positive; never use this file to suppress a real credential.
+# Known false positives, verified by hand. Commit-prefixed entries apply to the
+# source repository's scanned history; path-only entries below still apply to
+# matching files after a history rewrite. Never suppress a real credential.
 05684d61d60732808c02fe9c176efe2c848d0c55:tests/unit/booth-lead-capture.test.ts:generic-api-key:114
 78392eb68f74cae62ac30912f08009bd52bb891c:.gitleaksignore:generic-api-key:13
 31030a3f7aa08b3387cc7d9a46bc385a65753138:src/app/(admin)/organizer/events/[slug]/promotions/promotions-client.tsx:linkedin-client-secret:105
@@ -24,6 +23,9 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 4566374227853a5cb75479e6a644efeb1cccd325:src/lib/ata-2027-plan-import-core.ts:generic-api-key:28
 681f0ebfafbb9d0a13e42e99192100b31fe748be:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:45
 11903f952e23c24235be8264387b2f58d033b5fe:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:60
+# PR #384: these path-only entries pin migration-ledger fixture checksums. If
+# that fixture's line numbers change, update the entries; a history rewrite
+# does not make them obsolete.
 tests/unit/migration-ledger-literals.ts:discord-api-token:230
 tests/unit/migration-ledger-literals.ts:generic-api-key:109
 tests/unit/migration-ledger-literals.ts:generic-api-key:181
@@ -37,4 +39,5 @@ tests/unit/migration-ledger-literals.ts:generic-api-key:273
 tests/unit/migration-ledger-literals.ts:generic-api-key:405
 57ee7adba2b982cf6abfb8b8c64ae8887ccb56f1:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:278
 ce61986244339293df2cbc4ddbb8b5998d331763:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299
+# Remove only after no fetched ref contains the historical object.
 ee1926e0fbfa762e18c05c8456f9ba97b2e7be51:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299

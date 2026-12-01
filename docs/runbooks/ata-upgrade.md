@@ -66,7 +66,13 @@ During the rehearsal:
 Delete or retire temporary provider resources through the provider's normal
 operator process after evidence is captured.
 
-## 3. Promote
+## 3. Rehearsal cleanup and CLI fallback
+
+After every rehearsal, record sanitized evidence and delete the temporary
+deployment and database branch. For delayed webhooks use the script's CLI path;
+never change build rules or promote it. Unknown or protected hosts stop lookup.
+
+## 4. Promote
 
 Preview the promotion first:
 
@@ -86,9 +92,14 @@ Do not promote when:
 - authentication or the changed user flow was not exercised; or
 - the rollback target is unknown.
 
-## 4. Roll back
+## 5. Roll back
 
 Application rollback means promoting the previous known-good application
 commit. Database migrations are additive and are not rolled back automatically.
 If a release needs a schema correction, ship a new forward migration and
 rehearse it through the same process.
+
+## 6. Compatibility notes
+
+- Save-the-date follows status, not a special slug (#288); announcements require `COMING_SOON` or `PUBLISHED`.
+- Removed tenant social-kit assets and stored URLs are not migrated (#290); host and update them downstream.

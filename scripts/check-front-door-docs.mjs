@@ -11,7 +11,7 @@
  * parsed, a glob that cannot be evaluated, or a path that escapes the
  * repository is a violation. None of those is reported as a pass.
  *
- * Checks README.md, ARCHITECTURE.md, and CONTRIBUTING.md:
+ * Checks README.md, ARCHITECTURE.md, CONTRIBUTING.md, and Markdown under docs/:
  * - a relative link whose target is missing
  * - a backticked repo path that does not exist
  * - an `npm run <key>` whose key is not a script
@@ -22,7 +22,6 @@
  *   The same broken target outside a fence is a violation.
  * - A fence that is still open at end of file is `unclosed-fence`. The tail
  *   was not scanned, so the run fails instead of treating that tail as clean.
- * - A `#anchor` on another file is not checked. The file portion is.
  * - A site-absolute link (`/organizer`) is not a repository file.
  * - A backticked token is a repo path only when it is location-shaped:
  *   it contains `/` and its first segment is a top-level entry (or it
@@ -47,6 +46,12 @@ import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
+const CITED_PATH_FILES = new Set([
+  'DOCUMENTATION.md',
+  'docs/DEPLOYMENT.md',
+  'docs/api/inventory.md',
+  'docs/runbooks/ata-upgrade.md',
+]);
 
 export const README_LINE_LIMIT = 200;
 
@@ -211,16 +216,21 @@ function unclosedFenceLine(text) {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (fence) {
-      if (new RegExp(`^ {0,3}${fence}`).test(line)) fence = null;
+      const close = fenceMarker(line);
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
       continue;
     }
-    const open = /^ {0,3}(```+|~~~+)/.exec(line);
+    const open = fenceMarker(line);
     if (open) {
-      fence = open[1];
+      fence = open;
       openedAt = i + 1;
     }
   }
   return fence ? openedAt : 0;
+}
+
+function fenceMarker(line) {
+  return /^[ \t]*(```+|~~~+)/.exec(line)?.[1] ?? null;
 }
 
 function maskFencesAndInlineCode(text) {
@@ -228,12 +238,13 @@ function maskFencesAndInlineCode(text) {
   let fence = null;
   const masked = lines.map((line) => {
     if (fence) {
-      if (new RegExp(`^ {0,3}${fence}`).test(line)) fence = null;
+      const close = fenceMarker(line);
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
       return ' '.repeat(line.length);
     }
-    const open = /^ {0,3}(```+|~~~+)/.exec(line);
+    const open = fenceMarker(line);
     if (open) {
-      fence = open[1];
+      fence = open;
       return ' '.repeat(line.length);
     }
     return maskInlineCode(line);
@@ -283,12 +294,13 @@ function headingSlugs(text) {
   let fence = null;
   for (const line of lines) {
     if (fence) {
-      if (new RegExp(`^ {0,3}${fence}`).test(line)) fence = null;
+      const close = fenceMarker(line);
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
       continue;
     }
-    const open = /^ {0,3}(```+|~~~+)/.exec(line);
+    const open = fenceMarker(line);
     if (open) {
-      fence = open[1];
+      fence = open;
       continue;
     }
     const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
@@ -324,7 +336,11 @@ function classifyUrl(raw) {
   if (query >= 0) cut = Math.min(cut, query);
   const filePart = decoded.slice(0, cut);
   if (filePart === '') return { kind: 'anchor', anchor: decoded.slice(hash + 1) };
-  return { kind: 'file', file: filePart };
+  return {
+    kind: 'file',
+    file: filePart,
+    anchor: hash >= 0 ? decoded.slice(hash + 1) : null,
+  };
 }
 
 function checkLinks(root, file, text) {
@@ -392,19 +408,37 @@ function checkLinks(root, file, text) {
       violations.push(
         violation(code, file, line, `${classified.file} (${resolved.detail})`)
       );
+      continue;
+    }
+    if (classified.anchor && classified.file.endsWith('.md')) {
+      let targetText;
+      try {
+        targetText = readFileSync(resolve(fromDir, classified.file), 'utf8');
+      } catch (error) {
+        violations.push(
+          violation('missing-doc', file, line, `cannot read ${classified.file}: ${error.code || error.message}`)
+        );
+        continue;
+      }
+      const slug = githubSlug(classified.anchor);
+      if (!slug || !headingSlugs(targetText).has(slug)) {
+        violations.push(
+          violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`)
+        );
+      }
     }
   }
   return violations;
 }
 
-function markdownFilesUnder(root, rel = '') {
+function markdownFilesUnder(root, rel = '', filePattern = /\.md$/) {
   const dir = join(root, rel);
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const child = rel ? `${rel}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
-      files.push(...markdownFilesUnder(root, child));
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      files.push(...markdownFilesUnder(root, child, filePattern));
+    } else if (entry.isFile() && filePattern.test(entry.name)) {
       files.push(child);
     }
   }
@@ -413,7 +447,12 @@ function markdownFilesUnder(root, rel = '') {
 
 export function checkRepositoryMarkdownLinks(root) {
   const rootFiles = readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith('.md') &&
+        !FRONT_DOOR_FILES.includes(entry.name)
+    )
     .map((entry) => entry.name);
   const docsDir = join(root, 'docs');
   const docsFiles = existsSync(docsDir) && statSync(docsDir).isDirectory()
@@ -421,7 +460,15 @@ export function checkRepositoryMarkdownLinks(root) {
     : [];
   const violations = [];
   for (const file of [...rootFiles, ...docsFiles].sort()) {
-    const text = readFileSync(join(root, file), 'utf8');
+    let text;
+    try {
+      text = readFileSync(join(root, file), 'utf8');
+    } catch (error) {
+      violations.push(
+        violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`)
+      );
+      continue;
+    }
     const openFence = unclosedFenceLine(text);
     if (openFence !== 0) {
       violations.push(
@@ -434,8 +481,84 @@ export function checkRepositoryMarkdownLinks(root) {
       );
     }
     violations.push(...checkLinks(root, file, text));
+    if (CITED_PATH_FILES.has(file)) {
+      violations.push(...checkExactRepoCitations(root, file, text));
+    }
   }
+  violations.push(...checkSourceRunbookCitations(root));
   return { ok: violations.length === 0, violations };
+}
+
+function checkExactRepoCitations(root, file, text) {
+  const violations = [];
+  const topLevel = topLevelNames(root);
+  if (topLevel.error) return violations;
+  for (const span of inlineCodeSpans(text)) {
+    const path = span.content.trim().replace(/:\d+(?::\d+)?$/, '').replace(/\/$/, '');
+    const first = path.split('/')[0];
+    if (
+      !path.includes('/') ||
+      !topLevel.has(first) ||
+      /[<>{}*?…]/.test(path)
+    ) {
+      continue;
+    }
+    const resolved = resolveRepoPath(root, root, path);
+    if (!resolved.ok) {
+      violations.push(
+        violation('missing-repo-path', file, lineAt(text, span.index), `${path} (${resolved.detail})`)
+      );
+    }
+  }
+  return violations;
+}
+
+function checkSourceRunbookCitations(root) {
+  const violations = [];
+  const sourceFiles = ['src', 'scripts'].flatMap((dir) =>
+    existsSync(join(root, dir))
+      ? markdownFilesUnder(root, dir, /^(?!.*\.test\.).*\.(?:ts|tsx|mjs|js)$/)
+      : []
+  ).filter((file) => !file.startsWith('src/generated/'));
+  for (const file of sourceFiles) {
+    const text = readFileSync(join(root, file), 'utf8');
+    for (const [index, sourceLine] of text.split('\n').entries()) {
+      for (const match of sourceLine.matchAll(/\brunbook\s*:\s*["'](docs\/[^"'#]+\.md)(?:#([^"']+))?["']/g)) {
+        const resolved = resolveRepoPath(root, root, match[1]);
+        if (!resolved.ok) {
+          violations.push(violation('missing-repo-path', file, index + 1, match[1]));
+        } else if (match[2]) {
+          const target = readFileSync(join(root, match[1]), 'utf8');
+          if (!headingSlugs(target).has(githubSlug(match[2]))) {
+            violations.push(
+              violation('missing-doc-section', file, index + 1, `${match[1]} is missing heading #${match[2]}`)
+            );
+          }
+        }
+      }
+      for (const match of sourceLine.matchAll(/((?:docs\/runbooks\/)?[\w-]+\.md)\s+§(\d+)/g)) {
+        const candidates = match[1].startsWith('docs/')
+          ? [match[1]]
+          : [`docs/runbooks/${match[1]}`, `docs/${match[1]}`, match[1]];
+        const runbook = candidates.find(
+          (candidate) => resolveRepoPath(root, root, candidate).ok
+        ) ?? candidates[0];
+        const resolved = resolveRepoPath(root, root, runbook);
+        if (!resolved.ok) {
+          violations.push(violation('missing-repo-path', file, index + 1, runbook));
+          continue;
+        }
+        const target = readFileSync(join(root, runbook), 'utf8');
+        const heading = new RegExp(`^##[ \\t]+${match[2]}(?:\\.|[ \\t])`, 'm');
+        if (!heading.test(target)) {
+          violations.push(
+            violation('missing-doc-section', file, index + 1, `${runbook} is missing heading §${match[2]}`)
+          );
+        }
+      }
+    }
+  }
+  return violations;
 }
 
 /**
@@ -505,13 +628,14 @@ function inlineCodeSpans(text) {
     const line = lines[lineIndex];
     const newline = lineIndex === lines.length - 1 ? 0 : 1;
     if (fence) {
-      if (line.startsWith(fence)) fence = null;
+      const close = fenceMarker(line);
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
       offset += line.length + newline;
       continue;
     }
-    const open = /^(```+|~~~+)/.exec(line);
+    const open = fenceMarker(line);
     if (open) {
-      fence = open[1];
+      fence = open;
       offset += line.length + newline;
       continue;
     }
@@ -770,14 +894,9 @@ function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const frontDoor = checkFrontDoorDocs(root);
   const repositoryLinks = checkRepositoryMarkdownLinks(root);
-  const duplicateKeys = new Set(
-    frontDoor.violations.map((item) => `${item.code}:${item.file}:${item.line}:${item.detail}`)
-  );
   const violations = [
     ...frontDoor.violations,
-    ...repositoryLinks.violations.filter(
-      (item) => !duplicateKeys.has(`${item.code}:${item.file}:${item.line}:${item.detail}`)
-    ),
+    ...repositoryLinks.violations,
   ];
   const result = { ok: violations.length === 0, violations };
   if (result.ok) {

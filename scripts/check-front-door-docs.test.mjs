@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -114,6 +115,42 @@ test('a missing relative link in a nested documentation file fails', () => {
   }
 });
 
+test('a backticked missing path in a nested documentation file fails', () => {
+  const root = writeFixture({
+    'DOCUMENTATION.md': '# Reference\n\nSee `scripts/does-not-exist.mjs`.\n',
+    'scripts/existing.mjs': '// fixture\n',
+  });
+  try {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('missing-repo-path'), JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a cross-file heading and a source runbook citation must exist', () => {
+  const root = writeFixture({
+    'docs/runbook.md': '# Runbook\n\n## Existing step\n',
+    'docs/guide.md': '[Missing step](./runbook.md#missing-step)\n',
+    'src/check.ts':
+      'export const check = { runbook: "docs/runbook.md#missing-step" };\n' +
+      '// docs/runbooks/runbook.md §9\n',
+    'docs/runbooks/runbook.md': '# Runbook\n\n## 1. Existing step\n',
+  });
+  try {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.equal(result.ok, false);
+    assert.equal(
+      result.violations.filter((item) => item.detail.includes('missing heading')).length,
+      3,
+      JSON.stringify(result.violations)
+    );
+  } finally {
+    cleanup(root);
+  }
+});
+
 test('a relative link with an anchor still requires the file', () => {
   const readme = `# Hi\n\n[Gone](./no-such-file.md#section)\n\n${QUICK}`;
   const root = writeFixture({ 'README.md': readme });
@@ -196,11 +233,44 @@ test('a broken link inside a fence is not a link; the same link outside is', () 
 });
 
 test('an indented fenced example is not parsed as a link', () => {
-  const readme = `# Hi\n\n  \`\`\`md\n  [Example](./no-such-file.md)\n  \`\`\`\n\n${QUICK}`;
-  const root = writeFixture({ 'README.md': readme });
+  const readme = `# Hi\n\n    \`\`\`md\n    [Example](./no-such-file.md)\n    \`\`\`\n\n${QUICK}`;
+  const root = writeFixture({
+    'README.md': readme,
+    'docs/tabbed.md': '\t```md\n\t[Example](./no-such-file.md)\n\t```\n',
+  });
   try {
     const result = checkRepositoryMarkdownLinks(root);
     assert.equal(result.ok, true, JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('the repository pass leaves front-door files to the richer front-door pass', () => {
+  const root = writeFixture({ 'README.md': `# Hi\n\n${QUICK}\n\`\`\`md\n` });
+  try {
+    assert.equal(codes(checkFrontDoorDocs(root)).filter((code) => code === 'unclosed-fence').length, 1);
+    assert.equal(
+      checkRepositoryMarkdownLinks(root).violations.some((item) => item.file === 'README.md'),
+      false
+    );
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('an unreadable nested Markdown file is a finding instead of an exception', () => {
+  const root = writeFixture({ 'docs/unreadable.md': '# Unreadable\n' });
+  chmodSync(join(root, 'docs/unreadable.md'), 0o000);
+  try {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.violations.some(
+        (item) => item.code === 'missing-doc' && item.file === 'docs/unreadable.md'
+      ),
+      JSON.stringify(result.violations)
+    );
   } finally {
     cleanup(root);
   }

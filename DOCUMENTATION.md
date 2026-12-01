@@ -8,7 +8,7 @@
 > question.**
 >
 > Verified wrong as of 2026-07-27:
-> - Documents admin pages under `src/app/(admin)/admin/` — **that directory does
+> - Documents admin pages under “src/app/(admin)/admin/” — **that directory does
 >   not exist.** The real surface is `src/app/(admin)/organizer/`; `/admin`
 >   308-redirects (`next.config.ts`).
 > - Documents a `NetworkingProfile` model with **zero matches** in
@@ -832,7 +832,7 @@ API keys can be **event-scoped** (only access a single event) or **global** (`ev
 
 ### Admin Pages
 
-All admin pages live under `src/app/(admin)/admin/` and require the `admin` role.
+All admin pages live under `src/app/(admin)/organizer/` and require the `admin` role.
 
 | # | Page | Path | Purpose |
 |---|---|---|---|
@@ -995,7 +995,7 @@ The event settings page (`/admin/events/[slug]/settings`) provides 10 tabs:
 
 ## 5. Public Pages
 
-All public pages are under `src/app/(public)/[eventSlug]/` and require no authentication.
+All public pages are under `src/app/(public)/events/[eventSlug]/` and require no authentication.
 
 | Page | Path | Description |
 |---|---|---|
@@ -1759,7 +1759,7 @@ Note: Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-ev
 
 Conference OS supports subdomain-based routing where each event gets its own subdomain: `event-slug.conference-os.com`.
 
-Configured in `next.config.mjs`:
+Configured in `next.config.ts`:
 
 ```javascript
 async rewrites() {
@@ -1792,7 +1792,7 @@ For individual event domains (e.g. `myconference2026.com`):
 
 1. Add the custom domain in Vercel project settings.
 2. Set up DNS A/CNAME records pointing to Vercel.
-3. Add an additional rewrite rule in `next.config.mjs` mapping the domain to the event slug.
+3. Add an additional rewrite rule in `next.config.ts` mapping the domain to the event slug.
 
 ---
 
