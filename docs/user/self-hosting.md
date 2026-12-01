@@ -14,7 +14,28 @@ The bootstrap contract requires:
 - `NEXT_PUBLIC_APP_URL` for the installation's canonical HTTPS origin.
 
 Protected pages require valid Clerk configuration. In production,
-`SECRETS_ENCRYPTION_KEY` is also a hard boot requirement. Stripe, Resend,
+`SECRETS_ENCRYPTION_KEY` is also a hard boot requirement, as is a shared signing
+secret (`NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`). Production includes any runtime
+with `NODE_ENV=production`, `VERCEL_ENV=production`, or
+`NEXT_PUBLIC_APP_ENV=production`, including self-hosted `next start`. Generate
+the encryption key with `openssl rand -base64 32`, and generate a separate random
+signing secret. Preserve the encryption key with your recoverable backups.
+Missing or invalid encryption material stops boot and sensitive writes; missing
+signing material stops Node server boot and capability issuance. Public built-in
+signing values are never used in production. `CONFIRMATION_TOKEN_SECRET` and
+`EVENT_ACCESS_SECRET` optionally override the shared secret for those features.
+
+For local development only, the explicit opt-out is `NODE_ENV=development npm run dev`
+with neither deployment environment marked production. It permits missing encryption
+keys and development signing values. Never use that mode for a hosted installation.
+`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` cannot bypass production validation.
+Local production builds and previews also need keys when `NODE_ENV=production`;
+use disposable random keys for disposable data, and keep them consistent between
+build and start. Existing ciphertext needs its original key. See the
+[answer re-seal procedure](../runbooks/field-encryption.md#registration-answer-row-binding-534)
+for upgrading older answers without a schema change.
+
+ Stripe, Resend,
 Anthropic, Slack, ESP, webinar, ads, UploadThing, SMS, and other provider
 integrations are optional and must degrade safely when unset.
 

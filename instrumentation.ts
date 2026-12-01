@@ -15,12 +15,14 @@ import { assertSecretsEncryptionKey } from "./src/lib/secrets-encryption-key-gua
 export async function register(): Promise<void> {
   // Issue #637: fail production boot if SECRETS_ENCRYPTION_KEY is missing or
   // invalid so sealSecret/sealField cannot silently store plaintext. No-ops
-  // outside production (VERCEL_ENV / NEXT_PUBLIC_APP_ENV).
+  // outside production (NODE_ENV / VERCEL_ENV / NEXT_PUBLIC_APP_ENV).
   assertSecretsEncryptionKey();
 
   // Content pack is Node-only. Edge middleware does not read it. A pack that
   // cannot be parsed fails Node boot instead of serving neutral content.
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { assertSigningSecrets } = await import("./src/lib/hmac-signing-secret");
+    assertSigningSecrets();
     const { assertContentPackLoads } = await import("./src/lib/content-pack-load");
     assertContentPackLoads();
   }

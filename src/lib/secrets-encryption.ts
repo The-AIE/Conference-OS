@@ -11,6 +11,8 @@
  * configured; field-encryption shares the same key and format.
  */
 
+import { assertSecretsEncryptionKey } from '@/lib/secrets-encryption-key-guard';
+
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const SECRETS_ENCRYPTION_PREFIX = 'enc:v1:';
@@ -181,22 +183,19 @@ export function openSecret(
  * When unset (local/dev), stores plaintext so non-prod still works; production
  * bootstrap requires the key so this branch should not ship live.
  *
- * Idempotent for already-sealed values with the same AAD: re-encrypts only
- * plaintext inputs so callers can pass either form safely.
+ * Caller input is always plaintext, including strings that resemble ciphertext.
  */
 export function sealSecret(plaintext: string, aad?: string): string {
-  if (isEncryptedSecret(plaintext)) {
-    // Already sealed — re-open then re-seal so AAD/key rotation can be applied
-    // by callers that intentionally pass ciphertext. For normal write paths
-    // plaintext is the only expected input.
-    const opened = decryptSecret(plaintext, aad);
-    return encryptSecret(opened, aad);
-  }
-
-  if (!isSecretsEncryptionConfigured()) {
+  assertSecretsEncryptionKey();
+  if (!resolveSecretsEncryptionKey()) {
     return plaintext;
   }
   return encryptSecret(plaintext, aad);
+}
+
+/** Explicit maintenance operation on trusted stored ciphertext; never use on request input. */
+export function resealSecret(stored: string, sourceAad?: string, targetAad = sourceAad): string {
+  return encryptSecret(decryptSecret(stored, sourceAad), targetAad);
 }
 
 /**

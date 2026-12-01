@@ -33,18 +33,18 @@ Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
 OAuth tokens / webhooks / contract URLs: those writers store plaintext when
 the key is unset. **Lead contact PII writes fail closed** (throw) when the
 key is missing, unless the explicit local/dev flag
-`ALLOW_PLAINTEXT_PII_DEV=1` is set and neither `VERCEL_ENV` nor `NODE_ENV`
+`ALLOW_PLAINTEXT_PII_DEV=1` is set and none of `VERCEL_ENV`, `NEXT_PUBLIC_APP_ENV`, or `NODE_ENV`
 is `production`. Do not reuse
-`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` for that (it only bypasses the boot
-guard). Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
+`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
 flag is ignored when a production predicate holds.
 
 Production builds and boot hard-assert the key via
 `scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
 `instrumentation.ts`) so encryption cannot silently fall back to plaintext
-when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production` (issue #637).
-`NODE_ENV` alone is not treated as production. Emergency break-glass:
-`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` (never leave set on a real deploy).
+when `NODE_ENV`, `VERCEL_ENV`, or `NEXT_PUBLIC_APP_ENV` is `production` (#534).
+There is no production missing-key bypass. For local development only,
+`NODE_ENV=development npm run dev` may omit the key when neither deployment
+environment is marked production.
 
 ## Wire format
 
@@ -211,3 +211,44 @@ JSON field seal/open.
 - BoothStaffToken.tokenHash is one-way (F-39 / #1249); not a sealField field
 - `CeParticipantProfile.licenseIdsJson` (no CE write consumer yet)
 - Production data backfill job for legacy plaintext dietary/accessibility rows
+
+
+## Registration answer row binding (#534)
+
+New sensitive answers use `enc:v1:row:<payload>`; the AES-GCM AAD includes
+`RegistrationAnswer.value.sensitive` and a JSON tuple of registration and question
+IDs. Reads of this format never retry with the old field-only AAD. Existing
+`enc:v1:<payload>` answers remain readable under the old AAD. Only questions
+classified sensitive are decrypted. Changing a sensitive question's label to a
+non-sensitive label stops decryption; preserve that classification during maintenance.
+Malformed sensitive cells appear blank in answer reports and are omitted from the
+special-needs roster; other rows still work. Data-subject exports fail closed on
+corrupt sensitive ciphertext. New answers beginning with `enc:v1:` are rejected.
+
+`sealSecret` now treats every input as literal plaintext. Maintenance code that
+intentionally opens trusted ciphertext must use `resealSecret(stored, oldAad, newAad)`
+explicitly. It uses the currently configured key; it does not rotate keys by itself.
+
+### Re-seal existing registration answers without a schema change
+
+An operator must retain a recoverable backup and the existing encryption key,
+then run a maintenance job with that key. Do not change the key for this operation.
+Read answers with `registrationId`, `questionId`, and `question.label`; select only
+sensitive questions using `isSensitiveRegistrationQuestionLabel`. For each answer:
+
+1. Call `resealRegistrationAnswerValue(row.value, row)` from
+   `src/lib/registration-answer-encryption.ts` (server-only; a standalone TS job
+   needs the `react-server` Node condition).
+2. Check that `openRegistrationAnswerValue(newValue, row)` equals the opened old
+   value before writing. Process bounded batches and verify a dry run first.
+3. Inside a transaction, use that transaction's `registrationAnswer.updateMany`
+   with `where: { id: row.id, value: { equals: row.value } }` and
+   `data: { value: newValue }`. A zero count means the row changed; re-read it.
+4. Stop and investigate any decrypt or shape failure without logging answers,
+   ciphertext, keys, or subject identifiers. Check completion by aggregate counts.
+
+The helper accepts legacy plaintext, field-bound ciphertext, and already row-bound
+ciphertext. It rejects reserved-prefix plaintext and unexpected value shapes.
+Until the old ciphertext is re-sealed, it still has its original field-only binding;
+the new write path rejects its submission as an answer. No data backfill is run by
+the application at boot, and this change does not require a Prisma migration.

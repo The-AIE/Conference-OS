@@ -6,13 +6,13 @@
 /**
  * Resolve signing keys in preference order, allowing a public development fallback only outside
  * production auth environments and otherwise failing closed. Determine production through
- * VERCEL_ENV or NEXT_PUBLIC_APP_ENV rather than NODE_ENV alone, and never expose secret values in
+ * NODE_ENV, VERCEL_ENV, or NEXT_PUBLIC_APP_ENV, and never expose secret values in
  * errors or logs.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { isProductionAuthEnvironment } from "@/lib/clerk-production-keys";
+import { isProductionSecretsEnvironment } from "@/lib/secrets-encryption-key-guard";
 
 /** Env bag for pure resolution — accepts process.env or a test fixture. */
 export type SigningSecretEnv = Readonly<Record<string, string | undefined>>;
@@ -24,7 +24,7 @@ export type SigningSecretEnv = Readonly<Record<string, string | undefined>>;
  * @param devFallback - Public literal for local/dev only; never used in prod auth env.
  * @param env - Env bag (defaults to process.env).
  * @returns The resolved secret string.
- * @throws When no key is set and `isProductionAuthEnvironment(env)` is true.
+ * @throws When no key is set and `isProductionSecretsEnvironment(env)` is true.
  */
 export function resolveSigningSecret(
   envKeys: string[],
@@ -36,7 +36,7 @@ export function resolveSigningSecret(
     if (value) return value;
   }
 
-  if (isProductionAuthEnvironment(env)) {
+  if (isProductionSecretsEnvironment(env)) {
     const primary = envKeys[0] ?? "(none)";
     const fallbacks = envKeys.slice(1);
     const fallbackNote =
@@ -52,6 +52,11 @@ export function resolveSigningSecret(
   }
 
   return devFallback;
+}
+
+/** Require a shared signing secret at boot; feature-specific overrides remain optional. */
+export function assertSigningSecrets(env: SigningSecretEnv = process.env): void {
+  resolveSigningSecret(['NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'], 'local-development-only', env);
 }
 
 /**

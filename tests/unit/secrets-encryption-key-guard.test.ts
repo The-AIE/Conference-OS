@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import * as scriptGuard from "../../scripts/secrets-encryption-key-guard.mjs";
 import { randomBytes } from "node:crypto";
 import {
   KEY_LENGTH,
@@ -69,20 +70,20 @@ describe("secrets-encryption-key-guard (#637)", () => {
     }
   });
 
-  it("escape hatch allows missing key in production", () => {
+  it("escape hatch cannot bypass a production key requirement (#534)", () => {
     const env = {
       VERCEL_ENV: "production",
       ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: "1",
     };
-    expect(validateSecretsEncryptionKey(env)).toBeNull();
-    expect(() => assertSecretsEncryptionKey(env)).not.toThrow();
+    expect(validateSecretsEncryptionKey(env)).toMatch(/SECRETS_ENCRYPTION_KEY/);
+    expect(() => assertSecretsEncryptionKey(env)).toThrow(/SECRETS_ENCRYPTION_KEY/);
   });
 
-  it("NODE_ENV=production alone does not trigger assert", () => {
+  it("NODE_ENV=production alone requires an encryption key (#534)", () => {
     const env = { NODE_ENV: "production" };
-    expect(isProductionSecretsEnvironment(env)).toBe(false);
-    expect(validateSecretsEncryptionKey(env)).toBeNull();
-    expect(() => assertSecretsEncryptionKey(env)).not.toThrow();
+    expect(isProductionSecretsEnvironment(env)).toBe(true);
+    expect(validateSecretsEncryptionKey(env)).toMatch(/SECRETS_ENCRYPTION_KEY/);
+    expect(() => assertSecretsEncryptionKey(env)).toThrow(/SECRETS_ENCRYPTION_KEY/);
   });
 
   it("NEXT_PUBLIC_APP_ENV=production also triggers", () => {
@@ -93,4 +94,26 @@ describe("secrets-encryption-key-guard (#637)", () => {
       /SECRETS_ENCRYPTION_KEY/,
     );
   });
+});
+
+
+it('pins the missing-key operator message and rejects all production bypasses (#534)', () => {
+  const expected = 'Production refuses unset SECRETS_ENCRYPTION_KEY so PII encryption cannot silently fall back to plaintext (issue #637). Set it to the base64 encoding of 32 random bytes (openssl rand -base64 32). For local development only, use NODE_ENV=development with npm run dev. Production has no missing-key bypass.';
+  for (const marker of ['NODE_ENV', 'VERCEL_ENV', 'NEXT_PUBLIC_APP_ENV']) {
+    expect(validateSecretsEncryptionKey({ [marker]: 'production', ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: '1' })).toBe(expected);
+  }
+  expect(validateSecretsEncryptionKey({ NODE_ENV: 'development' })).toBeNull();
+});
+
+
+it('the build guard rejects the same production environments as the runtime guard (#534)', () => {
+  for (const marker of ['NODE_ENV', 'VERCEL_ENV', 'NEXT_PUBLIC_APP_ENV']) {
+    const missing = { [marker]: 'production', ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: '1' };
+    expect(scriptGuard.isProductionSecretsEnvironment(missing)).toBe(true);
+    expect(() => scriptGuard.assertSecretsEncryptionKey(missing)).toThrow(/SECRETS_ENCRYPTION_KEY/);
+    expect(scriptGuard.validateSecretsEncryptionKey(missing)).toBe(validateSecretsEncryptionKey(missing));
+    const configured = { ...missing, SECRETS_ENCRYPTION_KEY: validKeyB64() };
+    expect(() => scriptGuard.assertSecretsEncryptionKey(configured)).not.toThrow();
+  }
+  expect(() => scriptGuard.assertSecretsEncryptionKey({ NODE_ENV: 'development' })).not.toThrow();
 });

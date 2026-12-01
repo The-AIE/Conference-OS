@@ -16,6 +16,7 @@ import {
   openSecret,
   sealSecret,
   secretsEqual,
+  resealSecret,
 } from '@/lib/secrets-encryption';
 
 const PLAIN_WEBHOOK =
@@ -40,6 +41,22 @@ describe('secrets-encryption', () => {
     } else {
       process.env.SECRETS_ENCRYPTION_KEY = original;
     }
+  });
+
+  it('seals caller ciphertext as literal input without decrypting it (#534)', () => {
+    setTestKey();
+    const stolen = encryptSecret('private original', SECRET_AAD.SLACK_WEBHOOK_URL);
+    const written = sealSecret(stolen, SECRET_AAD.SLACK_WEBHOOK_URL);
+    expect(openSecret(written, SECRET_AAD.SLACK_WEBHOOK_URL)).toBe(stolen);
+    expect(openSecret(sealSecret('enc:v1:AAAA', 'other'), 'other')).toBe('enc:v1:AAAA');
+  });
+
+  it('explicitly re-seals trusted stored ciphertext under new AAD (#534)', () => {
+    setTestKey();
+    const stored = encryptSecret('private value', 'old-field');
+    const resealed = resealSecret(stored, 'old-field', 'new-field');
+    expect(openSecret(resealed, 'new-field')).toBe('private value');
+    expect(() => openSecret(resealed, 'old-field')).toThrow();
   });
 
   it('reports configured only when a valid 32-byte key is set', () => {

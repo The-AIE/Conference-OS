@@ -4,24 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Production hard-assert for SECRETS_ENCRYPTION_KEY (issue #637).
- *
- * sealSecret / sealField intentionally store plaintext when the key is unset
- * (local-dev affordance). Production builds and boot must fail closed so PII
- * encryption cannot silently no-op.
- *
- * Production detection matches scripts/bootstrap.ts:
- *   VERCEL_ENV === "production" || NEXT_PUBLIC_APP_ENV === "production"
- * NODE_ENV alone is NOT production (local `next build` sets it).
- *
- * Escape hatch: ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 — emergency
- * break-glass only; never leave set on a real production deploy.
- *
- * NEVER return, log, or include key material in error messages.
- */
-
-/** AES-256 key size in bytes (openssl rand -base64 32). */
+/** Require a valid encryption key in every production runtime, including self-hosted Node. */
 export const KEY_LENGTH = 32;
 
 /**
@@ -30,6 +13,7 @@ export const KEY_LENGTH = 32;
  */
 export function isProductionSecretsEnvironment(env = process.env) {
   return (
+    env.NODE_ENV === "production" ||
     env.VERCEL_ENV === "production" ||
     env.NEXT_PUBLIC_APP_ENV === "production"
   );
@@ -88,11 +72,6 @@ export function validateSecretsEncryptionKey(env = process.env) {
     return null;
   }
 
-  // Emergency break-glass only — do not leave set on real production deploys.
-  if (env.ALLOW_MISSING_SECRETS_ENCRYPTION_KEY === "1") {
-    return null;
-  }
-
   const decoded = decodeSecretsEncryptionKeyBytes(env.SECRETS_ENCRYPTION_KEY);
 
   if (decoded.ok) {
@@ -104,7 +83,7 @@ export function validateSecretsEncryptionKey(env = process.env) {
       "Production refuses unset SECRETS_ENCRYPTION_KEY so PII encryption " +
       "cannot silently fall back to plaintext (issue #637). Set it to the " +
       "base64 encoding of 32 random bytes (openssl rand -base64 32). " +
-      "Local/dev may omit the key; NODE_ENV alone is not treated as production."
+      "For local development only, use NODE_ENV=development with npm run dev. Production has no missing-key bypass."
     );
   }
 
@@ -125,7 +104,7 @@ export function validateSecretsEncryptionKey(env = process.env) {
 
 /**
  * Throw when production would run without a valid SECRETS_ENCRYPTION_KEY.
- * No-ops outside production (and when the escape hatch is set).
+ * No-ops outside production.
  *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
  */

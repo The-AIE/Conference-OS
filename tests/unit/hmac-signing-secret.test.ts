@@ -78,12 +78,8 @@ describe("resolveSigningSecret (#852)", () => {
     ).toThrow(/PRIMARY_SECRET/);
   });
 
-  it("does NOT throw when NODE_ENV=production alone (not auth production)", () => {
-    expect(
-      resolveSigningSecret([...KEYS], DEV_FALLBACK, {
-        NODE_ENV: "production",
-      }),
-    ).toBe(DEV_FALLBACK);
+  it("rejects public fallback when NODE_ENV=production alone (#534)", () => {
+    expect(() => resolveSigningSecret([...KEYS], DEV_FALLBACK, { NODE_ENV: "production" })).toThrow(/PRIMARY_SECRET/);
   });
 
   it("does not include secret material in the error message", () => {

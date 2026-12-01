@@ -8,12 +8,15 @@ import { randomBytes } from 'node:crypto';
 import {
   SECRETS_ENCRYPTION_PREFIX,
   isEncryptedSecret,
+  sealJsonField,
+  FIELD_AAD,
 } from '@/lib/field-encryption';
 import { isSensitiveRegistrationQuestionLabel } from '@/lib/registration-questions';
 import {
   openRegistrationAnswerValue,
   sealRegistrationAnswerValue,
   toRegistrationAnswerCreateRows,
+  resealRegistrationAnswerValue,
 } from '@/lib/registration-answer-encryption';
 
 const context = { registrationId: 'reg_1', questionId: 'q_diet', question: { label: 'Dietary needs' } };
@@ -35,6 +38,25 @@ describe('registration answer encryption (#95)', () => {
     } else {
       process.env.SECRETS_ENCRYPTION_KEY = original;
     }
+  });
+
+  it('binds new ciphertext to both registration and question ids (#534)', () => {
+    setTestKey();
+    const [row] = toRegistrationAnswerCreateRows(context.registrationId,
+      [{ questionId: context.questionId, value: 'private answer' }],
+      [{ id: context.questionId, label: context.question.label }]);
+    expect(openRegistrationAnswerValue(row!.value, context)).toBe('private answer');
+    expect(() => openRegistrationAnswerValue(row!.value, { ...context, registrationId: 'reg_other' })).toThrow();
+    expect(() => openRegistrationAnswerValue(row!.value, { ...context, questionId: 'q_other' })).toThrow();
+  });
+
+  it('reads legacy field-bound ciphertext and explicitly re-seals it to its row (#534)', () => {
+    setTestKey();
+    const legacy = sealJsonField('legacy answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+    expect(openRegistrationAnswerValue(legacy, context)).toBe('legacy answer');
+    const migrated = resealRegistrationAnswerValue(legacy, context);
+    expect(openRegistrationAnswerValue(migrated, context)).toBe('legacy answer');
+    expect(() => openRegistrationAnswerValue(migrated, { ...context, questionId: 'other' })).toThrow();
   });
 
   it('classifies dietary and accessibility labels as sensitive, not t-shirt', () => {
@@ -62,7 +84,7 @@ describe('registration answer encryption (#95)', () => {
   it('seals sensitive answers when key is set and dual-reads them open', () => {
     setTestKey();
     const plain = 'Severe peanut allergy; epinephrine';
-    const sealed = sealRegistrationAnswerValue(plain, 'Dietary requirements');
+    const sealed = sealRegistrationAnswerValue(plain, 'Dietary requirements', context);
     expect(typeof sealed).toBe('string');
     expect(isEncryptedSecret(sealed as string)).toBe(true);
     expect((sealed as string).startsWith(SECRETS_ENCRYPTION_PREFIX)).toBe(true);
@@ -73,7 +95,7 @@ describe('registration answer encryption (#95)', () => {
   it('does not seal non-sensitive answers', () => {
     setTestKey();
     const plain = 'XL';
-    const stored = sealRegistrationAnswerValue(plain, 'T-shirt size');
+    const stored = sealRegistrationAnswerValue(plain, 'T-shirt size', context);
     expect(stored).toBe('XL');
     expect(isEncryptedSecret(stored as string)).toBe(false);
   });
@@ -112,7 +134,7 @@ describe('registration answer encryption (#95)', () => {
   it('stores plaintext when encryption key is unset (local/dev dual-write)', () => {
     const sealed = sealRegistrationAnswerValue(
       'kosher meals',
-      'Meal / dietary needs'
+      'Meal / dietary needs', context
     );
     // sealJsonField without key returns plaintext JSON text for objects;
     // for strings it may return the string itself via sealSecret behavior.

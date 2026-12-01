@@ -26,11 +26,9 @@ import { isProductionSecretsEnvironment } from "@/lib/secrets-encryption-key-gua
 export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
 
 /**
- * Explicit local/dev escape hatch for Lead PII writes when the key is
- * missing. Honored only when neither VERCEL_ENV nor NEXT_PUBLIC_APP_ENV
- * is `production` (`isProductionSecretsEnvironment`; NODE_ENV alone is
- * not production). Do not reuse ALLOW_MISSING_SECRETS_ENCRYPTION_KEY
- * (that only bypasses the boot guard).
+ * Explicit local/dev escape hatch for Lead PII writes when the key is missing.
+ * Honored only when NODE_ENV, VERCEL_ENV, and NEXT_PUBLIC_APP_ENV are all non-production.
+ * ALLOW_MISSING_SECRETS_ENCRYPTION_KEY does not bypass production validation.
  */
 export const ALLOW_PLAINTEXT_PII_DEV = "ALLOW_PLAINTEXT_PII_DEV";
 
