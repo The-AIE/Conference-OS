@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { execFileSync, spawn } from "node:child_process";
+import type * as ChildProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ import { createDefaultStampClient, productionPrismaDatabaseUrl } from "../../scr
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
 import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
 vi.mock("node:child_process", async (importOriginal) => ({
-  ...await importOriginal<typeof import("node:child_process")>(), spawn: vi.fn(),
+  ...await importOriginal<typeof ChildProcess>(), spawn: vi.fn(),
 }));
 vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({
   ...await importOriginal<typeof LedgerRenames>(),
