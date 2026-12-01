@@ -56,7 +56,7 @@ export const FIELD_AAD = {
 
   // ── Registration dietary / special-needs answers (I-14) ──
   // Stored in RegistrationAnswer.value (Json). Seal the JSON-serialized
-  // answer string under this AAD when the question is classified sensitive.
+  // answer under this legacy AAD; new answers extend it with registration/question IDs.
   REGISTRATION_ANSWER_SENSITIVE: 'RegistrationAnswer.value.sensitive',
 
   // Booth scanning credentials use one-way SHA-256 tokenHash storage rather than reversible sealing.
@@ -108,7 +108,7 @@ export function bindLeadFieldAad(fieldAad: string, tenantId: string): string {
  * Seal a UTF-8 field for persistence.
  * - null/undefined → null
  * - '' → '' (never sealed; keeps disconnect/truthiness semantics)
- * - already sealed → re-sealed under the given AAD when key is set
+ * - ciphertext-shaped input → encrypted as literal text; never decrypted on write
  * - plaintext → enc:v1:… when key is set; plaintext when not (local/dev)
  */
 export function sealField(

@@ -490,3 +490,18 @@ runs the public exporter against migrated PostgreSQL with a one-connection appli
 The database proof covers direct email, verified account, owned-parent, outgoing-edge, ordinary actor and historical receipt paths with synthetic rows. It compares exact per-model counts, JSON/CSV output, stored source rows and new keyed receipts, repeats the export, and commits a transfer plus insertion between snapshot discovery and hydration. It also checks live DSAR index validity/definitions and both natural and forced index plans on an analyzed newsletter table. The unit parity suite exercises all 52 personal model policies; the PostgreSQL proof uses representative models and does not claim every model or database locale was tested. The identity provider is substituted with fixed verified account evidence; provider networking is outside this proof.
 
 Foreign rows and strict/shared fields must not contribute foreign identifiers. Subject-authored text and JSON follow the declared verbatim policy, so the tests do not establish universal absence of third-party details from authored content. The artifact and operator guide disclose this limit.
+
+### Local production servers (#534)
+
+`npm start` / `next start` and `node verification/cli.mjs launch` require valid `SECRETS_ENCRYPTION_KEY`
+and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` before build and start. Playwright has no `webServer`;
+start the server before `npm run test:e2e`. For a disposable local database only, in the same shell:
+```bash
+export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export NEXTAUTH_SECRET="$(openssl rand -base64 32)"
+npm run build
+npm start
+```
+
+Existing encrypted data requires its original key; the verification launcher inherits configured values.
+`scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.

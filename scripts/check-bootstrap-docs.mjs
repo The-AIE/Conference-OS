@@ -17,7 +17,7 @@
  *   1. Every key in scripts/bootstrap.ts CHECKS appears in `.env.example`
  *   2. Every registered (non-unregistered) key in `.env.example` appears in
  *      the doctor's catalog
- *   3. Every `required-prod` catalog key is mentioned in
+ *   3. Every `required-prod` or `required-secrets` catalog key is mentioned in
  *      docs/runbooks/production-setup.md
  *
  * Unregistered keys are intentional: `.env.example` documents app/tooling vars
@@ -43,18 +43,18 @@ const ROOT = join(__dirname, "..");
  * Returns `{ key, level }[]`. Does not evaluate the doctor or read process.env.
  *
  * @param {string} source
- * @returns {{ key: string, level: 'required' | 'required-prod' | 'feature' }[]}
+ * @returns {{ key: string, level: 'required' | 'required-prod' | 'required-secrets' | 'feature' | 'optional' }[]}
  */
 export function parseBootstrapCatalog(source) {
   const checks = [];
   // Catalog rows always put `key:` then `level:` on the same object literal.
   const re =
-    /\{\s*key:\s*['"]([A-Z][A-Z0-9_]*)['"]\s*,\s*level:\s*['"](required|required-prod|feature)['"]/g;
+    /\{\s*key:\s*['"]([A-Z][A-Z0-9_]*)['"]\s*,\s*level:\s*['"](required|required-prod|required-secrets|feature|optional)['"]/g;
   let match;
   while ((match = re.exec(source)) !== null) {
     checks.push({
       key: match[1],
-      level: /** @type {'required' | 'required-prod' | 'feature'} */ (match[2]),
+      level: /** @type {'required' | 'required-prod' | 'required-secrets' | 'feature' | 'optional'} */ (match[2]),
     });
   }
   return checks;
@@ -138,7 +138,7 @@ export function findBootstrapDocDrift({ catalog, envKeys, runbookText }) {
     .sort();
 
   const requiredProd = catalog
-    .filter((c) => c.level === "required-prod")
+    .filter((c) => (c.level === "required-prod" || c.level === "required-secrets"))
     .map((c) => c.key);
   const missingFromRunbook = requiredProd
     .filter((k) => !runbookText.includes(k))
@@ -175,7 +175,7 @@ export function formatDriftReport(drift) {
   }
   if (drift.missingFromRunbook.length > 0) {
     lines.push(
-      "required-prod catalog keys not mentioned in docs/runbooks/production-setup.md:",
+      "Production-required catalog keys not mentioned in docs/runbooks/production-setup.md:",
       ...drift.missingFromRunbook.map((k) => `  - ${k}`)
     );
   }
@@ -214,12 +214,12 @@ function main() {
   const drift = findBootstrapDocDrift({ catalog, envKeys, runbookText });
 
   if (isDriftFree(drift)) {
-    const requiredProd = catalog.filter((c) => c.level === "required-prod")
+    const requiredProd = catalog.filter((c) => (c.level === "required-prod" || c.level === "required-secrets"))
       .length;
     console.log(
       `[bootstrap-docs] OK — ${catalog.length} catalog keys, ` +
         `${envKeys.length} .env.example keys, ` +
-        `${requiredProd} required-prod keys in runbook.`
+        `${requiredProd} production-required keys in runbook.`
     );
     return;
   }
