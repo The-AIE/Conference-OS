@@ -14,13 +14,21 @@ The bootstrap contract requires:
 - `NEXT_PUBLIC_APP_URL` for the installation's canonical HTTPS origin.
 
 Protected pages require valid Clerk configuration. In production,
-`SECRETS_ENCRYPTION_KEY` is also a hard boot requirement. Stripe, Resend,
+`SECRETS_ENCRYPTION_KEY` and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` are hard boot requirements. This includes self-hosted `NODE_ENV=production`; preview requires the same signing configuration as production. Exact Vercel preview/development retain optional encryption keys unless `NEXT_PUBLIC_APP_ENV=production`. Generate separate random keys with `openssl rand -base64 32`. Preserve the encryption key with recoverable backups. Missing signing material stops Node boot and capability issuance; `CONFIRMATION_TOKEN_SECRET` and `EVENT_ACCESS_SECRET` optionally override NEXTAUTH_SECRET, then CLERK_SECRET_KEY. `COMM_PREFERENCE_TOKEN_SECRET` falls back only to CLERK_SECRET_KEY; without either, preference tokens are disabled.
+For local development only, `NODE_ENV=development npm run dev` permits missing keys with no `VERCEL_ENV` or with `VERCEL_ENV=development`, unless `NEXT_PUBLIC_APP_ENV=production`. Configured encryption keys must always be valid; `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` cannot bypass production checks. See [key requirements and legacy limitations](../runbooks/field-encryption.md#registration-answer-row-binding-534).
+
+Stripe, Resend,
 Anthropic, Slack, ESP, webinar, ads, UploadThing, SMS, and other provider
 integrations are optional and must degrade safely when unset.
 
 Without valid Clerk keys, protected routes fail closed to `/setup-required`.
 Without live Stripe configuration, do not present the installation as accepting
 real payments.
+
+Answer reports and special-needs rosters display `[unreadable answer — contact
+organizer]` for malformed writer-envelope ciphertext. Missing or invalid encryption keys and
+row authentication failures stop the report instead of hiding answers. Legacy prefix text is preserved.
+Keep the original key when restoring encrypted data.
 
 ## Install locally
 

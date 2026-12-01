@@ -20,6 +20,8 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   `release`. Other branches/PRs build previews.
 - Holds the full production secret set: unprefixed `DATABASE_URL` + Production-scoped Neon Marketplace sidecars (`POSTGRES_*` / `PG*` / `NEON_PROJECT_ID`; historical docs said `conferenceos_*`), Clerk, Stripe, Anthropic, Resend.
 
+Preview and Production both require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` in their environment scope; Node boot refuses missing signing material. Public signing fallbacks are available only locally in development/test or with `VERCEL_ENV=development` (unless the app marker is production). Preview encryption keys remain optional unless `NEXT_PUBLIC_APP_ENV=production`; see [key rules](runbooks/field-encryption.md#key-material).
+
 ## Production database: canonical install (db `neondb`)
 
 - This is the **canonical** shared production Neon endpoint (`neondb`). It is
@@ -548,7 +550,7 @@ with no override.
 
 - The `cos-deploy` skill's "disambiguate the production project" step resolves to `conference-os-vercel`.
 - Never guess a `DATABASE_URL` into a project; read it from `conference-os-vercel`'s Production env.
-- Only `DATABASE_URL` is required to run; every other integration is env-gated and must degrade gracefully.
+- Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`; production also requires the encryption and signing configuration described above. Optional integrations are env-gated and must degrade gracefully.
 
 ## Private database inventory
 
