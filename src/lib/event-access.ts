@@ -10,9 +10,10 @@
  * timing-safe verification.
  */
 
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
+import { resolveSigningSecret, verifySignature } from '@/lib/hmac-signing-secret';
+import { checkRateLimitPreset, _resetRateLimitForTests } from '@/lib/rate-limit';
 
 /** Cookie Max-Age / token TTL: 24 hours (short-lived unlock). */
 const EVENT_ACCESS_COOKIE_MAX_AGE_SEC = 60 * 60 * 24;
@@ -24,7 +25,6 @@ const EVENT_ACCESS_BCRYPT_ROUNDS = 10;
 
 /** Password attempt rate limit: max attempts per window per key. */
 export const EVENT_ACCESS_RATE_LIMIT_MAX = 10;
-const EVENT_ACCESS_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 export type EventVisibilityValue = 'PUBLIC' | 'PRIVATE' | null | undefined;
 
@@ -42,28 +42,25 @@ function accessSecret(env: EventAccessCookieEnv = process.env): string {
   return resolveSigningSecret(
     ['EVENT_ACCESS_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
     'event-access-dev-only',
-    env
+    env,
+    env.NODE_ENV === 'development'
   );
 }
 
-function signBody(body: string, env: EventAccessCookieEnv = process.env): string {
-  return createHmac('sha256', accessSecret(env)).update(body).digest('base64url');
+function passwordSigningKey(hash: string, env: EventAccessCookieEnv): string {
+  // The password hash never enters the cookie. Rotation changes its signing key.
+  return createHmac('sha256', accessSecret(env)).update(hash).digest('base64url');
+}
+function signBody(body: string, hash: string, env: EventAccessCookieEnv): string {
+  return createHmac('sha256', passwordSigningKey(hash, env)).update(body).digest('base64url');
+}
+function verifySig(body: string, sig: string, hash: string, env: EventAccessCookieEnv): boolean {
+  return verifySignature({ payload: body, signature: sig, secret: passwordSigningKey(hash, env), encoding: 'base64url' });
 }
 
-function verifySig(
-  body: string,
-  sig: string,
-  env: EventAccessCookieEnv = process.env
-): boolean {
-  const expected = signBody(body, env);
-  try {
-    const a = Buffer.from(sig);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
-    return true;
-  } catch {
-    return false;
-  }
+/** Only the exact password form is exempt; callers pass the request URL pathname. */
+export function isEventAccessPath(pathname: string, eventSlug: string): boolean {
+  return pathname === `/events/${eventSlug}/access` || pathname === `/events/${eventSlug}/access/`;
 }
 
 /** True when the event is PRIVATE (explicit). Null/PUBLIC = not private. */
@@ -158,6 +155,7 @@ export async function verifyEventAccessPassword(
 /** Issue a short-lived signed unlock token for one event slug. */
 export function issueEventAccessToken(
   eventSlug: string,
+  passwordHash: string,
   now = Date.now(),
   env: EventAccessCookieEnv = process.env
 ): string {
@@ -167,7 +165,7 @@ export function issueEventAccessToken(
     kind: 'event_access',
   };
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = signBody(body, env);
+  const sig = signBody(body, passwordHash, env);
   return `${body}.${sig}`;
 }
 
@@ -178,6 +176,7 @@ export function issueEventAccessToken(
 export function verifyEventAccessToken(
   token: string,
   expectedSlug: string,
+  passwordHash: string,
   now = Date.now(),
   env: EventAccessCookieEnv = process.env
 ): EventAccessCookiePayload | null {
@@ -186,7 +185,7 @@ export function verifyEventAccessToken(
   if (parts.length !== 2) return null;
   const [body, sig] = parts;
   if (!body || !sig) return null;
-  if (!verifySig(body, sig, env)) return null;
+  if (!verifySig(body, sig, passwordHash, env)) return null;
   try {
     const parsed = JSON.parse(
       Buffer.from(body, 'base64url').toString('utf8')
@@ -211,51 +210,22 @@ export function verifyEventAccessToken(
 export function hasValidEventAccessCookie(
   token: string | undefined | null,
   eventSlug: string,
+  passwordHash: string,
   now = Date.now(),
   env: EventAccessCookieEnv = process.env
 ): boolean {
   if (!token) return false;
-  return verifyEventAccessToken(token, eventSlug, now, env) !== null;
+  return verifyEventAccessToken(token, eventSlug, passwordHash, now, env) !== null;
 }
 
-// ── Rate limiting (in-memory; soft layer on serverless) ──────────────
-
-const passwordAttempts = new Map<string, number[]>();
-
-/**
- * Record a password attempt and return whether it is allowed.
- * Call only for wrong-password or every attempt (prefer every attempt).
- */
-export function checkEventAccessRateLimit(
-  key: string,
-  now = Date.now()
-): { allowed: boolean; remaining: number } {
-  const windowStart = now - EVENT_ACCESS_RATE_LIMIT_WINDOW_MS;
-  const recent = (passwordAttempts.get(key) || []).filter((t) => t > windowStart);
-  if (recent.length >= EVENT_ACCESS_RATE_LIMIT_MAX) {
-    passwordAttempts.set(key, recent);
-    return { allowed: false, remaining: 0 };
-  }
-  recent.push(now);
-  passwordAttempts.set(key, recent);
-
-  if (passwordAttempts.size > 5000) {
-    for (const [k, v] of passwordAttempts) {
-      const live = v.filter((t) => t > windowStart);
-      if (live.length === 0) passwordAttempts.delete(k);
-      else passwordAttempts.set(k, live);
-    }
-  }
-
-  return {
-    allowed: true,
-    remaining: Math.max(0, EVENT_ACCESS_RATE_LIMIT_MAX - recent.length),
-  };
+/** Shared preset; production defaults to durable event/address buckets across instances. */
+export async function checkEventAccessRateLimit(key: string, now = Date.now()) {
+  return checkRateLimitPreset('event-access', key, 'eventPassword', now);
 }
 
-/** Test-only: clear the in-memory rate-limit map. */
+/** Test-only: reset the shared limiter. */
 export function _resetEventAccessRateLimitForTests(): void {
-  passwordAttempts.clear();
+  _resetRateLimitForTests();
 }
 
 /**
@@ -296,7 +266,7 @@ export function evaluateEventAccessGate(input: {
     return { allowed: true, reason: 'access_path' };
   }
 
-  if (hasValidEventAccessCookie(cookieToken, eventSlug, now, env)) {
+  if (hasValidEventAccessCookie(cookieToken, eventSlug, accessPasswordHash!, now, env)) {
     return { allowed: true, reason: 'cookie' };
   }
 

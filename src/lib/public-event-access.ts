@@ -7,7 +7,7 @@
  * Centralized public-event access guard for pages, API routes, and actions.
  *
  * Password-gated private events require a valid cos_evt_access_* cookie.
- * Without it, public content APIs must fail closed the same way the layout does.
+ * Without it, public content APIs must fail closed the same way request middleware does.
  */
 
 import type { NextRequest } from 'next/server';

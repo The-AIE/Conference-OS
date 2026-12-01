@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import {
   EVENT_ACCESS_COOKIE_TTL_MS,
   EVENT_ACCESS_RATE_LIMIT_MAX,
@@ -23,9 +23,11 @@ import {
 
 const ENV = { EVENT_ACCESS_SECRET: 'test-event-access-secret-116' };
 const OTHER_ENV = { EVENT_ACCESS_SECRET: 'different-secret' };
+const HASH = '$2a$10$placeholder';
 const NOW = Date.parse('2026-07-23T12:00:00.000Z');
 
 describe('event access (#116)', () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     _resetEventAccessRateLimitForTests();
   });
@@ -62,11 +64,11 @@ describe('event access (#116)', () => {
 
   describe('signed access cookie', () => {
     it('round-trips a token scoped to the event slug', () => {
-      const token = issueEventAccessToken('private-dinner', NOW, ENV);
+      const token = issueEventAccessToken('private-dinner', HASH, NOW, ENV);
       const payload = verifyEventAccessToken(
         token,
         'private-dinner',
-        NOW,
+        HASH, NOW,
         ENV
       );
       expect(payload).toEqual({
@@ -74,59 +76,60 @@ describe('event access (#116)', () => {
         iat: NOW,
         kind: 'event_access',
       });
-      expect(hasValidEventAccessCookie(token, 'private-dinner', NOW, ENV)).toBe(
+      expect(hasValidEventAccessCookie(token, 'private-dinner', HASH, NOW, ENV)).toBe(
         true
       );
     });
 
     it('rejects a cookie for a different event slug', () => {
-      const token = issueEventAccessToken('private-dinner', NOW, ENV);
+      const token = issueEventAccessToken('private-dinner', HASH, NOW, ENV);
       expect(
-        verifyEventAccessToken(token, 'other-event', NOW, ENV)
+        verifyEventAccessToken(token, 'other-event', HASH, NOW, ENV)
       ).toBeNull();
       expect(
-        hasValidEventAccessCookie(token, 'other-event', NOW, ENV)
+        hasValidEventAccessCookie(token, 'other-event', HASH, NOW, ENV)
       ).toBe(false);
     });
 
     it('throws in production auth env when no signing secrets are set (#852)', () => {
       expect(() =>
-        issueEventAccessToken('private-dinner', NOW, {
+        issueEventAccessToken('private-dinner', HASH, NOW, {
           VERCEL_ENV: 'production',
         })
       ).toThrow(/EVENT_ACCESS_SECRET/);
       expect(() =>
-        issueEventAccessToken('private-dinner', NOW, {
+        issueEventAccessToken('private-dinner', HASH, NOW, {
           NEXT_PUBLIC_APP_ENV: 'production',
         })
       ).toThrow(/EVENT_ACCESS_SECRET/);
-      // Dev / NODE_ENV alone still issues with public fallback.
+      // NODE_ENV production also requires configuration; only explicit development may fall back.
       expect(() =>
-        issueEventAccessToken('private-dinner', NOW, {
+        issueEventAccessToken('private-dinner', HASH, NOW, {
           NODE_ENV: 'production',
         })
-      ).not.toThrow();
+      ).toThrow(/EVENT_ACCESS_SECRET/);
+      expect(() => issueEventAccessToken('private-dinner', HASH, NOW, { NODE_ENV: 'development' })).not.toThrow();
     });
 
     it('rejects tampered, forged, wrong-secret, and expired tokens', () => {
-      const token = issueEventAccessToken('private-dinner', NOW, ENV);
+      const token = issueEventAccessToken('private-dinner', HASH, NOW, ENV);
       const [body, sig] = token.split('.');
       const tamperedBody =
         body.slice(0, -1) + (body.endsWith('A') ? 'B' : 'A');
       expect(
-        verifyEventAccessToken(`${tamperedBody}.${sig}`, 'private-dinner', NOW, ENV)
+        verifyEventAccessToken(`${tamperedBody}.${sig}`, 'private-dinner', HASH, NOW, ENV)
       ).toBeNull();
       expect(
-        verifyEventAccessToken(`${body}.not-real`, 'private-dinner', NOW, ENV)
+        verifyEventAccessToken(`${body}.not-real`, 'private-dinner', HASH, NOW, ENV)
       ).toBeNull();
       expect(
-        verifyEventAccessToken(token, 'private-dinner', NOW, OTHER_ENV)
+        verifyEventAccessToken(token, 'private-dinner', HASH, NOW, OTHER_ENV)
       ).toBeNull();
       expect(
         verifyEventAccessToken(
           token,
           'private-dinner',
-          NOW + EVENT_ACCESS_COOKIE_TTL_MS + 1,
+          HASH, NOW + EVENT_ACCESS_COOKIE_TTL_MS + 1,
           ENV
         )
       ).toBeNull();
@@ -161,7 +164,7 @@ describe('event access (#116)', () => {
     });
 
     it('rejects private+password without cookie; allows with valid cookie', () => {
-      const token = issueEventAccessToken('gated', NOW, ENV);
+      const token = issueEventAccessToken('gated', HASH, NOW, ENV);
       expect(
         evaluateEventAccessGate({
           visibility: 'PRIVATE',
@@ -199,12 +202,13 @@ describe('event access (#116)', () => {
   });
 
   describe('rate limit', () => {
-    it('blocks after too many attempts in the window', () => {
+    it('blocks after too many attempts in the window', async () => {
+      vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
       const key = 'evt-access:gated:1.2.3.4';
       for (let i = 0; i < EVENT_ACCESS_RATE_LIMIT_MAX; i++) {
-        expect(checkEventAccessRateLimit(key, NOW + i).allowed).toBe(true);
+        expect((await checkEventAccessRateLimit(key, NOW + i)).allowed).toBe(true);
       }
-      expect(checkEventAccessRateLimit(key, NOW + 100).allowed).toBe(false);
+      expect((await checkEventAccessRateLimit(key, NOW + 100)).allowed).toBe(false);
     });
   });
 });

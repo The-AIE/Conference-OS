@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { enforceEventAccess } from "./event-access";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
@@ -15,7 +16,7 @@ import {
   mapCustomDomainPath,
   normalizeHostHeader,
 } from "@/lib/custom-domain-core";
-import { nextWithCsp, resolveRequestId, withRequestId } from "./request-id";
+import { nextWithCsp, resolveRequestId, withCspHeader, withRequestId } from "./request-id";
 
 /** Rewrite Event.customDomain hosts while leaving platform hosts unchanged. */
 async function rewriteCustomDomainHost(
@@ -53,6 +54,8 @@ async function rewriteCustomDomainHost(
     if (!body.slug) return null;
 
     const mapped = mapCustomDomainPath(pathname, body.slug);
+    const accessResponse = await enforceEventAccess(req, mapped);
+    if (accessResponse) return withCspHeader(accessResponse, req);
     if (mapped === pathname) {
       // Still attach a marker header for debugging / SEO helpers.
       const response = nextWithCsp(req);
@@ -74,6 +77,7 @@ async function rewriteCustomDomainHost(
           h.set("Content-Security-Policy", csp);
           h.set("x-event-custom-domain", host);
           h.set("x-event-slug", body.slug);
+          h.set("x-pathname", mapped);
           return h;
         })(),
       },

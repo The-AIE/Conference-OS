@@ -70,6 +70,7 @@ vi.mock('@/lib/event-access-server', () => ({
   setEventAccessCookie: state.setEventAccessCookie,
 }));
 
+import { _setRateLimitStoreForTests } from '@/lib/rate-limit';
 import { _resetEventAccessRateLimitForTests } from '@/lib/event-access';
 import { verifyEventAccessPasswordAction } from '../../src/app/(public)/events/[eventSlug]/access/actions';
 
@@ -125,6 +126,28 @@ beforeEach(() => {
 });
 
 describe('verifyEventAccessPasswordAction public allowlist', () => {
+  it('rejects an oversized event slug before looking up data or allocating a bucket (#528)', async () => {
+    expect(await verifyEventAccessPasswordAction({ eventSlug: 'x'.repeat(201), password: 'wrong' }))
+      .toEqual({ ok: false, error: 'Invalid event.' });
+    expect(state.calls).toEqual([]);
+    expect(state.clientIpForEventAccess).not.toHaveBeenCalled();
+  });
+
+  it('does not allocate durable attempt buckets for nonexistent event slugs (#528)', async () => {
+    const hit = vi.fn(async () => ({ count: 1, resetAt: Date.now() + 60_000 }));
+    _setRateLimitStoreForTests({ hit });
+    vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
+    state.handlers.event.findUnique = () => null;
+    try {
+      expect(await verifyEventAccessPasswordAction({ eventSlug: 'nonexistent', password: 'wrong' }))
+        .toEqual({ ok: false, error: 'Event not found.' });
+      expect(hit).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      _resetEventAccessRateLimitForTests();
+    }
+  });
+
   it('returns only ok and error on the wrong password and does not set a cookie', async () => {
     const { result, logged } = await withConsole(() =>
       verifyEventAccessPasswordAction({
@@ -161,7 +184,7 @@ describe('verifyEventAccessPasswordAction public allowlist', () => {
     assertNoSecrets(logged);
     expect(state.verifyEventAccessPassword).toHaveBeenCalledWith('correct-horse', HASH);
     expect(state.setEventAccessCookie).toHaveBeenCalledTimes(1);
-    expect(state.setEventAccessCookie).toHaveBeenCalledWith(SLUG);
+    expect(state.setEventAccessCookie).toHaveBeenCalledWith(SLUG, HASH);
     expect(state.verifyEventAccessPassword.mock.invocationCallOrder[0]).toBeLessThan(
       state.setEventAccessCookie.mock.invocationCallOrder[0]
     );

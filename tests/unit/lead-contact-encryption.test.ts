@@ -15,6 +15,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 
+// Keep the real encryption/decryption with repeatable test-only key/IV inputs.
+// Random base64url can contain short names by chance, making leak checks flaky.
+vi.mock("node:crypto", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:crypto")>()),
+  randomBytes: (size: number) => Buffer.alloc(size, 1),
+}));
+
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
   boothStaffTokenCreate: vi.fn(),

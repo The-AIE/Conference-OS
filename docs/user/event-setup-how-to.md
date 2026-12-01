@@ -254,3 +254,11 @@ Before announcing the event:
   assignment, and certificate state; a saved field alone cannot complete DNS.
 - **A setting is missing:** confirm the account's event permission and whether
   the feature is applicable to this event type or enabled installation.
+
+Password-protected event pages and downloads require an unlock cookie on each
+request. Changing the event password invalidates earlier unlock cookies. The
+access form allows ten attempts per event and client address in fifteen minutes
+when rate limiting is enabled. Production defaults to shared database buckets;
+local, test, and preview environments default to in-memory buckets.
+Configure `EVENT_ACCESS_SECRET` (or the existing `NEXTAUTH_SECRET` /
+`CLERK_SECRET_KEY` fallback) outside development to sign unlock cookies.

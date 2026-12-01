@@ -51,6 +51,7 @@ export type RateLimitOptions = {
 };
 
 export type RateLimitPreset =
+  | 'eventPassword'
   | 'publicForm'
   | 'publicSensitive'
   | 'publicBurst'
@@ -69,6 +70,7 @@ export const RATE_LIMIT_PRESETS: Record<
   RateLimitPreset,
   { limit: number; windowMs: number; failOpenOnBackendError: boolean }
 > = {
+  eventPassword: { limit: 10, windowMs: 15 * 60_000, failOpenOnBackendError: false },
   publicForm: { limit: 10, windowMs: DEFAULT_WINDOW_MS, failOpenOnBackendError: false },
   publicSensitive: {
     limit: 5,
