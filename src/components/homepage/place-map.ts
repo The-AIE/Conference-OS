@@ -33,8 +33,8 @@ export const TRIANGLE_TOWNS = [
 
 export type TriangleTownKey = (typeof TRIANGLE_TOWNS)[number]['key'];
 
-/** The Raleigh Convention Center, where every light's path ends. */
-export const VENUE = { label: 'Raleigh Convention Center', lat: 35.7727, lng: -78.6392 } as const;
+/** The Orbital Assembly Hall, where every light's path ends. */
+export const VENUE = { label: 'Orbital Assembly Hall', lat: 35.7727, lng: -78.6392 } as const;
 
 const BOUNDS = { minLat: 35.61, maxLat: 36.04, minLng: -79.12, maxLng: -78.4 } as const;
 const PADDING = 36;

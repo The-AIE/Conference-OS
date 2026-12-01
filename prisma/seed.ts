@@ -163,7 +163,7 @@ export async function seedExampleConf2027Event(
       ticketSaleOpen: false,
       agentEnabled: true,
       agentName: 'Aiden',
-      agentContext: 'Example Conf 2027 is a fictional sample held March 23-24 at Example Hall. It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. Contact hello@example.org for help.',
+      agentContext: 'Example Conf 2027 is a fictional sample held March 23-24 at Orbital Assembly Hall. It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. Contact hello@example.org for help.',
       eventFormat: 'IN_PERSON',
       codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
       refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
@@ -603,17 +603,15 @@ async function seedDatabase(prisma: PrismaClient) {
   await prisma.room.deleteMany();
   await prisma.venue.deleteMany();
 
-  // RCC floor plans shipped under public/venues/raleigh-convention-center/
-  // (Ballroom Level + Main Level). Exact per-booth map coordinates are NOT in
-  // the repo yet — seed uses a representative grid; import real geometry later.
-  const RCC_BALLROOM_FLOOR =
-    '/venues/raleigh-convention-center/ballroom-level.webp';
-  const RCC_MAIN_FLOOR = '/venues/raleigh-convention-center/main-level.webp';
+  // Original fictional venue diagrams; booth coordinates are illustrative.
+  const ORBITAL_LOFT_FLOOR =
+    '/venues/orbital-assembly-hall/loft.svg';
+  const ORBITAL_PLAZA_FLOOR = '/venues/orbital-assembly-hall/plaza.svg';
 
   // ─── VENUE ──────────────────────────────────────────────
   const venue = await prisma.venue.create({
     data: {
-      name: 'Example Hall',
+      name: 'Orbital Assembly Hall',
       address: '100 Example Ave',
       city: 'Example City',
       state: 'EX',
@@ -625,29 +623,29 @@ async function seedDatabase(prisma: PrismaClient) {
       accessibilityInfo: 'Sample accessibility note. A real venue record replaces this.',
       wifiNetwork: 'ExampleConf-2027',
       wifiPassword: 'example-demo',
-      emergencyContact: 'Example Hall front desk',
-      floorPlanUrl: RCC_BALLROOM_FLOOR,
-      floorPlanUrls: [RCC_BALLROOM_FLOOR, RCC_MAIN_FLOOR],
+      emergencyContact: 'Orbital Assembly Hall front desk',
+      floorPlanUrl: ORBITAL_LOFT_FLOOR,
+      floorPlanUrls: [ORBITAL_LOFT_FLOOR, ORBITAL_PLAZA_FLOOR],
     },
   });
 
-  // ─── RCC VENUE BOOTH LAYOUTS (#276) ─────────────────────
-  // Idempotent helper also usable against an existing RCC venue row.
-  await seedRccBoothLayouts(prisma, venue.id, {
-    ballroomFloorPlanUrl: RCC_BALLROOM_FLOOR,
-    mainFloorPlanUrl: RCC_MAIN_FLOOR,
+  // ─── ORBITAL VENUE BOOTH LAYOUTS (#276) ─────────────────────
+  // Idempotent helper also usable against an existing fictional venue row.
+  await seedOrbitalBoothLayouts(prisma, venue.id, {
+    loftFloorPlanUrl: ORBITAL_LOFT_FLOOR,
+    plazaFloorPlanUrl: ORBITAL_PLAZA_FLOOR,
   });
 
   // ─── ROOMS ──────────────────────────────────────────────
   const mainHall = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Grand Ballroom (A–C)',
+      name: 'Comet Stage',
       capacity: 2000,
       softCapacity: 1800,
       roomType: 'MAIN_STAGE',
       floor: '1',
-      building: 'Example Hall',
+      building: 'Orbital Assembly Hall',
       avEquipment: { projector: true, microphone: true, livestream: true, stageMonitors: true },
       accessibleEntrance: true,
       notes: 'Sample main hall. A real venue record replaces this note.',
@@ -657,7 +655,7 @@ async function seedDatabase(prisma: PrismaClient) {
   const breakoutA = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Meeting Room 201',
+      name: 'Nebula Studio',
       capacity: 80,
       softCapacity: 70,
       roomType: 'BREAKOUT',
@@ -670,7 +668,7 @@ async function seedDatabase(prisma: PrismaClient) {
   const breakoutB = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Meeting Room 202',
+      name: 'Meteor Studio',
       capacity: 80,
       softCapacity: 70,
       roomType: 'BREAKOUT',
@@ -683,7 +681,7 @@ async function seedDatabase(prisma: PrismaClient) {
   const workshopLab = await prisma.room.create({
     data: {
       venueId: venue.id,
-      name: 'Meeting Room 301 (Workshop Lab)',
+      name: 'Orbit Workshop',
       capacity: 40,
       softCapacity: 35,
       roomType: 'WORKSHOP',
@@ -1025,7 +1023,7 @@ async function seedDatabase(prisma: PrismaClient) {
   // ─── FAQ ITEMS ─────────────────────────────────────────
   await prisma.faqItem.createMany({
     data: [
-      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Sample answer: parking is next to Example Hall. A real event replaces this text.', category: 'Venue', displayOrder: 1 },
+      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Sample answer: parking is next to Orbital Assembly Hall. A real event replaces this text.', category: 'Venue', displayOrder: 1 },
       { seedBatch, eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: ExampleConf-2027, Password: example-demo — a sample credential, not a live network.', category: 'Venue', displayOrder: 2 },
       { seedBatch, eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner.', category: 'Food', displayOrder: 3 },
       { seedBatch, eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. The sample venue is climate controlled.', category: 'General', displayOrder: 4 },
@@ -1047,7 +1045,7 @@ async function seedDatabase(prisma: PrismaClient) {
   await prisma.supportMessage.createMany({
     data: [
       { chatId: chat.id, role: 'USER', content: 'Hi! Is there parking at the venue?' },
-      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! This is a sample reply: parking is next to Example Hall. A real event replaces this text. Anything else I can help with?' },
+      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! This is a sample reply: parking is next to Orbital Assembly Hall. A real event replaces this text. Anything else I can help with?' },
       { chatId: chat.id, role: 'USER', content: 'That\'s perfect, thanks!' },
     ],
   });
@@ -1328,7 +1326,7 @@ async function seedDatabase(prisma: PrismaClient) {
   console.log('✅ Seed complete!');
   console.log(`   Archive: Example Conf 2026 (slug: example-conf-2026) — ${speakerCount} speakers, ${archiveCount} sessions at Example Hall`);
   console.log('   Event: Example Conf 2027 (slug: example-conf-2027)');
-  console.log('   Venue: Example Hall (5 rooms + sample booth layouts)');
+  console.log('   Venue: Orbital Assembly Hall (5 rooms + sample booth layouts)');
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
   console.log('   3 sponsors, 5 CFP submissions, 4 scholarship apps');
   console.log('   10 registrations, 3 discount codes, 6 FAQs');
@@ -1336,7 +1334,7 @@ async function seedDatabase(prisma: PrismaClient) {
     `   Karma: ${karmaActivities.length} activities · Badges: ${badges.length} defaults`
   );
   console.log(
-    '   NOTE: RCC booth geometry is a representative grid — real coordinates need importing.'
+    '   NOTE: Fictional booth geometry is illustrative and is not a venue survey.'
   );
 }
 
@@ -1351,15 +1349,15 @@ async function main() {
 }
 
 /**
- * Upsert Ballroom Level + Main Level VenueBoothLayout rows and a representative
+ * Upsert Starlight Loft + Comet Plaza VenueBoothLayout rows and a representative
  * booth set. Safe to re-run (keyed by layout name + boothNumber). Geometry is
  * approximate placeholders — the floor-plan images are committed sample assets
- * under public/venues/raleigh-convention-center/.
+ * under public/venues/orbital-assembly-hall/.
  */
-async function seedRccBoothLayouts(
+async function seedOrbitalBoothLayouts(
   db: PrismaClient,
   venueId: string,
-  urls: { ballroomFloorPlanUrl: string; mainFloorPlanUrl: string }
+  urls: { loftFloorPlanUrl: string; plazaFloorPlanUrl: string }
 ) {
   type Spec = {
     name: string;
@@ -1372,16 +1370,16 @@ async function seedRccBoothLayouts(
 
   const specs: Spec[] = [
     {
-      name: 'Ballroom Level',
-      floorPlanUrl: urls.ballroomFloorPlanUrl,
+      name: 'Starlight Loft',
+      floorPlanUrl: urls.loftFloorPlanUrl,
       displayOrder: 0,
       prefix: 'B',
       count: 20,
       cols: 10,
     },
     {
-      name: 'Main Level',
-      floorPlanUrl: urls.mainFloorPlanUrl,
+      name: 'Comet Plaza',
+      floorPlanUrl: urls.plazaFloorPlanUrl,
       displayOrder: 1,
       prefix: 'M',
       count: 30,
@@ -1412,7 +1410,7 @@ async function seedRccBoothLayouts(
       });
     }
 
-    // Representative grid: ~4%×3% booths in two rows (Ballroom) or three (Main).
+    // Illustrative 8%×6% booths in two rows (Loft) or three (Plaza).
     const cellW = 8;
     const cellH = 6;
     const startX = 8;

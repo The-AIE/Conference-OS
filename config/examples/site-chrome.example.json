@@ -1,16 +1,16 @@
 {
   "presentation": "brand",
   "header": {
-    "homeAriaLabel": "All Things AI — Home",
+    "homeAriaLabel": "ConferenceOS — Home",
     "logo": {
-      "src": "/brand/allthingsai-horizontal.png",
-      "alt": "All Things AI",
+      "src": "/brand/product-horizontal.png",
+      "alt": "ConferenceOS",
       "width": 160,
       "height": 32
     },
     "background": {
       "color": "#1257db",
-      "image": "/brand/atai-navigation-sky-v2.svg",
+      "image": "/brand/navigation-sky-v2.svg",
       "size": "100% 100%",
       "position": "center",
       "repeat": "no-repeat"
@@ -157,36 +157,36 @@
     "partners": [
       {
         "href": "https://allthingsopen.org",
-        "src": "/sponsors/allthingsopen.svg",
-        "alt": "All Things Open",
+        "src": "/sponsors/space-jam/starbound-collective.svg",
+        "alt": "Starbound Collective",
         "imageClass": "h-10 brightness-0 invert sm:h-12"
       },
       {
         "href": "https://theaie.net",
-        "src": "/sponsors/aie-network-white.svg",
-        "alt": "The AIE Network",
+        "src": "/sponsors/space-jam/kepler-intelligence.svg",
+        "alt": "Kepler Intelligence",
         "imageClass": "h-7 sm:h-9"
       }
     ],
     "logo": {
-      "src": "/brand/allthingsai-horizontal.png",
-      "alt": "All Things AI",
+      "src": "/brand/product-horizontal.png",
+      "alt": "ConferenceOS",
       "imageClass": "mb-4 h-7 w-auto brightness-0 invert"
     },
     "defaultBlurb": "The community that teaches AI and puts it to work.",
     "defaultRegion": "North Carolina's Research Triangle",
-    "copyrightHolder": "All Things AI",
+    "copyrightHolder": "ConferenceOS",
     "copyrightSuffix": "All rights reserved.",
     "backgroundImage": {
-      "mobileWebp": "/hero-space-bg-mobile.webp",
-      "desktopWebp": "/hero-space-bg.webp",
-      "fallback": "/hero-space-bg-opt.webp"
+      "mobileWebp": "/events/ai-space-jam/feature.webp",
+      "desktopWebp": "/events/ai-space-jam/feature.webp",
+      "fallback": "/events/ai-space-jam/feature.webp"
     },
     "defaultColumns": [
       {
         "label": "Conference",
         "children": [
-          { "label": "All Things AI 2027", "href": "https://allthingsai.org/conference" },
+          { "label": "ConferenceOS 2027", "href": "https://allthingsai.org/conference" },
           { "label": "ATAI Executive Summit", "href": "https://allthingsai.org/executive-summit" },
           { "label": "Keystone Executive Summit", "href": "/events/keystone-ai-leadership-summit-2027" },
           { "label": "2026 Conference", "href": "/events/all-things-ai-2026" },
@@ -221,8 +221,8 @@
       { "label": "Code of Conduct", "href": "https://allthingsai.org/code-of-conduct" },
       { "label": "Environmental Policy", "href": "https://allthingsai.org/environmental-policy" },
       { "label": "Terms and Conditions", "href": "https://allthingsai.org/terms-and-conditions" },
-      { "label": "All Things Open", "href": "https://allthingsopen.org", "newTab": true },
-      { "label": "The AIE Network", "href": "https://theaie.net", "newTab": true }
+      { "label": "Starbound Collective", "href": "https://allthingsopen.org", "newTab": true },
+      { "label": "Kepler Intelligence", "href": "https://theaie.net", "newTab": true }
     ]
   },
   "marquee": { "tile": "compact", "preferPlaceMarks": true },
@@ -251,22 +251,22 @@
   },
   "icons": {
     "recognizePathnames": [
-      "/brand/allthingsai-favicon.svg",
-      "/brand/atai-favicon-v1/favicon.ico",
-      "/brand/atai-favicon-v1/favicon.svg",
-      "/brand/atai-favicon-v1/favicon-32x32.png",
-      "/brand/atai-favicon-v1/favicon-16x16.png",
-      "/brand/atai-favicon-v1/apple-touch-icon.png"
+      "/brand/product-favicon.svg",
+      "/brand/product-favicon-v1/favicon.ico",
+      "/brand/product-favicon-v1/favicon.svg",
+      "/brand/product-favicon-v1/favicon-32x32.png",
+      "/brand/product-favicon-v1/favicon-16x16.png",
+      "/brand/product-favicon-v1/apple-touch-icon.png"
     ],
     "icon": [
-      { "url": "/brand/atai-favicon-v1/favicon.ico", "sizes": "48x48" },
-      { "url": "/brand/atai-favicon-v1/favicon.svg", "type": "image/svg+xml" },
-      { "url": "/brand/atai-favicon-v1/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
-      { "url": "/brand/atai-favicon-v1/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
+      { "url": "/brand/product-favicon-v1/favicon.ico", "sizes": "48x48" },
+      { "url": "/brand/product-favicon-v1/favicon.svg", "type": "image/svg+xml" },
+      { "url": "/brand/product-favicon-v1/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
+      { "url": "/brand/product-favicon-v1/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
     ],
     "apple": [
-      { "url": "/brand/atai-favicon-v1/apple-touch-icon.png", "sizes": "180x180" }
+      { "url": "/brand/product-favicon-v1/apple-touch-icon.png", "sizes": "180x180" }
     ],
-    "probeIcoRelativePath": "brand/atai-favicon-v1/favicon.ico"
+    "probeIcoRelativePath": "brand/product-favicon-v1/favicon.ico"
   }
 }

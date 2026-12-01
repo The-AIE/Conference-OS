@@ -1578,8 +1578,8 @@ type BoothFloorSeed = {
  * Geometry is percentage coords of a notional floor plan ({x,y,w,h}, 0–100).
  * The organizer Booths tab and the sponsor BoothPicker render inventory as a
  * CSS grid of status cards and never paint `BoothSpace.mapUrl` or `geometry`,
- * so this seed stores `mapUrl: null`. The only real floor-plan images in
- * `public/` are Raleigh Convention Center assets and must not be reused here.
+ * so this seed stores `mapUrl: null`. The venue maps are illustrative SVGs;
+ * this inventory uses its own notional geometry and does not overlay them.
  *
  * Premium / stage-adjacent row sits closer to y:0; standard aisle and back
  * row follow. ASSIGNED/HELD booth numbers match EventSponsor.boothNumber.
@@ -2230,7 +2230,7 @@ const PLAYBOOK_TASK_STATUS_OVERRIDES: Record<
 
 const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
   {
-    title: "Walk Raleigh Convention Center load-in path with venue ops",
+    title: "Walk Orbital Assembly Hall load-in path with venue ops",
     description:
       "Confirm dock hours, freight elevator, and the badge-print staging alcove before the room block is released.",
     milestone: "Venue & ops",
@@ -2673,41 +2673,41 @@ const VENDORS: Array<{
   notes?: string;
 }> = [
   {
-    name: "Raleigh Convention Center",
+    name: "Orbital Assembly Hall",
     contactName: "Mara Holt",
-    contactEmail: "mara.holt@rcc-events.demo",
+    contactEmail: "mara.holt@orbital-hall.example.invalid",
     contactPhone: "+1 555 0101",
-    website: "https://rcc-events.demo",
+    website: "https://orbital-hall.example.invalid",
     // Main hall + breakouts package quote (matches Venue expense budget sum)
     quoteAmountCents: 7_300_000,
-    quoteReference: "Q-RCC-ASJ-27-014",
+    quoteReference: "Q-ORBITAL-ASJ-27-014",
     notes: "Facility master agreement; includes load-in windows and house power.",
   },
   {
-    name: "RCC Network Services",
+    name: "ORBITAL Network Services",
     contactName: "Dev Patel",
-    contactEmail: "dev.patel@rcc-net.demo",
+    contactEmail: "dev.patel@orbital-network.example.invalid",
     contactPhone: "+1 555 0102",
-    website: "https://rcc-net.demo",
+    website: "https://orbital-network.example.invalid",
     quoteAmountCents: 450_000,
-    quoteReference: "Q-RCCNET-8821",
+    quoteReference: "Q-ORBITALNET-8821",
     notes: "Dedicated uplink + spare last-mile path for livestream.",
   },
   {
-    name: "RCC Security",
+    name: "ORBITAL Security",
     contactName: "Jules Ortega",
-    contactEmail: "jules.ortega@rcc-secure.demo",
+    contactEmail: "jules.ortega@orbital-security.example.invalid",
     contactPhone: "+1 555 0103",
     quoteAmountCents: 320_000,
-    quoteReference: "Q-RCCSEC-4410",
+    quoteReference: "Q-ORBITALSEC-4410",
     notes: "Overnight lockup + badge-door coverage both nights.",
   },
   {
     name: "Orbit Catering Co.",
     contactName: "Sable Quinn",
-    contactEmail: "sable.quinn@orbit-catering.demo",
+    contactEmail: "sable.quinn@orbit-catering.example.invalid",
     contactPhone: "+1 555 0110",
-    website: "https://orbit-catering.demo",
+    website: "https://orbit-catering.example.invalid",
     // Coffee + lunch service combined quote
     quoteAmountCents: 6_000_000,
     quoteReference: "Q-ORBIT-ASJ-2027",
@@ -2716,9 +2716,9 @@ const VENDORS: Array<{
   {
     name: "Downtown Skyline Events",
     contactName: "Noah Reyes",
-    contactEmail: "noah.reyes@skyline-events.demo",
+    contactEmail: "noah.reyes@skyline-events.example.invalid",
     contactPhone: "+1 555 0111",
-    website: "https://skyline-events.demo",
+    website: "https://skyline-events.example.invalid",
     quoteAmountCents: 1_500_000,
     quoteReference: "Q-SKY-REC-09",
     notes: "Speaker & sponsor reception — outdoor terrace weather backup included.",
@@ -2726,9 +2726,9 @@ const VENDORS: Array<{
   {
     name: "Launchpad AV",
     contactName: "Ivy Chen",
-    contactEmail: "ivy.chen@launchpad-av.demo",
+    contactEmail: "ivy.chen@launchpad-av.example.invalid",
     contactPhone: "+1 555 0120",
-    website: "https://launchpad-av.demo",
+    website: "https://launchpad-av.example.invalid",
     // Main stage + breakout AV package
     quoteAmountCents: 4_300_000,
     quoteReference: "Q-LPAV-7781",
@@ -2737,9 +2737,9 @@ const VENDORS: Array<{
   {
     name: "Signal Relay Media",
     contactName: "Theo Marsh",
-    contactEmail: "theo.marsh@signal-relay.demo",
+    contactEmail: "theo.marsh@signal-relay.example.invalid",
     contactPhone: "+1 555 0121",
-    website: "https://signal-relay.demo",
+    website: "https://signal-relay.example.invalid",
     quoteAmountCents: 1_800_000,
     quoteReference: "Q-SRM-LIVE-33",
     notes: "Livestream + multi-cam record; 48h turnaround on session cuts.",
@@ -2747,9 +2747,9 @@ const VENDORS: Array<{
   {
     name: "Nebula Ads Desk",
     contactName: "Priya Nadir",
-    contactEmail: "priya.nadir@nebula-ads.demo",
+    contactEmail: "priya.nadir@nebula-ads.example.invalid",
     contactPhone: "+1 555 0130",
-    website: "https://nebula-ads.demo",
+    website: "https://nebula-ads.example.invalid",
     quoteAmountCents: 2_700_000,
     quoteReference: "Q-NAD-SOC-2027",
     notes: "Paid social + retargeting pool; weekly spend report to ops.",
@@ -2757,9 +2757,9 @@ const VENDORS: Array<{
   {
     name: "Perigee Design",
     contactName: "Ellis Quinn",
-    contactEmail: "ellis.quinn@perigee-design.demo",
+    contactEmail: "ellis.quinn@perigee-design.example.invalid",
     contactPhone: "+1 555 0131",
-    website: "https://perigee-design.demo",
+    website: "https://perigee-design.example.invalid",
     quoteAmountCents: 900_000,
     quoteReference: "Q-PDG-SIGN-12",
     notes: "Design system, wayfinding, and onsite signage art package.",
@@ -2767,9 +2767,9 @@ const VENDORS: Array<{
   {
     name: "Thread Orbit",
     contactName: "Mira Solis",
-    contactEmail: "mira.solis@thread-orbit.demo",
+    contactEmail: "mira.solis@thread-orbit.example.invalid",
     contactPhone: "+1 555 0140",
-    website: "https://thread-orbit.demo",
+    website: "https://thread-orbit.example.invalid",
     quoteAmountCents: 1_200_000,
     quoteReference: "Q-TO-TEE-440",
     notes: "Agent-edition conference tees; size curve from prior demo year.",
@@ -2777,9 +2777,9 @@ const VENDORS: Array<{
   {
     name: "Real-Time Events",
     contactName: "Kip Halberd",
-    contactEmail: "kip.halberd@realtime-events.demo",
+    contactEmail: "kip.halberd@realtime-events.example.invalid",
     contactPhone: "+1 555 0141",
-    website: "https://realtime-events.demo",
+    website: "https://realtime-events.example.invalid",
     quoteAmountCents: 350_000,
     quoteReference: "Q-RTE-BADGE-07",
     notes: "Badge stock, lanyards, and onsite print spare kit.",
@@ -2789,9 +2789,9 @@ const VENDORS: Array<{
   {
     name: "Apogee Freight Collective",
     contactName: "Reed Calder",
-    contactEmail: "reed.calder@apogee-freight.demo",
+    contactEmail: "reed.calder@apogee-freight.example.invalid",
     contactPhone: "+1 555 0150",
-    website: "https://apogee-freight.demo",
+    website: "https://apogee-freight.example.invalid",
     quoteAmountCents: 875_000,
     quoteReference: "Q-AFC-INBOUND-19",
     notes: "Inbound/outbound exhibitor freight + empty storage during show.",
@@ -2799,9 +2799,9 @@ const VENDORS: Array<{
   {
     name: "Stellar Floor Staffing",
     contactName: "Noor Hale",
-    contactEmail: "noor.hale@stellar-floor.demo",
+    contactEmail: "noor.hale@stellar-floor.example.invalid",
     contactPhone: "+1 555 0151",
-    website: "https://stellar-floor.demo",
+    website: "https://stellar-floor.example.invalid",
     quoteAmountCents: 640_000,
     quoteReference: "Q-SFS-CREW-2027",
     notes: "Badge checkers, room monitors, and overnight floor leads.",
@@ -2809,9 +2809,9 @@ const VENDORS: Array<{
   {
     name: "Lumen Print & Signage",
     contactName: "Anya Cruz",
-    contactEmail: "anya.cruz@lumen-print.demo",
+    contactEmail: "anya.cruz@lumen-print.example.invalid",
     contactPhone: "+1 555 0152",
-    website: "https://lumen-print.demo",
+    website: "https://lumen-print.example.invalid",
     quoteAmountCents: 420_000,
     quoteReference: "Q-LPS-PRINT-55",
     notes: "Rigid foam boards, stage headers, and last-mile reprint window.",
@@ -2819,9 +2819,9 @@ const VENDORS: Array<{
   {
     name: "Helios Captioning Co.",
     contactName: "Len Voss",
-    contactEmail: "len.voss@helios-caption.demo",
+    contactEmail: "len.voss@helios-caption.example.invalid",
     contactPhone: "+1 555 0153",
-    website: "https://helios-caption.demo",
+    website: "https://helios-caption.example.invalid",
     quoteAmountCents: 280_000,
     quoteReference: "Q-HCC-CART-2027",
     notes: "Live CART on keynotes plus two captioned breakout rooms.",
@@ -2829,9 +2829,9 @@ const VENDORS: Array<{
   {
     name: "Aperture Drift Studio",
     contactName: "Cora Baines",
-    contactEmail: "cora.baines@aperture-drift.demo",
+    contactEmail: "cora.baines@aperture-drift.example.invalid",
     contactPhone: "+1 555 0154",
-    website: "https://aperture-drift.demo",
+    website: "https://aperture-drift.example.invalid",
     quoteAmountCents: 510_000,
     quoteReference: "Q-ADS-PHOTO-08",
     notes: "Two-day stills + highlight reel; speaker headshots on load-in day.",
@@ -2858,28 +2858,28 @@ const EXPENSES: Array<{
     items: [
       {
         description: "Main hall + breakout package (2 days)",
-        vendor: "Raleigh Convention Center",
+        vendor: "Orbital Assembly Hall",
         budgetedCents: 5_500_000,
         actualCents: 5_200_000,
         paid: true,
       },
       {
         description: "Meeting rooms (breakouts + workshop lab)",
-        vendor: "Raleigh Convention Center",
+        vendor: "Orbital Assembly Hall",
         budgetedCents: 1_800_000,
         actualCents: 1_750_000,
         paid: true,
       },
       {
         description: "Internet / dedicated uplink",
-        vendor: "RCC Network Services",
+        vendor: "ORBITAL Network Services",
         budgetedCents: 450_000,
         actualCents: 480_000,
         paid: false,
       },
       {
         description: "Security & overnight lockup",
-        vendor: "RCC Security",
+        vendor: "ORBITAL Security",
         budgetedCents: 320_000,
       },
     ],
@@ -3857,7 +3857,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   const existing = await prisma.venue.findFirst({
-    where: { name: "Raleigh Convention Center" },
+    where: { name: "Orbital Assembly Hall" },
     select: { id: true, name: true },
   });
   if (existing) {
@@ -5319,7 +5319,7 @@ async function main() {
     // Geometry is stored for a future overlay; the current Booths tab and
     // sponsor picker render a CSS grid and do not require mapUrl. No
     // Orbital Assembly Hall floor-plan asset exists under public/, and the
-    // RCC images must not be reused for this fictional venue.
+    // This inventory uses independent notional geometry, without a map overlay.
     console.log(`\n🗺️  Expo floor at ${venue.name}…`);
     const delFloor = await prisma.boothSpace.deleteMany({
       where: { eventId },

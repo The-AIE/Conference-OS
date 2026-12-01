@@ -270,7 +270,9 @@ docs paths and 64 public paths that exist only in ATA. Of the public paths,
 contained (`ata-only-known`), `public/org-marks/SOURCES.md` is an install
 note stored under `docs/` (Markdown is not a served type), and 5 are
 Next.js starter SVGs that do not move. The class in parentheses is the
-#379 inventory class (`ata-only-new` or `ata-only-known`).
+#379 inventory class (`ata-only-new` or `ata-only-known`). One venue-specific
+photo is omitted from the copy list below because this repository does not
+supply permission to redistribute it.
 
 Source files, converted into pack JSON or stored under `docs/`. Not copied
 by this pull request:
@@ -283,7 +285,7 @@ by this pull request:
 - `config/homepage/all-things-ai.json` (reshape the two hidden sections
   described above)
 
-Public assets (58):
+Public assets (57):
 
 - `public/2027/prospectus-web/ada-badge.webp` (ata-only-new)
 - `public/2027/prospectus-web/adam-sullivan.webp` (ata-only-new)
@@ -314,7 +316,6 @@ Public assets (58):
 - `public/events/all-things-ai-2027/photos/downtown-raleigh-skyline-dusk.webp` (ata-only-new)
 - `public/events/all-things-ai-2027/photos/downtown-raleigh-train-sunset.webp` (ata-only-new)
 - `public/events/all-things-ai-2027/photos/downtown-raleigh-welcome-mural.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/raleigh-convention-center-night.webp` (ata-only-new)
 - `public/events/all-things-ai-2027/photos/raleigh-room-to-grow.webp` (ata-only-new)
 - `public/events/all-things-ai-2027/sizzle-poster.jpg` (ata-only-new)
 - `public/events/all-things-ai-2027/sizzle.mp4` (ata-only-new)

@@ -130,6 +130,12 @@ schedule, open registration, or make a private organizer route public.
 
 ## Manage the shared venue, room, and booth-layout library
 
+The demo uses the fictional Orbital Assembly Hall. Its original SVG maps and
+16-row booth inventory are illustrations, not real venue plans. The optional
+`scripts/seed-orbital-booths.ts --event-slug=<slug>` command previews inventory
+changes; `--apply` writes them after the script checks the database and venue.
+Use venue-approved plans and inventory for a real event.
+
 Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.
 

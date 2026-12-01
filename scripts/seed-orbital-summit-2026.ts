@@ -61,7 +61,7 @@ import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 import { makeSeedBatch } from "./seed-batch";
 import { seedOrbitalSummitSponsorsInbox } from "./lib/seed-sponsors-inbox";
 
-// ─── Prod host guard (B-5 — same pattern as scripts/seed-rcc-booths.ts) ─
+// ─── Prod host guard (B-5 — same pattern as scripts/seed-orbital-booths.ts) ─
 // This script is destructive for its event's children. Refuse every host in
 // the canonical protected list (config/protected-database-hosts.json) unless
 // the operator explicitly opts in with SEED_FORCE=1.
