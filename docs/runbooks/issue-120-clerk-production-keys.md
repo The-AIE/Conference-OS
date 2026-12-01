@@ -49,10 +49,13 @@ To land the guard safely now and enforce at launch:
 | `ALLOW_CLERK_TEST_KEYS=1` | Suppresses the hard throw when production has `pk_test_` / `sk_test_` |
 | unset (default) | Production + test-key prefixes → **throw** (build and module load) |
 
-Shape matches the other break-glass guards:
+Shape matches the database break-glass guard:
 
 - `ALLOW_PRODUCTION_DATABASE_URL` (`scripts/database-env-guard.mjs`)
-- `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` (`scripts/secrets-encryption-key-guard.mjs`)
+
+The historical `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` setting is not a live
+escape hatch: the encryption-key guard ignores it, and production still requires
+`SECRETS_ENCRYPTION_KEY`.
 
 **Warning, not silence:** when the override is active **and** test-key
 prefixes are detected in a production auth environment, every Production
