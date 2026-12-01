@@ -573,7 +573,7 @@ export function decideMerge({
       );
     }
   } else {
-    // D-014: schema heads need provider evidence with the `schema` capability;
+    // Current policy: schema heads need provider evidence with the `schema` capability;
     // Tier-C heads, the former sensitive carve-outs included, need
     // `tier-c-delegated`. The owner-gate-* labels still name the class.
     if (classification.schema === true) {

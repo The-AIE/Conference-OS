@@ -781,7 +781,7 @@ export function evaluateReviewEvidence({
   const baseReason = ownerGated
     ? ownerRequired
       ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy agent-rule/control-plane, secrets/billing, or schema/migration gates — see docs/runbooks/merge-cadence.md)"
-      : "awaiting trusted-provider evidence or an owner attestation for the current head SHA; delegated risk (schema, Tier-C including the former sensitive carve-outs, or a major-version bump) requires a provider review whose capabilities cover it (schema / tier-c-delegated); the owner is not required (D-014) — see docs/runbooks/merge-cadence.md"
+      : "awaiting trusted-provider evidence or an owner attestation for the current head SHA; delegated risk (schema, Tier-C including the former sensitive carve-outs, or a major-version bump) requires a provider review whose capabilities cover it (schema / tier-c-delegated); the owner is not required — see docs/runbooks/merge-cadence.md"
     : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA";
   return {
     pass: false,
