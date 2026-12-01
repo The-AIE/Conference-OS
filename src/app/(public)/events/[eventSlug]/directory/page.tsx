@@ -4,8 +4,10 @@
  */
 export const dynamic = 'force-dynamic';
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { eventMemberAllows, getEventMemberAccess } from '@/lib/event-member';
 import { requireAuth } from '@/lib/auth';
 import {
   browseDirectory,
@@ -79,6 +81,26 @@ export default async function AttendeeDirectoryBrowsePage({
     : `/events/${event.slug}/directory`;
   const viewerSubjectId = await requireAuth(returnPath);
 
+  const registration = await prisma.registration.findFirst({
+    where: {
+      eventId: event.id,
+      clerkUserId: viewerSubjectId,
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
+    },
+    select: { id: true },
+  });
+  const viewerIsRegistrant = Boolean(registration);
+
+  if (!registration) {
+    const access = await getEventMemberAccess(event.id);
+    if (
+      access?.clerkUserId !== viewerSubjectId ||
+      !eventMemberAllows(access, 'event:manage')
+    ) {
+      notFound();
+    }
+  }
+
   const db = prisma as unknown as DirectoryProfileDb;
   const { cards, totalVisible, query: normalizedQuery } = await browseDirectory(
     event.id,
@@ -87,16 +109,6 @@ export default async function AttendeeDirectoryBrowsePage({
   );
 
   const safeCards = cards.map(sanitizeCardForClient);
-
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      clerkUserId: viewerSubjectId,
-      status: 'CONFIRMED',
-    },
-    select: { id: true },
-  });
-  const viewerIsRegistrant = Boolean(registration);
 
   const settingsHref = `/events/${eventSlug}/me/directory`;
   const scheduleHref = `/events/${eventSlug}/schedule`;
