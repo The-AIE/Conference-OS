@@ -5,7 +5,10 @@
 
 export const dynamic = 'force-dynamic';
 
-import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
+import {
+  ACTIVE_ATTENDEE_STATUSES,
+  findActiveAttendeeRegistration,
+} from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { requireAuth } from '@/lib/auth';
@@ -54,15 +57,11 @@ export default async function MessageThreadPage({ params }: ThreadPageProps) {
   });
   if (!event) notFound();
 
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      clerkUserId: userId,
-      status: { in: ACTIVE_ATTENDEE_STATUSES },
-    },
-    orderBy: { createdAt: 'desc' },
-    select: { id: true },
-  });
+  const registration = await findActiveAttendeeRegistration(
+    prisma,
+    event.id,
+    userId
+  );
 
   if (!registration) {
     redirect(`/events/${eventSlug}/register`);

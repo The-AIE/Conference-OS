@@ -25,3 +25,34 @@ export function isActiveAttendeeStatus(status: string): boolean {
 /** Prisma queries use the same predicate as in-memory messaging checks. */
 export const ACTIVE_ATTENDEE_STATUSES = (Object.keys(participationByStatus) as RegistrationStatus[])
   .filter(isActiveAttendeeStatus);
+
+export type ActiveAttendeeRegistrationDb = {
+  registration: {
+    findFirst: (args: {
+      where: {
+        eventId: string;
+        clerkUserId: string;
+        status: { in: RegistrationStatus[] };
+      };
+      orderBy: Array<{ createdAt: 'desc' } | { id: 'desc' }>;
+      select: { id: true };
+    }) => Promise<{ id: string } | null>;
+  };
+};
+
+/** Return the caller's newest active registration for an event. */
+export function findActiveAttendeeRegistration(
+  db: ActiveAttendeeRegistrationDb,
+  eventId: string,
+  clerkUserId: string
+): Promise<{ id: string } | null> {
+  return db.registration.findFirst({
+    where: {
+      eventId,
+      clerkUserId,
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
+}

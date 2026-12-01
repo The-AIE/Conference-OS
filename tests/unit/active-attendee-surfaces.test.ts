@@ -11,6 +11,8 @@ import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/activ
 
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
+  listCards: vi.fn(),
+  listThreads: vi.fn(),
   save: vi.fn(),
   send: vi.fn(),
   connect: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock('@/lib/rate-limit', () => ({ assertPublicActionRateLimit: async () => ({
 vi.mock('@/lib/directory-profile', async (original) => ({
   ...await original<typeof DirectoryProfileModule>(),
   getOrCreateDirectoryOwnerView: async () => ({ visible: true }),
+  listPublicDirectoryCards: mocks.listCards,
   upsertDirectoryProfile: mocks.save,
 }));
 vi.mock('@/lib/directory-connect', () => ({
@@ -42,7 +45,7 @@ vi.mock('@/lib/directory-connect', () => ({
 }));
 vi.mock('@/lib/attendee-messages', () => ({
   assertNoContactLeak: vi.fn(),
-  listThreadSummaries: async () => [],
+  listThreadSummaries: mocks.listThreads,
   listThreadMessages: async () => [],
   sendPeerMessage: mocks.send,
 }));
@@ -60,6 +63,7 @@ import ThreadPage from '../../src/app/(public)/events/[eventSlug]/me/messages/[p
 import { saveDirectoryProfileAction, regenerateConnectQrAction } from '../../src/app/(public)/events/[eventSlug]/me/directory/actions';
 import { sendAttendeeMessageAction } from '../../src/app/(public)/events/[eventSlug]/me/messages/actions';
 import { connectViaQrAction } from '../../src/app/(public)/events/[eventSlug]/connect/[token]/actions';
+import { browseDirectory } from '@/lib/directory';
 
 const params = () => Promise.resolve({ eventSlug: 'demo', peerRegistrationId: 'peer' });
 const profileInput = {
@@ -72,6 +76,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.save.mockResolvedValue({ ok: true });
   mocks.send.mockResolvedValue({ ok: true });
+  mocks.listCards.mockResolvedValue([]);
+  mocks.listThreads.mockResolvedValue([]);
   mocks.connect.mockResolvedValue({ ok: true, mutual: false, alreadyConnected: false });
 });
 
@@ -135,5 +141,64 @@ it.each(Object.entries(attendeeStatusCases))('%s controls directory and messagin
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.connect).not.toHaveBeenCalled();
+  }
+});
+
+it('uses the same newest active registration for directory browse, message send, and inbox', async () => {
+  const registrations = [
+    {
+      id: 'older-active', clerkUserId: 'viewer', eventId: 'evt', status: 'CONFIRMED',
+      createdAt: new Date('2026-01-01T00:00:00Z'), firstName: 'Older', lastName: 'Registration',
+    },
+    {
+      id: 'newer-active', clerkUserId: 'viewer', eventId: 'evt', status: 'CHECKED_IN',
+      createdAt: new Date('2026-02-01T00:00:00Z'), firstName: 'Newer', lastName: 'Registration',
+    },
+  ];
+  mocks.findFirst.mockImplementation(async ({ where, orderBy }) => {
+    const matches = registrations.filter((row) => matchesRegistrationWhere(row, where));
+    if (orderBy) {
+      matches.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    }
+    return matches[0] ?? null;
+  });
+
+  await browseDirectory(
+    'evt',
+    {
+      registration: { findFirst: mocks.findFirst },
+      directoryProfile: {
+        findUnique: vi.fn(),
+        findMany: vi.fn(),
+        upsert: vi.fn(),
+      },
+    },
+    { viewer: { subjectId: 'viewer' } }
+  );
+  await sendAttendeeMessageAction({
+    eventSlug: 'demo',
+    toRegistrationId: 'peer',
+    body: 'Hello there',
+  });
+  await InboxPage({ params: params(), searchParams: Promise.resolve({}) });
+
+  expect(mocks.listCards).toHaveBeenCalledWith(
+    'evt',
+    expect.anything(),
+    expect.objectContaining({ viewerRegistrationId: 'newer-active' })
+  );
+  expect(mocks.send).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    expect.objectContaining({ fromRegistrationId: 'newer-active' }),
+    expect.anything()
+  );
+  expect(mocks.listThreads).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ registrationId: 'newer-active' })
+  );
+  expect(mocks.findFirst).toHaveBeenCalledTimes(3);
+  for (const [query] of mocks.findFirst.mock.calls) {
+    expect(query.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
   }
 });
