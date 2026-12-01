@@ -28,11 +28,16 @@ export async function generateMetadata({ params }: EmbedSchedulePageProps) {
   const config = await prisma.embedConfig.findUnique({
     where: { token },
     select: {
-      enabled: true,
-      event: { select: { name: true } },
+      enabled: true, kind: true, allowedDomains: true, allowedCidrs: true,
+      event: { select: { name: true, scheduleStatus: true } },
     },
   });
-  if (!config?.enabled) {
+  const headerStore = await headers();
+  if (!config || config.kind !== "SCHEDULE" || !isSchedulePublished(config.event.scheduleStatus) || !evaluateEmbedAccess({
+    enabled: config.enabled, allowedDomains: config.allowedDomains, allowedCidrs: config.allowedCidrs,
+    requestHost: hostFromOriginOrReferer(headerStore.get("origin"), headerStore.get("referer")),
+    clientIp: clientIpFromHeaders(headerStore),
+  }).allowed) {
     return { title: "Embed unavailable", robots: { index: false, follow: false } };
   }
   return {

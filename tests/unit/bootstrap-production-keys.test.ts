@@ -22,6 +22,7 @@ function runDoctorResult(
       env: {
         NODE_ENV: 'test',
         PATH: process.env.PATH ?? '',
+        ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
         ...keys,
       },
       timeout: 20_000,
