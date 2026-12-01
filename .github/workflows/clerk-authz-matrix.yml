@@ -98,16 +98,10 @@ jobs:
 
       - run: npm ci
       - run: npx prisma generate
+      - name: Generate ephemeral app keys
+        run: scripts/ci-ephemeral-app-keys.sh SECRETS_ENCRYPTION_KEY
       - run: npx prisma migrate deploy
       - run: npm run seed
-
-      - name: Generate ephemeral app keys
-        run: |
-          for name in SECRETS_ENCRYPTION_KEY NEXTAUTH_SECRET; do
-            value=$(openssl rand -base64 32)
-            echo "::add-mask::$value"
-            echo "$name=$value" >> "$GITHUB_ENV"
-          done
       # NEXT_PUBLIC_* is inlined at build time — keys must be present here.
       - name: Build app with Clerk test keys
         run: npm run build
