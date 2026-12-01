@@ -299,4 +299,41 @@ describe('directory connect page viewer states', () => {
     expect(mocks.tokenFindFirst).not.toHaveBeenCalled();
     expect(mocks.profileFindUnique).not.toHaveBeenCalled();
   });
+
+it('a mutual QR connection alone does not advertise messaging access (#530)', async () => {
+  mocks.getCurrentSubject.mockResolvedValue('viewer');
+  mocks.registrationFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) =>
+    where.id ? ownerRegistration : { id: 'reg_viewer' });
+  mocks.profileFindUnique.mockResolvedValue({ ...visibleProfile, contactPolicy: 'MUTUAL_ONLY' });
+  mocks.connectionFindUnique.mockResolvedValue({ id: 'connection' });
+  const tree = await ConnectPage({ params: Promise.resolve({ eventSlug: 'nebula-summit', token: TOKEN }) });
+  const html = renderToStaticMarkup(tree);
+  expect(html).not.toContain('Send message');
+  expect(html).toContain('Messaging requires their contact policy to allow it. A saved connection alone does not grant access.');
+});
+
+
+it('renders message access for a visible MUTUAL_ONLY recipient after a two-way exchange (#530)', async () => {
+  mocks.getCurrentSubject.mockResolvedValue('viewer');
+  mocks.registrationFindFirst.mockImplementation(async ({ where, select }) => {
+    if (!where.id) return { id: 'reg_viewer' };
+    const history = select?.messagesSent && select?.messagesReceived
+      ? { messagesSent: [{ id: 'sent' }], messagesReceived: [{ id: 'received' }] } : {};
+    return { ...ownerRegistration, ...history };
+  });
+  mocks.profileFindUnique.mockResolvedValue({ ...visibleProfile, contactPolicy: 'MUTUAL_ONLY' });
+  const html = renderToStaticMarkup(await ConnectPage(pageProps()));
+  expect(html).toContain('Send message');
+});
+
+it('never offers a message link for a hidden profile even with mutual QR state (#530)', () => {
+  const html = renderToStaticMarkup(createElement(ConnectClient, {
+    eventSlug: 'nebula-summit', eventName: 'Nebula Summit', token: TOKEN,
+    card: null, profileVisible: false,
+    viewer: { kind: 'registered', isSelf: false, alreadyConnected: true,
+      mutual: true, contactAllowed: false, messageUrl: '/messages' },
+  }));
+  expect(html).not.toContain('Send message');
+});
+
 });

@@ -92,7 +92,10 @@ export default async function AttendeeDirectoryBrowsePage({
 
   if (!registration) {
     const access = await getEventMemberAccess(event.id);
-    if (access?.clerkUserId !== viewerSubjectId || !eventMemberAllows(access, 'event:manage')) {
+    if (
+      access?.clerkUserId !== viewerSubjectId ||
+      !eventMemberAllows(access, 'event:manage')
+    ) {
       notFound();
     }
   }
@@ -105,7 +108,6 @@ export default async function AttendeeDirectoryBrowsePage({
   );
 
   const safeCards = cards.map(sanitizeCardForClient);
-
 
   const settingsHref = `/events/${eventSlug}/me/directory`;
   const scheduleHref = `/events/${eventSlug}/schedule`;

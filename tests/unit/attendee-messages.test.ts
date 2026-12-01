@@ -80,6 +80,7 @@ type SeedMsg = {
 function makeDb(opts: {
   profiles?: Record<string, 'EVERYONE' | 'MUTUAL_ONLY' | 'NOBODY'>;
   messages?: SeedMsg[];
+  visible?: boolean;
   regs?: Record<
     string,
     {
@@ -135,7 +136,7 @@ function makeDb(opts: {
     directoryProfile: {
       findUnique: vi.fn(async ({ where }) => {
         const policy = opts.profiles?.[where.registrationId];
-        return policy ? { contactPolicy: policy } : null;
+        return policy ? { contactPolicy: policy, visible: opts.visible ?? true } : null;
       }),
     },
     attendeeMessage: {
@@ -172,6 +173,10 @@ function makeDb(opts: {
         const found = messages.find((m) => {
           if (id && m.id !== id) return false;
           if (eventId && m.eventId !== eventId) return false;
+          if (where.fromRegistrationId && m.fromRegistrationId !== where.fromRegistrationId) return false;
+          if (where.toRegistrationId && m.toRegistrationId !== where.toRegistrationId) return false;
+          const statuses = where.status as { in?: string[] } | undefined;
+          if (statuses?.in && !statuses.in.includes(m.status)) return false;
           if (or) {
             return or.some(
               (clause) =>
@@ -389,6 +394,15 @@ describe('sendPeerMessage', () => {
       profiles: { 'reg-to': 'MUTUAL_ONLY' },
       messages: [
         {
+          id: 'prior-2',
+          eventId: 'evt-1',
+          fromRegistrationId: 'reg-from',
+          toRegistrationId: 'reg-to',
+          body: 'Original hello',
+          status: 'DELIVERED',
+          createdAt: new Date('2026-05-31T00:00:00Z'),
+        },
+        {
           id: 'prior-1',
           eventId: 'evt-1',
           fromRegistrationId: 'reg-to',
@@ -594,5 +608,52 @@ describe('deliverPeerNotification push leg', () => {
       skipped: true,
       error: 'connection reset',
     });
+  });
+});
+
+
+describe('recipient privacy rules (#530)', () => {
+  const input = { eventId: 'evt-1', eventSlug: 'example-conf', eventName: 'Example Conf',
+    fromRegistrationId: 'reg-from', toRegistrationId: 'reg-to', body: 'Hello there' };
+
+  it('does not store or relay a message to a hidden profile', async () => {
+    const { db, messages } = makeDb({ profiles: { 'reg-to': 'EVERYONE' }, visible: false });
+    vi.mocked(sendPushToEmail).mockClear();
+    expect(await sendPeerMessage(db, makePrefDb(), input, pushDb)).toEqual({
+      ok: false, code: 'contact_policy', error: 'Recipient is not listed in the directory',
+    });
+    expect(messages).toHaveLength(0);
+    expect(sendPushToEmail).not.toHaveBeenCalled();
+  });
+
+  it.each(['outbound-only', 'inbound-only', 'failed-reply', 'blocked-reply', 'other-event-reply', 'connections-only'])(
+    'denies MUTUAL_ONLY with %s', async (state) => {
+      const prior: SeedMsg = { id: 'old', eventId: 'evt-1', fromRegistrationId: 'reg-from',
+        toRegistrationId: 'reg-to', body: 'Earlier', status: 'DELIVERED', createdAt: new Date() };
+      const reply: SeedMsg = { ...prior, id: 'reply', fromRegistrationId: 'reg-to', toRegistrationId: 'reg-from',
+        status: state === 'failed-reply' ? 'FAILED' : state === 'blocked-reply' ? 'BLOCKED' : 'DELIVERED',
+        eventId: state === 'other-event-reply' ? 'elsewhere' : 'evt-1' };
+      const seeded = state === 'connections-only' ? [] : state === 'outbound-only' ? [prior] : state === 'inbound-only' ? [reply] : [prior, reply];
+      const { db, messages } = makeDb({ profiles: { 'reg-to': 'MUTUAL_ONLY' }, messages: seeded });
+      Object.assign(db, { directoryConnection: { findUnique: vi.fn(async () => ({ id: 'connection' })) } });
+      vi.mocked(sendPushToEmail).mockClear();
+      expect(await sendPeerMessage(db, makePrefDb(), input, pushDb)).toEqual({
+        ok: false, code: 'contact_policy',
+        error: 'This attendee only accepts messages after both of you have sent a message to each other.',
+      });
+      expect(messages).toHaveLength(seeded.length);
+      expect(sendPushToEmail).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['PENDING', 'CANCELLED', 'REFUNDED'])('already rejects a %s sender or recipient', async (status) => {
+    for (const id of ['reg-from', 'reg-to']) {
+      const { db, messages, byId } = makeDb({ profiles: { 'reg-to': 'EVERYONE' } });
+      byId.get(id)!.status = status;
+      expect(await sendPeerMessage(db, makePrefDb(), input, pushDb)).toMatchObject({
+        ok: false, code: id === 'reg-from' ? 'sender_not_confirmed' : 'recipient_not_confirmed',
+      });
+      expect(messages).toHaveLength(0);
+    }
   });
 });

@@ -161,7 +161,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
       isSelf,
       alreadyConnected,
       mutual,
-      contactAllowed: resolved.card?.contactAllowed === true || mutual,
+      contactAllowed: resolved.card?.contactAllowed === true,
       messageUrl: `/events/${event.slug}/me/messages?to=${encodeURIComponent(resolved.ownerRegistrationId)}`,
     };
   }

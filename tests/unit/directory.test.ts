@@ -334,3 +334,21 @@ describe('directory eligibility (#530)', () => {
     expect(getEventMemberAccess).toHaveBeenCalledWith('evt_1');
   });
 });
+
+
+it('shows MUTUAL_ONLY contact access only after a two-way exchange for the viewer (#530)', async () => {
+  const db: DirectoryProfileDb = {
+    registration: { findFirst: vi.fn(async () => ({ ...registration, id: 'viewer-registration' })) },
+    directoryProfile: {
+      findUnique: vi.fn(), upsert: vi.fn(),
+      findMany: vi.fn(async ({ include }) => {
+        const select = (include?.registration as { select?: Record<string, unknown> })?.select;
+        const history = select?.messagesSent && select?.messagesReceived
+          ? { messagesSent: [{ id: 'sent' }], messagesReceived: [{ id: 'received' }] } : {};
+        return [{ ...makeProfile({ contactPolicy: 'MUTUAL_ONLY' }), registration: { ...registration, ...history } }];
+      }),
+    },
+  };
+  const result = await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } });
+  expect(result.cards[0]?.contactAllowed).toBe(true);
+});

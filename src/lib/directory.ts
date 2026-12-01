@@ -97,8 +97,8 @@ export function filterDirectoryCards(
 }
 
 /**
- * Confirmed event registrant or event management staff required to browse. A missing subject must never
- * return cards (cannot-evaluate is not a listing).
+ * Confirmed event registrant or event management staff required to browse.
+ * A missing subject must never return cards (cannot-evaluate is not a listing).
  */
 export type DirectoryBrowseViewer = {
   subjectId: string;
@@ -114,7 +114,6 @@ export async function browseDirectory(
   db: DirectoryProfileDb,
   options: DirectoryBrowseQuery & {
     viewer: DirectoryBrowseViewer | null;
-    viewerMutualRegistrationIds?: Set<string>;
   }
 ): Promise<DirectoryBrowseResult> {
   const query = normalizeDirectoryQuery(options.q);
@@ -133,14 +132,17 @@ export async function browseDirectory(
   });
   if (!registration) {
     const access = await getEventMemberAccess(eventId);
-    if (access?.clerkUserId !== options.viewer.subjectId || !eventMemberAllows(access, 'event:manage')) {
+    if (
+      access?.clerkUserId !== options.viewer.subjectId ||
+      !eventMemberAllows(access, 'event:manage')
+    ) {
       return { cards: [], totalVisible: 0, query };
     }
   }
 
   const cards = await listPublicDirectoryCards(eventId, db, {
     take,
-    viewerMutualRegistrationIds: options.viewerMutualRegistrationIds,
+    viewerRegistrationId: registration?.id,
   });
 
   return {

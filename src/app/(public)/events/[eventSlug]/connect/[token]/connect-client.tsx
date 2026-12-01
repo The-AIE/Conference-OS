@@ -75,7 +75,7 @@ export function ConnectClient({
   const displayName = card?.displayName ?? 'Attendee';
   const contactAllowed =
     viewer.kind === 'registered'
-      ? viewer.contactAllowed || (mutual && card?.contactAllowed !== false)
+      ? viewer.contactAllowed
       : false;
   const showCard = viewer.kind === 'registered';
 
@@ -242,7 +242,7 @@ export function ConnectClient({
                     : 'Connected'
                   : 'Save connection'}
             </button>
-            {(contactAllowed || mutual) && (
+            {contactAllowed && (
               <Link
                 href={viewer.messageUrl}
                 className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
@@ -250,10 +250,9 @@ export function ConnectClient({
                 Send message
               </Link>
             )}
-            {!contactAllowed && !mutual && (
+            {!contactAllowed && (
               <p className="self-center text-xs text-gray-500">
-                Messaging opens when their contact policy allows (everyone, or
-                mutual connection).
+                Messaging requires their contact policy to allow it. A saved connection alone does not grant access.
               </p>
             )}
           </div>
