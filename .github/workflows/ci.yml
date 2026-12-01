@@ -400,6 +400,13 @@ jobs:
           key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+      - name: Generate ephemeral app keys
+        run: |
+          for name in SECRETS_ENCRYPTION_KEY NEXTAUTH_SECRET; do
+            value=$(openssl rand -base64 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
       - run: npm run build
       - name: Boot app
         run: |
