@@ -128,6 +128,10 @@ generated public navigation.
 Navigation changes where visitors can click; they do not publish a draft
 schedule, open registration, or make a private organizer route public.
 
+The bundled `config/examples/site-chrome.example.json` uses ConferenceOS marks,
+fictional partner logos and reserved example links. Replace its destinations
+with your event URLs when configuring a real installation.
+
 ## Manage the shared venue, room, and booth-layout library
 
 The demo uses the fictional Orbital Assembly Hall. Its original SVG maps and

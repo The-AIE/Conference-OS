@@ -153,6 +153,10 @@ Files: public/avatars/space-jam
 Files: public/events/ai-space-jam
 Files: public/events/orbital-summit-2026
 Files: public/alien-abduction.webp
+Files: public/hero-space-bg.webp
+Files: public/hero-space-bg-opt.webp
+Files: public/hero-space-bg-mobile.webp
+Files: public/help/images
 Files: public/brand
 Files: public/icons
 Files: public/venues/orbital-assembly-hall
@@ -160,7 +164,12 @@ Files: config/examples/content-pack/assets/mark.svg
 Files: docs/case-study-assets
 Files: docs/review/528
 Files: docs/reviews/518
+Files: docs/reviews/529
 Files: docs/screenshots
+Directory rules in this section cover every descendant file, including image
+manifests. The brand directory contains the ConferenceOS wordmark and orbit
+icons, AI Space Jam marks, and an abstract navigation sky. The hero-space-bg
+variants are original starfield artwork; help images are project UI screenshots.
 Source: created for this repository (https://github.com/The-AIE/Conference-OS).
 License: AGPL-3.0-or-later; product trademarks remain subject to TRADEMARKS.md.
 Demo portraits, logos, art and videos depict fictional people and organizations.
@@ -188,3 +197,12 @@ Lucide icons are imported from the lucide-react npm dependency declared in
 package.json. No Lucide icon source files are vendored in public/icons.
 Source: https://github.com/lucide-icons/lucide
 License: ISC; Feather-derived icons retain MIT notices in the package license.
+
+------------------------------------------------------------------------------
+8. Original public runtime and discovery files
+------------------------------------------------------------------------------
+Files: public/sw.js
+Files: public/manifest.webmanifest
+Files: public/.well-known/mcp.json
+Source: created for this repository; service worker, web app manifest and MCP discovery.
+License: AGPL-3.0-or-later.

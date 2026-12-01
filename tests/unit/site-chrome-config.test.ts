@@ -150,7 +150,7 @@ describe('example install file', () => {
     const chrome = parseSiteChromeJson(text);
     expect(chrome.presentation).toBe('brand');
     expect(chrome.header.groups.map((group) => group.label)).toEqual(['Events', 'Get Involved', 'About']);
-    expect(chrome.header.groups[0]?.children[0]?.href).toBe('https://allthingsai.org/events');
+    expect(chrome.header.groups[0]?.children[0]?.href).toBe('https://example.org/events');
     expect(chrome.header.updatesCta?.label).toBe('Get 2027 updates');
     expect(chrome.header.wordmarkFilter?.matrix.split(/\s+/)).toHaveLength(20);
     expect(chrome.eventBar?.background).toBe('#b93800');
@@ -161,7 +161,7 @@ describe('example install file', () => {
     expect(chrome.marks['redhat.com']).toBe('symbol');
     expect(chrome.icons?.recognizePathnames).toContain('/brand/product-favicon-v1/favicon.ico');
     expect(fontFaceCss(chrome)).toContain('/fonts/montserrat-400.woff2');
-    expect(text).toMatch(RESIDUE);
+    expect(text).not.toMatch(RESIDUE);
   });
 });
 

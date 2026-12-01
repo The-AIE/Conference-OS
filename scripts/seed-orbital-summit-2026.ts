@@ -346,7 +346,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Osculating Systems",
     bio: "Builds closed-loop ops stacks for programs that cannot 'open another ballroom.' Former flight-software lead; allergic to slideware without a fault tree.",
     xHandle: "@SeraVossOrbital",
-    linkedinUrl: "https://linkedin.com/in/sera-voss-demo",
+    linkedinUrl: "https://example.org/profiles/sera-voss-demo",
   },
   kai: {
     name: "Kai Morrow",
@@ -354,14 +354,14 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Deorbit Systems",
     bio: "Runs end-of-life planning for hardware that outlives its schedule. Speaks in budgets, mass limits, and honest contingency tables.",
     xHandle: "@KaiMorrow",
-    linkedinUrl: "https://linkedin.com/in/kai-morrow-demo",
+    linkedinUrl: "https://example.org/profiles/kai-morrow-demo",
   },
   lina: {
     name: "Lina Okoye",
     title: "Head of Thermal Systems",
     company: "Vacuum Dynamics",
     bio: "Keeps heat where it belongs when the audience is twelve people and the projector is a heat source. Writes runbooks operators actually open.",
-    linkedinUrl: "https://linkedin.com/in/lina-okoye-demo",
+    linkedinUrl: "https://example.org/profiles/lina-okoye-demo",
   },
   jonas: {
     name: "Jonas Kestrel",
@@ -375,7 +375,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Staff Data Scientist",
     company: "Kuiper Analytics",
     bio: "Turns sparse telemetry into decisions without inventing confidence. Prefers calibration over dashboards that smile.",
-    linkedinUrl: "https://linkedin.com/in/mira-solis-demo",
+    linkedinUrl: "https://example.org/profiles/mira-solis-demo",
   },
   theo: {
     name: "Theo Brandt",
@@ -389,7 +389,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "VP Infrastructure",
     company: "Apogee Cloud",
     bio: "Designs ground segments that degrade gracefully when the path to orbit is a queue, not a guarantee.",
-    linkedinUrl: "https://linkedin.com/in/anya-cruz-demo",
+    linkedinUrl: "https://example.org/profiles/anya-cruz-demo",
   },
   reed: {
     name: "Reed Calder",
@@ -403,7 +403,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Ops Lead, Cargo Programs",
     company: "Northstar Freight",
     bio: "Sequences stowage and late swaps when every kilogram is negotiated. Laughs at 'just ship another pallet.'",
-    linkedinUrl: "https://linkedin.com/in/priya-nadir-demo",
+    linkedinUrl: "https://example.org/profiles/priya-nadir-demo",
   },
   ellis: {
     name: "Ellis Quinn",
@@ -417,7 +417,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Product Lead",
     company: "Ionosphere",
     bio: "Builds attendee tools for places with bad RF and worse Wi-Fi. Soft tone, hard offline modes.",
-    linkedinUrl: "https://linkedin.com/in/noor-hale-demo",
+    linkedinUrl: "https://example.org/profiles/noor-hale-demo",
   },
   maren: {
     name: "Maren Holt",
@@ -1138,7 +1138,7 @@ const SPONSORS: Array<{
 }> = [
   {
     companyName: "Osculating Systems",
-    website: "https://osculating-systems.demo",
+    website: "https://osculating-systems.example.invalid",
     description: "Closed-loop ops tooling for constrained venues.",
     contactName: "Sera Voss",
     contactEmail: "sponsors@osculating-systems.demo",
@@ -1149,7 +1149,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Deorbit Systems",
-    website: "https://deorbit-systems.demo",
+    website: "https://deorbit-systems.example.invalid",
     description: "End-of-life planning and safe teardown playbooks.",
     contactName: "Kai Morrow",
     contactEmail: "hello@deorbit-systems.demo",
@@ -1159,7 +1159,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Apogee Cloud",
-    website: "https://apogee-cloud.demo",
+    website: "https://apogee-cloud.example.invalid",
     description: "Ground-segment infrastructure that degrades gracefully.",
     contactName: "Anya Cruz",
     contactEmail: "partners@apogee-cloud.demo",
@@ -1169,7 +1169,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Cascade Compute",
-    website: "https://cascade-compute.demo",
+    website: "https://cascade-compute.example.invalid",
     description: "Edge models for power-constrained programs.",
     contactName: "Ellis Quinn",
     contactEmail: "sponsors@cascade-compute.demo",
@@ -1178,7 +1178,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Northstar Freight",
-    website: "https://northstar-freight.demo",
+    website: "https://northstar-freight.example.invalid",
     description: "Cargo sequencing for late kits and visiting vehicles.",
     contactName: "Priya Nadir",
     contactEmail: "sales@northstar-freight.demo",
@@ -1187,7 +1187,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Halcyon Robotics",
-    website: "https://halcyon-robotics.demo",
+    website: "https://halcyon-robotics.example.invalid",
     description: "Dexterous tools for cramped modules.",
     contactName: "Jonas Kestrel",
     contactEmail: "hello@halcyon-robotics.demo",
@@ -1196,7 +1196,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Meridian Health",
-    website: "https://meridian-health.demo",
+    website: "https://meridian-health.example.invalid",
     description: "Human-factors systems for multi-day closed environments.",
     contactName: "Maren Holt",
     contactEmail: "partnerships@meridian-health.demo",
@@ -1285,7 +1285,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
         state: "LEO",
         zip: "00000",
         country: "US",
-        website: "https://www.nasa.gov/international-space-station/",
+        website: "https://example.org/orbital-station",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:
@@ -1304,7 +1304,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
         state: "LEO",
         zip: "00000",
         country: "US",
-        website: "https://www.nasa.gov/international-space-station/",
+        website: "https://example.org/orbital-station",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:

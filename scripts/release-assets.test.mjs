@@ -66,3 +66,50 @@ test('fictional venue maps are original accessible SVG illustrations', () => {
   }
   assert.deepEqual(globSync('public/venues/**/*', { cwd: root }).filter((path) => /\.(webp|png|jpe?g)$/.test(path)), []);
 });
+
+function uncoveredAssets(text, files) {
+  const rules = [...text.matchAll(/^Files: (.+)$/gm)].flatMap((m) => globSync(m[1], { cwd: root }));
+  return files.filter((file) => !rules.some((rule) => file === rule || file.startsWith(`${rule}/`)));
+}
+
+test('NOTICE covers every tracked public file, including non-image files', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const files = execFileSync('git', ['ls-files', '-z', 'public'], { cwd: root }).toString().split('\0').filter(Boolean);
+  assert.deepEqual(uncoveredAssets(notice, files), []);
+  assert.deepEqual(uncoveredAssets('Files: public/brand', ['public/brand/new.svg', 'public/brand-new.svg']), ['public/brand-new.svg']);
+  assert.deepEqual(uncoveredAssets(notice, ['public/unattributed.svg']), ['public/unattributed.svg']);
+});
+
+test('example wordmark and accessible name agree at the declared aspect ratio', () => {
+  const logo = example.header.logo;
+  const svg = readFileSync(resolve(root, 'public', logo.src.slice(1)), 'utf8');
+  assert.match(svg, /<title>ConferenceOS<\/title>/);
+  assert.match(svg, />ConferenceOS<\/text>/);
+  assert.match(svg, /viewBox="0 0 320 64"/);
+  assert.equal(logo.alt, 'ConferenceOS');
+  assert.equal(logo.width / logo.height, 5);
+  assert.equal(example.footer.logo.src, logo.src);
+});
+
+function unsafeLinks(value) {
+  if (Array.isArray(value)) return value.flatMap(unsafeLinks);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(unsafeLinks);
+  if (typeof value !== 'string' || !/^https?:\/\//.test(value)) return [];
+  return /(^|\.)(example\.(com|org)|invalid)$/.test(new URL(value).hostname) ? [] : [value];
+}
+
+test('demo chrome and seed links use reserved example domains', () => {
+  assert.deepEqual(unsafeLinks(example), []);
+  for (const file of ['prisma/seed.ts', 'scripts/seed-ai-space-jam.ts', 'scripts/seed-orbital-summit-2026.ts']) {
+    const source = readFileSync(resolve(root, file), 'utf8');
+    const links = [...source.matchAll(/(?:\w*Url|website|href):\s*["'](https?:\/\/[^"']+)/g)].map((m) => m[1]);
+    assert.deepEqual(unsafeLinks(links), [], file);
+  }
+  assert.deepEqual(unsafeLinks({ href: 'https://real-company.test', nested: [{ href: 'https://example.org' }] }), ['https://real-company.test']);
+});
+
+test('footer keeps its original responsive space backgrounds', () => {
+  assert.deepEqual(example.footer.backgroundImage, {
+    mobileWebp: '/hero-space-bg-mobile.webp', desktopWebp: '/hero-space-bg-opt.webp', fallback: '/hero-space-bg.webp',
+  });
+});
