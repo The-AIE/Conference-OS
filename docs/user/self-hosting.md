@@ -187,7 +187,11 @@ stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
 configuration. The DSAR index verifier also refuses malformed URLs before opening
 a client when its migration prefix contains DSAR indexes; older prefixes without
 those indexes return before URL validation. Production's stricter requirements
-below remain additional constraints.
+below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
+ledger connections verify certificates, including on loopback; DNS targets also
+verify hostnames.
+With no mode supplied, loopback connections remain non-TLS and remote ledger
+connections use TLS without certificate verification.
 
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a
@@ -201,8 +205,14 @@ host/user sources and an authority port (or the default 5432). A query port must
 equal that authority/default port. The public schema and explicit
 `sslmode=verify-full` are required. Weaker or omitted TLS modes refuse, including
 `require` and `verify-ca`. Certificate-chain and
-hostname checks also apply to loopback hosts. Private CA files must contain valid,
-nonempty PEM certificates; `sslrootcert=system` selects the default trust store.
+hostname checks also apply to `localhost`. IP-literal Production hosts refuse
+with `STAMP_TLS_READ_FAILED` because the application driver does not verify
+their identity consistently with the stamp reader and Prisma CLI. Use a DNS
+hostname covered by the certificate. Private CA files must contain valid,
+nonempty PEM certificates. Production refuses `sslrootcert=system` with
+`STAMP_TLS_READ_FAILED`; omit `sslrootcert` to use each client's default trust
+store. TLS negotiation must be omitted or `sslnegotiation=postgres`; `direct`
+refuses with the same code because Prisma CLI does not support it.
 Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
 `NODE_TLS_REJECT_UNAUTHORIZED=0` refuse so the stamp reader cannot silently check
 a different target or trust policy from the application and migrations. Accepted
@@ -213,7 +223,8 @@ For production schema commands only, the build translates `verify-full` into
 Prisma CLI's `sslmode=require&sslaccept=strict` and maps a private `sslrootcert`
 file to its `sslcert` parameter. This prevents plaintext fallback and verifies
 both the certificate chain and hostname. The application retains the original
-URL; `sslrootcert=system` uses each client's default trust store.
+URL. Accepted TLS parameters are `sslmode=verify-full`, an optional private
+`sslrootcert` file, and optional `sslnegotiation=postgres`.
 
 Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
 `STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,

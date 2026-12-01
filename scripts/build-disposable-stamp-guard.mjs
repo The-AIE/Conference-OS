@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { X509Certificate } from "node:crypto";
+import { isIP } from "node:net";
 import { checkServerIdentity } from "node:tls";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
@@ -43,6 +44,14 @@ function missingTable(error) {
     || cause?.kind === "TableDoesNotExist";
 }
 
+function validateProductionTlsParameters(parsed) {
+  // pg treats "system" as a filename and skips the IP servername. Prisma CLI
+  // supports only PostgreSQL TLS negotiation. Refuse divergent policies.
+  if (parsed.searchParams.get("sslmode") !== "verify-full"
+    || isIP(parsed.hostname.replace(/^\[|\]$/g, ""))
+    || parsed.searchParams.get("sslrootcert") === "system"
+    || (parsed.searchParams.has("sslnegotiation") && parsed.searchParams.get("sslnegotiation") !== "postgres")) throw refusal("STAMP_TLS_READ_FAILED");
+}
 export async function createDefaultStampClient(databaseUrl, options = {}) {
   try {
     // Production needs a self-contained URL shared by the app and Prisma CLI.
@@ -62,7 +71,7 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
         || (parsed.searchParams.has("port") && parsed.searchParams.get("port") !== (parsed.port || "5432"))) throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
     } catch { throw refusal("DATABASE_URL_TARGET_AMBIGUOUS"); }
     if (parsed.searchParams.has("schema") && parsed.searchParams.get("schema") !== "public") throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
-    if (parsed.searchParams.get("sslmode") !== "verify-full") throw refusal("STAMP_TLS_READ_FAILED");
+    validateProductionTlsParameters(parsed);
     parsed.searchParams.delete("query_timeout"); parsed.searchParams.delete("statement_timeout");
     // The shared resolver uses the application's parser. Strict TLS also applies
     // to loopback production URLs; there is no local-host exemption.
@@ -70,8 +79,7 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
       connectionTimeoutMillis: 10_000, statement_timeout: 10_000, query_timeout: 10_000,
     }, { verifyFull: true });
     const host = new URL(connectionString).hostname.replace(/^\[|\]$/g, "");
-    // pg omits SNI for IP hosts. Pin identity checks to the actual target rather
-    // than letting Node verify its default "localhost" on an existing socket.
+    // Bind certificate identity to the validated DNS target on pg's socket.
     config.ssl.checkServerIdentity = (_servername, certificate) => checkServerIdentity(host, certificate);
     if (typeof config.ssl.ca === "string") {
       const certificates = config.ssl.ca.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
@@ -130,10 +138,11 @@ export async function assertProductionDatabaseNotStamped(databaseUrl, createClie
 // Call only after the production gate validated the original application URL.
 export function productionPrismaDatabaseUrl(databaseUrl) {
   const parsed = new URL(databaseUrl);
+  validateProductionTlsParameters(parsed);
   parsed.searchParams.set("sslmode", "require");
   parsed.searchParams.set("sslaccept", "strict");
   const ca = parsed.searchParams.get("sslrootcert");
   parsed.searchParams.delete("sslrootcert");
-  if (ca && ca !== "system") parsed.searchParams.set("sslcert", ca);
+  if (ca) parsed.searchParams.set("sslcert", ca);
   return parsed.toString();
 }

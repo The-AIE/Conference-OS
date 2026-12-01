@@ -9,7 +9,7 @@ import path from "node:path";
 import { rootCertificates } from "node:tls";
 import { test, beforeEach, afterEach } from "node:test";
 import pg from "pg";
-import { assertProductionDatabaseNotStamped, createDefaultStampClient } from "./build-disposable-stamp-guard.mjs";
+import { assertProductionDatabaseNotStamped, createDefaultStampClient, productionPrismaDatabaseUrl } from "./build-disposable-stamp-guard.mjs";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 const envNames = ["PGSSLNEGOTIATION", "PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGUSER", "PGSERVICE", "PGOPTIONS", "NODE_TLS_REJECT_UNAUTHORIZED"];
 let original;
@@ -86,21 +86,26 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
 test("stamp and ledger preserve TLS negotiation only for TLS connections", async () => {
   for (const sslnegotiation of ["direct", "postgres"]) {
     const url = urlFor(`reader@database.example/app?sslnegotiation=${sslnegotiation}`);
-    assert.equal((await effectiveDefaultStampConfig(url)).poolOptions.sslnegotiation, sslnegotiation);
+    if (sslnegotiation === "postgres") assert.equal((await effectiveDefaultStampConfig(url)).poolOptions.sslnegotiation, sslnegotiation);
+    else await assert.rejects(createDefaultStampClient(url), { code: "STAMP_TLS_READ_FAILED" });
     assert.equal(new pg.Client(pgConfigForDatabaseUrl(url)).sslNegotiation, sslnegotiation);
   }
 });
 test("stamp and ledger clients use the effective host and requested TLS policy", async () => {
   for (const host of ["database.example", "localhost", "127.0.0.1", "[::1]"]) {
+    if (host === "127.0.0.1" || host === "[::1]") {
+      await assert.rejects(createDefaultStampClient(urlFor(`reader@${host}/app`)), { code: "STAMP_TLS_READ_FAILED" });
+      continue;
+    }
     const config = await effectiveDefaultStampConfig(urlFor(`reader@${host}/app?query_timeout=60000&statement_timeout=60000`));
     assert.equal(config.ssl.rejectUnauthorized, true);
     assert.equal(typeof config.ssl.checkServerIdentity, "function");
     for (const name of ["connectionTimeoutMillis", "statement_timeout", "query_timeout"]) assert.equal(config.poolOptions[name], 10_000);
     assert.equal(Number(config.statement_timeout), 10_000); assert.equal(Number(config.query_timeout), 10_000);
   }
-  // Loopback and remote require-mode ledger connections retain their TLS policy.
-  assert.equal(new pg.Client(pgConfigForDatabaseUrl("postgresql://localhost/app")).ssl, false);
-  assert.deepEqual(new pg.Client(pgConfigForDatabaseUrl("postgresql://database.example/app?sslmode=require")).ssl, { rejectUnauthorized: false });
+  // Omitted loopback TLS stays disabled; explicit require verifies certificates.
+  assert.equal(new pg.Client(pgConfigForDatabaseUrl("postgresql://reader@localhost/app")).ssl, false);
+  assert.deepEqual(new pg.Client(pgConfigForDatabaseUrl("postgresql://reader@database.example/app?sslmode=require")).ssl, { rejectUnauthorized: true });
 });
 test("verified real pg clients load a private sslrootcert CA", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "cos-ca-"));
@@ -120,10 +125,56 @@ test("sslrootcert fails closed when it cannot be used safely", async (t) => {
   const url = new URL(urlFor("reader@database.example/app")); url.searchParams.set("sslrootcert", directory);
   await assert.rejects(createDefaultStampClient(url.toString()), { code: "STAMP_TLS_READ_FAILED" });
 });
-test("sslrootcert=system keeps the default trust store for verified real pg clients", async () => {
-  const config = await effectiveDefaultStampConfig(urlFor("reader@database.example/app?sslrootcert=system"));
-  assert.equal(config.ssl.rejectUnauthorized, true);
-    assert.equal(typeof config.ssl.checkServerIdentity, "function");
+test("production TLS parameter matrix agrees across stamp, application and CLI or refuses", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "cos-ca-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const caPath = path.join(directory, "ca.pem"), ca = rootCertificates[0];
+  await writeFile(caPath, ca);
+  const refusal = {
+    code: "STAMP_TLS_READ_FAILED",
+    message: "[disposable-stamp] STAMP_TLS_READ_FAILED: Refusing build. TLS certificate verification or configuration failed; require sslmode=verify-full.",
+  };
+  for (const mode of [null, "disable", "prefer", "require", "verify-ca", "verify-full", "allow", "no-verify"])
+    for (const root of [null, caPath, "system"])
+      for (const negotiation of [null, "postgres", "direct"]) {
+        const url = new URL("postgresql://reader@database.example/app");
+        if (mode !== null) url.searchParams.set("sslmode", mode);
+        if (root !== null) url.searchParams.set("sslrootcert", root);
+        if (negotiation !== null) url.searchParams.set("sslnegotiation", negotiation);
+        if (mode !== "verify-full" || root === "system" || negotiation === "direct") {
+          let loaded = false;
+          await assert.rejects(createDefaultStampClient(url.toString(), { loadPrismaClient: async () => { loaded = true; } }), refusal);
+          assert.equal(loaded, false);
+          if (root === "system" || negotiation === "direct") assert.throws(() => productionPrismaDatabaseUrl(url.toString()), refusal);
+          continue;
+        }
+        const stamp = await effectiveDefaultStampConfig(url.toString());
+        const application = new pg.Client({ connectionString: url.toString() });
+        const cli = new URL(productionPrismaDatabaseUrl(url.toString()));
+        assert.equal(stamp.ssl.rejectUnauthorized, true);
+        assert.notEqual(application.ssl.rejectUnauthorized, false);
+        assert.equal(stamp.ssl.ca, root ? ca : undefined);
+        assert.equal(application.ssl.ca, stamp.ssl.ca);
+        assert.equal(application.ssl.checkServerIdentity, undefined);
+        assert.equal(application.sslNegotiation, "postgres");
+        assert.equal(stamp.sslnegotiation ?? "postgres", "postgres");
+        assert.equal(cli.searchParams.get("sslmode"), "require");
+        assert.equal(cli.searchParams.get("sslaccept"), "strict");
+        assert.equal(cli.searchParams.get("sslcert"), root);
+        assert.equal(cli.searchParams.has("sslrootcert"), false);
+        assert.equal(cli.searchParams.get("sslnegotiation"), negotiation);
+      }
+});
+test("explicit ledger TLS modes retain application certificate verification including loopback", () => {
+  for (const host of ["database.example", "localhost", "127.0.0.1", "[::1]"])
+    for (const mode of ["prefer", "require", "verify-full"]) {
+      const url = `postgresql://reader@${host}/app?sslmode=${mode}`;
+      const application = new pg.Client({ connectionString: url });
+      const ledger = new pg.Client(pgConfigForDatabaseUrl(url));
+      assert.notEqual(application.ssl, false);
+      assert.notEqual(application.ssl.rejectUnauthorized, false);
+      assert.deepEqual(ledger.ssl, { rejectUnauthorized: true });
+    }
 });
 test("stamp reader refuses transport failures through the real Prisma adapter", async (t) => {
   for (const [name, secure, event, code, expected] of [
@@ -157,13 +208,18 @@ test("default stamp client reports dependency loading failures without leaking d
   }), (error) => error.code === "STAMP_CLIENT_LOAD_FAILED" && !/sensitive/.test(error.message));
 });
 
-test("certificate identity is checked against the actual host even for IP connections", async () => {
+test("production refuses IP hosts whose application identity checks differ", async () => {
   const certificate = { subject: { CN: "localhost" }, subjectaltname: "DNS:localhost" };
   for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
-    const { ssl } = await effectiveDefaultStampConfig(urlFor(`reader@${host}/app`));
-    // pg omits SNI for IP addresses; Node otherwise checks its default localhost.
-    const error = ssl.checkServerIdentity?.("localhost", certificate);
-    if (host === "localhost") assert.equal(error, undefined);
-    else assert.equal(error?.code, "ERR_TLS_CERT_ALTNAME_INVALID");
+    const url = urlFor(`reader@${host}/app`);
+    if (host === "localhost") {
+      const { ssl } = await effectiveDefaultStampConfig(url);
+      assert.equal(ssl.checkServerIdentity("localhost", certificate), undefined);
+    } else {
+      let loaded = false;
+      await assert.rejects(createDefaultStampClient(url, { loadPrismaClient: async () => { loaded = true; } }), { code: "STAMP_TLS_READ_FAILED" });
+      assert.equal(loaded, false);
+      assert.throws(() => productionPrismaDatabaseUrl(url), { code: "STAMP_TLS_READ_FAILED" });
+    }
   }
 });

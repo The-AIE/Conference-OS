@@ -10,10 +10,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { TLSSocket, createSecureContext } from "node:tls";
 import { test } from "node:test";
-import { productionPrismaDatabaseUrl } from "./build-disposable-stamp-guard.mjs";
+import pg from "pg";
+import { createDefaultStampClient, productionPrismaDatabaseUrl } from "./build-disposable-stamp-guard.mjs";
 
 test("production CLI URL preserves target and translates verified TLS including private roots", () => {
-  for (const ca of [null, "system", "/private/ca.pem"]) {
+  for (const ca of [null, "/private/ca.pem"]) {
     const original = new URL("postgresql://reader@database.example:6543/app?sslmode=verify-full");
     if (ca) original.searchParams.set("sslrootcert", ca);
     const cli = new URL(productionPrismaDatabaseUrl(original.toString()));
@@ -26,21 +27,26 @@ test("production CLI URL preserves target and translates verified TLS including 
   }
 });
 
-test("real Prisma CLI never sends startup without verified TLS", { timeout: 30_000 }, async (t) => {
+test("real Prisma CLI never sends startup without verified TLS", { timeout: 45_000 }, async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "cos-cli-tls-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const key = path.join(directory, "key.pem"), cert = path.join(directory, "cert.pem");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key,
     "-out", cert, "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"], { stdio: "ignore" });
   const secureContext = createSecureContext({ key: await readFile(key), cert: await readFile(cert) });
+  const wrongCert = path.join(directory, "wrong.pem"), wrongKey = path.join(directory, "wrong-key.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", wrongKey,
+    "-out", wrongCert, "-days", "1", "-subj", "/CN=database.example", "-addext", "subjectAltName=DNS:database.example"], { stdio: "ignore" });
+  const wrongContext = createSecureContext({ key: await readFile(wrongKey), cert: await readFile(wrongCert) });
   const config = path.join(directory, "prisma.config.ts");
   await writeFile(config, `export default { schema: ${JSON.stringify(path.resolve("prisma/schema.prisma"))}, datasource: { url: process.env.DATABASE_URL } };\n`);
-  for (const [name, tls, trusted, host, expectedStartup] of [
+  for (const [name, tls, trusted, host, expectedStartup, negotiation] of [
     ["TLS declined", false, false, "localhost", false],
     ["untrusted certificate", true, false, "localhost", false],
-    ["hostname mismatch", true, true, "127.0.0.1", false],
+    ["hostname mismatch", true, true, "localhost", false],
     ["verified private root", true, true, "localhost", true],
-  ]) await t.test(name, async () => {
+    ["explicit postgres negotiation", true, true, "localhost", true, "postgres"],
+  ]) for (const driver of ["application", "stamp", "CLI"]) await t.test(`${name}: ${driver}`, async () => {
     let startup = false, requests = 0;
     const sockets = new Set();
     const server = net.createServer((socket) => {
@@ -52,7 +58,7 @@ test("real Prisma CLI never sends startup without verified TLS", { timeout: 30_0
           socket.once("data", () => { startup = true; socket.destroy(); });
         } else {
           socket.write("S");
-          const secure = new TLSSocket(socket, { isServer: true, secureContext });
+          const secure = new TLSSocket(socket, { isServer: true, secureContext: name === "hostname mismatch" ? wrongContext : secureContext });
           sockets.add(secure); secure.on("error", () => {});
           secure.once("data", () => { startup = true; secure.destroy(); });
         }
@@ -60,17 +66,61 @@ test("real Prisma CLI never sends startup without verified TLS", { timeout: 30_0
     });
     await new Promise((resolve) => server.listen(0, resolve));
     try {
-      const url = new URL(`postgresql://reader@${host}:${server.address().port}/app?sslmode=verify-full&connect_timeout=2`);
-      if (trusted) url.searchParams.set("sslrootcert", cert);
-      const exit = await new Promise((resolve, reject) => {
-        const child = spawn(path.resolve("node_modules/.bin/prisma"), ["migrate", "diff", "--from-config-datasource", "--to-empty", "--config", config], {
-          env: { ...process.env, DATABASE_URL: productionPrismaDatabaseUrl(url.toString()) }, stdio: ["ignore", "ignore", "pipe"], timeout: 5_000,
+      const url = new URL(`postgresql://reader@${host}:${server.address().port}/app?sslmode=verify-full`);
+      if (trusted) url.searchParams.set("sslrootcert", name === "hostname mismatch" ? wrongCert : cert);
+      if (negotiation) url.searchParams.set("sslnegotiation", negotiation);
+      if (driver === "CLI") {
+        const exit = await new Promise((resolve, reject) => {
+          const child = spawn(path.resolve("node_modules/.bin/prisma"), ["migrate", "diff", "--from-config-datasource", "--to-empty", "--config", config], {
+            env: { ...process.env, DATABASE_URL: productionPrismaDatabaseUrl(url.toString()) }, stdio: "ignore", timeout: 5_000,
+          });
+          child.on("error", reject); child.on("exit", (code, signal) => resolve({ code, signal }));
         });
-        let errors = ""; child.stderr.on("data", (chunk) => { errors += chunk.toString(); });
-        child.on("error", reject); child.on("exit", (code, signal) => resolve({ code, signal, errors }));
+        assert.equal(exit.signal, null); assert.notEqual(exit.code, 0);
+      } else if (driver === "application") {
+        const client = new pg.Client({ connectionString: url.toString(), connectionTimeoutMillis: 2_000 });
+        try { await assert.rejects(client.connect()); } finally { await client.end(); }
+      } else {
+        const client = await createDefaultStampClient(url.toString());
+        try { await assert.rejects(client.disposableDatabaseStamp.findFirst()); } finally { await client.$disconnect(); }
+      }
+      assert.ok(requests > 0); assert.equal(startup, expectedStartup);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+  for (const phase of ["handshake", "query"]) await t.test(`stamp child exits after stalled ${phase}`, async () => {
+    const sockets = new Set();
+    const server = net.createServer((socket) => {
+      sockets.add(socket); socket.on("error", () => {});
+      socket.once("data", () => {
+        if (phase === "handshake") return;
+        socket.write("S");
+        const secure = new TLSSocket(socket, { isServer: true, secureContext });
+        sockets.add(secure); secure.on("error", () => {});
+        secure.once("data", () => {
+          // AuthenticationOk + ReadyForQuery; accept but never answer queries.
+          secure.write(Buffer.from([82, 0, 0, 0, 8, 0, 0, 0, 0, 90, 0, 0, 0, 5, 73]));
+          secure.on("data", () => {});
+        });
       });
-      assert.equal(exit.signal, null); assert.notEqual(exit.code, 0);
-      assert.ok(requests > 0, exit.errors.replace(/postgres(?:ql)?:\/\/\S+/g, "[database]")); assert.equal(startup, expectedStartup);
+    });
+    await new Promise((resolve) => server.listen(0, resolve));
+    try {
+      const url = new URL(`postgresql://reader@localhost:${server.address().port}/app?sslmode=verify-full`);
+      url.searchParams.set("sslrootcert", cert);
+      const result = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ["--input-type=module", "-e", `
+          import { assertProductionDatabaseNotStamped } from './scripts/build-disposable-stamp-guard.mjs';
+          try { await assertProductionDatabaseNotStamped(process.env.DATABASE_URL); }
+          catch (error) { console.log(error.code); process.exitCode = 1; }
+        `], { env: { ...process.env, DATABASE_URL: url.toString() }, stdio: ["ignore", "pipe", "ignore"], timeout: 19_000 });
+        let output = ""; child.stdout.on("data", (chunk) => { output += chunk; });
+        child.on("error", reject); child.on("exit", (code, signal) => resolve({ code, signal, output }));
+      });
+      assert.deepEqual(result, { code: 1, signal: null,
+        output: phase === "handshake" ? "STAMP_CONNECTION_FAILED\n" : "STAMP_READ_FAILED\n" });
     } finally {
       for (const socket of sockets) socket.destroy();
       await new Promise((resolve) => server.close(resolve));

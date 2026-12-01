@@ -363,7 +363,7 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     const url = "postgresql://user:s3cret-token@ep-example.neon.tech/neondb?sslmode=require";
     class FakeClient {
       constructor(config) {
-        assert.deepEqual(config.ssl, { rejectUnauthorized: false });
+        assert.deepEqual(config.ssl, { rejectUnauthorized: true });
       }
       async connect() {
         throw new Error("connect failed for password=s3cret-token");

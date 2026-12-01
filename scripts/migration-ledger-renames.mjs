@@ -148,10 +148,10 @@ function parsedTlsDatabaseUrl(databaseUrl) {
  */
 function sslForParsedDatabaseUrl(parsed) {
   const host = normalizedHost(parsed.hostname);
-  if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+  const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
+  if (!sslmode && (host === "localhost" || host === "127.0.0.1" || host === "::1")) {
     return false;
   }
-  const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
   if (sslmode === "disable") return false;
   if (sslmode === "verify-ca") {
     return {
@@ -159,7 +159,7 @@ function sslForParsedDatabaseUrl(parsed) {
       checkServerIdentity: () => undefined,
     };
   }
-  if (sslmode === "verify-full") return { rejectUnauthorized: true };
+  if (["prefer", "require", "verify-full"].includes(sslmode)) return { rejectUnauthorized: true };
   return { rejectUnauthorized: false };
 }
 
@@ -279,9 +279,9 @@ export async function applyLedgerRenames(client, options = {}) {
 }
 
 /**
- * Local and loopback targets stay non-TLS. Remote require/prefer targets use
- * encryption without certificate validation; verify-ca and verify-full keep
- * certificate validation, with hostname validation reserved for verify-full.
+ * Omitted modes keep loopback non-TLS and remote TLS without verification.
+ * Explicit prefer/require/verify-full verify certificates and DNS hostnames,
+ * like the application parser; verify-ca verifies only the certificate chain.
  *
  * @param {string} databaseUrl
  * @returns {false | import("node:tls").ConnectionOptions}
