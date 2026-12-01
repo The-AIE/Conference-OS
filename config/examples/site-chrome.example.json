@@ -1,16 +1,16 @@
 {
   "presentation": "brand",
   "header": {
-    "homeAriaLabel": "All Things AI — Home",
+    "homeAriaLabel": "Example Conference — Home",
     "logo": {
-      "src": "/brand/allthingsai-horizontal.png",
-      "alt": "All Things AI",
+      "src": "/brand/example-logo.png",
+      "alt": "Example Conference",
       "width": 160,
       "height": 32
     },
     "background": {
       "color": "#1257db",
-      "image": "/brand/atai-navigation-sky-v2.svg",
+      "image": "/brand/example-navigation.svg",
       "size": "100% 100%",
       "position": "center",
       "repeat": "no-repeat"
@@ -64,57 +64,57 @@
           "pathPrefix": ["/events/"]
         },
         "children": [
-          { "label": "Overview", "href": "https://allthingsai.org/events" },
-          { "label": "Why Attend", "href": "https://allthingsai.org/why-attend" },
-          { "label": "Save the Date for ATAI 2027", "href": "/events/all-things-ai-2027/save-the-date" },
-          { "label": "Executive AI Summit", "href": "https://allthingsai.org/executive-summit" },
-          { "label": "Meetups", "href": "https://allthingsai.org/meetups" },
-          { "label": "Build an Agent Day", "href": "https://allthingsai.org/build-an-agent-day" },
+          { "label": "Overview", "href": "https://example.invalid/events" },
+          { "label": "Why Attend", "href": "https://example.invalid/why-attend" },
+          { "label": "Save the Date for Example Conference 2027", "href": "/events/example-conference-2027/save-the-date" },
+          { "label": "Executive AI Summit", "href": "https://example.invalid/executive-summit" },
+          { "label": "Meetups", "href": "https://example.invalid/meetups" },
+          { "label": "Build an Agent Day", "href": "https://example.invalid/build-an-agent-day" },
           { "label": "All Events", "href": "/" }
         ]
       },
       {
         "label": "Get Involved",
         "children": [
-          { "label": "Speak", "href": "https://allthingsai.org/speak" },
-          { "label": "Sponsor", "href": "https://allthingsai.org/sponsors" },
-          { "label": "Scholarships", "href": "https://allthingsai.org/ai-scholarships" },
-          { "label": "Partner With Us", "href": "https://allthingsai.org/partners" }
+          { "label": "Speak", "href": "https://example.invalid/speak" },
+          { "label": "Sponsor", "href": "https://example.invalid/sponsors" },
+          { "label": "Scholarships", "href": "https://example.invalid/ai-scholarships" },
+          { "label": "Partner With Us", "href": "https://example.invalid/partners" }
         ]
       },
       {
         "label": "About",
         "children": [
-          { "label": "Our Story", "href": "https://allthingsai.org/about" },
-          { "label": "How We Dogfood AI", "href": "https://allthingsai.org/about/dogfooding-ai" },
-          { "label": "News", "href": "https://allthingsai.org/newsletter" },
-          { "label": "Advisory Board", "href": "https://allthingsai.org/advisory-board" },
-          { "label": "The Industry", "href": "https://allthingsai.org/ai-industry" },
-          { "label": "AI Skills for Work", "href": "https://allthingsai.org/ai-fluency" },
-          { "label": "Build the AI Future", "href": "https://allthingsai.org/build-the-ai-future" },
-          { "label": "Why the Triangle?", "href": "https://allthingsai.org/why-the-triangle" }
+          { "label": "Our Story", "href": "https://example.invalid/about" },
+          { "label": "How We Dogfood AI", "href": "https://example.invalid/about/dogfooding-ai" },
+          { "label": "News", "href": "https://example.invalid/newsletter" },
+          { "label": "Advisory Board", "href": "https://example.invalid/advisory-board" },
+          { "label": "The Industry", "href": "https://example.invalid/ai-industry" },
+          { "label": "AI Skills for Work", "href": "https://example.invalid/ai-fluency" },
+          { "label": "Build the AI Future", "href": "https://example.invalid/build-the-ai-future" },
+          { "label": "Why the Triangle?", "href": "https://example.invalid/why-the-triangle" }
         ]
       }
     ],
     "utilities": [
-      { "label": "News", "href": "https://allthingsai.org/newsletter", "presentation": "text" },
+      { "label": "News", "href": "https://example.invalid/newsletter", "presentation": "text" },
       {
         "label": "Subscribe to the newsletter",
-        "href": "https://news.allthingsai.org",
+        "href": "https://news.example.invalid",
         "newTab": true,
         "presentation": "icon",
         "icon": "bell"
       }
     ],
-    "updatesCta": { "label": "Get 2027 updates", "href": "/events/all-things-ai-2027" },
+    "updatesCta": { "label": "Get 2027 updates", "href": "/events/example-conference-2027" },
     "mobileActions": [
       {
         "label": "Subscribe",
-        "href": "https://news.allthingsai.org",
+        "href": "https://news.example.invalid",
         "newTab": true,
         "presentation": "text"
       },
-      { "label": "Contact us", "href": "https://allthingsai.org/contact", "presentation": "icon", "icon": "mail" }
+      { "label": "Contact us", "href": "https://example.invalid/contact", "presentation": "icon", "icon": "mail" }
     ],
     "wordmarkFilter": {
       "id": "header-wordmark",
@@ -156,26 +156,26 @@
     "producedByLabel": "Produced by",
     "partners": [
       {
-        "href": "https://allthingsopen.org",
-        "src": "/sponsors/allthingsopen.svg",
-        "alt": "All Things Open",
+        "href": "https://community.example.invalid",
+        "src": "/sponsors/example-community.svg",
+        "alt": "Example Community",
         "imageClass": "h-10 brightness-0 invert sm:h-12"
       },
       {
-        "href": "https://theaie.net",
+        "href": "https://network.example.invalid",
         "src": "/sponsors/aie-network-white.svg",
-        "alt": "The AIE Network",
+        "alt": "Example Network",
         "imageClass": "h-7 sm:h-9"
       }
     ],
     "logo": {
-      "src": "/brand/allthingsai-horizontal.png",
-      "alt": "All Things AI",
+      "src": "/brand/example-logo.png",
+      "alt": "Example Conference",
       "imageClass": "mb-4 h-7 w-auto brightness-0 invert"
     },
     "defaultBlurb": "The community that teaches AI and puts it to work.",
-    "defaultRegion": "North Carolina's Research Triangle",
-    "copyrightHolder": "All Things AI",
+    "defaultRegion": "Example City",
+    "copyrightHolder": "Example Conference",
     "copyrightSuffix": "All rights reserved.",
     "backgroundImage": {
       "mobileWebp": "/hero-space-bg-mobile.webp",
@@ -186,87 +186,87 @@
       {
         "label": "Conference",
         "children": [
-          { "label": "All Things AI 2027", "href": "https://allthingsai.org/conference" },
-          { "label": "ATAI Executive Summit", "href": "https://allthingsai.org/executive-summit" },
-          { "label": "Keystone Executive Summit", "href": "/events/keystone-ai-leadership-summit-2027" },
-          { "label": "2026 Conference", "href": "/events/all-things-ai-2026" },
-          { "label": "2025 Conference", "href": "/events/all-things-open-ai-2025" }
+          { "label": "Example Conference 2027", "href": "https://example.invalid/conference" },
+          { "label": "Example Executive Summit", "href": "https://example.invalid/executive-summit" },
+          { "label": "Example Leadership Summit", "href": "/events/example-leadership-summit-2027" },
+          { "label": "2026 Conference", "href": "/events/example-conference-2026" },
+          { "label": "2025 Conference", "href": "/events/example-conference-2025" }
         ]
       },
       {
         "label": "Community",
         "children": [
-          { "label": "Events", "href": "https://allthingsai.org/events" },
-          { "label": "Meetups", "href": "https://allthingsai.org/meetups" },
-          { "label": "Sponsors", "href": "https://allthingsai.org/sponsors" },
-          { "label": "Community Partners", "href": "https://allthingsai.org/partners" },
-          { "label": "Advisory Board", "href": "https://allthingsai.org/advisory-board" },
-          { "label": "Speakers", "href": "https://allthingsai.org/speakers" }
+          { "label": "Events", "href": "https://example.invalid/events" },
+          { "label": "Meetups", "href": "https://example.invalid/meetups" },
+          { "label": "Sponsors", "href": "https://example.invalid/sponsors" },
+          { "label": "Community Partners", "href": "https://example.invalid/partners" },
+          { "label": "Advisory Board", "href": "https://example.invalid/advisory-board" },
+          { "label": "Speakers", "href": "https://example.invalid/speakers" }
         ]
       },
       {
         "label": "Connect",
         "children": [
-          { "label": "Contact Us", "href": "https://allthingsai.org/contact" },
-          { "label": "Newsletter", "href": "https://news.allthingsai.org", "newTab": true },
-          { "label": "Webinars", "href": "https://allthingsai.org/webinars" },
-          { "label": "LinkedIn", "href": "https://www.linkedin.com/company/all-things-ai-live/", "newTab": true },
-          { "label": "YouTube", "href": "https://www.youtube.com/@AllThingsAILive", "newTab": true },
-          { "label": "X (Twitter)", "href": "https://x.com/allthingsailive", "newTab": true }
+          { "label": "Contact Us", "href": "https://example.invalid/contact" },
+          { "label": "Newsletter", "href": "https://news.example.invalid", "newTab": true },
+          { "label": "Webinars", "href": "https://example.invalid/webinars" },
+          { "label": "LinkedIn", "href": "https://social.example.invalid/company", "newTab": true },
+          { "label": "YouTube", "href": "https://video.example.invalid/channel", "newTab": true },
+          { "label": "X (Twitter)", "href": "https://social.example.invalid/profile", "newTab": true }
         ]
       }
     ],
     "defaultLegal": [
-      { "label": "Privacy Policy", "href": "https://allthingsai.org/privacy-policy" },
-      { "label": "Code of Conduct", "href": "https://allthingsai.org/code-of-conduct" },
-      { "label": "Environmental Policy", "href": "https://allthingsai.org/environmental-policy" },
-      { "label": "Terms and Conditions", "href": "https://allthingsai.org/terms-and-conditions" },
-      { "label": "All Things Open", "href": "https://allthingsopen.org", "newTab": true },
-      { "label": "The AIE Network", "href": "https://theaie.net", "newTab": true }
+      { "label": "Privacy Policy", "href": "https://example.invalid/privacy-policy" },
+      { "label": "Code of Conduct", "href": "https://example.invalid/code-of-conduct" },
+      { "label": "Environmental Policy", "href": "https://example.invalid/environmental-policy" },
+      { "label": "Terms and Conditions", "href": "https://example.invalid/terms-and-conditions" },
+      { "label": "Example Community", "href": "https://community.example.invalid", "newTab": true },
+      { "label": "Example Network", "href": "https://network.example.invalid", "newTab": true }
     ]
   },
   "marquee": { "tile": "compact", "preferPlaceMarks": true },
   "marks": {
-    "advanceautoparts.com": "wordmark",
-    "amgen.com": "wordmark",
-    "bandwidth.com": "wordmark",
-    "basf.com": "wordmark",
-    "db.com": "symbol",
-    "dukehealth.org": "wordmark",
-    "epicgames.com": "symbol",
-    "fidelity.com": "wordmark",
-    "fujifilmdiosynth.com": "wordmark",
-    "ibm.com": "wordmark",
-    "iqvia.com": "wordmark",
-    "labcorp.com": "wordmark",
-    "lenovo.com": "wordmark",
-    "martinmarietta.com": "wordmark",
-    "metlife.com": "wordmark",
-    "ncsecu.org": "wordmark",
-    "redhat.com": "symbol",
-    "syngenta.com": "wordmark",
-    "unchealth.org": "wordmark",
-    "wakemed.org": "wordmark",
-    "wolfspeed.com": "wordmark"
+    "employer-1.example.invalid": "wordmark",
+    "employer-2.example.invalid": "wordmark",
+    "employer-3.example.invalid": "wordmark",
+    "employer-4.example.invalid": "wordmark",
+    "employer-5.example.invalid": "symbol",
+    "employer-6.example.invalid": "wordmark",
+    "employer-7.example.invalid": "symbol",
+    "employer-8.example.invalid": "wordmark",
+    "employer-9.example.invalid": "wordmark",
+    "employer-10.example.invalid": "wordmark",
+    "employer-11.example.invalid": "wordmark",
+    "employer-12.example.invalid": "wordmark",
+    "employer-13.example.invalid": "wordmark",
+    "employer-14.example.invalid": "wordmark",
+    "employer-15.example.invalid": "wordmark",
+    "employer-16.example.invalid": "wordmark",
+    "employer-17.example.invalid": "symbol",
+    "employer-18.example.invalid": "wordmark",
+    "employer-19.example.invalid": "wordmark",
+    "employer-20.example.invalid": "wordmark",
+    "employer-21.example.invalid": "wordmark"
   },
   "icons": {
     "recognizePathnames": [
-      "/brand/allthingsai-favicon.svg",
-      "/brand/atai-favicon-v1/favicon.ico",
-      "/brand/atai-favicon-v1/favicon.svg",
-      "/brand/atai-favicon-v1/favicon-32x32.png",
-      "/brand/atai-favicon-v1/favicon-16x16.png",
-      "/brand/atai-favicon-v1/apple-touch-icon.png"
+      "/brand/example-conference-favicon.svg",
+      "/brand/example-icons-v1/favicon.ico",
+      "/brand/example-icons-v1/favicon.svg",
+      "/brand/example-icons-v1/favicon-32x32.png",
+      "/brand/example-icons-v1/favicon-16x16.png",
+      "/brand/example-icons-v1/apple-touch-icon.png"
     ],
     "icon": [
-      { "url": "/brand/atai-favicon-v1/favicon.ico", "sizes": "48x48" },
-      { "url": "/brand/atai-favicon-v1/favicon.svg", "type": "image/svg+xml" },
-      { "url": "/brand/atai-favicon-v1/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
-      { "url": "/brand/atai-favicon-v1/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
+      { "url": "/brand/example-icons-v1/favicon.ico", "sizes": "48x48" },
+      { "url": "/brand/example-icons-v1/favicon.svg", "type": "image/svg+xml" },
+      { "url": "/brand/example-icons-v1/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
+      { "url": "/brand/example-icons-v1/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
     ],
     "apple": [
-      { "url": "/brand/atai-favicon-v1/apple-touch-icon.png", "sizes": "180x180" }
+      { "url": "/brand/example-icons-v1/apple-touch-icon.png", "sizes": "180x180" }
     ],
-    "probeIcoRelativePath": "brand/atai-favicon-v1/favicon.ico"
+    "probeIcoRelativePath": "brand/example-icons-v1/favicon.ico"
   }
 }

@@ -77,20 +77,20 @@ import {
 } from "../../src/lib/access-directory-server";
 
 const MARK = {
-  id: "user_mark",
-  email: "mrhinkle@peripety.com",
-  verifiedPrimaryEmail: "mrhinkle@peripety.com",
-  firstName: "Mark",
-  lastName: "Hinkle",
+  id: "user_alex",
+  email: "alex@example.invalid",
+  verifiedPrimaryEmail: "alex@example.invalid",
+  firstName: "Alex",
+  lastName: "Example",
   role: "admin",
   mcpAdmin: true,
 };
-const TODD = {
-  id: "user_todd",
-  email: "todd@example.com",
-  verifiedPrimaryEmail: "todd@example.com",
-  firstName: "Todd",
-  lastName: "Lewis",
+const TAYLOR = {
+  id: "user_taylor",
+  email: "taylor@example.com",
+  verifiedPrimaryEmail: "taylor@example.com",
+  firstName: "Taylor",
+  lastName: "Sample",
   role: null,
   mcpAdmin: false,
 };
@@ -115,12 +115,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   // The account snapshot is module state; start every test without one.
   resetSiteAccessSnapshotForTests();
-  mocks.requireAuthorized.mockResolvedValue("user_mark");
+  mocks.requireAuthorized.mockResolvedValue("user_alex");
   mocks.eventFindMany.mockResolvedValue([{ id: "evt_example_conf", name: "Example Conf 2027", slug: "example-conf-2027" }]);
   mocks.memberFindMany.mockResolvedValue([
-    memberRow({ id: "mem_mark", email: "mrhinkle@peripety.com", userId: "user_mark", role: "OWNER" }),
-    memberRow({ id: "mem_todd", email: "todd@example.com", userId: "user_todd", role: "ADMIN" }),
-    memberRow({ id: "mem_rev", email: "reviewer@duke.edu", role: "REVIEWER" }),
+    memberRow({ id: "mem_mark", email: "alex@example.invalid", userId: "user_alex", role: "OWNER" }),
+    memberRow({ id: "mem_taylor", email: "taylor@example.com", userId: "user_taylor", role: "ADMIN" }),
+    memberRow({ id: "mem_rev", email: "reviewer@university.example.invalid", role: "REVIEWER" }),
   ]);
   mocks.scanSiteAccessAccounts.mockResolvedValue({
     status: "complete",
@@ -128,7 +128,7 @@ beforeEach(() => {
     accountsScanned: 3660,
     pagesRead: 8,
   });
-  mocks.lookupAccessAccountsByIds.mockResolvedValue([MARK, TODD]);
+  mocks.lookupAccessAccountsByIds.mockResolvedValue([MARK, TAYLOR]);
   mocks.lookupAccessAccountsByEmails.mockResolvedValue([]);
   mocks.headers.mockResolvedValue(new Headers({ host: "cos.example.com" }));
 });
@@ -159,8 +159,8 @@ describe("Users & roles page", () => {
     expect(table).toContain("3 people");
     expect(table).toContain("checked across all 3,660 accounts");
     // Site admins first, then by name or email.
-    expect(table.indexOf("Mark Hinkle")).toBeLessThan(table.indexOf("reviewer@duke.edu"));
-    expect(table.indexOf("reviewer@duke.edu")).toBeLessThan(table.indexOf("Todd Lewis"));
+    expect(table.indexOf("Alex Example")).toBeLessThan(table.indexOf("reviewer@university.example.invalid"));
+    expect(table.indexOf("reviewer@university.example.invalid")).toBeLessThan(table.indexOf("Taylor Sample"));
     expect(text).toContain("Site admin (all events)");
     expect(text).not.toContain('role="alert"');
   });
@@ -186,8 +186,8 @@ describe("Users & roles page", () => {
     const text = decode(renderToStaticMarkup(await UsersAndRolesPage()));
 
     expect(text).toMatch(/role="alert"[^>]*>Couldn't read site admins and MCP access/);
-    expect(text).toContain("Todd Lewis");
-    expect(text).toContain("reviewer@duke.edu");
+    expect(text).toContain("Taylor Sample");
+    expect(text).toContain("reviewer@university.example.invalid");
   });
 });
 
@@ -270,7 +270,7 @@ describe("account snapshot age bound on the page", () => {
     expect(text).toMatch(
       /role="alert" data-scan-status="stale"[^>]*>Showing access as of Sep 12, 2026, 3:00 PM UTC\. Refreshing the account list failed: Clerk API returned 503\. Use Rescan accounts to retry\.</
     );
-    expect(text).toContain("Mark Hinkle");
+    expect(text).toContain("Alex Example");
     expect(text).not.toContain("checked across all");
   });
 
@@ -310,7 +310,7 @@ describe("account snapshot age bound on the page", () => {
     expect(text).toMatch(
       /role="alert" data-scan-status="stale"[^>]*>This account scan took longer than 5 minutes, so access may have changed while it ran\. Use Rescan accounts to check again\.</
     );
-    expect(text).toContain("Mark Hinkle");
+    expect(text).toContain("Alex Example");
     expect(text).not.toContain("checked across all");
   });
 
@@ -341,7 +341,7 @@ describe("account snapshot age bound on the page", () => {
       mocks.lookupAccessAccountsByIds.mockImplementation(async () => {
         // The cached scan was fresh when read at 4:59; this lookup takes 10 s.
         vi.setSystemTime(new Date("2026-09-12T15:05:09Z"));
-        return [MARK, TODD];
+        return [MARK, TAYLOR];
       });
 
       const directory = await loadAccessDirectory();
@@ -360,7 +360,7 @@ describe("account snapshot age bound on the page", () => {
       const text = decode(renderToStaticMarkup(await UsersAndRolesPage()));
       expect(text).toMatch(EXPIRED_ALERT);
       expect(text).not.toContain("checked across all");
-      expect(text).toContain("Mark Hinkle");
+      expect(text).toContain("Alex Example");
       // Downgrading is the whole fix: no rescan during render, so the new admin
       // is still missing and the warning is what tells the reader.
       expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledTimes(1);
@@ -405,7 +405,7 @@ describe("account snapshot age bound on the page", () => {
       vi.setSystemTime(new Date("2026-09-12T15:06:00Z"));
       mocks.lookupAccessAccountsByIds.mockImplementation(async () => {
         vi.setSystemTime(new Date("2026-09-12T15:06:10Z"));
-        return [MARK, TODD];
+        return [MARK, TAYLOR];
       });
 
       const text = decode(renderToStaticMarkup(await UsersAndRolesPage()));
@@ -451,7 +451,7 @@ describe("pages that point at Users & roles", () => {
       },
     ]);
     mocks.lookupAccessAccountsByIds.mockResolvedValue([
-      { id: "user_1", firstName: "Mark", lastName: "Hinkle", email: "m@example.com" },
+      { id: "user_1", firstName: "Alex", lastName: "Example", email: "m@example.com" },
     ]);
 
     const text = decode(renderToStaticMarkup(await McpAccessAdminPage()));
@@ -461,7 +461,7 @@ describe("pages that point at Users & roles", () => {
     expect(text).toContain("365 days");
     expect(text).toContain("(the default)");
     expect(text).toContain("10 minutes");
-    expect(text).toContain("Mark Hinkle");
+    expect(text).toContain("Alex Example");
     expect(text).toMatch(/3 hours (4|5) minutes? left/);
     expect(text).toContain("Revoked");
     // A person whose name cannot be resolved still shows by id.

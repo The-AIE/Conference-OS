@@ -150,7 +150,7 @@ test('zero-valued issue references are checked rather than silently ignored', as
 });
 
 test('cross-repository references are rejected without treating their number as local', async () => {
-  for (const ref of ['owner/repo#123', 'The-AIE/conference-os-private#123', 'https://github.com/owner/repo/issues/123']) {
+  for (const ref of ['owner/repo#123', 'Example-Org/example-private#123', 'https://github.com/owner/repo/issues/123']) {
     const calls = [];
     const result = await checkHistory(comments(`// See ${ref}.\nconst x=1;`), async (n) => { calls.push(n); return true; });
     assert.ok(result.some((f) => /cross-repository/.test(f.message)), ref);
@@ -296,7 +296,7 @@ test('non-GitHub URL fragments and local path anchors are not repository referen
 
 
 test('bare repository and GH issue references cannot evade history checks', async () => {
-  for (const ref of ['cos#1348', 'conference-os-private#12', 'the-gibson#517']) {
+  for (const ref of ['cos#1348', 'example-private#12', 'example-ops#517']) {
     const findings = await checkHistory(comments(`// See ${ref}.\nconst x=1;`), async () => { throw new Error('foreign lookup'); });
     assert.deepEqual(findings.map((f) => f.message), [`cross-repository issue/PR reference ${ref}`]);
   }

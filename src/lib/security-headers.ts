@@ -91,7 +91,7 @@ const CLERK_FAPI_HOSTNAME_RE =
  * Decode the Clerk Frontend API hostname from a publishable key.
  *
  * Clerk keys are `pk_live_<base64>` / `pk_test_<base64>`; the decoded payload is
- * the FAPI host plus a trailing `$` (e.g. `clerk.allthingsai.org$`). Returns
+ * the FAPI host plus a trailing `$` (e.g. `clerk.example.invalid$`). Returns
  * null when the key is absent, empty, or malformed — never throws.
  *
  * Used so install-specific custom domains (not covered by `*.clerk.com` /
