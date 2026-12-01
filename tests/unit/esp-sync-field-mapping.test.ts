@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as fieldMapping from "@/lib/esp/field-mapping";
 
 const mocks = vi.hoisted(() => ({
   registrationFindUnique: vi.fn(),
@@ -57,7 +58,7 @@ vi.mock("@/lib/site-integration-settings", () => ({
 }));
 
 vi.mock('@/lib/esp/field-mapping', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/esp/field-mapping')>();
+  const actual = await importOriginal<typeof fieldMapping>();
   return { ...actual, buildSourceData: mocks.buildSourceData.mockImplementation(actual.buildSourceData) };
 });
 
