@@ -94,7 +94,7 @@ is no general-purpose re-sealing export or registration row-binding backfill.
 | `GoogleAdsConnection.refreshToken` | `FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN` | same |
 | `SlackIntegration.webhookUrl` | `SECRET_AAD.SLACK_WEBHOOK_URL` | #502 (`secrets-encryption`) |
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
-| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, ESP sync, and DSR export |
+| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, and DSR export. ESP sync does not fetch registration answers while question mapping is disabled. |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 | `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
 | `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` bound as `` `${LEAD_FIRST_NAME}:${eventSponsorId}` `` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`encryptField` after normalize; never `sealSecret` re-encrypt). Capture API rejects submitted `enc:v1:` contact fields. Dual-read in `leadPublicFields`, `getLeadForEventSponsor`. |
@@ -192,9 +192,9 @@ explicit ops decision. It refuses to auto-pick when event configs diverge.
 Agents do not execute it.
 
 Dietary/accessibility answers seal on the next write; legacy plaintext rows
-are not bulk-backfilled here (operator procedure for answers, agents do not
-run it). `EventSponsor.contractUrl` and the five `Lead` contact columns are
-included in `scripts/backfill-field-encryption.ts` once the dual-read
+are not bulk-backfilled here, and this repository ships no registration-answer
+backfill or re-sealing helper. `EventSponsor.contractUrl` and the five `Lead`
+contact columns are included in `scripts/backfill-field-encryption.ts` once the dual-read
 choke-points are deployed. Deploy readers first, then backfill — `openField`
 passes legacy plaintext through, so mixed rows stay readable. CE license map
 backfill waits until that write path is wired.

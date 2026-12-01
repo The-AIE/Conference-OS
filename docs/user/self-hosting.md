@@ -26,6 +26,10 @@ Missing or invalid encryption material stops boot and sensitive writes; missing
 signing material stops Node server boot and capability issuance. Public built-in
 signing values are never used in production. `CONFIRMATION_TOKEN_SECRET` and
 `EVENT_ACCESS_SECRET` optionally override the shared secret for those features.
+They fall back to `NEXTAUTH_SECRET`, then `CLERK_SECRET_KEY`.
+`COMM_PREFERENCE_TOKEN_SECRET` separately overrides communication-preference link
+signing, falls back only to `CLERK_SECRET_KEY`, and disables token issuance if
+neither is set.
 
 For local development only, the explicit opt-out is `NODE_ENV=development npm run dev`
 with neither deployment environment marked production. It permits missing encryption

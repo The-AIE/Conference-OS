@@ -54,8 +54,9 @@ isolation; the Node runtime alone only adds encryption/signing requirements.
 The services below are account-backed `required-prod` items —
 the app process can start without them locally, but authenticated work, payments,
 and transactional email will not function until configured. Full `required-prod`
-also includes self-generated secrets (`CRON_SECRET`, `SECRETS_ENCRYPTION_KEY`)
-listed later (`scripts/bootstrap.ts` levels `required-prod`).
+also includes the self-generated `CRON_SECRET`. `SECRETS_ENCRYPTION_KEY` is
+listed later at bootstrap level `required-secrets`, which is enforced whenever
+the production-secrets predicate holds.
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
 |---------|---------|---------|------------|------|
@@ -216,6 +217,14 @@ when Clerk is absent. In disposable CI databases, generate encryption and signin
 material once per job and preserve both across build and start. The workflow owner
 must supply them to both the `ci.yml` build-e2e jobs and `clerk-authz-matrix.yml`;
 repository secrets are not automatically injected into job environments.
+
+The bootstrap registry marks `NEXTAUTH_SECRET`, `CONFIRMATION_TOKEN_SECRET`, and
+`EVENT_ACCESS_SECRET` optional. The latter two override the shared signing secret
+for confirmation and private-event access tokens; otherwise they fall back to
+`NEXTAUTH_SECRET`, then `CLERK_SECRET_KEY`. `COMM_PREFERENCE_TOKEN_SECRET` is an
+unregistered optional override for communication-preference links; it falls back
+only to `CLERK_SECRET_KEY`, and that feature disables token issuance if neither is
+set.
 
 Not needed for local development. `npm run bootstrap -- --prod` enforces all of
 these, including live-mode key prefixes.
