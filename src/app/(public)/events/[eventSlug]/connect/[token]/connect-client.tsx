@@ -209,7 +209,7 @@ export function ConnectClient({
         {viewer.kind === 'no_registration' && (
           <div className="mt-4">
             <p className="mb-3 text-sm text-gray-600">
-              You need a confirmed ticket for this event before connecting.
+              You need a confirmed or checked-in ticket for this event before connecting.
             </p>
             <Link
               href={viewer.registerUrl}

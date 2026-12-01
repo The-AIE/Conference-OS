@@ -229,6 +229,7 @@ describe('directory connect page viewer states', () => {
     );
 
     const tree = await ConnectPage(pageProps());
+    expect(renderToStaticMarkup(tree)).toContain('You need a confirmed or checked-in ticket for this event before connecting.');
     const client = findByType(tree, ConnectClient);
     expect(client).not.toBeNull();
     expect(client!.props.card).toBeNull();
