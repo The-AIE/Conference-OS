@@ -199,11 +199,12 @@ describe('registration contact verification (#290)', () => {
       ).toBe(false);
     });
 
-    it('allows unauthenticated access only for anonymous-created registrations', () => {
+    it('allows unauthenticated access with signed confirmation proof', () => {
       expect(
         canAccessRegistrationAsOwner({
           registrationClerkUserId: 'anon_abc123',
           actorClerkUserId: null,
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(true);
 
@@ -215,20 +216,20 @@ describe('registration contact verification (#290)', () => {
       ).toBe(false);
     });
 
-    it('allows a signed-in actor only with HMAC-proven matching anon owner id', () => {
+    it('requires matching identity for a signed-in actor even with confirmation proof', () => {
       expect(
         canAccessRegistrationAsOwner({
           registrationClerkUserId: 'anon_abc123',
           actorClerkUserId: 'user_alice',
-          provenAnonymousOwnerId: 'anon_abc123',
+          hasAnonymousOwnerProof: true,
         })
-      ).toBe(true);
+      ).toBe(false);
 
       expect(
         canAccessRegistrationAsOwner({
           registrationClerkUserId: 'anon_abc123',
           actorClerkUserId: 'user_alice',
-          provenAnonymousOwnerId: 'anon_other',
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(false);
 
@@ -236,7 +237,7 @@ describe('registration contact verification (#290)', () => {
         canAccessRegistrationAsOwner({
           registrationClerkUserId: 'user_alice',
           actorClerkUserId: 'user_bob',
-          provenAnonymousOwnerId: 'anon_abc123',
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(false);
     });
@@ -246,6 +247,7 @@ describe('registration contact verification (#290)', () => {
         canAccessRegistrationAsOwner({
           registrationClerkUserId: null,
           actorClerkUserId: null,
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(true);
 
