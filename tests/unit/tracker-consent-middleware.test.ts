@@ -12,7 +12,7 @@ import {
 } from "@/lib/marketing-attribution";
 
 describe("middleware attribution consent (#529)", () => {
-  it.each([undefined, "denied", "invalid"])(
+  it.each([undefined, "denied", "invalid", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
     "does not mint attribution cookies without consent (%s)",
     (choice) => {
       const request = new NextRequest(

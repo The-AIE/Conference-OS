@@ -120,7 +120,7 @@ describe("page-view attribution tracking", () => {
 });
 
 describe("first-party tracking consent (#529)", () => {
-  it.each([undefined, "denied", "yes", "GRANTED", ""])(
+  it.each([undefined, "denied", "yes", "GRANTED", "", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
     "records nothing and sets no identifier without an explicit grant (%s)",
     async (choice) => {
       const response = await POST(

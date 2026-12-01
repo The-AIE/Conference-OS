@@ -192,6 +192,11 @@ afterEach(() => {
 });
 
 describe("marketing consent store", () => {
+  it.each(["%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])('rejects ambiguous raw browser consent %s (#529)', (value) => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(`marketing-consent=${value}`);
+    expect(readMarketingConsent()).not.toBe("granted");
+  });
+
   it("only accepts granted or denied", () => {
     expect(parseMarketingConsent("granted")).toBe("granted");
     expect(parseMarketingConsent("denied")).toBe("denied");

@@ -16,11 +16,13 @@ import {
 
 const mocks = vi.hoisted(() => ({
   cookieGet: vi.fn(),
+  rawCookie: "marketing-consent=granted",
   pageViewFindMany: vi.fn(),
 }));
 
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: mocks.cookieGet }),
+  headers: async () => new Headers({ cookie: mocks.rawCookie }),
 }));
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -34,6 +36,7 @@ const { registrationAttributionData } =
 describe("campaign landing click-ID attribution round-trip (#979)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.rawCookie = "marketing-consent=granted";
   });
 
   it("copies first/last-touch UTMs and click IDs onto the registration write payload", async () => {
@@ -161,13 +164,14 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
 });
 
 describe("registration attribution consent (#529)", () => {
-  it.each([undefined, "denied", "yes"])(
+  it.each([undefined, "denied", "yes", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
     "does not join historic identifiers or submitted UTMs without consent (%s)",
     async (choice) => {
       vi.clearAllMocks();
+      mocks.rawCookie = choice === undefined ? "" : `marketing-consent=${choice}`;
       mocks.cookieGet.mockImplementation((name: string) => {
         if (name === "marketing-consent")
-          return choice ? { value: choice } : undefined;
+          return choice ? { value: choice.includes("granted") || choice === "%67ranted" ? "granted" : choice } : undefined;
         if (name === ATTRIBUTION_VISITOR_COOKIE)
           return { value: "old-visitor" };
         return { value: encodeUtmTouch({ source: "historic" }) };
