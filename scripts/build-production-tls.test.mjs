@@ -8,13 +8,16 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TLSSocket, createSecureContext } from "node:tls";
+import { TLSSocket, createSecureContext, rootCertificates } from "node:tls";
 import { test } from "node:test";
 import pg from "pg";
 import { createDefaultStampClient, productionPrismaDatabaseUrl } from "./build-disposable-stamp-guard.mjs";
 
-test("production CLI URL preserves target and translates verified TLS including private roots", () => {
-  for (const ca of [null, "/private/ca.pem"]) {
+test("production CLI URL preserves target and translates verified TLS including private roots", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "cos-cli-url-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const caPath = path.join(directory, "ca.pem"); await writeFile(caPath, rootCertificates[0]);
+  for (const ca of [null, caPath]) {
     const original = new URL("postgresql://reader@database.example:6543/app?sslmode=verify-full");
     if (ca) original.searchParams.set("sslrootcert", ca);
     const cli = new URL(productionPrismaDatabaseUrl(original.toString()));
@@ -23,11 +26,20 @@ test("production CLI URL preserves target and translates verified TLS including 
     assert.equal(cli.searchParams.get("sslmode"), "require");
     assert.equal(cli.searchParams.get("sslaccept"), "strict");
     assert.equal(cli.searchParams.has("sslrootcert"), false);
-    assert.equal(cli.searchParams.get("sslcert"), ca === "/private/ca.pem" ? ca : null);
+    assert.equal(cli.searchParams.get("sslcert"), ca);
   }
 });
 
 test("real Prisma CLI never sends startup without verified TLS", { timeout: 45_000 }, async (t) => {
+  const inheritedDatabaseEnvironment = Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => name.startsWith("PG") || name === "NODE_TLS_REJECT_UNAUTHORIZED"));
+  for (const name of Object.keys(inheritedDatabaseEnvironment)) delete process.env[name];
+  t.after(() => {
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith("PG") || name === "NODE_TLS_REJECT_UNAUTHORIZED") delete process.env[name];
+    }
+    Object.assign(process.env, inheritedDatabaseEnvironment);
+  });
   const directory = await mkdtemp(path.join(tmpdir(), "cos-cli-tls-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const key = path.join(directory, "key.pem"), cert = path.join(directory, "cert.pem");
@@ -117,7 +129,7 @@ test("real Prisma CLI never sends startup without verified TLS", { timeout: 45_0
           catch (error) { console.log(error.code); process.exitCode = 1; }
         `], { env: { ...process.env, DATABASE_URL: url.toString() }, stdio: ["ignore", "pipe", "ignore"], timeout: 19_000 });
         let output = ""; child.stdout.on("data", (chunk) => { output += chunk; });
-        child.on("error", reject); child.on("exit", (code, signal) => resolve({ code, signal, output }));
+        child.on("error", reject); child.on("close", (code, signal) => resolve({ code, signal, output }));
       });
       assert.deepEqual(result, { code: 1, signal: null,
         output: phase === "handshake" ? "STAMP_CONNECTION_FAILED\n" : "STAMP_READ_FAILED\n" });

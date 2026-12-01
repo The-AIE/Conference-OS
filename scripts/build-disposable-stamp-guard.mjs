@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { checkServerIdentity } from "node:tls";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
@@ -44,6 +45,19 @@ function missingTable(error) {
     || cause?.kind === "TableDoesNotExist";
 }
 
+function validateSingleRootCertificate(contents) {
+  const certificates = contents.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+  if (certificates?.length !== 1
+    || contents.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, "").trim()) throw refusal("STAMP_TLS_READ_FAILED");
+  try { new X509Certificate(certificates[0]); }
+  catch { throw refusal("STAMP_TLS_READ_FAILED"); }
+}
+
+function validateRootCertificateFile(filename) {
+  try { validateSingleRootCertificate(readFileSync(filename, "utf8")); }
+  catch { throw refusal("STAMP_TLS_READ_FAILED"); }
+}
+
 function validateProductionTlsParameters(parsed) {
   // pg treats "system" as a filename and skips the IP servername. Prisma CLI
   // supports only PostgreSQL TLS negotiation. Refuse divergent policies.
@@ -81,12 +95,7 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     const host = new URL(connectionString).hostname.replace(/^\[|\]$/g, "");
     // Bind certificate identity to the validated DNS target on pg's socket.
     config.ssl.checkServerIdentity = (_servername, certificate) => checkServerIdentity(host, certificate);
-    if (typeof config.ssl.ca === "string") {
-      const certificates = config.ssl.ca.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
-      if (!certificates?.length || config.ssl.ca.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, "").trim()) throw refusal("STAMP_TLS_READ_FAILED");
-      try { certificates.forEach((pem) => new X509Certificate(pem)); }
-      catch { throw refusal("STAMP_TLS_READ_FAILED"); }
-    }
+    if (typeof config.ssl.ca === "string") validateSingleRootCertificate(config.ssl.ca);
     let loadedModule;
     try { loadedModule = await (options.loadPrismaClient ?? (() => import("./lib/prisma-client.mjs")))(); }
     catch { throw refusal("STAMP_CLIENT_LOAD_FAILED"); }
@@ -143,6 +152,6 @@ export function productionPrismaDatabaseUrl(databaseUrl) {
   parsed.searchParams.set("sslaccept", "strict");
   const ca = parsed.searchParams.get("sslrootcert");
   parsed.searchParams.delete("sslrootcert");
-  if (ca) parsed.searchParams.set("sslcert", ca);
+  if (ca) { validateRootCertificateFile(ca); parsed.searchParams.set("sslcert", ca); }
   return parsed.toString();
 }

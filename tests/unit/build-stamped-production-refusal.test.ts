@@ -35,6 +35,9 @@ function fixture(stamp: object | null = null) {
 }
 beforeEach(() => {
   process.exitCode = 0;
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith("PG") || name === "NODE_TLS_REJECT_UNAUTHORIZED") vi.stubEnv(name, undefined);
+  }
   vi.stubEnv("VERCEL", "1"); vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("DATABASE_URL", databaseUrl); vi.stubEnv("EXPECTED_DATABASE_HOST", "localhost");
   vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 1).toString("base64"));

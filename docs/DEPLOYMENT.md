@@ -123,8 +123,11 @@ equal that authority/default port. The public schema and explicit
 hostname checks also apply to `localhost`. IP-literal Production hosts refuse
 with `STAMP_TLS_READ_FAILED` because the application driver does not verify
 their identity consistently with the stamp reader and Prisma CLI. Use a DNS
-hostname covered by the certificate. Private CA files must contain valid,
-nonempty PEM certificates. Production refuses `sslrootcert=system` with
+hostname covered by the certificate. A private CA file must contain exactly one
+valid, nonempty PEM certificate; certificate bundles refuse with the fixed
+`STAMP_TLS_READ_FAILED` code before schema work because the stamp client and
+Prisma CLI do not consume bundles consistently. Production refuses
+`sslrootcert=system` with
 `STAMP_TLS_READ_FAILED`; omit `sslrootcert` to use each client's default trust
 store. TLS negotiation must be omitted or `sslnegotiation=postgres`; `direct`
 refuses with the same code because Prisma CLI does not support it.
@@ -135,8 +138,9 @@ connection targets use the application's `pg` parser. Reserved escapes in the
 database path (such as `%2F`) and multi-segment paths refuse because application
 and migration parsers can disagree; ordinary encoded spaces remain supported.
 For production schema commands only, the build translates `verify-full` into
-Prisma CLI's `sslmode=require&sslaccept=strict` and maps a private `sslrootcert`
-file to its `sslcert` parameter. This prevents plaintext fallback and verifies
+Prisma CLI's `sslmode=require&sslaccept=strict` and maps a validated
+single-certificate private `sslrootcert` file to its `sslcert` parameter. This
+prevents plaintext fallback and verifies
 both the certificate chain and hostname. The application retains the original
 URL. Accepted TLS parameters are `sslmode=verify-full`, an optional private
 `sslrootcert` file, and optional `sslnegotiation=postgres`.

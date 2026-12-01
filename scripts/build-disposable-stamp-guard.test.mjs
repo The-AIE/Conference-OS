@@ -117,10 +117,16 @@ test("verified real pg clients load a private sslrootcert CA", async (t) => {
 test("sslrootcert fails closed when it cannot be used safely", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "cos-ca-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const material of ["", "not a certificate", rootCertificates[0] + "invalid trailing material"]) {
+  for (const [name, material] of [
+    ["empty file", ""],
+    ["non-certificate text", "not a certificate"],
+    ["trailing material", rootCertificates[0] + "invalid trailing material"],
+    ["two-certificate bundle", `${rootCertificates[0]}\n${rootCertificates[1]}`],
+  ]) {
     const caPath = path.join(directory, "ca.pem"); await writeFile(caPath, material);
     const url = new URL(urlFor("reader@database.example/app")); url.searchParams.set("sslrootcert", caPath);
-    await assert.rejects(createDefaultStampClient(url.toString()), { code: "STAMP_TLS_READ_FAILED" });
+    await t.test(`${name}: stamp reader`, () => assert.rejects(createDefaultStampClient(url.toString()), { code: "STAMP_TLS_READ_FAILED" }));
+    await t.test(`${name}: Prisma CLI URL`, () => assert.throws(() => productionPrismaDatabaseUrl(url.toString()), { code: "STAMP_TLS_READ_FAILED" }));
   }
   const url = new URL(urlFor("reader@database.example/app")); url.searchParams.set("sslrootcert", directory);
   await assert.rejects(createDefaultStampClient(url.toString()), { code: "STAMP_TLS_READ_FAILED" });
