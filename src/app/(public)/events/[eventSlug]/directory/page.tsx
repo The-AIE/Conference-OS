@@ -4,6 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { eventMemberAllows, getEventMemberAccess } from '@/lib/event-member';
@@ -84,7 +85,7 @@ export default async function AttendeeDirectoryBrowsePage({
     where: {
       eventId: event.id,
       clerkUserId: viewerSubjectId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     select: { id: true },
   });

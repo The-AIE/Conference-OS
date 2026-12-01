@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
 import {
   createElement,
   isValidElement,
@@ -144,6 +145,36 @@ function assertNoProfileLeak(text: string) {
 }
 
 describe('directory connect page viewer states', () => {
+  it.each(Object.entries(attendeeStatusCases))('%s QR viewer eligibility is %s', async (status, allowed) => {
+    mocks.getCurrentSubject.mockResolvedValue('viewer');
+    const rows = [
+      { ...ownerRegistration, status: 'CONFIRMED' },
+      { id: 'viewer-reg', eventId: 'evt_1', clerkUserId: 'viewer', status },
+    ];
+    mocks.registrationFindFirst.mockImplementation(async ({ where }) =>
+      rows.find(row => matchesRegistrationWhere(row, where)) ?? null);
+    const client = findByType(await ConnectPage(pageProps()), ConnectClient);
+    expect(client?.props.viewer).toMatchObject({ kind: allowed ? 'registered' : 'no_registration' });
+  });
+
+  it.each(Object.entries(attendeeStatusCases))('%s QR owner eligibility is %s', async (status, allowed) => {
+    mocks.getCurrentSubject.mockResolvedValue('viewer');
+    const rows = [
+      { ...ownerRegistration, status },
+      { id: 'viewer-reg', eventId: 'evt_1', clerkUserId: 'viewer', status: 'CONFIRMED' },
+    ];
+    mocks.registrationFindFirst.mockImplementation(async ({ where }) =>
+      rows.find(row => matchesRegistrationWhere(row, where)) ?? null);
+    if (allowed) {
+      const client = findByType(await ConnectPage(pageProps()), ConnectClient);
+      expect(client?.props.card).toMatchObject({ displayName: PROFILE_NAME });
+    } else {
+      const tree = await ConnectPage(pageProps());
+      expect(findByType(tree, ConnectClient)).toBeNull();
+      expect(renderToStaticMarkup(tree)).toContain('Connect link unavailable');
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.eventFindUnique.mockResolvedValue(enabledEvent);

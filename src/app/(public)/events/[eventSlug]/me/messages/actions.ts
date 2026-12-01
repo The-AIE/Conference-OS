@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAuth } from '@/lib/auth';
@@ -45,7 +46,7 @@ async function resolveMyRegistration(eventSlug: string, userId: string) {
     where: {
       eventId: event.id,
       clerkUserId: userId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     orderBy: { createdAt: 'desc' },
     select: {
@@ -58,7 +59,7 @@ async function resolveMyRegistration(eventSlug: string, userId: string) {
   if (!registration) {
     return {
       error:
-        'No confirmed registration found for this event under your account.' as const,
+        'No confirmed or checked-in registration found for this event under your account.' as const,
     };
   }
 

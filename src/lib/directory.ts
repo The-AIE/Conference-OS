@@ -8,6 +8,7 @@
  * names, companies, and interests must neither match searches nor leak into HTML or JSON.
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import { eventMemberAllows, getEventMemberAccess } from '@/lib/event-member';
 
 import {
@@ -127,7 +128,7 @@ export async function browseDirectory(
   }
 
   const registration = await db.registration.findFirst({
-    where: { eventId, clerkUserId: options.viewer.subjectId, status: 'CONFIRMED' },
+    where: { eventId, clerkUserId: options.viewer.subjectId, status: { in: ACTIVE_ATTENDEE_STATUSES } },
     select: { id: true },
   });
   if (!registration) {

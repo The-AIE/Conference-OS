@@ -9,6 +9,7 @@
  * messaging access; the send path checks visibility, registration, and message history.
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import { randomBytes } from 'node:crypto';
 import {
   projectPublicDirectoryCard,
@@ -273,7 +274,7 @@ export async function resolveDirectoryConnectToken(
     where: {
       id: tokenRow.registrationId,
       eventId: args.eventId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     select: projectCard
       ? {

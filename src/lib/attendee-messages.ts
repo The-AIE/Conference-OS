@@ -9,6 +9,7 @@
  * and organizer-disabled messaging on the server.
  */
 
+import { isActiveAttendeeStatus } from '@/lib/registrations/active-attendee';
 import { createLogger } from "@/lib/logger";
 import { ATTENDEE_MESSAGE_MAX_BODY } from './attendee-messages-constants';
 import {
@@ -419,15 +420,15 @@ async function assertCanMessagePeer(
       'recipient_not_found'
     );
   }
-  if (fromReg.status !== 'CONFIRMED') {
+  if (!isActiveAttendeeStatus(fromReg.status)) {
     throw new PeerMessageError(
-      'Only confirmed attendees can send messages.',
+      'Only attendees with a confirmed or checked-in registration can send messages.',
       'sender_not_confirmed'
     );
   }
-  if (toReg.status !== 'CONFIRMED') {
+  if (!isActiveAttendeeStatus(toReg.status)) {
     throw new PeerMessageError(
-      'You can only message confirmed attendees.',
+      'You can only message attendees with a confirmed or checked-in registration.',
       'recipient_not_confirmed'
     );
   }

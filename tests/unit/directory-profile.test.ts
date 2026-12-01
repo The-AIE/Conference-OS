@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
 import { describe, expect, it, vi } from 'vitest';
 import {
   canContactDirectoryProfile,
@@ -261,7 +262,7 @@ describe('directoryListingWhere', () => {
     expect(directoryListingWhere('evt_1')).toEqual({
       eventId: 'evt_1',
       visible: true,
-      registration: { eventId: 'evt_1', status: 'CONFIRMED' },
+      registration: { eventId: 'evt_1', status: { in: ['CONFIRMED', 'CHECKED_IN'] } },
     });
   });
 });
@@ -404,8 +405,7 @@ describe('registration-filtered directory listings (#530)', () => {
       directoryProfile: {
         findUnique: vi.fn(), upsert: vi.fn(),
         findMany: vi.fn(async ({ where }) => ['CONFIRMED', 'CANCELLED', 'REFUNDED', 'PENDING'].filter(status => {
-          const filter = where.registration as { status?: string } | undefined;
-          return !filter?.status || filter.status === status;
+          return matchesRegistrationWhere({ eventId: 'evt_1', status }, where.registration as Record<string, unknown>);
         }).map(status => ({ ...makeProfile({ id: status, visible: true }), registration }))),
       },
     };
@@ -479,4 +479,26 @@ it('bounds both exchange directions to qualifying messages for this event and vi
     });
     expect(card?.contactAllowed).toBe(messagesReceived.length > 0);
   }
+});
+
+describe('active attendee listing matrix (#530)', () => {
+  it.each(Object.entries(attendeeStatusCases))('%s listing eligibility is %s', async (status, allowed) => {
+    const row = { ...registration, status };
+    const db: DirectoryProfileDb = {
+      registration: { findFirst: vi.fn() },
+      directoryProfile: {
+        findUnique: vi.fn(), upsert: vi.fn(),
+        findMany: vi.fn(async ({ where }) => matchesRegistrationWhere(row, where.registration as Record<string, unknown>)
+          ? [{ ...makeProfile({ visible: true }), registration: row }] : []),
+      },
+    };
+    expect((await listPublicDirectoryCards('evt_1', db)).map(card => card.profileId)).toEqual(allowed ? ['dp_1'] : []);
+  });
+
+  it('pins the two-way message denial reason', () => {
+    expect(evaluateContactPolicy({ visible: true, contactPolicy: 'MUTUAL_ONLY' })).toEqual({
+      allowed: false,
+      reason: 'This attendee only accepts messages after both of you have sent a message to each other.',
+    });
+  });
 });

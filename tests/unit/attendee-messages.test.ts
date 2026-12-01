@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases } from '../fixtures/active-attendee';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertNoContactLeak,
@@ -645,6 +646,27 @@ describe('recipient privacy rules (#530)', () => {
       expect(sendPushToEmail).not.toHaveBeenCalled();
     }
   );
+
+  it.each(Object.entries(attendeeStatusCases))('%s sender and recipient eligibility is %s', async (status, allowed) => {
+    for (const id of ['reg-from', 'reg-to']) {
+      const { db, messages, byId } = makeDb({ profiles: { 'reg-to': 'EVERYONE' } });
+      byId.get(id)!.status = status;
+      const result = await sendPeerMessage(db, makePrefDb(), input, pushDb);
+      if (allowed) {
+        expect(result.ok).toBe(true);
+        expect(messages.map(({ body }) => body)).toEqual(['Hello there']);
+      } else {
+        expect(result).toEqual({
+          ok: false,
+          code: id === 'reg-from' ? 'sender_not_confirmed' : 'recipient_not_confirmed',
+          error: id === 'reg-from'
+            ? 'Only attendees with a confirmed or checked-in registration can send messages.'
+            : 'You can only message attendees with a confirmed or checked-in registration.',
+        });
+        expect(messages).toHaveLength(0);
+      }
+    }
+  });
 
   it.each(['PENDING', 'CANCELLED', 'REFUNDED'])('already rejects a %s sender or recipient', async (status) => {
     for (const id of ['reg-from', 'reg-to']) {

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
 import type * as EventMemberModule from '@/lib/event-member';
 import {
   isValidElement,
@@ -204,6 +205,21 @@ describe('attendee directory page sign-in gate', () => {
     setIdentityProviderForTests(testProvider({ subject: 'user_viewer' }));
     await expect(AttendeeDirectoryBrowsePage(pageProps())).rejects.toThrow('NOT_FOUND');
     expect(mocks.browseDirectory).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.entries(attendeeStatusCases))('%s page eligibility is %s', async (status, allowed) => {
+    setIdentityProviderForTests(testProvider({ subject: 'user_viewer' }));
+    const row = { id: 'reg_viewer', eventId: 'evt_1', clerkUserId: 'user_viewer', status };
+    mocks.registrationFindFirst.mockImplementation(async ({ where }) =>
+      matchesRegistrationWhere(row, where) ? row : null);
+    if (allowed) {
+      const client = findDirectoryClient(await AttendeeDirectoryBrowsePage(pageProps()));
+      expect(client?.props.viewerIsRegistrant).toBe(true);
+      expect(client?.props.cards[0]?.displayName).toBe(PROFILE_NAME);
+    } else {
+      await expect(AttendeeDirectoryBrowsePage(pageProps())).rejects.toThrow('NOT_FOUND');
+      expect(mocks.browseDirectory).not.toHaveBeenCalled();
+    }
   });
 
   it('generateMetadata contains no profile value or count', async () => {

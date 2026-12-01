@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
 import type * as EventMemberModule from '@/lib/event-member';
 import { describe, expect, it, vi } from 'vitest';
 import { getEventMemberAccess } from '@/lib/event-member';
@@ -315,7 +316,7 @@ describe('directory eligibility (#530)', () => {
       const db: DirectoryProfileDb = {
         directoryProfile: { findUnique: vi.fn(), upsert: vi.fn(), findMany },
         registration: { findFirst: vi.fn(async ({ where }) =>
-          row && Object.entries(where).every(([key, value]) => row[key as keyof typeof row] === value) ? row : null) },
+          row && matchesRegistrationWhere(row, where) ? row : null) },
       };
       expect(await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } }))
         .toEqual({ cards: [], totalVisible: 0, query: '' });
@@ -352,4 +353,20 @@ it('shows MUTUAL_ONLY contact access only after a two-way exchange for the viewe
   };
   const result = await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } });
   expect(result.cards[0]?.contactAllowed).toBe(true);
+});
+
+describe('active attendee browse matrix (#530)', () => {
+  it.each(Object.entries(attendeeStatusCases))('%s browse eligibility is %s', async (status, allowed) => {
+    const row = { ...registration, clerkUserId: 'viewer', status };
+    const db: DirectoryProfileDb = {
+      registration: { findFirst: vi.fn(async ({ where }) => matchesRegistrationWhere(row, where) ? row : null) },
+      directoryProfile: {
+        findUnique: vi.fn(), upsert: vi.fn(),
+        findMany: vi.fn(async () => [{ ...makeProfile(), registration }]),
+      },
+    };
+    const result = await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } });
+    expect(result.cards.map(card => card.profileId)).toEqual(allowed ? ['dp_1'] : []);
+    expect(result.totalVisible).toBe(allowed ? 1 : 0);
+  });
 });

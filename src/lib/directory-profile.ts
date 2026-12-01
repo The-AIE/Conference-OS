@@ -8,6 +8,7 @@
  * and phone are never directory fields and must never appear in projections.
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import type { Prisma } from '@prisma/client';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
@@ -301,7 +302,7 @@ export function evaluateContactPolicy(
   }
   return {
     allowed: false,
-    reason: 'Recipient only accepts messages from mutual connections',
+    reason: 'This attendee only accepts messages after both of you have sent a message to each other.',
   };
 }
 
@@ -435,7 +436,7 @@ export function directoryListingWhere(eventId: string) {
   return {
     eventId,
     visible: true,
-    registration: { eventId, status: 'CONFIRMED' },
+    registration: { eventId, status: { in: ACTIVE_ATTENDEE_STATUSES } },
   } as const;
 }
 
