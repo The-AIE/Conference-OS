@@ -72,14 +72,14 @@ it.each(specs.filter(spec => spec.phone?.length).map(spec => spec.model))("never
   const neighbour = state.tables[spec.delegate][1];
   for (const field of spec.phone ?? []) neighbour[field] = state.tables[spec.delegate][0][field];
   // Include all foreign dependents so a phone-only root cannot silently become an anchor.
-  for (const candidate of specs.filter(candidate => candidate.ownedVia)) {
+  for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) {
     state.tables[candidate.delegate] = [exportRow(candidate.model, true)];
   }
   const before = structuredClone(state.tables);
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
-  expect(result.rowCount).toBe(1);
+  expect(result.rowCount).toBe(spec.ownedVia?.includes("registrationId") ? 2 : 1);
   expect(result.models[model]).toHaveLength(1);
-  for (const candidate of specs.filter(candidate => candidate.ownedVia)) expect(result.models[candidate.model]).toEqual([]);
+  for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) expect(result.models[candidate.model]).toEqual([]);
   expect(JSON.stringify(result)).not.toContain(foreign);
   expect(JSON.stringify(result)).not.toContain("Bob Brown");
   expect(state.tables).toEqual(before);
@@ -100,6 +100,24 @@ it.each([-1, 0, 1])("checks real child creation time against transfer offset %s"
   state.tables.registrationAnswer[0].value = "answer text";
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.RegistrationAnswer[0].value).toBe(offset > 0 ? "answer text" : "[redacted]");
+});
+it.each([-1, 0, 1])("inherits registration transfer restrictions through copied CRM ownership at offset %s", async offset => {
+  const state = exportDatabase({ registration: [exportRow("Registration")], crmContact: [exportRow("CrmContact")],
+    crmContactLink: [{ ...exportRow("CrmContactLink"), subjectId: "subject" }], crmContactEnrichment: [exportRow("CrmContactEnrichment")] });
+  state.tables.registration[0].email = foreign;
+  state.tables.registration[0].transferredAt = date;
+  state.tables.crmContact[0].email = foreign;
+  for (const delegate of ["crmContact", "crmContactEnrichment"]) {
+    state.tables[delegate][0].createdAt = new Date(date.getTime() + offset);
+    state.tables[delegate][0].jobTitle = "Private job title";
+  }
+  const before = structuredClone(state.tables);
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  for (const model of ["CrmContact", "CrmContactEnrichment"]) {
+    expect(result.models[model]).toHaveLength(1);
+    expect(result.models[model][0].jobTitle).toBe(offset > 0 ? "Private job title" : "[redacted]");
+  }
+  expect(state.tables).toEqual(before);
 });
 it("empty and coverage-only subjects need no registration", async () => {
   provider.find.mockResolvedValue([]);
@@ -277,4 +295,21 @@ it("keeps legacy/keyed aliases and per-row volunteer aliases within the fixed lo
   const alias = volunteerErasedAlias(email, "subject");
   const state = exportDatabase({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), email: alias, emailNormalized: alias }] });
   expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.VolunteerProfile).toHaveLength(1);
+});
+
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("exports directly owned %s identity without a registration link", async model => {
+  const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
+  state.tables.registration = [];
+  state.tables[delegate][0].registrationId = null;
+  const field = model === "SessionSignup" ? "name" : "firstName";
+  expect((await collectSubjectExport(state.db, { subjectEmail: email })).models[model][0][field]).toBe(state.tables[delegate][0][field]);
+});
+
+it("exports a directly owned CRM contact created before its registration transfer", async () => {
+  const state = setup("CrmContact");
+  state.tables.registration = [{ ...exportRow("Registration"), transferredAt: date }];
+  state.tables.crmContact[0].createdAt = new Date(date.getTime() - 1000);
+  state.tables.crmContactLink = [{ ...exportRow("CrmContactLink"), contactId: state.tables.crmContact[0].id, subjectKind: "REGISTRATION", subjectId: "subject" }];
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  expect(result.models.CrmContact[0].firstName).toBe(state.tables.crmContact[0].firstName);
 });

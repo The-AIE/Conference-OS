@@ -12,6 +12,7 @@ import type { CoverageContext } from "./coverage";
 import { COVERAGE_MODELS } from "./coverage-models";
 import { PRIMARY_MODELS, type PrimaryModel, type PrimaryOperation } from "./primary-models";
 import { emailValueMatches, redactString, valueMentionsSubject } from "./redact";
+import { COPIED_REGISTRATION_MODELS, copiedEmailMatches } from "./copied-identity";
 import { REDACTED_NAME } from "./subject";
 
 export type ErasurePolicy = PrimaryModel;
@@ -162,6 +163,17 @@ export function planErasure(
   const fields = Object.keys(spec.redact);
   if (fields.length === 0) return {};
   const emails = aliases(subject, row);
+  // Only this owned row's identity enters token redaction, never a global mailbox expansion.
+  const contactId = spec.model === "CrmContact" ? row.id : row.contactId;
+  const contactEmail = typeof contactId === "string" ? subject.contactEmails?.[contactId] : undefined;
+  if (contactEmail) emails.push(...subjectEmailLookupValues(contactEmail));
+  const parentEmail = spec.model === "SpeakerComm" ? subject.cfpEmails?.[String(row.cfpSubmissionId)]
+    : COPIED_REGISTRATION_MODELS.has(spec.model) ? subject.registrationEmails?.[String(row.registrationId)] : undefined;
+  const copy = spec.model === "SpeakerComm" ? row.recipientEmail : row.email;
+  if (parentEmail && copiedEmailMatches(copy, parentEmail, row.id)) {
+    emails.push(...subjectEmailLookupValues(parentEmail));
+    if (typeof copy === "string") emails.push(...subjectEmailLookupValues(copy));
+  }
   const bag: Bag = { subjectEmail: subject.subjectEmail, emails, phones: new Set(subject.phones),
     clerk: new Set(subject.clerkIds), ids: [...subject.registrationIds, ...subject.cfpIds, ...subject.volunteerIds] };
   const alias = isAnonymizedEmail(subject.subjectEmail) ? normalizeSubjectEmail(subject.subjectEmail) : anonymizeEmail(subject.subjectEmail);
