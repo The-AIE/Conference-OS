@@ -1,19 +1,15 @@
 # Deployment — canonical production (reverified 2026-08-02)
 
-Infrastructure identifiers in this guide are omitted or use `example.invalid`;
-resolve actual targets from the operator inventory before running commands.
+Single source of truth for where ConferenceOS deploys. Verified from the live Vercel + Neon config, not inferred. If tooling or another doc disagrees, this file wins.
 
-This guide describes deployment roles and safety requirements. The operator inventory
-and install map supply concrete targets; fictional example domains are not live endpoints.
-
-Customer installs (e.g. `conference-os-ata` / events.example.invalid) are
+Customer installs (e.g. `conference-os-ata` / events.allthingsai.org) are
 separate pinned Vercel projects that do NOT follow this file's promotion flow —
 see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-promotion.md).
 
 ## Canonical Vercel project: `conference-os-vercel`
 
-- Team and project IDs: resolve from the operator inventory.
-- Production domain: **https://production.example.invalid**. The live
+- Team: **the-aie** (`team_uY30O2yqZCvo3E2BptyJQmXi`). Project id `prj_w7ADWVbL…`.
+- Production domain: **https://conference-os-vercel.vercel.app**. The live
   Vercel project is configured with Production Branch **`release`**.
 - Git-linked to `The-AIE/conference-os`; `main` auto-deploys as the Integration
   Preview, while Production advances only from an authorized fast-forward of
@@ -22,7 +18,7 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
 
 Preview and Production both require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` in their environment scope; Node boot refuses missing signing material. Public signing fallbacks are available only locally in development/test or with `VERCEL_ENV=development` (unless the app marker is production). Preview encryption keys remain optional unless `NEXT_PUBLIC_APP_ENV=production`; see [key rules](runbooks/field-encryption.md#key-material).
 
-## Production database: canonical install (db `neondb`)
+## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)
 
 - This is the **canonical** shared production Neon endpoint (`neondb`). It is
   one of the protected hosts that non-production environments must never
@@ -71,7 +67,7 @@ Preview and Production both require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` in t
   **Allowed Environments → Production only** control **must** be enabled and
   its credentials rotated under open blocks-launch issue #229. Follow
   [`docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md`](./runbooks/issue-229-neon-marketplace-restrict-and-rotate.md).
-  App-side guards refuse a Production Neon host (`canonical production endpointFingerprint from the install map`)
+  App-side guards refuse a Production Neon host (`ep-noisy-wildflower-amb4t05z`)
   when `VERCEL_ENV` is not `production`, and never fall back from missing
   `DATABASE_URL` to Marketplace sidecar aliases (`src/lib/database-url.ts`).
   Until the Owner completes #229, reverify Production Neon aliases after any
@@ -358,11 +354,11 @@ The durable shop-window demo is a separate Vercel project. It is not the
 canonical Production project and it must not share the Preview/Development
 database.
 
-- Project key: **`conference-os-demo`**. Resolve its team and project IDs
-  from the operator inventory. Do not reconnect the deprecated
+- Team/project: **the-aie / `conference-os-demo`** (project id
+  `prj_LS5H5tN9QM67RXdMmQAASfexkkgP`). Do not reconnect the deprecated
   `conference-os` (puce) project.
-- Public aliases: **https://demo.example.invalid** and
-  **https://demo-hosting.example.invalid**.
+- Public aliases: **https://demo.conferenceos.io** and
+  **https://conference-os-demo.vercel.app**.
 - Auth: Clerk development keys (`pk_test_` + matched `sk_test_`) only. Because
   a separate Vercel project's stable alias is a Vercel Production target,
   `ALLOW_CLERK_TEST_KEYS=1` is expected there. No live Clerk key is permitted
@@ -465,17 +461,17 @@ not settled by this rule.
 
 | Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
 |---|---|---|---|
-| Production | `conference-os-demo` | `demo production projectId from the install map` | `demo production endpointFingerprint from the install map` |
-| Preview | `conference-os-demo-staging` | `demo preview projectId from the install map` | Operator-managed; verify the current staging binding |
+| Production | `conference-os-demo` | `spring-meadow-12232651` | `ep-divine-mud-aub01pjx` |
+| Preview | `conference-os-demo-staging` | `soft-sunset-92466014` | Operator-managed; verify the current staging binding |
 
 Both resources attach only to `conference-os-demo`. Canonical `DATABASE_URL` is
 the **pooled** hostname (`…-pooler.…`). Verify that both targets remain separate
-from canonical Production (`canonical production endpointFingerprint from the install map`) before operating on
+from canonical Production (`ep-noisy-wildflower-amb4t05z`) before operating on
 them. Do not change or disconnect anything on
 `conference-os-vercel` as part of demo refreshes.
 
 `DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder is
-`demo production endpointFingerprint from the install map` (fingerprint only — never a connection string).
+`ep-divine-mud-aub01pjx` (fingerprint only — never a connection string).
 
 ### Release pin and schema parity
 
@@ -488,7 +484,7 @@ an exact `payload_sha` from that reviewed release branch after rehearsal.
 
 - **Provisioning-time pin (historical cutover, 2026-08-05):** Git SHA
   `3afd40a93bc3ec2fecd3d7d1be05ce2e06ccc44b`, deployment
-  `deployment recorded in the private operations log`. That revision carried **74** migrations.
+  `dpl_HE8jK2jS69E2icMUGoEDd7D5Qxmy`. That revision carried **74** migrations.
   Do **not** redeploy it against a database that already has the full current
   migration set — the additive-only drift gate in `scripts/build.mjs` correctly
   refuses the destructive rollback shape.
@@ -496,7 +492,7 @@ an exact `payload_sha` from that reviewed release branch after rehearsal.
   ConferenceOS `main` at **`06664c1614c2050830ca062eccfa8e502996d393`** (or a
   later reviewed `main` SHA with the same 83-migration set). Production
   deployment after credential rotation + reseed:
-  `deployment recorded in the private operations log`. Both dedicated demo databases are on the
+  `dpl_7Mf5YpTGE3yftqPF6LCNTSDBUR8m`. Both dedicated demo databases are on the
   full **83** migration history and **146** public tables after deliberate
   `prisma migrate deploy` — the retired `db push` path is never reintroduced.
 
@@ -522,7 +518,7 @@ with no override.
 - The checked-in `vercel.json` overrides the dashboard Build Command with `node scripts/build.mjs`. This is the reviewable source of truth for Preview and Production builds.
 - Vercel supplies the `DATABASE_URL` scoped to the current deployment environment. The script never chooses or copies a database URL: Preview uses Preview configuration; Production uses Production configuration. It logs only `VERCEL_ENV` and the database hostname, never credentials.
 - Before applying anything, the script runs a read-only Prisma schema diff as an additive-only gate: destructive SQL, unknown SQL, and a required field with **no default** all fail the deployment before any schema write (`NOT NULL DEFAULT ...` is allowed — Postgres backfills existing rows). This gate runs regardless of environment and never itself writes to the database.
-- The **canonical shared production** database (`conference-os-vercel` → Neon host fingerprint `canonical production endpointFingerprint from the install map`) does **not** run `prisma migrate deploy` during the Vercel build (#1290). `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Identity is the `DATABASE_URL` hostname, not `VERCEL_ENV` alone. **Every install production database — canonical, `conference-os-ata`, AND `conference-os-demo` — refuses the build-time apply (#1420, Option A);** each install instead names an explicit `controlledApplyBranch` and uses `production-migrate` for rehearsed, exact-SHA application. Only a Production-tagged deployment whose host is not any install's production database still applies at build time when additive drift is pending. Missing or unparseable `DATABASE_URL` fail-closes to skip. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Every environment (Preview, Development, AND Production) **refuses** to apply (fail closed, name the host, exit non-zero) when `DATABASE_URL` matches any install production fingerprint from `config/install-database-map.json` — canonical, `conference-os-ata`, or `conference-os-demo` — or an extra host in the `PROTECTED_DATABASE_HOSTS` override. Those are install production databases, not only the canonical shared host (#1097 / #1420). `conference-os-ata` skips ordinary PR-branch previews via its Ignored Build Step and **builds** `ata/*` previews plus Production (live `commandForIgnoringBuildStep` in "PR-branch builds are skipped" above, issue #1477). An ordinary PR-branch cancel on that project is expected; an `ata/*` cancel means the live project setting drifted, not a pass, and must be investigated before any ATA release promotion. The policy is the recurrence guard if that project setting is removed. Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
+- The **canonical shared production** database (`conference-os-vercel` → Neon host fingerprint `ep-noisy-wildflower-amb4t05z`) does **not** run `prisma migrate deploy` during the Vercel build (#1290). `scripts/build.mjs` keeps the read-only additive drift check, while the controlled apply runs through `.github/workflows/production-migrate.yml` and `scripts/apply-production-migrations.mjs`. Identity is the `DATABASE_URL` hostname, not `VERCEL_ENV` alone. **Every install production database — canonical, `conference-os-ata`, AND `conference-os-demo` — refuses the build-time apply (#1420, Option A);** each install instead names an explicit `controlledApplyBranch` and uses `production-migrate` for rehearsed, exact-SHA application. Only a Production-tagged deployment whose host is not any install's production database still applies at build time when additive drift is pending. Missing or unparseable `DATABASE_URL` fail-closes to skip. Preview/Development still use `prisma migrate deploy` in the build when drift is present and skip it when the additive gate finds zero pending drift, avoiding Prisma advisory-lock contention across overlapping non-schema builds (issue #678). Every environment (Preview, Development, AND Production) **refuses** to apply (fail closed, name the host, exit non-zero) when `DATABASE_URL` matches any install production fingerprint from `config/install-database-map.json` — canonical, `conference-os-ata`, or `conference-os-demo` — or an extra host in the `PROTECTED_DATABASE_HOSTS` override. Those are install production databases, not only the canonical shared host (#1097 / #1420). `conference-os-ata` skips ordinary PR-branch previews via its Ignored Build Step and **builds** `ata/*` previews plus Production (live `commandForIgnoringBuildStep` in "PR-branch builds are skipped" above, issue #1477). An ordinary PR-branch cancel on that project is expected; an `ata/*` cancel means the live project setting drifted, not a pass, and must be investigated before any ATA release promotion. The policy is the recurrence guard if that project setting is removed. Apply failures never roll back automatically; transient lock timeouts (P1002) retry with backoff.
 - `npm run build` remains plain `next build` for local development and CI, so it never mutates a database. The schema step runs only when Vercel invokes `scripts/build.mjs` with a recognized `VERCEL_ENV`.
 - The historical `db push --skip-generate` apply path (pre-#89) was retired. Never reintroduce it.
 
@@ -543,7 +539,7 @@ with no override.
 
 ## Deprecated / do-not-use: `conference-os` (puce)
 
-- `https://deprecated.example.invalid`, project id `operator project ID`. An older duplicate that was **also** git-linked to this repo, so every push double-built. It has only a database (its own separate, unused Neon integration) and **no** app keys, so it cannot run the app.
+- `https://conference-os-puce.vercel.app`, project id `prj_wgdgnqSj…`. An older duplicate that was **also** git-linked to this repo, so every push double-built. It has only a database (its own separate, unused Neon integration) and **no** app keys, so it cannot run the app.
 - Its git integration was **disconnected on 2026-07-18** — it no longer deploys on push. Do **not** reconnect it. Decommission it in Vercel when convenient.
 
 ## For agents
