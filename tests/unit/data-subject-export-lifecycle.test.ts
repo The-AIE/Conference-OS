@@ -113,7 +113,7 @@ it.each(['provider', 'audit', 'snapshot', 'decryption', 'serialization', 'failur
   if (failure === 'failure-write') { state.control.failWrite = 'dataSubjectRequest'; state.control.failMethod = 'updateMany'; }
   if (failure === 'decryption') {
     state.rows('registration').push(exportRow('Registration'));
-    state.rows('registrationAnswer').push({ ...exportRow('RegistrationAnswer'), value: 'enc:v1:' + 'invalid' });
+    state.rows('registrationAnswer').push({ ...exportRow('RegistrationAnswer'), value: { sealed: 'enc:v1:row:invalid' } });
   }
   const stringify = JSON.stringify;
   const spy = failure === 'serialization' ? vi.spyOn(JSON, 'stringify').mockImplementation((value, ...rest) => {

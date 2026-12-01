@@ -87,10 +87,11 @@ describe('registration answer encryption (#95)', () => {
     setTestKey();
     const plain = 'Severe peanut allergy; epinephrine';
     const sealed = sealRegistrationAnswerValue(plain, 'Dietary requirements', context);
-    expect(typeof sealed).toBe('string');
-    expect(isEncryptedSecret(sealed as string)).toBe(true);
-    expect((sealed as string).startsWith(SECRETS_ENCRYPTION_PREFIX)).toBe(true);
-    expect(sealed).not.toContain('peanut');
+    expect(typeof sealed).toBe('object');
+    const blob = (sealed as { sealed: string }).sealed;
+    expect(isEncryptedSecret(blob)).toBe(true);
+    expect(blob.startsWith(SECRETS_ENCRYPTION_PREFIX)).toBe(true);
+    expect(JSON.stringify(sealed)).not.toContain('peanut');
     expect(openRegistrationAnswerValue(sealed, context)).toBe(plain);
   });
 
@@ -128,7 +129,7 @@ describe('registration answer encryption (#95)', () => {
     );
     expect(rows).toHaveLength(2);
     expect(rows[0]!.registrationId).toBe('reg_1');
-    expect(isEncryptedSecret(rows[0]!.value as string)).toBe(true);
+    expect(isEncryptedSecret((rows[0]!.value as { sealed: string }).sealed)).toBe(true);
     expect(openRegistrationAnswerValue(rows[0]!.value, context)).toBe('vegan');
     expect(rows[1]!.value).toBe('M');
   });
@@ -147,7 +148,7 @@ describe('registration answer encryption (#95)', () => {
 describe('reserved answer prefix (#534)', () => {
   const context = { registrationId: 'reg_1', questionId: 'q_1', question: { label: 'T-shirt size' } };
   it('rejects unauthenticated ciphertext under a non-sensitive label', () => {
-    expect(() => openRegistrationAnswerValue('enc:v1:AAAA', context)).toThrow();
+    expect(() => openRegistrationAnswerValue({ sealed: 'enc:v1:row:AAAA' }, context)).toThrow();
   });
   it.each(['Dietary requirements', 'T-shirt size'])('rejects reserved-prefix input for %s', label => {
     expect(() => toRegistrationAnswerCreateRows('reg_1', [{ questionId: 'q_1', value: 'enc:v1:AAAA' }], [{ id: 'q_1', label }]))
@@ -166,11 +167,11 @@ it.each(['Preferences', ''])('reads authenticated answers after a question label
 });
 it('marks malformed report cells without logging private data (#534)', () => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
-  expect(openRegistrationAnswerForReport('enc:v1:AAAA', context)).toBe('[unreadable answer — contact organizer]');
+  expect(openRegistrationAnswerForReport({ sealed: 'enc:v1:row:AAAA' }, context)).toBe('[unreadable answer — contact organizer]');
 });
 it.each(['', 'short'])('refuses unreadable report configuration: %s (#534)', key => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', key);
-  expect(() => openRegistrationAnswerForReport('enc:v1:AAAA', context)).toThrow(/SECRETS_ENCRYPTION_KEY/);
+  expect(() => openRegistrationAnswerForReport({ sealed: 'enc:v1:row:AAAA' }, context)).toThrow(/SECRETS_ENCRYPTION_KEY/);
 });
 it('fails the report when authentication fails, including a rotated key (#534)', () => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
@@ -181,16 +182,34 @@ it('fails the report when authentication fails, including a rotated key (#534)',
 it.each(['truncated', 'bit-flipped', 'wrong key', 'wrong row'])('classifies %s as authentication failure (#534)', kind => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   const prefix = 'enc:v1:row:';
-  const sealed = sealRegistrationAnswerValue('private answer long enough for truncation', context.question.label, context) as string;
-  let bytes = Buffer.from(sealed.slice(prefix.length), 'base64url');
+  const sealed = sealRegistrationAnswerValue('private answer long enough for truncation', context.question.label, context) as { sealed: string };
+  let bytes = Buffer.from(sealed.sealed.slice(prefix.length), 'base64url');
   if (kind === 'truncated') bytes = bytes.subarray(0, bytes.length - 3);
   if (kind === 'bit-flipped') bytes[12] ^= 1;
   if (kind === 'wrong key') vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   const row = kind === 'wrong row' ? { ...context, registrationId: 'other' } : context;
-  expect(() => openRegistrationAnswerForReport(prefix + bytes.toString('base64url'), row)).toThrow(expect.objectContaining({ reason: 'authentication' }));
+  expect(() => openRegistrationAnswerForReport({ sealed: prefix + bytes.toString('base64url') }, row)).toThrow(expect.objectContaining({ reason: 'authentication' }));
 });
 it('rejects noncanonical encoding as malformed even at normal blob length (#534)', () => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
-  const stored = sealRegistrationAnswerValue('private answer', context.question.label, context) as string;
-  expect(openRegistrationAnswerForReport(stored + '!', context)).toBe('[unreadable answer — contact organizer]');
+  const stored = sealRegistrationAnswerValue('private answer', context.question.label, context) as { sealed: string };
+  expect(openRegistrationAnswerForReport({ sealed: stored.sealed + '!' }, context)).toBe('[unreadable answer — contact organizer]');
+});
+
+it.each(['T-shirt size', 'Meal choice', 'Dietary needs', 'Accessibility needs', ''])('authenticates writer formats and preserves legacy prefix text after relabeling to %s (#534)', label => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const renamed = { ...context, question: { label } };
+  for (const plain of ['enc:v1:typed before encryption', 'enc:v1:row:AAAA', 'enc:v1:AAAA', 'enc:v1:' + Buffer.alloc(48).toString('base64url')]) {
+    expect(openRegistrationAnswerValue(plain, renamed)).toBe(plain);
+    expect(openRegistrationAnswerForReport(plain, renamed)).toBe(plain);
+  }
+  for (const stored of [sealJsonField('legacy answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE), (sealRegistrationAnswerValue('legacy answer', 'Dietary needs', context) as { sealed: string }).sealed, sealRegistrationAnswerValue('legacy answer', 'Dietary needs', context)]) {
+    expect(openRegistrationAnswerValue(stored, renamed)).toBe('legacy answer');
+    expect(openRegistrationAnswerForReport(stored, renamed)).toBe('legacy answer');
+  }
+});
+
+it('preserves legacy prefix text without encryption configuration (#534)', () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', '');
+  for (const value of ['enc:v1:literal', 'enc:v1:row:literal']) expect(openRegistrationAnswerValue(value, context)).toBe(value);
 });

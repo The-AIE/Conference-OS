@@ -107,7 +107,7 @@ describeWithPostgres('ticket transfer privacy', (getDb) => {
       const value = sealRegistrationAnswerValue('Private dietary answer', question.label, {
         registrationId: holder.id, questionId: question.id,
       });
-      expect(value).toMatch(/^enc:v1:row:/);
+      expect(value).toEqual({ sealed: expect.stringMatching(/^enc:v1:row:/) });
       await db.registrationAnswer.updateMany({ where: { registrationId: holder.id }, data: { value } });
     }
     expect(await transferTicket({ eventSlug: event.slug, token, firstName: 'New', lastName: 'Holder', email: 'new@example.com' }))

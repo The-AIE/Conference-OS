@@ -29,25 +29,9 @@ Generate (do not paste the output into git):
 openssl rand -base64 32
 ```
 
-Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
-OAuth tokens / webhooks / contract URLs: those writers store plaintext when
-the key is unset. Configured keys must be valid in every environment. **Lead contact PII writes fail closed** (throw) when the
-key is missing, unless the explicit local/dev flag
-`ALLOW_PLAINTEXT_PII_DEV=1` is set and the production predicate below is false. Do not reuse
-`ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
-flag is ignored when a production predicate holds.
+Required in production via `scripts/bootstrap.ts`. Optional in local/dev for OAuth tokens / webhooks / contract URLs: those writers store plaintext when the key is unset. Configured keys must be valid in every environment. **Lead contact PII writes fail closed** (throw) when the key is missing, unless the explicit local/dev flag `ALLOW_PLAINTEXT_PII_DEV=1` is set and the production predicate below is false. Do not reuse `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the flag is ignored when a production predicate holds.
 
-Production builds and boot hard-assert the key via
-`scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
-`instrumentation.ts`) so encryption cannot silently fall back to plaintext
-when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production`, or when
-`NODE_ENV=production` outside the exact Vercel `preview` and `development`
-environments (#534). Those Vercel environments retain optional keys even with
-`NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`.
-Configured keys are validated by doctor, build, boot and writes in every environment.
-There is no production missing-key bypass. For local development only,
-`NODE_ENV=development npm run dev` may omit the key when neither deployment
-environment is marked production.
+Production builds and boot hard-assert the key via `scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into `instrumentation.ts`) so encryption cannot silently fall back to plaintext when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production`, or when `NODE_ENV=production` outside the exact Vercel `preview` and `development` environments (#534). Those Vercel environments retain optional keys even with `NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`. Configured keys are validated by doctor, build, boot and writes in every environment. There is no production missing-key bypass. For local development only, `NODE_ENV=development npm run dev` may omit the key when neither deployment environment is marked production.
 
 ## Wire format
 
@@ -65,21 +49,15 @@ enc:v1:<base64url(iv || ciphertext || authTag)>
 Shared with `src/lib/secrets-encryption.ts`. Field catalog and JSON helpers
 live in `src/lib/field-encryption.ts`.
 
-## Reads and plaintext writes
+## Dual-read / dual-write
 
-The generic field helpers treat non-empty write arguments as plaintext:
-
-| Value | Read with `openField` | Write with `sealField` (key set) |
+| Stored value | Read | Write (key set) |
 |---|---|---|
 | `enc:v1:…` | Decrypt with AAD | Encrypt the literal string; do not pass stored ciphertext |
-| Legacy plaintext | Pass through | Encrypt plaintext |
+| Legacy plaintext | Pass through | Seal on next write |
 | `''` / `null` | As-is | As-is (never sealed) |
 
-Registration answers use specialized helpers: native answer writes reject the
-reserved ciphertext marker, and reads authenticate persisted ciphertext. There
-is no general-purpose re-sealing export or registration row-binding backfill.
-
-`sealField` leaves empty strings unsealed so disconnect paths that clear
+Empty string is intentionally never sealed so disconnect paths that clear
 `accessToken` keep working with simple truthiness checks.
 
 ## Field inventory
@@ -133,6 +111,8 @@ import {
   FIELD_AAD,
   sealField,
   openField,
+  sealJsonField,
+  openJsonField,
 } from '@/lib/field-encryption';
 
 // String columns
@@ -155,14 +135,9 @@ import {
 const sealedContact = sealLeadContactFields(normalizedContact, eventSponsorId);
 const liveLead = withOpenedLeadContactFields(row, eventSponsorId);
 
-// Registration answers in a Json column
-import { sealRegistrationAnswerValue, openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
-
-// Registration answers require row binding; use their dedicated helper.
-const sealedJson = sealRegistrationAnswerValue(answerValue, question.label, {
-  registrationId, questionId: question.id,
-});
-const opened = openRegistrationAnswerValue(row.value, row);
+// Json columns (license id maps; registration answers use their dedicated row-bound helper)
+const sealedJson = sealJsonField(licenseIds, FIELD_AAD.CE_LICENSE_IDS_JSON);
+const opened = openJsonField(row.licenseIdsJson, FIELD_AAD.CE_LICENSE_IDS_JSON);
 ```
 
 Rules:
@@ -224,38 +199,11 @@ JSON field seal/open.
 - `CeParticipantProfile.licenseIdsJson` (no CE write consumer yet)
 - Production data backfill job for legacy plaintext dietary/accessibility rows
 
-
 ## Registration answer row binding (#534)
 
-New sensitive answers use `enc:v1:row:<payload>`; the AES-GCM AAD includes
-`RegistrationAnswer.value.sensitive` and a JSON tuple of registration and question
-IDs. Reads of this format never retry with the old field-only AAD. Reads use the
-stored marker, independent of mutable question labels, so renaming a question
-does not break authenticated answers or data-subject exports. Classification at
-write time still determines which new answers are encrypted.
+New sensitive writes store `{ "sealed": "enc:v1:row:<payload>" }` in the JSON column. Public answers accept only strings/string arrays, so a registrant cannot submit this envelope. AES-GCM authenticates the registration/question IDs; envelope reads never retry field-only AAD. Reads ignore current question labels.
+Malformed envelope payloads display `[unreadable answer — contact organizer]` in reports; missing/invalid keys and authentication failures stop the report. DSR rejects unreadable ciphertext and prefix-shaped literals under its export policy. No private values are logged. ESP sync reads only static ticket/check-in sources.
 
-Noncanonical base64url or payloads shorter than the 12-byte nonce plus 16-byte tag
-are not our wire format. These malformed ciphertext cells display `[unreadable answer — contact organizer]` in
-answer reports and the special-needs roster. Missing or invalid encryption keys
-fail the report; authentication failures also fail the report because a rotated
-key cannot be distinguished from truncation, bit flips or wrong row binding.
-Those failures are classified as authentication failures with the configured key;
-missing/invalid key configuration is a separate error class. No per-cell warning or private value
-is logged. Data-subject exports reject any unreadable ciphertext. ESP sync supports only static ticket/check-in sources; it does not fetch or decrypt
-registration answers.
+Legacy string values (field-only or row-bound) require successful GCM authentication to be treated as ciphertext; otherwise reports preserve their literal text. Without historical metadata, damaged legacy blobs cannot be distinguished from text. Canonical candidates still require the original valid key. Preserve that key and backups. Legacy field-only ciphertext can authenticate across rows; no backfill, re-sealing export, or Prisma migration ships here.
 
-Shared registration validation rejects normalized reserved-marker input using
-`Enter a valid answer for “<question label>”`; persistence checks the same shared
-client-safe marker as defense in depth. `sealSecret` encrypts caller input as
-literal plaintext, including strings that look like ciphertext.
-
-### Existing registration ciphertext
-
-Legacy `enc:v1:<payload>` answers remain readable with their original field-only
-AAD. They are **not row-bound** and can still authenticate after a database-level
-copy between answer rows. This PR does not claim to retrofit row binding: it
-removes unused re-sealing exports and does not ship or run a backfill. A separately
-reviewed maintenance operation must migrate existing data before the compatibility
-reader can be removed. Preserve the existing key and recoverable backups; changing
-the key alone makes existing ciphertext unreadable. No Prisma migration is needed
-for new row-bound writes.
+Native validation rejects normalized reserved prefixes with `Enter a valid answer for “<question label>”`; persistence also rejects them. Generic `sealSecret` encrypts caller input literally.

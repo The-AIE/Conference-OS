@@ -21,7 +21,7 @@ function runDoctorResult(
       encoding: 'utf8',
       env: {
         NODE_ENV: 'test',
-        PATH: process.env.PATH ?? '',
+        PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR,
         ...keys,
       },
       timeout: 20_000,

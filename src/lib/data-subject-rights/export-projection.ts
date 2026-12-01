@@ -239,7 +239,7 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
     const treatment = authored && (restricted || (declared.ownerEmailField !== undefined && !partyMatches(declared.ownerEmailField)))
       ? { ...declared, authored: "other" as const } : declared;
     let value = props[field]!.value;
-    if (model === 'RegistrationAnswer' && field === 'value' && isSealedJsonField(value)) {
+    if (model === 'RegistrationAnswer' && field === 'value') {
       try { value = openRegistrationAnswerValue(value, { registrationId: String(row.registrationId ?? ''), questionId: String(row.questionId ?? '') }); }
       catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
     }

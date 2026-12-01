@@ -163,35 +163,13 @@ is not a recovery source an operator can read back.
 
 ### 2.1 The key is active — do not replace it
 
-The application now uses `SECRETS_ENCRYPTION_KEY` for AES-256-GCM field
-encryption, including integration credentials and sensitive registration
-answers. Production boot validates the key, and existing ciphertext can be
-opened only with the exact key that sealed it. The bootstrap catalog classifies
-it as `required-secrets`; that label does not make rotation safe.
-
-**Do not generate and install a replacement as an ordinary rotation.** Replacing
-the key without first decrypting and deliberately re-encrypting every dependent
-row makes those rows permanently unreadable. This repository does not ship a
-general key-rotation operation.
-
-If the current production key has no recoverable out-of-band copy, treat that as
-an active continuity risk. Do not remove or overwrite the Vercel value. Escalate
-to an owner and establish a reviewed recovery or migration plan before changing
-the deployment. New installations must record the generated key in approved
-recoverable secret storage before encrypting data.
+`SECRETS_ENCRYPTION_KEY` encrypts integration credentials and sensitive registration answers. Boot validates it; bootstrap marks it `required-secrets`. Preserve the exact key in recoverable storage: replacement without decrypting/re-encrypting dependent rows makes them unreadable, and no general rotation operation ships here. If no copy exists, do not overwrite the deployment value; escalate to an owner for a recovery plan.
 
 `☐ current key recorded in approved recoverable storage on ____________`
 
 ### 2.2 Related: encrypted and legacy plaintext rows can coexist
 
-Wired writers seal integration secrets and sensitive fields when the key is
-configured, while their readers continue to accept legacy plaintext for staged
-deployment and backfill. A database leak can therefore expose any legacy
-plaintext rows directly. Sealed rows require both the database contents and the
-encryption key; losing the key makes them unreadable. See
-[`field-encryption.md`](./field-encryption.md) for the current field inventory
-and [`pii-field-encryption-backfill.md`](./pii-field-encryption-backfill.md) for
-the supported backfill targets.
+Database leaks expose legacy plaintext directly; sealed rows need the key. See [`field-encryption.md`](./field-encryption.md) for wired fields and [`pii-field-encryption-backfill.md`](./pii-field-encryption-backfill.md) for supported backfills.
 
 ---
 

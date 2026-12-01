@@ -31,7 +31,7 @@ export function sealRegistrationAnswerValue(
   value: RegistrationAnswerValue,
   questionLabel: string,
   context: RegistrationAnswerContext
-): string | RegistrationAnswerValue {
+): RegistrationAnswerValue | { sealed: string } {
   if ((Array.isArray(value) ? value : [value]).some(isEncryptedSecret)) {
     throw new SecretsEncryptionError("Registration answers must not begin with enc:v1:.");
   }
@@ -40,7 +40,7 @@ export function sealRegistrationAnswerValue(
   }
   const sealed = sealJsonField(JSON.stringify(value), answerAad(context));
   return isEncryptedSecret(sealed)
-    ? ROW_PREFIX + sealed.slice(SECRETS_ENCRYPTION_PREFIX.length) : value;
+    ? { sealed: ROW_PREFIX + sealed.slice(SECRETS_ENCRYPTION_PREFIX.length) } : value;
 }
 
 export type RegistrationAnswerContext = {
@@ -57,13 +57,27 @@ function answerAad(context: RegistrationAnswerContext): string {
   return `${FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE}:${JSON.stringify([context.registrationId, context.questionId])}`;
 }
 
-/** Open trusted persisted ciphertext independently of mutable question labels. */
+/** The writer-only object distinguishes sealed rows from legacy user-entered prefix text. */
 export function openRegistrationAnswerValue(stored: unknown, context: RegistrationAnswerContext): unknown {
-  if (typeof stored === "string" && stored.startsWith(ROW_PREFIX)) {
-    return openJsonField(SECRETS_ENCRYPTION_PREFIX + stored.slice(ROW_PREFIX.length), answerAad(context));
+  if (stored && typeof stored === "object" && !Array.isArray(stored) && "sealed" in stored) {
+    const blob = (stored as { sealed: unknown }).sealed;
+    if (typeof blob !== "string" || !blob.startsWith(ROW_PREFIX)) throw new SecretsEncryptionError("Invalid registration answer envelope", "malformed");
+    return openJsonField(SECRETS_ENCRYPTION_PREFIX + blob.slice(ROW_PREFIX.length), answerAad(context));
   }
-  // Compatibility only: existing field-bound blobs remain readable until explicitly re-sealed.
-  return openJsonField(stored, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+  // Legacy string formats have no metadata: only a valid GCM tag proves writer origin.
+  const rowBound = typeof stored === "string" && stored.startsWith(ROW_PREFIX);
+  const candidate = rowBound ? SECRETS_ENCRYPTION_PREFIX + stored.slice(ROW_PREFIX.length) : stored;
+  if (typeof candidate !== "string" || !isEncryptedSecret(candidate)) return stored;
+  const wire = candidate.slice(SECRETS_ENCRYPTION_PREFIX.length);
+  const bytes = Buffer.from(wire, "base64url");
+  if (bytes.length < 28 || bytes.toString("base64url") !== wire) return stored;
+  try {
+    return openJsonField(candidate, rowBound ? answerAad(context) : FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+  } catch (error) {
+    // Without historical metadata a damaged legacy blob is indistinguishable from literal text.
+    if (!(error instanceof SecretsEncryptionError) || error.reason === "key") throw error;
+    return stored;
+  }
 }
 
 /** Mark malformed cells; fail the report on key or authentication errors. */
@@ -87,7 +101,7 @@ export function toRegistrationAnswerCreateRows(
 ): Array<{
   registrationId: string;
   questionId: string;
-  value: string | RegistrationAnswerValue;
+  value: RegistrationAnswerValue | { sealed: string };
 }> {
   const labelById = new Map(questions.map((q) => [q.id, q.label]));
   return values.map((answer) => ({

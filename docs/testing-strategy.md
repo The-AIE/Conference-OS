@@ -496,7 +496,6 @@ Foreign rows and strict/shared fields must not contribute foreign identifiers. S
 `npm start` / `next start` and `node verification/cli.mjs launch` require valid `SECRETS_ENCRYPTION_KEY`
 and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` before build and start. Playwright has no `webServer`;
 start the server before `npm run test:e2e`. For a disposable local database only, in the same shell:
-
 ```bash
 export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 export NEXTAUTH_SECRET="$(openssl rand -base64 32)"

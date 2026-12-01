@@ -11,17 +11,17 @@ vi.mock('@/lib/db', () => ({ prisma: { registrationAnswer: { findMany } } }));
 import answersReport from '@/lib/reports/definitions/registration-answers.runner';
 import needsReport from '@/lib/reports/definitions/special-needs-roster.runner';
 const context = { eventId: 'event_1', timezone: 'UTC', filters: {} };
-const row = (id: string, label: string, value: string) => ({
+const row = (id: string, label: string, value: unknown) => ({
   id, registrationId: 'reg_1', questionId: id, value, question: { label }, createdAt: new Date('2026-01-01'),
   registration: { firstName: 'Test', lastName: 'Attendee', email: '', ticketType: { name: 'General' } },
 });
 it('keeps other report rows and marks unreadable ciphertext (#534)', async () => {
-  findMany.mockResolvedValue([row('bad', 'Dietary needs', 'enc:v1:AAAA'), row('shirt', 'T-shirt size', 'enc:v1:AAAA'), row('good', 'Dietary needs', 'vegan')]);
+  findMany.mockResolvedValue([row('bad', 'Dietary needs', { sealed: 'enc:v1:row:AAAA' }), row('shirt', 'T-shirt size', { sealed: 'enc:v1:row:AAAA' }), row('good', 'Dietary needs', 'vegan')]);
   const result = await answersReport(context);
   expect(result.rows.map(r => r.answer)).toEqual(['[unreadable answer — contact organizer]', '[unreadable answer — contact organizer]', 'vegan']);
 });
 it('keeps the special-needs roster usable when one sensitive row is corrupt (#534)', async () => {
-  findMany.mockResolvedValue([row('bad', 'Dietary needs', 'enc:v1:AAAA'), row('good', 'Dietary needs', 'vegan')]);
+  findMany.mockResolvedValue([row('bad', 'Dietary needs', { sealed: 'enc:v1:row:AAAA' }), row('good', 'Dietary needs', 'vegan')]);
   const result = await needsReport(context);
   expect(result.rows).toHaveLength(2);
   expect(JSON.stringify(result.rows)).toContain('[unreadable answer — contact organizer]');

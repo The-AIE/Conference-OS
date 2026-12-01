@@ -136,7 +136,7 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
       const rowBound = sealRegistrationAnswerValue(["Synthetic answer"], question.label, {
         registrationId: registration.id, questionId: question.id,
       });
-      expect(rowBound).toMatch(/^enc:v1:row:/);
+      expect(rowBound).toEqual({ sealed: expect.stringMatching(/^enc:v1:row:/) });
       await db.registrationAnswer.updateMany({ where: { registrationId: registration.id }, data: { value: rowBound } });
       const rowBoundExport = await collectSubjectExport(db, { subjectEmail: email });
       expect(rowBoundExport.models.RegistrationAnswer[0].value).toEqual(["Synthetic answer"]);

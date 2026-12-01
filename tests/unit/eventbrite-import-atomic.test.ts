@@ -425,7 +425,7 @@ it('seals imported sensitive answers on both upsert branches (#534)', async () =
   input.questionIdsByLabel = new Map([['dietary needs', 'q-diet']]);
   await createPrismaWriter(prisma).createRegistration(input);
   expect(store.answers).toHaveLength(1);
-  expect(store.answers[0].value).toMatch(/^enc:v1:row:/);
+  expect(store.answers[0].value).toEqual({ sealed: expect.stringMatching(/^enc:v1:row:/) });
   expect(openRegistrationAnswerValue(store.answers[0].value, store.answers[0])).toBe('kosher');
 });
 it.each(['Dietary needs', 'T-shirt size'])('rolls back reserved-prefix import for %s (#534)', async label => {
