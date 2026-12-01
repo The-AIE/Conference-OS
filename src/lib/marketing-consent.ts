@@ -5,6 +5,7 @@
 
 import {
   MARKETING_CONSENT_KEY,
+  MARKETING_CONSENT_RESET_KEY,
   parseMarketingConsent,
   type MarketingConsent,
 } from "@/lib/marketing-consent-contract";
@@ -15,7 +16,7 @@ export { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent };
  * The cookie contains only granted/denied, never a visitor identifier. It is
  * readable by the server on the very next request. Legacy localStorage grants
  * are not migrated: visitors must choose again. BroadcastChannel and storage
- * only notify other tabs; blocked notifications cannot prevent withdrawal.
+ * only notify other tabs; the cookie still governs first-party collection.
  */
 export const MARKETING_CONSENT_EVENT = "marketing-consent-change";
 
@@ -35,34 +36,20 @@ export function writeMarketingConsent(value: MarketingConsent): void {
   if (typeof window === "undefined") return;
   promptReopened = false;
   try {
-    const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    const choiceCookie = `${MARKETING_CONSENT_KEY}=${value}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
-    document.cookie = choiceCookie;
-    const copies = document.cookie.split(";").filter((part) => part.split("=", 1)[0].trim() === MARKETING_CONSENT_KEY).length;
-    if (copies > 1 || readMarketingConsent() !== value) {
-      // Cookie headers omit scope. Remove visible collisions at each possible
-      // ancestor domain/path, then keep one host-only root preference.
-      const { hostname, pathname } = window.location;
-      const domains = ["", ...hostname.split(".").map((_, i, parts) => `; Domain=${parts.slice(i).join(".")}`)];
-      const paths = new Set(["/", pathname]);
-      for (let i = 1; i < pathname.length; i++) {
-        if (pathname[i] === "/") {
-          paths.add(pathname.slice(0, i));
-          paths.add(pathname.slice(0, i + 1));
-        }
-      }
-      for (const domain of domains) for (const path of paths) {
-        document.cookie = `${MARKETING_CONSENT_KEY}=; Max-Age=0; Path=${path}${domain}${secure}`;
-      }
-      document.cookie = choiceCookie;
+    // The old generic cookie is ignored and left untouched. Secure + Path=/
+    // without Domain lets browsers enforce the __Host- scope.
+    if (value === "granted" && readMarketingConsent() !== "granted") {
+      document.cookie = `${MARKETING_CONSENT_RESET_KEY}=1; Secure; Path=/; Max-Age=31536000; SameSite=Lax`;
+      if (!document.cookie.split("; ").includes(`${MARKETING_CONSENT_RESET_KEY}=1`)) return;
     }
+    document.cookie = `${MARKETING_CONSENT_KEY}=${value}; Secure; Path=/; Max-Age=31536000; SameSite=Lax`;
   } catch {
     // The banner re-checks persistence; an undecided visitor can still dismiss it with Decline.
   }
   try {
-    const channel = new BroadcastChannel(MARKETING_CONSENT_EVENT);
-    channel.postMessage(value);
-    channel.close();
+    openChannel();
+    channel?.postMessage(value);
+    if (listeners.size === 0) closeChannel();
   } catch {
     // Storage below also signals tabs when BroadcastChannel is unavailable.
   }
@@ -92,19 +79,41 @@ export function reopenMarketingConsentPrompt(): void {
   window.dispatchEvent(new Event(MARKETING_CONSENT_EVENT));
 }
 
-export function subscribeMarketingConsent(onChange: () => void): () => void {
-  let channel: BroadcastChannel | undefined;
+const listeners = new Set<() => void>();
+let channel: BroadcastChannel | undefined;
+const notify = () => { for (const listener of listeners) listener(); };
+function openChannel() {
+  if (channel) return;
   try {
     channel = new BroadcastChannel(MARKETING_CONSENT_EVENT);
-    channel.addEventListener("message", onChange);
+    channel.addEventListener("message", notify);
   } catch {
-    // Storage events are the fallback; neither channel supplies consent itself.
+    // Storage events also notify; neither channel supplies consent itself.
   }
-  window.addEventListener(MARKETING_CONSENT_EVENT, onChange);
-  window.addEventListener("storage", onChange);
+}
+function closeChannel() { channel?.close(); channel = undefined; }
+function resume() { openChannel(); notify(); }
+export function subscribeMarketingConsent(onChange: () => void): () => void {
+  listeners.add(onChange);
+  if (listeners.size === 1) {
+    openChannel();
+    window.addEventListener(MARKETING_CONSENT_EVENT, notify);
+    window.addEventListener("storage", notify);
+    window.addEventListener("pagehide", closeChannel);
+    window.addEventListener("pageshow", resume);
+  }
   return () => {
-    channel?.close();
-    window.removeEventListener(MARKETING_CONSENT_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
+    listeners.delete(onChange);
+    if (listeners.size) return;
+    closeChannel();
+    window.removeEventListener(MARKETING_CONSENT_EVENT, notify);
+    window.removeEventListener("storage", notify);
+    window.removeEventListener("pagehide", closeChannel);
+    window.removeEventListener("pageshow", resume);
   };
+}
+
+/** Operational portals do not load optional trackers or the consent overlay. */
+export function isMarketingTrackingPath(pathname: string | null): boolean {
+  return !!pathname && !/^\/(checkin|dashboard|speaker|sponsor|reviewer|promoter|reports)(?:\/|$)/.test(pathname);
 }

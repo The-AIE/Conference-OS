@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readFileSync } from "node:fs";
 import { cleanup, render } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -24,4 +25,8 @@ it.each([
   expect(PRIVACY_POLICY_LAST_UPDATED <= new Date().toISOString().slice(0, 10)).toBe(true);
   const { container } = render(createElement(Page));
   expect(container.textContent?.replace(/\s+/g, " ").trim()).toMatchSnapshot();
+});
+
+it("pins the organizer attribution guidance in full (#529)", () => {
+  expect(JSON.stringify(readFileSync("docs/user/outreach-reporting-how-to.md", "utf8"))).toMatchSnapshot();
 });

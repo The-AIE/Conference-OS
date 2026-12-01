@@ -179,19 +179,28 @@ nothing, including aggregate page counts. Registration receives visitor, UTM,
 and click-ID attribution only when consent is still granted. Declining through
 **Cookie preferences** stops tracking and new registration attribution on the
 next request when the browser saves the choice; historical records remain.
-The `marketing-consent` cookie requests a one-year lifetime, but browser
+The `__Host-cos_consent` cookie requests a one-year lifetime, but browser
 privacy controls may shorten it. Safari can limit this script-written cookie
 to seven days. After expiry, the server stops new page-view recording and
 registration attribution until acceptance. The banner asks again on the next
 page load or when Cookie preferences is opened; already-loaded third-party
 scripts may continue until reload. Existing visitor/UTM cookies remain dormant until their own
-expiry or an explicit decline. Accepting again can reuse them within their
-remaining lifetime. Old local-storage-only choices must also be made again.
+expiry or an explicit decline. Accepting from an undecided or declined state sets the host-only boolean
+`__Host-cos_consent_reset` flag. The next accepted tracking POST mints a fresh
+visitor ID, drops old UTM/referral cookies, and removes the flag. Until then,
+registration ignores stored attribution. Legacy `marketing-consent` and
+local-storage-only choices are ignored and require a new choice.
 Acceptance captures only the current URL: if a visitor leaves the campaign
 landing page before accepting and the next URL has no campaign parameters,
 the original UTMs and click IDs are lost. No landing parameters are retained
 before consent.
-Referral-link counts and referral credit remain separate from page-view tracking.
+Referral-cookie attribution and referral click counting also require consent.
+`cos_ref` lasts up to 90 days; `cos_ref_counted` deduplicates clicks for up to
+24 hours. Decline expires both along with visitor/UTM cookies. Other tabs reload
+when notified of withdrawal; if both browser notification channels are blocked,
+those tabs need a manual reload to stop already-loaded third-party tags.
+Operational check-in, dashboard, speaker, sponsor, reviewer, promoter, and report
+routes do not load optional trackers or show the banner.
 
 Missing provider configuration, blocked tracking, consent choices, and date
 boundaries can make an accurate dashboard incomplete.
@@ -255,9 +264,10 @@ operation never occurred when that feature has not yet emitted a unified event.
 
 The browser reads `document.cookie`; the server reads the raw Cookie header.
 Both use the same parser.
-Tracking requires every `marketing-consent` value to be exactly `granted`.
+Tracking requires every `__Host-cos_consent` value to be exactly `granted`.
 Any exact `denied` wins; encoded, malformed, unknown, or absent choices do not
-grant consent. The banner clears conflicting visible domain/path copies when
-needed to save a new choice. If a browser cannot save a choice, its previous saved choice still applies. With no saved choice, Decline
+grant consent. The cookie uses Secure, Path=/, and no Domain attribute, so
+browsers reject parent-domain or path-scoped copies. The old generic cookie is
+left untouched. If a browser cannot save a choice, its previous saved choice still applies. With no saved choice, Decline
 dismisses the prompt for the mounted page while tracking remains off; Accept
 leaves it open. A failed change of a saved choice also leaves the prompt open.

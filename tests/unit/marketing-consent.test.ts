@@ -41,9 +41,10 @@ vi.mock("next/headers", () => ({
   }),
 }));
 
+const navigation = vi.hoisted(() => ({ path: "/" }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({}),
-  usePathname: () => "/",
+  usePathname: () => navigation.path,
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 
@@ -117,6 +118,7 @@ import {
   parseMarketingConsent,
   readMarketingConsent,
   writeMarketingConsent,
+  subscribeMarketingConsent,
 } from "@/lib/marketing-consent";
 import { configuredTrackerVendors, splitCustomHeadByConsent } from "@/lib/tracker-hosts";
 import { DEFAULT_VISUAL_TEMPLATE } from "@/lib/visual-templates";
@@ -179,10 +181,11 @@ async function renderPublicLayout(): Promise<ReturnType<typeof render>> {
 }
 
 beforeEach(() => {
+  navigation.path = "/";
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-  document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+  document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
   stubTrackerEnv();
 });
 afterEach(() => {
@@ -192,8 +195,8 @@ afterEach(() => {
 });
 
 describe("marketing consent store", () => {
-  it.each(["%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])('rejects ambiguous raw browser consent %s (#529)', (value) => {
-    vi.spyOn(document, "cookie", "get").mockReturnValue(`marketing-consent=${value}`);
+  it.each(["%67ranted", "granted%20", "granted; __Host-cos_consent=denied", "denied; __Host-cos_consent=granted", "granted; __Host-cos_consent", '"granted"'])('rejects ambiguous raw browser consent %s (#529)', (value) => {
+    vi.spyOn(document, "cookie", "get").mockReturnValue(`__Host-cos_consent=${value}`);
     expect(readMarketingConsent()).not.toBe("granted");
   });
 
@@ -216,10 +219,10 @@ describe("marketing consent store", () => {
     vi.stubGlobal("BroadcastChannel", Channel);
     const view = render(createElement(MarketingConsentBanner));
     const peer = new Channel();
-    document.cookie = "marketing-consent=granted; Path=/";
+    document.cookie = "__Host-cos_consent=granted; Secure; Path=/";
     act(() => peer.postMessage("denied"));
     expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     act(() => peer.postMessage("granted"));
     expect(screen.getByTestId("marketing-consent-banner")).toBeTruthy();
     view.unmount(); peer.close();
@@ -227,47 +230,59 @@ describe("marketing consent store", () => {
     vi.unstubAllGlobals();
   });
 
-  it("removes scoped grants on Decline so losing the root choice cannot restore consent (#529)", () => {
-    window.history.replaceState({}, "", "/events/demo");
-    try {
-      document.cookie = "marketing-consent=granted; Path=/events";
-      writeMarketingConsent("denied");
-      expect(readMarketingConsent()).toBe("denied");
-      document.cookie = "marketing-consent=; Max-Age=0; Path=/";
-      expect(readMarketingConsent()).toBeNull();
-    } finally {
-      document.cookie = "marketing-consent=; Max-Age=0; Path=/events";
-      window.history.replaceState({}, "", "/");
-    }
+  it("ignores legacy domain/path choices without deleting another site's preference (#529)", () => {
+    document.cookie = "marketing-consent=granted; Path=/";
+    expect(readMarketingConsent()).toBeNull();
+    const writes = vi.spyOn(document, "cookie", "set");
+    writeMarketingConsent("denied");
+    expect(readMarketingConsent()).toBe("denied");
+    expect(document.cookie).toContain("marketing-consent=granted");
+    expect(writes.mock.calls.every(([value]) => !value.includes("Domain="))).toBe(true);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
   });
-
-  it.each(["granted", "denied"] as const)("recovers a path-scoped collision when choosing %s (#529)", (choice) => {
-    window.history.replaceState({}, "", "/events/demo");
-    try {
-      document.cookie = "marketing-consent=unknown; Path=/events";
-      render(createElement(MarketingConsentBanner));
-      fireEvent.click(screen.getByRole("button", { name: choice === "granted" ? "Accept" : "Decline" }));
-      expect(readMarketingConsent()).toBe(choice);
-      expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
-    } finally {
-      document.cookie = "marketing-consent=; Max-Age=0; Path=/events";
-      window.history.replaceState({}, "", "/");
+  it("shares one notification channel and closes it across pagehide (#529)", () => {
+    const channels = new Set<object>();
+    class Channel extends EventTarget {
+      constructor() { super(); channels.add(this); }
+      close() { channels.delete(this); }
     }
+    vi.stubGlobal("BroadcastChannel", Channel);
+    const first = subscribeMarketingConsent(vi.fn());
+    const second = subscribeMarketingConsent(vi.fn());
+    expect(channels.size).toBe(1);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(channels.size).toBe(0);
+    window.dispatchEvent(new Event("pageshow"));
+    expect(channels.size).toBe(1);
+    first(); second();
+    expect(channels.size).toBe(0);
+    vi.unstubAllGlobals();
   });
-
+  it("reloads an already consented tab on a remote denial (#529)", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    writeMarketingConsent("granted");
+    render(createElement(MarketingConsentBanner));
+    document.cookie = "__Host-cos_consent=denied; Secure; Path=/";
+    act(() => { window.dispatchEvent(new Event("storage")); });
+    expect(reload).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
   it("only accepts granted or denied", () => {
-    expect(parseMarketingConsent("marketing-consent=granted")).toBe("granted");
-    expect(parseMarketingConsent("marketing-consent=denied")).toBe("denied");
-    expect(parseMarketingConsent("marketing-consent=yes")).toBeNull();
+    expect(parseMarketingConsent("__Host-cos_consent=granted")).toBe("granted");
+    expect(parseMarketingConsent("__Host-cos_consent=denied")).toBe("denied");
+    expect(parseMarketingConsent("__Host-cos_consent=yes")).toBeNull();
     expect(parseMarketingConsent("")).toBeNull();
     expect(parseMarketingConsent(null)).toBeNull();
     expect(MARKETING_CONSENT_KEY).not.toMatch(/ata/i);
+    expect(MARKETING_CONSENT_KEY).toBe("__Host-cos_consent");
   });
 
   it("starts undecided and stores the choice", () => {
     expect(readMarketingConsent()).toBeNull();
     writeMarketingConsent("granted");
     expect(readMarketingConsent()).toBe("granted");
+    expect(document.cookie).toContain("__Host-cos_consent_reset=1");
     expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toMatch(/^granted:\d+$/);
   });
 
@@ -284,7 +299,7 @@ describe("marketing consent store", () => {
     vi.restoreAllMocks();
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     expect(readMarketingConsent()).toBeNull();
   });
 
@@ -299,7 +314,7 @@ describe("marketing consent store", () => {
     expect(readMarketingConsent()).toBe("denied");
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     expect(readMarketingConsent()).toBeNull();
   });
 
@@ -318,10 +333,10 @@ describe("marketing consent store", () => {
     expect(readMarketingConsent()).toBe("granted");
     vi.restoreAllMocks();
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     expect(readMarketingConsent()).toBeNull();
   });
 });
@@ -551,6 +566,18 @@ describe("ConsentGatedSnippets", () => {
 });
 
 describe("public layout", () => {
+  it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports"])("omits optional tracking and the banner throughout /%s (#529)", async (family) => {
+    stubTrackerEnv({ SITE_GA_MEASUREMENT_ID: GA });
+    for (const suffix of ["", "/demo"]) {
+      navigation.path = `/${family}${suffix}`;
+      const view = await renderPublicLayout();
+      expect(view.queryByTestId("marketing-consent-banner")).toBeNull();
+      expect(view.queryByTestId("cookie-preferences-button")).toBeNull();
+      act(() => writeMarketingConsent("granted"));
+      expectNoTracker(view.container);
+      view.unmount();
+    }
+  });
   it("offers consent for the first-party tracker without vendor configuration", async () => {
     const view = await renderPublicLayout();
     expect(view.getByTestId("marketing-consent-banner")).toBeTruthy();
@@ -613,7 +640,7 @@ describe("cookie preferences", () => {
     render(createElement(MarketingConsentBanner));
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     await act(async () => { window.dispatchEvent(new Event("storage")); });
     expect(screen.getByTestId("marketing-consent-banner")).toBeTruthy();
   });
@@ -626,11 +653,11 @@ describe("cookie preferences", () => {
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
     expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
     expect(readMarketingConsent()).toBeNull();
-    expect(document.cookie).not.toContain("marketing-consent=");
+    expect(document.cookie).not.toContain("__Host-cos_consent=");
     vi.restoreAllMocks();
   });
 
-  it("renders cookie preferences on every public page (#529)", () => {
+  it("renders cookie preferences on public marketing pages (#529)", () => {
     render(createElement(CookiePreferencesButton));
     expect(screen.getByRole("button", { name: "Cookie preferences" })).toBeTruthy();
   });
@@ -702,9 +729,9 @@ describe("cookie preferences", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
   });
 });

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { hasMarketingConsent } from "@/lib/marketing-consent-contract";
+import { MARKETING_CONSENT_RESET_KEY, hasMarketingConsent } from "@/lib/marketing-consent-contract";
 import "server-only";
 
 import { cookies, headers } from "next/headers";
@@ -26,6 +26,7 @@ export async function registrationAttributionData(
   }
 
   const cookieStore = await cookies();
+  if (cookieStore.get(MARKETING_CONSENT_RESET_KEY)) return {};
   const fromCookies = registrationAttributionDataFromCookies(
     (name) => cookieStore.get(name)?.value,
     current,

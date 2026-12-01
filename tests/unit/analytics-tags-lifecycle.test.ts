@@ -17,6 +17,8 @@ import {
   type PublicAnalyticsInput,
 } from "@/lib/analytics-tags";
 
+vi.mock("next/navigation", () => ({ usePathname: () => "/events/demo" }));
+
 const SITE = {
   siteGaMeasurementId: "G-SITE1111",
   siteMetaPixelId: "111111111111",

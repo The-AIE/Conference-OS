@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useMarketingConsent } from '@/lib/hooks/use-marketing-consent';
-import { readMarketingConsent } from '@/lib/marketing-consent';
+import { isMarketingTrackingPath, readMarketingConsent } from '@/lib/marketing-consent';
 import { useParams, usePathname } from 'next/navigation';
 import {
   clickIdsFromSearchParams,
@@ -22,7 +22,7 @@ export function AnalyticsTracker() {
 
   useEffect(() => {
     // Re-read the cookie before dispatch so a stale tab cannot track after withdrawal.
-    if (consent !== 'granted' || readMarketingConsent() !== 'granted') {
+    if (!isMarketingTrackingPath(pathname) || consent !== 'granted' || readMarketingConsent() !== 'granted') {
       lastTracked.current = null;
       return;
     }
@@ -37,6 +37,7 @@ export function AnalyticsTracker() {
       path: pathname,
       eventSlug,
       referrer: document.referrer || null,
+      ref: new URLSearchParams(window.location.search).get("ref"),
       utm: utmTouchFromSearchParams(new URLSearchParams(window.location.search)),
       ...(hasClickIds(clickIds) ? { clickIds } : {}),
     });

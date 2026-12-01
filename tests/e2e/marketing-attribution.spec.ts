@@ -66,9 +66,13 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
     await page.getByTestId("marketing-consent-banner").getByRole("button", { name: "Accept", exact: true }).click();
     const firstTrackResponse = await firstTrack;
     expect(firstTrackResponse.status()).toBe(204);
+    // The tracking API now owns UTM writes, including acceptance on the landing page.
+    const firstTrackHeaders = await firstTrackResponse.allHeaders();
+    expect(firstTrackHeaders["set-cookie"]).toContain("cos_utm_first=");
+    expect(firstTrackHeaders["set-cookie"]).toContain("cos_utm_last=");
     const firstCookies = await page.context().cookies();
     expect(firstCookies).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: "marketing-consent", value: "granted" }),
+      expect.objectContaining({ name: "__Host-cos_consent", value: "granted" }),
       expect.objectContaining({ name: "cos_vid" }),
       expect.objectContaining({ name: "cos_utm_first" }),
       expect.objectContaining({ name: "cos_utm_last" }),

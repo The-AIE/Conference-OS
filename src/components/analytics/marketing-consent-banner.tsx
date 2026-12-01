@@ -4,13 +4,15 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   useHydrated,
   useMarketingConsent,
   useMarketingPromptReopened,
 } from "@/lib/hooks/use-marketing-consent";
 import {
+  isMarketingTrackingPath,
   readMarketingConsent,
   reopenMarketingConsentPrompt,
   writeMarketingConsent,
@@ -28,9 +30,6 @@ function choose(value: MarketingConsent): boolean {
     reopenMarketingConsentPrompt();
     return false;
   }
-  // A tracker that already ran cannot be unloaded by unmounting its node.
-  // Reload so the next document is built without it.
-  if (previous === "granted" && value === "denied") window.location.reload();
   return false;
 }
 
@@ -47,6 +46,14 @@ export function MarketingConsentBanner() {
   const hydrated = useHydrated();
   const consent = useMarketingConsent();
   const reopened = useMarketingPromptReopened();
+  const pathname = usePathname();
+  const previous = useRef(consent);
+  useEffect(() => {
+    // Includes notifications from other tabs: removing a node cannot stop a running tag.
+    if (previous.current === "granted" && consent === "denied") window.location.reload();
+    previous.current = consent;
+  }, [consent]);
+  if (!isMarketingTrackingPath(pathname)) return null;
   if (!hydrated || ((consent !== null || dismissedWithoutCookie) && !reopened)) return null;
 
   return (

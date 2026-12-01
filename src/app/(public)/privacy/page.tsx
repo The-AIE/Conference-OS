@@ -108,6 +108,9 @@ function PrivacyTemplateFallback() {
         agents, campaign fields, advertising click IDs, and keywords. If consent
         is still granted at registration, visitor and campaign attribution,
         including click IDs from the same event, can be joined to the registration.
+        Referral cookies and referral click counting also require consent. Acceptance after an absent or declined choice
+        starts a fresh visitor ID and discards old campaign and referral
+        cookies; registration ignores stored attribution until that reset completes.
         When your browser saves your declined choice, tracking and new registration
         attribution stop on the next request; it does not erase previously collected records. Use Cookie
         preferences in the public footer to change your choice, and see the

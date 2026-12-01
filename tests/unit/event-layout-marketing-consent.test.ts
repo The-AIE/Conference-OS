@@ -33,6 +33,7 @@ vi.mock("next/headers", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/events/demo",
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
   },
@@ -143,7 +144,7 @@ beforeEach(() => {
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-  document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+  document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
   stubTrackerEnv();
 });
 afterEach(() => {

@@ -10,6 +10,8 @@ export const TRACKING_COOKIE_NAMES = [
   ATTRIBUTION_VISITOR_COOKIE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
+  "cos_ref",
+  "cos_ref_counted",
 ] as const;
 
 /** Expire only cookies present on the request; shared by middleware and direct tracking. */

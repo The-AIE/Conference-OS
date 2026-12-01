@@ -4,7 +4,8 @@
  */
 
 // Shared pure consent contract for browser tracking, middleware, and registration.
-export const MARKETING_CONSENT_KEY = "marketing-consent";
+export const MARKETING_CONSENT_KEY = "__Host-cos_consent";
+export const MARKETING_CONSENT_RESET_KEY = "__Host-cos_consent_reset";
 export type MarketingConsent = "granted" | "denied";
 
 export function parseMarketingConsent(

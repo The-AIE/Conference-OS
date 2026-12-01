@@ -2,10 +2,11 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { parseMarketingConsent } from "@/lib/marketing-consent-contract";
+import { MARKETING_CONSENT_RESET_KEY, parseMarketingConsent } from "@/lib/marketing-consent-contract";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { normalizeReferralCode, REFERRAL_COOKIE, REFERRAL_COOKIE_MAX_AGE } from '@/lib/referral-core';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import {
@@ -115,13 +116,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Pseudonymous visitor id, available only after consent
-    const existing = request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+    const reset = request.cookies.has(MARKETING_CONSENT_RESET_KEY);
+    const existing = reset ? undefined : request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     const visitorId = existing || crypto.randomUUID();
     const bodyTouch = normalizeUtmTouch(body.utm);
     const hasCurrentTouch = hasUtmTouch(bodyTouch);
     const currentTouch = hasCurrentTouch
       ? bodyTouch
-      : decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value) ??
+      : (!reset && decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value)) ||
         {};
 
     const bodyClickIds = clickIdsFromTrackBody(
@@ -152,6 +154,12 @@ export async function POST(request: NextRequest) {
       sameSite: 'lax' as const,
       secure: request.nextUrl.protocol === 'https:',
     };
+    if (reset) {
+      expireTrackingCookies(request, res);
+      res.cookies.set(MARKETING_CONSENT_RESET_KEY, "", { secure: true, path: "/", maxAge: 0 });
+    }
+    const refCode = normalizeReferralCode(typeof body.ref === "string" ? body.ref : null);
+    if (refCode) res.cookies.set(REFERRAL_COOKIE, refCode, { ...cookieOptions, maxAge: REFERRAL_COOKIE_MAX_AGE });
     if (!existing) {
       res.cookies.set(ATTRIBUTION_VISITOR_COOKIE, visitorId, {
         ...cookieOptions,
@@ -162,7 +170,7 @@ export async function POST(request: NextRequest) {
     // but only an actual UTM-bearing request starts a fresh 90-day window.
     if (hasCurrentTouch) {
       const firstTouch =
-        decodeUtmTouch(request.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+        (!reset && decodeUtmTouch(request.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value)) ||
         bodyTouch;
       res.cookies.set(
         ATTRIBUTION_FIRST_COOKIE,

@@ -161,21 +161,21 @@ describe("attribution report date boundaries", () => {
 
 it.each([undefined, null, "", "denied", "yes", "GRANTED", "granted"])(
   "requires the exact marketing consent cookie value %s (#529)", (value) => {
-    expect(hasMarketingConsent(value == null ? value : `marketing-consent=${value}`)).toBe(value === "granted");
+    expect(hasMarketingConsent(value == null ? value : `__Host-cos_consent=${value}`)).toBe(value === "granted");
   },
 );
 
 it("lists every first-party attribution cookie for withdrawal (#529)", () => {
-  expect(TRACKING_COOKIE_NAMES).toEqual(["cos_vid", "cos_utm_first", "cos_utm_last"]);
+  expect(TRACKING_COOKIE_NAMES).toEqual(["cos_vid", "cos_utm_first", "cos_utm_last", "cos_ref", "cos_ref_counted"]);
 });
 
 it.each([
   ["other=granted", false],
-  ["other=x; marketing-consent=granted; extra=y", true],
-  ["marketing-consent=granted ", false],
-  ["marketing-consent =granted", false],
-  ["marketing-consent=granted; marketing-consent =denied", false],
-  ["marketing-consent=granted; marketing-consent=", false],
+  ["other=x; __Host-cos_consent=granted; extra=y", true],
+  ["__Host-cos_consent=granted ", false],
+  ["__Host-cos_consent =granted", false],
+  ["__Host-cos_consent=granted; __Host-cos_consent =denied", false],
+  ["__Host-cos_consent=granted; __Host-cos_consent=", false],
 ] as const)("reads the exact raw consent cookie in %s (#529)", (header, expected) => {
   expect(hasMarketingConsent(header)).toBe(expected);
 });
@@ -185,13 +185,17 @@ it("preserves exact declaration and mutation-subject entries (#529)", () => {
 });
 
 it.each([
-  ["marketing-consent=granted", "granted"],
-  ["marketing-consent=denied", "denied"],
-  ["marketing-consent=unknown", null],
-  ["marketing-consent=granted; marketing-consent=denied", "denied"],
-  ["marketing-consent=denied; marketing-consent=granted", "denied"],
-  ["marketing-consent=unknown; marketing-consent=denied", "denied"],
-  ["marketing-consent=granted; marketing-consent=granted", "granted"],
+  ["__Host-cos_consent=granted", "granted"],
+  ["__Host-cos_consent=denied", "denied"],
+  ["__Host-cos_consent=unknown", null],
+  ["__Host-cos_consent=granted; __Host-cos_consent=denied", "denied"],
+  ["__Host-cos_consent=denied; __Host-cos_consent=granted", "denied"],
+  ["__Host-cos_consent=unknown; __Host-cos_consent=denied", "denied"],
+  ["__Host-cos_consent=granted; __Host-cos_consent=granted", "granted"],
 ] as const)("preserves the banner choice for raw cookie %s (#529)", (header, expected) => {
   expect(parseMarketingConsent(header)).toBe(expected);
+});
+
+it("never accepts the legacy generic consent cookie (#529)", () => {
+  expect(hasMarketingConsent("marketing-consent=granted")).toBe(false);
 });

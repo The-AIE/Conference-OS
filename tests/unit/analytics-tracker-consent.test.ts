@@ -23,7 +23,7 @@ beforeEach(() => {
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
-  document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+  document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
   navigation.path = "/events/demo";
   window.history.replaceState(
     {},
@@ -70,16 +70,23 @@ describe("browser tracking consent (#529)", () => {
     act(() => writeMarketingConsent("granted"));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     // Another tab withdraws without delivering a storage event to this tab.
-    document.cookie = "marketing-consent=denied; Path=/";
+    document.cookie = "__Host-cos_consent=denied; Secure; Path=/";
     navigation.path = "/events/demo/schedule";
     view.rerender(createElement(AnalyticsTracker));
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it("publishes consent synchronously to the next HTTP request", () => {
     writeMarketingConsent("granted");
-    expect(document.cookie).toContain("marketing-consent=granted");
+    expect(document.cookie).toContain("__Host-cos_consent=granted");
     writeMarketingConsent("denied");
-    expect(document.cookie).toContain("marketing-consent=denied");
-    expect(document.cookie).not.toContain("marketing-consent=granted");
+    expect(document.cookie).toContain("__Host-cos_consent=denied");
+    expect(document.cookie).not.toContain("__Host-cos_consent=granted");
   });
+});
+
+it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports"])("never posts tracking from /%s (#529)", (family) => {
+  writeMarketingConsent("granted");
+  navigation.path = `/${family}/demo`;
+  render(createElement(AnalyticsTracker));
+  expect(fetchMock).not.toHaveBeenCalled();
 });

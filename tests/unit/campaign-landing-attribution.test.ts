@@ -16,7 +16,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   cookieGet: vi.fn(),
-  rawCookie: "marketing-consent=granted",
+  rawCookie: "__Host-cos_consent=granted",
   pageViewFindMany: vi.fn(),
 }));
 
@@ -36,13 +36,13 @@ const { registrationAttributionData } =
 describe("campaign landing click-ID attribution round-trip (#979)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.rawCookie = "marketing-consent=granted";
+    mocks.rawCookie = "__Host-cos_consent=granted";
   });
 
   it("copies first/last-touch UTMs and click IDs onto the registration write payload", async () => {
     const visitorId = "visitor-campaign-1";
     mocks.cookieGet.mockImplementation((name: string) => {
-      if (name === "marketing-consent") return { value: "granted" };
+      if (name === "__Host-cos_consent") return { value: "granted" };
       if (name === ATTRIBUTION_VISITOR_COOKIE) return { value: visitorId };
       if (name === ATTRIBUTION_FIRST_COOKIE) {
         return {
@@ -134,7 +134,7 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
   it("does not copy event A's click IDs onto a registration for event B", async () => {
     const visitorId = "visitor-shared-cookie";
     mocks.cookieGet.mockImplementation((name: string) => {
-      if (name === "marketing-consent") return { value: "granted" };
+      if (name === "__Host-cos_consent") return { value: "granted" };
       if (name === ATTRIBUTION_VISITOR_COOKIE) return { value: visitorId };
       return undefined;
     });
@@ -164,13 +164,13 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
 });
 
 describe("registration attribution consent (#529)", () => {
-  it.each([undefined, "denied", "yes", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
+  it.each([undefined, "denied", "yes", "%67ranted", "granted%20", "granted; __Host-cos_consent=denied", "denied; __Host-cos_consent=granted", "granted; __Host-cos_consent", '"granted"'])(
     "does not join historic identifiers or submitted UTMs without consent (%s)",
     async (choice) => {
       vi.clearAllMocks();
-      mocks.rawCookie = choice === undefined ? "" : `marketing-consent=${choice}`;
+      mocks.rawCookie = choice === undefined ? "" : `__Host-cos_consent=${choice}`;
       mocks.cookieGet.mockImplementation((name: string) => {
-        if (name === "marketing-consent")
+        if (name === "__Host-cos_consent")
           return choice ? { value: choice.includes("granted") || choice === "%67ranted" ? "granted" : choice } : undefined;
         if (name === ATTRIBUTION_VISITOR_COOKIE)
           return { value: "old-visitor" };
@@ -185,4 +185,12 @@ describe("registration attribution consent (#529)", () => {
       expect(mocks.pageViewFindMany).not.toHaveBeenCalled();
     },
   );
+});
+
+it("does not attach legacy history while consent reset is pending (#529)", async () => {
+  mocks.rawCookie = "__Host-cos_consent=granted; __Host-cos_consent_reset=1";
+  mocks.cookieGet.mockImplementation((name: string) => ({ value: name === "__Host-cos_consent_reset" ? "1" : "legacy" }));
+  mocks.pageViewFindMany.mockClear();
+  expect(await registrationAttributionData(undefined, "evt_1")).toEqual({});
+  expect(mocks.pageViewFindMany).not.toHaveBeenCalled();
 });

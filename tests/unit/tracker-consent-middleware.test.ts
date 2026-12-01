@@ -12,13 +12,13 @@ import {
 } from "@/lib/marketing-attribution";
 
 describe("middleware attribution consent (#529)", () => {
-  it.each([undefined, "denied", "invalid", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
+  it.each([undefined, "denied", "invalid", "%67ranted", "granted%20", "granted; __Host-cos_consent=denied", "denied; __Host-cos_consent=granted", "granted; __Host-cos_consent", '"granted"'])(
     "does not mint attribution cookies without consent (%s)",
     (choice) => {
       const request = new NextRequest(
         "https://conference.example/events/demo?utm_source=search&ref=partner",
         {
-          headers: choice ? { cookie: `marketing-consent=${choice}` } : {},
+          headers: choice ? { cookie: `__Host-cos_consent=${choice}` } : {},
         },
       );
       const response = captureMarketingAttribution(
@@ -29,12 +29,14 @@ describe("middleware attribution consent (#529)", () => {
         ATTRIBUTION_VISITOR_COOKIE,
         ATTRIBUTION_FIRST_COOKIE,
         ATTRIBUTION_LAST_COOKIE,
+        "cos_ref",
+        "cos_ref_counted",
       ]) {
         expect(response.cookies.get(name)).toBeUndefined();
       }
     },
   );
-  it.each(["", "marketing-consent=unknown; "])("preserves dormant attribution while undecided (%s)", (prefix) => {
+  it.each(["", "__Host-cos_consent=unknown; "])("preserves dormant attribution while undecided (%s)", (prefix) => {
     const response = captureMarketingAttribution(new NextRequest("https://conference.example/?utm_source=new", {
       headers: { cookie: `${prefix}cos_vid=old; cos_utm_first=old; cos_utm_last=old` },
     }), NextResponse.next());
@@ -45,29 +47,27 @@ describe("middleware attribution consent (#529)", () => {
       new NextRequest("https://conference.example/events/demo", {
         headers: {
           cookie:
-            "marketing-consent=denied; cos_vid=old-visitor; cos_utm_first=old; cos_utm_last=old",
+            "__Host-cos_consent=denied; cos_vid=old-visitor; cos_utm_first=old; cos_utm_last=old; cos_ref=old; cos_ref_counted=old",
         },
       }),
       NextResponse.next(),
     );
-    for (const name of [ATTRIBUTION_VISITOR_COOKIE, ATTRIBUTION_FIRST_COOKIE, ATTRIBUTION_LAST_COOKIE]) {
+    for (const name of [ATTRIBUTION_VISITOR_COOKIE, ATTRIBUTION_FIRST_COOKIE, ATTRIBUTION_LAST_COOKIE, "cos_ref", "cos_ref_counted"]) {
       expect(response.cookies.get(name)?.value).toBe("");
       expect(response.cookies.get(name)?.expires).toEqual(new Date(0));
     }
   });
-  it("captures a consented landing touch", () => {
+  it("leaves consented landing writes to the tracking POST", () => {
     const response = captureMarketingAttribution(
       new NextRequest(
         "https://conference.example/events/demo?utm_source=search",
         {
-          headers: { cookie: "marketing-consent=granted" },
+          headers: { cookie: "__Host-cos_consent=granted" },
         },
       ),
       NextResponse.next(),
     );
-    expect(
-      response.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value,
-    ).toBeTruthy();
-    expect(response.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value).toBeTruthy();
+    // The browser POST owns attribution writes, including an already-consented landing.
+    expect(response.headers.get("set-cookie")).toBeNull();
   });
 });

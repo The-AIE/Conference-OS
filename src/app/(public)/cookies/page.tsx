@@ -63,15 +63,17 @@ function CookieTemplateFallback() {
         <li>Protecting forms and APIs against cross-site request forgery</li>
         <li>Maintaining shopping-cart or multi-step registration state</li>
         <li>
-          Remembering your choice in the marketing-consent cookie for up to one year.
+          Remembering your choice in __Host-cos_consent for up to one year.
           It contains only granted or denied and is sent to this site on each
           request. Local storage also notifies other tabs; it does not authorize
-          tracking. A previous local-storage-only choice requires a new choice.
+          tracking. This Secure, host-only cookie is sent only to this host over HTTPS.
+          Choices under the old marketing-consent name or in local storage are
+          ignored; we ask you to choose again.
         </li>
         <li>
-          Remembering an inbound referral code in cos_ref for up to 90 days.
-          Referral-link counting and registration referral credit operate
-          separately from optional page-view tracking.
+          Preventing reuse of old tracking history with __Host-cos_consent_reset.
+          This Secure, host-only flag contains only 1, lasts up to one year, and is
+          removed when the first accepted page view starts a fresh visitor ID.
         </li>
       </ul>
 
@@ -91,7 +93,8 @@ function CookieTemplateFallback() {
       <p>
         Before you accept, the first-party tracker records no page views, even
         aggregate counts, and sets no visitor or UTM cookies. It stores no click
-        IDs and attaches no visitor, UTM, or click-ID attribution to a registration.
+        IDs and attaches no visitor, UTM, click-ID, or referral-cookie attribution
+        to a registration. Referral cookies and click counting also require consent.
       </p>
       <p>
         After you accept, the first-party tracker records page paths, external
@@ -99,9 +102,15 @@ function CookieTemplateFallback() {
         click IDs (gclid, gbraid, wbraid, fbclid, msclkid) and keywords. The cos_vid
         cookie identifies a browser pseudonymously for up to one year;
         cos_utm_first and cos_utm_last hold campaign attribution for up to 90 days.
+        The cos_ref cookie holds an inbound referral code for up to 90 days;
+        cos_ref_counted remembers a counted referral for up to 24 hours to reduce
+        duplicate click counts. Consented referral codes can credit a registration.
         With consent still granted at registration, the visitor ID and campaign
         attribution can be linked to that registration, including click IDs from
-        page views for the same event. These records are not anonymous aggregates.
+        page views for the same event. Accepting from an undecided or declined state starts a fresh visitor
+        ID and discards old UTM and referral cookies before using current landing
+        parameters. Registration ignores stored attribution until this reset completes.
+        These records are not anonymous aggregates.
       </p>
       <p>
         Configured third-party analytics and marketing tags also require consent.
@@ -133,10 +142,14 @@ function CookieTemplateFallback() {
         </li>
       </ul>
       <p>
-        When your browser saves Decline after you accepted, the page reloads. On the next request without granted consent, the first-party
+        When your browser saves Decline after you accepted, this page reloads.
+        Other open tabs reload when they receive the denial notification; if browser
+        settings block both notification channels, reload those tabs yourself to
+        stop already-loaded third-party scripts. On the next request without granted consent, the first-party
         tracking API records nothing and registration skips attribution.
         With a saved Decline, the next normal public page navigation or tracking API
-        request expires existing cos_vid, cos_utm_first, and cos_utm_last cookies.
+        request expires existing cos_vid, cos_utm_first, cos_utm_last, cos_ref,
+        and cos_ref_counted cookies.
         Embedded schedules and some redirects defer this cleanup. Withdrawal does not erase
         historical page views or registration attribution, or delete cookies
         previously set by third-party tags. Essential cookies are unaffected.
@@ -156,9 +169,9 @@ function CookieTemplateFallback() {
           seven days. After expiry, the server stops recording page views and new
           registration attribution until you accept. We ask again on the next page
           load or when you open Cookie preferences. Already-loaded third-party
-          scripts may continue until the page reloads. Existing visitor and UTM cookies
-          remain dormant until they expire or you decline; accepting again can reuse
-          them within their remaining lifetime. Third-party cookie
+          scripts may continue until the page reloads. Existing tracking cookies
+          remain dormant until they expire, you decline, or you accept again and
+          start fresh. Third-party cookie
           durations: <code>[ANALYTICS COOKIE MAX AGE]</code>.
         </li>
       </ul>
