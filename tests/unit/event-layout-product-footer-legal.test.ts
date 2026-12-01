@@ -28,6 +28,7 @@ vi.mock('next/headers', () => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/events/demo',
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
   },
