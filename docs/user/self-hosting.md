@@ -37,15 +37,20 @@ Vercel `preview` and `development` retain optional keys even when
 `NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`. Use disposable
 random keys for disposable data, and keep them consistent between build and start. Existing ciphertext needs its original key. See the
 [legacy answer limitations](../runbooks/field-encryption.md#registration-answer-row-binding-534)
-for upgrading older answers without a schema change.
+for the limits of existing ciphertext.
 
- Stripe, Resend,
+Stripe, Resend,
 Anthropic, Slack, ESP, webinar, ads, UploadThing, SMS, and other provider
 integrations are optional and must degrade safely when unset.
 
 Without valid Clerk keys, protected routes fail closed to `/setup-required`.
 Without live Stripe configuration, do not present the installation as accepting
 real payments.
+
+Answer reports and special-needs rosters display `[unreadable answer — contact
+organizer]` for malformed ciphertext. Missing or invalid encryption keys and
+ciphertext authentication failures stop the report instead of hiding answers.
+Keep the original key when restoring encrypted data.
 
 ## Install locally
 

@@ -4,6 +4,6 @@
  */
 /** Client-safe wire marker; this predicate authenticates nothing. */
 export const SECRETS_ENCRYPTION_PREFIX = 'enc:v1:';
-export function isEncryptedSecret(value: unknown): value is string {
+export function isEncryptedSecret(value: unknown): boolean {
   return typeof value === 'string' && value.startsWith(SECRETS_ENCRYPTION_PREFIX);
 }
