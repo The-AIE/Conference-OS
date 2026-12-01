@@ -5,6 +5,7 @@
 
 export const dynamic = 'force-dynamic';
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentSubject, IdentityUnknownError } from '@/lib/auth';
@@ -79,7 +80,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
       where: {
         eventId: event.id,
         clerkUserId: userId,
-        status: 'CONFIRMED',
+        status: { in: ACTIVE_ATTENDEE_STATUSES },
       },
       select: { id: true },
       orderBy: { createdAt: 'desc' },
@@ -161,7 +162,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
       isSelf,
       alreadyConnected,
       mutual,
-      contactAllowed: resolved.card?.contactAllowed === true || mutual,
+      contactAllowed: resolved.card?.contactAllowed === true,
       messageUrl: `/events/${event.slug}/me/messages?to=${encodeURIComponent(resolved.ownerRegistrationId)}`,
     };
   }
