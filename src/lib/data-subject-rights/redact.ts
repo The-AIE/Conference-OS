@@ -107,10 +107,12 @@ type PhoneGroup = PhoneSpan & {
   rawEnd: number;
   trunk: boolean;
   areaClose: number;
+  /** ASCII fallback starts inside a width-folded international number. */
+  countryRunEnd?: number;
 };
 
 /** Tokenize maximal runs without splitting a digit group or absorbing encoded +. */
-function phoneRuns(value: string): PhoneGroup[][] {
+function phoneRuns(value: string, asciiOnly = false): PhoneGroup[][] {
   const runs: PhoneGroup[][] = [];
   let run: PhoneGroup[] = [];
   // Pair parentheses lazily: ordinary text and unparenthesized digit groups
@@ -128,7 +130,13 @@ function phoneRuns(value: string): PhoneGroup[][] {
     }
     return closes.get(start - 1) ?? Infinity;
   };
-  for (const match of value.matchAll(/(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9０-９]+/gu)) {
+  // Keep an ASCII view as well as the width-folded view. Width folding must
+  // not turn a boundary of an existing ASCII subject span into extra digits.
+  const tokens = asciiOnly
+    ? /(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9]+/gu
+    : /(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9０-９]+/gu;
+  const separator = asciiOnly ? /^[\t\p{Zs}().-]+$/u : PHONE_SEPARATOR;
+  for (const match of value.matchAll(tokens)) {
     const prefixLength = (match[1]?.length ?? 0) + (match[2]?.length ?? 0);
     const spaced = (match[2]?.length ?? 0) > 0;
     // The token requires digits immediately after the plus/horizontal spaces.
@@ -141,7 +149,7 @@ function phoneRuns(value: string): PhoneGroup[][] {
     const start = match.index + (spaced ? prefixLength : 0);
     const end = match.index + match[0].length;
     const previous = run.at(-1);
-    if (!previous || !!match[1] || !PHONE_SEPARATOR.test(value.slice(previous.end, start))) run = [];
+    if (!previous || !!match[1] || !separator.test(value.slice(previous.end, start))) run = [];
     // A letter-digit token such as v1 is not a phone group. The next group
     // starts a fresh run, allowing v1.15551234567 without matching inside v1.
     if (!isOutside(value[start - 1], PHONE_GLUE)) {
@@ -163,12 +171,36 @@ function phoneRuns(value: string): PhoneGroup[][] {
         /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',
     });
   }
+  if (!asciiOnly && /[０-９－．]/u.test(value)) {
+    const asciiRuns = phoneRuns(value, true);
+    // The ASCII boundary view must not lose a full-width country prefix.
+    // Carry its protected suffix interval forward in source order (linear time).
+    const countries = runs.filter(groups => groups[0]!.international).map(groups => ({
+      start: groups[0]!.start,
+      end: groups.findLast(group => group.rawEnd <= 15)?.end ?? groups[0]!.start,
+    }));
+    let country = 0;
+    for (const groups of asciiRuns) {
+      for (const group of groups) {
+        while (country < countries.length && countries[country]!.end < group.start) country += 1;
+        const prefix = countries[country];
+        if (prefix && prefix.start < group.start && group.start < prefix.end) group.countryRunEnd = prefix.end;
+      }
+    }
+    runs.push(...asciiRuns);
+  }
   return runs;
 }
 
 /** Consider contiguous whole-group spans; discovery and redaction share this matcher. */
 function matchingPhoneSpans(value: string, subjectPhone: string, runs: PhoneGroup[][]): PhoneSpan[] {
-  return phoneDigitVariants(subjectPhone).flatMap((digits) => exactPhoneSpans(value, digits, runs));
+  const hasTrunk = runs.some(groups => groups.some(group => group.trunk));
+  return phoneDigitVariants(subjectPhone).flatMap((digits) => [
+    ...exactPhoneSpans(value, digits, runs),
+    // A parenthesized zero is optional, not unconditionally discarded. Keep
+    // the literal sequence available, including spaced and full-width plus.
+    ...(hasTrunk ? exactPhoneSpans(value, digits, runs, false) : []),
+  ]);
 }
 
 /** Include a numeric attached extension in the redacted phone token. */
@@ -180,7 +212,7 @@ function phoneEnd(value: string, end: number): number | undefined {
 }
 
 /** Match one digit form while preserving country-code and whole-group boundaries. */
-function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
+function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][], skipTrunk = true): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
   for (const groups of runs) {
     const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
@@ -210,7 +242,7 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         const group = groups[last]!;
         // Only a literal (0) immediately after an explicit country-code group
         // is a trunk prefix. It remains inside the eventual replacement span.
-        if (last === first + 1 && group.trunk) continue;
+        if (skipTrunk && last === first + 1 && group.trunk) continue;
         if (digits.length + group.digits.length > maxDigits) break;
         digits += group.digits;
         if (inPrefix) {
@@ -222,6 +254,7 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         if (canonicalLength > subjectDigits.length) break;
         const end = groups[last]!.end;
         if (!(international && first > 0 && group.rawEnd <= 15) &&
+            !(groups[first]!.countryRunEnd !== undefined && end <= groups[first]!.countryRunEnd!) &&
             canonicalLength === subjectDigits.length && digits.slice(prefixLength) === subjectDigits &&
             !continuesAt(last + 1)) {
           const matchedEnd = phoneEnd(value, end);

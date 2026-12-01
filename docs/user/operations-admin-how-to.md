@@ -310,7 +310,7 @@ extension are redacted together. Spaced extensions are not consumed:
 second copy. Whole-column lookup does not recognize extensions:
 `555-123-4567x2` does not match subject `5551234567`. This syntax is
 ambiguous in free text: a product code such as `SKU 1234567x2` is also redacted
-for subject phone `1234567`. Longer digit
+for subject phone `1234567`. Longer same-width digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
@@ -323,7 +323,9 @@ controls such as BOM remain attached text. Every other preceding character,
 including punctuation, symbols, private-use characters and controls, leaves a
 spaced plus unable to suppress a later subject span. Full-width digits, hyphens
 and periods are recognized in free text and JSON; whole-column lookup still
-uses ASCII digits.
+uses ASCII digits. Complete ASCII subject spans retain their original boundaries
+beside full-width digits, hyphens and periods. Longer all-full-width groups stay
+intact, and full-width country prefixes still protect foreign-number suffixes.
 For subject `5551234567`, both `+ 44 555 123 4567` and `%2B 44 555 123 4567`
 stay unchanged. Spaced prefixes remain outside replacement spans: the subject's
 `+ 1 555 123 4567` becomes `+ [redacted]`.
@@ -349,9 +351,11 @@ matches all of `+1 555 123 4567`, `+15551234567`, `1-555-123-4567`,
 entire number with `[redacted]`. Conversely, subject `+15551234567` or `%2B15551234567` matches
 `555-123-4567`; bare subject `15551234567` does not. This equivalence applies to redaction and discovery, including
 JSON values and keys. It never strips any other country code or splits a longer
-digit group. A literal `(0)` group directly after an explicit country-code
-group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject
-`442079460958`. This trunk-prefix exception applies to free text and JSON;
+same-width digit group. A literal `(0)` group directly after an explicit country-code
+group is optional for matching, so `+44 (0) 20 7946 0958` matches either
+`442079460958` or the literal digit sequence `4402079460958`. This also applies
+to spaced and full-width plus forms. A different final digit remains intact.
+This trunk-prefix exception applies to free text and JSON;
 whole-column phone lookup compares canonical digits with the same NANP leading-1
 equivalence.
 
