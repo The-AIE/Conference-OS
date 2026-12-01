@@ -363,8 +363,8 @@ describe('data-subject PII inventory', () => {
     ).toThrow(/placeholder/);
   });
 
-  it('names erase delegates in erase.ts or volunteers.ts (source backstop)', () => {
-    const erase = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  it('names erase delegates in erasure-adapters.ts or volunteers.ts (source backstop)', () => {
+    const erase = readFileSync(path.resolve('src/lib/data-subject-rights/erasure-adapters.ts'), 'utf8');
     const volunteers = readFileSync(
       path.resolve('src/lib/data-subject-rights/volunteers.ts'),
       'utf8',
@@ -616,9 +616,9 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
     .toEqual([...PRIMARY_WRITE_FIELDS.VolunteerProfile].sort());
 });
 
-// Until layer 3 extracts the remaining payload builders, inspect the AST of the
-// inline write contract. Exact key equality rejects missing and extra fields.
-// Replace this backstop with runtime payload-key checks when those builders land.
+// Preserve the historical inline AST attack corpus against a checked-in fixture.
+// Live catalog adapters and public orchestration have separate closure guards
+// and independent runtime field oracles.
 // SHA-256 of the reviewed admission declaration printed by TypeScript with comments removed.
 // Pins every write and capability without duplicating the function in a fixture.
 const CLAIM_ADMISSION_DIGEST = '263712166bc85d7bdb04789318f88007eaf23062c9500f100fd61328f71e63de';
@@ -1129,11 +1129,11 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   if (transactionCompletions !== 1) throw new Error('transaction ledger completion must occur exactly once');
   if (JSON.stringify([...found.keys()].sort()) !== JSON.stringify([...ERASE_MODELS].sort())) throw new Error('primary write model inventory does not match erase models');
 }
-it('matches every primary write payload and helper to the catalog field lists', () => {
+it('matches historical inline payloads and current helpers to the catalog field lists', () => {
   for (const code of [text, text.replaceAll("status: 'PROCESSING'", "status :\n 'PROCESSING'")]) assertPrimaryWritePayloads(code);
 });
 it.each(['registrationErasureUpdate', 'volunteerProfileErasureUpdate'])('rejects replacing the primary write helper %s', (helper) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replaceAll(helper + '(', 'unrelatedHelper('))).toThrow(new Error(`${helper === 'registrationErasureUpdate' ? 'Registration' : 'VolunteerProfile'} must call ${helper}`));
 });
 
@@ -1284,7 +1284,7 @@ it.each([
   ['outer argument', 'externalArgs', 'registrationAnswer write requires one inline argument object'],
   ['extra argument', '{ data: { value: "[redacted]" } }, overrides', 'registrationAnswer write requires one inline argument object'],
 ])('rejects unchecked write arguments: %s', (_label, args, message) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   const original = /tx\.registrationAnswer\.updateMany\(\{[\s\S]*?data: \{ value: '\[redacted\]' \},\s*\}\)/;
   expect(text).toMatch(original);
   expect(() => assertPrimaryWritePayloads(text.replace(original, `tx.registrationAnswer.updateMany(${args})`))).toThrow(new Error(message));
@@ -1295,7 +1295,7 @@ it.each([
   'tx.registration.updateMany(otherArgs)',
   'tx.registration.updateMany(args, overrides)',
 ])('rejects grouped writer overrides: %s', (writer) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('tx.registration.updateMany(args)', writer))).toThrow(new Error('grouped writer must forward its sole argument unchanged'));
 });
 
@@ -1313,14 +1313,14 @@ it.each([
   'tx.registrationAnswer["updateMany"]({ data: {} })',
   'tx.registrationAnswer[method]({ data: {} })',
 ])('rejects computed write routes: %s', (write) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${write};\nconst emails =`))).toThrow(new Error('computed or raw transaction call cannot prove the write contract'));
 });
 it.each([
   'otherGrouping(liveRegs, (reg) => registrationErasureUpdate(reg.email))',
   'groupByErasurePayload(liveRegs, (reg) => registrationErasureUpdate(reg.email), overrides)',
 ])('rejects unchecked grouped factories: %s', (grouping) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace(/groupByErasurePayload\(liveRegs, \(reg\) =>\s*registrationErasureUpdate\(reg.email\)\s*\)/, grouping))).toThrow(new Error('unrecognized payload grouping'));
 });
 it.each(['id', 'email', 'phone'] as const)('rejects a %s scalar selector targeting a schema list', (kind) => {
@@ -1335,7 +1335,7 @@ it.each(['id', 'email', 'phone'] as const)('rejects a %s scalar selector targeti
 });
 
 it.each(['externalArgs', 'Object.assign({ data: { value: "[redacted]" } }, overrides)'])('rejects an extra opaque write: %s', (args) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `tx.registrationAnswer.updateMany(${args});\nconst emails =`))).toThrow(new Error('registrationAnswer write requires one inline argument object'));
 });
 it.each([
@@ -1346,7 +1346,7 @@ it.each([
   ['tx.registrationAnswer.updateMany.apply(null, [externalArgs])', 'indirect primary call cannot prove the write contract'],
   ['tx.registrationAnswer.updateMany.bind(null, externalArgs)()', 'indirect primary call cannot prove the write contract'],
 ])('rejects wrapped or indirect writes: %s', (write, message) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${write};\nconst emails =`))).toThrow(new Error(message));
 });
 it.each([
@@ -1355,13 +1355,13 @@ it.each([
   ['volunteerProfileErasureUpdate(subjectEmail, {', 'volunteerProfileErasureUpdate(...args, {'],
   ['volunteerProfileErasureUpdate(subjectEmail, {', 'volunteerProfileErasureUpdate(subjectEmail, overrides, {'],
 ])('rejects unchecked arguments to %s', (before, after) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(text).toContain(before);
   expect(() => assertPrimaryWritePayloads(text.replace(before, after))).toThrow(new Error(`${before.startsWith('registration') ? 'Registration' : 'VolunteerProfile'} has unsupported helper arguments`));
 });
 
 it.each(['create', 'createMany', 'createManyAndReturn', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'])('rejects unrecognized primary mutation %s', (method) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `tx.registrationAnswer.${method}(externalArgs);\nconst emails =`))).toThrow(new Error('unsupported primary method or transaction delegate cannot prove the write contract'));
 });
 
@@ -1382,7 +1382,7 @@ it.each([
   ['const box = { tx };', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
   ['tx.unknownDelegate.updateMany({ data: {} });', 'unknown transaction delegate'],
 ])('rejects every unproven transaction reference: %s', (route, message) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   // Preserve all legitimate writes: duplicate/missing payload checks cannot
   // accidentally make these regressions pass.
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${route}\nconst emails =`))).toThrow(new Error(message));
@@ -1393,7 +1393,7 @@ it.each([
   ['const writeErasureGroups = async (_write: unknown, _groups: unknown) => 0;', 'registration write requires one inline argument object'],
   ['const groupByErasurePayload = (_rows: unknown, _factory: unknown) => [];', 'unrecognized payload grouping'],
 ])('rejects a shadowed trusted helper: %s', (shadow, message) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('async (tx) => {', `async (tx) => {\n${shadow}`))).toThrow(new Error(message));
 });
 it.each([
@@ -1414,7 +1414,7 @@ it('detects generated prefix × root × suffix × plural personal fields', () =>
 });
 
 it.each(['subject', 'volunteers'])('rejects transaction escapes inside approved reader module %s', (module) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   const anchor = module === 'subject' ? 'const byEmail = await' : 'const rows = await';
   for (const [route, message] of [
@@ -1431,7 +1431,7 @@ it.each(['subject', 'volunteers'])('rejects transaction escapes inside approved 
   }
 });
 it('accepts renamed imports by resolved identity', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text
     .replace('registrationErasureUpdate, subjectEmailLookupValues', 'registrationErasureUpdate as primaryPayload, subjectEmailLookupValues')
     .replaceAll('registrationErasureUpdate(', 'primaryPayload('))).not.toThrow();
@@ -1501,7 +1501,7 @@ it.each([
   'const transaction = db.$transaction; transaction(async (t) => t.registrationAnswer.updateMany({ data: {} }));',
   'db.$transaction.call(db, async (t) => t.registrationAnswer.updateMany({ data: {} }));',
 ])('rejects an unrecognized transaction reference: %s', route => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${route}\nconst anonymizedEmail =`)))
     .toThrow(new Error('unrecognized transaction reference'));
 });
@@ -1517,12 +1517,12 @@ it.each([
   ['const { registrationAnswer } = db;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
   ['db.$executeRaw`DELETE FROM "RegistrationAnswer"`;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
 ])('rejects an outer-client escape: %s', (route, message) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${route}\nconst anonymizedEmail =`)))
     .toThrow(new Error(message));
 });
 it('binds renamed transaction and outer clients by symbol', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8')
     .replace(/\btx\b/g, 'transactionClient').replace(/\bdb\b/g, 'outerClient');
   expect(() => assertPrimaryWritePayloads(text)).not.toThrow();
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', 'unknownHelper(transactionClient);\nconst emails =')))
@@ -1531,7 +1531,7 @@ it('binds renamed transaction and outer clients by symbol', () => {
     .toThrow(new Error('outer client only permits explicit ledger writes'));
 });
 it('does not approve a shadowed outer client ledger write', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =',
     'db.$transaction(async (db) => { await db.dataSubjectRequest.create({ data: {} }); });\nconst emails =')))
     .toThrow(new Error('unsupported primary method or transaction delegate cannot prove the write contract'));
@@ -1577,7 +1577,7 @@ it('never loses an old-regex match across generated names including digit suffix
 });
 
 it('rejects a schema delegate on a shadowed unbound tx object', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =',
     '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).toThrow(new Error('unrecognized client receiver cannot prove the write contract'));
 });
@@ -1586,8 +1586,8 @@ it.each([
   ["status: 'FAILED',\n        notes:", "status: 'COMPLETED',\n        notes:", 'erase'],
   ["type: 'ERASURE', subjectEmail: key", "type: 'EXPORT', subjectEmail: key", 'requests'],
 ])('rejects an outer ledger lifecycle change from %s to %s', (before, after, module) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const source = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
+  const source = module === 'erase' ? text : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   expect(source.split(before)).toHaveLength(2);
   expect(() => assertPrimaryWritePayloads(module === 'erase' ? text.replace(before, after) : text,
     module === 'requests' ? { requests: source.replace(before, after) } : {})).toThrow(new Error(module === 'requests'
@@ -1595,7 +1595,7 @@ it.each([
 });
 it.each(["'FAILED'", "'PROCESSING'", 'nextStatus', 'undefined'])(
   'rejects a transaction ledger completion changed to %s', status => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     const anchor = "status: 'COMPLETED',\n            completedAt,";
     expect(text).toContain(anchor);
     expect(() => assertPrimaryWritePayloads(text.replace(anchor, `status: ${status},\n            completedAt,`)))
@@ -1603,7 +1603,7 @@ it.each(["'FAILED'", "'PROCESSING'", 'nextStatus', 'undefined'])(
   },
 );
 it('rejects a duplicate approved outer ledger call', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   const extra = 'await createErasureRequest(db, { ...input, subjectEmail });';
   expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${extra}\nconst anonymizedEmail =`)))
     .toThrow(new Error('claim admission must occur exactly once'));
@@ -1642,7 +1642,7 @@ const unboundClientRoutes = [
 it.each(['erase outer', 'erase callback', 'subject', 'volunteers'].flatMap(location =>
   unboundClientRoutes.map(([route, message]) => [location, route, message])))(
   'rejects unbound capability in %s: %s', (location, route, message) => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     const moduleName = location.startsWith('erase') ? 'erase' : location;
     const original = moduleName === 'erase' ? text : readFileSync(path.resolve(`src/lib/data-subject-rights/${moduleName}.ts`), 'utf8');
     const anchor = location === 'erase outer' ? 'const anonymizedEmail =' : location === 'erase callback' ? 'const emails =' : moduleName === 'subject' ? 'const byEmail = await' : 'const rows = await';
@@ -1658,7 +1658,7 @@ it.each(['erase', 'subject', 'volunteers', 'email-identity'].flatMap(module =>
     "import * as database from '@/lib/db';", "import { client } from './client-exporter';",
     "import { PrismaClient } from '@prisma/client';"].map(statement => [module, statement])))(
   'rejects unapproved value imports in %s: %s', (module, statement) => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     const original = module === 'erase' ? text : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
     const changed = `${statement}
 ${original}`;
@@ -1732,20 +1732,20 @@ it('does not require a Clerk selector for a Registration relation scalar', () =>
 
 it.each(['Prisma.skip', 'undefined', '(Prisma.skip)', '(undefined as string)', 'void 0', 'Prisma["skip"]', 'Prisma[`skip`]'])(
   'rejects explicit inline erasure omissions: %s', value => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     expect(text).toContain("data: { value: '[redacted]' }");
     expect(() => assertPrimaryWritePayloads(text.replace("data: { value: '[redacted]' }", `data: { value: ${value} }`)))
       .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
   },
 );
 it('rejects spread of undefined in an inline erasure payload', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace("data: { value: '[redacted]' }", 'data: { ...undefined }')))
     .toThrow(new Error('RegistrationAnswer has an unsupported payload property'));
 });
 it.each(['@prisma/client', './subject'].flatMap(module => ['Prisma', 'P'].map(name => [module, name])))(
   'rejects Prisma.skip imported through %s as %s', (module, name) => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     const subject = readFileSync(path.resolve('src/lib/data-subject-rights/subject.ts'), 'utf8');
     const changed = text.replace("import { Prisma } from '@prisma/client';", `import { Prisma${name === 'P' ? ' as P' : ''} } from '${module}';`)
       .replace("data: { value: '[redacted]' }", `data: { value: ${name}.skip }`);
@@ -1754,7 +1754,7 @@ it.each(['@prisma/client', './subject'].flatMap(module => ['Prisma', 'P'].map(na
   },
 );
 it('accepts an explicit inline redaction value', () => {
-  expect(() => assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'))).not.toThrow();
+  expect(() => assertPrimaryWritePayloads(readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8'))).not.toThrow();
 });
 
 
@@ -1828,12 +1828,12 @@ it.each([['cleared', 'text'], ['redacted', 'null'], ['redacted', 'off']])(
 );
 it.each(['const first = emails[0];', 'const row = { process: true }; const flag = row.process;'])(
   'permits ordinary data references without database capabilities: %s', code => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${code}\nconst emails =`))).not.toThrow();
   },
 );
 it.each(['remove', 'duplicate'])('requires exactly one transaction completion site: %s', mutation => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   const call = /await tx\.dataSubjectRequest\.update\([\s\S]*?\n        \}\);/.exec(text)?.[0];
   expect(call).toBeTruthy();
   expect(() => assertPrimaryWritePayloads(text.replace(call!, mutation === 'remove' ? '' : `${call}\n${call}`)))
@@ -1846,7 +1846,7 @@ it.each([
   ['const omitted = undefined;', 'omitted'],
   ['const omitted = undefined; const forwarded = omitted;', 'forwarded'],
 ])('rejects symbol-resolved omission values: %s %s', (declaration, value) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(`${declaration}\n` + text.replace("data: { value: '[redacted]' }", `data: { value: ${value} }`)))
     .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
 });
@@ -1862,7 +1862,7 @@ it.each([
   ['const { [`skip`]: omitted } = Prisma;', 'omitted'],
   ['const { skip: omitted } = Prisma; const forwarded = omitted;', 'forwarded'],
 ])('rejects local namespace and binding omissions: %s %s', (declaration, value) => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   const call = /await tx\.registrationAnswer\.updateMany\(\{[\s\S]*?\n\s+\}\);/.exec(text)?.[0];
   expect(call).toBeTruthy();
   const write = call!.replace("value: '[redacted]'", `value: ${value}`);
@@ -1872,14 +1872,14 @@ it.each([
     .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
 });
 it('inspects forbidden capabilities in the email identity helper', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   const helper = readFileSync(path.resolve('src/lib/data-subject-rights/email-identity.ts'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text, { 'email-identity': `${helper}\nglobalThis.prisma;` }))
     .toThrow(new Error('forbidden primary write capability: globalThis'));
 });
 it.each(['export *', 'export { other }', 'export { normalizeSubjectEmail as other }'])(
   'rejects unapproved email identity re-exports: %s', statement => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     const subject = readFileSync(path.resolve('src/lib/data-subject-rights/subject.ts'), 'utf8');
     expect(() => assertPrimaryWritePayloads(text, { subject: `${subject}\n${statement} from './email-identity';` }))
       .toThrow(new Error('unapproved value import cannot prove the write contract'));
@@ -1889,7 +1889,7 @@ it.each(['export *', 'export { other }', 'export { normalizeSubjectEmail as othe
 // PR #493 thread round: member access must not bypass capability checks.
 it.each(['require', 'globalThis', 'eval', 'Function', 'module', 'self', 'window', 'global', 'arguments'])(
   'rejects forbidden member capability %s', name => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     expect(() => assertPrimaryWritePayloads(`${text}\nholder.${name};`))
       .toThrow(new Error(`forbidden primary write capability: ${name}`));
   },
@@ -1908,7 +1908,7 @@ it.each([
 const receiptModuleFixture = "import { subjectLedgerKey } from './alias'; export const receiptKey = subjectLedgerKey;";
 it.each(['alias', 'receipts', 'requests'])(
   'permits reviewed erasure value import %s and still inspects its capabilities', module => {
-    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
     const imported = `import * as reviewedHelper from './${module}';\n${text}`;
     const original = module === 'receipts' ? receiptModuleFixture : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
     expect(() => assertPrimaryWritePayloads(imported, { [module]: original })).not.toThrow();
@@ -1919,12 +1919,12 @@ it.each(['alias', 'receipts', 'requests'])(
   },
 );
 it('still rejects an unlisted erasure value import', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
   expect(() => assertPrimaryWritePayloads(`import { client } from './unlisted';\n${text}`))
     .toThrow(new Error('unapproved value import cannot prove the write contract'));
 });
 it('does not exempt arbitrary process capabilities in an imported alias helper', () => {
-  const text = `import { subjectLedgerKey } from './alias';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const text = `import { subjectLedgerKey } from './alias';\n${readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8')}`;
   const alias = readFileSync(path.resolve('src/lib/data-subject-rights/alias.ts'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text, { alias: `${alias}\nprocess.getBuiltinModule('module');` }))
     .toThrow(new Error('forbidden primary write capability: process'));
@@ -1938,7 +1938,7 @@ it.each([
   ['receipts', "import { isDeepStrictEqual } from 'node:util';", 'receipts'],
   ['receipts', "export { processActor } from './alias';", 'alias'],
 ])('keeps the reviewed %s dependency closure free of forbidden capabilities', (module, statement, dependency) => {
-  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8')}`;
   const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   expect(original).toContain(statement);
   expect(() => assertPrimaryWritePayloads(text)).not.toThrow();
@@ -1967,13 +1967,13 @@ it.each([
   ...['{ other }', '*', '{ processActor as other }'].map(binding => ['receipts', `export ${binding} from './alias';`]),
   ['receipts', "export { processActor } from './unlisted';"],
 ])('rejects an unreviewed P3a dependency in %s: %s', (module, statement) => {
-  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8')}`;
   const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   expect(() => assertPrimaryWritePayloads(text, { [module]: `${statement}\n${original}` }))
     .toThrow(new Error('unapproved value import cannot prove the write contract'));
 });
 
-const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+const text = readFileSync(path.resolve('tests/fixtures/data-subject-legacy-erasure.txt'), 'utf8');
 const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
 function rejectClaimSource(changed: string, message: string, module = 'erase') {
   expect(() => assertPrimaryWritePayloads(module === 'erase' ? changed : text, module === 'requests' ? { requests: changed } : {})).toThrow(new Error(message));

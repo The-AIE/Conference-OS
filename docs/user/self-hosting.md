@@ -96,8 +96,9 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
 
 - The stamp is a row in the database itself, bound to the host you stamped it
   through. A copy of the database (a restore or a Neon branch) has a different
-  host, so the copied stamp does not count. Seed with the same host form you
-  stamped with (a Neon pooler host and its direct host are different hosts).
+  host, so the copied stamp does not authorize seeding. Seed with the same host
+  form you stamped with (a Neon pooler host and its direct host are different
+  hosts).
 - Stamping refuses a host listed in `PROTECTED_DATABASE_HOSTS`, a known
   production host, an ambiguous connection string, `VERCEL_ENV=production`, or
   a database that already holds events, registrations, ticket orders,
@@ -161,6 +162,103 @@ Reverting the CLI change does not revoke stamps already written. To roll back,
 use each exact database recorded in the run log, run
 `npm run db:stamp-disposable -- --remove`, and verify that
 `npm run db:stamp-disposable -- --status` reports `Not stamped` for each one.
+
+For the canonical project, the database bound to the Vercel **Production**
+environment is persistent and must never be stamped, including when it serves
+demo data. There is no demo exemption. Disposable seeds, purges, and rehearsals
+belong on a separate staging database that is never bound to Production.
+That database was provisioned and stamped by the owner on 2026-11-30, with its
+schema applied. The owner confirmed that it is not the Production binding and
+that the served database remains unstamped (PR #497, owner coordination note).
+No environment variable was changed. Reverify the target and its separation
+from Production before disposable work.
+
+Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
+`DisposableDatabaseStamp` row before `next build`, even if its target differs
+from the current URL. There is no exemption variable. Preview and Development
+skip this database read; local `npm run build` does not run it.
+
+The shared migration-ledger TLS parser also validates URLs in Preview and
+Development. In every environment, both `pgConfigForDatabaseUrl` and
+`sslForDatabaseUrl` accept only `disable`, `prefer`, `require`, `verify-ca`, and
+`verify-full` when `sslmode` is supplied; `allow` and `no-verify` now refuse with
+`DATABASE_URL_TLS_AMBIGUOUS`. Omitted modes remain supported outside the production
+stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
+configuration. The DSAR index verifier also refuses malformed URLs before opening
+a client when its migration prefix contains DSAR indexes; older prefixes without
+those indexes return before URL validation. Production's stricter requirements
+below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
+ledger connections verify certificates, including on loopback; DNS targets also
+verify hostnames.
+With no mode supplied, loopback connections remain non-TLS and remote ledger
+connections use TLS without certificate verification.
+
+The production rule has three outcomes: a successful read with no stamp proceeds;
+a successful read with any stamp refuses; every other outcome refuses with a
+fixed, secret-free failure code. There is no warning-and-continue path and no
+stamp-read retry. A missing stamp table always refuses, including on an empty
+database. Apply the committed stamp-table migration through the appropriate
+migration workflow before building; catalog emptiness is not a stamp read.
+
+Production requires an explicit database path and authority user, consistent
+host/user sources and an authority port (or the default 5432). A query port must
+equal that authority/default port. The public schema and explicit
+`sslmode=verify-full` are required. Weaker or omitted TLS modes refuse, including
+`require` and `verify-ca`. Certificate-chain and
+hostname checks also apply to `localhost`. IP-literal Production hosts refuse
+with `STAMP_TLS_READ_FAILED` because the application driver does not verify
+their identity consistently with the stamp reader and Prisma CLI. Use a DNS
+hostname covered by the certificate. A private CA file must contain exactly one
+valid, nonempty PEM certificate; certificate bundles refuse with the fixed
+`STAMP_TLS_READ_FAILED` code before schema work because the stamp client and
+Prisma CLI do not consume bundles consistently. Production refuses
+`sslrootcert=system` with
+`STAMP_TLS_READ_FAILED`; omit `sslrootcert` to use each client's default trust
+store. TLS negotiation must be omitted or `sslnegotiation=postgres`; `direct`
+refuses with the same code because Prisma CLI does not support it.
+Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
+`NODE_TLS_REJECT_UNAUTHORIZED=0` refuse so the stamp reader cannot silently check
+a different target or trust policy from the application and migrations. Accepted
+connection targets use the application's `pg` parser. Reserved escapes in the
+database path (such as `%2F`) and multi-segment paths refuse because application
+and migration parsers can disagree; ordinary encoded spaces remain supported.
+For production schema commands only, the build translates `verify-full` into
+Prisma CLI's `sslmode=require&sslaccept=strict` and maps a validated
+single-certificate private `sslrootcert` file to its `sslcert` parameter. This
+prevents plaintext fallback and verifies
+both the certificate chain and hostname. The application retains the original
+URL. Accepted TLS parameters are `sslmode=verify-full`, an optional private
+`sslrootcert` file, and optional `sslnegotiation=postgres`.
+
+Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
+`STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,
+`STAMP_PARAMETER_UNSUPPORTED`, `DATABASE_URL_TARGET_AMBIGUOUS`,
+`STAMP_TABLE_MISSING`, `STAMP_CLIENT_LOAD_FAILED`, or `STAMP_READ_FAILED`.
+A found stamp reports `STAMPED_DATABASE_REFUSAL`. Connection refusal, reset or
+clean closure at any stage, authentication, permission, certificate, and unknown
+read failures all stop before schema work. The attempt has 10-second driver
+limits and a 15-second overall deadline, followed by at most one second of
+cleanup. Only a conclusive unstamped result logs
+`[disposable-stamp] Production database has no disposable stamp.`
+
+A refusal caused by finding a stamp means that the Production binding or its
+stamp violates the policy. The owner verifies the actual target and its matching
+`EXPECTED_DATABASE_HOST`. If Production points at a disposable target, the
+owner repoints it to the persistent, unstamped served database. If the intended
+persistent database was stamped in error, only the owner may remove that stamp
+after verifying the target and data-safety decision, then redeploy:
+
+```bash
+DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
+```
+
+Replace the placeholder privately. The build never removes a stamp for you.
+Rollback is the immediate mitigation for a blocked production deployment;
+stamp removal requires owner approval and is not an automatic rollback step.
+
+Any refusal other than `STAMPED_DATABASE_REFUSAL` leaves stamp status unknown.
+Correct the reported failure and rerun the build; only the no-stamp log marker
+records a successful read with no stamp row.
 
 ## Authentication and roles
 
