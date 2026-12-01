@@ -1524,3 +1524,12 @@ test("mutation-proof accepted notice is a stated claim not a proof", () => {
   );
   assert.match(result.notices.join("\n"), /not a mutation proof \(#1487\)/);
 });
+
+test("privacy verification guard requires mutation evidence without widening ordinary tests", () => {
+  const guard = analyzeMutationProof({ changedFiles: ["tests/unit/data-subject-erasure-verification-closure.test.ts"], metadata: metadata() });
+  assert.deepEqual(guard.guardFiles, ["tests/unit/data-subject-erasure-verification-closure.test.ts"]);
+  assert.equal(guard.passed, false);
+  const ordinary = analyzeMutationProof({ changedFiles: ["tests/unit/data-subject-copied-identity.test.ts"], metadata: metadata() });
+  assert.deepEqual(ordinary.guardFiles, []);
+  assert.equal(ordinary.passed, true);
+});

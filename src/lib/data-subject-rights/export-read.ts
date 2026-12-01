@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { COPIED_REGISTRATION_MODELS, copiedEmailMatches } from "./copied-identity";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { erasureKeyBytes, isAnonymizedEmail, isValidSubjectEmail, normalizeSubjectEmail, subjectEmailLookupValues } from "./alias";
 import { coverageRowMatches, subjectCoverageContext } from "./coverage";
@@ -31,12 +32,21 @@ function plainInput(input: ExportCollectionInput): void {
     (input.verifiedPhones !== undefined && (!Array.isArray(input.verifiedPhones) || input.verifiedPhones.some(phone => typeof phone !== "string")))) invalid();
 }
 type Read = Awaited<ReturnType<typeof readSubjectRows>>;
-/** Missing registration parents yield unverified-parent before email or Clerk matches;
- * otherwise derive the strongest matched selector.
- */
+/** Direct copied identities stand independently; parent-only histories retain transfer restrictions. */
 function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProvenance {
   const rowCreatedAt = row.createdAt as Date | null | undefined;
-  const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor]);
+  const directlyOwned = (spec.email?.length || spec.id?.some(([, anchor]) => anchor === "clerk")) && coverageRowMatches(
+    { ...spec, phone: [], emailList: [], id: spec.id?.filter(([, anchor]) => anchor === "clerk"), actor: false }, row, { ...read.context, contactRegistrations: {} }, []);
+  if (directlyOwned && (COPIED_REGISTRATION_MODELS.has(spec.model) || spec.model === "CrmContact")) {
+    const byEmail = coverageRowMatches({ ...spec, phone: [], emailList: [], id: [], actor: false }, row, { ...read.context, contactRegistrations: {} }, []);
+    return { by: byEmail ? "email" : "clerk", rowCreatedAt };
+  }
+  const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor] && row[field] !== null);
+  if (spec.model === "CrmContact") {
+    const registrationId = read.context.contactRegistrations?.[row.id]?.find(id => copiedEmailMatches(row.email, read.context.registrationEmails?.[id], row.id));
+    if (registrationId) links.push(["__registration", "registration"]);
+    if (registrationId) row = { ...row, __registration: registrationId };
+  }
   const parentEvidence = links.map(([field, anchor]) => {
     const model = parents[anchor];
     const parent = read.current.get(model)?.find(candidate => candidate.id === row[field]);
@@ -50,10 +60,11 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   if (registration && (!Object.hasOwn(registration.parent, "transferredAt") || registration.parent.transferredAt === undefined)) invalid();
   // Transfer timestamps use the app clock; child creation uses the database clock.
   // Equality is restricted; an explicit post-transfer marker is deferred to #498.
-  const parentTransferredAt = registration?.parent.transferredAt as Date | null | undefined;
+  const inheritedTransfer = parentEvidence.find(item => item?.proof.by === "parent")?.proof.parentTransferredAt;
+  const parentTransferredAt = (registration?.parent.transferredAt ?? inheritedTransfer) as Date | null | undefined;
   const timing = { rowCreatedAt, ...(registration ? { parentTransferredAt } : {}) };
   const matches = (email: PrimaryModel["email"], id: PrimaryModel["id"]) => coverageRowMatches(
-    { ...spec, email, emailList: [], phone: [], id, actor: false }, row, read.context, read.contacts);
+    { ...spec, email, emailList: [], phone: [], id, actor: false }, row, { ...read.context, contactRegistrations: {} }, read.contacts);
   // Log/receipt fields already use strict projection; receipt postfilters cannot prove authorship.
   if (spec.actor) {
     const action = spec.model === "AuditLog" ? row.action : row.name;
@@ -63,7 +74,7 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   if (spec.email?.length && matches(spec.email, [])) return { by: "email", ...timing };
   const clerk = spec.id?.filter(([, anchor]) => anchor === "clerk");
   if (clerk?.length && matches([], clerk)) return { by: "clerk", ...timing };
-  if (parentEvidence.some(item => item && ["email", "clerk"].includes(item.proof.by))) {
+  if (parentEvidence.some(item => item && ["email", "clerk", "parent"].includes(item.proof.by))) {
     return { by: "parent", rowCreatedAt, parentTransferredAt: parentTransferredAt ?? null };
   }
   return invalid();
@@ -94,7 +105,7 @@ export async function collectSubjectExport(db: DataSubjectTransactionalDb, input
       if (Object.keys(observation.ids).sort().join() !== expected.join()) invalid();
       const rowCount = Object.values(observation.ids).reduce((sum, ids) => sum + ids.length, 0);
       if (rowCount > MAX_ROWS) throw new ExportRowLimitError();
-      const read = await readSubjectRows(tx, observation);
+      const read = await readSubjectRows(tx, observation, observation.ids);
       const models: ExportCollection["models"] = {};
       for (const policy of EXPORT_POLICIES) {
         const spec = ERASURE_POLICIES.find(candidate => candidate.model === policy.model);
