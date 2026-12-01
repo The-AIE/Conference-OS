@@ -102,9 +102,8 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 | Where is the developer API contract? | `docs/api/` + `src/lib/api-surface.ts` + `GET /api/docs?manifest=openapi` | issue #724 |
 | Where is the canonical checkout? | Machine-local; run `git rev-parse --show-toplevel` | — |
 
-## Archive
+## Historical documents
 
-Superseded product docs move to `docs/archive/<date>/` with their content intact.
-They are not authoritative — nothing outside the archive should link to them
-for a current fact. A note whose content is one customer's production operations
-is removed from this tree rather than rewritten as if it were another tenant.
+Superseded plans, status logs, and operator notes are removed from the public
+tree. Git history already records prior versions; current documentation should
+describe behavior a contributor or self-hoster can verify today.
