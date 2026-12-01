@@ -12,7 +12,6 @@ export { resolveEventAccessReference };
 export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {
   const match = /^\/(?:api\/)?events\/([^/]+)(?:\/|$)/.exec(pathname);
   const queryKey = ({
-    '/demo-preview': 'event',
     '/api/checkout': 'eventSlug',
     '/api/checkout/group': 'eventSlug',
     '/api/public/brand': 'slug',

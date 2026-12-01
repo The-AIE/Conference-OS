@@ -2,10 +2,40 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { expect, test } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import bcrypt from 'bcryptjs';
+// CI's shared server has no event signing secret. Exercise real cookie issuance
+// using the same production build with a fresh secret confined to this child.
+const test = base.extend({ baseURL: async ({}, provide) => {
+  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--port', '0'], {
+    env: { ...process.env, EVENT_ACCESS_SECRET: randomUUID() }, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  try {
+    const url = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Private-event test server startup timed out')), 10_000);
+      server.once('exit', () => clearTimeout(timeout));
+      let output = '';
+      server.stdout.on('data', (chunk) => {
+        output += chunk.toString();
+        const match = /Local:\s+(http:\/\/localhost:\d+)/.exec(output);
+        if (match) { clearTimeout(timeout); resolve(match[1]); }
+      });
+      server.once('error', reject);
+      server.once('exit', () => reject(new Error('Private-event test server exited before startup')));
+    });
+    await expect.poll(async () => (await fetch(url)).status).toBe(200);
+    await provide(url);
+  } finally {
+    if (server.exitCode === null) {
+      const stopped = new Promise<void>((resolve) => server.once('exit', () => resolve()));
+      server.kill();
+      await stopped;
+    }
+  }
+} });
 const prisma = createPrismaClient();
 test.afterAll(async () => { await prisma.$disconnect(); });
 test('private content never enters HTML or direct child RSC responses (#528)', async ({ request, page }) => {

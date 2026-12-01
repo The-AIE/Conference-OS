@@ -25,6 +25,8 @@ test("group seats reserve inventory and become attendees only when claimed", asy
   const unique = nanoid();
   const event = await prisma.event.create({
     data: {
+      status: 'PUBLISHED',
+      visibility: 'PUBLIC',
       name: `Group registration ${unique}`,
       slug: `group-registration-${unique}`,
       startDate: new Date("2027-04-01T14:00:00.000Z"),

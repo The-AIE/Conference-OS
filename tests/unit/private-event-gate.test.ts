@@ -101,3 +101,14 @@ it('gates custom-domain rewrites without caching the access redirect (#528)', as
     expect(response.headers.get('cache-control')).toBe('private, no-store');
   }
 });
+it.each(['GET', 'POST'])('preserves public request headers and body for %s navigation and actions (#528)', async (method) => {
+  mocks.findUnique.mockResolvedValue({ id: 'open', slug: 'open', status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null });
+  const headers = { cookie: 'fixture=value', RSC: '1', 'next-router-prefetch': '1', 'next-action': 'fixture-action', 'content-type': 'text/plain' };
+  for (const path of ['/events/open/register', '/api/events/open/notify', '/api/track']) {
+    const request = new NextRequest(`http://localhost${path}`, { method, headers, ...(method === 'POST' ? { body: 'fixture body' } : {}) });
+    const response = await middleware(request);
+    expect(response.headers.get('x-middleware-next')).toBe('1');
+    for (const [name, value] of Object.entries(headers)) expect(response.headers.get(`x-middleware-request-${name}`)).toBe(value);
+    expect(await request.text()).toBe(method === 'POST' ? 'fixture body' : '');
+  }
+});

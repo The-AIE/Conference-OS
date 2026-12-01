@@ -5,7 +5,10 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
+import { cookies } from 'next/headers';
+import { eventAccessCookieName } from '@/lib/event-access';
+import { resolvePublicEventAccess } from '@/lib/public-event-access';
 import { prisma } from '@/lib/db';
 import { buildSignInUrl } from '@/lib/auth-redirect';
 import {
@@ -57,6 +60,12 @@ export default async function DemoPreviewPage({
   // Non-demo events keep the Clerk gate — send cold visitors to sign-in.
   if (event.demoMode !== true) {
     redirect(buildSignInUrl(nextPath));
+  }
+
+  const access = await resolvePublicEventAccess(slug, (await cookies()).get(eventAccessCookieName(slug))?.value);
+  if (!access.ok) {
+    if (access.status === 401) redirect(`/events/${slug}/access`);
+    notFound();
   }
 
   return (

@@ -233,6 +233,7 @@ test("event access accepts only the exact declaration changes and required addit
   for (const [name, before, after] of [
     ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);", "if (false) return withCspHeader(eventAccessResponse, req);"],
     ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);", "if (false) return withCspHeader(eventAccessResponse, request);"],
+    ["src/middleware.ts", "await auth.protect({", "await auth({"],
     ["src/middleware.ts", 'runtime: "nodejs"', 'runtime: "edge"'],
     ["src/middleware.ts", 'matcher: [', 'matcher: ["/events/:path*",'],
     ["src/lib/middleware/custom-domain.ts", "if (accessResponse) return withCspHeader(accessResponse, req);", "if (false) return withCspHeader(accessResponse, req);"],

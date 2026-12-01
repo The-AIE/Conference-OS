@@ -38,10 +38,9 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
       startDate: new Date("2027-05-01T13:00:00.000Z"),
       endDate: new Date("2027-05-01T21:00:00.000Z"),
       status: "PUBLISHED",
-      // This fixture must remain reachable by its exact slug while staying
-      // out of homepage/event-directory discovery. Otherwise the parallel
-      // internal-link crawler can observe it before this test removes it.
-      visibility: "PRIVATE",
+      // Public journeys require a published, public event. The crawler rechecks
+      // disappeared fixture links against refreshed sources before reporting them.
+      visibility: "PUBLIC",
       ticketSaleOpen: true,
       totalCapacity: 20,
       ticketTypes: {

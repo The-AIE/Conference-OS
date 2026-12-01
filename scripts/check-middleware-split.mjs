@@ -43,7 +43,7 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 const APPROVED_DECLARATION_EDITS = new Map([
   ["if:isClerkConfigured", {
     before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95",
-    after: "932aac8282c2f6b5fa6101a77cb19d915a0f180583695645f785a72febcb4a86",
+    after: "7a9a427b0b072a5c5246b42e1fb83235d3822f5134c005e3aebb91f199b5402c",
   }],
   ["nextWithCsp", {
     before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
@@ -57,7 +57,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   // retain static-file exclusions while gating generated event routes.
   ["middleware", {
     before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1",
-    after: "75261788f9578e3c495b34a51d5be6b805e84b27850ed5cbdfd12ac4244191db",
+    after: "b4a6f195c29e387e8df7e809ee5bfbf9e98b314b98601b90539599b7ab90a4a8",
   }],
   ["config", {
     before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b",
@@ -73,7 +73,7 @@ const APPROVED_DECLARATION_ADDITIONS = new Map([
   ["enforceEventAccess", {
     file: "src/lib/middleware/event-access.ts",
     kind: "function",
-    after: "e1701d105e98119224a8fa439cddcdab1fabeec70af69a220ed720b8cb88c665",
+    after: "b8337a434c76a37071625ffaab0028c97956acdd143329c2f62898d53accb1cc",
   }],
 ]);
 

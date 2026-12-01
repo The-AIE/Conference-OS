@@ -8,6 +8,9 @@ import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
 const mocks = vi.hoisted(() => ({ event: vi.fn(), staff: vi.fn() }));
 vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: mocks.event }, embedConfig: { findUnique: async () => ({ event: { slug: 'gated' } }) }, promoterReport: { findUnique: async () => ({ event: { slug: 'gated' } }) } } }));
 vi.mock('@/lib/event-member', () => ({ getEventMemberAccess: mocks.staff }));
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
+vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error(url); }, notFound: () => { throw new Error('not found'); } }));
+import DemoPreviewPage from '@/app/(public)/demo-preview/page';
 import middleware, { config } from '@/middleware';
 import { resolvePublicEventAccess } from '@/lib/public-event-access';
 import { eventAccessCookieName, issueEventAccessToken } from '@/lib/event-access';
@@ -24,7 +27,7 @@ const paths = [
   '/api/events/gated/notify',
 ];
 beforeEach(() => {
-  mocks.event.mockResolvedValue({ id: 'event', slug: 'gated', status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' });
+  mocks.event.mockResolvedValue({ id: 'event', slug: 'gated', demoMode: true, status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' });
   mocks.staff.mockResolvedValue(null);
   vi.stubEnv('EVENT_ACCESS_SECRET', 'unit-signing-key');
 });
@@ -86,8 +89,19 @@ it('gates a schedule embed capability before page content or metadata (#528)', a
 
 it.each(['/reports/fixture-capability', '/demo-preview?event=gated'])('gates other event content at %s (#528)', async (path) => {
   const response = await middleware(new NextRequest(`https://conference.example${path}`));
-  expect(response.status).toBe(307);
-  expect(response.headers.get('location')).toContain('/events/gated/access');
+  if (path.startsWith('/demo-preview')) {
+    expect(response.status).toBe(200);
+    await expect(DemoPreviewPage({ searchParams: Promise.resolve({ event: 'gated' }) })).rejects.toThrow('/events/gated/access');
+  } else {
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toContain('/events/gated/access');
+  }
+});
+it('keeps non-demo organizer sign-in reachable for unpublished events (#528)', async () => {
+  mocks.event.mockResolvedValue({ id: 'event', slug: 'gated', demoMode: false, status: 'DRAFT' });
+  expect((await middleware(new NextRequest('https://conference.example/demo-preview?event=gated'))).status).toBe(200);
+  await expect(DemoPreviewPage({ searchParams: Promise.resolve({ event: 'gated' }) })).rejects.toThrow('/sign-in?');
+  expect(mocks.staff).not.toHaveBeenCalled();
 });
 it('denies private custom-domain metadata from the public API (#528)', async () => {
   const { GET } = await import('@/app/api/public/custom-domain/route');

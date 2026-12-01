@@ -74,13 +74,6 @@ if (isClerkConfigured) {
 
     clerkMw = clerk.clerkMiddleware(
       async (auth: ClerkMiddlewareAuth, request: NextRequest) => {
-        // Clerk handles renewal redirects and cookies before invoking this callback.
-        const eventAccessResponse = await enforceEventAccess(request);
-        if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);
-        const embedResponse = await handleEmbedRoute(request);
-        if (embedResponse) return embedResponse;
-        const domainRewrite = await rewriteCustomDomainHost(request);
-        if (domainRewrite) return domainRewrite;
         if (
           isProtectedRoute(request) &&
           !isDemoOrganizerPreviewBypass(request) &&
@@ -111,6 +104,13 @@ if (isClerkConfigured) {
             unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
           });
         }
+        // Clerk handles renewal redirects and cookies before invoking this callback.
+        const eventAccessResponse = await enforceEventAccess(request);
+        if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);
+        const embedResponse = await handleEmbedRoute(request);
+        if (embedResponse) return embedResponse;
+        const domainRewrite = await rewriteCustomDomainHost(request);
+        if (domainRewrite) return domainRewrite;
         // Return nextWithCsp() with nonce-bearing request headers so App Router can stamp Next.js and
         // next/script tags. Returning void would let Clerk continue without that nonce.
         return nextWithCsp(request);
@@ -143,24 +143,6 @@ export default async function middleware(req: NextRequest) {
     );
   }
 
-  const eventAccessResponse = await enforceEventAccess(req);
-  if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
-
-  // Handle embed framing for deployments without Clerk.
-  const embedResponse = await handleEmbedRoute(req);
-  if (embedResponse) {
-    return embedResponse;
-  }
-
-  // Rewrite custom-domain hosts to /events/{slug}/... before normal routing.
-  const domainRewrite = await rewriteCustomDomainHost(req);
-  if (domainRewrite) {
-    return applyPublicCacheHeaders(
-      req,
-      captureMarketingAttribution(req, domainRewrite),
-    );
-  }
-
   // Fail closed when Clerk is absent or cannot initialize: known protected surfaces require setup,
   // while unknown paths reach Next.js for 404 handling. Event organizer deep links may reach the demo
   // interstitial, whose own checks reject non-demo events.
@@ -188,6 +170,24 @@ export default async function middleware(req: NextRequest) {
       req,
     );
   }
+  const eventAccessResponse = await enforceEventAccess(req);
+  if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
+
+  // Handle embed framing for deployments without Clerk.
+  const embedResponse = await handleEmbedRoute(req);
+  if (embedResponse) {
+    return embedResponse;
+  }
+
+  // Rewrite custom-domain hosts to /events/{slug}/... before normal routing.
+  const domainRewrite = await rewriteCustomDomainHost(req);
+  if (domainRewrite) {
+    return applyPublicCacheHeaders(
+      req,
+      captureMarketingAttribution(req, domainRewrite),
+    );
+  }
+
   return applyPublicCacheHeaders(
     req,
     captureMarketingAttribution(req, nextWithCsp(req)),

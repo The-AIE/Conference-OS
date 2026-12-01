@@ -30,6 +30,8 @@ test('a bearer link transfers one confirmed ticket and voids its old QR', async 
   const newEmail = `bob-${unique}@example.com`.toLowerCase();
   const event = await prisma.event.create({
     data: {
+      status: 'PUBLISHED',
+      visibility: 'PUBLIC',
       name: `Ticket transfer ${unique}`,
       slug: `ticket-transfer-${unique}`,
       startDate: new Date('2027-04-01T14:00:00.000Z'),
