@@ -4,7 +4,7 @@
  */
 import "server-only";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import {
   hasMarketingConsent,
@@ -18,14 +18,14 @@ export async function registrationAttributionData(
   current: UtmTouchInput | undefined,
   eventId: string,
 ): Promise<Partial<RegistrationAttributionData>> {
-  const cookieStore = await cookies();
   // Re-check at registration, even when a previous visit was consented.
   if (
-    !hasMarketingConsent((name) => cookieStore.get(name)?.value)
+    !hasMarketingConsent((await headers()).get("cookie"))
   ) {
     return {};
   }
 
+  const cookieStore = await cookies();
   const fromCookies = registrationAttributionDataFromCookies(
     (name) => cookieStore.get(name)?.value,
     current,

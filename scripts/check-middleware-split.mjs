@@ -44,7 +44,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   // #529: require consent before tracking cookies and expire them after withdrawal.
   ["captureMarketingAttribution", {
     before: "7ec8af60410c9dd8782c1ccef77e776645c07ee30ce49def211c163da0228499",
-    after: "7f9d8f928b21aa8078ada3c78b1186083a5f53994a8e78a11dd12c3317de3006",
+    after: "312ee1a023fe426fd7463b916f3f239411eff44b556ed4f31153db647e8b855d",
   }],
   ["nextWithCsp", {
     before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",

@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { isGuardSensorFile } from "./agent-quality-sensors-lib.mjs";
 import { evaluateSources } from "./check-middleware-split.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -288,7 +289,7 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
 }`;
   const after = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const consentGranted =
-    hasMarketingConsent((name) => req.cookies.get(name)?.value);
+    hasMarketingConsent(req.headers.get("cookie"));
   // Clear historic identifiers even on a bare navigation after withdrawal.
   if (!consentGranted) {
     for (const name of TRACKING_COOKIE_NAMES) {
@@ -348,7 +349,8 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
   const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/attribution.ts", source }]);
   assert.equal(evaluate(after).status, "ok");
   for (const changed of [
-    after.replace("hasMarketingConsent((name) => req.cookies.get(name)?.value)", "true"),
+    after.replace('hasMarketingConsent(req.headers.get("cookie"))', "true"),
+    after.replace('req.headers.get("cookie")', '(name) => req.cookies.get(name)?.value'),
     after.replace("TRACKING_COOKIE_NAMES", "[]"),
     after.replace('if (!consentGranted)', 'if (consentGranted)'),
     after.replace('if (consentGranted)', 'if (true)'),
@@ -363,4 +365,11 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
   const wrongBase = before.replace('crypto.randomUUID()', '"fixed"');
   assert.notEqual(wrongBase, before);
   assert.equal(evaluate(after, wrongBase).status, "mismatch");
+});
+
+test("mutation proof recognizes only the exact middleware declaration guard path (#529)", () => {
+  assert.equal(isGuardSensorFile("scripts/check-middleware-split.mjs"), true);
+  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs"]) {
+    assert.equal(isGuardSensorFile(path), false, path);
+  }
 });

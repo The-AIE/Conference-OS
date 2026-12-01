@@ -24,7 +24,7 @@ import {
 
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const consentGranted =
-    hasMarketingConsent((name) => req.cookies.get(name)?.value);
+    hasMarketingConsent(req.headers.get("cookie"));
   // Clear historic identifiers even on a bare navigation after withdrawal.
   if (!consentGranted) {
     for (const name of TRACKING_COOKIE_NAMES) {

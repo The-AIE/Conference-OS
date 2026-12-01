@@ -24,13 +24,7 @@ let promptReopened = false;
 export function readMarketingConsent(): MarketingConsent | null {
   if (typeof document === "undefined") return null;
   try {
-    const entry = document.cookie
-      .split(";")
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${MARKETING_CONSENT_KEY}=`));
-    return parseMarketingConsent(
-      entry?.slice(MARKETING_CONSENT_KEY.length + 1),
-    );
+    return parseMarketingConsent(document.cookie);
   } catch {
     // Fail closed when browser cookie access is blocked.
     return null;

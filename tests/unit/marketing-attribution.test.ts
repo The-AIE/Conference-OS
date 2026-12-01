@@ -160,10 +160,21 @@ describe("attribution report date boundaries", () => {
 
 it.each([undefined, null, "", "denied", "yes", "GRANTED", "granted"])(
   "requires the exact marketing consent cookie value %s (#529)", (value) => {
-    expect(hasMarketingConsent((name) => name === "marketing-consent" ? value : "granted")).toBe(value === "granted");
+    expect(hasMarketingConsent(value == null ? value : `marketing-consent=${value}`)).toBe(value === "granted");
   },
 );
 
 it("lists every first-party attribution cookie for withdrawal (#529)", () => {
   expect(TRACKING_COOKIE_NAMES).toEqual(["cos_vid", "cos_utm_first", "cos_utm_last"]);
+});
+
+it.each([
+  ["other=granted", false],
+  ["other=x; marketing-consent=granted; extra=y", true],
+  ["marketing-consent=granted ", false],
+  ["marketing-consent =granted", false],
+  ["marketing-consent=granted; marketing-consent =denied", false],
+  ["marketing-consent=granted; marketing-consent=", false],
+] as const)("reads the exact raw consent cookie in %s (#529)", (header, expected) => {
+  expect(hasMarketingConsent(header)).toBe(expected);
 });

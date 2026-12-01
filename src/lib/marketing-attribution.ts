@@ -10,7 +10,14 @@ export type MarketingConsent = "granted" | "denied";
 export function parseMarketingConsent(
   raw: string | null | undefined,
 ): MarketingConsent | null {
-  return raw === "granted" || raw === "denied" ? raw : null;
+  // Read the raw Cookie header/document.cookie: decoding or collapsing duplicates
+  // can turn a non-choice into a grant. Whitespace after a value is not a grant.
+  const entries = (raw ?? "").split(";").map((part) => part.trimStart())
+    .filter((part) => part.split("=", 1)[0].trim() === MARKETING_CONSENT_KEY);
+  if (entries.length !== 1) return null;
+  if (entries[0] === `${MARKETING_CONSENT_KEY}=granted`) return "granted";
+  if (entries[0] === `${MARKETING_CONSENT_KEY}=denied`) return "denied";
+  return null;
 }
 
 export const ATTRIBUTION_FIRST_COOKIE = "cos_utm_first";
@@ -23,9 +30,9 @@ export const TRACKING_COOKIE_NAMES = [
 ] as const;
 
 export function hasMarketingConsent(
-  readCookie: (name: string) => string | null | undefined,
+  rawCookieHeader: string | null | undefined,
 ): boolean {
-  return parseMarketingConsent(readCookie(MARKETING_CONSENT_KEY)) === "granted";
+  return parseMarketingConsent(rawCookieHeader) === "granted";
 }
 
 export const ATTRIBUTION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60;

@@ -249,3 +249,10 @@ operation never occurred when that feature has not yet emitted a unified event.
   consent, and whether the metric comes from server records or a provider.
 - **A shared report returns an error:** verify the complete token, revocation,
   report availability, and event; do not guess or alter the token.
+
+Consent is read consistently from the raw cookie on the browser and server. Only a
+single `marketing-consent=granted` cookie enables tracking; encoded, duplicate,
+malformed, unknown, absent, and declined choices do not. If a browser cannot save
+a choice, its previous saved choice still applies. With no saved choice, Decline
+dismisses the prompt for the mounted page while tracking remains off; Accept
+leaves it open. A failed change of a saved choice also leaves the prompt open.

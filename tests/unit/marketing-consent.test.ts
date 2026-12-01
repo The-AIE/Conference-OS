@@ -198,9 +198,9 @@ describe("marketing consent store", () => {
   });
 
   it("only accepts granted or denied", () => {
-    expect(parseMarketingConsent("granted")).toBe("granted");
-    expect(parseMarketingConsent("denied")).toBe("denied");
-    expect(parseMarketingConsent("yes")).toBeNull();
+    expect(parseMarketingConsent("marketing-consent=granted")).toBe("granted");
+    expect(parseMarketingConsent("marketing-consent=denied")).toBe("denied");
+    expect(parseMarketingConsent("marketing-consent=yes")).toBeNull();
     expect(parseMarketingConsent("")).toBeNull();
     expect(parseMarketingConsent(null)).toBeNull();
     expect(MARKETING_CONSENT_KEY).not.toMatch(/ata/i);
@@ -534,6 +534,16 @@ describe("public layout", () => {
 });
 
 describe("cookie preferences", () => {
+  it.each([null, "denied"] as const)("keeps the prompt open when Accept cannot replace %s (#529)", (previous) => {
+    if (previous) writeMarketingConsent(previous);
+    vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
+    render(createElement(Fragment, null, createElement(CookiePreferencesButton), createElement(MarketingConsentBanner)));
+    fireEvent.click(screen.getByRole("button", { name: "Cookie preferences" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(screen.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(readMarketingConsent()).toBe(previous);
+  });
+
   it("asks again when a previously accepted consent cookie disappears (#529)", async () => {
     render(createElement(MarketingConsentBanner));
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));

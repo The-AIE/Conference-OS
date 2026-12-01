@@ -114,8 +114,11 @@ function CookieTemplateFallback() {
         <li>
           <strong>On-site preference centre:</strong> the Cookie preferences
           control in the public site footer. Open it to allow or refuse optional
-          tracking. If your browser cannot save the consent cookie, the prompt
-          stays open and the previous saved choice, if any, still applies.
+          tracking. If your browser cannot save the consent cookie, the previous
+          saved choice, if any, still applies. Without a saved choice, Decline
+          dismisses the prompt for the mounted page and tracking stays off; Accept
+          leaves the prompt open. If a saved choice exists, a failed change leaves
+          the prompt open on that choice.
         </li>
         <li>
           <strong>Browser settings:</strong> most browsers let you block or

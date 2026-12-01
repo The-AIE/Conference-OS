@@ -43,6 +43,7 @@ const GUARD_SENSOR_BASENAME = /(guard|guards|sensor|sensors)/i;
 // by a listed file, or a mutable external `uses:` pin, can change
 // without firing. That limitation is not addressed here.
 export const MUTATION_PROOF_ENFORCEMENT_PATHS = new Set([
+  "scripts/check-middleware-split.mjs",
   "scripts/agent-mutation-proof.mjs",
   "scripts/agent-quality-sensors-lib.mjs",
   ".github/workflows/agent-quality-sensors.yml",

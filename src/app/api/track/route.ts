@@ -62,7 +62,7 @@ function clickIdsFromTrackBody(body: {
 export async function POST(request: NextRequest) {
   try {
     // No cookieless records: deny before reading the body or touching storage.
-    if (!hasMarketingConsent((name) => request.cookies.get(name)?.value)) {
+    if (!hasMarketingConsent(request.headers.get("cookie"))) {
       const response = new NextResponse(null, { status: 204 });
       // Keep the route safe when called directly, independently of middleware.
       for (const name of TRACKING_COOKIE_NAMES) {

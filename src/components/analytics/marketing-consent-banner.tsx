@@ -37,8 +37,8 @@ function choose(value: MarketingConsent): boolean {
 /**
  * Asks once whether optional analytics and marketing cookies may run, and
  * again when the visitor opens "Cookie preferences". Fixed-position, so it
- * does not shift the page. It renders only after hydration, and only when a
- * parent includes optional tracking (including the first-party tracker).
+ * does not shift the page. Public pages include it with the first-party tracker;
+ * it renders only after hydration.
  */
 export function MarketingConsentBanner() {
   // A blocked cookie must not trap an undecided visitor behind the prompt.
