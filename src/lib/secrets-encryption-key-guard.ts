@@ -25,8 +25,8 @@ type EnvLike = NodeJS.ProcessEnv | Record<string, string | undefined>;
  * True when NODE_ENV, VERCEL_ENV, or NEXT_PUBLIC_APP_ENV is production.
  */
 export function isProductionSecretsEnvironment(env: EnvLike = process.env): boolean {
+  if (env.NODE_ENV === "production") return true;
   return (
-    env.NODE_ENV === "production" ||
     env.VERCEL_ENV === "production" ||
     env.NEXT_PUBLIC_APP_ENV === "production"
   );
