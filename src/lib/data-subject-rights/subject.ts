@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { RetentionReason } from "./retention";
 import { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias, parseErasedAlias, subjectErasureHash } from './alias';
 export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';
 import { Prisma } from '@prisma/client';
@@ -254,7 +255,7 @@ function isSerializationConflict(error: unknown): boolean {
 export type EraseDataSubjectResult = {
   requestId: string;
   status: 'COMPLETED';
-  reason?: 'PHONE_ONLY_ROWS_RETAINED' | 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+  reason?: RetentionReason;
   alreadyErased: boolean;
   registrationsUpdated: number;
   scholarshipApplicationsUpdated: number;

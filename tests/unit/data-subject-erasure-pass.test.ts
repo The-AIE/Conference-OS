@@ -32,13 +32,16 @@ it.each(policies.map(s => s.model))("%s stores its complete terminal and preserv
  expect(JSON.stringify(state.rows(spec.delegate)[1])).toBe(bytes);
 });
 
-it("commits one serializable pass and rechecks by ID only before writing", async () => {
+it("commits one serializable pass and rechecks rows and registration contact links before writing", async () => {
  const state = setup(), observation = await discoverErasure(state.db, subject);
  const result = await executeErasurePass(state.db, observation, state.claim);
  expect(result.rowsUpdated).toBe(49);
  const calls = state.calls.filter(c => c.transaction);
  expect(calls[0]).toMatchObject({ delegate: "dataSubjectRequest", method: "findUnique", args: { where: { id: "request" } } });
- for (const call of calls.filter(c => c.method === "findMany")) expect(Object.keys(call.args.where as object)).toEqual(["id"]);
+ for (const call of calls.filter(c => c.method === "findMany")) {
+  if (call.delegate === "crmContactLink" && "subjectKind" in (call.args.where as object)) expect(call.args.where).toEqual({ subjectKind: "REGISTRATION", subjectId: { in: ["subject"] } });
+  else expect(Object.keys(call.args.where as object)).toEqual(["id"]);
+ }
  for (const call of calls.filter(c => c.method === "updateMany")) {
   const spec = policies.find(s => s.delegate === call.delegate)!, row = fixture(spec.model).row;
   const selectors = [...spec.email ?? [], ...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ["actorId"] : [])];
@@ -192,6 +195,7 @@ it("missing delegates, unknown observations and malformed rows never mean empty"
  await expect(executeErasurePass(state.db, { ...observation, ids: { Unknown: ["subject"] } }, state.claim)).rejects.toThrow("Unknown erasure model");
  delete state.rows("registration")[0].email;
  await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("Invalid ownership");
+ state.rows("registration")[0].email = email;
  const missing = { ...state.db, newsletterSubscriber: undefined };
  await expect(discoverErasure(missing as unknown as typeof state.db, subject)).rejects.toThrow("cannot read newsletterSubscriber");
 });
@@ -386,4 +390,30 @@ it("rewrites historical ledger rows using at most 100 IDs per transaction read",
  expect(reads.length).toBeGreaterThanOrEqual(3);
  for (const read of reads) expect((read.args.where as { id: { in: string[] } }).id.in.length).toBeLessThanOrEqual(100);
  expect(state.rows("dataSubjectRequest").slice(1).every(r => r.subjectEmail === state.claim.subjectEmail && r.notes === "Historical request evidence retained; personal details removed.")).toBe(true);
+});
+
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("refuses %s after its owned registration link changes", async model => {
+ const state = setup(model), spec = policies.find(s => s.model === model)!;
+ const row = state.rows(spec.delegate)[0];
+ row.email = "alternate@example.test";
+ state.rows("registration")[0].email = row.email;
+ if ("clerkUserId" in row) row.clerkUserId = null;
+ const observation = await discoverErasure(state.db, subject);
+ expect(observation.ids[model]).toEqual(["subject"]);
+ row.registrationId = "neighbor";
+ const before = structuredClone(state.rows(spec.delegate));
+ await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("ownership changed");
+ expect(state.rows(spec.delegate)).toEqual(before);
+});
+
+it("harvests parent identities once and reuses contact links only in the same snapshot", async () => {
+ const state = setup();
+ const observation = await discoverErasure(state.db, subject);
+ for (const delegate of ["registration", "cfpSubmission"]) expect(state.calls.filter(c => c.delegate === delegate && c.method === "findMany")).toHaveLength(1);
+ const linkScans = () => state.calls.filter(c => c.delegate === "crmContactLink" && c.method === "findMany" && "subjectKind" in (c.args.where as object)).length;
+ expect(linkScans()).toBe(1);
+ await inspectErasureObservation(state.db, observation, true);
+ expect(linkScans()).toBe(1);
+ await executeErasurePass(state.db, observation, state.claim);
+ expect(linkScans()).toBe(2);
 });

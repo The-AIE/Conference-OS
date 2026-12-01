@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { findActiveAttendeeRegistration } from '@/lib/registrations/active-attendee';
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { requireAuth } from '@/lib/auth';
@@ -41,24 +42,16 @@ async function resolveMyRegistration(eventSlug: string, userId: string) {
     return { error: 'Event not found.' as const };
   }
 
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      clerkUserId: userId,
-      status: 'CONFIRMED',
-    },
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-    },
-  });
+  const registration = await findActiveAttendeeRegistration(
+    prisma,
+    event.id,
+    userId
+  );
 
   if (!registration) {
     return {
       error:
-        'No confirmed registration found for this event under your account.' as const,
+        'No confirmed or checked-in registration found for this event under your account.' as const,
     };
   }
 

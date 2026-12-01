@@ -9,6 +9,7 @@
  * and organizer-disabled messaging on the server.
  */
 
+import { isActiveAttendeeStatus } from '@/lib/registrations/active-attendee';
 import { createLogger } from "@/lib/logger";
 import { ATTENDEE_MESSAGE_MAX_BODY } from './attendee-messages-constants';
 import {
@@ -113,20 +114,8 @@ export type AttendeeMessageDb = {
   directoryProfile: {
     findUnique: (args: {
       where: { registrationId: string };
-      select?: { contactPolicy?: boolean };
-    }) => Promise<{ contactPolicy: ContactPolicyValue } | null>;
-  };
-  /** Treat a missing optional directory-connection store as no mutual relationship. */
-  directoryConnection?: {
-    findUnique: (args: {
-      where: {
-        eventId_fromRegistrationId_toRegistrationId: {
-          eventId: string;
-          fromRegistrationId: string;
-          toRegistrationId: string;
-        };
-      };
-    }) => Promise<{ id: string } | null>;
+      select?: { contactPolicy?: boolean; visible?: boolean };
+    }) => Promise<{ contactPolicy: ContactPolicyValue; visible: boolean } | null>;
   };
   attendeeMessage: {
     create: (args: {
@@ -283,8 +272,6 @@ function toPeerPublicIdentity(
 export function evaluateContactPolicy(args: {
   policy: ContactPolicyValue | null | undefined;
   hasPriorExchange: boolean;
-  /** Allow MUTUAL_ONLY contact when directory connections exist in both directions. */
-  areMutual?: boolean;
 }): { allowed: boolean; reason?: string } {
   const policy = args.policy ?? 'NOBODY';
   if (policy === 'NOBODY') {
@@ -297,14 +284,14 @@ export function evaluateContactPolicy(args: {
   if (policy === 'EVERYONE') {
     return { allowed: true };
   }
-  // Allow MUTUAL_ONLY contact after a prior message exchange or a mutual directory connection.
-  if (args.hasPriorExchange || args.areMutual === true) {
+  // Only an exchange with a message in each direction grants MUTUAL_ONLY access.
+  if (policy === 'MUTUAL_ONLY' && args.hasPriorExchange) {
     return { allowed: true };
   }
   return {
     allowed: false,
     reason:
-      'This attendee only accepts messages from mutual connections. Connect via their QR or directory first.',
+      'This attendee only accepts messages after both of you have sent a message to each other.',
   };
 }
 
@@ -433,15 +420,15 @@ async function assertCanMessagePeer(
       'recipient_not_found'
     );
   }
-  if (fromReg.status !== 'CONFIRMED') {
+  if (!isActiveAttendeeStatus(fromReg.status)) {
     throw new PeerMessageError(
-      'Only confirmed attendees can send messages.',
+      'Only attendees with a confirmed or checked-in registration can send messages.',
       'sender_not_confirmed'
     );
   }
-  if (toReg.status !== 'CONFIRMED') {
+  if (!isActiveAttendeeStatus(toReg.status)) {
     throw new PeerMessageError(
-      'You can only message confirmed attendees.',
+      'You can only message attendees with a confirmed or checked-in registration.',
       'recipient_not_confirmed'
     );
   }
@@ -469,56 +456,45 @@ async function assertCanMessagePeer(
 
   const profile = await db.directoryProfile.findUnique({
     where: { registrationId: args.toRegistrationId },
-    select: { contactPolicy: true },
+    select: { contactPolicy: true, visible: true },
   });
 
-  const prior = await db.attendeeMessage.findFirst({
-    where: {
-      eventId: args.eventId,
-      OR: [
-        {
+  if (profile && !profile.visible) {
+    throw new PeerMessageError(
+      'Recipient is not listed in the directory',
+      'contact_policy'
+    );
+  }
+
+  // Scope both directions to this event and exclude failed or blocked attempts.
+  let hasPriorExchange = false;
+  if (profile?.contactPolicy === 'MUTUAL_ONLY') {
+    const [outbound, inbound] = await Promise.all([
+      db.attendeeMessage.findFirst({
+        where: {
+          eventId: args.eventId,
           fromRegistrationId: args.fromRegistrationId,
           toRegistrationId: args.toRegistrationId,
+          status: { in: ['PENDING', 'DELIVERED'] },
         },
-        {
+        select: { id: true },
+      }),
+      db.attendeeMessage.findFirst({
+        where: {
+          eventId: args.eventId,
           fromRegistrationId: args.toRegistrationId,
           toRegistrationId: args.fromRegistrationId,
+          status: { in: ['PENDING', 'DELIVERED'] },
         },
-      ],
-      status: { in: ['PENDING', 'DELIVERED'] },
-    },
-    select: { id: true },
-  });
-
-  let areMutual = false;
-  if (db.directoryConnection) {
-    const [aToB, bToA] = await Promise.all([
-      db.directoryConnection.findUnique({
-        where: {
-          eventId_fromRegistrationId_toRegistrationId: {
-            eventId: args.eventId,
-            fromRegistrationId: args.fromRegistrationId,
-            toRegistrationId: args.toRegistrationId,
-          },
-        },
-      }),
-      db.directoryConnection.findUnique({
-        where: {
-          eventId_fromRegistrationId_toRegistrationId: {
-            eventId: args.eventId,
-            fromRegistrationId: args.toRegistrationId,
-            toRegistrationId: args.fromRegistrationId,
-          },
-        },
+        select: { id: true },
       }),
     ]);
-    areMutual = Boolean(aToB && bToA);
+    hasPriorExchange = Boolean(outbound && inbound);
   }
 
   const decision = evaluateContactPolicy({
     policy: profile?.contactPolicy,
-    hasPriorExchange: Boolean(prior),
-    areMutual,
+    hasPriorExchange,
   });
 
   if (!decision.allowed) {
