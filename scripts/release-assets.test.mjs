@@ -110,6 +110,6 @@ test('demo chrome and seed links use reserved example domains', () => {
 
 test('footer keeps its original responsive space backgrounds', () => {
   assert.deepEqual(example.footer.backgroundImage, {
-    mobileWebp: '/hero-space-bg-mobile.webp', desktopWebp: '/hero-space-bg-opt.webp', fallback: '/hero-space-bg.webp',
+    mobileWebp: '/hero-space-bg-mobile.webp', desktopWebp: '/hero-space-bg.webp', fallback: '/hero-space-bg-opt.webp',
   });
 });

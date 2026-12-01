@@ -159,13 +159,13 @@
         "href": "https://starbound.example.org",
         "src": "/sponsors/space-jam/starbound-collective.svg",
         "alt": "Starbound Collective",
-        "imageClass": "h-10 sm:h-12"
+        "imageClass": "h-10 rounded bg-white sm:h-12"
       },
       {
         "href": "https://kepler.example.org",
         "src": "/sponsors/space-jam/kepler-intelligence.svg",
         "alt": "Kepler Intelligence",
-        "imageClass": "h-7 sm:h-9"
+        "imageClass": "h-10 rounded bg-white sm:h-12"
       }
     ],
     "logo": {
@@ -179,8 +179,8 @@
     "copyrightSuffix": "All rights reserved.",
     "backgroundImage": {
       "mobileWebp": "/hero-space-bg-mobile.webp",
-      "desktopWebp": "/hero-space-bg-opt.webp",
-      "fallback": "/hero-space-bg.webp"
+      "desktopWebp": "/hero-space-bg.webp",
+      "fallback": "/hero-space-bg-opt.webp"
     },
     "defaultColumns": [
       {
