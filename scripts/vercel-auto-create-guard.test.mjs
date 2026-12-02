@@ -121,6 +121,7 @@ test("classifyVercelArgv binds deploy via env or prior link, not --project", () 
   for (const argv of [["-p"], ["--public"], ["--public=true"], ["--project", "example"], [".", "--public"]]) {
     assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, false, argv.join(" "));
   }
+  for (const argv of [["-p", "conference-os"], ["--public", "true"]]) { const classified = classifyVercelArgv(argv, { linkedProject: true }); assert.equal(classified.creating, true, argv.join(" ")); assert.equal(classified.bound, false, argv.join(" ")); }
   for (const argv of [["link", "--project", "example"], ["pull"], ["build"]]) {
     assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, true, argv.join(" "));
   }
@@ -324,6 +325,8 @@ test("shell link-then-deploy is accepted; deploy in an unlinked cwd is not", () 
   assert.equal(unlinked.length, 1);
   assert.match(unlinked[0].reason, /unbound vercel deploy/);
 });
+
+test("shell rejects public flags with separated values even in a linked checkout", () => { const findings = findUnboundVercelInvocationsInShell("vercel link --yes --project conference-os-ata\nvercel -p conference-os\nvercel --public true\n", "linked-checkout.sh"); assert.equal(findings.length, 2); assert.deepEqual(findings.map((finding) => finding.argv), [["-p", "conference-os"], ["--public", "true"]]); });
 
 test("rehearse-install-upgrade uses link-then-deploy and is accepted", async () => {
   const source = await readFile(REHEARSE, "utf8");
