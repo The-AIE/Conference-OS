@@ -3,71 +3,22 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/*
- * seed-rcc-booths.ts
+/**
+ * Seed original fictional Orbital Assembly Hall inventory from
+ * prisma/seed-data/orbital-booth-inventory.csv (booth,floor,zone,status,note).
+ * Floors 1 and 2 use the original plaza.svg and loft.svg illustrations.
+ * There are 16 booths: 12 active and four retired demonstration records.
+ * Dimensions are illustrative; the CSV does not supply map coordinates.
  *
- * Seeds the real Raleigh Convention Center sponsor booth inventory (#287,
- * the data-population child of #276's venue booth-layout model) from
- * prisma/seed-data/rcc-booth-inventory.csv (columns booth,floor,zone,status,
- * note — 86 booths total, a sample inventory for the committed floor-plan
- * assets under public/venues/raleigh-convention-center/).
+ * Dry-run by default; --event-slug=<slug> is required, --apply writes.
+ * The venue name must match --venue-name (default Orbital Assembly Hall).
+ * Existing unrelated booth numbers abort the seed. Production writes require
+ * --i-know-this-is-production unless the disposable database stamp permits them.
+ * Re-runs preserve live assignments and organizer edits. Retirement is monotonic;
+ * retiring an assigned, held, or sponsor-linked space reports a conflict and
+ * exits non-zero without changing that space.
  *
- * Two layers, matching #276's model:
- *   1. VenueBoothLayout + VenueBooth — one reusable layout row per floor
- *      (3 = "Main Level", 4 = "Ballroom Level", matching the existing
- *      /public/venues/raleigh-convention-center/*.webp map images) on the
- *      venue named by --venue-name (default "Raleigh Convention Center",
- *      because the committed floor-plan assets and CSV belong to that venue).
- *   2. BoothSpace — instantiated onto the event named by --event-slug,
- *      provenance-linked back to its VenueBooth via sourceVenueBoothId.
- *      Active CSV rows become AVAILABLE; retired-prior-vintage rows
- *      (booths 89-92) become RETIRED so the numbering exists in the DB.
- *
- * SIZE DATA: the source CSV has no booth dimensions (booth/floor/zone/
- * status/note only — the cleaned floor-plan PDF is a visual reference, not
- * itself parsed for geometry this pass). sizeLabel uses '10x10', this
- * repo's own existing fallback for an unknown booth size (see
- * src/lib/venue-booth-layout.ts's planVenueBoothInstantiation, which already
- * falls back to the same value) — not a real measurement. Gap 1 (real
- * size data) is out of scope for #992; re-runs do not rewrite sizeLabel.
- *
- * RETIRED BOOTHS (89-92, status "retired-prior-vintage" in the CSV): seeded
- * as VenueBooth.archived = true and BoothSpace.status = RETIRED. Archived
- * templates are hard-excluded from future event instantiation.
- *
- * IDEMPOTENT: re-runs create missing rows and may archive / set RETIRED
- * plus geometry when a geometry payload is supplied. Archive is monotonic
- * (seed never unarchives an organizer-archived template). Live assignment
- * status on an active booth is never clobbered. Retiring a HELD/ASSIGNED
- * or sponsor-linked BoothSpace is a reported conflict: that row is left
- * unchanged, other rows still apply, and --apply exits non-zero.
- *
- * Dry-run by default (house convention — see docs/runbooks/
- * release-manager-protocol.md: "All mutating scripts default to dry-run
- * unless --apply is passed."); pass --apply to write.
- *
- * SAFETY GUARDS (added after cross-vendor review found the naive version
- * didn't fail closed on a wrong target):
- *   - If DATABASE_URL resolves to the protected production host, --apply
- *     refuses to run unless --i-know-this-is-production is also passed —
- *     mirrors this repo's existing protected-host convention
- *     (scripts/database-env-guard.mjs) rather than inventing a new one.
- *   - The resolved venue's name must match --venue-name (default "Raleigh
- *     Convention Center") — an unrelated --event-slug can no longer
- *     silently write RCC inventory onto a different venue.
- *   - If a floor's layout already exists and already has VenueBooth rows
- *     whose booth numbers aren't in this CSV (e.g. prisma/seed.ts's own
- *     placeholder "B-101"/"M-101"-style dev-seed booths on the same
- *     layout names), this script refuses to mix real and placeholder
- *     inventory and aborts with the conflicting numbers listed.
- *
- * Usage:
- *   npx tsx scripts/seed-rcc-booths.ts --event-slug=<slug>
- *   npx tsx scripts/seed-rcc-booths.ts --event-slug=<slug> --apply
- *   npx tsx scripts/seed-rcc-booths.ts --event-slug=<slug> --apply --i-know-this-is-production
- *
- * --event-slug is required. A missing or malformed slug exits 1 before
- * any database write. There is no default event.
+ * Usage: npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027 --venue-name="Example Hall"
  */
 
 import fs from 'node:fs';
@@ -84,23 +35,23 @@ import { isProductionDatabaseHost } from './database-env-guard.mjs';
 import { makeSeedBatch } from './seed-batch';
 import { isMainModule } from './lib/is-main.mjs';
 import {
-  activeRccBoothRows,
+  activeOrbitalBoothRows,
   applyBoothSpaceRetirementWrite,
-  desiredRccBooth,
-  groupRccBoothsByFloor,
-  parseRccBoothCsv,
+  desiredOrbitalBooth,
+  groupOrbitalBoothsByFloor,
+  parseOrbitalBoothCsv,
   planBoothSpaceSeedWrite,
   planVenueBoothSeedWrite,
-  rccBoothNotes,
-  RCC_UNKNOWN_SIZE_LABEL,
-  retiredRccBoothRows,
-} from '@/lib/rcc-booth-seed';
+  orbitalBoothNotes,
+  ORBITAL_UNKNOWN_SIZE_LABEL,
+  retiredOrbitalBoothRows,
+} from '@/lib/orbital-booth-seed';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CSV_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'rcc-booth-inventory.csv');
+const CSV_PATH = path.join(__dirname, '..', 'prisma', 'seed-data', 'orbital-booth-inventory.csv');
 
 const EVENT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const DEFAULT_VENUE_NAME = 'Raleigh Convention Center';
+const DEFAULT_VENUE_NAME = 'Orbital Assembly Hall';
 
 /**
  * Event slug from argv. Missing, blank, and non-slug values throw.
@@ -117,8 +68,8 @@ export function eventSlugFromArgv(argv: readonly string[]): string {
 
 /** Floor -> venue-level layout. Matches the two map images already committed. */
 const FLOOR_LAYOUTS: Record<number, { name: string; floorPlanUrl: string }> = {
-  3: { name: 'Main Level', floorPlanUrl: '/venues/raleigh-convention-center/main-level.webp' },
-  4: { name: 'Ballroom Level', floorPlanUrl: '/venues/raleigh-convention-center/ballroom-level.webp' },
+  1: { name: 'CSV Comet Plaza', floorPlanUrl: '/venues/orbital-assembly-hall/plaza.svg' },
+  2: { name: 'CSV Starlight Loft', floorPlanUrl: '/venues/orbital-assembly-hall/loft.svg' },
 };
 
 function jsonWrite(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
@@ -135,26 +86,26 @@ function parseArgs(argv: readonly string[]) {
   return { apply, iKnowThisIsProduction, eventSlug, venueName };
 }
 
-type RccPrisma = ReturnType<typeof createPrismaClient>;
+type OrbitalPrisma = ReturnType<typeof createPrismaClient>;
 
 /** Injected inputs for unit tests. Defaults preserve the CLI. */
-export type RunSeedRccBoothsOptions = {
+export type RunSeedOrbitalBoothsOptions = {
   argv?: readonly string[];
   env?: Record<string, string | undefined>;
-  createPrisma?: () => RccPrisma;
+  createPrisma?: () => OrbitalPrisma;
   log?: (message: string) => void;
   error?: (message: string) => void;
 };
 
 /**
- * Seed RCC booth inventory for one event.
+ * Seed Orbital booth inventory for one event.
  *
  * Returns the process exit code. The CLI assigns a non-zero code to
  * `process.exitCode`. A client is constructed only once this run needs one,
  * and any client created is disconnected on the way out.
  */
-export async function runSeedRccBooths(
-  options: RunSeedRccBoothsOptions = {},
+export async function runSeedOrbitalBooths(
+  options: RunSeedOrbitalBoothsOptions = {},
 ): Promise<number> {
   const argv = options.argv ?? process.argv.slice(2);
   const env = options.env ?? process.env;
@@ -163,7 +114,7 @@ export async function runSeedRccBooths(
   const { apply, iKnowThisIsProduction, eventSlug, venueName } = parseArgs(argv);
   const databaseUrl = env.DATABASE_URL;
   const createPrisma = options.createPrisma ?? (() => createPrismaClient(databaseUrl));
-  let client: RccPrisma | null = null;
+  let client: OrbitalPrisma | null = null;
   let exitCode = 0;
 
   try {
@@ -173,7 +124,7 @@ export async function runSeedRccBooths(
   } catch {
     // let Prisma surface the connection error below
   }
-  const seedBatch = makeSeedBatch('seed-rcc-booths');
+  const seedBatch = makeSeedBatch('seed-orbital-booths');
   log(`Target DB host: ${host || '(unknown — check DATABASE_URL)'}`);
   log(`Target event:   ${eventSlug}`);
   log(`Target venue:   ${venueName}`);
@@ -208,7 +159,7 @@ export async function runSeedRccBooths(
   }
 
   const csvText = fs.readFileSync(CSV_PATH, 'utf-8');
-  const { rows, malformed } = parseRccBoothCsv(csvText);
+  const { rows, malformed } = parseOrbitalBoothCsv(csvText);
 
   if (malformed.length > 0) {
     error(`🛑 ${malformed.length} malformed row(s) in ${CSV_PATH}:`);
@@ -219,8 +170,8 @@ export async function runSeedRccBooths(
     return 1;
   }
 
-  const active = activeRccBoothRows(rows);
-  const retired = retiredRccBoothRows(rows);
+  const active = activeOrbitalBoothRows(rows);
+  const retired = retiredOrbitalBoothRows(rows);
   log(`Parsed ${rows.length} booths from CSV: ${active.length} active, ${retired.length} retired.`);
   if (retired.length > 0) {
     log(
@@ -228,7 +179,7 @@ export async function runSeedRccBooths(
     );
   }
 
-  const byFloor = groupRccBoothsByFloor(rows);
+  const byFloor = groupOrbitalBoothsByFloor(rows);
   for (const floor of byFloor.keys()) {
     if (!FLOOR_LAYOUTS[floor]) {
       error(`🛑 No known layout mapping for floor ${floor}. Aborting.`);
@@ -261,7 +212,7 @@ export async function runSeedRccBooths(
     }
     if (venue.name.trim().toLowerCase() !== venueName.trim().toLowerCase()) {
       error(
-        `🛑 Event "${eventSlug}"'s venue is "${venue.name}", not "${venueName}". Refusing to seed RCC ` +
+        `🛑 Event "${eventSlug}"'s venue is "${venue.name}", not "${venueName}". Refusing to seed Orbital ` +
           'booth data onto an unrelated venue. Pass --venue-name=<actual name> only if you deliberately ' +
           'want that (e.g. testing against a differently-named venue row).'
       );
@@ -295,7 +246,7 @@ export async function runSeedRccBooths(
         layoutsReused += 1;
         log(`  Layout "${layout.name}" already exists (${layout.id}) — reusing, not overwriting.`);
 
-        // Fail loudly rather than silently mixing real RCC inventory with
+        // Fail loudly rather than silently mixing fictional Orbital inventory with
         // an unrelated seed's placeholder booths on the same layout name
         // (e.g. prisma/seed.ts's dev-bootstrap "B-101"/"M-101"-style rows).
         const csvBoothNumbers = new Set(floorRows.map((r) => r.boothNumber));
@@ -310,7 +261,7 @@ export async function runSeedRccBooths(
           error(
             `🛑 Layout "${layout.name}" (${layout.id}) already has ${foreign.length} venue booth(s) ` +
               `not in this CSV: ${foreign.slice(0, 10).join(', ')}${foreign.length > 10 ? ', …' : ''}. ` +
-              'Refusing to mix real RCC inventory with unrelated/placeholder booths on the same layout ' +
+              'Refusing to mix fictional Orbital inventory with unrelated/placeholder booths on the same layout ' +
               '— resolve the collision manually (e.g. remove the placeholder rows) before re-running.'
           );
           return 1;
@@ -323,7 +274,7 @@ export async function runSeedRccBooths(
               venueId: venue.id,
               name: layoutSpec.name,
               floorPlanUrl: layoutSpec.floorPlanUrl,
-              displayOrder: floor,
+              displayOrder: floor - 1,
             },
           });
           log(`  Created layout "${layout.name}" (${layout.id}).`);
@@ -334,7 +285,7 @@ export async function runSeedRccBooths(
 
       let displayOrder = 0;
       for (const row of floorRows) {
-        const desired = desiredRccBooth(row);
+        const desired = desiredOrbitalBooth(row);
         const layoutId = layout?.id ?? null;
 
         let venueBooth = layoutId
@@ -357,7 +308,7 @@ export async function runSeedRccBooths(
               data: {
                 layoutId,
                 boothNumber: row.boothNumber,
-                sizeLabel: RCC_UNKNOWN_SIZE_LABEL,
+                sizeLabel: ORBITAL_UNKNOWN_SIZE_LABEL,
                 displayOrder,
                 archived: desired.archived,
               },
@@ -412,9 +363,9 @@ export async function runSeedRccBooths(
               data: {
                 eventId: event.id,
                 boothNumber: row.boothNumber,
-                sizeLabel: RCC_UNKNOWN_SIZE_LABEL,
+                sizeLabel: ORBITAL_UNKNOWN_SIZE_LABEL,
                 mapUrl: layoutSpec.floorPlanUrl,
-                notes: rccBoothNotes(row),
+                notes: orbitalBoothNotes(row),
                 sourceVenueBoothId: venueBooth.id,
                 status: desired.boothSpaceStatus,
               },
@@ -523,7 +474,7 @@ export async function runSeedRccBooths(
 }
 
 if (isMainModule(import.meta.url)) {
-  runSeedRccBooths()
+  runSeedOrbitalBooths()
     .then((code) => {
       if (code !== 0) process.exitCode = code;
     })

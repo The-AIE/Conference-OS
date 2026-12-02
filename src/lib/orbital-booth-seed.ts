@@ -4,37 +4,37 @@
  */
 
 /**
- * Parse and group Raleigh Convention Center booth inventory without Prisma. The seed script is the
+ * Parse and group Orbital Assembly Hall booth inventory without Prisma. The seed script is the
  * only database caller.
  */
 
 import { splitCsvLine } from '@/lib/invite-lists';
 
-const RCC_BOOTH_CSV_HEADER = ['booth', 'floor', 'zone', 'status', 'note'] as const;
+const ORBITAL_BOOTH_CSV_HEADER = ['booth', 'floor', 'zone', 'status', 'note'] as const;
 
-export type RccBoothStatus = 'active' | 'retired-prior-vintage';
+export type OrbitalBoothStatus = 'active' | 'retired-prior-vintage';
 
-export type RccBoothRow = {
+export type OrbitalBoothRow = {
   /** 1-based line number in the source file, header is line 1. */
   lineNumber: number;
   boothNumber: string;
   floor: number;
   zone: string;
-  status: RccBoothStatus;
+  status: OrbitalBoothStatus;
   note: string | null;
 };
 
-export type RccBoothCsvMalformedRow = {
+export type OrbitalBoothCsvMalformedRow = {
   lineNumber: number;
   reason: string;
 };
 
-export type RccBoothCsvParseResult = {
-  rows: RccBoothRow[];
-  malformed: RccBoothCsvMalformedRow[];
+export type OrbitalBoothCsvParseResult = {
+  rows: OrbitalBoothRow[];
+  malformed: OrbitalBoothCsvMalformedRow[];
 };
 
-function isKnownStatus(value: string): value is RccBoothStatus {
+function isKnownStatus(value: string): value is OrbitalBoothStatus {
   return value === 'active' || value === 'retired-prior-vintage';
 }
 
@@ -68,7 +68,7 @@ function endsInsideQuotedField(line: string): boolean {
 }
 
 /**
- * Parse the RCC booth CSV. Blank lines are skipped; any row that fails to
+ * Parse the Orbital booth CSV. Blank lines are skipped; any row that fails to
  * parse cleanly is reported in `malformed` (by line number) rather than
  * thrown, so one bad row does not stop the whole file from seeding.
  *
@@ -77,13 +77,13 @@ function endsInsideQuotedField(line: string): boolean {
  * venue regardless of floor), reports every affected line as malformed
  * rather than silently accepting it — a real (albeit unlikely) booth
  * number collision would otherwise leave one `VenueBooth` row with no
- * `BoothSpace` ever pointing back to it (see `seed-rcc-booths.ts`'s
+ * `BoothSpace` ever pointing back to it (see `seed-orbital-booths.ts`'s
  * `eventId_boothNumber` uniqueness).
  */
-export function parseRccBoothCsv(csvText: string): RccBoothCsvParseResult {
+export function parseOrbitalBoothCsv(csvText: string): OrbitalBoothCsvParseResult {
   const lines = csvText.split(/\r?\n/);
   const headerLine = lines[0] ?? '';
-  const malformed: RccBoothCsvMalformedRow[] = [];
+  const malformed: OrbitalBoothCsvMalformedRow[] = [];
 
   if (endsInsideQuotedField(headerLine)) {
     return {
@@ -99,21 +99,21 @@ export function parseRccBoothCsv(csvText: string): RccBoothCsvParseResult {
 
   const headerFields = splitCsvLine(headerLine).map((f) => f.trim());
   const headerOk =
-    headerFields.length === RCC_BOOTH_CSV_HEADER.length &&
-    headerFields.every((f, i) => f === RCC_BOOTH_CSV_HEADER[i]);
+    headerFields.length === ORBITAL_BOOTH_CSV_HEADER.length &&
+    headerFields.every((f, i) => f === ORBITAL_BOOTH_CSV_HEADER[i]);
   if (!headerOk) {
     return {
       rows: [],
       malformed: [
         {
           lineNumber: 1,
-          reason: `Expected header "${RCC_BOOTH_CSV_HEADER.join(',')}", got "${headerLine}".`,
+          reason: `Expected header "${ORBITAL_BOOTH_CSV_HEADER.join(',')}", got "${headerLine}".`,
         },
       ],
     };
   }
 
-  const parsed: RccBoothRow[] = [];
+  const parsed: OrbitalBoothRow[] = [];
   const seenAtLine = new Map<string, number>();
 
   lines.forEach((line, index) => {
@@ -127,10 +127,10 @@ export function parseRccBoothCsv(csvText: string): RccBoothCsvParseResult {
     }
 
     const fields = splitCsvLine(line);
-    if (fields.length !== RCC_BOOTH_CSV_HEADER.length) {
+    if (fields.length !== ORBITAL_BOOTH_CSV_HEADER.length) {
       malformed.push({
         lineNumber,
-        reason: `Expected ${RCC_BOOTH_CSV_HEADER.length} columns, got ${fields.length}.`,
+        reason: `Expected ${ORBITAL_BOOTH_CSV_HEADER.length} columns, got ${fields.length}.`,
       });
       return;
     }
@@ -194,17 +194,17 @@ export function parseRccBoothCsv(csvText: string): RccBoothCsvParseResult {
 }
 
 /** Sellable/current-layout rows (`status: active` in the CSV). */
-export function activeRccBoothRows(rows: RccBoothRow[]): RccBoothRow[] {
+export function activeOrbitalBoothRows(rows: OrbitalBoothRow[]): OrbitalBoothRow[] {
   return rows.filter((r) => r.status === 'active');
 }
 
-export function retiredRccBoothRows(rows: RccBoothRow[]): RccBoothRow[] {
+export function retiredOrbitalBoothRows(rows: OrbitalBoothRow[]): OrbitalBoothRow[] {
   return rows.filter((r) => r.status === 'retired-prior-vintage');
 }
 
 /** Group rows by floor, preserving source (CSV) order within each floor. */
-export function groupRccBoothsByFloor(rows: RccBoothRow[]): Map<number, RccBoothRow[]> {
-  const byFloor = new Map<number, RccBoothRow[]>();
+export function groupOrbitalBoothsByFloor(rows: OrbitalBoothRow[]): Map<number, OrbitalBoothRow[]> {
+  const byFloor = new Map<number, OrbitalBoothRow[]>();
   for (const row of rows) {
     const list = byFloor.get(row.floor);
     if (list) {
@@ -217,7 +217,7 @@ export function groupRccBoothsByFloor(rows: RccBoothRow[]): Map<number, RccBooth
 }
 
 /** Human-readable BoothSpace.notes value combining zone + optional source note. */
-export function rccBoothNotes(row: RccBoothRow): string {
+export function orbitalBoothNotes(row: OrbitalBoothRow): string {
   return row.note ? `${row.zone} — ${row.note}` : row.zone;
 }
 
@@ -225,29 +225,29 @@ export function rccBoothNotes(row: RccBoothRow): string {
  * Use the same unknown-size fallback as planVenueBoothInstantiation until booth dimensions are
  * available.
  */
-export const RCC_UNKNOWN_SIZE_LABEL = '10x10';
+export const ORBITAL_UNKNOWN_SIZE_LABEL = '10x10';
 
-export type RccBoothSpaceStatus = 'AVAILABLE' | 'RETIRED';
+export type OrbitalBoothSpaceStatus = 'AVAILABLE' | 'RETIRED';
 
-export type RccBoothDesiredRow = {
+export type OrbitalBoothDesiredRow = {
   boothNumber: string;
   floor: number;
   archived: boolean;
-  boothSpaceStatus: RccBoothSpaceStatus;
+  boothSpaceStatus: OrbitalBoothSpaceStatus;
   notes: string;
   sizeLabel: string;
 };
 
 /** Map a CSV row onto the two-layer model: VenueBooth.archived + BoothSpace.status. */
-export function desiredRccBooth(row: RccBoothRow): RccBoothDesiredRow {
+export function desiredOrbitalBooth(row: OrbitalBoothRow): OrbitalBoothDesiredRow {
   const retired = row.status === 'retired-prior-vintage';
   return {
     boothNumber: row.boothNumber,
     floor: row.floor,
     archived: retired,
     boothSpaceStatus: retired ? 'RETIRED' : 'AVAILABLE',
-    notes: rccBoothNotes(row),
-    sizeLabel: RCC_UNKNOWN_SIZE_LABEL,
+    notes: orbitalBoothNotes(row),
+    sizeLabel: ORBITAL_UNKNOWN_SIZE_LABEL,
   };
 }
 
@@ -288,8 +288,8 @@ export function planVenueBoothSeedWrite(args: {
 }
 
 export type BoothSpaceSeedDecision =
-  | { action: 'create'; status: RccBoothSpaceStatus }
-  | { action: 'update'; status?: RccBoothSpaceStatus; geometry?: unknown }
+  | { action: 'create'; status: OrbitalBoothSpaceStatus }
+  | { action: 'update'; status?: OrbitalBoothSpaceStatus; geometry?: unknown }
   | { action: 'reuse' }
   | { action: 'conflict'; reason: string };
 
@@ -407,7 +407,7 @@ export async function applyBoothSpaceRetirementWrite(args: {
  */
 export function planBoothSpaceSeedWrite(args: {
   existing: BoothSpaceSeedExisting | null;
-  desired: { status: RccBoothSpaceStatus; geometry?: unknown };
+  desired: { status: OrbitalBoothSpaceStatus; geometry?: unknown };
 }): BoothSpaceSeedDecision {
   if (!args.existing) {
     return { action: 'create', status: args.desired.status };
@@ -424,7 +424,7 @@ export function planBoothSpaceSeedWrite(args: {
     };
   }
 
-  const updates: { status?: RccBoothSpaceStatus; geometry?: unknown } = {};
+  const updates: { status?: OrbitalBoothSpaceStatus; geometry?: unknown } = {};
 
   if (args.desired.status === 'RETIRED' && args.existing.status !== 'RETIRED') {
     updates.status = 'RETIRED';
