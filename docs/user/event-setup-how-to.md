@@ -60,31 +60,15 @@ Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
 
-Event pages, downloads, APIs and share images require a published/completed public event, an unlock cookie on a published/completed event, or event staff access. Shipped static assets remain public.
-Without staff or capability access, missing/unpublished/private-without-password events and unmapped custom domains return identical empty, non-cacheable 404s. Their access pages are also hidden. Published password prompts show only “Private event”, password instructions, “Access password” and “Continue”; no branding, social links, content, custom markup or trackers.
-Issued capabilities authorize only their resource, regardless of publication. They omit the event shell and trackers and never unlock neighboring pages. Tokenless group registration keeps the full shell; creating an order opens its management page without trackers. **View Schedule** returns to the full event site. Crossing these shell boundaries reloads the document. Shared-report and group-order management links **do not expire**. The table covers bearer access; owner/staff paths have separate authorization.
+Event pages, downloads, APIs and share images require published/completed public access, a password unlock on a published/completed event, or event staff access. Missing, unpublished, private-without-password and unmapped-domain requests return the same empty, non-cacheable 404 without staff/capability access. Shipped assets remain public. Password forms show generic instructions without branding or trackers.
 
-| Capability | Token | Checks | Visible resource |
-| --- | --- | --- | --- |
-| Invitation claim | 32 random bytes, base64url; stored SHA-256 | Shape/hash, event, suppression, prior registration, expiry **when set**. | Invitation, passes, questions. |
-| Sponsor comp claim | 32 random bytes, base64url; stored SHA-256 | Shape/hash, event, ALLOCATED/SENT state, expiry **when set**. | Comp claim, sponsor, pass, questions. |
-| Reviewer invitation | HMAC invitation | Signature/shape/TTL, event/reviewer, stored invitation ID, expiry, revocation and use. The page supports already-accepted invitations; the request gate rejects used invitations. | Acceptance. |
-| Reviewer queue | HMAC session cookie | Signature/TTL, event, reviewer not REMOVED. | Event and review queue. |
-| Group-seat invitation | Prisma `cuid()` default; no creation override | Lookup/event, unused, unrevoked, future `claimExpiresAt`, GROUP_RESERVED registration, ACTIVE order, PAID payment. | Seat claim, pass, questions. |
-| Group-order management | 32 random bytes, hex (`generateAccessToken()`) | `accessToken` and event ID. **No expiry, revocation or order-state admission check.** `claimExpiresAt` limits seat claims only. | Event name/date, order/payment state, purchaser email, seats, claim links. |
-| Media resources/download | UUID | Shape/lookup, event, APPROVED, not revoked. No expiry. | Press kit/downloads. |
-| Directory connect | 32 random bytes, base64url | Shape, active token, event, active owner registration; directory feature and viewer eligibility. No token expiry. | Event/connect flow; eligible registrants get a privacy-filtered card. |
-| Embedded schedule | 24 random bytes, base64url | Lookup, SCHEDULE kind, enabled, allowed origin/referrer host **or** IP CIDR, schedule not DRAFT. No expiry. | Generic title until authorized; then event title and published sessions within event dates. |
-| Shared report | Organizer: 32 random bytes, hex; schema default: `cuid()` | Lookup and resolved event slug. **No expiry/revocation check or `expiresAt` field.** | Event, stored report, promoter name/email, print control. |
-| Ticket confirmation | Event-bound HMAC | Signature/expiry/event, registration event and transfer generation. PENDING shows processing; only CONFIRMED shows ticket details. | Confirmation; contact/transfer controls check owner/capability separately. |
-| Phone verification/resend | Confirmation HMAC or authenticated owner; verification also requires SMS code | Event/registration, current transfer generation, rate limits, SMS consent, code hash/expiry. Resend checks configuration, consent and issuance limits. | Verification/resend result. |
-| Email verification | Random base64url; stored SHA-256 | GET loads event metadata and passes token; gate checks shape, event-scoped hash and future expiry. Action checks rate/BotID and token. | Outcome and confirmation link on success. |
-| Ticket transfer | 32 random bytes, base64url; stored SHA-256 | Shape/hash, event, expiry, transfers enabled, deadline, CONFIRMED, not checked in. | Transfer form or unavailable state. |
-| Completed transfer receipt | Original token, hashed | REGISTRATION_TRANSFERRED audit record and event-bound registration. No receipt expiry. | Receipt; cannot repeat transfer. |
+Capabilities retain their service checks on exact resource routes across every event status; they never unlock neighboring pages. Their documents omit event chrome and trackers; entering or leaving reloads the document. Tokenless group registration keeps the full shell; **View Schedule** restores it after group management. Signed-in registration offers optional karma using a registration ID; confirmation checks authenticated ownership. Karma URLs never carry confirmation bearers.
 
-Unsubscribe links and signed webhooks retain their separate checks.
-Without staff access, unpublished events refuse anonymous registration, group claims without an invitation token, volunteer interest, public pages (including save-the-date and notify), and demo previews, even with a previously issued password unlock. Media, media-partner and scholarship confirmation pages have application IDs or delivery flags, not bearer-token authorization, and also stay closed.
-Changing the event password invalidates earlier unlock cookies. When rate limiting is enabled, the form allows ten attempts per event/client address in fifteen minutes (shared database buckets in production; in-memory buckets locally, in tests and previews). Configure `EVENT_ACCESS_SECRET` (or `NEXTAUTH_SECRET` / `CLERK_SECRET_KEY`) outside development.
+**Group-order links have no expiry, revocation or order-state admission check; seat-claim expiry is separate. Shared reports have no expiry/revocation check or expiresAt field.** Media-resource, directory-connect and embed tokens also have no expiry check.
+
+Unsubscribe/webhook checks are separate. Unpublished events deny registration, volunteering, save-the-date/notify and demo pages even after a password unlock. Media, media-partner and scholarship application IDs or delivery flags are not capabilities.
+
+Password rotation invalidates unlocks. When enabled, limiting allows 10 attempts per event/address per 15 minutes: shared DB buckets in production, memory locally/tests/previews. Outside development configure EVENT_ACCESS_SECRET, NEXTAUTH_SECRET or CLERK_SECRET_KEY.
 
 ## Receive registration and CFP emails
 

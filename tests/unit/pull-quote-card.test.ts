@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     sessionPullQuote: { findFirst: mocks.findFirst },
-    event: { findUnique: mocks.eventFindUnique },
+    // All event fixtures here are published; individual fixtures supply visibility/password.
+    event: { findUnique: async (...args: unknown[]) => { const row = await mocks.eventFindUnique(...args); return row && { status: 'PUBLISHED', ...row }; } },
   },
 }));
 
@@ -46,7 +47,7 @@ function restoreEnv() {
 describe('quote-card-data API', () => {
   beforeEach(() => {
     mocks.findFirst.mockReset();
-    mocks.eventFindUnique.mockResolvedValue({ id: "event-one", slug: "event-one", status: "PUBLISHED", visibility: "PUBLIC", accessPasswordHash: null });
+    mocks.eventFindUnique.mockResolvedValue({ id: "event-one", slug: "event-one", visibility: "PUBLIC", accessPasswordHash: null });
   });
 
   it('classifies quote cards as password guarded (#528)', () => {
@@ -54,7 +55,7 @@ describe('quote-card-data API', () => {
   });
 
   it('denies gated events before reading quotes (#528)', async () => {
-    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
     mocks.findFirst.mockResolvedValue(null);
     const res = await getQuoteCardData(new NextRequest('http://localhost/api/public/quote-card-data?eventSlug=event-one&quoteId=quote-one'));
     expect(res.status).toBe(401);
@@ -195,7 +196,7 @@ describe('quote-card OG route', () => {
   });
 
   it('does not render private quote content when the data route denies access (#528)', async () => {
-    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
     mocks.fetch.mockImplementation(async (url: URL) => getQuoteCardData(new NextRequest(url)));
     const response = await getQuoteCard(new NextRequest(
       'https://events.example/api/og/quote-card?eventSlug=event-one&quoteId=quote-one',
@@ -205,7 +206,7 @@ describe('quote-card OG route', () => {
   });
 
   it('forwards only this event unlock and renders an uncacheable private card (#528)', async () => {
-    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
     mocks.findFirst.mockResolvedValue({ id: 'quote-one', quoteText: 'Published quote', status: 'PUBLISHED', session: { speakerName: 'Speaker', isPublished: true }, event: { slug: 'event-one', name: 'Event' } });
     mocks.fetch.mockImplementation(async (url: URL, init: RequestInit) => getQuoteCardData(new NextRequest(url, { headers: init.headers })));
     const name = eventAccessCookieName('event-one');

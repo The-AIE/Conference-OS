@@ -6,7 +6,8 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { issuePreferenceToken } from '@/lib/comm-preferences';
 import { issueConfirmationToken } from '@/lib/confirmation-token';
-import { issueEventAccessToken } from '@/lib/event-access';
+import { issueEventAccessToken as issuePasswordToken } from '@/lib/event-access';
+const issueEventAccessToken = (slug: string, now: number, env: NodeJS.ProcessEnv) => issuePasswordToken(slug, 'password-hash', now, env);
 import { issueCfpReviewerInviteToken, issueCfpReviewerSessionToken } from '@/lib/cfp-reviewer-invite';
 import { signSupportChatOwnership } from '@/lib/support-chat-session';
 import { issueTestModeToken } from '@/lib/test-mode-server';
@@ -24,7 +25,7 @@ const oauth = { eventSlug: 'event', clerkUserId: 'user' };
 const chains: [string, string[], string, (env: NodeJS.ProcessEnv) => string | null][] = [
   ['preferences', ['COMM_PREFERENCE_TOKEN_SECRET', 'CLERK_SECRET_KEY'], '', e => { for (const key of ['COMM_PREFERENCE_TOKEN_SECRET', 'CLERK_SECRET_KEY']) vi.stubEnv(key, e[key] ?? ''); return issuePreferenceToken('synthetic@example.invalid', new Date(1)); }],
   ['confirmation', ['CONFIRMATION_TOKEN_SECRET', ...shared], 'confirmation-token-dev-only', e => issueConfirmationToken('registration', 'event', 1, 100, e)],
-  ['event access', ['EVENT_ACCESS_SECRET', ...shared], 'event-access-dev-only', e => issueEventAccessToken('event', 'password-hash', 1, e)],
+  ['event access', ['EVENT_ACCESS_SECRET', ...shared], 'event-access-dev-only', e => issueEventAccessToken('event', 1, e)],
   ['CFP invite', ['CFP_REVIEWER_INVITE_SECRET', ...shared], 'cfp-reviewer-invite-dev-only', e => issueCfpReviewerInviteToken(reviewer, e).token],
   ['CFP session', ['CFP_REVIEWER_INVITE_SECRET', ...shared], 'cfp-reviewer-invite-dev-only', e => issueCfpReviewerSessionToken(reviewer, e).token],
   ['support chat', ['SUPPORT_CHAT_SECRET', ...shared], 'support-chat-dev-only', e => signSupportChatOwnership(['session'], 1, e)],

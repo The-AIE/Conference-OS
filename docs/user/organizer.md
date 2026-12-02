@@ -87,7 +87,7 @@ and the separately managed registration action are outside this link list.
   for delivery).
 - Reviewer score aggregates on the CFP detail panel exclude anyone who self-recused for a conflict of interest. The same panel lists active COI recusals (reviewer id + optional reason) so you can reassign or clear a mistaken recusal. Clearing a recusal is organizer-only and should include a short audit note when useful.
 - Build the schedule under **Schedule**, assigning sessions to rooms and times.
-- Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published. That state links to save-the-date while the event is `COMING_SOON` or `PUBLISHED`; anonymous visitors need a published public event to open either page.
+- Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published. That state links to the save-the-date signup while the event is `COMING_SOON` or `PUBLISHED`.
 - Check the public schedule and speaker pages after publication.
 
 ![ConferenceOS organizer schedule](../../public/help/images/1.0/organizer-schedule.jpg)

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { NextResponse, type NextRequest } from 'next/server';
-import { eventAccessCookieName, isEventAccessPath } from '@/lib/event-access';
+import { eventAccessCookieName, isEventAccessPath, eventTicketPath, eventCapabilityRoute } from '@/lib/event-access';
 import { resolvePublicEventAccess, resolveEventAccessReference, hasEventTicketAccess } from '@/lib/public-event-access';
 export { resolveEventAccessReference };
 /** Run before any event render, including RSC navigation and custom-domain rewrites. */
@@ -40,8 +40,11 @@ export async function enforceEventAccess(req: NextRequest, pathname = req.nextUr
     const capability = await hasEventTicketAccess(req, slug, pathname);
     if (capability || (match && isEventAccessPath(pathname, match[1]))) req.headers.set('x-event-shell', 'minimal');
     if (access.ok || capability || (access.status === 401 && match && isEventAccessPath(pathname, match[1]))) {
-      // Next's non-Flight fallback loads a document before committing the URL or page tree.
-      if (req.method === 'GET' && req.headers.get('rsc') === '1' && req.headers.has('next-router-state-tree') && req.headers.get('x-event-shell') === 'minimal')
+      // Next strips Flight headers in middleware; browser fetch destinations survive normalization.
+      // Block searchless route-tree caching too, before a bearer query can be applied.
+      if (req.method === 'GET' && req.headers.get('sec-fetch-mode') !== 'navigate' && !pathname.startsWith('/api/') && (req.headers.get('sec-fetch-dest') === 'empty' ||
+          (req.headers.get('rsc') === '1' && ['next-router-state-tree', 'next-router-prefetch', 'next-router-segment-prefetch'].some(header => req.headers.has(header)))) &&
+          (req.headers.get('x-event-shell') === 'minimal' || eventTicketPath(pathname, match?.[1] ?? slug) || eventCapabilityRoute(pathname)))
         return new NextResponse(null, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'private, no-store' } });
       return null;
     }

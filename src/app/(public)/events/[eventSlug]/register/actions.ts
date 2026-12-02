@@ -606,7 +606,7 @@ export async function createRegistration(
         confirmationToken,
         // Offer the account-scoped karma step only to signed-in registrants. For anonymous registrants,
         // postRegistrationPath goes straight to confirmation when a token was issued; without one it uses
-        // the karma route so the server can sign the confirmation URL.
+        // the karma route; confirmation still requires the owner when there is no capability.
         offerKarmaStep: currentUser !== null,
       },
     };
