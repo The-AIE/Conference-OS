@@ -1299,7 +1299,12 @@ export function assertTrustedPostApplyGate(doc) {
   assert.ok(downloadPost, "verify must download the trusted post-apply capture");
   const downloadWith =
     /** @type {{ with?: Record<string, unknown> }} */ (downloadPost).with ?? {};
-  assert.match(
+  if (doc.jobs.provision.outputs.pre_apply_id) {
+    assert.equal(downloadWith.name, undefined);
+    assert.equal(downloadWith["artifact-ids"], "${{ needs.apply.outputs.post_apply_id }}");
+    assert.equal(doc.jobs.apply.outputs.post_apply_id, "${{ steps.post_apply.outputs.artifact-id }}");
+    assert.equal(upload.id, "post_apply");
+  } else assert.match(
     String(downloadWith.name ?? ""),
     /neon-rehearsal-post-apply-/,
     "verify must download the neon-rehearsal-post-apply-* artifact"
@@ -1578,7 +1583,12 @@ export function assertLedgerAttestation(doc) {
   const downloadWith =
     /** @type {{ with?: Record<string, unknown> }} */ (downloadLedger).with ??
     {};
-  assert.match(
+  if (doc.jobs.provision.outputs.pre_apply_id) {
+    assert.equal(downloadWith.name, undefined);
+    assert.equal(downloadWith["artifact-ids"], "${{ needs.apply.outputs.ledger_id }}");
+    assert.equal(doc.jobs.apply.outputs.ledger_id, "${{ steps.ledger.outputs.artifact-id }}");
+    assert.equal(uploadLedger.id, "ledger");
+  } else assert.match(
     String(downloadWith.name ?? ""),
     /neon-rehearsal-ledger-/,
     "verify must download the neon-rehearsal-ledger-* artifact"

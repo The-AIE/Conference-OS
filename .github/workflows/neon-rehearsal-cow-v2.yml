@@ -1,137 +1,15 @@
 name: neon-rehearsal-cow
-
-# Trusted Neon branch create/rehearse/verify/delete for schema rehearsal
-# (#1437/#1442/#1526/#1529).
-#
-# SECRET SCOPE
-# ------------
-# NEON_API_KEY is a repository secret. Moving it into this reusable workflow
-# does NOT create a boundary: any same-repo PR workflow can still pass
-# `${{ secrets.NEON_API_KEY }}`. This callee therefore authenticates its
-# caller from GitHub-provided context (not spoofable inputs):
-#   * github.event_name must be pull_request_target
-#   * github.workflow_ref must be neon-schema-rehearsal.yml@refs/heads/{main,release}
-#     (github.workflow_ref names the CALLER, not this callee)
-#   * github.job must be provision or cleanup
-# A pull_request / push / workflow_dispatch / other-YAML caller is refused
-# before the key is placed in any step env.
-#
-# FIVE JOBS (#1529)
-# -----------------
-# `provision` interpolates NEON_API_KEY only in the create step, on a
-# runner that never checks out PR code and never runs prisma generate /
-# vitest of the PR tree. Create runs the trusted resources CLI, which
-# writes DATABASE_URL to GITHUB_ENV and does not publish. A key-free
-# process then awaits initializeRehearsalChild. Capture of the clean
-# pre-apply schema stays on this runner. Only the later publish step
-# writes `outputs.database_url` (masked; gzip+base64 so GitHub's masker
-# does not replace the job output with ***). That URI is not the project
-# key. `cleanup` deletes the branch for both operation=create and
-# operation=delete by the same resources CLI. Job env has no NEON_API
-# override: the CLI refuses one.
-# `apply` is a fresh runner that never executes PR code: trusted
-# checkout of github.workflow_sha, npm ci --ignore-scripts, PR
-# `prisma/migrations/**` overlaid as git *data* (not a merge-ref
-# checkout, not PR package.json / generators / postinstall), then
-# the pending PR migration LEDGER is attested from a trusted git
-# object diff (HEAD / github.workflow_sha .. refs/pr-merge, --raw so
-# mode + blob OID are visible), fail closed if schema.prisma changed
-# with an empty added set, if an already-applied migration is edited
-# or deleted, if prisma/migrations changed with nothing to apply, if
-# an allowlisted migration path is not a regular blob (100644), or if
-# overlaid bytes do not match the recorded PR blob OID. Every
-# migration.sql / migration_lock.toml production consumes (enumerated
-# from refs/pr-merge, not just the changed set) is rejected if a
-# `.gitattributes` sets a working-tree-conversion attribute
-# (ident/filter/text/eol/crlf/working-tree-encoding) on it, so
-# production cannot check out different bytes than the gate tested.
-# Trusted
-# `prisma migrate deploy`, every pending name required recorded
-# applied in `_prisma_migrations`, and a trusted post-apply schema
-# capture whose CONTENTS are non-empty. It receives DATABASE_URL
-# only — never NEON_API_KEY. Schema-bytes equality alone is not
-# the gate: a schema-changing PR with no migration file is a
-# no-op deploy and must fail at ledger attestation. The pending
-# set is never filesystem-minus-live (that misses edits/deletes
-# of already-applied migrations).
-# `rehearse` is a fresh runner: PR merge-ref checkout, npm ci, prisma
-# generate, migrate, vitest. It receives DATABASE_URL only — never
-# NEON_API_KEY. Its DB-state claims are NOT the gate (this runner is
-# PR-tainted). Rollback does not run here.
-# `verify` is a fresh runner that never executed PR code: trusted
-# checkout of the rollback helper from github.workflow_sha, plus the
-# pre-apply capture from provision, the post-apply capture from
-# apply, and the attested pending ledger. BEFORE rollback it requires
-# the live COW-branch schema to equal the trusted post-apply capture
-# AND the live `_prisma_migrations` delta to equal the attested
-# pending set (fail closed on a no-op / tampered apply / empty
-# capture). Only then does it roll back to the clean baseline
-# (schema AND ledger). It receives DATABASE_URL only. npm ci
-# --ignore-scripts (sparse checkout has no postinstall hook script).
-# `cleanup` is a fresh runner that never executed PR code; it holds
-# NEON_API_KEY, deletes by a namespaced name recomputed from GitHub
-# context (cow/pr-<n>-<run>), and must not consume job outputs.
-# Its job-level if is always() AND same-repo — never a bare always().
-# Schema gating lives on the caller (detect-prisma-paths is not a job
-# in this callee; referencing it here would not parse).
-#
-# PR CODE + CREDENTIAL
-# --------------------
-# Rehearsal checks out the PR merge ref in the `rehearse` job only.
-# That job never receives NEON_API_KEY. Fork PRs are refused as the
-# first step of every job that holds the key or deletes (fail closed,
-# never skipped) so a privileged pull_request_target run never
-# provisions a Neon branch for untrusted code. Same-repo PRs keep the
-# merge-ref checkout; this workflow does not set allow-unsafe-pr-checkout.
-#
-# PINNED VERIFIERS
-# ----------------
-# schema-diff-guard.mjs is copied from github.workflow_sha into
-# $RUNNER_TEMP in `apply` (against overlaid PR SQL as data) and in
-# `rehearse` before the PR checkout. Destructive SQL is evaluated from
-# the pinned copy against the PR migrations as input, before npm ci in
-# rehearse (before any PR code executes) and before trusted migrate
-# deploy in apply.
-# neon-rehearsal-rollback.mjs capture runs in `provision` (trusted tree,
-# clean baseline, before any PR code) and in `apply` (trusted post-apply
-# after trusted migrate deploy). attest-pending-ledger runs in `apply`
-# before deploy from `git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge`
-# (trusted git, PR ref as data; mode + dst blob OID); accepted
-# migration.sql / migration_lock.toml must be regular blobs (100644).
-# assert-overlay-blob-oids binds overlaid bytes to those OIDs before
-# deploy. assert-ledger-applied runs after deploy and again in `verify`
-# (and re-asserts the persisted OID set). assert-live-matches, rollback,
-# and restore-ledger run in `verify` from github.workflow_sha on a runner
-# that never executed PR code, so $RUNNER_TEMP / $GITHUB_PATH cannot
-# have been swapped by the PR. Empty captures fail closed
-# (assert-capture-nonempty).
-#
-# BASELINE DATA (precondition, not an assumption)
-# -----------------------------------------------
-# schema-rehearsal-baseline must be scrubbed / schema-only. PR code gets
-# owner access to everything cloned into the child. Unique child-role
-# passwords protect the parent password; they do NOT protect cloned data.
-# Before PR code runs, provision either confirms schema-rehearsal-baseline
-# is a Neon protected branch (child roles get unique passwords) or resets
-# neondb_owner on the child. Cleanup deletes the namespaced branch even on
-# failure; a failed delete fails the job. Two success cases: a selected
-# branch (one name match) is deleted and then requires an HTTP 404
-# readback; a branch absent from both complete inventories is not deleted
-# and succeeds with readbackStatus null. That null readback is the
-# delete-only receipt after cleanup when there was no branch id to read
-# back. Delete never takes an arbitrary branch id — it resolves
-# cow/pr-<pr>-<run> only.
-#
-# SHA PIN
-# -------
-# Callers must pin this file at a 40-hex commit SHA, not @main. The
-# cow-guard checkout uses github.repository / github.workflow_sha.
-# github.workflow_sha is the caller workflow's commit — the github context
-# is always the caller (GitHub reusable-workflow docs). job.workflow_sha,
-# job.workflow_repository, and job.workflow_file_path do not exist
-# (actionlint). Same-repo reusable workflow, so github.repository is this
-# repo; the trusted caller is only main/release.
-
+# Additive v2: callers remain pinned to v1 until this file lands on main.
+# provision/apply/verify/cleanup use trusted code; only rehearse checks out PR code.
+# The caller is authenticated before Neon secrets enter a step. Forks are refused.
+# The baseline must be scrubbed/schema-only: PR code owns the disposable child DB.
+# PR generators/tests run inside a separate Docker container with only the checkout
+# read-only mount and two explicit environment variables. No runner temp/home/socket/PID
+# namespace or artifact credentials cross that boundary; do not use a job container
+# (the runner injects runtime credentials into job containers).
+# Trusted uploads publish immutable artifact IDs and archive digests as job outputs.
+# verify downloads those IDs, checks producer digests, then extracts and verifies.
+# Cleanup resolves the child name from trusted context, never from PR output.
 on:
   workflow_call:
     inputs:
@@ -159,6 +37,8 @@ jobs:
     timeout-minutes: 30
     outputs:
       database_url: ${{ steps.publish.outputs.database_url }}
+      pre_apply_id: ${{ steps.pre_apply.outputs.artifact-id }}
+      pre_apply_digest: ${{ steps.pre_apply.outputs.artifact-digest }}
     env:
       NEON_DB_NAME: neondb
       NEON_ROLE_NAME: neondb_owner
@@ -340,6 +220,7 @@ jobs:
           node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-rollback"
 
       - name: Upload pre-apply schema capture
+        id: pre_apply
         if: inputs.operation == 'create'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -405,6 +286,11 @@ jobs:
           retention-days: 1
 
   apply:
+    outputs:
+      post_apply_id: ${{ steps.post_apply.outputs.artifact-id }}
+      post_apply_digest: ${{ steps.post_apply.outputs.artifact-digest }}
+      ledger_id: ${{ steps.ledger.outputs.artifact-id }}
+      ledger_digest: ${{ steps.ledger.outputs.artifact-digest }}
     name: Neon COW apply
     needs: provision
     if: inputs.operation == 'create'
@@ -637,6 +523,7 @@ jobs:
           node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-post-apply"
 
       - name: Upload post-apply schema capture
+        id: post_apply
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
@@ -645,6 +532,7 @@ jobs:
           retention-days: 1
 
       - name: Upload pending migration ledger
+        id: ledger
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}
@@ -653,6 +541,8 @@ jobs:
           retention-days: 1
 
   rehearse:
+    permissions:
+      contents: read
     name: Neon COW rehearse
     needs: [provision, apply]
     if: inputs.operation == 'create'
@@ -730,7 +620,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
-          cache: npm
 
       - name: Reject destructive SQL in committed migrations
         env:
@@ -768,33 +657,25 @@ jobs:
           console.log(`Scanned ${result.scanned.length} migration(s); no destructive SQL.`);
           EOF
 
-      # ignore-scripts: PR lifecycle scripts must not run. This job has
-      # DATABASE_URL (throwaway branch, unique role password) only.
-      - run: npm ci --ignore-scripts
-      - run: npx prisma generate
-
-      - name: Apply migrations on rehearsal branch
+      - name: Run PR checks without runner credentials
         run: |
           set -euo pipefail
-          echo "Running prisma migrate deploy against rehearsal branch (mirrors scripts/build.mjs prod path)..."
-          # Redirect prisma progress; do not echo env. DATABASE_URL is masked.
+          STOP=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$STOP"
+          trap 'echo "::$STOP::"' EXIT
+          docker run --rm -i --cap-drop=ALL --security-opt=no-new-privileges \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" --workdir /work \
+            --env DATABASE_URL --env NODE_OPTIONS \
+            node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e \
+            bash -euo pipefail <<'PR_CHECKS'
+          cp -R --no-preserve=ownership /source/. /work/
+          git config --global --add safe.directory /work
+          npm ci --ignore-scripts
+          npx prisma generate
           npx prisma migrate deploy
-          echo "Verifying zero schema drift on rehearsal branch..."
-          # Prisma 7 renamed these: the live database is now read via the
-          # config file (--from-config-datasource) rather than the schema's
-          # datasource block, which no longer carries a url, and
-          # --to-schema-datamodel is now just --to-schema.
-          npx prisma migrate diff \
-            --from-config-datasource \
-            --to-schema prisma/schema.prisma \
-            --exit-code
-          echo "migrate deploy + zero-drift verify OK"
-
-      - name: Run unit tests against rehearsal branch
-        run: |
-          set -euo pipefail
-          echo "Running vitest with DATABASE_URL pointed at the Neon rehearsal branch..."
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
           npx vitest run --reporter=verbose
+          PR_CHECKS
 
   verify:
     name: Neon COW verify
@@ -878,24 +759,59 @@ jobs:
       # deps (prisma, pg), not git hooks.
       - run: npm ci --ignore-scripts
 
+      - name: Require trusted artifact IDs
+        env:
+          PRE_ID: ${{ needs.provision.outputs.pre_apply_id }}
+          POST_ID: ${{ needs.apply.outputs.post_apply_id }}
+          LEDGER_ID: ${{ needs.apply.outputs.ledger_id }}
+        run: |
+          set -euo pipefail
+          for id in "$PRE_ID" "$POST_ID" "$LEDGER_ID"; do
+            [[ "$id" =~ ^[1-9][0-9]*$ ]] || exit 1
+          done
       - name: Download pre-apply schema capture
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: neon-rehearsal-pre-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/rehearsal-rollback
+          path: ${{ runner.temp }}/rehearsal-rollback/archive
 
+          artifact-ids: ${{ needs.provision.outputs.pre_apply_id }}
+          digest-mismatch: error
+          skip-decompress: true
       - name: Download post-apply schema capture
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/rehearsal-post-apply
+          path: ${{ runner.temp }}/rehearsal-post-apply/archive
 
+          artifact-ids: ${{ needs.apply.outputs.post_apply_id }}
+          digest-mismatch: error
+          skip-decompress: true
       - name: Download pending migration ledger
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/rehearsal-ledger
+          path: ${{ runner.temp }}/rehearsal-ledger/archive
 
+          artifact-ids: ${{ needs.apply.outputs.ledger_id }}
+          digest-mismatch: error
+          skip-decompress: true
+      - name: Check producer digests before extracting evidence
+        env:
+          PRE_APPLY: ${{ needs.provision.outputs.pre_apply_digest }}
+          POST_APPLY: ${{ needs.apply.outputs.post_apply_digest }}
+          LEDGER: ${{ needs.apply.outputs.ledger_digest }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, os, pathlib, re, zipfile
+          for key, directory in [('PRE_APPLY', 'rehearsal-rollback'), ('POST_APPLY', 'rehearsal-post-apply'), ('LEDGER', 'rehearsal-ledger')]:
+              expected = os.environ[key]
+              root = pathlib.Path(os.environ['RUNNER_TEMP']) / directory
+              archives = list((root / 'archive').iterdir())
+              if not re.fullmatch(r'[0-9a-f]{64}', expected) or len(archives) != 1 or not archives[0].is_file():
+                  raise SystemExit('Missing trusted archive or producer digest')
+              if hashlib.sha256(archives[0].read_bytes()).hexdigest() != expected:
+                  raise SystemExit('Trusted producer digest mismatch')
+              with zipfile.ZipFile(archives[0]) as archive:
+                  archive.extractall(root)
+          PYTHON
       - name: Require trusted capture contents are non-empty
         env:
           PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs

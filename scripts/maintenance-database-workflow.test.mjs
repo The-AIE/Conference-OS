@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +60,7 @@ function assertV2ActionsAndSecrets(doc) {
   assert.deepEqual(doc.permissions, permissions);
   const artifacts = {};
   for (const [id, job] of Object.entries(doc.jobs)) {
-    assert.deepEqual(job.permissions ?? doc.permissions, permissions);
+    assert.deepEqual(job.permissions ?? doc.permissions, id === "rehearse" ? { contents: "read" } : permissions);
     artifacts[id] = [];
     for (const step of job.steps) {
       const action = step.uses?.split("@")[0];
@@ -67,7 +68,7 @@ function assertV2ActionsAndSecrets(doc) {
       const download = action === "actions/download-artifact";
       assert.equal(step.uses, `${action}@${download ? "9000827ccba6bdab643e8b6fd33ac0654aef8333" : "cf430e030ddbb5b0abf93d22962f4752f3646cd9"}`);
       assert.deepEqual(Object.keys(step.with).sort(), download
-        ? ["name", "path"] : ["if-no-files-found", "name", "path", "retention-days"]);
+        ? ["artifact-ids", "digest-mismatch", "path", "skip-decompress"] : ["if-no-files-found", "name", "path", "retention-days"]);
       artifacts[id].push(download ? "download" : "upload");
     }
   }
@@ -171,4 +172,107 @@ test("v2 rehearsal history contract rejects shallow checkout and persistent cred
     Object.assign(checkout.with, patch);
     assert.throws(() => assertRehearsalHistory(doc));
   }
+});
+
+const containerCommand = `docker run --rm -i --cap-drop=ALL --security-opt=no-new-privileges \\
+  --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" --workdir /work \\
+  --env DATABASE_URL --env NODE_OPTIONS \\
+  node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e \\
+  bash -euo pipefail <<'PR_CHECKS'`;
+function assertIsolatedPrExecution(doc) {
+  const job = doc.jobs.rehearse;
+  for (const scope of [doc, job]) for (const key of ["defaults", "container", "services"]) assert.equal(scope[key], undefined);
+  assert.equal(doc.env, undefined);
+  assert.equal(job.steps.length, 7);
+  assert.deepEqual(job.permissions, { contents: "read" });
+  assert.equal(job.outputs, undefined);
+  assert.deepEqual(job.env, { DATABASE_URL: "${{ needs.provision.outputs.database_url }}", NODE_OPTIONS: "--max-old-space-size=6144" });
+  assert.equal(job.container, undefined);
+  const executions = job.steps.filter(step => /npm ci|npx |vitest/.test((step.run ?? "").split("\n").filter(line => !line.trim().startsWith("#")).join("\n")));
+  assert.equal(executions.length, 1, "all PR execution must share the isolated container");
+  const execution = executions[0];
+  assert.deepEqual(Object.keys(execution).sort(), ["name", "run"]);
+  const [prefix, body, suffix] = execution.run.split(/\nPR_CHECKS\n/);
+  assert.equal(suffix, undefined);
+  assert.equal(body, "");
+  const [host, commands] = prefix.split(`${containerCommand}\n`);
+  assert.equal(host, 'set -euo pipefail\nSTOP=$(cat /proc/sys/kernel/random/uuid)\necho "::stop-commands::$STOP"\ntrap \'echo "::$STOP::"\' EXIT\n');
+  assert.equal(commands, "cp -R --no-preserve=ownership /source/. /work/\ngit config --global --add safe.directory /work\nnpm ci --ignore-scripts\nnpx prisma generate\nnpx prisma migrate deploy\nnpx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code\nnpx vitest run --reporter=verbose");
+  for (const step of job.steps) {
+    assert.equal(step.with?.cache, undefined, "no post-job cache executes after PR code");
+    assert.doesNotMatch(JSON.stringify(step.env ?? {}), /ACTIONS_|TOKEN|secrets\./);
+    assert.deepEqual(step.env, step.name === "Reject destructive SQL in committed migrations" ? { PINNED_DIFF_GUARD: "${{ runner.temp }}/schema-diff-guard.mjs" } : undefined);
+    assert.equal(step.shell, undefined);
+    assert.equal(step["working-directory"], undefined);
+    if (step.uses) assert.match(step.uses, /^actions\/(checkout|setup-node)@/);
+    // These reviewed host scripts only decode the child URL, copy the trusted
+    // verifier, and inspect SQL as data. Any new host execution needs review.
+    if (step.run && step !== execution) assert.equal(createHash("sha256").update(step.run).digest("hex"), {
+      "Decode throwaway DATABASE_URL": "d9456f0fd699677d9acd11d6522e0882fc1ced79f3c5df84da910d902129fe7c",
+      "Pin verifiers off the PR tree": "d0e1c2e3f186e302fbd5515c63803d116b0757d936b0adb7376f5cb36899a167",
+      "Reject destructive SQL in committed migrations": "08bf20d910abb2a1d3eb5d95d6504d3ed6622c719262d3fc0c107be28b135b87",
+    }[step.name]);
+  }
+}
+const transfers = [["provision", "pre_apply", "rehearsal-rollback"], ["apply", "post_apply", "rehearsal-post-apply"], ["apply", "ledger", "rehearsal-ledger"]];
+function assertEvidenceBinding(doc) {
+  const steps = doc.jobs.verify.steps;
+  const downloads = steps.filter(step => step.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(downloads.length, 3);
+  const ids = steps.find(step => step.name === "Require trusted artifact IDs");
+  assert.ok(ids && steps.indexOf(ids) < steps.indexOf(downloads[0]));
+  assert.deepEqual(ids.env, { PRE_ID: "${{ needs.provision.outputs.pre_apply_id }}", POST_ID: "${{ needs.apply.outputs.post_apply_id }}", LEDGER_ID: "${{ needs.apply.outputs.ledger_id }}" });
+  for (const [index, [producer, id, directory]] of transfers.entries()) {
+    const output = doc.jobs[producer].outputs;
+    const upload = doc.jobs[producer].steps.find(step => step.id === id);
+    assert.ok(upload?.uses.startsWith("actions/upload-artifact@"));
+    for (const field of ["id", "digest"]) assert.equal(output[`${id}_${field}`], `\${{ steps.${id}.outputs.artifact-${field} }}`);
+    assert.deepEqual(downloads[index].with, { "artifact-ids": `\${{ needs.${producer}.outputs.${id}_id }}`, "digest-mismatch": "error", "skip-decompress": true, path: `\${{ runner.temp }}/${directory}/archive` });
+  }
+  const check = steps.find(step => step.name === "Check producer digests before extracting evidence");
+  assert.ok(check);
+  assert.ok(steps.indexOf(check) > steps.indexOf(downloads[2]));
+  assert.ok(steps.indexOf(check) < steps.findIndex(step => step.name === "Require trusted capture contents are non-empty"));
+  for (const [producer, id] of transfers) assert.equal(check.env[id.toUpperCase()], `\${{ needs.${producer}.outputs.${id}_digest }}`);
+}
+test("v2 PR processes have no runner artifact authority and evidence binds trusted uploads", () => {
+  const doc = load(workflow); assertIsolatedPrExecution(doc); assertEvidenceBinding(doc);
+});
+test("v2 rejects host execution, credential forwarding, host mounts and evidence substitution", () => {
+  const original = load(workflow);
+  const mutations = [
+    doc => { doc.jobs.rehearse.steps.push({ run: "npx vitest run" }); },
+    doc => { doc.jobs.rehearse.steps[0].run += "\nnode untrusted.js"; },
+    doc => { doc.jobs.rehearse.defaults = { run: { shell: "untrusted {0}" } }; },
+    doc => { doc.jobs.rehearse.steps[0].env = { BASH_ENV: "/work/untrusted.sh" }; },
+    doc => { doc.jobs.rehearse.env.NODE_OPTIONS = "--require /work/untrusted.js"; },
+    doc => { doc.jobs.rehearse.steps.find(s => s.run?.includes("docker run")).run = "npx prisma generate"; },
+    doc => { const step = doc.jobs.rehearse.steps.find(s => s.run?.includes("docker run")); step.run = step.run.replace(",readonly", ""); },
+    ...["--env ACTIONS_RUNTIME_TOKEN", "--env-file /tmp/credentials", "--volume /:/host", "--pid=host", "--privileged", "--network=host"].map(flag => doc => {
+      const step = doc.jobs.rehearse.steps.find(s => s.run?.includes("docker run")); step.run = step.run.replace("docker run", `docker run ${flag}`);
+    }),
+    doc => { doc.jobs.rehearse.permissions.actions = "write"; },
+    ...["artifact-ids", "digest-mismatch", "skip-decompress"].map(key => doc => { delete doc.jobs.verify.steps.find(s => s.uses?.startsWith("actions/download-artifact@")).with[key]; }),
+    doc => { doc.jobs.provision.outputs.pre_apply_id = "${{ needs.rehearse.outputs.id }}"; },
+    doc => { doc.jobs.verify.steps.find(s => s.name === "Check producer digests before extracting evidence").env.LEDGER = ""; },
+  ];
+  for (const mutate of mutations) { const doc = structuredClone(original); mutate(doc); assert.throws(() => { assertIsolatedPrExecution(doc); assertEvidenceBinding(doc); }); }
+});
+test("v2 extracts only archives matching the trusted producer digest", (t) => {
+  const step = load(workflow).jobs.verify.steps.find(s => s.name === "Check producer digests before extracting evidence");
+  assert.ok(step);
+  const root = mkdtempSync(path.join(tmpdir(), "cos-evidence-")); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const setup = `import hashlib, os, pathlib, zipfile\nr=pathlib.Path(os.environ['RUNNER_TEMP'])\nfor name in ['rehearsal-rollback','rehearsal-post-apply','rehearsal-ledger']:\n p=r/name/'archive'; p.mkdir(parents=True, exist_ok=True)\n with zipfile.ZipFile(p/'evidence.zip','w') as z: z.writestr(zipfile.ZipInfo('capture.txt'),'trusted capture')\nprint(hashlib.sha256((p/'evidence.zip').read_bytes()).hexdigest())`;
+  const digest = execFileSync("python3", ["-c", setup], { env: { ...process.env, RUNNER_TEMP: root } }).toString().trim();
+  const run = patch => execFileSync("bash", ["-euo", "pipefail", "-c", step.run], { env: { ...process.env, RUNNER_TEMP: root, PRE_APPLY: digest, POST_APPLY: digest, LEDGER: digest, ...patch }, stdio: "pipe" });
+  for (const bad of ["", "0".repeat(64)]) assert.throws(() => run({ PRE_APPLY: bad }));
+  assert.equal(existsSync(path.join(root, "rehearsal-rollback/capture.txt")), false);
+  run({});
+  for (const [, , directory] of transfers) assert.equal(readFileSync(path.join(root, directory, "capture.txt"), "utf8"), "trusted capture");
+});
+test("v2 missing or malformed artifact IDs cannot fall back to downloading by name", () => {
+  const step = load(workflow).jobs.verify.steps.find(s => s.name === "Require trusted artifact IDs");
+  const run = patch => execFileSync("bash", ["-euo", "pipefail", "-c", step.run], { env: { PRE_ID: "1", POST_ID: "2", LEDGER_ID: "3", ...patch }, stdio: "pipe" });
+  run({});
+  for (const key of ["PRE_ID", "POST_ID", "LEDGER_ID"]) for (const value of ["", "0", "1,2", "1junk"]) assert.throws(() => run({ [key]: value }));
 });
