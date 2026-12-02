@@ -16,8 +16,7 @@ const githubHeadingAnchor = (heading) => heading
   .toLowerCase()
   .replace(/[`*_~]/g, "")
   .replace(/[^\p{L}\p{N}\s-]/gu, "")
-  .replace(/\s+/g, "-")
-  .replace(/-+/g, "-");
+  .replace(/ /g, "-");
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.name === "archive" ? [] : entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
