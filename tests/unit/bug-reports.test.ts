@@ -506,7 +506,7 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(
         isGitHubBugReportConfigured({
           GITHUB_BUGREPORT_TOKEN: 'placeholder',
-          GITHUB_BUGREPORT_REPO: 'mrhinkle/conference-os',
+          GITHUB_BUGREPORT_REPO: 'The-AIE/Conference-OS',
         })
       ).toBe(false);
       expect(
@@ -518,7 +518,7 @@ describe('bug reports (#291 / #292 core)', () => {
       expect(
         isGitHubBugReportConfigured({
           GITHUB_BUGREPORT_TOKEN: 'ghp_real',
-          GITHUB_BUGREPORT_REPO: 'mrhinkle/conference-os',
+          GITHUB_BUGREPORT_REPO: 'The-AIE/Conference-OS',
         })
       ).toBe(true);
     });
@@ -541,7 +541,7 @@ describe('bug reports (#291 / #292 core)', () => {
       const fetchImpl = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({
-          html_url: 'https://github.com/mrhinkle/conference-os/issues/99',
+          html_url: 'https://github.com/The-AIE/Conference-OS/issues/99',
           number: 99,
         }),
       });
@@ -549,20 +549,20 @@ describe('bug reports (#291 / #292 core)', () => {
       const result = await createGitHubIssueFromBugReport(sampleRow(), {
         env: {
           GITHUB_BUGREPORT_TOKEN: 'ghp_test_token',
-          GITHUB_BUGREPORT_REPO: 'mrhinkle/conference-os',
+          GITHUB_BUGREPORT_REPO: 'The-AIE/Conference-OS',
         },
         fetchImpl: fetchImpl as unknown as typeof fetch,
       });
 
       expect(result).toEqual({
         ok: true,
-        url: 'https://github.com/mrhinkle/conference-os/issues/99',
+        url: 'https://github.com/The-AIE/Conference-OS/issues/99',
         number: 99,
       });
       expect(fetchImpl).toHaveBeenCalledOnce();
       const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
       expect(url).toBe(
-        'https://api.github.com/repos/mrhinkle/conference-os/issues'
+        'https://api.github.com/repos/The-AIE/Conference-OS/issues'
       );
       expect(init.method).toBe('POST');
       const body = JSON.parse(String(init.body)) as {
@@ -663,7 +663,7 @@ describe('bug reports (#291 / #292 core)', () => {
       const fetchImpl = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => ({
-          html_url: 'https://github.com/mrhinkle/conference-os/issues/100',
+          html_url: 'https://github.com/The-AIE/Conference-OS/issues/100',
           number: 100,
         }),
       });
@@ -673,7 +673,7 @@ describe('bug reports (#291 / #292 core)', () => {
         {
           env: {
             GITHUB_BUGREPORT_TOKEN: 'ghp_test_token',
-            GITHUB_BUGREPORT_REPO: 'mrhinkle/conference-os',
+            GITHUB_BUGREPORT_REPO: 'The-AIE/Conference-OS',
           },
           fetchImpl: fetchImpl as unknown as typeof fetch,
         }

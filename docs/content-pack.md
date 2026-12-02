@@ -169,7 +169,10 @@ repo. The other parsed sections in that file match their parsers.
 The pack's site chrome file uses the #392 chrome schema
 (`parseSiteChromeJson`). Unknown chrome fields fail. Image paths inside
 chrome are not existence-checked, the same as a direct `SITE_CHROME_CONFIG`
-file.
+file. The bundled `config/examples/site-chrome.example.json` is separately
+checked by `tests/unit/site-chrome-config.test.ts`: every local asset path, icon
+alias, and favicon probe must resolve to a shipped file. Its example links are
+fictional; replace them with your own before using the file.
 
 ## Assets
 

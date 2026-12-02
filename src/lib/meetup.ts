@@ -8,6 +8,7 @@
  * membership and attendance calls on MEETUP_ACCESS_TOKEN, skip network access when absent, never
  * log the token, and leave RSVP ingestion and event publishing outside this integration.
  */
+import { configuredPublicOrigin } from "@/lib/speaker-share";
 import { createLogger } from "@/lib/logger";
 import { prisma } from "./db";
 import { backfillHostedMeetupHistory } from "./meetup-history";
@@ -43,6 +44,12 @@ const MEETUP_GQL_URL = "https://api.meetup.com/gql-ext";
 const MEETUP_ACCESS_TOKEN_ENV = "MEETUP_ACCESS_TOKEN";
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
+
+/** Outbound contact comes only from the install's explicit public origin. */
+function meetupUserAgent(env: EnvSource = process.env): string {
+  const origin = configuredPublicOrigin(env.NEXT_PUBLIC_APP_URL);
+  return `Mozilla/5.0 (compatible; ConferenceOS/1.0${origin ? `; +${origin}` : ""})`;
+}
 
 const PLACEHOLDER_PATTERN =
   /(?:placeholder|replace[-_ ]?me|change[-_ ]?me|xxx|your[-_ ])/i;
@@ -152,8 +159,7 @@ export async function meetupGraphql<T = unknown>(
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json",
-        "User-Agent":
-          "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://demo.conferenceos.io)",
+        "User-Agent": meetupUserAgent(options.env ?? process.env),
       },
       body: JSON.stringify({ query, variables }),
       cache: "no-store",
@@ -649,8 +655,7 @@ export function parseIcsEvents(ics: string): ParsedMeetupEvent[] {
 async function fetchMeetupIcs(url: string = MEETUP_ICAL_URL): Promise<string> {
   const res = await fetch(url, {
     headers: {
-      "User-Agent":
-        "Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://demo.conferenceos.io)",
+      "User-Agent": meetupUserAgent(),
       Accept: "text/calendar",
     },
     cache: "no-store",

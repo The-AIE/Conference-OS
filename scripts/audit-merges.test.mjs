@@ -75,7 +75,7 @@ function fixture748() {
   return {
     number: 748,
     title: "fixture: red quality/e2e at merge (#748 shape)",
-    url: "https://github.com/mrhinkle/conference-os/pull/748",
+    url: "https://github.com/The-AIE/Conference-OS/pull/748",
     mergedAt,
     headRefOid: HEAD_748,
     mergeCommitOid: "9929bbae3fa58cae07bb2c95c8a91a7b17550d48",
@@ -131,7 +131,7 @@ function fixture664() {
   return {
     number: 664,
     title: "fixture: in-flight at merge, later failed (#664 shape)",
-    url: "https://github.com/mrhinkle/conference-os/pull/664",
+    url: "https://github.com/The-AIE/Conference-OS/pull/664",
     mergedAt,
     headRefOid: HEAD_664,
     mergeCommitOid: "51b31e7d6c1cbbd5cc5731becd6cc78c788699bd",
@@ -760,7 +760,7 @@ test("renderMarkdownReport distinguishes preview topology and omits secrets", ()
     fixture643(),
   ]);
   result.generatedAt = new Date("2026-07-27T12:00:00Z");
-  const md = renderMarkdownReport(result, { repo: "mrhinkle/conference-os" });
+  const md = renderMarkdownReport(result, { repo: "The-AIE/Conference-OS" });
 
   assert.match(md, /Advisory grade/);
   assert.match(md, /PR-head Preview/);

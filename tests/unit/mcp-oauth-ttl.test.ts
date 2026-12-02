@@ -104,7 +104,7 @@ describe("mcp oauth connections", () => {
       },
     ]);
     users.lookup.mockResolvedValue([
-      { id: "user_1", firstName: "Mark", lastName: "Hinkle", email: "m@example.com" },
+      { id: "user_1", firstName: "Alex", lastName: "Example", email: "m@example.com" },
     ]);
 
     const rows = await listMcpOAuthConnections(now);
@@ -118,7 +118,7 @@ describe("mcp oauth connections", () => {
     expect(rows).toEqual([
       expect.objectContaining({
         clientId: "mcp_oauth_abc",
-        person: "Mark Hinkle",
+        person: "Alex Example",
         status: "active",
         timeLeftMs: 3600_000,
       }),
