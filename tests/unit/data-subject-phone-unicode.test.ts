@@ -139,7 +139,16 @@ it('covers all Unicode script letters, marks, numbers, emoji and format controls
   expect(failures).toEqual([]);
 }, 30000);
 
-it.each([0, 1, 2])('never loses main recall across a seeded generated corpus of subject-containing free text (partition %i)', (partition) => {
+// Preserve the original static registration while running all three partitions.
+it('never loses main recall across a seeded generated corpus of subject-containing free text', () => {
+  checkSeededRecallPartition(0);
+}, 60000);
+
+it.each([1, 2])('never loses main recall across a seeded generated corpus of subject-containing free text (partition %i)', (partition) => {
+  checkSeededRecallPartition(partition);
+}, 60000);
+
+function checkSeededRecallPartition(partition: number) {
   let state = 491579;
   const next = (size: number) => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -224,7 +233,7 @@ it.each([0, 1, 2])('never loses main recall across a seeded generated corpus of 
   expect(compared).toBeGreaterThan(10000);
   expect(mixedWidthCompared).toBe(16000);
   expect(failures).toEqual([]);
-}, 60000);
+}
 
 it('preserves generated foreign neighbours across width, prefix and separator variants', () => {
   for (let index = 0; index < 2000; index += 1) {
