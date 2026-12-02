@@ -281,32 +281,26 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       throw new Error('Registration is linked to a different Checkout Session');
     }
 
-    // A delayed paid webhook may arrive after the grace-period hold stopped
-    // counting toward capacity. Re-check capacity inside this same SERIALIZABLE
-    // transaction before turning that expired row into a sold seat.
+    // Recount even active holds: they can expire while this transaction is in flight.
+    // Excluding this row avoids counting its own hold; SERIALIZABLE retries a
+    // concurrent purchase before confirmation can consume the same last seat.
     const now = new Date();
-    if (!hasActiveInventoryReservation(registration, now)) {
+    {
       let discountUnavailable = false;
       try {
-        await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+        if (!hasActiveInventoryReservation(registration, now)) await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
       } catch (error) {
         if (!(error instanceof DiscountNotUsableError)) throw error;
         discountUnavailable = true;
       }
       const [ticketOccupied, eventOccupied] = await Promise.all([
         tx.registration.count({
-          where: occupyingInventoryWhere(
-            { ticketTypeId: registration.ticketTypeId },
-            now
-          ),
+          where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { not: registration.id } },
         }),
         registration.event.totalCapacity == null
           ? Promise.resolve(0)
           : tx.registration.count({
-              where: occupyingInventoryWhere(
-                { eventId: registration.eventId },
-                now
-              ),
+              where: { ...occupyingInventoryWhere({ eventId: registration.eventId }, now), id: { not: registration.id } },
             }),
       ]);
 
