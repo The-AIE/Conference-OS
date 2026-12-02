@@ -17,6 +17,7 @@ import { hashInviteClaimToken } from '@/lib/invite-lists'; import { hashCompClai
 import { issueCfpReviewerInviteToken, issueCfpReviewerSessionToken, CFP_REVIEWER_SESSION_COOKIE } from '@/lib/cfp-reviewer-invite'; import { issueConfirmationToken } from '@/lib/confirmation-token';
 import { clientIpForEventAccess } from '@/lib/event-access-server';
 beforeEach(() => {
+  vi.stubEnv('VERCEL', undefined); vi.stubEnv('TRUSTED_PROXY_HOPS', undefined);
   mocks.staff.mockResolvedValue(null);
   for (const model of ['invitee', 'sponsorCompTicket', 'cfpReviewer', 'groupSeat', 'groupOrder', 'mediaRegistration', 'directoryConnectToken', 'embedConfig', 'promoterReport'] as const) mocks[model].mockResolvedValue(null);
   vi.stubEnv('EVENT_ACCESS_SECRET', 'unit-signing-key'); mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', demoMode: true, status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' }); });
@@ -27,7 +28,9 @@ it('lets only the exact access form bypass the gate', async () => { expect((awai
 it('invalidates a previously valid unlock after a password change', () => { const env = { EVENT_ACCESS_SECRET: 'unit-signing-key' }; const token = issueEventAccessToken('gated', 'current-hash', Date.now(), env); expect(evaluateEventAccessGate({ eventSlug: 'gated', visibility: 'PRIVATE', accessPasswordHash: 'current-hash', cookieToken: token, env }).allowed).toBe(true);
   expect(evaluateEventAccessGate({ eventSlug: 'gated', visibility: 'PRIVATE', accessPasswordHash: 'rotated-hash', cookieToken: token, env }).allowed).toBe(false); });
 it.each([{ NODE_ENV: 'production' }, { NODE_ENV: 'test' }, { VERCEL_ENV: 'preview' }, {}])('refuses an unconfigured signing key outside explicit development: %j', (env) => { expect(() => issueEventAccessToken('gated', 'current-hash', Date.now(), env)).toThrow(/EVENT_ACCESS_SECRET/); });
-it('keys attempts on the platform address rather than a spoofed forwarding chain', async () => { mocks.headers.mockResolvedValue(new Headers({ 'x-vercel-forwarded-for': '192.0.2.10', 'x-forwarded-for': '192.0.2.99' })); expect(await clientIpForEventAccess()).toBe('192.0.2.10'); });
+it('keys attempts on the platform address rather than a spoofed forwarding chain', async () => { vi.stubEnv('VERCEL', '1');
+  mocks.headers.mockResolvedValue(new Headers({ 'x-vercel-forwarded-for': '192.0.2.10', 'x-forwarded-for': '192.0.2.99' })); expect(await clientIpForEventAccess()).toBe('192.0.2.10');
+  vi.stubEnv('VERCEL', undefined); expect(await clientIpForEventAccess()).toBe('unknown'); });
 it('fails closed when the event lookup fails', async () => { mocks.findUnique.mockRejectedValue(new Error('database unavailable')); const res = await middleware(requestFor('/events/gated/schedule')); expect(res.status).toBe(503); expect(await res.text()).toBe(''); });
 it('allows published public events and denies private events without a password', async () => { for (const visibility of [null, 'PUBLIC', 'PRIVATE']) {
     mocks.findUnique.mockResolvedValue({ id: 'open', slug: 'open', status: 'PUBLISHED', visibility, accessPasswordHash: null }); expect((await middleware(requestFor('/events/open/schedule'))).status).toBe(visibility === 'PRIVATE' ? 404 : 200); } });
@@ -170,10 +173,12 @@ it.each([
   [true, 'OTHER', 'PUBLISHED', 'partner.example', '', false], [true, 'SCHEDULE', 'PUBLISHED', '', '203.0.113.9', true],
   [true, 'SCHEDULE', 'PUBLISHED', '', '203.0.114.9', false],
 ])('reveals embed title only after token, origin/IP and schedule checks: %s %s %s %s %s (#528)', async (enabled, kind, scheduleStatus, host, ip, allowed) => {
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
   const { generateMetadata } = await import('@/app/(embed)/embed/[token]/schedule/page');
   mocks.embedConfig.mockResolvedValue({ enabled, kind, allowedDomains: ['partner.example'], allowedCidrs: ['203.0.113.0/24'], event: { name: 'Confidential conference', scheduleStatus } });
   mocks.headers.mockResolvedValue(new Headers({ origin: host ? `https://${host}` : '', 'x-forwarded-for': ip }));
   expect(await generateMetadata({ params: Promise.resolve({ token: 'issued-embed-token' }) })).toEqual({ title: allowed ? 'Schedule — Confidential conference' : 'Embed unavailable', robots: { index: false, follow: false } });
+  if (ip) { vi.stubEnv('TRUSTED_PROXY_HOPS', undefined); expect((await generateMetadata({ params: Promise.resolve({ token: 'issued-embed-token' }) })).title).toBe('Embed unavailable'); }
   mocks.embedConfig.mockResolvedValue(null); expect((await generateMetadata({ params: Promise.resolve({ token: 'unknown-embed-token' }) })).title).toBe('Embed unavailable'); });
 it('only grants minimal chrome to verified capabilities or the unlock form (#528)', async () => { mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', status: 'PUBLISHED', visibility: 'PUBLIC' });
   for (const path of ['/events/gated/register/group', '/events/gated/register/group?order=forged&x-event-shell=minimal', '/events/gated/schedule']) {
