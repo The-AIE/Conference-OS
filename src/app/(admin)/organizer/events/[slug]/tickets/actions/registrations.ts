@@ -128,38 +128,25 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
       if (invoice.status === 'VOID') throw new Error('Voided invoices cannot be paid');
 
       const now = new Date();
-      for (const registration of invoice.ticketOrder.registrations) {
+      const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
+      for (const registration of registrations) {
         if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
         const reservationExpired =
           registration.status === 'CANCELLED' ||
           (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));
         if (reservationExpired) {
           await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
-          const [ticketOccupied, eventOccupied] = await Promise.all([
-            tx.registration.count({
-              where: {
-                ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now),
-                id: { not: registration.id },
-              },
-            }),
-            invoice.ticketOrder.event.totalCapacity == null
-              ? Promise.resolve(0)
-              : tx.registration.count({
-                  where: {
-                    ...occupyingInventoryWhere({ eventId }, now),
-                    id: { not: registration.id },
-                  },
-                }),
-          ]);
-          if (ticketOccupied >= registration.ticketType.quantity) {
-            throw new TicketInventoryError('TICKET_SOLD_OUT', `"${registration.ticketType.name}" is sold out`);
-          }
-          if (
-            invoice.ticketOrder.event.totalCapacity != null &&
-            eventOccupied >= invoice.ticketOrder.event.totalCapacity
-          ) {
-            throw new TicketInventoryError('EVENT_SOLD_OUT', 'This event has reached its total capacity');
-          }
+        }
+        // Read occupancy even for active holds so expiry races cause serializable retries.
+        const [ticketOccupied, eventOccupied] = await Promise.all([
+          tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { notIn: orderIds } } }),
+          invoice.ticketOrder.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { notIn: orderIds } } }),
+        ]);
+        const ticketSoldOut = ticketOccupied + registrations.filter(row => row.ticketTypeId === registration.ticketTypeId).length > registration.ticketType.quantity;
+        if (ticketSoldOut || (invoice.ticketOrder.event.totalCapacity != null && eventOccupied + registrations.length > invoice.ticketOrder.event.totalCapacity)) {
+          await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED', inventoryExpiresAt: null } });
+          await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED' } });
+          return { alreadyPaid: false, error: ticketSoldOut ? `"${registration.ticketType.name}" is sold out` : 'This event has reached its total capacity' };
         }
         await tx.registration.update({
           where: { id: registration.id },
@@ -191,6 +178,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
       };
     });
     if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
+    if ('error' in result) return { error: result.error };
     if (!result.alreadyPaid && result.registrationCount > 0) {
       await notifySlackRegistrationConfirmed({
         eventId: result.eventId,

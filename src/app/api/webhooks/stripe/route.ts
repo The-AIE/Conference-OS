@@ -462,6 +462,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     }
     if ((order.status !== 'PENDING' && order.status !== 'EXPIRED') || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
     const now = new Date();
+    const orderIds = order.seats.flatMap(seat => seat.registration ? [seat.registration.id] : []);
     // Seats already moved to GROUP_RESERVED in this transaction. A later seat
     // that is sold out must cancel these too: returning a reject commits, and
     // a throw is what used to roll them back.
@@ -470,22 +471,22 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       const registration = seat.registration;
       if (!registration) throw new Error('Group seat has no inventory registration');
       if (registration.status !== 'PENDING' && registration.status !== 'CANCELLED') throw new Error('Group seat is no longer awaiting payment');
-      if (seat.revokedAt || !hasActiveInventoryReservation(registration, now)) {
+      { // Always read capacity predicates: an active hold can expire before commit.
         let discountUnavailable = false;
         try {
-          await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+          if (seat.revokedAt || !hasActiveInventoryReservation(registration, now)) await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
         } catch (error) {
           if (!(error instanceof DiscountNotUsableError)) throw error;
           discountUnavailable = true;
         }
         const [ticketOccupied, eventOccupied] = await Promise.all([
-          tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { not: registration.id } } }),
-          order.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { not: registration.id } } }),
+          tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { notIn: orderIds } } }),
+          order.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { notIn: orderIds } } }),
         ]);
-        const ticketSoldOut = ticketOccupied >= registration.ticketType.quantity;
+        const ticketSoldOut = ticketOccupied + order.seats.filter(seat => seat.registration?.ticketTypeId === registration.ticketTypeId).length > registration.ticketType.quantity;
         const eventFull =
           order.event.totalCapacity != null &&
-          eventOccupied >= order.event.totalCapacity;
+          eventOccupied + order.seats.length > order.event.totalCapacity;
         if (seat.revokedAt || discountUnavailable || ticketSoldOut || eventFull) {
           // Cancel every seat, including those reserved earlier in this transaction, and refund the captured
           // group payment. A later delivery must not confirm the rejected order merely because a seat becomes

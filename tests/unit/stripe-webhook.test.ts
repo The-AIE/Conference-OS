@@ -124,6 +124,7 @@ function matchesWhere(row: MemoryRow, where: unknown): boolean {
     }
     const actual = row[key];
     if (isPlainObject(expected)) {
+      if ('notIn' in expected && Array.isArray(expected.notIn)) { if (expected.notIn.includes(actual)) return false; continue; }
       if ('in' in expected && Array.isArray(expected.in)) {
         if (!expected.in.includes(actual)) return false;
         continue;

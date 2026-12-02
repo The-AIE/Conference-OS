@@ -292,4 +292,4 @@ A captured group card payment is settled as a whole order. If all seats and any 
 
 Opening a new group card checkout requires at least 32 minutes left on the hold (Stripe requires 30 minutes, plus a transport margin). An existing open checkout can be reopened until the hold expires; refusing a new checkout does not release a valid hold.
 
-For invoices, the organizer's **Mark paid** action rechecks released seats and discount uses. If either is unavailable, it leaves the invoice outstanding and explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.
+For invoices, the organizer's **Mark paid** action rechecks capacity for every seat, even during an active hold, and rechecks released discount uses. If capacity is unavailable, it cancels all order seats; an unavailable discount also prevents settlement. The invoice stays outstanding and the action explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.
