@@ -125,10 +125,11 @@ type PhoneGroup = PhoneSpan & {
 type PhoneRuns = PhoneGroup[][];
 type RunBuilder = { runs: PhoneGroup[][]; current: PhoneGroup[] };
 
-/** One tokenizer records folded groups and their ASCII subspans at width changes. */
+/** One tokenizer records folded groups and ASCII subspans with both separator rules. */
 function phoneRuns(value: string): PhoneRuns {
   const folded: RunBuilder = { runs: [], current: [] };
   const ascii: RunBuilder = { runs: [], current: [] };
+  const asciiUnicode: RunBuilder = { runs: [], current: [] };
   let closes: Map<number, number> | undefined;
   const areaClose = (start: number): number => {
     if (value[start - 1] !== '(' && value[start - 1] !== '（') return Infinity;
@@ -146,7 +147,7 @@ function phoneRuns(value: string): PhoneRuns {
     }
     return closes.get(start - 1) ?? Infinity;
   };
-  // Both views use the same token boundary, trunk and parenthesis rules.
+  // All views use the same token boundary, trunk and parenthesis rules.
   const append = (view: RunBuilder, start: number, end: number, digits: string,
     international: PhoneGroup['international'], plusPrefixed: boolean) => {
     const previous = view.current.at(-1);
@@ -188,8 +189,10 @@ function phoneRuns(value: string): PhoneRuns {
       const narrow = raw[offset]! <= '9';
       while (offset < raw.length && (raw[offset]! <= '9') === narrow) offset += 1;
       if (!narrow) continue;
-      append(ascii, begin === 0 ? start : digitStart + begin,
-        digitStart + offset, raw.slice(begin, offset), international, begin === 0 && !!match[1]);
+      for (const view of [ascii, asciiUnicode]) {
+        append(view, begin === 0 ? start : digitStart + begin,
+          digitStart + offset, raw.slice(begin, offset), international, begin === 0 && !!match[1]);
+      }
     }
   }
   // Share identical runs; unrelated width punctuation never repeats matching.
@@ -198,10 +201,12 @@ function phoneRuns(value: string): PhoneRuns {
   const key = (groups: PhoneGroup[]) => `${groups[0]!.start}:${groups.at(-1)!.end}:${groups.length}`;
   const seen = new Set(folded.runs.map(key));
   const all = [...folded.runs];
-  // Each ASCII run keeps its own boundaries. Folded country protection must
-  // never cross a Unicode separator or width transition into this fallback.
-  for (const groups of ascii.runs) {
+  // Keep main's ASCII runs independent of Unicode joins and country protection.
+  // The additional view joins Unicode punctuation without absorbing unrelated
+  // full-width digits. Identical runs are matched only once across all views.
+  for (const groups of [...ascii.runs, ...asciiUnicode.runs]) {
     if (seen.has(key(groups))) continue;
+    seen.add(key(groups));
     all.push(groups);
   }
   return all;

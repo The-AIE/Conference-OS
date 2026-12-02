@@ -329,7 +329,8 @@ and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
 beside full-width digits and every recognized Unicode separator. Longer
 all-full-width groups stay intact. Folded country-prefix protection never
-extends into the independent ASCII fallback.
+extends into the independent ASCII fallback. An additional ASCII-digit view
+joins recognized Unicode punctuation without absorbing adjacent full-width digits.
 A full-width plus glued between ASCII token glue and the subject digits still
 allows those digits to be discovered and erased. Foreign-prefix protection
 ends at digit 15 within each view; candidates ending after it still use the
