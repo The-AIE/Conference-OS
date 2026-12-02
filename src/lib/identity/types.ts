@@ -45,6 +45,8 @@ export interface IdentityProvider {
   readonly name: string;
   isConfigured(): boolean;
   resolveActor(): Promise<IdentityResolution>;
+  /** Authenticate the actual middleware request, outside the App Router headers context. */
+  resolveRequestActor?(request: Request): Promise<IdentityResolution>;
   /**
    * Cheap subject lookup. `string` is a confirmed session, `null` is a
    * confirmed anonymous visitor. Must not convert an infrastructure or

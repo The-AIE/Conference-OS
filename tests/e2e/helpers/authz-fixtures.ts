@@ -59,6 +59,8 @@ export async function createAuthzEventFixture(
       startDate: new Date('2027-06-01T14:00:00.000Z'),
       endDate: new Date('2027-06-01T22:00:00.000Z'),
       demoMode: false,
+      status: 'PUBLISHED',
+      visibility: 'PUBLIC',
     },
     select: { id: true, slug: true, name: true },
   });

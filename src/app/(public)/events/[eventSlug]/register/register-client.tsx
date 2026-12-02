@@ -307,7 +307,8 @@ export default function RegisterClient({
         setSuccessMessage('Registration confirmed! Redirecting...');
         const confirmed = result.data;
         setTimeout(() => {
-          router.push(
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- confirmation capabilities require a fresh document
+          window.location.assign(
             postRegistrationPath({
               eventSlug: event.slug,
               confirmationToken: confirmed.confirmationToken ?? null,

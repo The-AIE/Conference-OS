@@ -40,6 +40,7 @@ export default async function PublicLayout({
     h.get('next-url')?.trim() ||
     '';
   let eventSlug = eventSlugFromPathname(pathname);
+  if (h.get('x-event-shell') === 'minimal') return <>{children}</>;
   if (eventSlug) {
     const store = await cookies();
     const access = await resolvePublicEventAccess(eventSlug, store.get(eventAccessCookieName(eventSlug))?.value);

@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { LimitedEventShell } from "@/components/limited-event-shell";
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Suspense } from "react";
@@ -201,6 +202,10 @@ export default async function RootLayout({
   const rawNonce = headerList.get(CSP_NONCE_HEADER);
   const nonce =
     rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
+  if (headerList.get('x-event-shell') === 'minimal') {
+    // Reload when leaving this limited tree so all persistent layouts are restored.
+    return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased"><ClerkProviderWrapper {...(nonce ? { nonce } : {})}><Suspense fallback={null}><LimitedEventShell>{children}</LimitedEventShell></Suspense></ClerkProviderWrapper></body></html>;
+  }
 
   // Require both the demo cookie and Event.demoMode and invalidate stale cookies on the server so
   // client-only paths agree. The existing headers() read already makes this layout dynamic.

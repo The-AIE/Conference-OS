@@ -449,14 +449,14 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 function baseMiddlewareSpecifiers(): Set<string> {
   let blob = "";
   try {
-    // Pinned to the commit the middleware split (#373 / PR #376) was cut from.
-    // After the split merged, a later merge-base holds the split file, whose
-    // imports no longer include the moved helpers' dependencies (main went red
-    // on 855f8d83, 2026-11-24). CI checks out full history.
-    const sha = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
-    blob = execFileSync("git", ["show", `${sha}:src/middleware.ts`], {
+    // Include the split modules from the review base; never read historical
+    // objects outside origin/main or let the working tree expand the allowlist.
+    const modules = execFileSync("git", ["ls-tree", "-r", "--name-only", "origin/main", "src/lib/middleware"], {
       encoding: "utf8",
-    });
+    }).trim().split("\n").filter((name) => name.endsWith(".ts"));
+    blob = ["src/middleware.ts", ...modules].map((name) =>
+      execFileSync("git", ["show", `origin/main:${name}`], { encoding: "utf8" }),
+    ).join("\n");
   } catch (err) {
     throw new Error(
       `cannot read base middleware imports: ${err instanceof Error ? err.message : String(err)}`,
@@ -474,6 +474,9 @@ function isSiblingRelative(spec: string): boolean {
   return spec.startsWith("./") && !spec.includes("..");
 }
 
+// Node middleware now checks the current event/password before rendering (#528).
+// These are exact file/import pairs, not a general expansion for other modules.
+const EVENT_ACCESS_IMPORTS = new Set(["@/lib/event-access", "@/lib/public-event-access"]);
 // #529: the pure consent contract is shared by the browser and server.
 const APPROVED_EDGE_IMPORTS = new Map([
   ["src/lib/middleware/attribution.ts", new Set(["@/lib/marketing-consent-contract"])],
@@ -497,9 +500,13 @@ function middlewareEdgeImportProblems(
         continue;
       }
       if (isSiblingRelative(spec)) continue;
+      if (EVENT_ACCESS_IMPORTS.has(spec)) {
+        if (file.name !== "src/lib/middleware/event-access.ts") problems.push(`${file.name} imports ${spec}, which only src/lib/middleware/event-access.ts may import`);
+        continue;
+      }
       if (!allowed.has(spec) && !APPROVED_EDGE_IMPORTS.get(file.name)?.has(spec)) {
         problems.push(
-          `${file.name} imports ${spec}, which base src/middleware.ts does not`,
+          `${file.name} imports ${spec}, which the base middleware modules do not`,
         );
       }
     }
@@ -507,8 +514,19 @@ function middlewareEdgeImportProblems(
   return problems;
 }
 
-describe("middleware module edge imports", () => {
+describe("middleware module imports", () => {
   const allowed = new Set(["next/server", "@/lib/security-headers"]);
+
+  it("limits event-access imports to the exact module and dependencies (#528)", () => {
+    const name = "src/lib/middleware/event-access.ts";
+    const source = 'import "@/lib/event-access"; import "@/lib/public-event-access";';
+    expect(middlewareEdgeImportProblems([{ name, source }], allowed)).toEqual([]);
+    expect(middlewareEdgeImportProblems([{ name: "src/lib/middleware/other.ts", source }], allowed)).toHaveLength(2);
+    expect(middlewareEdgeImportProblems([{ name: "src/lib/middleware/other.ts", source }], new Set([...allowed, ...EVENT_ACCESS_IMPORTS]))).toHaveLength(2);
+    expect(middlewareEdgeImportProblems([{ name, source: 'import "@/lib/db";' }], allowed)).toEqual([
+      `${name} imports @/lib/db, which the base middleware modules do not`,
+    ]);
+  });
 
   it("rejects node builtins, new packages, parent imports, and require()", () => {
     expect(
@@ -526,10 +544,10 @@ describe("middleware module edge imports", () => {
     ).toEqual([
       "a.ts imports Node built-in node:fs",
       "b.ts imports Node built-in fs",
-      "c.ts imports lodash, which base src/middleware.ts does not",
-      "d.ts imports ../outside, which base src/middleware.ts does not",
+      "c.ts imports lodash, which the base middleware modules do not",
+      "d.ts imports ../outside, which the base middleware modules do not",
       "e.ts imports Node built-in node:path",
-      "f.ts imports left-pad, which base src/middleware.ts does not",
+      "f.ts imports left-pad, which the base middleware modules do not",
     ]);
   });
 
