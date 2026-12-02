@@ -65,7 +65,7 @@ export async function setEventAccessCookie(eventSlug: string, passwordHash: stri
   );
 }
 
-/** Use the shared platform-aware address resolver for password-attempt buckets. */
+/** Use the shared trusted address for password-attempt buckets. */
 export async function clientIpForEventAccess(): Promise<string> {
   return clientIpFromHeaders();
 }

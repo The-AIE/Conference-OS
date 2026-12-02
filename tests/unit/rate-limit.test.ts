@@ -38,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   _resetRateLimitForTests();
   if (originalDisabled === undefined) delete process.env.RATE_LIMIT_DISABLED;
   else process.env.RATE_LIMIT_DISABLED = originalDisabled;
@@ -467,6 +468,7 @@ describe('isRateLimitProductionRuntime', () => {
 
 describe('clientIpFromRequest', () => {
   it('prefers x-vercel-forwarded-for over x-forwarded-for', () => {
+    vi.stubEnv('VERCEL', '1');
     const headers = new Map<string, string>([
       ['x-vercel-forwarded-for', '198.51.100.10'],
       ['x-forwarded-for', '203.0.113.1, 10.0.0.1'],
@@ -480,6 +482,8 @@ describe('clientIpFromRequest', () => {
   });
 
   it('uses first hop of x-forwarded-for when vercel header absent', () => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '2');
     const headers = new Map<string, string>([
       ['x-forwarded-for', '203.0.113.1, 10.0.0.1'],
     ]);
