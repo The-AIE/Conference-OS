@@ -721,7 +721,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/pull/${{ github.event.pull_request.number }}/merge
-          fetch-depth: 1
+          # Frozen baseline guards read commits reachable from origin/main.
+          # Fetch history while checkout holds its read-only token; do not
+          # give PR test steps a token or persistent checkout credentials.
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7

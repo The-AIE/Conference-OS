@@ -151,3 +151,24 @@ test("v2 rejects mutable action references and extra or inherited secrets", () =
     assert.throws(() => assertV2ActionsAndSecrets(doc));
   }
 });
+
+function assertRehearsalHistory(doc) {
+  const steps = doc.jobs.rehearse.steps;
+  const checkout = steps.find(step => step.with?.ref === "refs/pull/${{ github.event.pull_request.number }}/merge");
+  assert.ok(checkout, "rehearsal must test the PR merge ref");
+  assert.equal(checkout.with["fetch-depth"], 0, "main-reachable baseline guards require complete history at checkout");
+  assert.equal(checkout.with["persist-credentials"], false);
+}
+
+test("v2 rehearsal checkout supplies main history without persistent credentials", () => {
+  assertRehearsalHistory(load(workflow));
+});
+
+test("v2 rehearsal history contract rejects shallow checkout and persistent credentials", () => {
+  for (const patch of [{ "fetch-depth": 1 }, { "fetch-depth": undefined }, { "persist-credentials": true }]) {
+    const doc = load(workflow);
+    const checkout = doc.jobs.rehearse.steps.find(step => step.with?.ref === "refs/pull/${{ github.event.pull_request.number }}/merge");
+    Object.assign(checkout.with, patch);
+    assert.throws(() => assertRehearsalHistory(doc));
+  }
+});
