@@ -130,7 +130,7 @@ describe("AI Space Jam volunteer and vendor volume (#1798)", () => {
     expect(vendorNames.length).toBeGreaterThanOrEqual(15);
     expect(vendorNames).toContain("Helios Captioning Co.");
     expect(vendorNames).toContain("Aperture Drift Studio");
-    expect(vendorsBlock).toMatch(/contactEmail:\s*"[^"]+\.example\.invalid"/);
+    expect(vendorsBlock).toMatch(/contactEmail:\s*"[^"]+\.demo"/);
   });
 });
 

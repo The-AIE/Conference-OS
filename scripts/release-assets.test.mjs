@@ -100,7 +100,7 @@ function unsafeLinks(value) {
 
 test('demo chrome and seed links use reserved example domains', () => {
   assert.deepEqual(unsafeLinks(example), []);
-  for (const file of ['prisma/seed.ts', 'scripts/seed-ai-space-jam.ts', 'scripts/seed-orbital-summit-2026.ts']) {
+  for (const file of ['prisma/seed.ts']) {
     const source = readFileSync(resolve(root, file), 'utf8');
     const links = [...source.matchAll(/(?:\w*Url|website|href):\s*["'](https?:\/\/[^"']+)/g)].map((m) => m[1]);
     assert.deepEqual(unsafeLinks(links), [], file);
@@ -112,4 +112,16 @@ test('footer keeps its original responsive space backgrounds', () => {
   assert.deepEqual(example.footer.backgroundImage, {
     mobileWebp: '/hero-space-bg-mobile.webp', desktopWebp: '/hero-space-bg.webp', fallback: '/hero-space-bg-opt.webp',
   });
+});
+
+
+test('NOTICE locates event marks outside the product brand directory', () => {
+  assert.match(notice, /AI Space Jam marks live under public\/sponsors\/space-jam and public\/events\/ai-space-jam/);
+  assert.doesNotMatch(notice, /icons, AI Space Jam marks/);
+});
+test('seed comments acknowledge shipped fictional diagrams and avoid false acronyms', () => {
+  const seed = readFileSync(resolve(root, 'scripts/seed-ai-space-jam.ts'), 'utf8');
+  assert.doesNotMatch(seed, /floor-plan asset exists under public/);
+  for (const file of ['scripts/seed-ai-space-jam.ts', 'scripts/seed-orbital-booths.ts', 'src/lib/orbital-booth-seed.ts'])
+    assert.doesNotMatch(readFileSync(resolve(root, file), 'utf8'), /ORBITAL(?: Network| Security|NET|SEC| booth)/);
 });

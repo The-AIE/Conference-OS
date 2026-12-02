@@ -174,6 +174,6 @@ describe("AI Space Jam booth floor seed (#1798)", () => {
 it("resolves the fictional hall consistently for lookup and creation", () => {
   const source = readFileSync(SEED, "utf8");
   const helper = source.slice(source.indexOf("async function resolveVenue("), source.indexOf("async function resolveOffsiteVenue("));
-  expect(helper).toContain('where: { name: "Orbital Assembly Hall" }');
+  expect(helper).toContain('where: { name: "Orbital Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo" }');
   expect(helper).toContain('name: "Orbital Assembly Hall",');
 });

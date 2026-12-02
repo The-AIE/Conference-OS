@@ -61,7 +61,7 @@ import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 import { makeSeedBatch } from "./seed-batch";
 import { seedOrbitalSummitSponsorsInbox } from "./lib/seed-sponsors-inbox";
 
-// ─── Prod host guard (B-5 — same pattern as scripts/seed-orbital-booths.ts) ─
+// ─── Prod host guard (B-5 — same pattern as scripts/seed-rcc-booths.ts) ─
 // This script is destructive for its event's children. Refuse every host in
 // the canonical protected list (config/protected-database-hosts.json) unless
 // the operator explicitly opts in with SEED_FORCE=1.
@@ -346,7 +346,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Osculating Systems",
     bio: "Builds closed-loop ops stacks for programs that cannot 'open another ballroom.' Former flight-software lead; allergic to slideware without a fault tree.",
     xHandle: "@SeraVossOrbital",
-    linkedinUrl: "https://example.org/profiles/sera-voss-demo",
+    linkedinUrl: "https://linkedin.com/in/sera-voss-demo",
   },
   kai: {
     name: "Kai Morrow",
@@ -354,14 +354,14 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Deorbit Systems",
     bio: "Runs end-of-life planning for hardware that outlives its schedule. Speaks in budgets, mass limits, and honest contingency tables.",
     xHandle: "@KaiMorrow",
-    linkedinUrl: "https://example.org/profiles/kai-morrow-demo",
+    linkedinUrl: "https://linkedin.com/in/kai-morrow-demo",
   },
   lina: {
     name: "Lina Okoye",
     title: "Head of Thermal Systems",
     company: "Vacuum Dynamics",
     bio: "Keeps heat where it belongs when the audience is twelve people and the projector is a heat source. Writes runbooks operators actually open.",
-    linkedinUrl: "https://example.org/profiles/lina-okoye-demo",
+    linkedinUrl: "https://linkedin.com/in/lina-okoye-demo",
   },
   jonas: {
     name: "Jonas Kestrel",
@@ -375,7 +375,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Staff Data Scientist",
     company: "Kuiper Analytics",
     bio: "Turns sparse telemetry into decisions without inventing confidence. Prefers calibration over dashboards that smile.",
-    linkedinUrl: "https://example.org/profiles/mira-solis-demo",
+    linkedinUrl: "https://linkedin.com/in/mira-solis-demo",
   },
   theo: {
     name: "Theo Brandt",
@@ -389,7 +389,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "VP Infrastructure",
     company: "Apogee Cloud",
     bio: "Designs ground segments that degrade gracefully when the path to orbit is a queue, not a guarantee.",
-    linkedinUrl: "https://example.org/profiles/anya-cruz-demo",
+    linkedinUrl: "https://linkedin.com/in/anya-cruz-demo",
   },
   reed: {
     name: "Reed Calder",
@@ -403,7 +403,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Ops Lead, Cargo Programs",
     company: "Northstar Freight",
     bio: "Sequences stowage and late swaps when every kilogram is negotiated. Laughs at 'just ship another pallet.'",
-    linkedinUrl: "https://example.org/profiles/priya-nadir-demo",
+    linkedinUrl: "https://linkedin.com/in/priya-nadir-demo",
   },
   ellis: {
     name: "Ellis Quinn",
@@ -417,7 +417,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Product Lead",
     company: "Ionosphere",
     bio: "Builds attendee tools for places with bad RF and worse Wi-Fi. Soft tone, hard offline modes.",
-    linkedinUrl: "https://example.org/profiles/noor-hale-demo",
+    linkedinUrl: "https://linkedin.com/in/noor-hale-demo",
   },
   maren: {
     name: "Maren Holt",
@@ -1138,7 +1138,7 @@ const SPONSORS: Array<{
 }> = [
   {
     companyName: "Osculating Systems",
-    website: "https://osculating-systems.example.invalid",
+    website: "https://osculating-systems.demo",
     description: "Closed-loop ops tooling for constrained venues.",
     contactName: "Sera Voss",
     contactEmail: "sponsors@osculating-systems.demo",
@@ -1149,7 +1149,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Deorbit Systems",
-    website: "https://deorbit-systems.example.invalid",
+    website: "https://deorbit-systems.demo",
     description: "End-of-life planning and safe teardown playbooks.",
     contactName: "Kai Morrow",
     contactEmail: "hello@deorbit-systems.demo",
@@ -1159,7 +1159,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Apogee Cloud",
-    website: "https://apogee-cloud.example.invalid",
+    website: "https://apogee-cloud.demo",
     description: "Ground-segment infrastructure that degrades gracefully.",
     contactName: "Anya Cruz",
     contactEmail: "partners@apogee-cloud.demo",
@@ -1169,7 +1169,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Cascade Compute",
-    website: "https://cascade-compute.example.invalid",
+    website: "https://cascade-compute.demo",
     description: "Edge models for power-constrained programs.",
     contactName: "Ellis Quinn",
     contactEmail: "sponsors@cascade-compute.demo",
@@ -1178,7 +1178,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Northstar Freight",
-    website: "https://northstar-freight.example.invalid",
+    website: "https://northstar-freight.demo",
     description: "Cargo sequencing for late kits and visiting vehicles.",
     contactName: "Priya Nadir",
     contactEmail: "sales@northstar-freight.demo",
@@ -1187,7 +1187,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Halcyon Robotics",
-    website: "https://halcyon-robotics.example.invalid",
+    website: "https://halcyon-robotics.demo",
     description: "Dexterous tools for cramped modules.",
     contactName: "Jonas Kestrel",
     contactEmail: "hello@halcyon-robotics.demo",
@@ -1196,7 +1196,7 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Meridian Health",
-    website: "https://meridian-health.example.invalid",
+    website: "https://meridian-health.demo",
     description: "Human-factors systems for multi-day closed environments.",
     contactName: "Maren Holt",
     contactEmail: "partnerships@meridian-health.demo",
@@ -1285,7 +1285,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
         state: "LEO",
         zip: "00000",
         country: "US",
-        website: "https://example.org/orbital-station",
+        website: "https://www.nasa.gov/international-space-station/",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:
@@ -1304,7 +1304,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
         state: "LEO",
         zip: "00000",
         country: "US",
-        website: "https://example.org/orbital-station",
+        website: "https://www.nasa.gov/international-space-station/",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:

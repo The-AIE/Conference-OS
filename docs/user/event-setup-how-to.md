@@ -134,10 +134,11 @@ with your event URLs when configuring a real installation.
 
 ## Manage the shared venue, room, and booth-layout library
 
-The demo uses the fictional Orbital Assembly Hall. Its original SVG maps and
-16-row booth inventory are illustrations, not real venue plans. The optional
-`scripts/seed-orbital-booths.ts --event-slug=<slug>` command previews inventory
-changes; `--apply` writes them after the script checks the database and venue.
+Example Hall uses original fictional Orbital Assembly Hall SVG illustrations.
+Its 50 illustrative booths remain separate from the optional 16-space CSV import:
+`npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027 --venue-name="Example Hall"`
+previews changes; add `--apply` to write the two CSV layouts. Plaza is floor 1
+(display order 0), and Loft is floor 2 (display order 1).
 Use venue-approved plans and inventory for a real event.
 
 Use **Venues** in the sitewide organizer navigation for reusable physical

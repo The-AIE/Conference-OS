@@ -57,7 +57,7 @@ const dayRow = {
   key: 'opening-sunday',
   title: 'Day one',
   description: 'Move-in and the opening program.',
-  location: 'Orbital Assembly Hall',
+  location: 'Raleigh Convention Center',
   // Monday in the opposing process timezone, but Sunday in New York.
   date: '2027-04-19T02:30:00.000Z',
   precision: 'DAY' as const,
@@ -137,7 +137,7 @@ describe('PROGRAM_DAYS config and SSR renderer', () => {
     expect(html).toContain('Sun 18 Apr');
     expect(html).toContain('Day one');
     expect(html).toContain('Move-in and the opening program.');
-    expect(html).toContain('Orbital Assembly Hall');
+    expect(html).toContain('Raleigh Convention Center');
   });
 
   it('uses distinct heading labels when the registry renders the type more than once', () => {
