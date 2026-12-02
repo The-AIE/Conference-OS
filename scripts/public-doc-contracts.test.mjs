@@ -11,6 +11,12 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
+const githubHeadingAnchor = (heading) => heading
+  .trim()
+  .toLowerCase()
+  .replace(/[`*_~]/g, "")
+  .replace(/[^\p{L}\p{N}\s-]/gu, "")
+  .replace(/ /g, "-");
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.name === "archive" ? [] : entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
@@ -86,4 +92,29 @@ test("planning, status, authorship, and case-study pages name their maintained r
       assert.equal(existsSync(resolve(repoRoot, target)), true, `${source} points to missing ${target}`);
     }
   }
+});
+
+test("the case-study map contains only anchors backed by surviving headings", () => {
+  const markdown = read("docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
+  const headingAnchors = new Set(
+    [...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)),
+  );
+  const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
+
+  assert.ok(sameFileAnchors.length > 0, "case-study map must retain useful navigation");
+  for (const anchor of sameFileAnchors) {
+    assert.equal(headingAnchors.has(anchor), true, `case-study map points to missing #${anchor}`);
+  }
+});
+
+test("GitHub heading anchors preserve space-created and literal hyphen runs", () => {
+  const positiveFixtures = [
+    { name: "punctuation-created adjacent spaces", heading: "Audio & Video", anchor: "audio--video" },
+    { name: "repeated spaces", heading: "Audio  Video", anchor: "audio--video" },
+    { name: "literal hyphen plus space", heading: "Audio- Video", anchor: "audio--video" },
+  ];
+  const negativeFixtures = positiveFixtures.map((fixture) => ({ ...fixture, anchor: "audio-video" }));
+
+  for (const fixture of positiveFixtures) assert.equal(githubHeadingAnchor(fixture.heading), fixture.anchor, `positive: ${fixture.name}`);
+  for (const fixture of negativeFixtures) assert.notEqual(githubHeadingAnchor(fixture.heading), fixture.anchor, `negative: ${fixture.name}`);
 });
