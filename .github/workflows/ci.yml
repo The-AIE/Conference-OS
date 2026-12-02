@@ -53,6 +53,12 @@ jobs:
 
   quality:
     runs-on: ubuntu-24.04
+    # Unchanged hosted jobs took 16m15s, 19m44s, and 17m43s on 2026-12-02:
+    # https://github.com/The-AIE/Conference-OS/actions/runs/46864547701
+    # https://github.com/The-AIE/Conference-OS/actions/runs/46904552825
+    # https://github.com/The-AIE/Conference-OS/actions/runs/46919145016
+    # The 20m cap cancelled attempt 1 of run 46962381453 at 20m17s; 30m leaves
+    # about 10m of bounded total headroom above the recent 19m44s high-water mark.
     timeout-minutes: 30
     # check-active-work.mjs (#775) reads the live open-PR list via the GitHub
     # REST API to find claim state, which needs pull-requests: read. The repo's
@@ -149,6 +155,7 @@ jobs:
       - name: Typecheck
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
+        timeout-minutes: 5
         run: npm run typecheck:ci
       # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
       # this vitest step (~12 min of the job); tests/**-only diffs run the
@@ -168,6 +175,7 @@ jobs:
         run: node scripts/quality-fast-lane.mjs
       - name: Unit + spec tests
         if: steps.fast_lane.outputs.lane == 'full' || steps.fast_lane.outputs.lane == ''
+        timeout-minutes: 20
         run: npx vitest run --reporter=verbose
       - name: Unit + spec tests (tests-only lane)
         if: steps.fast_lane.outputs.lane == 'tests-only'
