@@ -27,7 +27,7 @@ it('refuses production boot without a shared signing secret (#534)', async () =>
 });
 it('confirmation and event-access cannot issue built-in-secret capabilities in self-hosted production (#534)', () => {
   expect(() => issueConfirmationToken('registration', 'event', 1, 100, { NODE_ENV: 'production' })).toThrow(/CONFIRMATION_TOKEN_SECRET/);
-  expect(() => issueEventAccessToken('event', 1, { NODE_ENV: 'production' })).toThrow(/EVENT_ACCESS_SECRET/);
+  expect(() => issueEventAccessToken('event', 'password-hash', 1, { NODE_ENV: 'production' })).toThrow(/EVENT_ACCESS_SECRET/);
 });
 it('boots self-hosted production with separate encryption and signing material (#534)', async () => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));

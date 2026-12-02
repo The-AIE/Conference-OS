@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { eventAccessCookieName } from '@/lib/event-access/cookie';
 import { ImageResponse } from 'next/og';
 import type { NextRequest } from 'next/server';
 import {
@@ -145,7 +146,10 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/session-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('sessionId', sessionId);
-  const apiRes = await fetch(dataUrl, { cache: 'no-store' });
+  const cookie = dataUrl.protocol !== 'https:' ? '' : [eventAccessCookieName(eventSlug), '__session']
+    .map((name) => req.cookies.get(name)).filter((value) => value !== undefined)
+    .map(({ name, value }) => `${name}=${value}`).join('; ');
+  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie } });
 
   interface SessionCardData {
     speakerName: string | null;
@@ -481,6 +485,7 @@ export async function GET(req: NextRequest) {
     {
       width: CARD_W,
       height: CARD_H,
+      headers: { 'Cache-Control': 'private, no-store' },
       ...(fonts.length ? { fonts } : {}),
     }
   );
