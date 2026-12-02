@@ -176,7 +176,7 @@ test("renders live claims from open PR bodies", () => {
         slug: "issue-812-live-claim",
         pullRequestNumber: 812,
         signal: new Date("2026-08-02T20:00:00Z"),
-        url: "https://github.com/mrhinkle/conference-os/pull/812",
+        url: "https://github.com/The-AIE/Conference-OS/pull/812",
       },
     ],
     filterNote: null,

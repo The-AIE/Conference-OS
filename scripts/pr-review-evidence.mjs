@@ -507,9 +507,8 @@ export function evaluateReviewEvidence({
     classification?.schema === true ||
     classification?.tierC === true ||
     classification?.majorBump === true;
-  // The owner is out of the review loop (Gibson D-014, Mark 2026-10-08:
-  // "Remove me from the loop"). The 2026-10-05 carve-outs (control/agent-rule
-  // files, secrets/billing, schema/migrations) no longer require the owner:
+  // The owner is out of the review loop. Control/agent-rule
+  // files, secrets/billing, and schema/migrations no longer require the owner:
   // every head is cleared by a trusted provider whose capabilities cover the
   // classification (`schema` for schema heads, `tier-c-delegated` for Tier-C
   // and major bumps, `routine` otherwise). The classifier's ownerRequired /
@@ -782,7 +781,7 @@ export function evaluateReviewEvidence({
   const baseReason = ownerGated
     ? ownerRequired
       ? "awaiting explicit owner attestation for the current head SHA; owner-gated risk is authorized by Mark only (trusted-provider review does not satisfy agent-rule/control-plane, secrets/billing, or schema/migration gates — see docs/runbooks/merge-cadence.md)"
-      : "awaiting trusted-provider evidence or an owner attestation for the current head SHA; delegated risk (schema, Tier-C including the former sensitive carve-outs, or a major-version bump) requires a provider review whose capabilities cover it (schema / tier-c-delegated); the owner is not required (D-014) — see docs/runbooks/merge-cadence.md"
+      : "awaiting trusted-provider evidence or an owner attestation for the current head SHA; delegated risk (schema, Tier-C including the former sensitive carve-outs, or a major-version bump) requires a provider review whose capabilities cover it (schema / tier-c-delegated); the owner is not required — see docs/runbooks/merge-cadence.md"
     : "awaiting trusted-provider evidence or explicit owner attestation for the current head SHA";
   return {
     pass: false,

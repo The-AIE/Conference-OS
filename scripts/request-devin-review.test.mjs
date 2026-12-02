@@ -10,7 +10,7 @@ import { main, requestDevinReview, reviewRequestUrl } from "./request-devin-revi
 
 const ORG_ID = "org-1234";
 const API_KEY = "cog_test_key";
-const PR_URL = "https://github.com/mrhinkle/conference-os/pull/1011";
+const PR_URL = "https://github.com/The-AIE/Conference-OS/pull/1011";
 
 function jsonResponse(status, body) {
   return {
@@ -30,7 +30,7 @@ test("an accepted review reports the queued status as a notice", async () => {
       calls.push({ url, options });
       return jsonResponse(200, {
         status: "pending",
-        repo_path: "github.com/mrhinkle/conference-os",
+        repo_path: "github.com/The-AIE/Conference-OS",
         pr_number: 1011,
         commit_sha: "05f66ea6eda6f5430b43b40d3d31fab8bbaf9d5a",
       });
@@ -38,7 +38,7 @@ test("an accepted review reports the queued status as a notice", async () => {
   });
 
   assert.equal(result.level, "notice");
-  assert.match(result.message, /pending for github\.com\/mrhinkle\/conference-os#1011/);
+  assert.match(result.message, /pending for github\.com\/The-AIE\/Conference-OS#1011/);
   assert.equal(calls[0].url, reviewRequestUrl(ORG_ID));
   assert.equal(calls[0].options.headers.Authorization, `Bearer ${API_KEY}`);
   assert.deepEqual(JSON.parse(calls[0].options.body), { pr_url: PR_URL });

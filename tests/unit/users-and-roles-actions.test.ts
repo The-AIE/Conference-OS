@@ -78,10 +78,10 @@ import * as actions from "../../src/app/(admin)/organizer/admin/users/actions";
 const EVENT = { id: "evt_example_conf", name: "Example Conf 2027", slug: "example-conf-2027" };
 const ADMIN_ACCOUNT = {
   id: "user_admin",
-  email: "mrhinkle@peripety.com",
-  verifiedPrimaryEmail: "mrhinkle@peripety.com",
-  firstName: "Mark",
-  lastName: "Hinkle",
+  email: "alex@example.invalid",
+  verifiedPrimaryEmail: "alex@example.invalid",
+  firstName: "Alex",
+  lastName: "Example",
   role: "admin",
   mcpAdmin: false,
 };
@@ -435,14 +435,14 @@ describe("event team access from Users & roles", () => {
     });
 
     const result = await actions.addOrganizerAction({
-      email: " Todd@Example.com ",
+      email: " Taylor@Example.com ",
       access: "event:evt_example_conf:ADMIN",
     });
 
     expect(result.success).toBe(true);
     expect(mocks.memberFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { eventId_email: { eventId: "evt_example_conf", email: "todd@example.com" } },
+        where: { eventId_email: { eventId: "evt_example_conf", email: "taylor@example.com" } },
       })
     );
     expect(mocks.memberUpdate).toHaveBeenCalledWith({
@@ -461,20 +461,20 @@ describe("event team access from Users & roles", () => {
 
   it("creates one ACTIVE row for someone who has never been on the team, account or not", async () => {
     const result = await actions.addOrganizerAction({
-      email: "reviewer@duke.edu",
+      email: "reviewer@university.example.invalid",
       access: "event:evt_example_conf:REVIEWER",
     });
 
     expect(result).toEqual({
       success: true,
-      message: "Added reviewer@duke.edu to Example Conf 2027 as Reviewer.",
+      message: "Added reviewer@university.example.invalid to Example Conf 2027 as Reviewer.",
     });
     expect(mocks.memberCreate).toHaveBeenCalledTimes(1);
     expect(mocks.memberCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           eventId: "evt_example_conf",
-          email: "reviewer@duke.edu",
+          email: "reviewer@university.example.invalid",
           role: "REVIEWER",
           status: "ACTIVE",
           userId: null,
