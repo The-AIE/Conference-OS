@@ -71,6 +71,7 @@ export const TRUSTED_COW_USES_RE =
 /** Workflows that may interpolate secrets.NEON_API_KEY. */
 export const NEON_API_KEY_WORKFLOW_ALLOWLIST = Object.freeze([
   "neon-rehearsal-cow.yml",
+  "neon-rehearsal-cow-v2.yml",
   "neon-schema-rehearsal.yml",
   "neon-preview-cleanup.yml",
   "production-migrate.yml",

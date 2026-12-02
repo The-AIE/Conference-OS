@@ -12,11 +12,12 @@ const seam = vi.hoisted(() => ({ attempts: 0, client: undefined as PrismaClient 
   barrier: undefined as ((tx: Prisma.TransactionClient) => Promise<void>) | undefined,
   refundGate: undefined as (() => Promise<void>) | undefined,
   refundStatus: 'succeeded', refundKeys: new Set<string>(), refundCalls: 0, throwRefund: false,
+  retrieveSession: vi.fn(), createSession: vi.fn(), expireCalls: [] as string[],
   expireSession: undefined as (() => Promise<void>) | undefined,
   refunds: new Map<string, { id: string; status: string }>(), }));
 vi.mock('@/lib/db', () => ({ get prisma() { return seam.client; } }));
 vi.mock('@/lib/stripe', () => ({ stripe: {
-  checkout: { sessions: { retrieve: async () => ({ status: 'open' }), expire: async () => { await seam.expireSession?.(); return { status: 'expired' }; } } },
+  checkout: { sessions: { create: seam.createSession, retrieve: seam.retrieveSession, expire: async (id: string) => { seam.expireCalls.push(id); await seam.expireSession?.(); return { status: 'expired' }; } } },
   webhooks: { constructEvent: (body: string) => JSON.parse(body) },
   refunds: { create: async (_params: unknown, options: { idempotencyKey: string }) => { seam.refundCalls++; seam.refundKeys.add(options.idempotencyKey);
       await seam.refundGate?.();
@@ -47,7 +48,7 @@ function signal() {
   return { wait, open }; }
 type Sweep = { fn: (context: { step: { run: (id: string, work: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown> };
 describeWithPostgres('late captured payment settlement (#524)', getDb => {
-  beforeEach(() => { seam.refundKeys.clear(); seam.refundGate = undefined; seam.client = getDb().client; seam.barrier = undefined; seam.refundStatus = 'succeeded'; seam.refunds.clear(); seam.refundCalls = 0; seam.throwRefund = false; seam.expireSession = undefined; process.env.STRIPE_SECRET_KEY = 'synthetic'; process.env.STRIPE_WEBHOOK_SECRET = 'synthetic'; });
+  beforeEach(() => { seam.retrieveSession.mockReset().mockResolvedValue({ status: 'open' }); seam.createSession.mockReset(); seam.expireCalls = []; seam.refundKeys.clear(); seam.refundGate = undefined; seam.client = getDb().client; seam.barrier = undefined; seam.refundStatus = 'succeeded'; seam.refunds.clear(); seam.refundCalls = 0; seam.throwRefund = false; seam.expireSession = undefined; process.env.STRIPE_SECRET_KEY = 'synthetic'; process.env.STRIPE_WEBHOOK_SECRET = 'synthetic'; });
   async function fixture(capacity = 2, invoice = false, discounted = false) {
     const db = getDb().client, now = new Date();
     const event = await db.event.create({ data: { name: 'Settlement', slug: randomUUID(), startDate: now, endDate: now, totalCapacity: capacity,
@@ -256,8 +257,26 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     const f = await fixture(2);
     await f.db.groupOrder.update({ where: { id: f.order.id }, data: { stripeCheckoutSessionId: `cs_${f.order.id}` } });
     seam.expireSession = async () => { expect((await f.webhook()).status).toBe(200); throw new Error('Session already completed'); };
-    await GET(new NextRequest(`http://localhost/api/checkout/group?order=${f.order.accessToken}&eventSlug=${f.event.slug}`));
+    const request = () => new NextRequest(`http://localhost/api/checkout/group?order=${f.order.accessToken}&eventSlug=${f.event.slug}`);
+    for (let retry = 0; retry < 2; retry++) { const response = await GET(request()); expect(response.status).toBe(307); expect(new URL(response.headers.get('location')!).searchParams.get('order')).toBe(f.order.accessToken); }
+    expect(seam.retrieveSession.mock.calls).toEqual([[`cs_${f.order.id}`], [`cs_${f.order.id}`]]); expect(seam.expireCalls).toEqual([`cs_${f.order.id}`]);
+    expect(seam.createSession).not.toHaveBeenCalled(); expect(seam.refundCalls).toBe(0);
     await assertSettlement(f, true); });
+  it.each([2, 1])('recovers an initially EXPIRED checkout race with capacity %i (#524)', async capacity => {
+    const f = await fixture(capacity), sessionId = `cs_${f.order.id}`;
+    await f.db.groupOrder.update({ where: { id: f.order.id }, data: { status: 'EXPIRED', paymentStatus: 'EXPIRED', stripeCheckoutSessionId: sessionId } });
+    await f.db.registration.updateMany({ where: { eventId: f.event.id }, data: { status: 'CANCELLED' } });
+    seam.expireSession = async () => { expect((await f.webhook()).status).toBe(200); seam.retrieveSession.mockResolvedValue({ status: 'complete', payment_status: 'paid' }); throw new Error('Session completed'); };
+    for (let retry = 0; retry < 2; retry++) {
+      const response = await GET(new NextRequest(`http://localhost/api/checkout/group?order=${f.order.accessToken}&eventSlug=${f.event.slug}`)), location = new URL(response.headers.get('location')!);
+      expect(response.status).toBe(307); expect(location.searchParams.get('order')).toBe(capacity === 2 ? f.order.accessToken : null);
+      expect(location.searchParams.get('error')).toBe(capacity === 2 ? null : retry === 0 ? 'Could not start group checkout' : 'This group order can no longer be paid');
+      expect((await f.webhook()).status).toBe(200); await assertSettlement(f, capacity === 2);
+    }
+    expect(seam.retrieveSession.mock.calls).toEqual([[sessionId], [sessionId]]); expect(seam.expireCalls).toEqual([sessionId]);
+    expect(seam.createSession).not.toHaveBeenCalled(); expect(seam.refundCalls).toBe(capacity === 2 ? 0 : 1);
+    expect([...seam.refundKeys]).toEqual(capacity === 2 ? [] : [`conference-os-refund-group-order-${f.order.id}`]);
+  });
   it('recounts an active single-card hold when expiry lets a competing buyer commit first (#524)', async () => {
     const f = await singleFixture(1);
     // Separate primary-key pages avoid accidental predicate conflicts from tiny-table scans.
