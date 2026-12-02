@@ -120,8 +120,6 @@ type PhoneGroup = PhoneSpan & {
   rawEnd: number;
   trunk: boolean;
   areaClose: number;
-  /** ASCII fallback starts inside a width-folded international number. */
-  countryRunEnd?: number;
 };
 
 type PhoneRuns = PhoneGroup[][];
@@ -175,9 +173,9 @@ function phoneRuns(value: string): PhoneRuns {
     const end = match.index + match[0].length;
     const raw = match[0].slice(prefixLength);
     const digits = raw.replace(/[０-９]/g, digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
-    // Only a complete calling code may add protection absent from main.
-    // A supported wide prefix alone cannot classify a longer mixed-width group.
-    const supported = CALLING_CODES.has(digits);
+    // Only an exact ASCII calling code and ASCII plus encoding can protect
+    // later groups. Width folding must not suppress main-positive ASCII spans.
+    const supported = !spaced && match[1] !== '＋' && CALLING_CODES.has(raw);
     const allowed = !!match[1] && isOutside(value[match.index - 1], PHONE_GLUE) &&
       (!spaced || match.index === 0 || PLUS_WHITESPACE.test(value[match.index - 1]!));
     const international = !allowed ? false : supported ? 'code'
@@ -200,18 +198,10 @@ function phoneRuns(value: string): PhoneRuns {
   const key = (groups: PhoneGroup[]) => `${groups[0]!.start}:${groups.at(-1)!.end}:${groups.length}`;
   const seen = new Set(folded.runs.map(key));
   const all = [...folded.runs];
-  const countries = folded.runs.filter(groups => groups[0]!.international === 'code').map(groups => {
-    const last = groups.find(group => group.rawEnd >= 15) ?? groups.at(-1)!;
-    return { start: groups[0]!.start, end: last.end - Math.max(0, last.rawEnd - 15) };
-  });
-  let country = 0;
+  // Each ASCII run keeps its own boundaries. Folded country protection must
+  // never cross a Unicode separator or width transition into this fallback.
   for (const groups of ascii.runs) {
     if (seen.has(key(groups))) continue;
-    for (const group of groups) {
-      while (country < countries.length && countries[country]!.end < group.start) country += 1;
-      const prefix = countries[country];
-      if (prefix && prefix.start < group.start && group.start < prefix.end) group.countryRunEnd = prefix.end;
-    }
     all.push(groups);
   }
   return all;
@@ -279,7 +269,6 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         if (Math.min(canonical.length, withoutTrunk.length) > subjectDigits.length) break;
         const end = groups[last]!.end;
         if (!(international && first > 0 && group.rawEnd <= 15) &&
-            !(groups[first]!.countryRunEnd !== undefined && end <= groups[first]!.countryRunEnd!) &&
             (canonical === subjectDigits || withoutTrunk === subjectDigits) &&
             !continuesAt(last + 1)) {
           const matchedEnd = phoneEnd(value, end);

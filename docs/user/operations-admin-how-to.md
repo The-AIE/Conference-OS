@@ -318,34 +318,28 @@ Overlapping matches for multiple supplied phones redact their entire combined sp
 Full-width letters remain prose boundaries: an attached full-width label or
 extension letter must not hide an ASCII subject number. Full-width extension
 letters are not consumed. Compact ASCII `+` and `%2B`/`%2b` retain their original
-country-prefix boundaries. Additional foreign-number protection for spaced
-pluses, full-width `＋`, or full-width calling-code digits requires a complete
-supported one-to-three-digit calling code. This check includes every digit in a
-mixed-width first group; a supported wide prefix alone cannot protect later
-subject digits. Unsupported prefixes and groups of
-four or more digits cannot hide a subject span that the original ASCII matcher
-erases. A real neighbour's different number and a supported different-country
-number remain intact.
-A plus separated from its digits by horizontal whitespace counts
-only at the start of input or immediately after whitespace or a line break.
-Here whitespace means ASCII whitespace and Unicode separators; invisible format
-controls such as BOM remain attached text. Every other preceding character,
-including punctuation, symbols, private-use characters and controls, leaves a
-spaced plus unable to suppress a later subject span. Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
+country-prefix boundaries. Run-level foreign-number protection requires an
+ASCII plus encoding directly attached to an all-ASCII first digit group.
+Spaced pluses, full-width `＋`, and mixed-width calling-code groups cannot
+suppress a later subject span. A supported wide prefix alone cannot protect
+later subject digits. Different-final-digit neighbours and complete compact
+ASCII foreign numbers remain intact where the original ASCII matcher preserves them.
+Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
 and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
-beside full-width digits and every recognized Unicode separator. Longer all-full-width groups stay
-intact, and supported full-width country prefixes still protect foreign-number suffixes.
+beside full-width digits and every recognized Unicode separator. Longer
+all-full-width groups stay intact. Folded country-prefix protection never
+extends into the independent ASCII fallback.
 A full-width plus glued between ASCII token glue and the subject digits still
 allows those digits to be discovered and erased. Foreign-prefix protection
-ends at digit 15 even inside a group containing both ASCII and full-width
-digits; candidates ending after it still use the existing boundary rules.
-For subject `5551234567`, both `+ 44 555 123 4567` and `%2B 44 555 123 4567`
-stay unchanged. Spaced prefixes remain outside replacement spans: the subject's
-`+ 1 555 123 4567` becomes `+ [redacted]`.
+ends at digit 15 within each view; candidates ending after it still use the
+existing boundary rules.
+For subject `5551234567`, both `+44 555 123 4567` and `%2B44 555 123 4567`
+stay unchanged. Spaced prefixes do not protect the local span, including at
+the start of a new line. Spaced prefixes remain outside replacement spans:
+the subject's `+ 1 555 123 4567` becomes `+ [redacted]`.
 `Café+ 12 555 123 4567` becomes `Café+ 12 [redacted]`; the same rule applies
-after punctuation and symbols. A separated real country code such as
-`Café: + 44 555 123 4567` stays unchanged, including at the start of a new line.
+after punctuation and symbols.
 A literal `(0)` directly after a plus-marked country group is optional even
 when the plus is attached to Unicode prose, so the matching international
 subject is still redacted.
