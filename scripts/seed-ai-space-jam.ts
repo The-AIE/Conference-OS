@@ -3857,7 +3857,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   const existing = await prisma.venue.findFirst({
-    where: { name: "Raleigh Convention Center" },
+    where: { name: "Orbital Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo" },
     select: { id: true, name: true },
   });
   if (existing) {
@@ -3869,9 +3869,9 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     data: {
       name: "Orbital Assembly Hall",
       address: "1 Agent Concourse",
-      city: "Raleigh",
-      state: "NC",
-      zip: "27601",
+      city: "Example City",
+      state: "EX",
+      zip: "00000",
       country: "US",
       website: "https://orbital-assembly-hall.demo",
       parkingInfo: "Demo venue — fictional space-themed hall for AI Space Jam.",
@@ -3945,9 +3945,9 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
     data: {
       name: "The Heart of Gold",
       address: "42 Improbability Drive",
-      city: "Raleigh",
-      state: "NC",
-      zip: "27601",
+      city: "Example City",
+      state: "EX",
+      zip: "00000",
       country: "US",
       website: "https://heart-of-gold.demo",
       mapUrl: "https://maps.demo/heart-of-gold",
@@ -4260,7 +4260,7 @@ async function clearEventProductionHub(
 
 // ─── Main ──────────────────────────────────────────────────
 
-async function main() {
+export async function seedAiSpaceJamDatabase() {
   assertAiSpaceJamSeedTarget();
 
   const prisma = createPrismaClient();
@@ -5317,9 +5317,8 @@ async function main() {
     // INSERT — expo floor BoothSpace inventory (#1798)
     // ═══════════════════════════════════════════════════════
     // Geometry is stored for a future overlay; the current Booths tab and
-    // sponsor picker render a CSS grid and do not require mapUrl. No
-    // Orbital Assembly Hall floor-plan asset exists under public/, and the
-    // RCC images must not be reused for this fictional venue.
+    // sponsor picker render a CSS grid and do not require mapUrl.
+    // Shipped Orbital Assembly Hall SVGs are independent illustrative diagrams.
     console.log(`\n🗺️  Expo floor at ${venue.name}…`);
     const delFloor = await prisma.boothSpace.deleteMany({
       where: { eventId },
@@ -6108,7 +6107,7 @@ async function main() {
 const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
-  main().catch((err: unknown) => {
+  seedAiSpaceJamDatabase().catch((err: unknown) => {
     console.error("\n💥 Seed failed:", err);
     process.exit(1);
   });

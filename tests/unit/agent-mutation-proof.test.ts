@@ -11,7 +11,7 @@ import {
   pathsFromDiffNameStatus,
 } from "../../scripts/agent-quality-sensors-lib.mjs";
 
-const REPOSITORY = "mrhinkle/conference-os";
+const REPOSITORY = "The-AIE/Conference-OS";
 const GUARD_FILE = "scripts/database-env-guard.mjs";
 const SRC_GUARD = "src/lib/demo-mode-guard.ts";
 const NAMED_TEST = "tests/unit/database-env-guard.test.ts";
@@ -132,7 +132,7 @@ describe("mutation-proof sensor (#1485)", () => {
 
   it("accepts a repository issue URL in place of #N", () => {
     const result = analyze(
-      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} https://github.com/mrhinkle/conference-os/issues/1485`,
+      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} https://github.com/The-AIE/Conference-OS/issues/1485`,
       [GUARD_FILE, NAMED_TEST]
     );
     expect(result.passed).toBe(true);

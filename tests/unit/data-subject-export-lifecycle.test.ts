@@ -8,6 +8,7 @@ import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { exportDataSubject } from '@/lib/data-subject-rights';
 import { subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import { sealJsonField, FIELD_AAD } from '@/lib/field-encryption';
+import { toRegistrationAnswerCreateRows } from '@/lib/registration-answer-encryption';
 import { randomBytes } from 'node:crypto';
 import { exportDatabase as database } from '../helpers/data-subject-export-db';
 import { exportRow, email, foreign, date } from '../helpers/data-subject-export-db';
@@ -112,7 +113,7 @@ it.each(['provider', 'audit', 'snapshot', 'decryption', 'serialization', 'failur
   if (failure === 'failure-write') { state.control.failWrite = 'dataSubjectRequest'; state.control.failMethod = 'updateMany'; }
   if (failure === 'decryption') {
     state.rows('registration').push(exportRow('Registration'));
-    state.rows('registrationAnswer').push({ ...exportRow('RegistrationAnswer'), value: 'enc:v1:' + 'invalid' });
+    state.rows('registrationAnswer').push({ ...exportRow('RegistrationAnswer'), value: { sealed: 'enc:v1:row:invalid' } });
   }
   const stringify = JSON.stringify;
   const spy = failure === 'serialization' ? vi.spyOn(JSON, 'stringify').mockImplementation((value, ...rest) => {
@@ -247,4 +248,22 @@ it('attaches the created ledger ID to a sanitized export failure', async () => {
   expect(state.rows('dataSubjectRequest')[0].status).toBe('FAILED');
   expect(JSON.stringify(error)).not.toContain('bob@example.test');
   expect(error.cause).toBeUndefined();
+});
+
+
+it('exports row-bound answers only under their persisted registration and question (#534)', async () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const [answer] = toRegistrationAnswerCreateRows('subject', [{ questionId: 'diet', value: 'subject answer' }], [{ id: 'diet', label: 'Dietary needs' }]);
+  const row = { ...exportRow('RegistrationAnswer'), ...answer };
+  const result = await run(database({ registration: [exportRow('Registration')], registrationAnswer: [row] }));
+  expect(result.bundle.models.RegistrationAnswer[0].value).toBe('subject answer');
+  await expect(run(database({ registration: [exportRow('Registration')], registrationAnswer: [{ ...row, questionId: 'other' }] }))).rejects.toThrow();
+});
+
+
+it('preserves plaintext local-development answer values in exports (#534)', async () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', '');
+  const [answer] = toRegistrationAnswerCreateRows('subject', [{ questionId: 'diet', value: 'subject answer' }], [{ id: 'diet', label: 'Dietary needs' }]);
+  const result = await run(database({ registration: [exportRow('Registration')], registrationAnswer: [{ ...exportRow('RegistrationAnswer'), ...answer }] }));
+  expect(result.bundle.models.RegistrationAnswer[0].value).toBe('subject answer');
 });

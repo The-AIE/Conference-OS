@@ -46,14 +46,19 @@ npm run bootstrap           # validates your environment against the variable re
 npm run seed                # optional: sample data (destructive, see below)
 ```
 
-- **Database.** Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are required to
-  boot. Any Postgres works: a local Postgres 16 (CI uses
+- **Database.** Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`.
+  Production builds and runtime additionally require `SECRETS_ENCRYPTION_KEY`
+  and a shared signing secret (`NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`). This
+  includes self-hosted `NODE_ENV=production`. Preview requires the same signing configuration;
+  preview/development encryption keys stay optional unless `NEXT_PUBLIC_APP_ENV=production`.
+  Any Postgres works: a local Postgres 16 (CI uses
   `postgresql://postgres:postgres@localhost:5432/cos_ci`) or a Neon branch.
   Point it at a database you can throw away.
 - **Environment.** `.env.example` is the canonical list of variables and
   `scripts/bootstrap.ts` is its machine-readable registry. If you add a
   variable, add it to both. `.env*` files are gitignored.
-- **Signing in.** Without Clerk keys the app boots and public pages render, but
+- **Signing in.** With the required environment configured, the app boots without
+  Clerk keys and public pages render, but
   protected routes fail closed to `/setup-required`. Use Clerk test keys for
   organizer work.
 - More detail, including every optional integration: [`GETTING_STARTED.md`](GETTING_STARTED.md).
@@ -161,8 +166,8 @@ See [`docs/testing-strategy.md`](docs/testing-strategy.md).
   attendee data in code, tests, fixtures, docs, or commit messages. Use
   `.env` locally. `npm run security:gate` runs the dependency audit and the
   gitleaks secret scan (needs `jq` and `gitleaks` installed).
-- **Integrations are env-gated and degrade gracefully.** Only `DATABASE_URL`
-  is required. Code that talks to Stripe, Resend, Twilio, Beehiiv, UploadThing,
+- **Integrations are env-gated and degrade gracefully.** Boot requirements are
+  listed in Setup above. Code that talks to Stripe, Resend, Twilio, Beehiiv, UploadThing,
   an LLM provider, or any other service must check its configuration and
   no-op or return a clear "not configured" result when the variable is unset.
   It must never crash the request.

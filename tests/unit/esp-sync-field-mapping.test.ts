@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as fieldMapping from "@/lib/esp/field-mapping";
 
 const mocks = vi.hoisted(() => ({
   registrationFindUnique: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   providerAddContact: vi.fn(),
   providerUpdateContact: vi.fn(),
   resolveEspBinding: vi.fn(),
+  buildSourceData: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -54,6 +56,11 @@ vi.mock("@/lib/esp/index", () => ({
 vi.mock("@/lib/site-integration-settings", () => ({
   resolveEspBinding: mocks.resolveEspBinding,
 }));
+
+vi.mock('@/lib/esp/field-mapping', async importOriginal => {
+  const actual = await importOriginal<typeof fieldMapping>();
+  return { ...actual, buildSourceData: mocks.buildSourceData.mockImplementation(actual.buildSourceData) };
+});
 
 // syncRegistration / bulkSyncEvent imported after the mocks above are registered.
 import { bulkSyncEvent, syncRegistration } from "../../src/lib/esp/sync";
@@ -245,7 +252,7 @@ describe("syncRegistration — field mapping (#80)", () => {
     expect(addContactArg.customFields).toBeUndefined();
   });
 
-  it("only queries active questions, so deactivating a question also stops its mapping from syncing (#80 code review)", async () => {
+  it("excludes question mappings without querying answers or question labels (#80 code review)", async () => {
     mocks.providerGetContact.mockResolvedValue(null);
     // The question still exists but is deactivated — findMany with the
     // real { active: true } filter would return [], simulated here.
@@ -260,11 +267,7 @@ describe("syncRegistration — field mapping (#80)", () => {
 
     await syncRegistration("reg_1");
 
-    expect(mocks.registrationQuestionFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ active: true }),
-      }),
-    );
+    expect(mocks.registrationQuestionFindMany).not.toHaveBeenCalled();
     const addContactArg = mocks.providerAddContact.mock.calls[0][0];
     expect(addContactArg.customFields).toBeUndefined();
   });
@@ -341,4 +344,30 @@ describe("bulkSyncEvent — binding resolved once (#1253)", () => {
     // pass call-count alone if the loop early-exited after one success).
     expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(3);
   });
+});
+
+
+it('syncs mapped ticket fields despite malformed answer ciphertext (#534)', async () => {
+  mocks.providerGetContact.mockResolvedValue(null);
+  mocks.registrationFindUnique.mockResolvedValue({ ...BASE_REGISTRATION, answers: [{ questionId: 'q1', value: 'enc:v1:AAAA' }] });
+  mocks.registrationQuestionFindMany.mockResolvedValue([{ id: 'q1', label: 'Dietary needs' }]);
+  mocks.eventIntegrationFindUnique.mockResolvedValue({ config: { fieldMappings: [
+    { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
+  ] } });
+  expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
+  expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
+});
+
+it('drops deactivated sealed answers before building ESP source data (#534)', async () => {
+  mocks.providerGetContact.mockResolvedValue(null);
+  mocks.registrationFindUnique.mockResolvedValue({ ...BASE_REGISTRATION, answers: [{ questionId: 'inactive', value: 'enc:v1:AAAA' }] });
+  mocks.registrationQuestionFindMany.mockResolvedValue([]);
+  mocks.eventIntegrationFindUnique.mockResolvedValue({ config: { fieldMappings: [
+    { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
+  ] } });
+  expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
+  expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
+  expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
 });
