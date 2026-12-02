@@ -47,6 +47,54 @@ Demo Mode can be opened with `/?demo=1` when the database contains a demo-mode
 event. It provides fictional, read-only role previews and is useful for
 verifying the interface without creating privileged accounts.
 
+## Trusted client addresses and reverse proxies
+
+Rate limits, abuse counters, event password attempts, embed CIDR checks, and
+request-derived audit/consent addresses use one resolver. On Vercel (`VERCEL=1`),
+it reads only the platform-overwritten `x-vercel-forwarded-for` header. Do not
+set `VERCEL=1` on a self-hosted server: callers there can forge that header.
+
+For self-hosting, `TRUSTED_PROXY_HOPS` is the exact number of trusted reverse
+proxies between the visitor and Next.js. It defaults to `0`. A positive value
+selects that position from the **right** of `X-Forwarded-For`; for two proxies,
+`forged-prefix, visitor, proxy-one` selects `visitor`. Each proxy must append
+its actual socket peer, and the public edge can instead overwrite the incoming
+header. Restrict access to the origin to that chain. Do not configure a hop
+count when a caller can bypass a proxy, use a shorter path, or supply the
+selected entry. `x-real-ip`, `cf-connecting-ip`, and `Forwarded` are never used.
+
+For one nginx proxy on the same machine, bind Next.js to loopback with
+`npm start -- --hostname 127.0.0.1`, set `TRUSTED_PROXY_HOPS=1`, and use the
+following location inside your TLS-enabled nginx server block. `$remote_addr`
+is nginx's socket peer; do not configure nginx's real-IP module to trust
+arbitrary caller headers. Keep port 3000 inaccessible externally.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Without a proxy, the resolver uses the transport socket when the calling
+adapter supplies it. Next.js App Router's Request and `headers()` APIs expose
+no socket, so `next start` with `TRUSTED_PROXY_HOPS=0` cannot distinguish client
+addresses: clients share the `unknown` limiter bucket within each endpoint quota.
+Requests, including anonymous bug reports, remain usable until that shared limit
+is reached; an unknown address alone does not cause a 503. IP audit/consent fields
+are omitted, and CIDR-only embeds deny access. Use the proxy configuration above
+when distinct per-client limits are needed. Invalid hop counts, malformed
+addresses, missing platform headers, and incomplete proxy chains also fail
+closed to an unknown address; they never fall back to caller-supplied headers.
+
+Ticket-transfer emails use only the origin of `NEXT_PUBLIC_APP_URL`. Set it to
+the installation's canonical HTTP(S) URL (HTTPS in production). If it is absent
+or invalid, the transfer-link action returns `Could not create a safe transfer
+link`, writes no transfer token, and sends no email. Request `Host` and
+forwarded-host headers cannot repair missing configuration.
+
 ## Validate before deployment
 
 Run the repository's current gates, including:

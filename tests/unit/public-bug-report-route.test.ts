@@ -9,7 +9,7 @@
  * Each guard below is asserted by an effect (status + zero writes), so
  * deleting that guard makes the test fail.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
 process.env.RATE_LIMIT_DISABLED = 'false';
@@ -22,6 +22,7 @@ afterAll(() => {
 });
 
 import { NextRequest } from 'next/server';
+import { readFileSync } from 'node:fs';
 import {
   RATE_LIMIT_PRESETS,
   _resetRateLimitForTests,
@@ -95,6 +96,8 @@ function makeRequest(
 
 describe('POST /api/public/bug-reports (#2341)', () => {
   beforeEach(() => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
     _resetRateLimitForTests();
     mocks.bugReportCreate.mockReset();
     mocks.bugReportCreate.mockResolvedValue({ id: 'bug-anon-1' });
@@ -352,44 +355,69 @@ describe('POST /api/public/bug-reports (#2341)', () => {
     expect(mocks.assertNotBot).not.toHaveBeenCalled();
   });
 
-  it('returns 503 when the client IP cannot be determined and writes nothing', async () => {
-    const req = new NextRequest(
-      'https://events.example/api/public/bug-reports',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(validBody()),
-      },
+  it('pins the runbook to the shared unknown-address quota and outage behavior (#533)', () => {
+    const runbook = readFileSync(
+      new URL('../../docs/runbooks/rate-limiting.md', import.meta.url),
+      'utf8',
     );
-    const res = await POST(req);
-    expect(res.status).toBe(503);
-    expect(mocks.bugReportCreate).not.toHaveBeenCalled();
+    const paragraph = runbook.split('`POST /api/public/bug-reports`')[1]
+      ?.split('## Monitoring')[0]?.replace(/\s+/g, ' ').trim();
+
+    // Independent prose contract: the route tests below exercise stored rows,
+    // shared quota exhaustion, and BotID outages; the backend outage is above.
+    // Pin the entire paragraph so contradictory claims cannot be appended.
+    expect(paragraph).toBe(
+      '(bucket `public:bug-report`, #2341) uses preset `publicSensitive` ' +
+      '(5 requests per 60 seconds, fail closed — stricter than `publicBurst`). ' +
+      'Unknown or blank client addresses share the conservative `public:bug-report` ' +
+      'limiter identity and pass through `checkRateLimitPreset`. Valid reports ' +
+      'that pass validation and BotID checks with an empty honeypot remain usable ' +
+      'and are stored until that endpoint quota is exhausted. Exhaustion returns ' +
+      '429; 503 is reserved for limiter-backend or BotID failure. An unknown or ' +
+      'blank address alone does not cause 503, skip the limiter, or prevent storage. ' +
+      'This shared quota does not trust unconfigured proxy headers or relax address ' +
+      'validation or rate limits.',
+    );
   });
 
-  it('returns 503 for six missing-IP requests and never calls the rate limiter', async () => {
-    // checkRateLimit always hits this store when one is installed. A missing
-    // IP must 503 before that, or the shared "unknown" bucket becomes a 429.
-    let count = 0;
-    const hit = vi.fn(async () => {
-      count += 1;
-      return { count, resetAt: Date.now() + 60_000 };
-    });
-    _setRateLimitStoreForTests({ hit });
+  it.each([
+    ['default headers', '', '0', false],
+    ['missing self-hosted chain', '', '1', true],
+    ['missing Vercel platform header', '1', '0', true],
+    ['malformed Vercel platform header', '1', '0', false],
+  ])('writes unknown-address reports until the shared limit: %s', async (_label, vercel, hops, missing) => {
+    vi.stubEnv('VERCEL', vercel);
+    vi.stubEnv('TRUSTED_PROXY_HOPS', hops);
+    const keys: string[] = [];
+    _setRateLimitStoreForTests({ hit: async (key) => {
+      keys.push(key);
+      return { count: keys.length, resetAt: Date.now() + 60_000 };
+    } });
     const statuses: number[] = [];
-    for (let i = 0; i < 6; i += 1) {
-      const res = await POST(
-        new NextRequest('https://events.example/api/public/bug-reports', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(validBody()),
-        }),
-      );
+    for (let i = 1; i <= 6; i++) {
+      const headers = new Headers({ 'content-type': 'application/json',
+        'x-real-ip': `203.0.113.${i}`, 'cf-connecting-ip': `203.0.113.${i}`,
+        forwarded: `for=203.0.113.${i}` });
+      if (!missing) {
+        headers.set('x-forwarded-for', `203.0.113.${i}`);
+        headers.set('x-vercel-forwarded-for', vercel ? 'malformed' : `198.51.100.${i}`);
+      }
+      const res = await POST(new NextRequest('https://events.example/api/public/bug-reports', {
+        method: 'POST', headers, body: JSON.stringify(validBody({ title: `Report ${i}` })),
+      }));
       statuses.push(res.status);
+      if (i <= 5) expect(await res.json()).toEqual({ success: true, id: 'bug-anon-1' });
+      else expect(Number(res.headers.get('Retry-After'))).toBeGreaterThan(0);
     }
-    expect(statuses).toEqual([503, 503, 503, 503, 503, 503]);
-    expect(statuses).not.toContain(429);
-    expect(hit).not.toHaveBeenCalled();
-    expect(mocks.bugReportCreate).not.toHaveBeenCalled();
+    expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
+    expect(new Set(keys).size).toBe(1);
+    expect(keys).toHaveLength(6);
+    expect(mocks.bugReportCreate).toHaveBeenCalledTimes(5);
+    expect(mocks.assertNotBot).toHaveBeenCalledTimes(5);
+    expect(mocks.revalidatePath).toHaveBeenCalledTimes(5);
+    expect(mocks.bugReportCreate.mock.calls.map(([arg]) => arg.data.title)).toEqual(
+      ['Report 1', 'Report 2', 'Report 3', 'Report 4', 'Report 5']);
+    expect(JSON.stringify(mocks.bugReportCreate.mock.calls)).not.toMatch(/203\.0\.113|198\.51\.100/);
   });
 
   it('returns 403 when BotID classifies a bot and writes nothing', async () => {
@@ -723,3 +751,5 @@ describe('POST /api/public/bug-reports (#2341)', () => {
     expect(data.type).toBe('BUG');
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

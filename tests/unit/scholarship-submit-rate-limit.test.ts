@@ -7,7 +7,7 @@
  * #499 — rate limit + honeypot on scholarship application submission.
  * Covers the public server action (email-bombing vector) and the v1 API POST.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { _resetRateLimitForTests } from '@/lib/rate-limit';
 
@@ -122,6 +122,8 @@ const paramsFor = (slug: string) => ({
 });
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
   vi.clearAllMocks();
   _resetRateLimitForTests();
   mocks.assertNotBot.mockResolvedValue({ ok: true });
@@ -340,3 +342,5 @@ describe('POST /api/v1/events/[slug]/scholarships rate limit + honeypot (#499)',
     expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());
