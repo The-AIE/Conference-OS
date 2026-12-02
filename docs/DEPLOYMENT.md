@@ -59,8 +59,9 @@ stamp. See the source and tests for the exact policy:
 - `PROTECTED_DATABASE_HOSTS`: optional additions to the derived production
   fingerprints; it cannot remove a derived fingerprint.
 - `DEMO_DATABASE_HOST_MARKER`: read it from the demo install's
-  `neon.production.endpointFingerprint` in the operator-supplied private install
-  map, then supply it to `scripts/seed-ai-space-jam.ts`; never commit a host or URL.
+  `neon.production.endpointFingerprint` in committed
+  `config/install-database-map.json`, then supply it to
+  `scripts/seed-ai-space-jam.ts`; never commit a host or URL.
 
 If the binding blocks deployment, verify the environment and resolved URL, then
 correct the mismatch; never weaken the check or copy Production to nonproduction.

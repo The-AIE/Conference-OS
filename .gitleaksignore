@@ -24,8 +24,8 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 681f0ebfafbb9d0a13e42e99192100b31fe748be:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:45
 11903f952e23c24235be8264387b2f58d033b5fe:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:60
 # PR #384: these path-only entries pin migration-ledger fixture checksums. If
-# that fixture's line numbers change, update the entries; a history rewrite
-# does not make them obsolete.
+# fixture line numbers move, keep old path-only entries and add new entries,
+# because full history is scanned.
 tests/unit/migration-ledger-literals.ts:discord-api-token:230
 tests/unit/migration-ledger-literals.ts:generic-api-key:109
 tests/unit/migration-ledger-literals.ts:generic-api-key:181

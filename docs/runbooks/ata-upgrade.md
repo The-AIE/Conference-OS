@@ -75,12 +75,18 @@ Preview pull, and CLI deploy with no branch env override:
 ```bash
 node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production
 node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview
+git worktree add --detach <worktree-path> <target-sha>
+cd <worktree-path>
+vercel link --yes --project <vercel-project> --scope <team-scope>
 vercel deploy --yes --scope <team-scope>
 ```
 
-The final command is the delayed-webhook workaround. Never change build rules
-or promote that Preview. Afterward, record sanitized evidence and delete the
-temporary deployment and database branch. Unknown or protected hosts stop lookup.
+The detached worktree binds the fallback to the reviewed commit, and `vercel
+link` binds it to the intended project and team. The deploy command must not use
+`--project` or `-p`: `-p` means `--public`, not project. This is the
+delayed-webhook workaround; never change build rules or promote that Preview.
+Afterward, record sanitized evidence and delete the deployment, database branch,
+and detached worktree. Unknown or protected hosts stop lookup.
 
 ## 4. Promote
 

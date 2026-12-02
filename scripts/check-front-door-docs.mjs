@@ -216,8 +216,7 @@ function unclosedFenceLine(text) {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (fence) {
-      const close = fenceMarker(line);
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
+      if (closesFence(line, fence)) fence = null;
       continue;
     }
     const open = fenceMarker(line);
@@ -230,7 +229,12 @@ function unclosedFenceLine(text) {
 }
 
 function fenceMarker(line) {
-  return /^[ \t]*(```+|~~~+)/.exec(line)?.[1] ?? null;
+  return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+}
+
+function closesFence(line, fence) {
+  const marker = fenceMarker(line);
+  return marker?.[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(line.slice(line.indexOf(marker) + marker.length));
 }
 
 function maskFencesAndInlineCode(text) {
@@ -238,10 +242,10 @@ function maskFencesAndInlineCode(text) {
   let fence = null;
   const masked = lines.map((line) => {
     if (fence) {
-      const close = fenceMarker(line);
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
+      if (closesFence(line, fence)) fence = null;
       return ' '.repeat(line.length);
     }
+    if (/^(?: {4}|\t)/.test(line)) return ' '.repeat(line.length);
     const open = fenceMarker(line);
     if (open) {
       fence = open;
@@ -294,8 +298,7 @@ function headingSlugs(text) {
   let fence = null;
   for (const line of lines) {
     if (fence) {
-      const close = fenceMarker(line);
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
+      if (closesFence(line, fence)) fence = null;
       continue;
     }
     const open = fenceMarker(line);
@@ -303,7 +306,7 @@ function headingSlugs(text) {
       fence = open;
       continue;
     }
-    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (!heading) continue;
     const base = githubSlug(heading[2]);
     if (!base) continue;
@@ -468,10 +471,13 @@ function checkOperationalDocContracts(root) {
   };
   requireAll('docs/DEPLOYMENT.md', ['Every deployed environment, including Vercel Preview, refuses to start without signing material.', 'Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`.', 'Production requires a valid `SECRETS_ENCRYPTION_KEY`.'], 'missing-deployment-runtime-contract');
   requireAll('GETTING_STARTED.md', ['Install-map production databases are not migrated during Vercel builds', 'reviewed production migration workflow'], 'missing-build-migration-refusal');
-  const marker = "demo install's `neon.production.endpointFingerprint` in the operator-supplied private install map";
+  const marker = "demo install's `neon.production.endpointFingerprint` in committed `config/install-database-map.json`";
   requireAll('docs/DEPLOYMENT.md', [marker], 'inconsistent-demo-marker-source');
   requireAll('docs/runbooks/demo-refresh.md', [marker], 'inconsistent-demo-marker-source');
   requireAll('scripts/seed-ai-space-jam.ts', [marker.replaceAll('`', '')], 'inconsistent-demo-marker-source');
+  for (const file of ['docs/DEPLOYMENT.md', 'docs/runbooks/demo-refresh.md', 'scripts/seed-ai-space-jam.ts']) {
+    if (existsSync(join(root, file)) && readFileSync(join(root, file), 'utf8').includes('operator-supplied private install map')) violations.push(violation('inconsistent-demo-marker-source', file, 1, 'unsupported install-map source wording'));
+  }
   const ataFile = 'docs/runbooks/ata-upgrade.md';
   if (existsSync(join(root, ataFile))) {
     const text = readFileSync(join(root, ataFile), 'utf8');
@@ -480,7 +486,7 @@ function checkOperationalDocContracts(root) {
     const end = tail.slice(1).search(/^## /m);
     const section = (end < 0 ? tail : tail.slice(0, end + 1)).replace(/\s+/g, ' ');
     const required = [
-      'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview', 'vercel deploy --yes --scope <team-scope>',
+      'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview', 'git worktree add --detach <worktree-path> <target-sha>', 'cd <worktree-path>', 'vercel link --yes --project <vercel-project> --scope <team-scope>', 'vercel deploy --yes --scope <team-scope>', 'must not use `--project` or `-p`', '`-p` means `--public`',
     ];
     if (required.some((phrase) => !section.includes(phrase))) violations.push(violation('incomplete-ata-fallback-procedure', ataFile, 1, 'section 3 lacks a required failure mode or CLI command'));
   }
@@ -602,8 +608,11 @@ function inlineCodeSpans(text) {
     const line = lines[lineIndex];
     const newline = lineIndex === lines.length - 1 ? 0 : 1;
     if (fence) {
-      const close = fenceMarker(line);
-      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
+      if (closesFence(line, fence)) fence = null;
+      offset += line.length + newline;
+      continue;
+    }
+    if (/^(?: {4}|\t)/.test(line)) {
       offset += line.length + newline;
       continue;
     }

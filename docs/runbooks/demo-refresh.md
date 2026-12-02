@@ -27,7 +27,7 @@ origin is the alias that project serves. It is not stored in this file.
   `DEMO_DATABASE_HOST_MARKER` runtime value to match the dedicated demo
   endpoint fingerprint in the actual `DATABASE_URL` hostname before Prisma is
   constructed. Read it from the demo install's `neon.production.endpointFingerprint`
-  in the operator-supplied private install map; do not copy a live host here.
+  in committed `config/install-database-map.json`; do not copy a live host here.
 - Use a **separate git worktree** for every mutating session; treat the shared
   checkout as read-only. Do not run destructive or irreversible Production-scope
   demo data operations outside a **claimed, logged task**.
