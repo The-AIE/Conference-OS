@@ -3,7 +3,7 @@
   "provenanceNotes": [
     "speakers-2026.json / sessions-2026.json: fictional Example Conf 2026 sample. Two speakers (Avery Quinn at Northstar Cognition Labs, Jordan Hale at Cascade Compute) and two sessions. Photos and links are https://example.org placeholders.",
     "past-events.json: fictional earlier Example Conf rows. Not a sourced listing.",
-    "Deleted import files from the retired tenant are not listed. Other invented fixtures that are not listed: eventbrite-attendees.fixture.json and rcc-booth-inventory.csv."
+    "Deleted import files from the retired tenant are not listed. Other invented fixtures that are not listed: eventbrite-attendees.fixture.json and orbital-booth-inventory.csv."
   ],
   "paths": [
     "prisma/seed-data/speakers-2026.json",

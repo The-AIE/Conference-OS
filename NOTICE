@@ -16,8 +16,7 @@ Source of your modified version. The public footer's "Source code" link reads
 NEXT_PUBLIC_SOURCE_CODE_URL for this purpose (default: https://github.com/The-AIE/Conference-OS).
 
 Trademarks: "ConferenceOS" and the ConferenceOS logo are trademarks of
-Mark R. Hinkle. "All Things AI" and its logos are trademarks of their owner.
-The AGPL does not grant trademark rights (AGPL section 7(e)). See TRADEMARKS.md.
+Mark R. Hinkle. The AGPL does not grant trademark rights (AGPL section 7(e)). See TRADEMARKS.md.
 
 Contributions are accepted under the Developer Certificate of Origin 1.1.
 Contributors keep the copyright in their contributions and license them under
@@ -34,9 +33,11 @@ carries its own license in node_modules.
 ------------------------------------------------------------------------------
 1. pstack verification skills
 ------------------------------------------------------------------------------
-Files: .agents/skills/{create-verification-skill,maintain-verification-skill,
-       show-me-your-work,principle-prove-it-works,
-       principle-sequence-verifiable-units}
+Files: .agents/skills/create-verification-skill
+Files: .agents/skills/maintain-verification-skill
+Files: .agents/skills/show-me-your-work
+Files: .agents/skills/principle-prove-it-works
+Files: .agents/skills/principle-sequence-verifiable-units
 Source: https://github.com/cursor/plugins/tree/main/pstack
 License: MIT
 
@@ -65,8 +66,9 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 2. Clerk agent skills
 ------------------------------------------------------------------------------
-Files: .agents/skills/clerk and .agents/skills/clerk-*
-Source: Clerk, Inc. agent skills (each SKILL.md declares "license: MIT")
+Files: .agents/skills/clerk
+Files: .agents/skills/clerk-*
+Source: https://github.com/clerk/skills (each SKILL.md declares "license: MIT")
 License: MIT
 
 MIT License
@@ -94,7 +96,14 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 3. shadcn/ui components
 ------------------------------------------------------------------------------
-Files: src/components/ui/{badge,button,card,input,label,select,table,textarea}.tsx
+Files: src/components/ui/badge.tsx
+Files: src/components/ui/button.tsx
+Files: src/components/ui/card.tsx
+Files: src/components/ui/input.tsx
+Files: src/components/ui/label.tsx
+Files: src/components/ui/select.tsx
+Files: src/components/ui/table.tsx
+Files: src/components/ui/textarea.tsx
        (generated from shadcn/ui, then modified; each file is marked
        SPDX-License-Identifier: AGPL-3.0-or-later AND MIT)
 Source: https://github.com/shadcn-ui/ui
@@ -125,7 +134,9 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 4. Fonts: JetBrains Mono and Montserrat
 ------------------------------------------------------------------------------
-Files: public/fonts/*.ttf, public/fonts/*.woff2
+Files: public/fonts/*.ttf
+Files: public/fonts/*.woff2
+Files: public/fonts/OFL.txt
 Copyright 2020 The JetBrains Mono Project Authors
   (https://github.com/JetBrains/JetBrainsMono)
 Copyright 2011 The Montserrat Project Authors
@@ -133,21 +144,42 @@ Copyright 2011 The Montserrat Project Authors
 License: SIL Open Font License 1.1. Full text: public/fonts/OFL.txt
 
 ------------------------------------------------------------------------------
-5. Demo imagery, event marks, and venue floor plans
+5. Original project imagery, marks, icons, and fictional venue diagrams
 ------------------------------------------------------------------------------
-Demo sponsor logos, partner logos, speaker portraits, and event art for the
-fictional demo events (public/sponsors/space-jam, public/sponsors/orbital-summit,
-public/partners/space-jam, public/avatars/space-jam, public/events/ai-space-jam,
-public/events/orbital-summit-2026, public/alien-abduction.webp) were generated for this project and depict
-no real company or person. They are covered by the AGPL with the rest of the
-repository.
-
-All Things AI and AIE Network names and logos (public/brand, public/sponsors)
-are trademarks of their owner and are not licensed under the AGPL.
-
-Floor plans under public/venues/raleigh-convention-center depict a real venue
-and are included as sample venue maps only. They are not licensed under the
-AGPL; replace them with your own venue's maps.
+Files: public/sponsors/space-jam
+Files: public/sponsors/orbital-summit
+Files: public/partners/space-jam
+Files: public/avatars/space-jam
+Files: public/events/ai-space-jam
+Files: public/events/orbital-summit-2026
+Files: public/alien-abduction.webp
+Files: public/hero-space-bg.webp
+Files: public/hero-space-bg-opt.webp
+Files: public/hero-space-bg-mobile.webp
+Files: public/help/images
+Files: public/brand
+Files: public/icons
+Files: public/venues/orbital-assembly-hall
+Files: config/examples/content-pack/assets/mark.svg
+Files: docs/case-study-assets
+Files: docs/review/528
+Files: docs/reviews/518
+Files: docs/reviews/529
+Files: docs/reviews/541
+Files: docs/screenshots
+Directory rules in this section cover every descendant file, including image
+manifests. The brand directory contains the ConferenceOS wordmark and orbit
+icons and an abstract navigation sky.
+AI Space Jam marks live under public/sponsors/space-jam and public/events/ai-space-jam. The hero-space-bg
+variants are original starfield artwork; help images are project UI screenshots.
+Source: created for this repository (https://github.com/The-AIE/Conference-OS).
+License: AGPL-3.0-or-later; product trademarks remain subject to TRADEMARKS.md.
+Demo portraits, logos, art and videos depict fictional people and organizations.
+The venue SVGs are original schematic illustrations, not real venue drawings.
+The content-pack mark is an original sample; documentation charts and UI
+screenshots were produced for this project.
+The booth inventory is fictional and does not describe a real venue.
+No permission to use a real venue's plans is implied.
 
 ------------------------------------------------------------------------------
 6. Contributor Covenant
@@ -159,3 +191,20 @@ License: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
 Changes: the reporting contact is filled in, moderators are named as the
 project maintainers, and the template's editing note is removed. The adapted
 file is shared under the same license.
+
+------------------------------------------------------------------------------
+7. Runtime icon dependency (not vendored)
+------------------------------------------------------------------------------
+Lucide icons are imported from the lucide-react npm dependency declared in
+package.json. No Lucide icon source files are vendored in public/icons.
+Source: https://github.com/lucide-icons/lucide
+License: ISC; Feather-derived icons retain MIT notices in the package license.
+
+------------------------------------------------------------------------------
+8. Original public runtime and discovery files
+------------------------------------------------------------------------------
+Files: public/sw.js
+Files: public/manifest.webmanifest
+Files: public/.well-known/mcp.json
+Source: created for this repository; service worker, web app manifest and MCP discovery.
+License: AGPL-3.0-or-later.

@@ -5,6 +5,7 @@
 
 import 'server-only';
 import { cookies, headers } from 'next/headers';
+import { clientIpFromHeaders } from '@/lib/rate-limit';
 import {
   eventAccessCookieName,
   eventAccessCookieOptions,
@@ -63,17 +64,9 @@ export async function setEventAccessCookie(eventSlug: string): Promise<void> {
   );
 }
 
-/**
- * Best-effort client IP for rate-limit keying (x-forwarded-for / x-real-ip).
- */
+/** Use the shared trusted address for password-attempt buckets. */
 export async function clientIpForEventAccess(): Promise<string> {
-  const h = await headers();
-  const fwd = h.get('x-forwarded-for');
-  if (fwd) {
-    const first = fwd.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return h.get('x-real-ip')?.trim() || 'unknown';
+  return clientIpFromHeaders();
 }
 
 /**
