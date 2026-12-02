@@ -1438,7 +1438,7 @@ END $outer$;`;
       return {
         migration: migrationName,
         statementHash: hashNormalizedStatement(statement),
-        approvedBy: "Mark Hinkle",
+        approvedBy: "Alex Example",
         approvedAt: "2026-08-07",
         issue: "#1142",
         reason,

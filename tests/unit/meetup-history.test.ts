@@ -175,6 +175,20 @@ describe('backfillHostedMeetupHistory', () => {
 });
 
 describe('syncMeetupEvents', () => {
+  it.each([
+    ['https://install.example/', 'Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://install.example)'],
+    ['', 'Mozilla/5.0 (compatible; ConferenceOS/1.0)'],
+    ['https://install.example/path', 'Mozilla/5.0 (compatible; ConferenceOS/1.0)'],
+  ])('identifies iCal with only the configured public origin (%s)', async (origin, expected) => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', origin);
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'fallback.example');
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR'));
+    vi.stubGlobal('fetch', fetchImpl);
+    const result = await syncMeetupEvents('https://example.test/ical');
+    expect(result.upserted).toBe(0);
+    expect(new Headers(fetchImpl.mock.calls[0][1]?.headers).get('User-Agent')).toBe(expected);
+  });
+
   it('backfills hosted history on every sync and reports the new rows', async () => {
     const ics = [
       'BEGIN:VCALENDAR',

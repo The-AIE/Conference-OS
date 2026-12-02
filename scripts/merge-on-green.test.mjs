@@ -156,7 +156,7 @@ test("labels alone cannot authorize a merge: risk is recomputed from the files",
   }
 });
 
-test("schema risk merges on provider evidence with the schema capability; the owner is not required (D-014)", () => {
+test("schema risk merges on provider evidence with the schema capability; the owner is not required", () => {
   const classification = routineClassification({
     risk: "schema",
     schema: true,
@@ -177,7 +177,7 @@ test("schema risk merges on provider evidence with the schema capability; the ow
   });
   assert.equal(refused.merge, true);
   assert.match(refused.reason, /delegated by recomputed risk/);
-  // An owner attestation is still honoured when present (never required, D-014);
+  // An owner attestation is still honoured when present (never required);
   // a provider without the schema capability is refused below.
   const flagOnly = decide({
     classification: routineClassification({
@@ -265,7 +265,7 @@ test("delegated risk blocks provider evidence without proven implementer separat
   assert.match(blocked.reason, /independent provider|independence/);
 });
 
-test("an owner attestation on former owner-required risk is honoured though never required (D-014)", () => {
+test("an owner attestation on former owner-required risk is honoured though never required", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -644,7 +644,7 @@ test("ignoreStaleBase merges an otherwise eligible head that is behind", () => {
   assert.doesNotMatch(allowed.reason, /up to date with main/);
 });
 
-test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence (D-014)", () => {
+test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence", () => {
   const decision = decide({
     ignoreStaleBase: true,
     baseComparison: behindComparison(),
@@ -945,7 +945,7 @@ test("delegated Tier-C refuses stale-head evidence", () => {
   assert.match(decision.reason, /exact current head/);
 });
 
-test("sensitive Tier-C merges on independent delegated evidence (D-014)", () => {
+test("sensitive Tier-C merges on independent delegated evidence", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -992,7 +992,7 @@ test("delegated Tier-C self-review remains blocked", () => {
   assert.match(decision.reason, /independent provider|independence/);
 });
 
-test("owner-gate labels on a routine head are informational, not holds (D-014)", () => {
+test("owner-gate labels on a routine head are informational, not holds", () => {
   for (const label of ["owner-gate-schema", "owner-gate-tierc", "owner-gate-major-bump"]) {
     const decision = decide({
       pullRequest: { labels: [{ name: "routine" }, { name: label }] },
