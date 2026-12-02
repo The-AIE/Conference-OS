@@ -6,45 +6,45 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  activeRccBoothRows,
+  activeOrbitalBoothRows,
   applyBoothSpaceRetirementWrite,
   boothSpaceRetireCasWhere,
   boothSpaceRetireConflictReason,
-  desiredRccBooth,
-  groupRccBoothsByFloor,
-  parseRccBoothCsv,
+  desiredOrbitalBooth,
+  groupOrbitalBoothsByFloor,
+  parseOrbitalBoothCsv,
   planBoothSpaceSeedWrite,
   planVenueBoothSeedWrite,
-  rccBoothNotes,
-  retiredRccBoothRows,
-} from '@/lib/rcc-booth-seed';
+  orbitalBoothNotes,
+  retiredOrbitalBoothRows,
+} from '@/lib/orbital-booth-seed';
 
 const HEADER = 'booth,floor,zone,status,note';
 
-describe('parseRccBoothCsv', () => {
+describe('parseOrbitalBoothCsv', () => {
   it('parses quoted zones, plain rows, and optional notes', () => {
     const csv = [
       HEADER,
-      '1,3,"East corridor, meeting-room wing",active,',
-      '89,4,"4F concourse, far-west wall",retired-prior-vintage,Marked low-traffic',
+      '1,3,"Comet Plaza, demo aisle",active,',
+      '205,4,"Starlight Loft, demo alcove",retired-prior-vintage,Marked low-traffic',
     ].join('\n');
 
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(malformed).toEqual([]);
     expect(rows).toEqual([
       {
         lineNumber: 2,
         boothNumber: '1',
         floor: 3,
-        zone: 'East corridor, meeting-room wing',
+        zone: 'Comet Plaza, demo aisle',
         status: 'active',
         note: null,
       },
       {
         lineNumber: 3,
-        boothNumber: '89',
+        boothNumber: '205',
         floor: 4,
-        zone: '4F concourse, far-west wall',
+        zone: 'Starlight Loft, demo alcove',
         status: 'retired-prior-vintage',
         note: 'Marked low-traffic',
       },
@@ -53,7 +53,7 @@ describe('parseRccBoothCsv', () => {
 
   it('skips blank trailing lines without treating them as malformed', () => {
     const csv = `${HEADER}\n1,3,Zone,active,\n\n`;
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toHaveLength(1);
     expect(malformed).toEqual([]);
   });
@@ -68,7 +68,7 @@ describe('parseRccBoothCsv', () => {
       ',3,Zone,active,', // missing booth number
     ].join('\n');
 
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toHaveLength(1);
     expect(malformed).toEqual([
       { lineNumber: 3, reason: 'Invalid floor "notanumber".' },
@@ -80,7 +80,7 @@ describe('parseRccBoothCsv', () => {
 
   it('reports a row with the wrong column count as malformed', () => {
     const csv = `${HEADER}\n1,3,Zone,active`;
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toHaveLength(0);
     expect(malformed).toEqual([
       { lineNumber: 2, reason: 'Expected 5 columns, got 4.' },
@@ -89,7 +89,7 @@ describe('parseRccBoothCsv', () => {
 
   it('rejects a missing/wrong header instead of guessing column positions', () => {
     const csv = 'zone,floor,booth,status,note\n1,3,Zone,active,';
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toEqual([]);
     expect(malformed).toEqual([
       {
@@ -102,7 +102,7 @@ describe('parseRccBoothCsv', () => {
 
   it('rejects an empty floor rather than silently treating it as floor 0', () => {
     const csv = `${HEADER}\n1,,Zone,active,`;
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toEqual([]);
     expect(malformed).toEqual([{ lineNumber: 2, reason: 'Missing floor.' }]);
   });
@@ -113,7 +113,7 @@ describe('parseRccBoothCsv', () => {
       '1,3,Zone A,active,',
       '1,4,Zone B,active,', // same booth number, different floor
     ].join('\n');
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toHaveLength(1);
     expect(malformed).toEqual([
       { lineNumber: 3, reason: 'Duplicate booth number "1" (first seen on line 2).' },
@@ -125,7 +125,7 @@ describe('parseRccBoothCsv', () => {
     // dangling quote at end-of-line and this would parse as a clean 5-field
     // row (note="unterminated") instead of being caught.
     const csv = `${HEADER}\n1,3,Zone,active,"unterminated`;
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toEqual([]);
     expect(malformed).toEqual([
       { lineNumber: 2, reason: 'Unterminated quoted field.' },
@@ -134,7 +134,7 @@ describe('parseRccBoothCsv', () => {
 
   it('rejects a data row with an unterminated quoted field that also collapses the column count', () => {
     const csv = `${HEADER}\n1,3,"unterminated,active,`;
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toEqual([]);
     expect(malformed).toEqual([
       { lineNumber: 2, reason: 'Unterminated quoted field.' },
@@ -146,7 +146,7 @@ describe('parseRccBoothCsv', () => {
     // the resulting fields (['booth','floor','zone','status','note']) would
     // pass the header equality check by accident.
     const csv = 'booth,floor,zone,status,"note\n1,3,Zone,active,';
-    const { rows, malformed } = parseRccBoothCsv(csv);
+    const { rows, malformed } = parseOrbitalBoothCsv(csv);
     expect(rows).toEqual([]);
     expect(malformed).toEqual([
       {
@@ -157,37 +157,37 @@ describe('parseRccBoothCsv', () => {
   });
 });
 
-describe('the committed RCC booth CSV fixture (prisma/seed-data/rcc-booth-inventory.csv)', () => {
+describe('the committed ORBITAL booth CSV fixture (prisma/seed-data/orbital-booth-inventory.csv)', () => {
   const csvPath = path.join(
     process.cwd(),
     'prisma',
     'seed-data',
-    'rcc-booth-inventory.csv'
+    'orbital-booth-inventory.csv'
   );
   const csvText = readFileSync(csvPath, 'utf-8');
-  const { rows, malformed } = parseRccBoothCsv(csvText);
+  const { rows, malformed } = parseOrbitalBoothCsv(csvText);
 
   it('parses with zero malformed rows', () => {
     expect(malformed).toEqual([]);
   });
 
-  it('has exactly 86 booths: 82 active, 4 retired', () => {
-    expect(rows).toHaveLength(86);
-    expect(activeRccBoothRows(rows)).toHaveLength(82);
-    expect(retiredRccBoothRows(rows)).toHaveLength(4);
+  it('has exactly 16 booths: 12 active, 4 retired', () => {
+    expect(rows).toHaveLength(16);
+    expect(activeOrbitalBoothRows(rows)).toHaveLength(12);
+    expect(retiredOrbitalBoothRows(rows)).toHaveLength(4);
   });
 
-  it('retires exactly booths 89-92, per D9', () => {
-    expect(retiredRccBoothRows(rows).map((r) => r.boothNumber).sort()).toEqual([
-      '89',
-      '90',
-      '91',
-      '92',
+  it('retires exactly booths 205-208, in the fictional inventory', () => {
+    expect(retiredOrbitalBoothRows(rows).map((r) => r.boothNumber).sort()).toEqual([
+      '205',
+      '206',
+      '207',
+      '208',
     ]);
   });
 
-  it('only uses floors 3 and 4', () => {
-    expect([...new Set(rows.map((r) => r.floor))].sort()).toEqual([3, 4]);
+  it('only uses floors 1 and 2', () => {
+    expect([...new Set(rows.map((r) => r.floor))].sort()).toEqual([1, 2]);
   });
 
   it('has globally unique booth numbers', () => {
@@ -196,22 +196,22 @@ describe('the committed RCC booth CSV fixture (prisma/seed-data/rcc-booth-invent
   });
 });
 
-describe('activeRccBoothRows / retiredRccBoothRows', () => {
+describe('activeOrbitalBoothRows / retiredOrbitalBoothRows', () => {
   const csv = [
     HEADER,
     '1,3,Zone A,active,',
     '2,4,Zone B,retired-prior-vintage,gone',
     '3,4,Zone C,active,',
   ].join('\n');
-  const { rows } = parseRccBoothCsv(csv);
+  const { rows } = parseOrbitalBoothCsv(csv);
 
   it('splits active from retired', () => {
-    expect(activeRccBoothRows(rows).map((r) => r.boothNumber)).toEqual(['1', '3']);
-    expect(retiredRccBoothRows(rows).map((r) => r.boothNumber)).toEqual(['2']);
+    expect(activeOrbitalBoothRows(rows).map((r) => r.boothNumber)).toEqual(['1', '3']);
+    expect(retiredOrbitalBoothRows(rows).map((r) => r.boothNumber)).toEqual(['2']);
   });
 });
 
-describe('groupRccBoothsByFloor', () => {
+describe('groupOrbitalBoothsByFloor', () => {
   it('groups by floor and preserves source order within each floor', () => {
     const csv = [
       HEADER,
@@ -219,20 +219,20 @@ describe('groupRccBoothsByFloor', () => {
       '2,4,Zone B,active,',
       '3,3,Zone C,active,',
     ].join('\n');
-    const { rows } = parseRccBoothCsv(csv);
-    const byFloor = groupRccBoothsByFloor(rows);
+    const { rows } = parseOrbitalBoothCsv(csv);
+    const byFloor = groupOrbitalBoothsByFloor(rows);
     expect([...byFloor.keys()].sort()).toEqual([3, 4]);
     expect(byFloor.get(3)!.map((r) => r.boothNumber)).toEqual(['1', '3']);
     expect(byFloor.get(4)!.map((r) => r.boothNumber)).toEqual(['2']);
   });
 });
 
-describe('desiredRccBooth + seed write plans (#992)', () => {
+describe('desiredOrbitalBooth + seed write plans (#992)', () => {
   it('maps retired-prior-vintage rows to archived VenueBooth + RETIRED BoothSpace', () => {
-    const csv = `${HEADER}\n89,4,Zone,retired-prior-vintage,gone`;
-    const [row] = parseRccBoothCsv(csv).rows;
-    expect(desiredRccBooth(row!)).toEqual({
-      boothNumber: '89',
+    const csv = `${HEADER}\n205,4,Zone,retired-prior-vintage,gone`;
+    const [row] = parseOrbitalBoothCsv(csv).rows;
+    expect(desiredOrbitalBooth(row!)).toEqual({
+      boothNumber: '205',
       floor: 4,
       archived: true,
       boothSpaceStatus: 'RETIRED',
@@ -243,9 +243,9 @@ describe('desiredRccBooth + seed write plans (#992)', () => {
 
   it('maps active rows to unarchived VenueBooth + AVAILABLE BoothSpace', () => {
     const csv = `${HEADER}\n1,3,Zone,active,`;
-    const [row] = parseRccBoothCsv(csv).rows;
-    expect(desiredRccBooth(row!).archived).toBe(false);
-    expect(desiredRccBooth(row!).boothSpaceStatus).toBe('AVAILABLE');
+    const [row] = parseOrbitalBoothCsv(csv).rows;
+    expect(desiredOrbitalBooth(row!).archived).toBe(false);
+    expect(desiredOrbitalBooth(row!).boothSpaceStatus).toBe('AVAILABLE');
   });
 
   it('plans create / reuse / archived-flag update for VenueBooth without touching sizeLabel', () => {
@@ -340,7 +340,7 @@ describe('desiredRccBooth + seed write plans (#992)', () => {
   });
 
   it('refuses to retire an ASSIGNED booth with a sponsor link (conflict, no change)', () => {
-    // Trigger: booth 89 is ASSIGNED with eventSponsorId → seed desired RETIRED
+    // Trigger: booth 205 is ASSIGNED with eventSponsorId → seed desired RETIRED
     // must not write RETIRED (or geometry); surface a conflict instead.
     const decision = planBoothSpaceSeedWrite({
       existing: {
@@ -404,19 +404,19 @@ describe('desiredRccBooth + seed write plans (#992)', () => {
 
     const result = await applyBoothSpaceRetirementWrite({
       db: { updateMany, findUnique },
-      id: 'booth_89',
-      boothNumber: '89',
+      id: 'booth_205',
+      boothNumber: '205',
     });
 
     expect(updateMany).toHaveBeenCalledWith({
-      where: boothSpaceRetireCasWhere('booth_89'),
+      where: boothSpaceRetireCasWhere('booth_205'),
       data: { status: 'RETIRED' },
     });
-    expect(findUnique).toHaveBeenCalledWith({ where: { id: 'booth_89' } });
+    expect(findUnique).toHaveBeenCalledWith({ where: { id: 'booth_205' } });
     expect(result.action).toBe('conflict');
     expect(result.updated).toBe(0);
     expect(result.conflicts).toEqual([
-      { boothNumber: '89', reason: boothSpaceRetireConflictReason(raced) },
+      { boothNumber: '205', reason: boothSpaceRetireConflictReason(raced) },
     ]);
     expect(result.exitCode).toBe(1);
   });
@@ -438,12 +438,12 @@ describe('desiredRccBooth + seed write plans (#992)', () => {
 
     const result = await applyBoothSpaceRetirementWrite({
       db: { updateMany, findUnique },
-      id: 'booth_89',
-      boothNumber: '89',
+      id: 'booth_205',
+      boothNumber: '205',
     });
 
     expect(updateMany).toHaveBeenCalledWith({
-      where: boothSpaceRetireCasWhere('booth_89'),
+      where: boothSpaceRetireCasWhere('booth_205'),
       data: { status: 'RETIRED' },
     });
     expect(findUnique).not.toHaveBeenCalled();
@@ -455,30 +455,30 @@ describe('desiredRccBooth + seed write plans (#992)', () => {
     });
   });
 
-  it('records booths 89-92 from the committed CSV as RETIRED desired rows', () => {
+  it('records booths 205-208 from the committed CSV as RETIRED desired rows', () => {
     const csvPath = path.join(
       process.cwd(),
       'prisma',
       'seed-data',
-      'rcc-booth-inventory.csv'
+      'orbital-booth-inventory.csv'
     );
-    const { rows } = parseRccBoothCsv(readFileSync(csvPath, 'utf-8'));
-    const retired = retiredRccBoothRows(rows).map(desiredRccBooth);
-    expect(retired.map((r) => r.boothNumber).sort()).toEqual(['89', '90', '91', '92']);
+    const { rows } = parseOrbitalBoothCsv(readFileSync(csvPath, 'utf-8'));
+    const retired = retiredOrbitalBoothRows(rows).map(desiredOrbitalBooth);
+    expect(retired.map((r) => r.boothNumber).sort()).toEqual(['205', '206', '207', '208']);
     expect(retired.every((r) => r.archived && r.boothSpaceStatus === 'RETIRED')).toBe(
       true
     );
   });
 });
 
-describe('rccBoothNotes', () => {
+describe('orbitalBoothNotes', () => {
   it('is just the zone when there is no note', () => {
-    const [row] = parseRccBoothCsv(`${HEADER}\n1,3,Zone A,active,`).rows;
-    expect(rccBoothNotes(row!)).toBe('Zone A');
+    const [row] = parseOrbitalBoothCsv(`${HEADER}\n1,3,Zone A,active,`).rows;
+    expect(orbitalBoothNotes(row!)).toBe('Zone A');
   });
 
   it('appends the note when present', () => {
-    const [row] = parseRccBoothCsv(`${HEADER}\n1,3,Zone A,active,heads up`).rows;
-    expect(rccBoothNotes(row!)).toBe('Zone A — heads up');
+    const [row] = parseOrbitalBoothCsv(`${HEADER}\n1,3,Zone A,active,heads up`).rows;
+    expect(orbitalBoothNotes(row!)).toBe('Zone A — heads up');
   });
 });
