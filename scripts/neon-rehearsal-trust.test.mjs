@@ -32,7 +32,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { dump, load } from "js-yaml";
 
 import {
@@ -77,8 +77,17 @@ export const REFUSE_FORK_IF =
 export const DELETE_IF =
   "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository";
 
-const COW_USES_NEEDLE =
-  "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml";
+// GitHub workflow syntax: ./ and $/ use the caller commit, without @ref.
+// Only owner/repository names are case-insensitive; paths remain exact.
+function usesCowWorkflow(value) {
+  const relative = value.startsWith("./") || value.startsWith("$/");
+  const parts = value.split("/");
+  if (!relative && `${parts[0]}/${parts[1]}`.toLowerCase() !== TRUSTED_REPOSITORY.toLowerCase()) return false;
+  const path = relative ? value.slice(2) : parts.slice(2).join("/").split("@")[0];
+  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].some(
+    name => path === `.github/workflows/${name}`
+  );
+}
 
 /**
  * @param {unknown} value
@@ -1290,7 +1299,12 @@ export function assertTrustedPostApplyGate(doc) {
   assert.ok(downloadPost, "verify must download the trusted post-apply capture");
   const downloadWith =
     /** @type {{ with?: Record<string, unknown> }} */ (downloadPost).with ?? {};
-  assert.match(
+  if (doc.jobs.provision.outputs.pre_apply_id) {
+    assert.equal(downloadWith.name, undefined);
+    assert.equal(downloadWith["artifact-ids"], "${{ needs.apply.outputs.post_apply_id }}");
+    assert.equal(doc.jobs.apply.outputs.post_apply_id, "${{ steps.post_apply.outputs.artifact-id }}");
+    assert.equal(upload.id, "post_apply");
+  } else assert.match(
     String(downloadWith.name ?? ""),
     /neon-rehearsal-post-apply-/,
     "verify must download the neon-rehearsal-post-apply-* artifact"
@@ -1569,7 +1583,12 @@ export function assertLedgerAttestation(doc) {
   const downloadWith =
     /** @type {{ with?: Record<string, unknown> }} */ (downloadLedger).with ??
     {};
-  assert.match(
+  if (doc.jobs.provision.outputs.pre_apply_id) {
+    assert.equal(downloadWith.name, undefined);
+    assert.equal(downloadWith["artifact-ids"], "${{ needs.apply.outputs.ledger_id }}");
+    assert.equal(doc.jobs.apply.outputs.ledger_id, "${{ steps.ledger.outputs.artifact-id }}");
+    assert.equal(uploadLedger.id, "ledger");
+  } else assert.match(
     String(downloadWith.name ?? ""),
     /neon-rehearsal-ledger-/,
     "verify must download the neon-rehearsal-ledger-* artifact"
@@ -2682,7 +2701,7 @@ export function assertNeonWorkflowInventory(docsByFile) {
     if (holdsKey || Object.hasOwn(callSecrets ?? {}, "NEON_API_KEY")) {
       keyHolders.push(name);
     }
-    const usesCow = strings.some(([, value]) => value.includes(COW_USES_NEEDLE));
+    const usesCow = strings.some(([, value]) => usesCowWorkflow(value));
     if (usesCow) {
       cowCallers.push(name);
     }
@@ -2701,7 +2720,7 @@ export function assertNeonWorkflowInventory(docsByFile) {
   assert.deepEqual(
     unexpectedCaller,
     [],
-    `workflow(s) call neon-rehearsal-cow.yml outside ${JSON.stringify(COW_CALLER_ALLOWLIST)}: ${JSON.stringify(unexpectedCaller)}`
+    `workflow(s) call neon-rehearsal-cow.yml or neon-rehearsal-cow-v2.yml outside ${JSON.stringify(COW_CALLER_ALLOWLIST)}: ${JSON.stringify(unexpectedCaller)}`
   );
 }
 
@@ -2718,7 +2737,8 @@ export function loadWorkflowDocs(dir) {
   return docs;
 }
 
-const realCow = load(readFileSync(COW_PATH, "utf8"));
+const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].map(name =>
+  [name, load(readFileSync(join(WORKFLOWS_DIR, name), "utf8"))]);
 const realGuard = load(readFileSync(GUARD_PATH, "utf8"));
 const realWorkflows = loadWorkflowDocs(WORKFLOWS_DIR);
 
@@ -3202,6 +3222,8 @@ function fixtureCowUses(sha) {
   return `${COW_USES_PREFIX}${sha}`;
 }
 
+for (const [workflowName, realCow] of realCows) {
+describe(workflowName, () => {
 test("pull_request schema-migration-guard.yml does not interpolate NEON_API_KEY (#1437)", () => {
   assertPullRequestGuardHasNoNeonKey(realGuard);
 });
@@ -3345,6 +3367,104 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
     allowlisted,
     "every allowlisted workflow must exist on disk (inventory is not a comment)"
   );
+});
+
+test("v2 inventory entry admits only the exact reusable workflow path", () => {
+  const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
+  assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
+  for (const name of ["neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-v2.yaml"]) {
+    assert.throws(() => assertNeonWorkflowInventory({ [name]: v2 }), /outside the allowlist/);
+  }
+});
+
+test("inventory: unallowlisted v1 and v2 callers cannot bypass detection with inherited secrets", () => {
+  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+    for (const uses of [
+      `./.github/workflows/${callee}`,
+      `$/.github/workflows/${callee}`,
+      ...["The-AIE/conference-os", "the-aie/conference-os", "The-AIE/Conference-OS"].map(
+        repo => `${repo}/.github/workflows/${callee}@0123456789abcdef0123456789abcdef01234567`
+      ),
+    ]) {
+      for (const secrets of ["inherit", undefined]) {
+        const doc = {
+          jobs: {
+            rehearsal: {
+              uses,
+              ...(secrets ? { secrets } : {}),
+            },
+          },
+        };
+        assert.throws(
+          () => assertNeonWorkflowInventory({ "unexpected-caller.yml": doc }),
+          /workflow\(s\) call .* outside .*unexpected-caller\.yml/,
+          `${uses} must be classified as a caller even without an explicit key reference`
+        );
+        assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+      }
+    }
+  }
+});
+
+test("inventory: caller rejection names both supported reusable workflow files", () => {
+  assert.throws(
+    () => assertNeonWorkflowInventory({
+      "unexpected-caller.yml": {
+        jobs: {
+          rehearsal: {
+            uses: "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0123456789abcdef0123456789abcdef01234567",
+            secrets: "inherit",
+          },
+        },
+      },
+    }),
+    /workflow\(s\) call neon-rehearsal-cow\.yml or neon-rehearsal-cow-v2\.yml outside /
+  );
+});
+
+test("inventory: allowlisted neon-schema-rehearsal workflow remains valid with either callee", () => {
+  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+    const doc = structuredClone(realWorkflows["neon-schema-rehearsal.yml"]);
+    let changed = 0;
+    for (const job of Object.values(doc.jobs)) {
+      if (typeof job.uses !== "string") continue;
+      job.uses = job.uses.replace("neon-rehearsal-cow.yml@", `${callee}@`);
+      changed += 1;
+    }
+    assert.ok(changed > 0, "fixture must exercise a real reusable-workflow call");
+    assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+  }
+});
+
+test("inventory: caller matching is limited to the exact supported reusable workflow files", () => {
+  for (const path of [
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v3.yml",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yaml",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml.extra",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml.extra",
+    "other/The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml",
+    "other/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml",
+    "The-AIE/conference-os/.github/workflows/Neon-rehearsal-cow-v2.yml",
+    "The-AIE/conference-os/.github/Workflows/neon-rehearsal-cow.yml",
+  ]) {
+    assertNeonWorkflowInventory({
+      "unrelated-workflow.yml": {
+        jobs: { unrelated: { uses: `${path}@0123456789abcdef0123456789abcdef01234567` } },
+      },
+    });
+  }
+});
+
+test("inventory: relative caller paths are exact and cannot carry a ref", () => {
+  for (const prefix of ["./", "$/"]) {
+    for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+      for (const suffix of ["@main", ".extra", ".yaml"]) {
+        assertNeonWorkflowInventory({ "unrelated.yml": {
+          jobs: { unrelated: { uses: `${prefix}.github/workflows/${callee}${suffix}` } },
+        } });
+      }
+    }
+  }
 });
 
 test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/push-to-main/schedule only, never PR code", () => {
@@ -4861,3 +4981,6 @@ test("mutation: skipping empty jobId re-opens fail-open (empty accepted)", async
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+});
+}

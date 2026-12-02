@@ -7,7 +7,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(__dirname, '../..');
-const tsxCli = path.join(repoRoot, 'node_modules/tsx/dist/cli.mjs');
 
 function runDoctorResult(
   args: string[],
@@ -15,13 +14,13 @@ function runDoctorResult(
 ) {
   const result = spawnSync(
     process.execPath,
-    [tsxCli, 'scripts/bootstrap.ts', ...args],
+    ['--import', 'tsx', 'scripts/bootstrap.ts', ...args],
     {
       cwd: repoRoot,
       encoding: 'utf8',
       env: {
         NODE_ENV: 'test',
-        PATH: process.env.PATH ?? '',
+        PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR,
         ...keys,
       },
       timeout: 20_000,
@@ -295,4 +294,53 @@ describe('bootstrap production key validation', () => {
 
     expect(output).not.toContain('Clerk not fully configured');
   });
+});
+
+describe('bootstrap trusted proxy configuration (#533)', () => {
+  it.each(['0', '1', '2'])('accepts an exact trusted hop count %s', (value) => {
+    expectStatus(runDoctor([], { TRUSTED_PROXY_HOPS: value }), 'TRUSTED_PROXY_HOPS', '✓');
+  });
+  it.each(['-1', '1.5', 'abc', '01', '99999999999999999'])('reports invalid trusted hop count %s', (value) => {
+    const output = runDoctor([], { TRUSTED_PROXY_HOPS: value });
+    expectStatus(output, 'TRUSTED_PROXY_HOPS', '△ check');
+    expect(output).toContain('must be a nonnegative safe integer');
+  });
+});
+it('keeps doctor deployment mode separate from secret requirements (#534)', () => {
+  const preview = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
+  expect(runDoctor([], preview)).not.toContain('mode: PRODUCTION');
+  expectStatus(runDoctor([], preview), 'Shared capability signing', '✗ MISSING');
+  const selfHosted = runDoctor([], { NODE_ENV: 'production' });
+  expect(selfHosted).toContain('mode: development');
+  expectStatus(selfHosted, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
+  expectStatus(selfHosted, 'Shared capability signing', '✗ MISSING');
+  expect(runDoctor([], { ...preview, NEXT_PUBLIC_APP_ENV: 'production' })).toContain('mode: PRODUCTION');
+  expect(runDoctor(['--prod'], preview)).toContain('mode: PRODUCTION');
+});
+it('keeps staging and test provider keys in a production Node runtime (#534)', () => {
+  const output = runDoctor([], { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value', CLERK_SECRET_KEY: 'sk_test_unit_value',
+    STRIPE_SECRET_KEY: 'sk_test_unit_value', NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_test_unit_value' });
+  expect(output).toContain('mode: STAGING');
+  for (const key of ['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_SECRET_KEY', 'STRIPE_SECRET_KEY', 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY']) expectStatus(output, key, '✓');
+  expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
+  expectStatus(output, 'NEXTAUTH_SECRET', '○ unset');
+  const live = runDoctor([], { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging', ...liveKeys });
+  expectStatus(live, 'STRIPE_SECRET_KEY', '✗ INVALID');
+  expectStatus(live, 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', '✗ INVALID');
+});
+it('rejects malformed encryption material in self-hosted production doctor (#534)', () => {
+  const output = runDoctor([], { NODE_ENV: 'production', SECRETS_ENCRYPTION_KEY: 'short' });
+  expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
+});
+it('does not report optional signing overrides as disabled features with Clerk fallback (#534)', () => {
+  const output = runDoctor([], { NODE_ENV: 'production', CLERK_SECRET_KEY: 'sk_test_unit_value' });
+  const disabled = output.split('Features currently disabled')[1] ?? '';
+  for (const feature of ['Shared capability signing', 'Confirmation capability signing', 'Private event access signing']) {
+    expect(disabled).not.toContain(feature);
+  }
+  expect(output).not.toContain('✗ MISSING       Shared capability signing');
+});
+it.each(['development', 'preview'])('rejects configured malformed keys in %s doctor (#534)', VERCEL_ENV => {
+  expectStatus(runDoctor([], { VERCEL_ENV, SECRETS_ENCRYPTION_KEY: 'short' }), 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
 });

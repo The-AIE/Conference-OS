@@ -131,6 +131,20 @@ describe('MEETUP_ACCESS_TOKEN env gate', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['https://install.example/', 'Mozilla/5.0 (compatible; ConferenceOS/1.0; +https://install.example)'],
+    ['', 'Mozilla/5.0 (compatible; ConferenceOS/1.0)'],
+    ['https://install.example/path', 'Mozilla/5.0 (compatible; ConferenceOS/1.0)'],
+  ])('identifies GraphQL with only the configured public origin (%s)', async (origin, expected) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: { self: { id: '1' } } }));
+    const result = await meetupGraphql('query { self { id } }', {}, {
+      env: { MEETUP_ACCESS_TOKEN: 'test-token', NEXT_PUBLIC_APP_URL: origin, VERCEL_PROJECT_PRODUCTION_URL: 'fallback.example' },
+      fetchImpl,
+    });
+    expect(result).toEqual({ ok: true, data: { self: { id: '1' } } });
+    expect(new Headers(fetchImpl.mock.calls[0][1]?.headers).get('User-Agent')).toBe(expected);
+  });
+
   it('meetupGraphql posts bearer token and returns data', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,

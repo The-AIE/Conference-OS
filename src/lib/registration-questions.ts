@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isEncryptedSecret } from '@/lib/ciphertext-format';
 import { normalizeSafeText, sanitizeFreeText } from '@/lib/input-security';
 
 export type RegistrationAnswerValue = string | string[];
@@ -140,9 +141,13 @@ export function validateRegistrationAnswers(
     if (!isValidValue(question, value!)) {
       return { ok: false, error: `Enter a valid answer for “${question.label}”` };
     }
+    const normalized = normalizeRegistrationAnswerValue(question, value!);
+    if ((Array.isArray(normalized) ? normalized : [normalized]).some(isEncryptedSecret)) {
+      return { ok: false, error: `Enter a valid answer for “${question.label}”` };
+    }
     values.push({
       questionId: question.id,
-      value: normalizeRegistrationAnswerValue(question, value!),
+      value: normalized,
     });
   }
   return { ok: true, values };
