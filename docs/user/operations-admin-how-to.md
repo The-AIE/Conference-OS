@@ -291,7 +291,8 @@ directional rule also applies to indexed whole-column lookup. Leading `%2B`/`%2b
 codes and trunk prefixes are not inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
 
 Phone redaction and discovery compare spans of whole digit groups, joined by
-hyphens or periods (ASCII or full-width), parentheses, or horizontal whitespace (including repeated
+hyphens or periods (ASCII or full-width), Unicode hyphen, en dash, minus sign,
+parentheses (ASCII or full-width), or horizontal whitespace (including repeated
 spaces, tabs, nonbreaking spaces, narrow nonbreaking spaces, and other Unicode
 space separators). Leading `+`, URL-encoded `%2B`/`%2b`, and international `00`
 prefixes use the same canonical digits. Adjacent numbers separated by whitespace
@@ -314,6 +315,11 @@ for subject phone `1234567`. Longer same-width digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
+Full-width ASCII letters are token glue too: a phone embedded in a full-width
+product identifier is preserved. For spaced plus prefixes, a group of at most
+three digits must be a complete supported calling code to protect its suffix.
+Ambiguous short groups such as `+ 2` and `+ 12` cannot hide a following subject phone.
+
 An explicit `+`, full-width `＋`, or `%2B`/`%2b` immediately followed by digits
 marks a country-code start in free text or JSON when ASCII token glue does not
 precede it. A plus separated from its digits by horizontal whitespace counts
@@ -321,8 +327,8 @@ only at the start of input or immediately after whitespace or a line break.
 Here whitespace means ASCII whitespace and Unicode separators; invisible format
 controls such as BOM remain attached text. Every other preceding character,
 including punctuation, symbols, private-use characters and controls, leaves a
-spaced plus unable to suppress a later subject span. Full-width digits, hyphens
-and periods are recognized in free text and JSON; whole-column lookup still
+spaced plus unable to suppress a later subject span. Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
+and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
 beside full-width digits, hyphens and periods. Longer all-full-width groups stay
 intact, and full-width country prefixes still protect foreign-number suffixes.

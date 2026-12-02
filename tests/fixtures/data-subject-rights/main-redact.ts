@@ -3,12 +3,68 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-// Frozen from origin/main (263e816c), before #491. Only import paths differ.
+// Frozen from origin/main (263e816c), before #491. All behavioral helpers are
+// local frozen copies; only the platform crypto primitive is imported.
 // Tests import this fixture; they never read Git objects at runtime.
-import {
-  anonymizeEmail, normalizeSubjectEmail, subjectLedgerKey,
-} from '@/lib/data-subject-rights/alias';
-import { phoneDigits, phoneDigitVariants } from '@/lib/data-subject-rights/phone-lookup';
+import { createHmac } from 'node:crypto';
+
+function normalizeSubjectEmail(email: string): string { return email.trim().toLowerCase(); }
+const DATA_SUBJECT_ERASURE_KEY_ENV = 'DATA_SUBJECT_ERASURE_KEY';
+const MIN_KEY_BYTES = 32;
+function erasureKeyRejection(value: string | undefined): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`;
+  }
+  const key = value.trim();
+  const hex = /^[0-9a-fA-F]+$/.test(key);
+  const bytes = hex ? Math.floor(key.length / 2) : Buffer.byteLength(key, 'utf8');
+  if (bytes < MIN_KEY_BYTES) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} is shorter than ${MIN_KEY_BYTES} bytes (${hex ? 'decoded hex' : 'UTF-8'}); use at least 64 hex characters or 32 UTF-8 bytes; erasure cannot run`;
+  }
+  if (hex && key.length % 2 !== 0) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} must contain complete hex byte pairs; erasure cannot run`;
+  }
+  return null;
+}
+
+/**
+ * Server secret for aliases and the ledger. A missing, blank, or short
+ * value throws. Callers must not treat that throw as "no alias".
+ */
+function erasureKeyBytes(): Buffer {
+  const raw = process.env[DATA_SUBJECT_ERASURE_KEY_ENV];
+  const problem = erasureKeyRejection(raw);
+  if (problem) throw new Error(problem);
+  const key = (raw ?? '').trim();
+  if (/^[0-9a-fA-F]+$/.test(key)) return Buffer.from(key, 'hex');
+  return Buffer.from(key, 'utf8');
+}
+
+function keyedHex(purpose: string, value: string): string {
+  return createHmac('sha256', erasureKeyBytes()).update(`${purpose}\0${value}`, 'utf8').digest('hex');
+}
+function anonymizeEmail(email: string): string {
+  return `erased+${keyedHex('alias', normalizeSubjectEmail(email)).slice(0, 32)}@erased.invalid`;
+}
+function subjectLedgerKey(email: string): string {
+  const normalized = normalizeSubjectEmail(email);
+  return /^dsr1\.[0-9a-f]{64}$/.test(normalized) ? normalized : `dsr1.${keyedHex('ledger', normalized)}`;
+}
+
+/** Normalized digits shared by lookup and token redaction, before NANP expansion. */
+function phoneDigits(value: string): string {
+  return value.replace(/^[ \t\n\r\f\v]*%2b/i, '').replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
+}
+
+/** Subject-side variants: only an explicit +1 authorizes dropping the country code. */
+function phoneDigitVariants(value: string): string[] {
+  const digits = phoneDigits(value);
+  if (digits.length === 10) return [digits, `1${digits}`];
+  const national = digits.slice(1);
+  if (digits.length === 11 && /^(?:\+1|%2b1)/i.test(value.trimStart()) &&
+      national.length >= 7 && phoneDigits(national) === national) return [digits, national];
+  return [digits];
+}
 
 const REDACTED_TEXT = '[redacted]';
 // URL path/query delimiters also bound addresses in free text.
