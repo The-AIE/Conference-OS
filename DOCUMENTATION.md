@@ -1,163 +1,44 @@
-# Conference OS — Reference Documentation
+# ConferenceOS — Legacy Schema Reference
 
-> ## ⚠️ This document is stale and is NOT canonical
+> This file is a noncanonical compatibility document for inbound links. The
+> obsolete architecture and runtime sections have been removed. The surviving
+> schema tables are a verified subset, not a complete schema reference.
 >
-> **Last updated 2026-03-19 — over 1,000 commits ago.** It was previously
-> self-titled "Canonical"; it is not. [`docs/README.md`](./docs/README.md) is the
-> index and the tiebreaker, and **executable code outranks this file on every
-> question.**
->
-> Verified wrong as of 2026-07-27:
-> - Documents admin pages under `src/app/(admin)/admin/` — **that directory does
->   not exist.** The real surface is `src/app/(admin)/organizer/`; `/admin`
->   308-redirects (`next.config.ts`).
-> - Documents a `NetworkingProfile` model with **zero matches** in
->   `prisma/schema.prisma`.
-> - Documents **seven REST endpoint families with no route handler**, plus
->   `/api/comms/schedule` and `/api/reports/daily`, which do not exist.
-> - Quotes a `vercel.json` cron block verbatim — `vercel.json` has no `crons`
->   key. Scheduled work runs on Inngest.
-> - Its env table lists variables absent from `.env.example`, including
->   `API_SECRET_KEY`, a variable that does not exist in any source file.
-> - Covers 29 of 123 Prisma models and 21 of 57 enums.
->
-> Use [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, `.env.example` for
-> the environment contract, and `prisma/schema.prisma` for the data model.
-> Issue #776 tracks replacing the mechanical sections of this file with
-> generated output.
+> Use [`docs/README.md`](./docs/README.md) for the documentation index,
+> [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, and
+> [`prisma/schema.prisma`](./prisma/schema.prisma) for the complete data model.
+> Executable code and committed configuration take precedence.
 
 ---
 
 ## Table of Contents
 
-1. [Architecture Overview](#1-architecture-overview)
-   - [Tech Stack](#tech-stack)
-   - [Project Structure](#project-structure)
-   - [Route Groups](#route-groups)
-   - [Authentication Flow](#authentication-flow)
-   - [Database Design Philosophy](#database-design-philosophy)
-2. [Database Schema Reference](#2-database-schema-reference)
+1. [Database Schema Reference](#1-database-schema-reference)
    - [Enums](#enums)
    - [Models](#models)
 
 ---
 
-## 1. Architecture Overview
-
-### Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Framework | Next.js (App Router) |
-| Language | TypeScript |
-| Database | PostgreSQL |
-| ORM | Prisma |
-| Auth | Clerk |
-| Payments | Stripe |
-| Email | Resend |
-| SMS | Twilio |
-| AI | Anthropic Claude (claude-sonnet-4-20250514) |
-| Image Gen | Nano Banana |
-| File Uploads | UploadThing |
-| Hosting | Vercel |
-
-### Project Structure
-
-```
-conference-os/
-  prisma/
-    schema.prisma          # Single schema file with all models
-  src/
-    app/
-      (admin)/admin/       # Protected admin panel (Clerk auth required)
-      (portals)/
-        speaker/[slug]/    # Speaker portal
-        sponsor/[slug]/    # Sponsor portal
-      (public)/[eventSlug]/ # Public event pages
-      api/
-        v1/                # REST API (API key auth)
-        webhooks/stripe/   # Stripe webhook handler
-        comms/schedule/    # Cron: scheduled comms
-        reports/daily/     # Cron: daily reports
-        support/chat/      # AI support agent endpoint
-        docs/              # API documentation
-        events/[eventSlug]/tickets/validate-discount/ # Discount validation
-      checkin/[slug]/      # Check-in kiosk page
-      reports/[token]/     # Token-gated report viewer
-    lib/
-      auth.ts              # Clerk auth helpers (getAuthUser, requireRole)
-      api-auth.ts          # API key validation for REST endpoints
-      db.ts                # Prisma client singleton
-      agent.ts             # Anthropic AI support agent
-      comms.ts             # Speaker communication templates + sending
-      esp/                 # ESP provider abstraction layer
-      webinar/             # Webinar provider abstraction layer
-      monday.ts            # Monday.com GraphQL integration
-      sms.ts               # Twilio SMS
-      stripe.ts            # Stripe client
-      resend.ts            # Resend email client
-      reports/             # Report generation logic
-    middleware.ts          # Clerk middleware (route protection)
-  vercel.json              # Cron job definitions
-  next.config.mjs          # Subdomain routing rewrites
-  .env.example             # All required env vars
-```
-
-### Route Groups
-
-Next.js route groups (parenthesized folder names) organize the app without affecting URL paths:
-
-| Route Group | URL Prefix | Auth | Purpose |
-|---|---|---|---|
-| `(admin)` | `/admin/*` | Clerk (admin role) | Event management dashboard |
-| `(portals)` | `/speaker/*`, `/sponsor/*` | Clerk (any signed-in user) | Speaker and sponsor self-service |
-| `(public)` | `/[eventSlug]/*` | None | Public event pages |
-| `api/v1` | `/api/v1/*` | API key (Bearer token) | REST API |
-
-### Authentication Flow
-
-1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes. Public routes and API routes are explicitly excluded from Clerk protection.
-2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. The token is SHA-256 hashed and matched against the `ApiKey` table. Scopes are checked per-endpoint.
-3. **Cron endpoints** -- Protected by `CRON_SECRET` compared using `crypto.timingSafeEqual`.
-4. **Stripe webhooks** -- Signature verification using `stripe.webhooks.constructEvent`.
-
-### Database Design Philosophy
-
-- **Event-centric**: Nearly every model has an `eventId` foreign key. Events are the top-level organizational unit.
-- **Multi-tenant by design**: API keys can be scoped to a single event, and the API enforces event-level access control.
-- **Audit trail**: The `AuditLog` model records sensitive operations (email blasts, scholarship decisions, etc.) with `performedBy`, `targetType`, `targetId`, and JSON `details`.
-- **ESP-agnostic**: The `EspSync` model logs every sync attempt regardless of provider, enabling provider switches without data loss.
-- **CUIDs everywhere**: All primary keys use `@default(cuid())` for URL-safe, collision-resistant IDs.
-
----
-
-## 2. Database Schema Reference
+## 1. Database Schema Reference
 
 ### Enums
 
 | Enum | Values |
 |---|---|
 | `RoomType` | `MAIN_STAGE`, `BREAKOUT`, `WORKSHOP`, `KEYNOTE`, `EXPO`, `NETWORKING`, `GREEN_ROOM`, `REGISTRATION` |
-| `EventStatus` | `DRAFT`, `PUBLISHED`, `CANCELLED`, `COMPLETED` |
 | `EventFormat` | `IN_PERSON`, `VIRTUAL`, `HYBRID` |
 | `EspProvider` | `BEEHIIV`, `KIT`, `MAILCHIMP`, `ACTIVECAMPAIGN`, `HUBSPOT`, `SENDGRID`, `CUSTOM` |
-| `WebinarProvider` | `LIVESTORM`, `ZOOM`, `YOUTUBE_LIVE`, `STREAMYARD`, `CUSTOM_RTMP` |
-| `RegistrationStatus` | `PENDING`, `CONFIRMED`, `CANCELLED`, `CHECKED_IN` |
 | `ScholarshipCategory` | `UNDERREPRESENTED_IN_TECH`, `VETERAN`, `MILITARY_FAMILY`, `STUDENT`, `CAREER_TRANSITION`, `NONPROFIT_PARTNER` |
 | `ScholarshipStatus` | `PENDING`, `APPROVED`, `DENIED`, `CODE_SENT`, `REGISTERED` |
 | `TalkFormat` | `KEYNOTE`, `SESSION`, `LIGHTNING`, `WORKSHOP`, `PANEL` |
 | `TalkLevel` | `BEGINNER`, `INTERMEDIATE`, `ADVANCED`, `ALL_LEVELS` |
 | `CfpStatus` | `SUBMITTED`, `UNDER_REVIEW`, `ACCEPTED`, `DECLINED`, `WAITLISTED`, `WITHDRAWN`, `CONFIRMED`, `NO_SHOW` |
 | `SpeakerCommType` | `CFP_RECEIVED`, `CFP_UNDER_REVIEW`, `CFP_ACCEPTED`, `CFP_DECLINED`, `CFP_WAITLISTED`, `CONFIRM_ATTENDANCE`, `SESSION_DETAILS`, `LOGISTICS_REMINDER`, `TALK_PREP_CHECKLIST`, `SLIDE_SUBMISSION_REMINDER`, `FINAL_BRIEFING`, `DAY_BEFORE_REMINDER`, `MORNING_OF`, `POST_EVENT_THANKYOU`, `RECORDING_AVAILABLE`, `NEXT_CFP_INVITE`, `CUSTOM` |
-| `CommChannel` | `EMAIL` |
 | `CommStatus` | `PENDING`, `SCHEDULED`, `SENT`, `DELIVERED`, `OPENED`, `CLICKED`, `BOUNCED`, `FAILED` |
 | `SessionType` | `TALK`, `KEYNOTE`, `WORKSHOP`, `PANEL`, `BREAK`, `LUNCH`, `NETWORKING`, `LIGHTNING` |
 | `PromoterReportType` | `REGISTRATION_SUMMARY`, `TICKET_SALES`, `SCHOLARSHIP_SUMMARY`, `SPONSOR_SUMMARY`, `FULL_EVENT_REPORT`, `DAILY_UPDATE` |
 | `MessageRole` | `USER`, `ASSISTANT`, `SYSTEM` |
 | `VirtualSessionStatus` | `SCHEDULED`, `LIVE`, `ENDED`, `CANCELLED` |
-| `VolunteerStatus` | `APPLIED`, `APPROVED`, `DECLINED`, `CONFIRMED`, `CHECKED_IN`, `NO_SHOW` |
-| `MondaySyncType` | `VOLUNTEERS`, `REGISTRATIONS`, `SPONSORS`, `CFP_SUBMISSIONS`, `TASKS`, `CRM_CONTACTS` |
-| `SponsorAssetType` | `LOGO`, `EMAIL_AD`, `BANNER`, `BOOTH_GRAPHIC`, `VIDEO`, `DOCUMENT` |
 
 ### Models
 
@@ -192,7 +73,6 @@ A room within a venue.
 | `id` | String (CUID) | Primary key |
 | `venueId` | String | FK to Venue |
 | `name` | String | |
-| `capacity` | Int | Max occupancy |
 | `softCapacity` | Int? | Comfortable capacity |
 | `roomType` | RoomType | Default `BREAKOUT` |
 | `floor` | String? | |
@@ -237,16 +117,11 @@ The central model. Everything revolves around events.
 | `cfpCloseDate` | DateTime? | |
 | `scholarshipOpen` | Boolean | Default `false` |
 | `ticketSaleOpen` | Boolean | Default `false` |
-| `networkingEnabled` | Boolean | Default `true` |
 | `codeOfConduct` | String? | Markdown/HTML |
 | `refundPolicy` | String? | |
 | `privacyPolicy` | String? | |
 | `photoPolicy` | String? | |
 | `accessibilityPolicy` | String? | |
-| `mondayBoardId` | String? | Monday.com board ID |
-| `mondayApiKey` | String? | Monday.com API key |
-
-**Relations**: has many `TicketType`, `Registration`, `ScholarshipApplication`, `Session`, `Track`, `EventSponsor`, `CfpSubmission`, `DiscountCode`, `SpeakerComm`, `SupportChat`, `FaqItem`, `PromoterReport`, `EspSync`, `ApiKey`, `NetworkingProfile`, `Volunteer`, `MondaySync`, `AuditLog`, `EventPolicy`.
 
 #### EventPolicy
 Custom policies beyond the built-in policy fields on Event.
@@ -287,7 +162,6 @@ An individual attendee registration.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String | FK to Event |
 | `ticketTypeId` | String | FK to TicketType |
-| `clerkUserId` | String | Clerk user ID |
 | `firstName`, `lastName`, `email` | String | |
 | `organization`, `jobTitle` | String? | |
 | `xHandle`, `linkedinUrl` | String? | Social links |
@@ -392,7 +266,7 @@ A communication sent to a speaker or attendee.
 | `status` | CommStatus | Default `PENDING` |
 | `sentAt` | DateTime? | |
 | `openedAt` | DateTime? | |
-| `scheduledFor` | DateTime? | For future sends (processed by cron) |
+| `scheduledFor` | DateTime? | |
 | `triggeredBy` | String? | |
 
 #### Track
@@ -471,24 +345,6 @@ A sponsor's participation in a specific event.
 | `contractUrl` | String? | |
 | `paid` | Boolean | Default `false` |
 | `stripePaymentId` | String? | |
-| `notes` | String? | |
-
-**Relations**: has many `SponsorAsset`.
-
-#### SponsorAsset
-Assets uploaded by sponsors (logos, email ads, banners, etc.).
-
-| Field | Type | Notes |
-|---|---|---|
-| `id` | String (CUID) | Primary key |
-| `eventSponsorId` | String | FK to EventSponsor |
-| `assetType` | SponsorAssetType | |
-| `name` | String | |
-| `fileUrl` | String? | |
-| `htmlContent` | String? | For email ad HTML |
-| `width`, `height` | Int? | Dimensions |
-| `altText` | String? | |
-| `isApproved` | Boolean | Default `false` |
 | `notes` | String? | |
 
 #### EspSync
@@ -575,24 +431,6 @@ API keys for REST endpoint access.
 | `isActive` | Boolean | Default `true` |
 | `createdBy` | String | Clerk user ID |
 
-#### NetworkingProfile
-Attendee networking directory profile.
-
-| Field | Type | Notes |
-|---|---|---|
-| `eventId` | String | FK to Event |
-| `clerkUserId` | String | |
-| `firstName`, `lastName`, `email` | String | |
-| `organization`, `jobTitle`, `bio` | String? | |
-| `photoUrl` | String? | |
-| `linkedinUrl`, `xHandle`, `websiteUrl` | String? | |
-| `lookingFor` | String? | What they want from networking |
-| `offering` | String? | What they can offer |
-| `isOptedIn` | Boolean | Default `true` |
-| `isVisible` | Boolean | Default `true` |
-
-Unique constraint: `[eventId, clerkUserId]`.
-
 #### VirtualSession
 Links a session to a webinar platform.
 
@@ -624,62 +462,5 @@ Tracks virtual attendees for a specific virtual session.
 | `externalId` | String? | ID in webinar platform |
 | `espSynced` | Boolean | Default `false` |
 
-#### Volunteer
-
-| Field | Type | Notes |
-|---|---|---|
-| `eventId` | String | FK to Event |
-| `clerkUserId` | String? | |
-| `firstName`, `lastName`, `email` | String | |
-| `phone` | String? | |
-| `organization` | String? | |
-| `tshirtSize`, `dietaryNeeds` | String? | |
-| `emergencyContact`, `emergencyPhone` | String? | |
-| `availability` | Json? | e.g. `{ "day1": ["morning", "afternoon"] }` |
-| `skills` | String[] | e.g. `["registration", "av_support"]` |
-| `preferredRoles` | String[] | |
-| `assignedRole`, `assignedShift` | String? | |
-| `status` | VolunteerStatus | Default `APPLIED` |
-| `notes` | String? | |
-| `checkedInAt` | DateTime? | |
-| `mondayItemId` | String? | Monday.com item ID |
-
-Unique constraint: `[eventId, email]`.
-
-#### MondaySync
-Tracks sync state between Conference OS records and Monday.com items.
-
-| Field | Type | Notes |
-|---|---|---|
-| `eventId` | String | FK to Event |
-| `boardId` | String | Monday.com board ID |
-| `boardName` | String? | |
-| `syncType` | MondaySyncType | |
-| `recordType` | String | e.g. `"volunteer"`, `"registration"` |
-| `recordId` | String | Conference OS record ID |
-| `mondayItemId` | String | Monday.com item ID |
-| `lastSyncedAt` | DateTime | |
-| `status` | String | `"synced"`, `"failed"`, `"pending"` |
-| `errorMessage` | String? | |
-| `direction` | String | `"push"`, `"pull"`, `"bidirectional"` |
-
-#### AuditLog
-Records sensitive admin actions.
-
-| Field | Type | Notes |
-|---|---|---|
-| `eventId` | String? | FK to Event |
-| `action` | String | e.g. `"EMAIL_BLAST"`, `"SCHOLARSHIP_APPROVED"` |
-| `performedBy` | String | Clerk user ID |
-| `targetType` | String? | e.g. `"registration"`, `"volunteer"` |
-| `targetId` | String? | |
-| `details` | String? | JSON string with additional context |
-| `ipAddress` | String? | |
-
-Indexes: `[eventId, createdAt]`, `[performedBy]`.
-
----
-
-The remaining stale sections were removed as the first size-bounded step toward
-removing this superseded document. Use the current sources linked at the top of
-the file instead.
+The omitted schema areas remain documented by `prisma/schema.prisma`, the
+canonical source linked at the top of this file.

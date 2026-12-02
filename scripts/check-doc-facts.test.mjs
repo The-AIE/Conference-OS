@@ -5,7 +5,40 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanText, isExempt, RULES } from './check-doc-facts.mjs';
+import {
+  scanDocumentationTruth,
+  scanText,
+  isExempt,
+  RULES,
+} from './check-doc-facts.mjs';
+
+test('legacy documentation rejects the nonexistent admin tree', () => {
+  const violations = scanDocumentationTruth(
+    'Admin pages live under `src/app/(admin)/admin/`.'
+  );
+  assert.equal(violations[0]?.ruleId, 'documentation-admin-tree');
+});
+
+test('legacy documentation rejects the retired middleware route description', () => {
+  const violations = scanDocumentationTruth(
+    'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.'
+  );
+  assert.equal(violations[0]?.ruleId, 'documentation-middleware-routes');
+});
+
+test('legacy documentation rejects the retired cron ownership description', () => {
+  const violations = scanDocumentationTruth(
+    '`vercel.json` has no `crons` key. Scheduled work runs on Inngest.'
+  );
+  assert.equal(violations[0]?.ruleId, 'documentation-cron-ownership');
+});
+
+test('legacy documentation rejects nonexistent NetworkingProfile schema claims', () => {
+  const violations = scanDocumentationTruth(
+    '**Relations**: Event has many `NetworkingProfile` records.'
+  );
+  assert.equal(violations[0]?.ruleId, 'documentation-networking-profile');
+});
 
 test('flags the retired db push apply path', () => {
   const v = scanText('Schema ships via `prisma db push` inside the Vercel build.');

@@ -133,6 +133,38 @@ export const RULES = [
 ];
 
 /**
+ * Claims that must never return to the legacy root reference. These rules are
+ * intentionally scoped to DOCUMENTATION.md: other documents may discuss the
+ * retired names as historical context, while this compatibility pointer must
+ * not grow another stale architecture or schema snapshot.
+ */
+export const DOCUMENTATION_RULES = [
+  {
+    id: 'documentation-admin-tree',
+    pattern: /src\/app\/\(admin\)\/admin\//,
+    message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.',
+  },
+  {
+    id: 'documentation-middleware-routes',
+    pattern: /middleware.{0,80}protects.{0,80}\/admin.{0,80}\/speaker.{0,80}\/sponsor/i,
+    message:
+      'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',
+  },
+  {
+    id: 'documentation-cron-ownership',
+    pattern: /vercel\.json.{0,80}(?:has no|no).{0,20}crons|scheduled work runs (?:only )?on Inngest/i,
+    message:
+      'vercel.json currently owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.',
+  },
+  {
+    id: 'documentation-networking-profile',
+    pattern: /\bNetworkingProfile\b/,
+    message:
+      'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.',
+  },
+];
+
+/**
  * Scanned paths: first-party docs, plus the two automated sources that were
  * caught reproducing a retired fact into PR comments and generated STATUS.
  *
@@ -206,6 +238,24 @@ export function scanText(text, rules = RULES) {
   return violations;
 }
 
+export function scanDocumentationTruth(text) {
+  const violations = [];
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    for (const rule of DOCUMENTATION_RULES) {
+      if (rule.pattern.test(line)) {
+        violations.push({
+          line: index + 1,
+          ruleId: rule.id,
+          message: rule.message,
+          text: line.trim().slice(0, 120),
+        });
+      }
+    }
+  }
+  return violations;
+}
+
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
@@ -243,6 +293,16 @@ function main() {
         failures.push({ file: rel, ...violation });
       }
     }
+  }
+
+  const legacyReference = join(ROOT, 'DOCUMENTATION.md');
+  try {
+    const text = readFileSync(legacyReference, 'utf8');
+    for (const violation of scanDocumentationTruth(text)) {
+      failures.push({ file: 'DOCUMENTATION.md', ...violation });
+    }
+  } catch {
+    // The legacy reference is intentionally optional; PRs may remove it.
   }
 
   if (deferred.length > 0) {
