@@ -23,19 +23,21 @@ export type SigningSecretEnv = Readonly<Record<string, string | undefined>>;
  * @param devFallback - Public literal for local/dev only; never used in deployed environments.
  * @param env - Env bag (defaults to process.env).
  * @returns The resolved secret string.
- * @throws When no key is set and `requiresSigningSecret(env)` is true.
+ * @param allowFallback - Set false to require configuration outside explicit development.
+ * @throws When fallback is disabled or no key is set and requiresSigningSecret(env) is true.
  */
 export function resolveSigningSecret(
   envKeys: string[],
   devFallback: string,
   env: SigningSecretEnv = process.env,
+  allowFallback = true,
 ): string {
   for (const key of envKeys) {
     const value = env[key]?.trim();
     if (value) return value;
   }
 
-  if (requiresSigningSecret(env)) {
+  if (!allowFallback || requiresSigningSecret(env)) {
     const primary = envKeys[0] ?? "(none)";
     const fallbacks = envKeys.slice(1);
     const fallbackNote =

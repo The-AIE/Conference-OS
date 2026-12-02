@@ -25,6 +25,7 @@ function publicEventAccessRow(slug = 'event-one') {
   return {
     id: `evt-${slug}`,
     slug,
+    status: 'PUBLISHED',
     visibility: 'PUBLIC' as const,
     accessPasswordHash: null,
   };
@@ -282,6 +283,7 @@ describe('public session-card data route', () => {
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt-private',
       slug: 'private-event',
+      status: 'PUBLISHED',
       visibility: 'PRIVATE',
       accessPasswordHash: '$2a$10$placeholderhashforprivategate',
     });
