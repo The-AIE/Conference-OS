@@ -1,5 +1,5 @@
 # Example content pack
 
-Neutral fixture for the content-pack contract. It is not loaded unless
-`CONTENT_PACK_DIR` points here. Install copy, including real event names,
-belongs in the private content repository described in `docs/content-pack.md`.
+This example is fictional. It loads only when `CONTENT_PACK_DIR` points here.
+For a real install, keep its copy in the operator's own directory outside this
+repository. See Deployment in `docs/content-pack.md`.
