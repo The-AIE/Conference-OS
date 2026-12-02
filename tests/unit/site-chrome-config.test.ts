@@ -150,18 +150,18 @@ describe('example install file', () => {
     const chrome = parseSiteChromeJson(text);
     expect(chrome.presentation).toBe('brand');
     expect(chrome.header.groups.map((group) => group.label)).toEqual(['Events', 'Get Involved', 'About']);
-    expect(chrome.header.groups[0]?.children[0]?.href).toBe('https://allthingsai.org/events');
+    expect(chrome.header.groups[0]?.children[0]?.href).toBe('https://example.org/events');
     expect(chrome.header.updatesCta?.label).toBe('Get 2027 updates');
     expect(chrome.header.wordmarkFilter?.matrix.split(/\s+/)).toHaveLength(20);
     expect(chrome.eventBar?.background).toBe('#b93800');
     expect(chrome.footer.useOnEventPages).toBe(true);
-    expect(chrome.footer.copyrightHolder).toBe('All Things AI');
+    expect(chrome.footer.copyrightHolder).toBe('ConferenceOS');
     expect(chrome.footer.partners).toHaveLength(2);
     expect(chrome.marquee).toEqual({ tile: 'compact', preferPlaceMarks: true });
     expect(chrome.marks['redhat.com']).toBe('symbol');
-    expect(chrome.icons?.recognizePathnames).toContain('/brand/atai-favicon-v1/favicon.ico');
+    expect(chrome.icons?.recognizePathnames).toContain('/brand/product-favicon-v1/favicon.ico');
     expect(fontFaceCss(chrome)).toContain('/fonts/montserrat-400.woff2');
-    expect(text).toMatch(RESIDUE);
+    expect(text).not.toMatch(RESIDUE);
   });
 });
 
@@ -169,11 +169,11 @@ describe('icon kit selection', () => {
   const chrome = parseSiteChromeJson(readFileSync(EXAMPLE, 'utf8'));
 
   it('returns null when the install has no kit', () => {
-    expect(resolveChromeIcons({ faviconUrl: '/brand/atai-favicon-v1/favicon.ico' }, neutralSiteChrome())).toBeNull();
+    expect(resolveChromeIcons({ faviconUrl: '/brand/product-favicon-v1/favicon.ico' }, neutralSiteChrome())).toBeNull();
   });
 
   it('expands a recognized pathname and ignores every other URL', () => {
-    const bundled = resolveChromeIcons({ faviconUrl: 'https://events.example/brand/atai-favicon-v1/favicon.ico' }, chrome);
+    const bundled = resolveChromeIcons({ faviconUrl: 'https://events.example/brand/product-favicon-v1/favicon.ico' }, chrome);
     expect(bundled?.kind).toBe('bundle');
     expect(bundled?.icons.icon.length).toBeGreaterThan(1);
     expect(resolveChromeIcons({ faviconUrl: '/brand/other.svg' }, chrome)).toBeNull();
@@ -195,9 +195,9 @@ describe('icons.probeIcoRelativePath segments', () => {
   it('accepts a nested public path and stores it unchanged', () => {
     const chrome = parseSiteChrome({
       presentation: 'compact',
-      icons: iconKit('brand/atai-favicon-v1/favicon.ico'),
+      icons: iconKit('brand/product-favicon-v1/favicon.ico'),
     });
-    expect(chrome.icons?.probeIcoRelativePath).toBe('brand/atai-favicon-v1/favicon.ico');
+    expect(chrome.icons?.probeIcoRelativePath).toBe('brand/product-favicon-v1/favicon.ico');
   });
 
   it.each(['brand//favicon.ico', './favicon.ico', 'brand/./favicon.ico', 'brand/favicon.ico/'])(

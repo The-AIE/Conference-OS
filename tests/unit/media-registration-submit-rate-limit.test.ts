@@ -7,7 +7,7 @@
  * #791 — rate limit + honeypot on public media registration submission.
  * Pattern copied from scholarship-submit-rate-limit.test.ts (#499).
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _resetRateLimitForTests } from '@/lib/rate-limit';
 
 const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
@@ -85,6 +85,8 @@ function mockIp(ip: string) {
 }
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
   vi.clearAllMocks();
   _resetRateLimitForTests();
   mocks.assertNotBot.mockResolvedValue({ ok: true });
@@ -215,3 +217,5 @@ describe('submitMediaRegistration rate limit + honeypot (#791)', () => {
     expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

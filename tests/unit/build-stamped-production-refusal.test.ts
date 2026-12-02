@@ -197,3 +197,22 @@ describe("production disposable-stamp build refusal", () => {
       expect(process.exitCode).toBe(1); expect(f.createStampClient).not.toHaveBeenCalled(); expect(f.runCommand).not.toHaveBeenCalled();
     });
 });
+
+it.each(["preview", "development"])("%s translates every Prisma subprocess and refuses ambiguous URLs before spawn", async (environment) => {
+  vi.stubEnv("VERCEL_ENV", environment);
+  for (const query of ["sslmode=verify-full", "sslaccept=strict", "uselibpqcompat=false"]) {
+    vi.stubEnv("DATABASE_URL", `postgresql://reader@localhost:5432/stamp_test?sslmode=require&${query.replace("sslmode=verify-full", "schema=public")}`);
+    const f = fixture(); f.runCommand.mockResolvedValueOnce({ code: 0, stdout: 'CREATE TABLE "tls_probe" (id INTEGER);', stderr: "" });
+    await runVercelBuild(f); expect(process.exitCode).toBe(0);
+    const calls = f.runCommand.mock.calls as unknown as [string, string[], string][];
+    expect(calls.map(([, args]) => args.slice(0, 2))).toEqual([["migrate", "diff"], ["migrate", "deploy"], ["migrate", "diff"], ["run", "build"]]);
+    for (const [, args, url] of calls.filter(([, args]) => args[0] === "migrate")) {
+      expect(args[0]).toBe("migrate"); expect(new URL(url).searchParams.get("sslaccept")).toBe("strict");
+      expect(new URL(url).searchParams.get("sslmode")).toBe("require");
+    }
+  }
+  for (const query of ["sslmode=disable", "sslmode=verify-ca", "sslaccept=invalid", "sslmode=require&sslmode=disable", "user=x&user=y"]) {
+    const f = fixture(); vi.stubEnv("DATABASE_URL", `postgresql://reader@database.example/app?${query}`);
+    await runVercelBuild(f); expect(process.exitCode).toBe(1); expect(f.runCommand).not.toHaveBeenCalled(); expect(f.renameLedger).not.toHaveBeenCalled();
+  }
+});

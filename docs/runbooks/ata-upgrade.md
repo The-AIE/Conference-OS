@@ -1,6 +1,9 @@
 # Runbook: upgrading the All Things AI (ATA) production instance
 
-`conference-os-ata` (`events.allthingsai.org`) is a separate Vercel project
+Infrastructure identifiers in this guide are omitted or use `example.invalid`;
+resolve actual targets from the operator inventory before running commands.
+
+`conference-os-ata` (`events.example.invalid`) is a separate Vercel project
 and Neon database from both the flagship product and `conference-os-demo`.
 It runs real production data — real registrants, real sponsors, real
 attendee PII — and has no automated tracking branch today. This runbook
@@ -22,27 +25,18 @@ similar in the Vercel dashboard but must not be treated the same way.
   in a nonprod environment, which is exactly what
   `scripts/purge-ata-from-nonprod.ts` exists to clean up. Don't leave a
   clone-backed Preview deployment running longer than the test requires.
-- Protection is split across two mechanisms, and they do not cover the same
-  ground. Know which one you are relying on:
-  - **Canonical resolver** (`config/protected-database-hosts.json`, read by
-    `scripts/database-env-guard.mjs` and `src/lib/protected-database-hosts.ts`)
-    now lists `ep-noisy-wildflower-amb4t05z` and `ep-misty-poetry-awxezivj`
-    (ATA production, added in #1257 — previously nothing stopped a nonprod
-    environment from pointing straight at live ATA data). This is what guards
-    build-time DATABASE_URL isolation.
-  - **Legacy per-script markers** hardcoded in `scripts/seed-organization.ts`,
-    `scripts/seed-orbital-summit-2026.ts` and `scripts/purge-demo-data.ts`
-    still list only `ep-noisy-wildflower-amb4t05z` and `quiet-dust-32833531`.
-    They substring-match against `URL.hostname`, and `quiet-dust-32833531` is
-    a Neon *project* id — it would match a hostname that happened to contain
-    it, but it does not match ATA's actual endpoint. **These three do not
-    protect ATA production.** Do not assume a seed or purge script will refuse
-    to run against it. Migration to the canonical resolver: #1268.
-  - `scripts/purge-ata-from-nonprod.ts` had the same stale list while its own
-    header claimed it "refuses any production host" — pointed at ATA
-    production it would have deleted the real ATA events. #1257 adds the ATA
-    marker there, because that script exists to delete exactly those rows.
-    Its list is still hardcoded; #1268 covers the migration.
+- The shared resolver derives protected hosts from
+  `config/install-database-map.json`; `config/protected-database-hosts.json`
+  is a documentation snapshot and is not read at runtime. The environment
+  guard treats every install's production fingerprint as production, including
+  demo installs without a pin branch. `PROTECTED_DATABASE_HOSTS` can add hosts.
+- The seed and purge scripts use shared production-host checks. Those
+  checks refuse a production fingerprint unless `SEED_FORCE` is exactly
+  `"1"`. That override is a deliberate, owner-only authorization for a
+  destructive production run, never a routine default; scripts using this
+  contract proceed without reading a disposable-database stamp. For scripts
+  that consult the stamp, a matching stamp can authorize only a non-production
+  target refused by the strict guard. It cannot unlock a known production host.
 - Agents must not run any `--apply` / `--force` seed or migration step
   against ATA's real production database. Operator-run only, same posture
   as `scripts/seed-ai-space-jam.ts` and `scripts/seed-orbital-summit-2026.ts`.
@@ -115,10 +109,11 @@ appear within a minute or two), trigger it directly instead:
 ```bash
 git worktree add /tmp/cos-ata-preview ata/<descriptive-name>
 cd /tmp/cos-ata-preview
-vercel link --yes --project conference-os-ata --scope the-aie
+: "${VERCEL_TEAM_ID:?Set from the owner-verified .vercel/project.json orgId for this install}"
+vercel link --yes --project conference-os-ata --scope "$VERCEL_TEAM_ID"
 # Same cwd: deploy uses .vercel/project.json. Do not pass --project
 # (CLI v50 rejects it; -p on deploy is --public).
-vercel deploy --yes --scope the-aie
+vercel deploy --yes --scope "$VERCEL_TEAM_ID"
 ```
 
 Check the build log for the `[database-env-isolation]` hardening check —
@@ -206,8 +201,9 @@ identity and looks like a fresh, empty install.
 **Do this first (#289).** Before the build that ships this change, and
 before promoting, set `IMAGE_REMOTE_HOSTS` on the `conference-os-ata`
 Vercel project for Production and Preview. Include
-`allthingsai-org.vercel.app` (comma-separated hostnames, no scheme).
-Upstream no longer hard-codes `https://allthingsai-org.vercel.app` in the
+the actual legacy image host (comma-separated hostnames, no scheme;
+`images.example.invalid` is fictional).
+Upstream no longer hard-codes the operator image host in the
 Content-Security-Policy `img-src` directive. Without that variable, legacy
 sponsor logos and past-event images from that host stop rendering.
 
@@ -220,7 +216,7 @@ then build or rebuild the deployment you promote.
 
 Not yet exercised end-to-end as of this runbook's writing (2026-08-06) —
 the Preview-clone test in §2–3 validated the code, migration, and identity
-steps work, but promotion to the real `events.allthingsai.org` domain is a
+steps work, but promotion to the operator production domain is a
 separate, explicitly authorized action, following the same posture as
 `demo-refresh.md`: obtain independent Owner/Release-Manager authorization,
 record the exact deployment id and Git SHA, and only then promote. Update
@@ -258,7 +254,7 @@ event keeps the link when its status is `COMING_SOON` or `PUBLISHED`.
 ### Legacy image host in CSP `img-src` (#289)
 
 Do this before promoting. The steps are at the top of §4: set
-`IMAGE_REMOTE_HOSTS` (include `allthingsai-org.vercel.app`) before the
+`IMAGE_REMOTE_HOSTS` (include the actual legacy image host) before the
 build that ships this change. `next.config.ts` reads that variable at
 build time, and §1's Ignored Build Step means an env edit alone may not
 produce a new build.

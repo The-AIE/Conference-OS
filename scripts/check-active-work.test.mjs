@@ -36,7 +36,7 @@ function pullRequest({
     body,
     created_at: createdAt,
     updated_at: updatedAt,
-    html_url: `https://github.com/mrhinkle/conference-os/pull/${number}`,
+    html_url: `https://github.com/The-AIE/Conference-OS/pull/${number}`,
     user: { login: "some-human" },
   };
 }
@@ -87,7 +87,7 @@ test("collects current claims from gh camelCase pull request fields", () => {
         ),
         createdAt: "2026-07-20T10:00:00Z",
         updatedAt: "2026-07-20T11:30:00Z",
-        url: "https://github.com/mrhinkle/conference-os/pull/812",
+        url: "https://github.com/The-AIE/Conference-OS/pull/812",
       },
     ],
     NOW
@@ -95,7 +95,7 @@ test("collects current claims from gh camelCase pull request fields", () => {
   assert.equal(claims.length, 1);
   assert.equal(claims[0].slug, "issue-812-live-claim");
   assert.equal(claims[0].pullRequestNumber, 812);
-  assert.equal(claims[0].url, "https://github.com/mrhinkle/conference-os/pull/812");
+  assert.equal(claims[0].url, "https://github.com/The-AIE/Conference-OS/pull/812");
 });
 
 test("a PR with no claim fails the quality gate", () => {
@@ -270,7 +270,7 @@ test("fetchOpenPullRequests authenticates and paginates GitHub REST results", as
   };
 
   const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
+    repository: "The-AIE/Conference-OS",
     token: "test-token",
     fetchImpl,
   });
@@ -698,7 +698,7 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
       let now = initialNow;
       let requests = 0;
       const operation = fetchOpenPullRequests({
-        repository: "mrhinkle/conference-os",
+        repository: "The-AIE/Conference-OS",
         token: "test-token",
         fetchImpl: async () => {
           requests += 1;
@@ -759,7 +759,7 @@ test("fetchOpenPullRequests waits until an exhausted primary limit resets", asyn
   const sleeps = [];
 
   const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
+    repository: "The-AIE/Conference-OS",
     token: "test-token",
     fetchImpl: async () => responses.shift(),
     nowImpl: () => now,
@@ -799,7 +799,7 @@ test("fetchOpenPullRequests backs off secondary limits despite a primary reset",
   const sleeps = [];
 
   const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
+    repository: "The-AIE/Conference-OS",
     token: "test-token",
     fetchImpl: async () => responses.shift(),
     nowImpl: () => now,
@@ -827,7 +827,7 @@ test("fetchOpenPullRequests backs off secondary limits without a reset header", 
   const sleeps = [];
 
   const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
+    repository: "The-AIE/Conference-OS",
     token: "test-token",
     fetchImpl: async () => responses.shift(),
     nowImpl: () => now,
@@ -860,7 +860,7 @@ test("fetchOpenPullRequests shares one attempt budget across retry causes", asyn
   let requests = 0;
 
   const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
+    repository: "The-AIE/Conference-OS",
     token: "test-token",
     fetchImpl: async () => {
       requests += 1;
@@ -898,7 +898,7 @@ test("fetchOpenPullRequests exhausts its attempt budget through mixed retries", 
 
   await assert.rejects(
     fetchOpenPullRequests({
-      repository: "mrhinkle/conference-os",
+      repository: "The-AIE/Conference-OS",
       token: "test-token",
       fetchImpl: async () => {
         requests += 1;
@@ -980,7 +980,7 @@ test("fetchOpenPullRequests table-pins terminal rate-limit guidance", async (t) 
 
       await assert.rejects(
         fetchOpenPullRequests({
-          repository: "mrhinkle/conference-os",
+          repository: "The-AIE/Conference-OS",
           token: "test-token",
           fetchImpl: async () => responses.shift(),
           nowImpl: () => 1_784_550_000_000,
@@ -1002,7 +1002,7 @@ test("fetchOpenPullRequests stops after three rate-limit attempts", async () => 
 
   await assert.rejects(
     fetchOpenPullRequests({
-      repository: "mrhinkle/conference-os",
+      repository: "The-AIE/Conference-OS",
       token: "test-token",
       fetchImpl: async () => {
         requests += 1;
@@ -1026,7 +1026,7 @@ test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", a
   const sensitiveToken = "sensitive-value";
   await assert.rejects(
     fetchOpenPullRequests({
-      repository: "mrhinkle/conference-os",
+      repository: "The-AIE/Conference-OS",
       token: sensitiveToken,
       fetchImpl: async () =>
         apiResponse({
@@ -1061,7 +1061,7 @@ test("fetchOpenPullRequests does not retry a non-rate-limit 403", async () => {
   let requests = 0;
   await assert.rejects(
     fetchOpenPullRequests({
-      repository: "mrhinkle/conference-os",
+      repository: "The-AIE/Conference-OS",
       token: "test-token",
       fetchImpl: async () => {
         requests += 1;
@@ -1090,7 +1090,7 @@ test("fetchOpenPullRequests retries one server error and then succeeds", async (
   const sleeps = [];
 
   const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
+    repository: "The-AIE/Conference-OS",
     token: "test-token",
     fetchImpl: async () => responses.shift(),
     sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
@@ -1104,7 +1104,7 @@ test("fetchOpenPullRequests stops after one server-error retry", async () => {
   let requests = 0;
   await assert.rejects(
     fetchOpenPullRequests({
-      repository: "mrhinkle/conference-os",
+      repository: "The-AIE/Conference-OS",
       token: "test-token",
       fetchImpl: async () => {
         requests += 1;
@@ -1124,7 +1124,7 @@ test("fetchOpenPullRequests stops after one server-error retry", async () => {
 test("fetchOpenPullRequests fails closed without an API token", async () => {
   await assert.rejects(
     fetchOpenPullRequests({
-      repository: "mrhinkle/conference-os",
+      repository: "The-AIE/Conference-OS",
       token: "",
       fetchImpl: async () => {
         throw new Error("must not fetch");
