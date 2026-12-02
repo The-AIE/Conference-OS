@@ -2,33 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { expect, test as base } from '@playwright/test'; import { spawn } from 'node:child_process';
+import { expect, test } from './helpers/event-shell-fixture';
 import { randomUUID } from 'node:crypto'; import { createPrismaClient } from '@/lib/prisma-factory';
 import bcrypt from 'bcryptjs';
-// CI's shared server lacks a signing secret; use the same build with a fresh secret confined to this child.
-const test = base.extend({ baseURL: [async ({}, provide) => {
-  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--port', '0'], { env: { ...process.env, EVENT_ACCESS_SECRET: randomUUID() }, stdio: ['ignore', 'pipe', 'ignore'] });
-  try { const url = await new Promise<string>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Private-event test server startup timed out')), 10_000); server.once('exit', () => clearTimeout(timeout));
-      let output = ''; server.stdout.on('data', (chunk) => {
-        output += chunk.toString(); const match = /Local:\s+(http:\/\/localhost:\d+)/.exec(output);
-        if (match) { clearTimeout(timeout); resolve(match[1]); }
-      });
-      server.once('error', reject); server.once('exit', () => reject(new Error('Private-event test server exited before startup')));
-    });
-    // Readiness must not wait for the unrelated homepage's cold database/render work.
-    // Retry connection failures and aborted requests within the readiness budget.
-    await expect.poll(async () => {
-      try { return (await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(5_000) })).status; } catch { return 0; }
-    }, { timeout: 30_000 }).toBe(200);
-    await provide(url);
-  } finally {
-    if (server.exitCode === null) {
-      const stopped = new Promise<void>((resolve) => server.once('exit', () => resolve()));
-      server.kill(); await stopped;
-    }
-  }
-}, { scope: 'test', timeout: 45_000 }] });
 const prisma = createPrismaClient(); test.afterAll(async () => { await prisma.$disconnect(); });
 test('private content never enters HTML or direct child RSC responses (#528)', async ({ request, page }, testInfo) => {
   const [password, slug, sentinel] = [randomUUID(), `private-probe-${randomUUID()}`, `Unlisted session ${randomUUID()}`];
@@ -55,9 +31,9 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       const body = await response.text(); for (const copy of ['Private event', 'Enter the access password shared with you to continue.']) expect(body).toContain(copy);
       for (const privateItem of ['Private probe', 'Hidden description', 'hidden-logo', 'hidden-social', 'hidden-head', 'G-PRIVATEPROBE', sentinel, 'Probe speaker', 'Hidden sponsor']) expect(body).not.toContain(privateItem);
     }
-    await page.goto(`/events/${slug}/access?next=/events/${slug}/register/group`); expect(await page.locator('body').innerText()).toBe('Private event\n\nEnter the access password shared with you to continue.\n\nAccess password\nContinue');
-    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `.audit/round8/locked-${testInfo.project.name === 'mobile' ? 'mobile' : 'desktop'}.png`, fullPage: true });
-    await expect(page.getByPlaceholder('Enter password')).toBeVisible(); await page.getByLabel('Access password').fill(password);
+    await page.goto(`/events/${slug}/access?next=/events/${slug}/register/group`); await expect(page.getByPlaceholder('Enter password')).toBeVisible(); expect(await page.locator('body').innerText()).toBe('Private event\n\nEnter the access password shared with you to continue.\n\nAccess password\nContinue');
+    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `.audit/fix9/locked-${testInfo.project.name === 'mobile' ? 'mobile' : 'desktop'}.png`, fullPage: true });
+    await page.getByLabel('Access password').fill(password);
     await page.getByRole('button', { name: 'Continue', exact: true }).click(); await page.waitForURL((url) => url.pathname === `/events/${slug}/register/group`);
     await expect(page.locator('[data-event-theme]')).toBeVisible();
     await page.evaluate(() => { Object.assign(window, { shellNavigationProbe: true }); });
@@ -65,7 +41,7 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
     await expect(page.locator('[data-event-theme]')).toBeVisible(); await expect(page.getByRole('contentinfo')).toBeVisible();
     await expect(page.getByTestId('cookie-preferences-button')).toBeVisible(); await expect(page.getByRole('region', { name: 'Notifications alt+T' })).toBeAttached();
     expect(await page.evaluate(() => Reflect.get(window, 'shellNavigationProbe'))).toBe(true);
-    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `.audit/round8/shell-${testInfo.project.name}.png`, fullPage: true });
+    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `.audit/fix9/shell-${testInfo.project.name}.png`, fullPage: true });
     const unlocked = await page.evaluate(async (url) => {
       const response = await fetch(url); return { status: response.status, body: await response.text() };
     }, `/api/public/session-card-data?eventSlug=${slug}&sessionId=${event.sessions[0].id}`);

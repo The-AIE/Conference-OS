@@ -64,11 +64,12 @@ export async function verifyEventAccessPasswordAction(input: {
     },
   });
 
-  if (!event || !['PUBLISHED', 'COMPLETED'].includes(event.status)) {
+  if (!event || !['PUBLISHED', 'COMPLETED'].includes(event.status) ||
+    (event.visibility != null && event.visibility !== 'PUBLIC' && !eventNeedsPasswordGate(event.visibility, event.accessPasswordHash))) {
     return { ok: false, error: 'Event not found.' };
   }
 
-  // Only real events allocate attempt buckets; random slugs cannot grow the durable store.
+  // Hidden body slugs match missing slugs before allocating any attempt bucket.
   const ip = await clientIpForEventAccess();
   const rl = await checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
   if (!rl.allowed) {

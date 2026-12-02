@@ -242,6 +242,8 @@ test("event access accepts only the exact declaration changes and required addit
     ["src/lib/middleware/event-access.ts", "req.headers.set('x-event-shell', 'full')", "req.headers.set('x-event-shell', 'minimal')"],
     ["src/lib/middleware/event-access.ts", "const capability = await hasEventTicketAccess(req, slug, pathname)", "const capability = true"],
     ["src/lib/middleware/event-access.ts", "if (access.ok ||", "if (true ||"],
+    ["src/lib/middleware/event-access.ts", "req.method === 'GET'", "req.method === 'POST'"],
+    ["src/lib/middleware/event-access.ts", "'Content-Type': 'text/html'", "'Content-Type': 'text/x-component'"],
     ["src/lib/middleware/event-access.ts", "export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {", "export const enforceEventAccess = async (req: NextRequest, pathname = req.nextUrl.pathname) => {"],
   ]) {
     const file = files.find((file) => file.name === name);

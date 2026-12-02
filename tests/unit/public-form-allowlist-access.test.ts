@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-pathname': '/events/another-event/access' }) }));
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
@@ -129,27 +130,19 @@ beforeEach(() => {
 
 describe('verifyEventAccessPasswordAction public allowlist', () => {
   it('rejects an oversized event slug before looking up data or allocating a bucket (#528)', async () => {
-    expect(await verifyEventAccessPasswordAction({ eventSlug: 'x'.repeat(201), password: 'wrong' }))
-      .toEqual({ ok: false, error: 'Invalid event.' });
-    expect(state.calls).toEqual([]);
-    expect(state.clientIpForEventAccess).not.toHaveBeenCalled();
+    expect(await verifyEventAccessPasswordAction({ eventSlug: 'x'.repeat(201), password: 'wrong' })).toEqual({ ok: false, error: 'Invalid event.' }); expect(state.calls).toEqual([]); expect(state.clientIpForEventAccess).not.toHaveBeenCalled();
   });
-
-  it.each([null, 'DRAFT'])('does not allocate durable attempt buckets for missing or unpublished events: %s (#528)', async (status) => {
-    const hit = vi.fn(async () => ({ count: 1, resetAt: Date.now() + 60_000 }));
-    _setRateLimitStoreForTests({ hit });
-    vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
-    state.handlers.event.findUnique = () => status ? { status, visibility: 'PRIVATE', accessPasswordHash: HASH } : null;
-    try {
-      expect(await verifyEventAccessPasswordAction({ eventSlug: 'nonexistent', password: 'wrong' }))
-        .toEqual({ ok: false, error: 'Event not found.' });
-      expect(hit).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllEnvs();
-      _resetEventAccessRateLimitForTests();
-    }
+  it.each([null, 'DRAFT', ...['PUBLISHED', 'COMPLETED'].flatMap(status => [null, ''].map(accessPasswordHash => ({ status, accessPasswordHash })))])('does not allocate durable attempt buckets for missing or unpublished events: %s (#528)', async (status) => {
+    const hit = vi.fn(async () => ({ count: 1, resetAt: Date.now() + 60_000 })); _setRateLimitStoreForTests({ hit }); vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
+    state.handlers.event.findUnique = () => status ? { status, visibility: 'PRIVATE', accessPasswordHash: HASH, ...(typeof status === 'object' ? status : {}) } : null;
+    try { expect(await verifyEventAccessPasswordAction({ eventSlug: 'nonexistent', password: 'wrong' })).toEqual({ ok: false, error: 'Event not found.' });
+      expect(hit).not.toHaveBeenCalled(); expect(state.clientIpForEventAccess).not.toHaveBeenCalled(); expect(state.setEventAccessCookie).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); _resetEventAccessRateLimitForTests(); }
   });
-
+  it('allows a published public cross-slug action without setting a cookie (#528)', async () => { state.handlers.event.findUnique = () => ({ status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null });
+    expect(await verifyEventAccessPasswordAction({ eventSlug: SLUG, password: '' })).toEqual({ ok: true, redirectTo: `/events/${SLUG}` });
+    expect(state.setEventAccessCookie).not.toHaveBeenCalled(); expect(state.verifyEventAccessPassword).not.toHaveBeenCalled();
+  });
   it('returns only ok and error on the wrong password and does not set a cookie', async () => {
     const { result, logged } = await withConsole(() =>
       verifyEventAccessPasswordAction({
@@ -193,16 +186,11 @@ describe('verifyEventAccessPasswordAction public allowlist', () => {
     expect(writes()).toEqual([]);
   });
 
-  it('returns a safe error when unlock cookie issuance is unavailable (#528)', async () => {
-    state.setEventAccessCookie.mockRejectedValue(new Error('signing configuration unavailable'));
-    const { result, logged } = await withConsole(() => verifyEventAccessPasswordAction({
-      eventSlug: SLUG, password: 'correct-horse',
-    }));
+  it('returns a safe error when unlock cookie issuance is unavailable (#528)', async () => { state.setEventAccessCookie.mockRejectedValue(new Error('signing configuration unavailable'));
+    const { result, logged } = await withConsole(() => verifyEventAccessPasswordAction({ eventSlug: SLUG, password: 'correct-horse' }));
     expect(result).toEqual({ ok: false, error: 'Event access is temporarily unavailable. Please try again later.' });
-    expect(logged).toBe('');
-    expect(writes()).toEqual([]);
+    expect(logged).toBe(''); expect(writes()).toEqual([]);
   });
-
   it('is marked public for the access page shared password and checkEventAccessRateLimit', () => {
     const source = readFileSync(
       join(process.cwd(), 'src/app/(public)/events/[eventSlug]/access/actions.ts'),

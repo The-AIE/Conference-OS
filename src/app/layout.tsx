@@ -199,7 +199,9 @@ export default async function RootLayout({
   // components cannot call headers(). Leave it undefined during static generation or tests so
   // clerk-js receives a matching nonce only when available.
   const headerList = await headers();
-  const nonce = headerList.get(CSP_NONCE_HEADER) || undefined;
+  const rawNonce = headerList.get(CSP_NONCE_HEADER);
+  const nonce =
+    rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
   if (headerList.get('x-event-shell') === 'minimal') {
     // Reload when leaving this limited tree so all persistent layouts are restored.
     return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased"><ClerkProviderWrapper {...(nonce ? { nonce } : {})}><Suspense fallback={null}><LimitedEventShell>{children}</LimitedEventShell></Suspense></ClerkProviderWrapper></body></html>;

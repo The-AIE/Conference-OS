@@ -39,8 +39,12 @@ export async function enforceEventAccess(req: NextRequest, pathname = req.nextUr
     if (access.ok && match && isEventAccessPath(pathname, match[1]) && !['PUBLISHED', 'COMPLETED'].includes(access.event.status)) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     const capability = await hasEventTicketAccess(req, slug, pathname);
     if (capability || (match && isEventAccessPath(pathname, match[1]))) req.headers.set('x-event-shell', 'minimal');
-    if (access.ok || (access.status === 401 && match && isEventAccessPath(pathname, match[1]))) return null;
-    if (capability) return null;
+    if (access.ok || capability || (access.status === 401 && match && isEventAccessPath(pathname, match[1]))) {
+      // Next's non-Flight fallback loads a document before committing the URL or page tree.
+      if (req.method === 'GET' && req.headers.get('rsc') === '1' && req.headers.has('next-router-state-tree') && req.headers.get('x-event-shell') === 'minimal')
+        return new NextResponse(null, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'private, no-store' } });
+      return null;
+    }
     const response = pathname.startsWith('/api/') || access.status === 404 ? new NextResponse(null, { status: access.status })
       : NextResponse.redirect(new URL(`/events/${encodeURIComponent(slug)}/access`, req.url));
     response.headers.set('Cache-Control', 'private, no-store');

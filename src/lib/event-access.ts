@@ -54,6 +54,7 @@ function passwordSigningKey(hash: string, env: EventAccessCookieEnv): string {
 function signBody(body: string, hash: string, env: EventAccessCookieEnv): string {
   return createHmac('sha256', passwordSigningKey(hash, env)).update(body).digest('base64url');
 }
+
 function verifySig(
   body: string,
   sig: string,

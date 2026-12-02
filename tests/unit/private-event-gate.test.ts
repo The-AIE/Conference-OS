@@ -192,3 +192,9 @@ it('only grants minimal chrome to verified capabilities or the unlock form (#528
   for (const path of ['register/group?order=forged', 'schedule?token=issued', 'access']) {
     const response = await middleware(requestFor('/events/gated/' + path, { headers: { 'x-event-shell': 'full', 'x-pathname': '/events/gated/register/group?order=issued' } }));
     expect([response.status, await response.text()]).toEqual([404, '']); } });
+it('forces a document load before an RSC navigation can mount a minimal destination (#528)', async () => {
+  for (const path of ['/events/gated/access', '/events/gated/register/group?order=issued']) {
+    mocks.groupOrder.mockResolvedValue({ id: 'issued' }); for (const method of ['GET', 'POST']) { const response = await middleware(requestFor(path, { method, headers: { RSC: '1', 'next-router-state-tree': '[]' } }));
+      expect(response.headers.get('content-type')).toBe(method === 'GET' ? 'text/html' : null);
+      if (method === 'GET') { expect(await response.text()).toBe(''); expect(response.headers.get('cache-control')).toBe('private, no-store'); } } }
+});

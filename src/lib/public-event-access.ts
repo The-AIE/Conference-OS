@@ -157,35 +157,28 @@ export async function hasEventTicketAccess(req: NextRequest, slug: string, pathn
       case 'getEventCfpReviewerAccess': {
         const proof = verifyCfpReviewerSessionToken(req.cookies.get(CFP_REVIEWER_SESSION_COOKIE)?.value ?? '');
         const row = proof && await prisma.cfpReviewer.findFirst({ where: { id: proof.rid, eventId: proof.eid, status: { not: 'REMOVED' }, event: { slug } }, select: { eventId: true, event: { select: { slug: true } } } });
-        return !!row && row.event.slug === slug && row.eventId === proof.eid;
-      }
+        return !!row && row.event.slug === slug && row.eventId === proof.eid; }
       case 'prisma.invitee.findUnique': {
         if (!isInviteClaimTokenShape(token)) return false;
         const row = await prisma.invitee.findUnique({ where: { claimTokenHash: hashInviteClaimToken(token) }, include: { inviteList: { include: { event: { select: { slug: true } } } } } });
-        return !!row && !inviteClaimUnavailableReason({ ...row, eventSlug: row.inviteList.event.slug, expectedEventSlug: slug });
-      }
+        return !!row && !inviteClaimUnavailableReason({ ...row, eventSlug: row.inviteList.event.slug, expectedEventSlug: slug }); }
       case 'findCompTicketByClaimToken': {
         const row = await findCompTicketByClaimToken(token);
-        return !!row && !compClaimUnavailableReason({ ...row, eventSlug: row.event.slug, expectedEventSlug: slug });
-      }
+        return !!row && !compClaimUnavailableReason({ ...row, eventSlug: row.event.slug, expectedEventSlug: slug }); }
       case 'verifyCfpReviewerInviteToken': {
         const proof = verifyCfpReviewerInviteToken(token);
         const row = proof && await prisma.cfpReviewer.findUnique({ where: { id: proof.rid }, include: { event: { select: { slug: true } } } });
-        return !!row && row.event.slug === slug && !cfpReviewerInviteUnavailableReason({ ...row, expectedEventId: proof.eid, payloadJti: proof.jti });
-      }
+        return !!row && row.event.slug === slug && !cfpReviewerInviteUnavailableReason({ ...row, expectedEventId: proof.eid, payloadJti: proof.jti }); }
       case 'prisma.groupSeat.findUnique': {
         const row = await prisma.groupSeat.findUnique({ where: { claimToken: token }, include: { registration: true, groupOrder: { include: { event: { select: { slug: true } } } } } });
-        return !!row && row.groupOrder.event.slug === slug && !groupSeatClaimUnavailable(row);
-      }
+        return !!row && row.groupOrder.event.slug === slug && !groupSeatClaimUnavailable(row); }
       case 'resolveMediaResourcesAccess': return (await resolveMediaResourcesAccess({ eventSlug: slug, accessToken: token })).ok;
       case 'resolveDirectoryConnectToken': {
         const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
-        return !!event && (await resolveDirectoryConnectToken(prisma as unknown as DirectoryConnectDb, { eventId: event.id, rawToken: token, projectCard: false })).ok;
-      }
+        return !!event && (await resolveDirectoryConnectToken(prisma as unknown as DirectoryConnectDb, { eventId: event.id, rawToken: token, projectCard: false })).ok; }
       case 'prisma.embedConfig.findUnique': {
         const row = await prisma.embedConfig.findUnique({ where: { token }, select: { enabled: true, kind: true, event: { select: { slug: true } } } });
-        return !!row?.enabled && row.kind === 'SCHEDULE' && row.event.slug === slug;
-      }
+        return !!row?.enabled && row.kind === 'SCHEDULE' && row.event.slug === slug; }
       case 'prisma.promoterReport.findUnique': return await resolveEventAccessReference('report', token) === slug;
     }
   }

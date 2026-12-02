@@ -112,17 +112,14 @@ describe("root layout Clerk nonce plumbing (#1166)", () => {
     mocks.headersGet.mockImplementation((name: string) => name === 'x-event-shell' ? 'minimal' : name === 'x-pathname' ? pathname : name === CSP_NONCE_HEADER ? 'navigation-nonce' : null);
     function Schedule() { const { isSignedIn } = useUser(); return createElement('p', null, `Schedule: ${isSignedIn ? 'signed in' : 'signed out'}`); }
     function Navigation() {
-      const [schedule, navigate] = useState(false);
-      return schedule ? createElement(Schedule) : createElement('a', { href: '/events/gated/schedule', onClick: (event: React.MouseEvent) => { event.preventDefault(); navigate(true); } }, 'View Schedule');
+      const [schedule, navigate] = useState(false); return schedule ? createElement(Schedule) : createElement('a', { href: '/events/gated/schedule', onClick: (event: React.MouseEvent) => { event.preventDefault(); navigate(true); } }, 'View Schedule');
     }
-    // Replace only the page subtree, as Next client navigation does; the root remains mounted.
+    // Exercise persistent Clerk context; browser tests cover route changes.
     const tree = await RootLayout({ children: createElement(Navigation) }); const container = document.createElement('div'); const mounted = createRoot(container); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-    try {
-      await act(async () => mounted.render(tree.props.children.props.children));
+    try { await act(async () => mounted.render(tree.props.children.props.children));
       expect(container.innerHTML).toBe('<a href="/events/gated/schedule">View Schedule</a>');
       await act(async () => container.querySelector('a')!.click());
-      expect(container.textContent).toBe('Schedule: signed out'); expect(mocks.clerkWrapperProps).toEqual([{ nonce: 'navigation-nonce' }]);
-      expect(readDemoSessionCookies).not.toHaveBeenCalled();
+      expect(container.textContent).toBe('Schedule: signed out'); expect(mocks.clerkWrapperProps).toEqual([{ nonce: 'navigation-nonce' }]); expect(readDemoSessionCookies).not.toHaveBeenCalled();
     } finally { await act(async () => mounted.unmount()); }
   });
   beforeEach(() => {
