@@ -110,6 +110,18 @@ describe("public sponsorship prospectus", () => {
     );
   });
 
+  it("renders the retained demo contact in the prospectus page and PDF", async () => {
+    publishDatabaseProspectus(SLUG);
+    const supportEmail = "sponsors@ai-space-jam.demo";
+    db.findUnique.mockResolvedValue({ id: "demo", name: "Demo", supportEmail,
+      showProspectusAvailability: false, sponsorTiers: [], sponsorAddOns: [] });
+    const html = renderToStaticMarkup(await ProspectusPage({ params: Promise.resolve({ eventSlug: SLUG }) }));
+    expect(html).toContain(`mailto:${supportEmail}`);
+    const response = await GET(new Request(`https://example.test/events/${SLUG}/sponsors/prospectus/pdf`),
+      { params: Promise.resolve({ eventSlug: SLUG }) });
+    expect(await response.text()).toContain(supportEmail);
+  });
+
   it("returns 404 HTML when the PDF event does not exist", async () => {
     publishDatabaseProspectus(SLUG);
     db.findUnique.mockResolvedValue(null);

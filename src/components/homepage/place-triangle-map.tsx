@@ -18,7 +18,7 @@ import {
   ACROSS_THE_TRIANGLE,
   ACROSS_TOWN_KEY,
   LIGHT_HIT_RADIUS,
-  VENUE,
+  REGIONAL_HUB,
   defaultTown,
   mapViewBox,
   project,
@@ -151,10 +151,10 @@ function OrganizationSummary({
   );
 }
 
-/** Paths draw from each town to the venue, then the venue lands; paused until seen. */
+/** Paths draw from each town to the hub, then the hub lands; paused until seen. */
 function prepareArrival(map: SVGSVGElement): Animation[] {
   const paths = Array.from(map.querySelectorAll<SVGElement>('[data-place-path]'));
-  const venue = map.querySelector<SVGElement>('[data-place-venue]');
+  const hub = map.querySelector<SVGElement>('[data-place-hub]');
   if (paths.length === 0 || typeof paths[0].animate !== 'function') return [];
   const animations: Animation[] = [];
   const add = (element: Element, keyframes: Keyframe[], duration: number, delay: number) => {
@@ -165,9 +165,9 @@ function prepareArrival(map: SVGSVGElement): Animation[] {
   paths.forEach((path, index) => {
     add(path, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], PATH_MS, index * PATH_STAGGER_MS);
   });
-  if (venue) {
+  if (hub) {
     add(
-      venue,
+      hub,
       [{ transform: 'scale(1.8)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }],
       LAND_MS,
       paths.length * PATH_STAGGER_MS + PATH_MS * 0.6,
@@ -221,7 +221,7 @@ export function PlaceTriangleMap({
   const unplaced = unplacedOrganizations(sectors, filter);
   const visibleCount = new Map(visibleGroups.map((group) => [group.townKey, group.count]));
   const frame = mapViewBox(townMarks(allGroups));
-  const venue = project(VENUE.lat, VENUE.lng);
+  const hub = project(REGIONAL_HUB.lat, REGIONAL_HUB.lng);
   const lights = townMarks(allGroups).map((mark) => {
     const count = visibleCount.get(mark.key) ?? 0;
     return { ...mark, count, r: townLightRadius(count), active: count > 0 };
@@ -374,8 +374,8 @@ export function PlaceTriangleMap({
                   data-place-path={light.key}
                   x1={light.x}
                   y1={light.y}
-                  x2={venue.x}
-                  y2={venue.y}
+                  x2={hub.x}
+                  y2={hub.y}
                   pathLength={1}
                   strokeDasharray="1"
                   stroke="#66AAFF"
@@ -428,24 +428,25 @@ export function PlaceTriangleMap({
                 </text>
               ))}
             </g>
-            {/* After the lights, so the Raleigh light (a few units away) cannot cover the diamond. */}
-            <g data-place-venue style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
+            {/* Decorative hub never intercepts town clicks. */}
+            <g data-place-hub pointerEvents="none" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
               <rect
-                x={venue.x - 7}
-                y={venue.y - 7}
+                x={hub.x - 7}
+                y={hub.y - 7}
                 width={14}
                 height={14}
-                transform={`rotate(45 ${venue.x} ${venue.y})`}
+                transform={`rotate(45 ${hub.x} ${hub.y})`}
                 fill="#ef8b39"
               />
             </g>
             <text
-              x={venue.x}
-              y={venue.y + 30}
+              pointerEvents="none"
+              x={hub.x}
+              y={hub.y - 20}
               textAnchor="middle"
               className="fill-[#ef8b39] text-[14px] uppercase tracking-[0.14em]"
             >
-              The venue
+              {REGIONAL_HUB.label}
             </text>
           </svg>
         </figure>
