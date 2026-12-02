@@ -5,6 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { prismaDatabaseUrl as validatedPrismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 import { fileURLToPath } from "node:url";
 import { getMainModuleStatus } from "./lib/is-main.mjs";
 import fs from "node:fs";
@@ -227,7 +228,7 @@ async function main({
   );
 
   const prismaDatabaseUrl = vercelEnvironment === "production"
-    ? productionPrismaDatabaseUrl(databaseUrl) : databaseUrl;
+    ? productionPrismaDatabaseUrl(databaseUrl) : validatedPrismaDatabaseUrl(databaseUrl);
   const diffResult = await readSchemaDiff(prismaDatabaseUrl, runCommand);
   const inspection = inspectSchemaDiff(diffResult.stdout);
 
