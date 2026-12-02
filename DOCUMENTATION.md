@@ -170,7 +170,7 @@ Next.js route groups (parenthesized folder names) organize the app without affec
 
 1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes. Public routes and API routes are explicitly excluded from Clerk protection.
 2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. The token is SHA-256 hashed and matched against the `ApiKey` table. Scopes are checked per-endpoint.
-3. **Scheduled work** -- Inngest invokes registered functions through the Inngest route.
+3. **Scheduled work** -- Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`; both routes authenticate with `CRON_SECRET`. Inngest invokes the remaining scheduled and background functions through the Inngest route.
 4. **Stripe webhooks** -- Signature verification using `stripe.webhooks.constructEvent`.
 
 ### Database Design Philosophy
@@ -1670,7 +1670,7 @@ See [`GETTING_STARTED.md`](./GETTING_STARTED.md) for local and hosted Inngest se
 1. Push to the connected Git repository (or use `vercel deploy`).
 2. Set all environment variables in the Vercel dashboard (see checklist below).
 3. Keep the repository build command; do not replace it with a raw migration command.
-4. Configure Inngest for scheduled and background work.
+4. Keep the Vercel Cron jobs for `/api/meetup/sync` and `/api/meetup/recordings-sync`, set `CRON_SECRET` for their authentication, and configure Inngest for the remaining scheduled and background work.
 5. Set up Stripe webhook endpoint: `https://your-domain.vercel.app/api/webhooks/stripe`.
 6. Configure Clerk URLs if using custom domains.
 
@@ -1765,7 +1765,7 @@ Conference OS employs defense in depth across multiple layers:
 1. **Authentication layer** -- Clerk handles user identity. Protected routes enforce sign-in via middleware.
 2. **Authorization layer** -- Role-based access control via `requireRole()`. Every server action checks the caller's role.
 3. **API layer** -- Scoped API keys with SHA-256 hashing. Keys are event-scoped to prevent cross-tenant access.
-4. **Webhook layer** -- Stripe webhooks use signature verification; Inngest owns scheduled job invocation.
+4. **Webhook and job layer** -- Stripe webhooks use signature verification. Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`, which authenticate with `CRON_SECRET`; Inngest owns the remaining scheduled and background invocation.
 5. **Data layer** -- Event-scoped queries ensure users only access their own data. API key event scoping is enforced at the query level.
 
 ### API Key Management
