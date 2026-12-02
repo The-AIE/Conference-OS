@@ -73,20 +73,23 @@ for credential resolution. It handles sensitive Production pull, sensitive
 Preview pull, and CLI deploy with no branch env override:
 
 ```bash
+set -eu
 node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production --allow-protected --host-only
 expected_host="$(node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview --host-only)"
+test -n "$expected_host"
 git worktree add --detach <worktree-path> <target-sha>
 cd <worktree-path>
 vercel link --yes --project <vercel-project> --scope <team-scope>
 deployment_url="$(vercel deploy --yes --scope <team-scope>)"
 actual_host="$(node scripts/resolve-deployment-database-url.mjs "$deployment_url" --host-only)"
+test -n "$actual_host"
 test "$actual_host" = "$expected_host"
 ```
 
 The detached worktree binds the fallback to the reviewed commit, and `vercel
-link` binds it to the intended project and team. The deploy command must not use
-`--project` or `-p`: `-p` means `--public`, not project. This is the
-delayed-webhook workaround; never change build rules or promote that Preview.
+link` binds it to the intended project and team. `vercel deploy` supports
+`--project`/`-p`, but the linked project already supplies the deploy target here.
+This is the delayed-webhook workaround; never change build rules or promote that Preview.
 Accept evidence only when the deployment's actual database host matches the
 host resolved before deployment. A protected Production fingerprint withholds
 the URL and exits 2 unless `--allow-protected` is set; an unrecognized host is

@@ -995,26 +995,23 @@ The event settings page (`/admin/events/[slug]/settings`) provides 10 tabs:
 
 ## 5. Public Pages
 
-The event-slug public pages below live under `src/app/(public)/events/[eventSlug]/`; some flows require a session, and other public-route-group pages live elsewhere.
+These current public routes have matching pages under `src/app/(public)/`; some require a session.
 
 | Page | Path | Description |
 |---|---|---|
-| Event Landing | `/[eventSlug]` | Event overview with description, dates, venue, sponsors |
-| Tickets | `/[eventSlug]/tickets` | Ticket types and purchase flow (Stripe Checkout) |
-| Registration | `/[eventSlug]/register` | Registration form (Clerk sign-in + ticket selection) |
-| Schedule | `/[eventSlug]/schedule` | Published sessions, filterable by track/room/day |
-| CFP Wizard | `/[eventSlug]/cfp` | Multi-step Call for Papers submission form |
-| Scholarships | `/[eventSlug]/scholarships` | Scholarship program info |
-| Scholarship Application | `/[eventSlug]/scholarships/apply` | Scholarship application form |
-| Networking Directory | `/[eventSlug]/networking` | Opt-in attendee directory (requires sign-in) |
-| Volunteers | `/[eventSlug]/volunteers` | Volunteer application form |
-| Watch (Virtual) | `/[eventSlug]/watch` | Virtual event viewing page with live streams |
-| Policies | `/[eventSlug]/policies/[policySlug]` | Individual policy pages |
+| Event Landing | `/events/[eventSlug]` | Event overview with description, dates, venue, sponsors |
+| Registration | `/events/[eventSlug]/register` | Registration form (Clerk sign-in + ticket selection) |
+| Schedule | `/events/[eventSlug]/schedule` | Published sessions, filterable by track/room/day |
+| CFP Wizard | `/events/[eventSlug]/cfp` | Multi-step Call for Papers submission form |
+| Scholarships | `/events/[eventSlug]/scholarships` | Scholarship program info |
+| Scholarship Application | `/events/[eventSlug]/scholarships/apply` | Scholarship application form |
+| Volunteers | `/events/[eventSlug]/volunteers` | Volunteer application form |
+| Policies | `/events/[eventSlug]/policies/[policyKey]` | Individual policy pages |
 
 **Additional standalone pages:**
 | Page | Path | Description |
 |---|---|---|
-| Check-in Kiosk | `/checkin/[slug]` | QR code scanner for on-site check-in |
+| Check-in Kiosk | `/checkin/[eventSlug]` | QR code scanner for on-site check-in |
 | Report Viewer | `/reports/[token]` | Token-gated report page (no auth needed, just the token) |
 
 ---
@@ -1754,13 +1751,13 @@ curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
 | `NANO_BANANA_API_KEY` | Nano Banana image generation |
 | `ADMIN_EMAIL` | Fallback email for daily reports |
 
-Note: Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event in the database, not as environment variables.
+Historical note: `mondayBoardId` and `mondayApiKey` were proposed as per-event fields; they are not current `Event` fields or current configuration.
 
-### Subdomain Routing Setup
+### Historical Subdomain Routing Example
 
-Conference OS supports subdomain-based routing where each event gets its own subdomain: `event-slug.conference-os.com`.
+This section records an unimplemented design where each event would get `event-slug.conference-os.com`.
 
-Configured in `next.config.ts`:
+This subdomain rewrite is a historical example, not current `next.config.ts` configuration.
 
 ```javascript
 async rewrites() {
@@ -1781,7 +1778,7 @@ async rewrites() {
 }
 ```
 
-This rewrites `my-event.conference-os.com/tickets` to `/my-event/tickets` internally.
+The proposal would rewrite `my-event.conference-os.com/tickets` to `/my-event/tickets` internally.
 
 **Vercel setup:**
 1. Add a wildcard domain `*.conference-os.com` in the Vercel project settings.
@@ -1793,7 +1790,7 @@ For individual event domains (e.g. `myconference2026.com`):
 
 1. Add the custom domain in Vercel project settings.
 2. Set up DNS A/CNAME records pointing to Vercel.
-3. Add an additional rewrite rule in `next.config.ts` mapping the domain to the event slug.
+3. The historical proposal required a rewrite mapping the domain to the event slug; no such `next.config.ts` rewrite exists today.
 
 ---
 
