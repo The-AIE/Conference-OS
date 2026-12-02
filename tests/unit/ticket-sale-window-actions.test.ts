@@ -251,3 +251,43 @@ describe.each(paths)("$name standalone sale window (#523)", ({ run, seats, order
     expect(committed).toEqual({});
   });
 });
+
+
+describe("unpaid order inventory deadline (#524)", () => {
+  it.each(paths.filter(({ name }) => name !== "single"))("bounds $name holds to one hour while keeping invoice terms separate", async ({ run, orders }) => {
+    vi.setSystemTime(starts);
+    expect((await run()).error).toBeUndefined();
+    for (const row of committed.registration) {
+      expect(row.inventoryExpiresAt).toEqual(new Date(starts.getTime() + 60 * 60 * 1000));
+    }
+    if (orders) {
+      expect(committed.ticketOrder[0].dueAt).toEqual(new Date(starts.getTime() + 30 * 24 * 60 * 60 * 1000));
+    }
+  });
+});
+
+
+describe("unpaid order reservation attempts (#524)", () => {
+  it.each(paths.filter(({ name }) => name !== "single"))("refreshes $name inventory time on a serialization retry", async ({ run }) => {
+    vi.setSystemTime(starts);
+    const runTransaction = mocks.transaction.getMockImplementation()!;
+    let attempts = 0;
+    mocks.transaction.mockImplementation(async (...args) => {
+      const result = await runTransaction(...args);
+      if (++attempts === 1) {
+        committed = {};
+        vi.setSystemTime(new Date(starts.getTime() + 10 * 60 * 1000));
+        throw { code: "P2034" };
+      }
+      return result;
+    });
+    const result = run();
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await result).error).toBeUndefined();
+    expect(attempts).toBe(2);
+    const attemptTime = Date.now();
+    for (const row of committed.registration) {
+      expect((row.inventoryExpiresAt as Date).getTime()).toBe(attemptTime + 60 * 60 * 1000);
+    }
+  });
+});
