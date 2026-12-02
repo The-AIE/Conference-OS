@@ -55,11 +55,7 @@ function parsedTlsDatabaseUrl(databaseUrl) {
     throw databaseUrlTlsAmbiguous("hostname");
   }
   for (const parameter of ["host", "hostaddr"]) {
-    if (
-      parsed.searchParams
-        .getAll(parameter)
-        .some((queryHost) => queryHost !== authorityHost)
-    ) {
+    if (parsed.searchParams.getAll(parameter).some((queryHost) => queryHost !== authorityHost)) {
       throw databaseUrlTlsAmbiguous(parameter);
     }
   }
@@ -74,12 +70,7 @@ function parsedTlsDatabaseUrl(databaseUrl) {
   if (parsed.searchParams.get("uselibpqcompat") === "true" && parsed.searchParams.get("sslmode") !== "verify-full") throw databaseUrlTlsAmbiguous("uselibpqcompat");
   const sslModes = parsed.searchParams.getAll("sslmode");
   if (sslModes.length > 1) throw databaseUrlTlsAmbiguous("sslmode");
-  if (
-    sslModes.length === 1
-    && !acceptedSslModes.has(sslModes[0].toLowerCase())
-  ) {
-    throw databaseUrlTlsAmbiguous("sslmode");
-  }
+  if (sslModes.length === 1 && !acceptedSslModes.has(sslModes[0].toLowerCase())) throw databaseUrlTlsAmbiguous("sslmode");
   const sslNegotiations = parsed.searchParams.getAll("sslnegotiation");
   if (
     sslNegotiations.length > 1
@@ -178,6 +169,8 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}, policy = {}) {
     "DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect.",
   ), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
   try {
+    // The pathname is the sole database identity, even for empty or matching overrides.
+    if (parsed.searchParams.has("database")) throw refuseTarget();
     target = {
       host: normalizedHost(parsed.hostname), port: parsed.searchParams.get("port") || parsed.port,
       user: parsed.searchParams.get("user") || decodeURIComponent(parsed.username),

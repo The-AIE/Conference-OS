@@ -11,11 +11,58 @@ import path from "node:path";
 import { TLSSocket, createSecureContext, rootCertificates } from "node:tls";
 import { after, test } from "node:test";
 import pg from "pg";
+import { parse as parsePgUrl } from "pg-connection-string";
 import { inspect } from "node:util";
 import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
 import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
+test("database query overrides refuse before maintenance clients or subprocesses", async (t) => {
+  const { prismaDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
+  const { applyProductionMigrations } = await import("./apply-production-migrations.mjs");
+  const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");
+  const { createDefaultStampClient, productionPrismaDatabaseUrl } = await import("./build-disposable-stamp-guard.mjs");
+  const dir = maintenanceTestDirectory(t, "database-override-");
+  mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
+  const sentinel = path.join(dir, "unexpected-client");
+  writeFileSync(path.join(dir, "node_modules/pg/index.js"), `module.exports.Client = class { constructor() { require("node:fs").writeFileSync(${JSON.stringify(sentinel)}, "constructed"); throw Error("unexpected client"); } };`);
+  const queries = ["database=other", "database=app", "database=", "database",
+    "database=app&database=other", "database=other&database=", "database=&database=app",
+    "database=app&database=app", "%64atabase=other", "data%62ase=app", "database=%61pp",
+    "database=other%2Fname", "database=other+name", "database=%00", "database=app&%64atabase=other"];
+  for (const [index, query] of queries.entries()) {
+    const url = `postgresql://reader@database.example/app?sslmode=verify-full&${query}`;
+    assert.ok(new URL(url).searchParams.has("database"));
+    assert.doesNotThrow(() => parsePgUrl(url)); // Accepted syntax, regardless of driver precedence.
+    let work = 0;
+    const forbidden = () => { work++; throw new Error("unexpected maintenance work"); };
+    class Spy { constructor() { forbidden(); } }
+    const env = { DATABASE_URL: url };
+    const actions = {
+      policy: () => pgConfigForDatabaseUrl(url), prisma: () => prismaDatabaseUrl(url),
+      ledger: () => connectAndApplyLedgerRenames(url, { Client: Spy }),
+      dsar: () => verifyDsarIndexes(url, fixtureDir, { Client: Spy }),
+      "rollback-client": () => createPgClient(url, { ClientImpl: Spy }),
+      capture: () => rollbackMain(["capture"], { env, ClientImpl: Spy, runPrisma: forbidden }),
+      rollback: () => rollbackMain(["rollback"], { env, ClientImpl: Spy, runPrisma: forbidden }),
+      "injected-rollback": () => rollbackMain(["rollback"], { env, connect: forbidden, runPrisma: forbidden }),
+      subprocess: () => createPrismaRunner({ env, spawnImpl: forbidden })(["db", "execute", "--file", "rollback.sql"]),
+      apply: () => applyProductionMigrations({ databaseUrl: url, allowNonProductionHost: true, renameLedger: forbidden, verifyIndexes: forbidden, runCommand: forbidden }),
+      initializer: () => readPrismaMigrationLedger(url, dir),
+      stamp: () => createDefaultStampClient(url, { loadPrismaClient: forbidden }),
+      "stamp-url": () => productionPrismaDatabaseUrl(url),
+    };
+    for (const [consumer, action] of Object.entries(actions)) await t.test(`${consumer} form ${index}`, async (subtest) => {
+      work = 0; rmSync(sentinel, { force: true });
+      subtest.after(() => { assert.equal(work, 0); assert.equal(existsSync(sentinel), false); });
+      await assert.rejects(async () => action(), error => {
+        assert.equal(error.code, consumer === "stamp" ? "STAMP_PARAMETER_UNSUPPORTED" : "DATABASE_URL_TARGET_AMBIGUOUS");
+        assert.doesNotMatch(inspect(error), /database\.example|reader|other/);
+        return true;
+      });
+    });
+  }
+});
 // Exercise the constructors used by each maintenance path, not just the helper.
 async function driverConfig(maintenancePath, url) {
   let config;
