@@ -118,7 +118,7 @@ export default async function ProspectusPage({
   const levels = event.sponsorTiers.filter((t) => t.kind === "LEVEL");
   const organizing = event.sponsorTiers.filter((t) => t.kind === "ORGANIZING");
   const booths = await boothAvailability(event.id);
-  const contactEmail = publicContactEmail(event.supportEmail);
+  const contactEmail = publicContactEmail(event.supportEmail, event);
   const showAvailability = event.showProspectusAvailability === true;
   const { benefitNames, matrix } = buildBenefitMatrix(levels);
 

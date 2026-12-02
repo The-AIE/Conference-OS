@@ -387,7 +387,10 @@ export async function updateAiAgent(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  if (data.supportEmail && isPlaceholderEmail(data.supportEmail)) {
+  const event = data.supportEmail?.trim().toLowerCase().endsWith('.example.invalid')
+    ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
+    : undefined;
+  if (data.supportEmail && isPlaceholderEmail(data.supportEmail, event)) {
     throw new Error(
       'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.'
     );

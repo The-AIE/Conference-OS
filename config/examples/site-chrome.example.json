@@ -226,29 +226,7 @@
     ]
   },
   "marquee": { "tile": "compact", "preferPlaceMarks": true },
-  "marks": {
-    "advanceautoparts.com": "wordmark",
-    "amgen.com": "wordmark",
-    "bandwidth.com": "wordmark",
-    "basf.com": "wordmark",
-    "db.com": "symbol",
-    "dukehealth.org": "wordmark",
-    "epicgames.com": "symbol",
-    "fidelity.com": "wordmark",
-    "fujifilmdiosynth.com": "wordmark",
-    "ibm.com": "wordmark",
-    "iqvia.com": "wordmark",
-    "labcorp.com": "wordmark",
-    "lenovo.com": "wordmark",
-    "martinmarietta.com": "wordmark",
-    "metlife.com": "wordmark",
-    "ncsecu.org": "wordmark",
-    "redhat.com": "symbol",
-    "syngenta.com": "wordmark",
-    "unchealth.org": "wordmark",
-    "wakemed.org": "wordmark",
-    "wolfspeed.com": "wordmark"
-  },
+  "marks": {},
   "icons": {
     "recognizePathnames": [
       "/brand/product-favicon.svg",

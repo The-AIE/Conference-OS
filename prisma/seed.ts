@@ -1340,8 +1340,8 @@ async function seedDatabaseContents(prisma: PrismaClient) {
 
 export async function seedDatabase() {
   const prisma = createPrismaClient();
-  await assertSeedTargetAllowed(prisma as unknown as DisposableStampClient);
   try {
+    await assertSeedTargetAllowed(prisma as unknown as DisposableStampClient);
     await seedDatabaseContents(prisma);
   } finally {
     await prisma.$disconnect();
