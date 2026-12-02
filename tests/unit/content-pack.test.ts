@@ -787,15 +787,15 @@ describe('content pack boot', () => {
 });
 
 describe('content pack documentation boundary', () => {
-  it('keeps fictional install notes outside the served asset tree', () => {
-    const notes = readFileSync(join(EXAMPLE, 'docs/README.md'), 'utf8');
-    expect(notes).toContain('does not serve it');
+  it('requires a host-readable deployment input without a private-repository contract', () => {
+    const guide = readFileSync(join(process.cwd(), 'docs/content-pack.md'), 'utf8');
+    const exampleGuide = readFileSync(join(EXAMPLE, 'README.md'), 'utf8');
 
-    const deps = { env: env({ CONTENT_PACK_DIR: EXAMPLE }) };
-    const pack = loadContentPack(deps);
-    expect(pack.id).toBe('example-install');
-    expect(readContentPackAsset(['docs', 'README.md'], deps)).toBeNull();
-    expect(readContentPackAsset(['mark.svg'], deps)?.headers['Content-Type']).toBe('image/svg+xml');
+    expect(guide).toContain('readable by the Node.js process during the build and at runtime');
+    expect(guide).toContain('check out the content at a pinned revision');
+    expect(guide).not.toContain('must be included in the deployed server bundle');
+    expect(guide.toLowerCase()).not.toContain('private content repository');
+    expect(exampleGuide.toLowerCase()).not.toContain('private content repository');
   });
 });
 

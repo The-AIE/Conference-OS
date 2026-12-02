@@ -151,16 +151,14 @@ section type. A duplicate key fails.
 When that type has a parser, the stored config is the parser output. An
 empty `TICKETS` config fails, including when `isVisible` is false. A
 `SESSION_LIBRARY` config without `eventSlug` and `limit` fails the same way.
+Remove an unused parsed section instead of supplying an empty configuration.
 `MANIFESTO` fills product defaults and does not fail on an empty object.
 `HERO` drops a slide it cannot use. Those two parsers are lossy; do not treat
 a successful load as a byte-for-byte copy of the file.
 
 A known type with no parser is kept as opaque JSON. The public homepage does
-not read this file. See Known limits.
-
-Homepage section files are validated even when a section is hidden. Parsed
-section types still require their documented fields; remove an unused section
-instead of supplying an empty configuration.
+not read this file. See Known limits. Homepage section files are validated
+even when a section is hidden.
 
 ## Site chrome
 
@@ -232,23 +230,51 @@ success.
 
 ## Deployment
 
-Keep content in a separate directory and make that directory available to both the build and the Node.js runtime. Set `CONTENT_PACK_DIR` to the directory; do not set `CONTENT_PACK_GIT_URL`. If the pack declares `siteChrome`, leave `SITE_CHROME_CONFIG` unset.
+Keep content in a separate directory. Treat that directory as a versioned
+deployment input and check out the content at a pinned revision. The host
+must make `CONTENT_PACK_DIR` point to that directory and keep it
+readable by the Node.js process during the build and at runtime. This is the
+same filesystem-readability requirement as `SITE_CHROME_CONFIG`.
 
-Treat the content directory as a versioned deployment input. Rehearse and promote the application commit and content revision together so a rollback can restore the same pair. Store access credentials in the deployment platform, never in the pack or this repository.
+Do not set `CONTENT_PACK_GIT_URL`. If the pack declares `siteChrome`, leave
+`SITE_CHROME_CONFIG` unset. Store access credentials in the deployment
+platform, never in the pack or this repository. Rehearse and promote the
+application commit and content revision together so a rollback restores the
+same pair.
 
-Asset references change when a file moves into the pack: `assets/brand/logo.svg` is served as `/content-pack/brand/logo.svg`. Verify those URLs before removing an install's previous asset location.
+On a traced host, including the directory in the deployed server bundle is
+one way to make it readable. A host-mounted directory or volume is also valid
+when it is available during both build and runtime.
+
+Asset references change when a file moves into the pack:
+`assets/brand/logo.svg` is served as `/content-pack/brand/logo.svg`. Verify
+those URLs before removing an install's previous asset location.
 
 ## Known limits
 
-- The homepage file is validated and stored on the pack object, but `src/app/(public)/page.tsx` still reads database homepage rows. Pack homepage content is not rendered there.
-- `docs/` is neither parsed nor served. Keep install notes there only when the deployment process needs them.
-- There is no editorial PDF generator. `pdf: "withheld"`, or no prospectus entry, keeps database prices out of the public prospectus routes. `pdf: "database"` publishes the database price grid and PDF.
-- The generic prospectus is semantic HTML; install-specific component code and styles are not loaded from a pack.
+- The homepage file is validated and stored on the pack object, but
+  `src/app/(public)/page.tsx` still reads database homepage rows. Pack
+  homepage content is not rendered there.
+- `docs/` is neither parsed nor served. Keep install notes there only when
+  the deployment process needs them.
+- There is no editorial PDF generator. `pdf: "withheld"`, or no prospectus
+  entry, keeps database prices out of the public prospectus routes.
+  `pdf: "database"` publishes the database price grid and PDF.
+- The generic prospectus is semantic HTML; install-specific component code
+  and styles are not loaded from a pack.
 - Assets larger than 32 MiB fail validation.
 - Edge middleware does not read the pack.
 - Site-chrome image paths are not existence-checked.
-- `MANIFESTO` fills defaults and `HERO` may drop an unusable slide, so a successful load is not necessarily byte-for-byte equivalent to the source JSON.
-- A known homepage type without a parser remains opaque JSON and is not applied to the public homepage.
-- This repository does not fetch a Git URL. The deployment must make the pinned directory available to the server runtime.
-- `next.config.ts` traces only the product favicon. A dynamic content directory must be included in the deployed server bundle by the hosting setup.
-- Routes and permissions are defined in application code and cannot be changed by pack files.
+- `MANIFESTO` fills defaults and `HERO` may drop an unusable slide, so a
+  successful load is not necessarily byte-for-byte equivalent to the source
+  JSON.
+- A known homepage type without a parser remains opaque JSON and is not
+  applied to the public homepage.
+- This repository does not fetch a Git URL. The deployment process supplies
+  the versioned directory described above.
+- `next.config.ts` traces only the product favicon. Other content is subject
+  to the hosting setup described in Deployment.
+- Pack tests check the route table and permission matrix in-process. They do
+  not re-import those modules after changing `CONTENT_PACK_DIR`.
+- Routes and permissions are defined in application code and cannot be
+  changed by pack files.
