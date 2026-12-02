@@ -60,7 +60,6 @@ const CALLER_PATH = join(
   repoRoot,
   ".github/workflows/neon-schema-rehearsal.yml"
 );
-const COW_PATH = join(repoRoot, ".github/workflows/neon-rehearsal-cow.yml");
 const GUARD_PATH = join(repoRoot, ".github/workflows/schema-migration-guard.yml");
 const WORKFLOWS_DIR = join(repoRoot, ".github/workflows");
 const FIXTURES = join(repoRoot, "tests/fixtures/neon-rehearsal-trust");
@@ -2983,11 +2982,11 @@ function tryCallerUsesAt(cwd, spec) {
  * @param {Buffer | string} currentCallee
  * @returns {{ mode: "pinned", sha: string }}
  */
-function assertStrongPinnedCallee(cwd, sha, currentCallee) {
-  const pinned = tryGitShowBytes(cwd, `${sha}:${TRUSTED_CALLEE_PATH}`);
+function assertStrongPinnedCallee(cwd, sha, currentCallee, calleePath) {
+  const pinned = tryGitShowBytes(cwd, `${sha}:${calleePath}`);
   if (pinned === null) {
     throw new Error(
-      `uses: pin ${sha} is a reachable commit but ${TRUSTED_CALLEE_PATH} is not at that revision; cannot-verify is not is-safe`
+      `uses: pin ${sha} is a reachable commit but ${calleePath} is not at that revision; cannot-verify is not is-safe`
     );
   }
   assertCalleeBytesEqual(
@@ -3018,9 +3017,10 @@ export function assertPinnedCalleeMatchesTree(opts) {
 
   assertShaPinnedCowUses(uses, label);
   const sha = uses.split("@")[1];
+  const calleePath = uses.split("@")[0].slice(`${TRUSTED_REPOSITORY}/`.length);
 
   if (pinnedCommitExists(cwd, sha)) {
-    return assertStrongPinnedCallee(cwd, sha, opts.currentCallee);
+    return assertStrongPinnedCallee(cwd, sha, opts.currentCallee, calleePath);
   }
 
   const fetchResult = tryFetchPinnedCommit(cwd, sha, remote);
@@ -3030,7 +3030,7 @@ export function assertPinnedCalleeMatchesTree(opts) {
         `uses: pin ${sha} fetch from ${remote} reported success but the commit is still missing; cannot-verify is not is-safe`
       );
     }
-    return assertStrongPinnedCallee(cwd, sha, opts.currentCallee);
+    return assertStrongPinnedCallee(cwd, sha, opts.currentCallee, calleePath);
   }
   if (fetchResult !== "not-on-remote") {
     throw new Error(
@@ -3058,15 +3058,15 @@ export function assertPinnedCalleeMatchesTree(opts) {
   }
   const mergeBaseCallee = tryGitShowBytes(
     cwd,
-    `${mergeBase}:${TRUSTED_CALLEE_PATH}`
+    `${mergeBase}:${calleePath}`
   );
   const mainCallee = tryGitShowBytes(
     cwd,
-    `${originRef}:${TRUSTED_CALLEE_PATH}`
+    `${originRef}:${calleePath}`
   );
   if (mergeBaseCallee === null || mainCallee === null) {
     throw new Error(
-      `uses: pin ${sha} is not a reachable commit on ${remote} and ${originRef}/merge-base ${mergeBase} does not contain ${TRUSTED_CALLEE_PATH}; cannot-verify is not is-safe`
+      `uses: pin ${sha} is not a reachable commit on ${remote} and ${originRef}/merge-base ${mergeBase} does not contain ${calleePath}; cannot-verify is not is-safe`
     );
   }
   assertCalleeBytesEqual(
@@ -3520,15 +3520,16 @@ test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/pu
   );
 });
 
-test("SHA pin on the real caller resolves to this tree's neon-rehearsal-cow.yml", () => {
+test("SHA pin on the real caller resolves to this tree's selected rehearsal workflow", () => {
   const realCaller = loadRealCaller();
   const uses = String(
     /** @type {{ jobs?: Record<string, { uses?: string }> }} */ (realCaller)
       .jobs?.["neon-schema-rehearsal"]?.uses ?? ""
   );
+  assertShaPinnedCowUses(uses, "real caller");
   const result = assertPinnedCalleeMatchesTree({
     uses,
-    currentCallee: readFileSync(COW_PATH),
+    currentCallee: readFileSync(join(repoRoot, uses.split("@")[0].slice(`${TRUSTED_REPOSITORY}/`.length))),
     cwd: repoRoot,
   });
   const sha = uses.split("@")[1];
@@ -4984,3 +4985,13 @@ test("mutation: skipping empty jobId re-opens fail-open (empty accepted)", async
 
 });
 }
+
+test("v2 pin accepts only the exact path and preserves main-reachable byte equality", () => {
+  const sha = "bd07602f3ebb36c821bc3001009face9e1d440ac";
+  const prefix = "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml";
+  execFileSync("git", ["merge-base", "--is-ancestor", sha, "origin/main"], { cwd: repoRoot });
+  const currentCallee = readFileSync(join(repoRoot, ".github/workflows/neon-rehearsal-cow-v2.yml"));
+  assert.equal(assertPinnedCalleeMatchesTree({ uses: `${prefix}@${sha}`, currentCallee, cwd: repoRoot }).mode, "pinned");
+  assert.throws(() => assertPinnedCalleeMatchesTree({ uses: `${prefix}@${sha}`, currentCallee: Buffer.concat([currentCallee, Buffer.from("# changed\n")]), cwd: repoRoot }));
+  for (const uses of [`${prefix}@main`, `${prefix}@deadbeef`, `${prefix}x@${sha}`, `${prefix.replace("-v2", "-v3")}@${sha}`, `${prefix.replace("The-AIE", "other")}@${sha}`, `${prefix.replace("-v2", "-V2")}@${sha}`]) assert.throws(() => assertShaPinnedCowUses(uses));
+});

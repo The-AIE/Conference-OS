@@ -276,3 +276,31 @@ test("v2 missing or malformed artifact IDs cannot fall back to downloading by na
   run({});
   for (const key of ["PRE_ID", "POST_ID", "LEDGER_ID"]) for (const value of ["", "0", "1,2", "1junk"]) assert.throws(() => run({ [key]: value }));
 });
+
+test("each runner-temp copy imports its helpers and resolves only the workspace pg", (t) => {
+  for (const job of Object.values(load(workflow).jobs)) for (const step of job.steps ?? []) {
+    if (!step.run?.includes('cp scripts/neon-rehearsal-rollback.mjs ')) continue;
+    const root = mkdtempSync(path.resolve(".maintenance-relocation-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const dest = path.join(root, "runner-temp"), workspace = path.join(root, "workspace");
+    mkdirSync(dest); mkdirSync(workspace); writeFileSync(path.join(workspace, "package.json"), "{}");
+    for (const [dir, marker] of [[root, "ancestor"], [workspace, "workspace"]]) {
+      mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
+      writeFileSync(path.join(dir, "node_modules/pg/index.js"), `module.exports.Client = class { constructor() { this.marker = ${JSON.stringify(marker)}; } };`);
+    }
+    execFileSync("bash", ["-euo", "pipefail", "-c", step.run.replaceAll("${{ runner.temp }}", dest)]);
+    const copiedTool = path.join(dest, "neon-rehearsal-rollback.mjs");
+    const probe = `const {createPgClient} = await import(${JSON.stringify(copiedTool)}); if(createPgClient("postgresql://reader@database.example/app").marker !== "workspace") process.exit(2);`;
+    const run = () => execFileSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: workspace, stdio: "pipe" });
+    run();
+    rmSync(path.join(workspace, "node_modules"), { recursive: true });
+    assert.throws(run, "a missing workspace driver must not fall through to an ancestor");
+    mkdirSync(path.join(workspace, "node_modules/pg"), { recursive: true });
+    writeFileSync(path.join(workspace, "node_modules/pg/index.js"), 'module.exports.Client = class { constructor() { this.marker = "workspace"; } };');
+    run();
+    for (const helper of ["lib/maintenance-database-policy.mjs", "lib/is-main.mjs", "schema-diff-guard.mjs"]) {
+      const file = path.join(dest, helper), contents = readFileSync(file);
+      rmSync(file); assert.throws(run); writeFileSync(file, contents); run();
+    }
+  }
+});
