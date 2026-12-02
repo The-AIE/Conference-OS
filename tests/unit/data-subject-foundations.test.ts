@@ -561,13 +561,12 @@ it('shares the exact email identity functions across existing public entry point
   expect(publicApi.normalizeSubjectEmail).toBe(alias.normalizeSubjectEmail);
   expect(publicApi.isValidSubjectEmail).toBe(alias.isValidSubjectEmail);
 });
-// #493 round 4: literal outputs captured from main (4e493db2), including the
-// accepted spaced-plus over-redaction (#491 item 1 withdrawn).
+// Preserve #493 boundary regressions, with #491 spaced foreign prefixes now explicit.
 it.each([
-  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
-  ["5551234567", "+\t44 555 123 4567", "+\t44 [redacted]"],
-  ["5551234567", "%2B 44 555 123 4567", "%2B 44 [redacted]"],
-  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 555 123 4567"],
+  ["5551234567", "+\t44 555 123 4567", "+\t44 555 123 4567"],
+  ["5551234567", "%2B 44 555 123 4567", "%2B 44 555 123 4567"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 555 123 4567"],
   ["5551234567", "Ages 18+ 555-123-4567", "Ages 18+ [redacted]"],
   ["5551234567", "Ages 18%2B 555-123-4567", "Ages 18%2B [redacted]"],
   ["5551234567", "C++ 5551234567", "C++ [redacted]"],
@@ -715,9 +714,9 @@ it.each([
   ["5551234567", "user_5551234567_profile.png", "user_5551234567_profile.png"],
   ["5551234567", "export_5551234567_v2", "export_5551234567_v2"],
   ["5551234567", "+ 1 555 123 4567", "+ [redacted]"],
-  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
-  ["5551234567", "%2b 44 555 123 4567", "%2b 44 [redacted]"],
-])('preserves main plus-handling parity for subject %s in %s', (phone, text, expected) => {
+  ["5551234567", "+ 44 555 123 4567", "+ 44 555 123 4567"],
+  ["5551234567", "%2b 44 555 123 4567", "%2b 44 555 123 4567"],
+])('preserves phone boundary behavior for subject %s in %s', (phone, text, expected) => {
   const subject = { ...bag, emails: [], phones: new Set([phone]) };
   expect(redactString(text, subject)).toBe(expected);
   expect(valueMentionsSubject(text, [], subject.phones)).toBe(expected !== text);
@@ -844,4 +843,40 @@ it('keeps invoice retention separate from phone matching guidance', () => {
   expect(guide).toContain('still block a phone match');
   expect(guide).toContain('### Invoice links after erasure');
   expect(guide.indexOf('### Invoice links after erasure')).toBeGreaterThan(guide.indexOf('whole-column phone lookup compares canonical digits'));
+});
+
+// #491: whitespace must not erase an otherwise explicit country-code boundary.
+it.each(['+ ', '+\t', '+\u00a0', '+\u2003', '%2B ', '%2b\t'])(
+  'keeps a spaced foreign prefix explicit: %s', prefix => {
+    const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
+    const foreign = `${prefix}44 555 123 4567`;
+    expect(valueMentionsSubject(foreign, [], subject.phones)).toBe(false);
+    expect(redactString(foreign, subject)).toBe(foreign);
+    expect(redactString(`${foreign}; own: 555-123-4567; neighbour: 555-987-6543`, subject))
+      .toBe(`${foreign}; own: [redacted]; neighbour: 555-987-6543`);
+  },
+);
+it('finishes pathological parenthesis redaction within two seconds', () => {
+  const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
+  const input = '(00 '.repeat(20000) + '5551234567' + ')'.repeat(20000) + '; neighbour: 555-987-6543';
+  const started = performance.now();
+  const output = redactString(input, subject);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(output).toBe('([redacted]' + ')'.repeat(20000) + '; neighbour: 555-987-6543');
+});
+it('merges both overlapping phone tails while preserving a neighbouring number', () => {
+  const subject = { ...bag, emails: [], phones: new Set(['4156283471', '6283471962']) };
+  expect(redactString('415 628 3471 962; neighbour: 415-628-3472', subject))
+    .toBe('[redacted]; neighbour: 415-628-3472');
+});
+it.each([
+  ['442079460958', '+ 44 (0) 20 7946 0958; + 44 (0) 20 7946 0959', '+ [redacted]; + 44 (0) 20 7946 0959'],
+  ['819012345678', '電話+ 81 90 1234 5678; 電話+ 81 90 1234 5679', '電話+ [redacted]; 電話+ 81 90 1234 5679'],
+  ['5551234567', '+ 1 555 987 6543 555-123-4567', '+ 1 555 987 6543 [redacted]'],
+  ['5551234567', '+\n44 555 123 4567', '+\n44 [redacted]'],
+  ['5551234567', '%2B\r\n44 555 123 4567', '%2B\r\n44 [redacted]'],
+])('redacts only subject spans around spaced prefixes: %s in %s', (phone, input, output) => {
+  const subject = { ...bag, emails: [], phones: new Set([phone]) };
+  expect(valueMentionsSubject(input, [], subject.phones)).toBe(true);
+  expect(redactString(input, subject)).toBe(output);
 });

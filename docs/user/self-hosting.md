@@ -47,6 +47,54 @@ Demo Mode can be opened with `/?demo=1` when the database contains a demo-mode
 event. It provides fictional, read-only role previews and is useful for
 verifying the interface without creating privileged accounts.
 
+## Trusted client addresses and reverse proxies
+
+Rate limits, abuse counters, event password attempts, embed CIDR checks, and
+request-derived audit/consent addresses use one resolver. On Vercel (`VERCEL=1`),
+it reads only the platform-overwritten `x-vercel-forwarded-for` header. Do not
+set `VERCEL=1` on a self-hosted server: callers there can forge that header.
+
+For self-hosting, `TRUSTED_PROXY_HOPS` is the exact number of trusted reverse
+proxies between the visitor and Next.js. It defaults to `0`. A positive value
+selects that position from the **right** of `X-Forwarded-For`; for two proxies,
+`forged-prefix, visitor, proxy-one` selects `visitor`. Each proxy must append
+its actual socket peer, and the public edge can instead overwrite the incoming
+header. Restrict access to the origin to that chain. Do not configure a hop
+count when a caller can bypass a proxy, use a shorter path, or supply the
+selected entry. `x-real-ip`, `cf-connecting-ip`, and `Forwarded` are never used.
+
+For one nginx proxy on the same machine, bind Next.js to loopback with
+`npm start -- --hostname 127.0.0.1`, set `TRUSTED_PROXY_HOPS=1`, and use the
+following location inside your TLS-enabled nginx server block. `$remote_addr`
+is nginx's socket peer; do not configure nginx's real-IP module to trust
+arbitrary caller headers. Keep port 3000 inaccessible externally.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Without a proxy, the resolver uses the transport socket when the calling
+adapter supplies it. Next.js App Router's Request and `headers()` APIs expose
+no socket, so `next start` with `TRUSTED_PROXY_HOPS=0` cannot distinguish client
+addresses: clients share the `unknown` limiter bucket within each endpoint quota.
+Requests, including anonymous bug reports, remain usable until that shared limit
+is reached; an unknown address alone does not cause a 503. IP audit/consent fields
+are omitted, and CIDR-only embeds deny access. Use the proxy configuration above
+when distinct per-client limits are needed. Invalid hop counts, malformed
+addresses, missing platform headers, and incomplete proxy chains also fail
+closed to an unknown address; they never fall back to caller-supplied headers.
+
+Ticket-transfer emails use only the origin of `NEXT_PUBLIC_APP_URL`. Set it to
+the installation's canonical HTTP(S) URL (HTTPS in production). If it is absent
+or invalid, the transfer-link action returns `Could not create a safe transfer
+link`, writes no transfer token, and sends no email. Request `Host` and
+forwarded-host headers cannot repair missing configuration.
+
 ## Validate before deployment
 
 Run the repository's current gates, including:
@@ -186,20 +234,11 @@ Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
 from the current URL. There is no exemption variable. Preview and Development
 skip this database read; local `npm run build` does not run it.
 
-The shared migration-ledger TLS parser also validates URLs in Preview and
-Development. In every environment, both `pgConfigForDatabaseUrl` and
-`sslForDatabaseUrl` accept only `disable`, `prefer`, `require`, `verify-ca`, and
-`verify-full` when `sslmode` is supplied; `allow` and `no-verify` now refuse with
-`DATABASE_URL_TLS_AMBIGUOUS`. Omitted modes remain supported outside the production
-stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
-configuration. The DSAR index verifier also refuses malformed URLs before opening
-a client when its migration prefix contains DSAR indexes; older prefixes without
-those indexes return before URL validation. Production's stricter requirements
-below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
-ledger connections verify certificates, including on loopback; DNS targets also
-verify hostnames.
-With no mode supplied, loopback connections remain non-TLS and remote ledger
-connections use TLS without certificate verification.
+The dependency-neutral `scripts/lib/maintenance-database-policy.mjs` serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Connection-opening consumers validate the full target; `sslForDatabaseUrl` selects TLS without target defaults or certificate-file I/O. DSAR validation runs only for prefixes with DSAR indexes. Node clients verify the certificate chain and the URL's DNS name or IP address for remote defaults and explicit `prefer`, `require`, or `verify-full`, including loopback, without plaintext fallback. Omitted modes keep loopback non-TLS. Explicit Node `verify-ca` checks only the chain; `disable` disables TLS. Malformed targets, conflicting/duplicate parameters and identity bypasses refuse. Every `database` query parameter is rejected, including empty or matching values; the pathname is the sole database identity. `sslaccept=strict` and `uselibpqcompat=false` are accepted and stripped before pg; `uselibpqcompat=true` requires `verify-full` (the initializer still refuses it). Credentials, including reserved characters and literal percent escapes, round-trip.
+
+Private CAs use a readable PEM file with `sslmode=verify-full&sslrootcert=<path>`; relative paths resolve before Prisma runs. Node also accepts roots with `verify-ca` and uses its default trust store for absent roots or `sslrootcert=system`. Node supports `postgres` or `direct` TLS negotiation, defaulting from `PGSSLNEGOTIATION`; `PGSSLMODE` cannot override policy. Client certificates are unsupported. Production's stricter single-root, target and environment restrictions below remain.
+
+Build, production apply, initialization and rollback Prisma subprocesses translate URLs to `sslmode=require&sslaccept=strict`, mapping private roots to Prisma's `sslcert`. They refuse remote non-TLS, chain-only TLS, direct negotiation and ambiguous inputs before database work; local non-TLS development remains supported. Supply the original URL: no separate Prisma URL is required. Node and Prisma trust stores may differ; supply the same private CA when needed by both.
 
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a
@@ -304,3 +343,12 @@ Read the release diff, back up the database, test against an isolated copy, run
 the full validation suite, and rehearse applicable migrations before updating a
 production branch. After deployment, verify the live SHA, migrations, public
 routes, protected access, and required providers before announcing success.
+
+### Outbound bot contact
+
+The link checker and Meetup GraphQL/iCal clients include a contact URL in their
+User-Agent only when `NEXT_PUBLIC_APP_URL` is an explicit valid HTTP(S) origin.
+Set it to your install's public origin without credentials, a path, query, or
+fragment. If it is absent or invalid, requests retain their product/version
+identifier and omit the contact URL. Hosting aliases and the public URL helper's
+fallback are not used as bot contacts.

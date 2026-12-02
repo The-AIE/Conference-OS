@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { sslForDatabaseUrl } from "../../scripts/lib/maintenance-database-policy.mjs";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -65,7 +66,6 @@ import {
   sanitizeRollbackSql,
   schemaPrismaChanged,
   sqlForLedgerDelete,
-  sslForUrl,
 } from "../../scripts/neon-rehearsal-rollback.mjs";
 
 type WorkflowStep = {
@@ -542,7 +542,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     });
   });
 
-  describe("safeErrorText / sslForUrl / assertPrismaSchema", () => {
+  describe("safeErrorText / sslForDatabaseUrl / assertPrismaSchema", () => {
     it("redacts connection strings and password fragments", () => {
       const cleaned = safeErrorText(
         "fail postgresql://u:s3cret@ep-x.neon.tech/neondb password=s3cret more",
@@ -553,9 +553,9 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     });
 
     it("disables SSL on localhost and requires it otherwise", () => {
-      expect(sslForUrl("postgresql://u:p@localhost:5432/db")).toBe(false);
-      expect(sslForUrl("postgresql://u:p@ep-x.neon.tech/db")).toEqual({
-        rejectUnauthorized: false,
+      expect(sslForDatabaseUrl("postgresql://u:p@localhost:5432/db")).toBe(false);
+      expect(sslForDatabaseUrl("postgresql://u:p@ep-x.neon.tech/db")).toEqual({
+        rejectUnauthorized: true,
       });
     });
 
@@ -3143,10 +3143,10 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     });
   });
 
-  describe("workflow wiring contract", () => {
+  describe.each([COW_PATH, COW_PATH.replace("cow.yml", "cow-v2.yml")])("workflow wiring contract %s", (cowPath) => {
     const callerYml = readFileSync(CALLER_PATH, "utf8");
     const caller = load(callerYml) as WorkflowDoc;
-    const cowYml = readFileSync(COW_PATH, "utf8");
+    const cowYml = readFileSync(cowPath, "utf8");
     const cow = load(cowYml) as WorkflowDoc;
 
     function rehearsalJob(): WorkflowJob {
@@ -3239,7 +3239,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(trustedApply).toBeLessThan(ledgerApplied);
       expect(ledgerApplied).toBeLessThan(postCapture);
       expect(
-        namedStepIndex(rehearse, "Run unit tests against rehearsal branch"),
+        namedStepIndex(rehearse, cowPath.endsWith("-v2.yml") ? "Run PR checks without runner credentials" : "Run unit tests against rehearsal branch"),
       ).toBeGreaterThan(-1);
       const liveMatch = namedStepIndex(
         verify,
@@ -3363,7 +3363,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       expect(verifyRuns).not.toMatch(/^npm ci\s*$/m);
       const drift = stepByName(
         cowJob("rehearse"),
-        "Apply migrations on rehearsal branch",
+        cowPath.endsWith("-v2.yml") ? "Run PR checks without runner credentials" : "Apply migrations on rehearsal branch",
       );
       expect(drift.run).toMatch(/--from-config-datasource/);
       expect(drift.run).toMatch(/--to-schema prisma\/schema\.prisma/);
@@ -3374,7 +3374,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       const del = caller.jobs?.["neon-cow-delete"];
       const pin = String(rehearsal.uses ?? "");
       expect(pin).toMatch(
-        /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow\.yml@[0-9a-f]{40}$/,
+        /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow-v2\.yml@[0-9a-f]{40}$/,
       );
       expect(del?.uses).toBe(pin);
 

@@ -20,7 +20,7 @@ import {
   resolveComparisonCommits,
 } from "./agent-quality-sensors-lib.mjs";
 
-const REPOSITORY = "mrhinkle/conference-os";
+const REPOSITORY = "The-AIE/Conference-OS";
 const metadata = (body = "") => parseQualityMetadata(body, REPOSITORY);
 const files = (source, path = "tests/spec/example.spec.ts") => ({
   [path]: source,
@@ -41,7 +41,7 @@ test("spec todo delta blocks an increase without issue-linked new-spec metadata"
 test("spec todo delta accepts an increase with a shorthand or repository issue link", () => {
   for (const marker of [
     "- New-spec: #695",
-    "- New-spec: https://github.com/mrhinkle/conference-os/issues/695",
+    "- New-spec: https://github.com/The-AIE/Conference-OS/issues/695",
   ]) {
     const result = analyzeSpecTodoDelta({
       baseFiles: files(""),
@@ -198,7 +198,7 @@ test("test-integrity marker rejects negated or non-exact intentional declaration
 
 test("test-integrity marker accepts an exact repository issue URL", () => {
   const parsed = metadata(
-    "- Test-integrity: intentional https://github.com/mrhinkle/conference-os/issues/695"
+    "- Test-integrity: intentional https://github.com/The-AIE/Conference-OS/issues/695"
   );
   assert.equal(parsed.testIntegrity.valid, true);
   assert.equal(parsed.testIntegrity.issue, "#695");

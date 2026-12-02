@@ -265,7 +265,7 @@ describe('Meta adapter createCampaignFromPackage', () => {
     const adapter = createMetaAdapter({
       env: {
         META_ADS_ACCESS_TOKEN: 'tok',
-        META_ADS_AD_ACCOUNT_ID: 'act_518121035',
+        META_ADS_AD_ACCOUNT_ID: 'act_000000001',
         META_ADS_PAGE_ID: 'page_99',
       },
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -273,7 +273,7 @@ describe('Meta adapter createCampaignFromPackage', () => {
         ok: true,
         accessToken: 'tok',
         source: 'env',
-        adAccountId: 'act_518121035',
+        adAccountId: 'act_000000001',
         pageId: 'page_99',
       }),
     });

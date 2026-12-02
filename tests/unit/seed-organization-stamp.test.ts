@@ -11,6 +11,7 @@
  * No live database and no real seed invocation.
  */
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
 import {
@@ -180,6 +181,22 @@ afterEach(() => {
 });
 
 describe("seed-organization disposable stamp (#293)", () => {
+  it("pins the ATA runbook to the production override and stamp contract (#539)", () => {
+    const runbook = readFileSync("docs/runbooks/ata-upgrade.md", "utf8");
+    expect(runbook).toContain(
+      `- The seed and purge scripts use shared production-host checks. Those
+  checks refuse a production fingerprint unless \`SEED_FORCE\` is exactly
+  \`"1"\`. That override is a deliberate, owner-only authorization for a
+  destructive production run, never a routine default; scripts using this
+  contract proceed without reading a disposable-database stamp. For scripts
+  that consult the stamp, a matching stamp can authorize only a non-production
+  target refused by the strict guard. It cannot unlock a known production host.`,
+    );
+    expect(runbook).not.toContain(
+      "Remote destructive operations also require a matching disposable-database stamp",
+    );
+  });
+
   it("lets --apply update the existing organization when the stamp target matches", async () => {
     expect(isForbiddenProductionHost(DEV_URL, undefined)).toBe(true);
     const target = disposableStampTarget(DEV_URL);

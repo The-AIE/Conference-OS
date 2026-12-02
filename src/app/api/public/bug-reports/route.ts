@@ -56,8 +56,6 @@ const publicBugReportBodySchema = z
 
 const log = createLogger('public-bug-report');
 
-const MISSING_IP_MESSAGE =
-  "We couldn't verify where this request came from. Please try again.";
 const BOT_CHECK_FAILED_MESSAGE =
   "We couldn't verify this request. Please try again in a moment.";
 
@@ -157,9 +155,9 @@ function publicPageContext(
 }
 
 /**
- * Persist anonymous feedback in BugReport with fail-closed IP, rate-limit, and BotID checks,
- * bounded validated fields, and no screenshot upload or automatic GitHub publication. Missing IP
- * returns 503 before rate limiting. With an empty website honeypot, present non-string type,
+ * Persist anonymous feedback in BugReport with fail-closed rate-limit and BotID checks,
+ * bounded validated fields, and no screenshot upload or automatic GitHub publication. Unknown
+ * addresses share one conservative limiter identity. With an empty website honeypot, present non-string type,
  * severity, pageUrl, reporterName, or reporterEmail returns 422 before normalization. A filled
  * honeypot skips those five checks and returns camouflage 201 without writing; abuse checks, size
  * caps, and invalid type/severity string rejection still apply on both paths.
@@ -167,9 +165,6 @@ function publicPageContext(
 export async function POST(request: NextRequest) {
   try {
     const ip = clientIpFromRequest(request);
-    if (ip.trim() === '' || ip === 'unknown') {
-      return unavailable(MISSING_IP_MESSAGE);
-    }
     const rl = await checkRateLimitPreset(
       'public:bug-report',
       ip,

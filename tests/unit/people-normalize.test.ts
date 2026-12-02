@@ -65,7 +65,7 @@ describe('EMAIL_TRIM_CHARACTERS (#2001)', () => {
 
 describe('normalizeEmail (#2001)', () => {
   it('trims and lowercases', () => {
-    expect(normalizeEmail('  Mark@Example.COM ')).toBe('mark@example.com');
+    expect(normalizeEmail('  Alex@Example.COM ')).toBe('alex@example.com');
   });
 
   it('trims tabs, line breaks, NBSP and BOM but keeps an interior space', () => {
@@ -80,14 +80,14 @@ describe('normalizeEmail (#2001)', () => {
 });
 
 describe('normalizePersonName (#2001)', () => {
-  it('treats "Mark R. Hinkle" and "Mark Hinkle" as the same person', () => {
-    expect(normalizePersonName('Mark R. Hinkle')).toBe('mark hinkle');
-    expect(normalizePersonName('Mark R. Hinkle')).toBe(normalizePersonName('Mark Hinkle'));
-    expect(normalizePersonName('mark r hinkle')).toBe('mark hinkle');
+  it('treats "Alex R. Example" and "Alex Example" as the same person', () => {
+    expect(normalizePersonName('Alex R. Example')).toBe('alex example');
+    expect(normalizePersonName('Alex R. Example')).toBe(normalizePersonName('Alex Example'));
+    expect(normalizePersonName('alex r example')).toBe('alex example');
   });
 
   it('collapses whitespace and case', () => {
-    expect(normalizePersonName('  MARK \t  hinkle ')).toBe('mark hinkle');
+    expect(normalizePersonName('  ALEX \t  example ')).toBe('alex example');
   });
 
   it('keeps real middle names and two-token names', () => {
@@ -100,8 +100,8 @@ describe('normalizePersonName (#2001)', () => {
   });
 
   it('builds the same key from split first/last fields', () => {
-    expect(personNameKey('Mark R.', 'Hinkle')).toBe('mark hinkle');
-    expect(personNameKey(null, 'Hinkle')).toBe('hinkle');
+    expect(personNameKey('Alex R.', 'Example')).toBe('alex example');
+    expect(personNameKey(null, 'Example')).toBe('example');
     expect(personNameKey(' ', null)).toBeNull();
   });
 });
