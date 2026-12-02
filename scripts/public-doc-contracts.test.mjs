@@ -11,6 +11,12 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
+const githubHeadingAnchor = (heading) => heading
+  .trim()
+  .toLowerCase()
+  .replace(/[`*_~]/g, "")
+  .replace(/[^\p{L}\p{N}\s-]/gu, "")
+  .replace(/ /g, "-");
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.name === "archive" ? [] : entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
@@ -106,4 +112,16 @@ test("the case-study map contains only anchors backed by surviving headings", ()
   const caseStudyPath = resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
   assert.equal(existsSync(caseStudyPath), false, "removed case-study map must not return");
   assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
+});
+
+test("GitHub heading anchors preserve space-created and literal hyphen runs", () => {
+  const positiveFixtures = [
+    { name: "punctuation-created adjacent spaces", heading: "Audio & Video", anchor: "audio--video" },
+    { name: "repeated spaces", heading: "Audio  Video", anchor: "audio--video" },
+    { name: "literal hyphen plus space", heading: "Audio- Video", anchor: "audio--video" },
+  ];
+  const negativeFixtures = positiveFixtures.map((fixture) => ({ ...fixture, anchor: "audio-video" }));
+
+  for (const fixture of positiveFixtures) assert.equal(githubHeadingAnchor(fixture.heading), fixture.anchor, `positive: ${fixture.name}`);
+  for (const fixture of negativeFixtures) assert.notEqual(githubHeadingAnchor(fixture.heading), fixture.anchor, `negative: ${fixture.name}`);
 });
