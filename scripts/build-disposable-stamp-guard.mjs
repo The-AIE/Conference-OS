@@ -5,8 +5,7 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
-import { checkServerIdentity } from "node:tls";
-import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
+import { pgConfigForDatabaseUrl, prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 
 // Only fixed errors cross the build boundary: no driver messages or values.
 const messages = {
@@ -72,7 +71,7 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     if (Object.keys(process.env).some((name) => name.startsWith("PG"))
       || process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
     const parsed = new URL(databaseUrl);
-    const allowed = new Set(["sslmode", "sslrootcert", "sslnegotiation", "host", "hostaddr", "user", "port", "schema", "query_timeout", "statement_timeout"]);
+    const allowed = new Set(["sslmode", "sslrootcert", "sslnegotiation", "host", "hostaddr", "user", "port", "schema", "query_timeout", "statement_timeout", "sslaccept", "uselibpqcompat"]);
     for (const key of parsed.searchParams.keys()) {
       if (!allowed.has(key)) throw refusal("STAMP_PARAMETER_UNSUPPORTED");
       if (parsed.searchParams.getAll(key).length !== 1) throw refusal(["host", "hostaddr", "user", "port"].includes(key) ? "DATABASE_URL_TARGET_AMBIGUOUS" : "STAMP_PARAMETER_UNSUPPORTED");
@@ -92,9 +91,6 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     const { connectionString, ...config } = pgConfigForDatabaseUrl(parsed.toString(), {
       connectionTimeoutMillis: 10_000, statement_timeout: 10_000, query_timeout: 10_000,
     }, { verifyFull: true });
-    const host = new URL(connectionString).hostname.replace(/^\[|\]$/g, "");
-    // Bind certificate identity to the validated DNS target on pg's socket.
-    config.ssl.checkServerIdentity = (_servername, certificate) => checkServerIdentity(host, certificate);
     if (typeof config.ssl.ca === "string") validateSingleRootCertificate(config.ssl.ca);
     let loadedModule;
     try { loadedModule = await (options.loadPrismaClient ?? (() => import("./lib/prisma-client.mjs")))(); }
@@ -148,10 +144,7 @@ export async function assertProductionDatabaseNotStamped(databaseUrl, createClie
 export function productionPrismaDatabaseUrl(databaseUrl) {
   const parsed = new URL(databaseUrl);
   validateProductionTlsParameters(parsed);
-  parsed.searchParams.set("sslmode", "require");
-  parsed.searchParams.set("sslaccept", "strict");
   const ca = parsed.searchParams.get("sslrootcert");
-  parsed.searchParams.delete("sslrootcert");
-  if (ca) { validateRootCertificateFile(ca); parsed.searchParams.set("sslcert", ca); }
-  return parsed.toString();
+  if (ca) validateRootCertificateFile(ca);
+  return prismaDatabaseUrl(databaseUrl);
 }

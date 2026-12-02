@@ -99,6 +99,7 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import {
   redactDatabaseCredentials,
@@ -106,36 +107,21 @@ import {
 } from "./schema-diff-guard.mjs";
 
 /**
- * Load `pg` from the rehearsal workspace (cwd after npm ci), not from
- * this file's directory. The workflow copies this helper into
- * $RUNNER_TEMP so a PR cannot edit the verifier; $RUNNER_TEMP has no
- * node_modules. Fail closed if neither cwd nor the script location can
- * resolve the package.
+ * In scripts/, load only this checkout's installed pg. A runner-temp copy loads
+ * only the current rehearsal workspace's node_modules/pg, never an ancestor.
+ * Absolute package loading prevents Node's upward dependency search.
  */
 function loadPg() {
-  const errors = [];
-  const froms = [];
-  const cwdPkg = path.join(process.cwd(), "package.json");
-  if (fs.existsSync(cwdPkg)) {
-    froms.push(cwdPkg);
+  const directory = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.basename(directory) === "scripts" ? path.dirname(directory) : process.cwd();
+  try {
+    return createRequire(path.join(root, "package.json"))(path.join(root, "node_modules/pg"));
+  } catch {
+    throw new Error("Unable to load the workspace database driver (fail closed).");
   }
-  froms.push(fileURLToPath(import.meta.url));
-  for (const from of froms) {
-    try {
-      return createRequire(from)("pg");
-    } catch (err) {
-      errors.push(
-        `${from}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
-  throw new Error(
-    `unable to load pg (fail closed): ${errors.join("; ") || "no resolve candidates"}`
-  );
 }
 
 const pg = loadPg();
-
 // PR tree as input: cwd is the rehearsal workspace after PR checkout.
 const repositoryRoot = process.cwd();
 
@@ -1555,23 +1541,6 @@ export function safeErrorText(value, databaseUrl = "") {
 }
 
 /**
- * @param {string} databaseUrl
- * @returns {false | { rejectUnauthorized: boolean }}
- */
-export function sslForUrl(databaseUrl) {
-  try {
-    const parsed = new URL(databaseUrl);
-    const host = parsed.hostname;
-    if (host === "localhost" || host === "127.0.0.1") return false;
-    const sslMode = parsed.searchParams.get("sslmode");
-    if (sslMode === "disable") return false;
-    return { rejectUnauthorized: false };
-  } catch {
-    return false;
-  }
-}
-
-/**
  * @param {string} text
  */
 export function assertPrismaSchema(text) {
@@ -1655,7 +1624,8 @@ export function stableStringify(value) {
 export function createPrismaRunner(opts = {}) {
   const prismaBin = opts.prismaBin ?? PRISMA_BIN;
   const cwd = opts.cwd ?? repositoryRoot;
-  const env = opts.env ?? process.env;
+  const sourceEnv = opts.env ?? process.env;
+  const env = { ...sourceEnv, DATABASE_URL: prismaDatabaseUrl(requireDatabaseUrl(sourceEnv)) };
   const spawnImpl = opts.spawnImpl ?? spawnSync;
   return function runPrisma(args, { allowFailure = false } = {}) {
     const result = spawnImpl(prismaBin, args, {
@@ -1684,10 +1654,7 @@ export function createPrismaRunner(opts = {}) {
  */
 export function createPgClient(databaseUrl, opts = {}) {
   const ClientImpl = opts.ClientImpl ?? pg.Client;
-  return new ClientImpl({
-    connectionString: databaseUrl,
-    ssl: sslForUrl(databaseUrl),
-  });
+  return new ClientImpl(pgConfigForDatabaseUrl(databaseUrl));
 }
 
 function requireDatabaseUrl(env) {
@@ -2831,6 +2798,7 @@ and BEFORE the always() branch delete.
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
  *   fsModule?: typeof fs,
  *   runPrisma?: PrismaRunner,
+ *   ClientImpl?: typeof pg.Client,
  *   connect?: (url: string) => Promise<{ query: Function, end: () => Promise<void> }>,
  *   log?: (msg: string) => void,
  * }} [deps]
@@ -2874,6 +2842,8 @@ export async function main(argv, deps = {}) {
   }
 
   const databaseUrl = requireDatabaseUrl(env);
+  // Both consumers must accept the target before any injected or real connection.
+  prismaDatabaseUrl(databaseUrl);
   let query;
   let end = async () => {};
   if (deps.connect) {
@@ -2881,8 +2851,13 @@ export async function main(argv, deps = {}) {
     query = (sql) => client.query(sql);
     end = () => client.end();
   } else {
-    const client = createPgClient(databaseUrl);
-    await client.connect();
+    const client = createPgClient(databaseUrl, { ClientImpl: deps.ClientImpl });
+    try {
+      await client.connect();
+    } catch (error) {
+      try { await client.end(); } catch { /* Preserve the connection failure. */ }
+      throw safeDatabaseConnectionError(error);
+    }
     query = (sql) => client.query(sql);
     end = () => client.end();
   }
