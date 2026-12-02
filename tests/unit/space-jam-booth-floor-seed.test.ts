@@ -153,7 +153,7 @@ describe("AI Space Jam booth floor seed (#1798)", () => {
     }
     expect(src).toMatch(/mapUrl:\s*null/);
     expect(floorBlock).not.toMatch(/mapUrl:\s*"/);
-    expect(floorBlock).not.toContain("/venues/raleigh-convention-center/");
+    expect(floorBlock).not.toContain("/venues/");
     expect(floorBlock).not.toMatch(/https?:\/\//);
   });
 
@@ -167,4 +167,13 @@ describe("AI Space Jam booth floor seed (#1798)", () => {
     expect(src).toContain("eventSponsorByCompany");
     expect(src).toContain("no dangling ids");
   });
+});
+
+// The fictional venue must also be used for lookup, so a previous real venue
+// cannot be reused just because its record exists in the target database.
+it("resolves the fictional hall consistently for lookup and creation", () => {
+  const source = readFileSync(SEED, "utf8");
+  const helper = source.slice(source.indexOf("async function resolveVenue("), source.indexOf("async function resolveOffsiteVenue("));
+  expect(helper).toContain('where: { name: "Orbital Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo" }');
+  expect(helper).toContain('name: "Orbital Assembly Hall",');
 });
