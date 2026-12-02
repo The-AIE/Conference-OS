@@ -28,6 +28,14 @@ The exact policy and negative tests live in:
 - `scripts/build-disposable-stamp-guard.mjs`
 - `scripts/stamp-disposable-database.ts`
 
+The dependency-neutral `scripts/lib/maintenance-database-policy.mjs` serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Connection-opening consumers validate the full target. Node clients verify the certificate chain and the URL's DNS name or IP address for remote defaults and explicit TLS modes, including loopback, without plaintext fallback. Malformed targets, conflicting or duplicate parameters, identity bypasses, and every `database` query parameter refuse.
+
+Private CAs use a readable PEM file with
+`sslmode=verify-full&sslrootcert=<path>`. Build, production apply,
+initialization, and rollback Prisma subprocesses translate validated URLs to
+`sslmode=require&sslaccept=strict`, mapping private roots to Prisma's `sslcert`.
+They refuse remote non-TLS, chain-only TLS, direct negotiation, and ambiguous inputs before database work; local non-TLS development remains supported. Supply the original URL: no separate Prisma URL is required.
+
 ## Deployment variable inventory
 
 `.env.example` is the canonical inventory. Deployment safety additionally uses:

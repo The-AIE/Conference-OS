@@ -179,7 +179,14 @@ test("explicit ledger TLS modes retain application certificate verification incl
       const ledger = new pg.Client(pgConfigForDatabaseUrl(url));
       assert.notEqual(application.ssl, false);
       assert.notEqual(application.ssl.rejectUnauthorized, false);
-      assert.deepEqual(ledger.ssl, { rejectUnauthorized: true });
+      assert.deepEqual(ledger.ssl, {
+        rejectUnauthorized: true,
+        ...(["127.0.0.1", "[::1]"].includes(host) ? { checkServerIdentity: ledger.ssl.checkServerIdentity } : {}),
+      });
+      if (["127.0.0.1", "[::1]"].includes(host)) {
+        assert.equal(ledger.ssl.checkServerIdentity("localhost", { subjectaltname: `IP Address:${host.replace(/[\[\]]/g, "")}` }), undefined);
+        assert.equal(ledger.ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:localhost" }).code, "ERR_TLS_CERT_ALTNAME_INVALID");
+      }
     }
 });
 test("stamp reader refuses transport failures through the real Prisma adapter", async (t) => {
@@ -227,5 +234,17 @@ test("production refuses IP hosts whose application identity checks differ", asy
       assert.equal(loaded, false);
       assert.throws(() => productionPrismaDatabaseUrl(url), { code: "STAMP_TLS_READ_FAILED" });
     }
+  }
+});
+
+test("production stamp accepts strict Prisma flags and refuses identity bypasses before loading", async () => {
+  for (const query of ["sslaccept=strict", "uselibpqcompat=false", "uselibpqcompat=true"]) {
+    const config = await effectiveDefaultStampConfig(`postgresql://reader@database.example/app?sslmode=verify-full&${query}`);
+    assert.equal(config.ssl.rejectUnauthorized, true);
+  }
+  for (const query of ["sslaccept=accept_invalid_certs", "sslaccept=strict&sslaccept=strict", "uselibpqcompat=maybe", "uselibpqcompat=false&uselibpqcompat=true"]) {
+    let loaded = false;
+    await assert.rejects(createDefaultStampClient(`postgresql://reader@database.example/app?sslmode=verify-full&${query}`, { loadPrismaClient: async () => { loaded = true; } }));
+    assert.equal(loaded, false);
   }
 });
