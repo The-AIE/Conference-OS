@@ -502,18 +502,6 @@ outcomes and making governance enforcement as strong as the written doctrine.
 1. [Quantitative evidence: velocity and quality](#quantitative-evidence-velocity-and-quality)
 2. [An elite DevOps operator's review](#an-elite-devops-operators-review)
 3. [The product hypothesis](#the-product-hypothesis)
-4. [Build chronology and inflection points](#build-chronology-and-inflection-points)
-5. [What the project produced](#what-the-project-produced)
-6. [Architecture and design](#architecture-and-design)
-7. [The AI development system](#the-ai-development-system)
-8. [What worked](#what-worked)
-9. [What failed or cost more than expected](#what-failed-or-cost-more-than-expected)
-10. [The non-programmer operating model](#the-non-programmer-operating-model)
-11. [Reusable prompts and working patterns](#reusable-prompts-and-working-patterns)
-12. [People, skills, time, and cost](#people-skills-time-and-cost)
-13. [Safety, security, and release authority](#safety-security-and-release-authority)
-14. [A repeatable starter playbook](#a-repeatable-starter-playbook)
-15. [Glossary and source map](#glossary-and-source-map)
 
 ## The product hypothesis
 

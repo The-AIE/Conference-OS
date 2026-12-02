@@ -87,3 +87,24 @@ test("planning, status, authorship, and case-study pages name their maintained r
     }
   }
 });
+
+test("the case-study map contains only anchors backed by surviving headings", () => {
+  const markdown = read("docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
+  const headingAnchors = new Set(
+    [...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) =>
+      heading
+        .trim()
+        .toLowerCase()
+        .replace(/[`*_~]/g, "")
+        .replace(/[^\p{L}\p{N}\s-]/gu, "")
+        .replace(/\s+/g, "-")
+        .replace(/-+/g, "-"),
+    ),
+  );
+  const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
+
+  assert.ok(sameFileAnchors.length > 0, "case-study map must retain useful navigation");
+  for (const anchor of sameFileAnchors) {
+    assert.equal(headingAnchors.has(anchor), true, `case-study map points to missing #${anchor}`);
+  }
+});
