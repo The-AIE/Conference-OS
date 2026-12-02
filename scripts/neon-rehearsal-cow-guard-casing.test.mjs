@@ -38,8 +38,8 @@ test("accepts the repository under its current GitHub casing", () => {
 
 test("still refuses any other repository", () => {
   for (const repository of [
-    "The-AIE/Conference-OS-private",
-    "The-AIE/conference-os-private",
+    "The-AIE/Conference-OS-other",
+    "Example-Org/example-private",
     "Other/Conference-OS",
     "The-AIE/Conference-OS.evil",
     "",
