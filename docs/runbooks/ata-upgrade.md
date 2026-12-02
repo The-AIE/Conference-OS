@@ -8,6 +8,14 @@ stored by any deployment.
 Use this only for an install present in `config/install-database-map.json`.
 Hosted-service access and production promotion remain operator actions.
 
+- The seed and purge scripts use shared production-host checks. Those
+  checks refuse a production fingerprint unless `SEED_FORCE` is exactly
+  `"1"`. That override is a deliberate, owner-only authorization for a
+  destructive production run, never a routine default; scripts using this
+  contract proceed without reading a disposable-database stamp. For scripts
+  that consult the stamp, a matching stamp can authorize only a non-production
+  target refused by the strict guard. It cannot unlock a known production host.
+
 ## 1. Preconditions
 
 - The target commit is reviewed and passes the repository gates.
