@@ -6,7 +6,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { isPlaceholderEmail, publicContactEmail, publicWebsiteUrl } from '@/lib/placeholder-contact';
-
 const db = vi.hoisted(() => ({ findUnique: vi.fn(), update: vi.fn(), sponsors: vi.fn(), permission: vi.fn() }));
 vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: db.findUnique, update: db.update }, eventSponsor: { findMany: db.sponsors } } }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: db.permission }));
@@ -15,14 +14,12 @@ vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; chil
 import { sponsorSignupSchema, sponsorSignupSchemaForEvent } from '@/lib/services/sponsorship';
 import { updateAiAgent } from '@/app/(admin)/organizer/events/[slug]/settings/actions/integrations';
 import SponsorDetailPage from '@/app/(public)/events/[eventSlug]/sponsors/[eventSponsorId]/page';
-
 const demo = { id: 'fixture', demoMode: true, slug: 'ai-space-jam', seedBatch: 'seed-ai-space-jam:20261202T000000Z:abcdef01' };
 const email = 'sponsors@ai-space-jam.example.invalid';
 const website = 'https://fictional.example.invalid/';
 const input = { companyName: 'Fictional Sponsor', website, contactName: 'Demo contact', contactEmail: email, tierId: 'demo-tier' };
 const settings = { agentEnabled: true, agentName: 'Demo guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: email };
 beforeEach(() => { vi.clearAllMocks(); db.findUnique.mockResolvedValue(demo); db.permission.mockResolvedValue(undefined); });
-
 it('accepts only reserved demo contacts with matching server-owned event provenance', () => {
   for (const slug of ['ai-space-jam', 'orbital-summit-2026']) {
     const event = { slug, demoMode: true, seedBatch: `seed-${slug}:20261202T000000Z:abcdef01` };
@@ -40,7 +37,6 @@ it('accepts only reserved demo contacts with matching server-owned event provena
   expect(publicContactEmail('demo@sample.example.invalid', demo)).toBe('demo@sample.example.invalid');
   expect(publicWebsiteUrl('https://other.invalid', demo)).toBeNull();
 });
-
 it('renders reserved sponsor destinations only for the identified demo event', async () => {
   for (const event of [demo, { ...demo, seedBatch: null }]) {
     db.sponsors.mockResolvedValue([{ id: 'sponsor', event: { ...event, name: 'Demo' }, paid: true,
@@ -50,7 +46,6 @@ it('renders reserved sponsor destinations only for the identified demo event', a
     expect(html.includes(`href="${website}"`)).toBe(event.seedBatch !== null);
   }
 });
-
 it('re-saves demo support settings using database provenance and refuses caller-supplied provenance', async () => {
   let stored = { ...demo, supportEmail: email };
   db.update.mockImplementation(({ data }) => { stored = { ...stored, ...data }; return Promise.resolve(stored); });

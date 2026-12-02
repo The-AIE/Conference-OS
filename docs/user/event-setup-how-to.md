@@ -297,3 +297,5 @@ when that event meets the same rule; otherwise they use the generic deadline.
 The organizer's quote-card preview and download controls appear only after both
 the quote and its session are published. Password-protected cards require an
 unlocked browser; an unlocked request forwards only that event's access cookie.
+
+The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.

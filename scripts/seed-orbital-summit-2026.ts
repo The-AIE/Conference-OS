@@ -10,18 +10,18 @@
  * children (scoped to its id) and repopulates. Money is integer cents.
  *
  * Theme: a fictional COMPLETED two-day practitioner conference held on the
- * International Space Station (ISS) — produced under the Space Jam site brand
+ * Lanternwake Orbital Habitat (Lanternwake) — produced under the Space Jam site brand
  * as a past archive event. Substance-first program (ops, systems, reliability),
  * tiny rooms (the joke), sold-out headcount of ~2,900. All people, companies,
  * and sponsors are original fiction.
  *
- * Populates: ISS venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
+ * Populates: Lanternwake venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
  * sessions with SessionSpeakers, ticket types (sold-out story), a sample of
  * checked-in registrations for the completed-event check-in / no-show story,
  * event-scoped sponsor tiers + EventSponsors, a few session recaps/reviews
  * for the recap page, conference-level EventReview social proof, event-scoped
- * EventMember ACL (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Cupola
- * reception aboard the ISS — no mapsUrl), and a resolved Sponsors-queue
+ * EventMember ACL (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Starwell
+ * reception aboard the Lanternwake — no mapsUrl), and a resolved Sponsors-queue
  * SupportCase plus the shared UnroutedInboundEmail row for the cross-event
  * Sponsors inbox (#1798 / #1745).
  *
@@ -47,6 +47,7 @@
 // as a parameter, but constructing one now goes through the factory (Prisma 7
 // requires a driver adapter, so `new PrismaClient()` throws).
 import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
+import { isMainModule } from "./lib/is-main.mjs";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   DISPOSABLE_STAMP_HINT,
@@ -112,7 +113,7 @@ export function assertNotProductionDatabase(
 
 const EVENT_SLUG = "orbital-summit-2026" as const;
 const EVENT_NAME = "Orbital Summit 2026";
-const VENUE_NAME = "International Space Station";
+const VENUE_NAME = "Lanternwake Orbital Habitat";
 
 // March 12–13 2026 (past relative to 2026-07-26). UTC for LEO honesty.
 const DAY1 = "2026-03-12";
@@ -210,80 +211,80 @@ type RoomSeed = {
 
 const ROOMS: RoomSeed[] = [
   {
-    name: "Cupola Observation Dome",
+    name: "Starwell Observation Dome",
     capacity: 12,
     softCapacity: 15,
     roomType: "KEYNOTE",
     notes: "Seats 12, standing room for 3.",
-    floor: "Cupola",
+    floor: "Starwell",
   },
   {
-    name: "Destiny Lab",
+    name: "Lumenweave Lab",
     capacity: 8,
     roomType: "WORKSHOP",
     notes: "Bench space for hands-on modules. Bring a tether.",
-    floor: "US Lab",
+    floor: "Lumen Deck",
   },
   {
-    name: "Harmony Node",
+    name: "Morrow Junction",
     capacity: 10,
     roomType: "BREAKOUT",
-    floor: "Node 2",
+    floor: "Morrow Deck",
   },
   {
-    name: "Unity Node",
+    name: "Tangle Junction",
     capacity: 10,
     roomType: "BREAKOUT",
-    floor: "Node 1",
+    floor: "Tangle Deck",
   },
   {
-    name: "Columbus Module",
+    name: "Driftglass Lounge",
     capacity: 14,
     roomType: "NETWORKING",
     notes: "Sponsor lounge",
-    floor: "Columbus",
+    floor: "Driftglass",
   },
   {
-    name: "Kibō Porch",
+    name: "Emberwake Porch",
     capacity: 8,
     roomType: "NETWORKING",
     notes: "Outdoor terrace. No atmosphere.",
-    floor: "JEM EF",
+    floor: "Ember Deck",
   },
   {
-    name: "Cygnus Cargo Bay",
+    name: "Cloudspindle Cargo Bay",
     capacity: 20,
     roomType: "EXPO",
     notes: "Exhibits in soft stowage. Mind the hatch.",
     floor: "Cargo",
   },
   {
-    name: "Zvezda Galley",
+    name: "Glowgrain Galley",
     capacity: 6,
     roomType: "NETWORKING",
     notes: "Coffee, recycled.",
-    floor: "Service Module",
+    floor: "Glowgrain Deck",
   },
   {
-    name: "Quest Airlock",
+    name: "Farstep Airlock",
     capacity: 6,
     roomType: "BREAKOUT",
     notes: "Overflow seating. BYO suit.",
-    floor: "Quest",
+    floor: "Farstep",
   },
   {
-    name: "COLBERT Treadmill Nook",
+    name: "Softstep Exercise Nook",
     capacity: 4,
     roomType: "NETWORKING",
     notes: "The hallway track, literally.",
-    floor: "Tranquility",
+    floor: "Stillwater Annex",
   },
   {
-    name: "Tranquility",
+    name: "Stillwater Annex",
     capacity: 4,
     roomType: "REGISTRATION",
     notes: "The one with the toilet in it.",
-    floor: "Node 3",
+    floor: "Stillwater Deck",
   },
 ];
 
@@ -494,14 +495,14 @@ const EVENT_REVIEWS: EventReviewBlueprint[] = [
     rating: 5,
     npsScore: 9,
     comment:
-      "Came for the sessions, stayed for the fault tree argument that broke out in the Zvezda Galley at 11pm. Three of us have since rewritten our on-call escalation because of it.",
+      "Came for the sessions, stayed for the fault tree argument that broke out in the Glowgrain Galley at 11pm. Three of us have since rewritten our on-call escalation because of it.",
     attendeeName: "Tomas Ferreira",
   },
   {
     rating: 4,
     npsScore: 9,
     comment:
-      "Excellent programming. The only reason this is not a five is that I could not get into two of the sessions I flew in for. Please stream the Cupola talks next year even if it is just audio.",
+      "Excellent programming. The only reason this is not a five is that I could not get into two of the sessions I flew in for. Please stream the Starwell talks next year even if it is just audio.",
     attendeeName: "Sadie Kwon",
   },
   {
@@ -543,7 +544,7 @@ const EVENT_REVIEWS: EventReviewBlueprint[] = [
     rating: 3,
     npsScore: 6,
     comment:
-      "Content was strong but the logistics were rough. Registration in Tranquility means a queue that backs into the room people are trying to leave. Worth fixing before you sell this many tickets again.",
+      "Content was strong but the logistics were rough. Registration in Stillwater Annex means a queue that backs into the room people are trying to leave. Worth fixing before you sell this many tickets again.",
     attendeeName: "Colin Rafferty",
   },
   {
@@ -611,7 +612,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "09:00",
     end: "10:00",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["keynote", "ops", "capacity"],
     recapSummary:
       "Voss framed capacity as a design constraint, not a marketing problem. The takeaway: publish the overflow rules before ticket one, and keep a human veto on every automated waitlist promotion.",
@@ -626,7 +627,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "10:30",
     end: "11:15",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["reliability", "ops"],
     recapSummary:
       "Brandt's fault tree put crew rest and single-point AV failure at the top of the board. Operators left with a one-page template, not a 40-row spreadsheet.",
@@ -641,7 +642,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "10:30",
     end: "11:15",
-    roomName: "Unity Node",
+    roomName: "Tangle Junction",
     tags: ["logistics", "cargo"],
   },
   {
@@ -654,7 +655,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "11:30",
     end: "13:00",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["workshop", "edge", "compute"],
   },
   {
@@ -668,7 +669,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "13:30",
     end: "14:15",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["human-factors", "ux"],
   },
   {
@@ -681,7 +682,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "14:30",
     end: "14:40",
-    roomName: "Quest Airlock",
+    roomName: "Farstep Airlock",
     tags: ["lightning", "safety"],
   },
   {
@@ -695,7 +696,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "15:00",
     end: "16:00",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["panel", "data-quality"],
     recapSummary:
       "The panel agreed: pick a single source of truth for capacity, log every override, and never let a smiling dashboard outrank a crew member on the floor.",
@@ -710,7 +711,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "09:00",
     end: "10:00",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["keynote", "product", "offline"],
     recapSummary:
       "Hale's rule: if the network is a rumor, the product must still route people to the right hatch. Offline modes and human handoff were the whole keynote.",
@@ -725,7 +726,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "10:30",
     end: "11:15",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["networking", "ops"],
   },
   {
@@ -739,7 +740,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "10:30",
     end: "11:30",
-    roomName: "Unity Node",
+    roomName: "Tangle Junction",
     tags: ["panel", "logistics"],
   },
   {
@@ -752,7 +753,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "11:45",
     end: "12:30",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["thermal", "av"],
   },
   {
@@ -765,7 +766,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "13:00",
     end: "13:10",
-    roomName: "Tranquility",
+    roomName: "Stillwater Annex",
     tags: ["lightning", "check-in"],
   },
   {
@@ -779,7 +780,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "13:30",
     end: "15:00",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["workshop", "safety", "governance"],
   },
   {
@@ -793,7 +794,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "15:30",
     end: "16:15",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["closing", "reliability"],
     recapSummary:
       "Calder closed the summit on boring contingencies: printed cards, early fails, and latency budgets that survive a bad pass. No rocket emoji required.",
@@ -814,7 +815,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "13:30",
     end: "16:30",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["workshop", "hands-on", "maintenance", "reliability"],
     recapSummary:
       "Voss and Frame ran the coolant loop twice — once by the manual, once by feel — and the room's own failure stories filled the last hour. The recurring lesson: most teams escalate noise and ignore signal because the checklist never taught them which was which.",
@@ -830,7 +831,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "10:30",
     end: "13:00",
-    roomName: "Quest Airlock",
+    roomName: "Farstep Airlock",
     tags: ["workshop", "hands-on", "robotics", "build"],
     recapSummary:
       "Eleven teams, nine working grippers, and one memorable failure that dropped its payload every single time until someone questioned the assumption in the spec rather than the code. Kestrel's abort-before-you-run rule caught two builds that would have damaged the bench.",
@@ -846,7 +847,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "12:00",
     end: "15:00",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["workshop", "hands-on", "machine-learning", "time-series"],
     recapSummary:
       "Every team found the leak; most were unhappy about what the honest accuracy number turned out to be. Alvi's line stuck: a model that looks great in backtest and bad in production is not a broken model, it is a broken backtest.",
@@ -1089,7 +1090,7 @@ const TIERS: Array<{
     benefits: [
       { name: "Opening keynote recognition", description: "Verbal + slide recognition at open." },
       { name: "Primary logo placement", description: "Largest logo on site and signage." },
-      { name: "Expo bay priority", description: "Preferred location in Cygnus Cargo Bay.", quantity: 1 },
+      { name: "Expo bay priority", description: "Preferred location in Cloudspindle Cargo Bay.", quantity: 1 },
     ],
   },
   {
@@ -1105,7 +1106,7 @@ const TIERS: Array<{
     displayOrder: 1,
     benefits: [
       { name: "Logo on event site", description: "Gold-tier logo block." },
-      { name: "Columbus lounge access", description: "Sponsor lounge passes.", quantity: 4 },
+      { name: "Driftglass lounge access", description: "Sponsor lounge passes.", quantity: 4 },
     ],
   },
   {
@@ -1206,7 +1207,7 @@ const SPONSORS: Array<{
 ];
 
 const REVIEW_COMMENTS = [
-  "Packed cupola, clear takeaways, zero hype — rare for a keynote.",
+  "Packed starwell, clear takeaways, zero hype — rare for a keynote.",
   "Fault-tree session was immediately useful on Monday morning ops.",
   "Workshop paced for real constraints; left with a power budget sheet.",
   "Panel stayed honest about bad sensors and who owns the call.",
@@ -1229,7 +1230,7 @@ Sessions covered day-of ops, reliability, logistics, human factors, and governan
 
 Produced by Space Jam as a past archive event. All speakers and sponsors are fictional sample content for ConferenceOS.`;
 
-const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the International Space Station venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional. Includes one published OffsiteEvent: Reception Aboard the International Space Station (Cupola Observation Dome, day-one evening; mapsUrl left null — no Earth maps for LEO).`;
+const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the Lanternwake Orbital Habitat venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional. Includes one published OffsiteEvent: Reception Aboard the Lanternwake Orbital Habitat (Starwell Observation Dome, day-one evening; mapsUrl left null — no Earth maps for LEO).`;
 
 // ─── Offsite events (published social / venue extras) ──────
 //
@@ -1253,10 +1254,10 @@ type OffsiteEventBlueprint = {
 
 const OFFSITE_EVENTS: OffsiteEventBlueprint[] = [
   {
-    title: "Reception Aboard the International Space Station",
+    title: "Reception Aboard the Lanternwake Orbital Habitat",
     description:
-      "Day one closes in the Cupola Observation Dome with the full speaker roster, rehydrated small plates, and a view of the Earth that does not care about your session overrun. Capacity is whatever the current hatch configuration allows; Mission Control will not re-berth a visiting vehicle for one more guest. Bring a towel if you must — the air circulation will explain the rest. Drinks are pouch-sealed. Networking is not.",
-    locationName: "International Space Station",
+      "Day one closes in the Starwell Observation Dome with the full speaker roster, rehydrated small plates, and a view of the Earth that does not care about your session overrun. Capacity is whatever the current hatch configuration allows; Mission Control will not re-berth a visiting vehicle for one more guest. Bring a towel if you must — the air circulation will explain the rest. Drinks are pouch-sealed. Networking is not.",
+    locationName: "Lanternwake Orbital Habitat",
     day: DAY1,
     start: "18:30",
     end: "20:30",
@@ -1271,7 +1272,14 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   let venue = await prisma.venue.findFirst({
-    where: { name: VENUE_NAME },
+    where: { name: VENUE_NAME,
+      // Any other event's venue or room reference, or any layout, prevents refresh.
+      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
 
@@ -1281,16 +1289,16 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
       where: { id: venue.id },
       data: {
         address: "Orbital demo setting — no postal address",
-        city: "Low Earth Orbit",
-        state: "LEO",
+        city: "Lanternwake Orbit",
+        state: "EX",
         zip: "00000",
         country: "US",
-        website: "https://example.org/orbital-station",
+        website: "https://lanternwake.example.invalid",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:
           "Handrails throughout. Hatch lip thresholds vary by module. Accessible paths depend on current configuration.",
-        wifiNetwork: "ISS-Crew-Guest",
+        wifiNetwork: "Lanternwake-Guest",
         wifiPassword: "demo-only-not-real",
         emergencyContact: "Mission Control (demo)",
       },
@@ -1300,16 +1308,16 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
       data: {
         name: VENUE_NAME,
         address: "Orbital demo setting — no postal address",
-        city: "Low Earth Orbit",
-        state: "LEO",
+        city: "Lanternwake Orbit",
+        state: "EX",
         zip: "00000",
         country: "US",
-        website: "https://example.org/orbital-station",
+        website: "https://lanternwake.example.invalid",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:
           "Handrails throughout. Hatch lip thresholds vary by module. Accessible paths depend on current configuration.",
-        wifiNetwork: "ISS-Crew-Guest",
+        wifiNetwork: "Lanternwake-Guest",
         wifiPassword: "demo-only-not-real",
         emergencyContact: "Mission Control (demo)",
       },
@@ -1525,7 +1533,7 @@ async function clearEventChildren(
 
 // ─── Main ──────────────────────────────────────────────────
 
-async function main() {
+export async function seedOrbitalSummitDatabase() {
   if (!process.env.DATABASE_URL) {
     console.error(
       "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
@@ -1672,12 +1680,12 @@ async function main() {
     console.log("🛰️  Creating tracks…");
     const trackByName = new Map<string, string>();
     const trackRoomHints = [
-      "Cupola Observation Dome",
-      "Harmony Node",
-      "Unity Node",
-      "Cygnus Cargo Bay",
-      "Destiny Lab",
-      "Quest Airlock",
+      "Starwell Observation Dome",
+      "Morrow Junction",
+      "Tangle Junction",
+      "Cloudspindle Cargo Bay",
+      "Lumenweave Lab",
+      "Farstep Airlock",
     ];
     for (let i = 0; i < TRACKS.length; i++) {
       const t = TRACKS[i]!;
@@ -2156,7 +2164,7 @@ async function main() {
   }
 }
 
-main().catch((err: unknown) => {
+if (isMainModule(import.meta.url)) seedOrbitalSummitDatabase().catch((err: unknown) => {
   console.error("\n💥 Seed failed:", err);
   process.exit(1);
 });

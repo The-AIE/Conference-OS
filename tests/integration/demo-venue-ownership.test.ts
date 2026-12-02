@@ -5,10 +5,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { seedAiSpaceJamDatabase } from '../../scripts/seed-ai-space-jam';
-
 const factory = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('@/lib/prisma-factory', () => ({ createPrismaClient: () => factory.create() }));
-
 describe.each(['Mission Assembly Hall', 'The Heart of Gold'])('%s ownership', (name) => {
   describe.each(['event', 'session', 'track', 'booth layout'])('%s reference', (path) => {
     describeWithPostgres('shared fixtures stay unchanged (#541)', (getDb) => {
@@ -22,7 +20,6 @@ describe.each(['Mission Assembly Hall', 'The Heart of Gold'])('%s ownership', (n
         await seedAiSpaceJamDatabase();
       }, 120_000);
       afterAll(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
-
       it('preserves every shared venue and room field while isolating two seed refreshes', async () => {
         const db = getDb().client;
         const shared = await db.venue.findFirstOrThrow({ where: { name }, include: { rooms: true } });
@@ -33,30 +30,16 @@ describe.each(['Mission Assembly Hall', 'The Heart of Gold'])('%s ownership', (n
           website: 'https://operator.example.invalid', mapUrl: 'https://maps.example.invalid/operator',
           emergencyContact: 'Operator reception', floorPlanUrl: '/operator-plan.svg',
         } });
-        await db.room.update({ where: { id: shared.rooms[0].id }, data: {
-          notes: 'Operator room notes', capacity: 73, building: 'Operator wing',
-          avEquipment: { screen: 'Operator screen' },
-        } });
+        await db.room.update({ where: { id: shared.rooms[0].id }, data: { notes: 'Operator room notes', capacity: 73, building: 'Operator wing', avEquipment: { screen: 'Operator screen' }, } });
         const startDate = new Date('2027-01-01T09:00:00Z');
         const endDate = new Date('2027-01-01T10:00:00Z');
-        const operator = await db.event.create({ data: {
-          name: 'Operator event', slug: 'operator-event', startDate, endDate,
-          venueId: path === 'event' ? shared.id : null,
-        } });
-        if (path === 'session') await db.session.create({ data: {
-          eventId: operator.id, roomId: shared.rooms[0].id, title: 'Operator session', startTime: startDate, endTime: endDate,
-        } });
-        if (path === 'track') await db.track.create({ data: {
-          eventId: operator.id, roomId: shared.rooms[0].id, name: 'Operator track',
-        } });
+        const operator = await db.event.create({ data: { name: 'Operator event', slug: 'operator-event', startDate, endDate, venueId: path === 'event' ? shared.id : null, } });
+        if (path === 'session') await db.session.create({ data: { eventId: operator.id, roomId: shared.rooms[0].id, title: 'Operator session', startTime: startDate, endTime: endDate, } });
+        if (path === 'track') await db.track.create({ data: { eventId: operator.id, roomId: shared.rooms[0].id, name: 'Operator track', } });
         if (path === 'booth layout') await db.venueBoothLayout.create({ data: { venueId: shared.id, name: 'Operator layout' } });
         const snapshot = async () => Buffer.from(JSON.stringify({
-          venue: await db.venue.findUniqueOrThrow({ where: { id: shared.id }, include: {
-            rooms: { orderBy: { id: 'asc' } }, boothLayouts: { orderBy: { id: 'asc' } },
-          } }),
-          event: await db.event.findUniqueOrThrow({ where: { id: operator.id }, include: {
-            sessions: { orderBy: { id: 'asc' } }, tracks: { orderBy: { id: 'asc' } },
-          } }),
+          venue: await db.venue.findUniqueOrThrow({ where: { id: shared.id }, include: { rooms: { orderBy: { id: 'asc' } }, boothLayouts: { orderBy: { id: 'asc' } }, } }),
+          event: await db.event.findUniqueOrThrow({ where: { id: operator.id }, include: { sessions: { orderBy: { id: 'asc' } }, tracks: { orderBy: { id: 'asc' } }, } }),
         }));
         const before = await snapshot();
         let fixtureId: string | undefined;
@@ -66,9 +49,7 @@ describe.each(['Mission Assembly Hall', 'The Heart of Gold'])('%s ownership', (n
           // Compare serialized bytes without printing operator data on failure.
           expect((await snapshot()).equals(before)).toBe(true);
           const jam = await db.event.findUniqueOrThrow({ where: { slug: 'ai-space-jam' } });
-          const reception = await db.session.findFirstOrThrow({
-            where: { eventId: jam.id, room: { name: 'The Improbability Lounge' } }, include: { room: true },
-          });
+          const reception = await db.session.findFirstOrThrow({ where: { eventId: jam.id, room: { name: 'The Improbability Lounge' } }, include: { room: true }, });
           const id = offsite ? reception.room!.venueId : jam.venueId!;
           expect(id).not.toBe(shared.id);
           const fixture = await db.venue.findUniqueOrThrow({ where: { id }, include: { rooms: { orderBy: { id: 'asc' } } } });
@@ -76,15 +57,10 @@ describe.each(['Mission Assembly Hall', 'The Heart of Gold'])('%s ownership', (n
             address: offsite ? '42 Improbability Drive' : '1 Agent Concourse',
             website: offsite ? 'https://heart-of-gold.example.invalid' : 'https://mission-assembly-hall.example.invalid',
           });
-          if (offsite) expect(fixture).toMatchObject({ mapUrl: 'https://maps.example.invalid/heart-of-gold',
-            emergencyContact: 'Reception desk, +1 202 555 0142 (answers on the second ring, always)',
-          });
-          expect(fixture.rooms).toHaveLength(offsite ? 2 : 6);
-          expect(fixture.rooms.map((room) => room.name)).toContain(offsite ? 'The Improbability Lounge' : 'Main Stage — Mission Deck');
+          if (offsite) expect(fixture).toMatchObject({ mapUrl: 'https://maps.example.invalid/heart-of-gold', emergencyContact: 'Reception desk, +1 202 555 0142 (answers on the second ring, always)', });
+          expect(fixture.rooms).toHaveLength(offsite ? 2 : 6); expect(fixture.rooms.map((room) => room.name)).toContain(offsite ? 'The Improbability Lounge' : 'Main Stage — Mission Deck');
           if (run === 0) { fixtureId = id; fixtureRooms = JSON.stringify(fixture.rooms); }
-          expect(id).toBe(fixtureId);
-          expect(JSON.stringify(fixture.rooms)).toBe(fixtureRooms);
-          expect(await db.venue.count({ where: { name } })).toBe(2);
+          expect(id).toBe(fixtureId); expect(JSON.stringify(fixture.rooms)).toBe(fixtureRooms); expect(await db.venue.count({ where: { name } })).toBe(2);
         }
       }, 120_000);
     });

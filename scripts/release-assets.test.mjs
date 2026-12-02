@@ -210,3 +210,10 @@ test('booth-floor text check rejects the removed real-venue asset claim', () => 
   );
   assert.throws(() => assertBoothFloorComment(stale), assert.AssertionError);
 });
+
+test('orbital fixture rejects real facilities and modules in every owned occurrence', () => {
+  const forbidden = /International Space Station|\bISS\b|Destiny(?: Lab)?|US Lab|Harmony Node|Unity Node|Node [123]|Columbus(?: Module)?|Kib[oō](?: Porch)?|JEM EF|Zvezda(?: Galley)?|Service Module|\bQuest(?: Airlock)?\b|Tranquility|Cupola(?: Observation Dome)?|Cygnus Cargo Bay|COLBERT Treadmill Nook/i;
+  const source = readFileSync(resolve(root, 'scripts/seed-orbital-summit-2026.ts'), 'utf8');
+  for (const name of ['International Space Station', 'ISS', 'Destiny Lab', 'US Lab', 'Harmony Node', 'Unity Node', 'Node 1', 'Node 2', 'Node 3', 'Columbus Module', 'Kibo Porch', 'Kibō Porch', 'JEM EF', 'Zvezda Galley', 'Service Module', 'Quest Airlock', 'Tranquility', 'Cupola Observation Dome', 'cupola', 'Cygnus Cargo Bay', 'COLBERT Treadmill Nook']) assert.match(name, forbidden);
+  assert.doesNotMatch(source, forbidden);
+});

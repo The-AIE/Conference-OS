@@ -694,7 +694,14 @@ export async function clearDemoEventChildren(
 
 async function resolveDemoVenue(prisma: PrismaClient) {
   const existing = await prisma.venue.findFirst({
-    where: { name: DEMO_VENUE_NAME, wifiNetwork: "ConferenceOS-Demo" },
+    where: { name: DEMO_VENUE_NAME, wifiNetwork: "ConferenceOS-Demo",
+      // Any other event's venue or room reference, or any layout, prevents refresh.
+      events: { every: { slug: DEMO_EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: DEMO_EVENT_SLUG } } },
+        tracks: { every: { event: { slug: DEMO_EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
   if (existing) {
