@@ -57,7 +57,7 @@ function pullRequest(overrides = {}) {
   return {
     number: 105,
     title: "Cadence",
-    url: "https://github.com/mrhinkle/conference-os/pull/999",
+    url: "https://github.com/The-AIE/Conference-OS/pull/999",
     createdAt: "2026-07-19T14:00:00Z",
     updatedAt: "2026-07-19T15:00:00Z",
     isDraft: false,
@@ -247,7 +247,7 @@ test("attaches immutable workflow provenance only from this repository", () => {
         {
           name: "quality",
           detailsUrl:
-            "https://github.com/mrhinkle/conference-os/actions/runs/123/job/456",
+            "https://github.com/The-AIE/Conference-OS/actions/runs/123/job/456",
         },
         {
           name: "quality",
@@ -258,7 +258,7 @@ test("attaches immutable workflow provenance only from this repository", () => {
   ];
   const enriched = attachWorkflowProvenance(
     pullRequests,
-    "mrhinkle/conference-os",
+    "The-AIE/Conference-OS",
     new Map([
       [
         "123",
@@ -309,14 +309,14 @@ test("uses the Actions job result instead of a forged check alias", () => {
           conclusion: "SUCCESS",
           startedAt: "2026-07-19T16:00:00Z",
           detailsUrl:
-            "https://github.com/mrhinkle/conference-os/actions/runs/123/job/456",
+            "https://github.com/The-AIE/Conference-OS/actions/runs/123/job/456",
         },
       ],
     }),
   ];
   const enriched = attachWorkflowProvenance(
     pullRequests,
-    "mrhinkle/conference-os",
+    "The-AIE/Conference-OS",
     new Map([
       [
         "123",
@@ -364,7 +364,7 @@ test("fails closed when a newer Actions check has unresolved provenance", () => 
             conclusion: "SUCCESS",
             startedAt: "2026-07-19T14:00:00Z",
             detailsUrl:
-              "https://github.com/mrhinkle/conference-os/actions/runs/123/job/456",
+              "https://github.com/The-AIE/Conference-OS/actions/runs/123/job/456",
           },
           {
             name: "quality",
@@ -372,12 +372,12 @@ test("fails closed when a newer Actions check has unresolved provenance", () => 
             conclusion: "FAILURE",
             startedAt: "2026-07-19T15:00:00Z",
             detailsUrl:
-              "https://github.com/mrhinkle/conference-os/actions/runs/789/job/999",
+              "https://github.com/The-AIE/Conference-OS/actions/runs/789/job/999",
           },
         ],
       }),
     ],
-    "mrhinkle/conference-os",
+    "The-AIE/Conference-OS",
     new Map([
       [
         "123",
@@ -432,12 +432,12 @@ test("fails closed on required checks with missing Actions provenance fields", (
       conclusion: "FAILURE",
       startedAt: "2026-07-19T15:00:00Z",
       detailsUrl:
-        "https://github.com/mrhinkle/conference-os/actions/runs/789/job/999",
+        "https://github.com/The-AIE/Conference-OS/actions/runs/789/job/999",
       ...testCase.newerCheck,
     };
     const enriched = attachWorkflowProvenance(
       [pullRequest({ statusCheckRollup: [newerCheck] })],
-      "mrhinkle/conference-os",
+      "The-AIE/Conference-OS",
       new Map([
         [
           "789",
@@ -501,7 +501,7 @@ test("keeps missing issue mapping and failed checks out of the ready queue", () 
 
 test("keeps exact-head review separate from automated readiness", () => {
   const report = renderReport({
-    repo: "mrhinkle/conference-os",
+    repo: "The-AIE/Conference-OS",
     generatedAt: NOW,
     pullRequests: [classifyPullRequest(pullRequest(), NOW)],
     issueMap: new Map([[105, { labels: [] }]]),
