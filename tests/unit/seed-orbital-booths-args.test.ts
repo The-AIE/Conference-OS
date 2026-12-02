@@ -10,9 +10,9 @@ import {
 } from '@/lib/disposable-database-stamp';
 import {
   eventSlugFromArgv,
-  runSeedRccBooths,
-  type RunSeedRccBoothsOptions,
-} from '../../scripts/seed-rcc-booths';
+  runSeedOrbitalBooths,
+  type RunSeedOrbitalBoothsOptions,
+} from '../../scripts/seed-orbital-booths';
 
 vi.mock('@/lib/prisma-factory', () => ({
   createPrismaClient: () => {
@@ -83,7 +83,7 @@ const PROCEEDING =
   '(check with `npm run db:stamp-disposable -- --status`).';
 
 const EVENT = { id: 'evt-1', name: 'Example Conf', venueId: 'venue-1' };
-const VENUE = { id: 'venue-1', name: 'Raleigh Convention Center' };
+const VENUE = { id: 'venue-1', name: 'Orbital Assembly Hall' };
 
 type HarnessOptions = {
   stampTarget?: string | null;
@@ -153,7 +153,7 @@ function makeHarness(options: HarnessOptions = {}) {
       }) => {
         if (args.where.eventId_boothNumber.boothNumber !== options.conflictBooth) return null;
         return {
-          id: 'space-89',
+          id: 'space-205',
           status: 'ASSIGNED',
           geometry: null,
           eventSponsorId: 'es_sponsor_1',
@@ -207,11 +207,11 @@ async function execute(
     ...(input.apply ? ['--apply'] : []),
     ...(input.iKnow ? ['--i-know-this-is-production'] : []),
   ];
-  const code = await runSeedRccBooths({
+  const code = await runSeedOrbitalBooths({
     argv,
     env,
     createPrisma: harness.factory as unknown as NonNullable<
-      RunSeedRccBoothsOptions['createPrisma']
+      RunSeedOrbitalBoothsOptions['createPrisma']
     >,
     log: (message) => logs.push(message),
     error: (message) => errors.push(message),
@@ -235,7 +235,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('seed-rcc-booths disposable stamp (#293)', () => {
+describe('seed-orbital-booths disposable stamp (#293)', () => {
   it('lets --apply write the CSV inventory when the stamp target matches', async () => {
     const target = disposableStampTarget(DEV_URL);
     expect(target).not.toBeNull();
@@ -247,11 +247,11 @@ describe('seed-rcc-booths disposable stamp (#293)', () => {
     expect(result.errors).not.toContain('Refusing to --apply');
     expect(result.code).toBe(0);
     expect(result.logs).toContain(PROCEEDING);
-    expect(result.logs).toContain('Parsed 86 booths');
+    expect(result.logs).toContain('Parsed 16 booths');
     expect(result.logs).toContain('✅ Done.');
     expect(result.calls.layoutCreates).toBe(2);
-    expect(result.calls.venueBoothCreates).toBe(86);
-    expect(result.calls.boothSpaceCreates).toBe(86);
+    expect(result.calls.venueBoothCreates).toBe(16);
+    expect(result.calls.boothSpaceCreates).toBe(16);
     expect(result.calls.eventReads).toBe(1);
     expect(result.calls.venueReads).toBe(1);
     expect(result.calls.stampReads).toBe(1);
@@ -375,8 +375,8 @@ describe('seed-rcc-booths disposable stamp (#293)', () => {
     expect(result.code).toBe(0);
     expect(result.calls.stampReads).toBe(0);
     expect(result.calls.layoutCreates).toBe(2);
-    expect(result.calls.venueBoothCreates).toBe(86);
-    expect(result.calls.boothSpaceCreates).toBe(86);
+    expect(result.calls.venueBoothCreates).toBe(16);
+    expect(result.calls.boothSpaceCreates).toBe(16);
     expect(result.logs).not.toContain(PROCEEDING);
     expect(result.errors).not.toContain(DISPOSABLE_STAMP_HINT);
     expect(result.factory).toHaveBeenCalledTimes(1);
@@ -421,7 +421,7 @@ describe('seed-rcc-booths disposable stamp (#293)', () => {
     expect(result.code).toBe(0);
     expect(result.calls.stampReads).toBe(0);
     expect(result.calls.layoutCreates).toBe(2);
-    expect(result.calls.boothSpaceCreates).toBe(86);
+    expect(result.calls.boothSpaceCreates).toBe(16);
     expect(result.logs).not.toContain(PROCEEDING);
     expect(result.calls.disconnects).toBe(1);
   });
@@ -487,17 +487,17 @@ describe('seed-rcc-booths disposable stamp (#293)', () => {
 
   it('still reports a sponsor-linked retirement conflict after a matching stamp', async () => {
     const target = disposableStampTarget(DEV_URL);
-    const result = await execute(makeHarness({ stampTarget: target, conflictBooth: '89' }), {
+    const result = await execute(makeHarness({ stampTarget: target, conflictBooth: '205' }), {
       url: DEV_URL,
       apply: true,
     });
     expect(result.code).toBe(1);
     expect(result.logs).toContain(PROCEEDING);
     expect(result.errors).toContain('CONFLICT');
-    expect(result.errors).toContain('#89');
+    expect(result.errors).toContain('#205');
     expect(result.calls.layoutCreates).toBe(2);
-    expect(result.calls.venueBoothCreates).toBe(86);
-    expect(result.calls.boothSpaceCreates).toBe(85);
+    expect(result.calls.venueBoothCreates).toBe(16);
+    expect(result.calls.boothSpaceCreates).toBe(15);
     expect(result.calls.disconnects).toBe(1);
   });
 
