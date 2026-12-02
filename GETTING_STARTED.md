@@ -10,8 +10,8 @@
 >   registry in `scripts/bootstrap.ts` — not older prose tables in this file.
 > - The organizer surface is `/organizer` (`src/app/(admin)/organizer/`); paths
 >   under `/admin` 308-redirect (`next.config.ts`) and are not the live tree.
-> - Scheduled work runs on **Inngest** (`src/app/api/inngest/route.ts`);
->   `vercel.json` has only `buildCommand` (no `crons` key).
+> - Scheduled work uses **Inngest** (`src/app/api/inngest/route.ts`) and the two
+>   Meetup sync entries in `vercel.json`.
 > - Optional integration env names and provider readiness change over time —
 >   stubbed ESP/webinar providers and renamed tokens have appeared here before.
 >
@@ -392,7 +392,7 @@ conference-os/
 │   └── lib/                   # Shared utilities (auth, db, stripe, esp/, …)
 ├── .env.example               # Environment contract (backed by scripts/bootstrap.ts)
 ├── next.config.ts             # Images allowlist, /admin → /organizer redirect, …
-└── vercel.json                # buildCommand only (no crons key — Inngest schedules work)
+└── vercel.json                # buildCommand plus two Meetup sync cron entries
 ```
 
 ## Custom domains
@@ -437,9 +437,9 @@ workflows — see `docs/MCP-RBAC.md` and `/organizer/docs`.
 
 ## Scheduled Work
 
-Scheduled work runs through **Inngest**, not Vercel cron. `vercel.json` contains
-only a `buildCommand` and has no `crons` key; the handler is
-`src/app/api/inngest/route.ts`.
+Scheduled work uses both **Vercel cron** and **Inngest**. `vercel.json` triggers
+the Meetup event and recording sync endpoints; the other scheduled jobs are
+registered in `src/inngest/functions.ts` and served by `src/app/api/inngest/route.ts`.
 
 The `/api/comms/schedule` and `/api/reports/daily` endpoints documented in
 earlier versions of this guide **do not exist** — do not build against them.

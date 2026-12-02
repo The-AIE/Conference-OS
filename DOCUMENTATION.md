@@ -106,7 +106,7 @@ The central model. Everything revolves around events.
 | `eventFormat` | EventFormat | Default `IN_PERSON` |
 | `webinarProvider` | WebinarProvider? | For virtual/hybrid events |
 | `webinarAccountId` | String? | |
-| `webinarApiKey` | String? | |
+| `webinarApiKey` | String? | Deprecated; use sealed `SiteIntegrationSettings.webinarApiKey` |
 | `agentEnabled` | Boolean | Default `true` |
 | `agentName` | String | Default `"Aiden"` |
 | `agentContext` | String? | Extra context for the AI agent |
@@ -308,9 +308,10 @@ Defines sponsorship levels (e.g. Gold, Silver, Bronze).
 | Field | Type | Notes |
 |---|---|---|
 | `id` | String (CUID) | Primary key |
+| `eventId` | String? | Optional FK to Event; null means a global tier |
 | `name` | String | |
 | `price` | Int | In cents |
-| `benefits` | Json | Structured list of benefits |
+| `benefits` | Json | Legacy free-form blob; structured benefits use `benefitItems` |
 | `maxSponsors` | Int? | |
 | `logoSize` | String | e.g. "large", "medium", "small" |
 | `boothIncluded` | Boolean | Default `false` |
@@ -426,6 +427,7 @@ API keys for REST endpoint access.
 | `keyHash` | String | SHA-256 hash (unique) |
 | `keyPrefix` | String | First 12 chars for identification |
 | `scopes` | String[] | List of granted scopes |
+| `mcpRole` | String? | Limits the MCP permissions granted to this key |
 | `lastUsedAt` | DateTime? | |
 | `expiresAt` | DateTime? | Null = never expires |
 | `isActive` | Boolean | Default `true` |
