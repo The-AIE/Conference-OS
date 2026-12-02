@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   sessionCreate: vi.fn(),
   sessionRetrieve: vi.fn(),
   sessionExpire: vi.fn(),
+  refundCreate: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -33,6 +34,7 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/stripe", () => ({
   stripe: {
+    refunds: { create: mocks.refundCreate },
     checkout: {
       sessions: {
         create: mocks.sessionCreate,
@@ -49,8 +51,7 @@ const originalStripeKey = process.env.STRIPE_SECRET_KEY;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
-  mocks.transaction.mockImplementation(async work => typeof work === 'function' ? work({
+  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 }); mocks.transaction.mockImplementation(async work => typeof work === 'function' ? work({
     groupOrder: { updateMany: mocks.groupOrderUpdateMany },
     registration: { updateMany: mocks.registrationUpdateMany },
   }) : Promise.all(work));
@@ -452,42 +453,25 @@ describe("Group Stripe checkout concurrent session link (#1905)", () => {
     expect(updateArg.where.status).toBe("PENDING");
   });
 });
-
-
 it("rejects a legacy group checkout past the one-hour ceiling (#524)", async () => {
-  const order = pendingGroupOrder();
-  for (const seat of order.seats) {
-    seat.registration.createdAt = new Date(Date.now() - 60 * 60 * 1000);
-    seat.registration.inventoryExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  }
-  mocks.groupOrderFindUnique.mockResolvedValue(order);
-  const response = await GET(checkoutRequest());
-  expect(new URL(response.headers.get("location")!).searchParams.get("error")).toBe("The group seat hold expired; create a new order");
-  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  const order = pendingGroupOrder(); for (const seat of order.seats) {
+    seat.registration.createdAt = new Date(Date.now() - 60 * 60 * 1000); seat.registration.inventoryExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); }
+  mocks.groupOrderFindUnique.mockResolvedValue(order); const response = await GET(checkoutRequest());
+  expect(new URL(response.headers.get("location")!).searchParams.get("error")).toBe("The group seat hold expired; create a new order"); expect(mocks.sessionCreate).not.toHaveBeenCalled();
   expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
-    where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" }, data: { status: "CANCELLED" },
-  });
-});
-
+    where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" }, data: { status: "CANCELLED" }, }); });
 it('reopens a live group checkout in the last thirty minutes without releasing seats (#524)', async () => {
-  const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_live' });
-  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
+  const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_live' }); for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
   mocks.groupOrderFindUnique.mockResolvedValue(order);
   mocks.sessionRetrieve.mockResolvedValue({ status: 'open', url: 'https://checkout.stripe.com/live' });
   const response = await GET(checkoutRequest());
   expect(response.headers.get('location')).toBe('https://checkout.stripe.com/live');
-  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
-  expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
-});
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled(); expect(mocks.groupOrderUpdate).not.toHaveBeenCalled(); });
 it('refuses a too-short new checkout without cancelling a valid hold (#524)', async () => {
-  const order = pendingGroupOrder();
-  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
-  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  const order = pendingGroupOrder(); for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000); mocks.groupOrderFindUnique.mockResolvedValue(order);
   const response = await GET(checkoutRequest());
   expect(decodeURIComponent(response.headers.get('location')!)).toContain('Too little time remains to open a new card checkout. Your seats remain held until the hold expires.');
-  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
-  expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
-  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled(); expect(mocks.groupOrderUpdate).not.toHaveBeenCalled(); expect(mocks.sessionCreate).not.toHaveBeenCalled();
 });
 
 it('expires an open Stripe session when the group hold has actually expired (#524)', async () => {
@@ -568,4 +552,41 @@ it.each([31, 32])('pins documented new-session threshold at %i minutes (#524)', 
     if (minutes === 31) expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
     else expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({ where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' }, data: { stripeCheckoutSessionId: 'cs_threshold' } });
   } finally { vi.useRealTimers(); }
+});
+
+it.each(['PENDING', 'EXPIRED'])('recovers payment between lookup and expiry from %s without repeating checkout (#524)', async status => {
+  const order = pendingGroupOrder({ status, paymentStatus: status, stripeCheckoutSessionId: 'cs_race' });
+  for (const seat of order.seats) seat.registration.inventoryExpiresAt = new Date(0);
+  const before = structuredClone(order);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.sessionRetrieve.mockResolvedValueOnce({ status: 'open', payment_status: 'unpaid' }).mockResolvedValue({ status: 'complete', payment_status: 'paid' });
+  mocks.sessionExpire.mockRejectedValue(new Error('Session already completed'));
+  for (let retry = 0; retry < 2; retry++) {
+    const response = await GET(checkoutRequest());
+    expect(response.status).toBe(307);
+    expect(response.headers.get('location')).toBe('http://localhost:3000/events/my-event/register/group?order=tok_group_1');
+  }
+  expect(mocks.sessionRetrieve.mock.calls).toEqual([['cs_race'], ['cs_race'], ['cs_race']]);
+  expect(mocks.sessionExpire.mock.calls).toEqual([['cs_race']]);
+  expect(order).toEqual(before);
+  expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled(); expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.sessionCreate).not.toHaveBeenCalled(); expect(mocks.refundCreate).not.toHaveBeenCalled();
+});
+it.each(['settled', 'unpaid', 'unavailable', 'refunded', 'relinked'])('rechecks local settlement after expiry fails: %s (#524)', async scenario => {
+  const order = pendingGroupOrder({ paymentStatus: 'PENDING', stripeCheckoutSessionId: 'cs_race' });
+  for (const seat of order.seats) seat.registration.inventoryExpiresAt = new Date(0);
+  const current = { ...order, ...(scenario === 'settled' ? { status: 'ACTIVE', paymentStatus: 'PAID' } : scenario === 'refunded' ? { status: 'CANCELLED', paymentStatus: 'REFUNDED' } : scenario === 'relinked' ? { stripeCheckoutSessionId: 'cs_other' } : {}) };
+  mocks.groupOrderFindUnique.mockResolvedValueOnce(order).mockResolvedValue(current);
+  mocks.sessionRetrieve.mockResolvedValueOnce({ status: 'open', payment_status: 'unpaid' });
+  if (scenario === 'unavailable' || scenario === 'settled') mocks.sessionRetrieve.mockRejectedValue(new Error('Unavailable'));
+  else mocks.sessionRetrieve.mockResolvedValue({ status: 'complete', payment_status: scenario === 'unpaid' ? 'unpaid' : 'paid' });
+  mocks.sessionExpire.mockRejectedValue(new Error('Session not expirable'));
+  const response = await GET(checkoutRequest()), location = new URL(response.headers.get('location')!);
+  expect(response.status).toBe(307);
+  expect(location.searchParams.get('order')).toBe(scenario === 'settled' ? order.accessToken : null);
+  expect(location.searchParams.get('error')).toBe(scenario === 'settled' ? null : 'Could not start group checkout');
+  expect(mocks.sessionRetrieve.mock.calls).toEqual([['cs_race'], ['cs_race']]); expect(mocks.sessionExpire.mock.calls).toEqual([['cs_race']]);
+  expect(mocks.groupOrderFindUnique).toHaveBeenCalledTimes(2);
+  expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled(); expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.sessionCreate).not.toHaveBeenCalled(); expect(mocks.refundCreate).not.toHaveBeenCalled();
 });

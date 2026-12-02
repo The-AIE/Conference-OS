@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(
         `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
       );
-    if (order.status !== "PENDING")
+    if (order.status !== "PENDING" && order.status !== "EXPIRED")
       return fail("This group order can no longer be paid");
     // Provider lookup may cross the deadline; check the clock after it returns.
     const existing = order.stripeCheckoutSessionId
@@ -116,6 +116,7 @@ export async function GET(request: NextRequest) {
       null,
     );
     if (
+      order.status === "EXPIRED" ||
       !reservationDeadline ||
       reservationDeadline.getTime() <= Date.now() ||
       order.seats.some(
@@ -124,17 +125,38 @@ export async function GET(request: NextRequest) {
           !seat.registration.inventoryExpiresAt,
       )
     ) {
-      if (order.stripeCheckoutSessionId) {
-        if (existing?.status === "complete" && existing.payment_status === "paid") {
+      // Provider completion must not override a locally rejected/refunded order.
+      const recoverPaidOrder = async (session: typeof existing) => {
+        const current = await prisma.groupOrder.findUnique({ where: { id: order.id },
+          select: { status: true, paymentStatus: true, stripeCheckoutSessionId: true } });
+        if (current && ((current.status === "ACTIVE" && current.paymentStatus === "PAID") ||
+          ((current.status === "PENDING" || current.status === "EXPIRED") &&
+            (current.paymentStatus === "PENDING" || current.paymentStatus === "EXPIRED") &&
+            current.stripeCheckoutSessionId === order.stripeCheckoutSessionId &&
+            session?.status === "complete" && session.payment_status === "paid"))) {
           return NextResponse.redirect(`${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`);
         }
-        if (existing?.status === "open") await stripe.checkout.sessions.expire(order.stripeCheckoutSessionId);
+        return fail("Could not start group checkout");
+      };
+      if (order.stripeCheckoutSessionId) {
+        if (existing?.status === "complete" && existing.payment_status === "paid") {
+          return await recoverPaidOrder(existing);
+        }
+        if (existing?.status === "open") {
+          try { await stripe.checkout.sessions.expire(order.stripeCheckoutSessionId); }
+          catch {
+            // Capture may have won. Keep inventory unchanged unless expiry succeeds.
+            const currentSession = await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId)
+              .catch(() => null); // Fail closed on provider uncertainty; still check local settlement.
+            return await recoverPaidOrder(currentSession);
+          }
+        }
       }
       await runInventoryTransactionWithClient(prisma, async tx => {
         const expired = await tx.groupOrder.updateMany({
           // A session linked after our read has not been closed. Leave that
           // order pending so a retry can close it before expiring inventory.
-          where: { id: order.id, status: "PENDING", stripeCheckoutSessionId: order.stripeCheckoutSessionId },
+          where: { id: order.id, status: "PENDING", paymentStatus: { not: "PAID" }, stripeCheckoutSessionId: order.stripeCheckoutSessionId },
           data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
         });
         if (expired.count === 1) await tx.registration.updateMany({
