@@ -4,6 +4,9 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -12,6 +15,7 @@ import {
   withoutMirrorIssue,
   parseStatusArgs,
   countByMilestone,
+  main,
   render,
 } from "./generate-status.mjs";
 
@@ -39,6 +43,45 @@ test("importing the module does not execute the generator", () => {
   // The direct-execution guard is what makes this file testable at all: without
   // it, importing would shell out to `gh` and fail in any offline runner.
   assert.equal(typeof findMirrorIssue, "function");
+});
+
+test("--summary prints without a destination and appends when one exists", () => {
+  const fixtureDir = mkdtempSync(join(tmpdir(), "generate-status-publish-"));
+  const summaryPath = join(fixtureDir, "summary.md");
+  const stdout = [];
+  let published;
+  const originalWrite = process.stdout.write;
+  const originalSummary = process.env.GITHUB_STEP_SUMMARY;
+  const ghRunner = (args) => {
+    if (args[0] === "label" && args[1] === "create") return "";
+    if ((args[0] === "issue" || args[0] === "pr") && args[1] === "list") return "[]";
+    if (args[0] === "issue" && args[1] === "create") {
+      const bodyPath = args[args.indexOf("--body-file") + 1];
+      published = { args, body: readFileSync(bodyPath, "utf8") };
+      return "https://example.invalid/issues/1\n";
+    }
+    throw new Error(`unexpected gh invocation: ${args.join(" ")}`);
+  };
+
+  try {
+    process.stdout.write = (chunk) => { stdout.push(String(chunk)); return true; };
+    delete process.env.GITHUB_STEP_SUMMARY;
+    main(["--summary"], { ghRunner });
+    assert.match(stdout.join(""), /# ConferenceOS status/);
+
+    process.env.GITHUB_STEP_SUMMARY = summaryPath;
+    main(["--summary", "--publish"], { ghRunner });
+    const summary = readFileSync(summaryPath, "utf8");
+    assert.match(summary, /# ConferenceOS status/);
+    assert.equal(published.body, summary);
+    assert.deepEqual(published.args.slice(0, 2), ["issue", "create"]);
+    assert.ok(published.args.includes("--body-file"));
+  } finally {
+    process.stdout.write = originalWrite;
+    if (originalSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = originalSummary;
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
 });
 
 test("returns null when no issue carries the mirror label", () => {
@@ -121,7 +164,6 @@ test("parseStatusArgs accepts milestone filters", () => {
     milestone: null,
     includeLater: false,
     publish: false,
-    write: false,
     summary: false,
   });
   assert.equal(parseStatusArgs(["--milestone", "m0"]).milestone, "M0");
@@ -135,6 +177,7 @@ test("parseStatusArgs accepts milestone filters", () => {
   assert.equal(parseStatusArgs(["--milestone", "unscheduled"]).milestone, "UNSCHEDULED");
   assert.equal(parseStatusArgs(["--include-later"]).includeLater, true);
   assert.equal(parseStatusArgs(["--publish"]).publish, true);
+  assert.throws(() => parseStatusArgs(["--write"]), /Unknown argument: --write/);
   assert.throws(() => parseStatusArgs(["--milestone", "nope"]), /M0/);
   assert.throws(() => parseStatusArgs(["--bogus"]), /Unknown/);
 });
@@ -185,4 +228,21 @@ test("renders live claims from open PR bodies", () => {
   assert.match(output, /issue-812-live-claim/);
   assert.match(output, /pull\/812/);
   assert.doesNotMatch(output, /In-flight claims \(docs\/active-work\.md\)/);
+});
+
+test("renders legacy milestone routing wording that points to its definitions", () => {
+  const output = render({
+    issues: [],
+    allIssues: [],
+    prs: [],
+    merged: [],
+    claims: [],
+    filterNote: null,
+  });
+
+  assert.match(
+    output,
+    /Read `docs\/MILESTONES\.md` — legacy M0–M3 routing aliases and current release milestones\./
+  );
+  assert.match(output, /## Legacy execution filters \(M0–M3\)/);
 });
