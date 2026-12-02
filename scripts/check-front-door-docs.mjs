@@ -293,11 +293,7 @@ export function githubSlug(raw) {
 function headingSlugs(text) {
   const lines = text.split('\n'), slugs = new Set(), seen = new Map();
   let fence = null;
-  const add = (raw) => {
-    const base = githubSlug(raw); if (!base) return;
-    const n = seen.get(base) || 0; seen.set(base, n + 1);
-    slugs.add(n === 0 ? base : `${base}-${n}`);
-  };
+  const add = (raw) => { const base = githubSlug(raw); if (!base) return; const n = seen.get(base) || 0; seen.set(base, n + 1); slugs.add(n === 0 ? base : `${base}-${n}`); };
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index].replace(/\r$/, '');
     if (fence) { if (closesFence(line, fence)) fence = null; continue; }
@@ -306,8 +302,7 @@ function headingSlugs(text) {
     const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (heading) add(heading[2]);
     else if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(line) && index > 0) {
-      const candidate = lines[index - 1].replace(/\r$/, '');
-      if (candidate.trim() && !/^(?: {4}|\t| {0,3}(?:#{1,6}(?:\s|$)|>|(?:[-+*]|\d+[.)])(?:[ \t]+|$)|(?:[*_-][ \t]*){3,}|<))/.test(candidate) && !fenceMarker(candidate)) add(candidate.trim());
+      const candidate = lines[index - 1].replace(/\r$/, ''); if (candidate.trim() && !/^(?: {4}|\t| {0,3}(?:#{1,6}(?:\s|$)|>|(?:[-+*]|\d+[.)])(?:[ \t]+|$)|(?:[*_-][ \t]*){3,}|<))/.test(candidate) && !fenceMarker(candidate)) add(candidate.trim());
     }
   }
   return slugs;
@@ -405,12 +400,9 @@ function checkLinks(root, file, text) {
       );
       continue;
     }
-    if (classified.anchor && classified.file.endsWith('.md')) {
-      let targetText;
-      try { targetText = readFileSync(resolve(fromDir, classified.file), 'utf8'); }
-      catch (error) { violations.push(violation('missing-doc', file, line, `cannot read ${classified.file}: ${error.code || error.message}`)); continue; }
-      const slug = githubSlug(classified.anchor);
-      if (!slug || !headingSlugs(targetText).has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
+    if (classified.anchor && classified.file.endsWith('.md')) { let targetText;
+      try { targetText = readFileSync(resolve(fromDir, classified.file), 'utf8'); } catch (error) { violations.push(violation('missing-doc', file, line, `cannot read ${classified.file}: ${error.code || error.message}`)); continue; }
+      const slug = githubSlug(classified.anchor); if (!slug || !headingSlugs(targetText).has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
     }
   }
   return violations;
