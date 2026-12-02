@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { expiredTicketHolds } from "./expired-ticket-holds";
 import { inngest } from "./client";
 import { organizerEmailNotifications } from './organizer-email-notifications';
 import { prisma } from "@/lib/db";
@@ -81,6 +82,7 @@ export const heartbeat = inngest.createFunction(
 );
 
 export const functions = [
+  expiredTicketHolds,
   organizerEmailNotifications,
   heartbeat,
   meetupMemberDailySync,

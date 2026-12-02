@@ -1031,8 +1031,8 @@ describe("blessed ancestor + migration gate units", () => {
   it("promoteCommitIdentityFromEnv refuses a human or owner identity", () => {
     expect(
       promoteCommitIdentityFromEnv({
-        GITHUB_INSTALL_PROMOTE_BOT_NAME: "Mark Hinkle",
-        GITHUB_INSTALL_PROMOTE_BOT_EMAIL: "mrhinkle@users.noreply.github.com",
+        GITHUB_INSTALL_PROMOTE_BOT_NAME: "Alex Example",
+        GITHUB_INSTALL_PROMOTE_BOT_EMAIL: "alex-example@users.noreply.github.com",
       }),
     ).toEqual(expect.objectContaining({ error: expect.stringMatching(/bot/i) }));
     expect(

@@ -66,6 +66,8 @@ const sent = (channel: 'email' | 'phone') => ({ data: { delivery: 'sent', messag
   ? 'We sent a new verification link to your email.' : 'We sent a new verification code by SMS.' } });
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
   vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
