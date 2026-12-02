@@ -14,12 +14,27 @@ const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/u;
 const DOMAIN_ATOM = /[A-Za-z0-9.-]/u;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
-const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
+const PHONE_GLUE = /[A-Za-zＡ-Ｚａ-ｚ0-9!#$%'*+\^_`{|}~]/;
+// Unicode separators and ASCII whitespace, excluding invisible format controls
+// such as BOM (which JavaScript's \s also accepts).
+const PLUS_WHITESPACE = /[\t\n\v\f\r\p{Z}]/u;
 const ID_ATOM = /[A-Za-z0-9_-]/;
 /** Horizontal whitespace and punctuation can join complete digit groups. */
-const PHONE_SEPARATOR = /^[\t\p{Zs}().-]+$/u;
+const PHONE_SEPARATOR = /^[\t\p{Zs}()（）.－．‐–−-]+$/u;
 /** Only an uninterrupted hyphen/period join makes adjacent groups one number. */
-const PHONE_CONTINUATION = /^[.-]+$/;
+const PHONE_CONTINUATION = /^[.－．‐–−-]+$/;
+// Complete calling-code groups (including shared/service codes). A short
+// spaced arithmetic/prose group must not acquire foreign-suffix protection.
+const CALLING_CODES = new Set((
+  '1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 ' +
+  '60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98 ' +
+  '211 212 213 216 218 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 ' +
+  '240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 260 261 262 263 264 265 266 267 268 269 ' +
+  '290 291 297 298 299 350 351 352 353 354 355 356 357 358 359 370 371 372 373 374 375 376 377 378 380 381 382 383 385 386 387 389 ' +
+  '420 421 423 500 501 502 503 504 505 506 507 508 509 590 591 592 593 594 595 596 597 598 599 ' +
+  '670 672 673 674 675 676 677 678 679 680 681 682 683 685 686 687 688 689 690 691 692 ' +
+  '800 808 850 852 853 855 856 870 878 880 881 882 883 886 888 960 961 962 963 964 965 966 967 968 970 971 972 973 974 975 976 977 979 991 992 993 994 995 996 998'
+).split(' '));
 type RedactSubject = {
   subjectEmail: string;
   emails: readonly string[];
@@ -98,59 +113,116 @@ type PhoneGroup = PhoneSpan & {
   digits: string;
   leadingZeros: number;
   international: boolean;
+  /** A literal/encoded plus allows an optional trunk even in attached prose. */
+  plusPrefixed: boolean;
   /** Raw digits from the beginning of this run through this group. */
   rawEnd: number;
   trunk: boolean;
   areaClose: number;
+  /** ASCII fallback starts inside a width-folded international number. */
+  countryRunEnd?: number;
 };
 
-/** Tokenize maximal runs without splitting a digit group or absorbing encoded +. */
-function phoneRuns(value: string): PhoneGroup[][] {
-  const runs: PhoneGroup[][] = [];
-  let run: PhoneGroup[] = [];
-  // Pair parentheses lazily: ordinary text and unparenthesized digit groups
-  // need no extra walk. Once needed, matching starts use O(1) closing lookups.
+type PhoneRuns = { all: PhoneGroup[][]; trunks: PhoneGroup[][] };
+type RunBuilder = { runs: PhoneGroup[][]; current: PhoneGroup[] };
+
+/** One tokenizer records folded groups and their ASCII subspans at width changes. */
+function phoneRuns(value: string): PhoneRuns {
+  const folded: RunBuilder = { runs: [], current: [] };
+  const ascii: RunBuilder = { runs: [], current: [] };
   let closes: Map<number, number> | undefined;
   const areaClose = (start: number): number => {
-    if (value[start - 1] !== '(') return Infinity;
+    if (!/[（(]/u.test(value[start - 1] ?? '')) return Infinity;
     if (!closes) {
       closes = new Map<number, number>();
       const opens: number[] = [];
       for (let at = 0; at < value.length; at += 1) {
-        if (value[at] === '(') opens.push(at);
-        else if (value[at] === ')' && opens.length) closes.set(opens.pop()!, at);
+        if (/[（(]/u.test(value[at]!)) opens.push(at);
+        else if (/[）)]/u.test(value[at]!) && opens.length) {
+          const open = opens.pop()!;
+          if ((value[open] === '(') === (value[at] === ')')) closes.set(open, at);
+        }
       }
     }
     return closes.get(start - 1) ?? Infinity;
   };
-  for (const match of value.matchAll(/(?:\+|%2[bB])?[0-9]+/g)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    const previous = run.at(-1);
-    if (!previous || /^[+%]/.test(match[0]) || !PHONE_SEPARATOR.test(value.slice(previous.end, start))) run = [];
-    // A letter-digit token such as v1 is not a phone group. The next group
-    // starts a fresh run, allowing v1.15551234567 without matching inside v1.
-    if (!isOutside(value[start - 1], PHONE_GLUE)) {
-      run = [];
-      continue;
-    }
-    if (run.length === 0) runs.push(run);
-    const digits = match[0].replace(/^(?:\+|%2[bB])/, '');
-    const prior = run.at(-1);
-    run.push({
-      start, end, digits, areaClose: areaClose(start), leadingZeros: /^0*/.exec(digits)![0].length,
-      international: /^(?:\+|%2[bB])/.test(match[0]),
-      rawEnd: (prior?.rawEnd ?? 0) + digits.length,
-      trunk: digits === '0' && prior?.international === true &&
-        /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',
+  // Both views use the same token boundary, trunk and parenthesis rules.
+  const append = (view: RunBuilder, start: number, end: number, digits: string,
+    international: boolean, plusPrefixed: boolean) => {
+    const previous = view.current.at(-1);
+    const gap = previous ? value.slice(previous.end, start) : '';
+    if (!previous || plusPrefixed || !PHONE_SEPARATOR.test(gap) ||
+        (view === ascii && /[－．]/u.test(gap))) view.current = [];
+    if (!isOutside(value[start - 1], PHONE_GLUE)) { view.current = []; return; }
+    if (!view.current.length) view.runs.push(view.current);
+    const prior = view.current.at(-1);
+    view.current.push({
+      start, end, digits, international, plusPrefixed, areaClose: areaClose(start),
+      leadingZeros: /^0*/.exec(digits)![0].length, rawEnd: (prior?.rawEnd ?? 0) + digits.length,
+      trunk: digits === '0' && prior?.plusPrefixed === true &&
+        /^[\t\p{Zs}]*[（(]$/u.test(gap) && closes?.get(start - 1) === end,
     });
+  };
+  for (const match of value.matchAll(/(?:(\+|＋|%2[bB])([\t\p{Zs}]*))?[0-9０-９]+/gu)) {
+    const prefixLength = (match[1]?.length ?? 0) + (match[2]?.length ?? 0);
+    const digitStart = match.index + prefixLength;
+    const spaced = (match[2]?.length ?? 0) > 0;
+    // A full-width plus after ASCII glue remains a boundary for either digit
+    // width. Full-width letters themselves remain glue in both views.
+    const gluedPlus = match[1] === '＋' && !spaced &&
+      !isOutside(value[match.index - 1], PHONE_GLUE);
+    const wideGlue = gluedPlus && /[Ａ-Ｚａ-ｚ]/u.test(value[match.index - 1]!);
+    const start = spaced || (gluedPlus && !wideGlue) ? digitStart : match.index;
+    const end = match.index + match[0].length;
+    const raw = match[0].slice(prefixLength);
+    const digits = raw.replace(/[０-９]/g, digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
+    const international = !!match[1] && isOutside(value[match.index - 1], PHONE_GLUE) &&
+      (!spaced || ((match.index === 0 || PLUS_WHITESPACE.test(value[match.index - 1]!)) &&
+        (digits.length > 3 || CALLING_CODES.has(digits))));
+    append(folded, start, end, digits, international, !!match[1]);
+    // Width transitions preserve main's ASCII boundaries without retokenizing
+    // the string. No substring of a longer same-width digit group is emitted.
+    if (wideGlue) continue;
+    for (let offset = 0; offset < raw.length;) {
+      const begin = offset;
+      const narrow = raw[offset]! <= '9';
+      while (offset < raw.length && (raw[offset]! <= '9') === narrow) offset += 1;
+      if (!narrow) continue;
+      append(ascii, begin === 0 ? start : digitStart + begin,
+        digitStart + offset, raw.slice(begin, offset), international, begin === 0 && !!match[1]);
+    }
   }
-  return runs;
+  // Share identical runs; unrelated width punctuation never repeats matching.
+  // Different views with these bounds/counts can only differ if a width change
+  // split a group, removed digits, or split a run, which changes this key.
+  const key = (groups: PhoneGroup[]) => `${groups[0]!.start}:${groups.at(-1)!.end}:${groups.length}`;
+  const seen = new Set(folded.runs.map(key));
+  const all = [...folded.runs];
+  const countries = folded.runs.filter(groups => groups[0]!.international).map(groups => {
+    const last = groups.find(group => group.rawEnd >= 15) ?? groups.at(-1)!;
+    return { start: groups[0]!.start, end: last.end - Math.max(0, last.rawEnd - 15) };
+  });
+  let country = 0;
+  for (const groups of ascii.runs) {
+    if (seen.has(key(groups))) continue;
+    for (const group of groups) {
+      while (country < countries.length && countries[country]!.end < group.start) country += 1;
+      const prefix = countries[country];
+      if (prefix && prefix.start < group.start && group.start < prefix.end) group.countryRunEnd = prefix.end;
+    }
+    all.push(groups);
+  }
+  // Indexed once per value, shared across every subject and digit variant.
+  return { all, trunks: all.filter(groups => groups.some(group => group.trunk)) };
 }
 
 /** Consider contiguous whole-group spans; discovery and redaction share this matcher. */
-function matchingPhoneSpans(value: string, subjectPhone: string, runs: PhoneGroup[][]): PhoneSpan[] {
-  return phoneDigitVariants(subjectPhone).flatMap((digits) => exactPhoneSpans(value, digits, runs));
+function matchingPhoneSpans(value: string, subjectPhone: string, runs: PhoneRuns): PhoneSpan[] {
+  return phoneDigitVariants(subjectPhone).flatMap((digits) => [
+    ...exactPhoneSpans(value, digits, runs.all),
+    // Optional trunks retain the literal sequence only on runs containing one.
+    ...exactPhoneSpans(value, digits, runs.trunks, false),
+  ]);
 }
 
 /** Include a numeric attached extension in the redacted phone token. */
@@ -162,7 +234,7 @@ function phoneEnd(value: string, end: number): number | undefined {
 }
 
 /** Match one digit form while preserving country-code and whole-group boundaries. */
-function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
+function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][], skipTrunk = true): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
   for (const groups of runs) {
     const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
@@ -192,7 +264,7 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         const group = groups[last]!;
         // Only a literal (0) immediately after an explicit country-code group
         // is a trunk prefix. It remains inside the eventual replacement span.
-        if (last === first + 1 && group.trunk) continue;
+        if (skipTrunk && last === first + 1 && group.trunk) continue;
         if (digits.length + group.digits.length > maxDigits) break;
         digits += group.digits;
         if (inPrefix) {
@@ -204,6 +276,7 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         if (canonicalLength > subjectDigits.length) break;
         const end = groups[last]!.end;
         if (!(international && first > 0 && group.rawEnd <= 15) &&
+            !(groups[first]!.countryRunEnd !== undefined && end <= groups[first]!.countryRunEnd!) &&
             canonicalLength === subjectDigits.length && digits.slice(prefixLength) === subjectDigits &&
             !continuesAt(last + 1)) {
           const matchedEnd = phoneEnd(value, end);
@@ -232,7 +305,7 @@ function stringMentionsSubject(
   value: string, emails: readonly string[], phones: Iterable<string>, ids: readonly string[],
 ): boolean {
   if (emails.some((email) => emailRanges(value, email).length > 0)) return true;
-  let runs: PhoneGroup[][] | undefined;
+  let runs: PhoneRuns | undefined;
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length > 0 && matchingPhoneSpans(value, phone, runs ??= phoneRuns(value)).length > 0) return true;
@@ -287,7 +360,7 @@ function replaceSubjectTokens(
       ranges.push({ start, end, text: alias });
     }
   }
-  let runs: PhoneGroup[][] | undefined;
+  let runs: PhoneRuns | undefined;
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length === 0) continue;
