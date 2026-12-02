@@ -77,8 +77,10 @@ export const REFUSE_FORK_IF =
 export const DELETE_IF =
   "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository";
 
-const COW_USES_NEEDLE =
-  "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml";
+const COW_USES_PATHS = [
+  "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml",
+  "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml",
+];
 
 /**
  * @param {unknown} value
@@ -2682,7 +2684,9 @@ export function assertNeonWorkflowInventory(docsByFile) {
     if (holdsKey || Object.hasOwn(callSecrets ?? {}, "NEON_API_KEY")) {
       keyHolders.push(name);
     }
-    const usesCow = strings.some(([, value]) => value.includes(COW_USES_NEEDLE));
+    const usesCow = strings.some(([, value]) =>
+      COW_USES_PATHS.some((path) => value === path || value.startsWith(`${path}@`))
+    );
     if (usesCow) {
       cowCallers.push(name);
     }
@@ -2701,7 +2705,7 @@ export function assertNeonWorkflowInventory(docsByFile) {
   assert.deepEqual(
     unexpectedCaller,
     [],
-    `workflow(s) call neon-rehearsal-cow.yml outside ${JSON.stringify(COW_CALLER_ALLOWLIST)}: ${JSON.stringify(unexpectedCaller)}`
+    `workflow(s) call neon-rehearsal-cow.yml or neon-rehearsal-cow-v2.yml outside ${JSON.stringify(COW_CALLER_ALLOWLIST)}: ${JSON.stringify(unexpectedCaller)}`
   );
 }
 
@@ -3355,6 +3359,73 @@ test("v2 inventory entry admits only the exact reusable workflow path", () => {
   assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
   for (const name of ["neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-v2.yaml"]) {
     assert.throws(() => assertNeonWorkflowInventory({ [name]: v2 }), /outside the allowlist/);
+  }
+});
+
+test("inventory: unallowlisted v1 and v2 callers cannot bypass detection with inherited secrets", () => {
+  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+    for (const secrets of ["inherit", undefined]) {
+      const doc = {
+        jobs: {
+          rehearsal: {
+            uses: `The-AIE/conference-os/.github/workflows/${callee}@0123456789abcdef0123456789abcdef01234567`,
+            ...(secrets ? { secrets } : {}),
+          },
+        },
+      };
+      assert.throws(
+        () => assertNeonWorkflowInventory({ "unexpected-caller.yml": doc }),
+        /workflow\(s\) call .* outside .*unexpected-caller\.yml/,
+        `${callee} must be classified as a caller even without an explicit key reference`
+      );
+      assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+    }
+  }
+});
+
+test("inventory: caller rejection names both supported reusable workflow files", () => {
+  assert.throws(
+    () => assertNeonWorkflowInventory({
+      "unexpected-caller.yml": {
+        jobs: {
+          rehearsal: {
+            uses: "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml@0123456789abcdef0123456789abcdef01234567",
+            secrets: "inherit",
+          },
+        },
+      },
+    }),
+    /workflow\(s\) call neon-rehearsal-cow\.yml or neon-rehearsal-cow-v2\.yml outside /
+  );
+});
+
+test("inventory: allowlisted neon-schema-rehearsal workflow remains valid with either callee", () => {
+  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+    const doc = structuredClone(realWorkflows["neon-schema-rehearsal.yml"]);
+    let changed = 0;
+    for (const job of Object.values(doc.jobs)) {
+      if (typeof job.uses !== "string") continue;
+      job.uses = job.uses.replace("neon-rehearsal-cow.yml@", `${callee}@`);
+      changed += 1;
+    }
+    assert.ok(changed > 0, "fixture must exercise a real reusable-workflow call");
+    assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+  }
+});
+
+test("inventory: caller matching is limited to the exact supported reusable workflow files", () => {
+  for (const path of [
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v3.yml",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yaml",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml.extra",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml.extra",
+    "other/The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml",
+  ]) {
+    assertNeonWorkflowInventory({
+      "unrelated-workflow.yml": {
+        jobs: { unrelated: { uses: `${path}@0123456789abcdef0123456789abcdef01234567` } },
+      },
+    });
   }
 });
 
