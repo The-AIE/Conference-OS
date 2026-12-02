@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   isPlaceholderEmail,
@@ -42,4 +43,12 @@ describe('placeholder-contact', () => {
       'https://mars-colonization.demo'
     );
   });
+});
+
+it('omits the reserved Orbital Summit contact without trusted demo provenance', () => {
+  const source = readFileSync('scripts/seed-orbital-summit-2026.ts', 'utf8');
+  const contact = source.match(/supportEmail: "([^"]+)"/)?.[1];
+  expect(contact).toBe('sponsors@orbital-summit.example.invalid');
+  expect(publicContactEmail(contact)).toBeNull();
+  expect(readFileSync('docs/user/event-setup-how-to.md', 'utf8')).toContain('AI Space Jam and Orbital Summit display reserved fictional `.example.invalid` contacts and sponsor links, and accept them when saving their demo records. This exception requires demo mode, the matching event slug, and server-owned seed provenance. Ordinary events continue to reject and hide placeholder contacts. Configure real contacts before using an event for a live conference.');
 });

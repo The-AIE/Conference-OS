@@ -318,63 +318,63 @@ const PARTNERS: Array<{
     tierName: "Media Partner",
     description:
       "Daily newsletter covering orbital operations, launch cadence, and the people who run them.",
-    website: "https://orbital-dispatch.demo",
+    website: "https://orbital-dispatch.example.invalid",
     contactName: "Nell Ferris",
-    contactEmail: "desk@orbital-dispatch.demo",
+    contactEmail: "desk@orbital-dispatch.example.invalid",
   },
   {
     companyName: "Vacuum Weekly",
     tierName: "Media Partner",
     description:
       "Engineering trade magazine for hard-vacuum systems, thermal design, and life support.",
-    website: "https://vacuum-weekly.demo",
+    website: "https://vacuum-weekly.example.invalid",
     contactName: "Ira Solvang",
-    contactEmail: "editors@vacuum-weekly.demo",
+    contactEmail: "editors@vacuum-weekly.example.invalid",
   },
   {
     companyName: "Downlink Media",
     tierName: "Media Partner",
     description:
       "Podcast network recording long-form interviews with operators, on site, all week.",
-    website: "https://downlink.demo",
+    website: "https://downlink.example.invalid",
     contactName: "Rhea Okonkwo",
-    contactEmail: "shows@downlink.demo",
+    contactEmail: "shows@downlink.example.invalid",
   },
   {
     companyName: "Low Earth Orbit Society",
     tierName: "Community Partner",
     description:
       "Volunteer society running local chapters, study groups, and public observation nights.",
-    website: "https://leo-society.demo",
+    website: "https://leo-society.example.invalid",
     contactName: "Bo Aitken",
-    contactEmail: "chapters@leo-society.demo",
+    contactEmail: "chapters@leo-society.example.invalid",
   },
   {
     companyName: "Women in Orbital Systems",
     tierName: "Community Partner",
     description:
       "Professional network with a mentorship track and a conference travel-grant fund.",
-    website: "https://women-orbital.demo",
+    website: "https://women-orbital.example.invalid",
     contactName: "Priya Sandoval",
-    contactEmail: "mentors@women-orbital.demo",
+    contactEmail: "mentors@women-orbital.example.invalid",
   },
   {
     companyName: "Cargo Ops Collective",
     tierName: "Community Partner",
     description:
       "Practitioner group for manifest, stowage, and late-kit sequencing — meets between missions.",
-    website: "https://cargo-ops.demo",
+    website: "https://cargo-ops.example.invalid",
     contactName: "Dane Whitlock",
-    contactEmail: "hello@cargo-ops.demo",
+    contactEmail: "hello@cargo-ops.example.invalid",
   },
   {
     companyName: "Station Builders Guild",
     tierName: "Community Partner",
     description:
       "Maker guild teaching module fabrication and repair to anyone who turns up with a question.",
-    website: "https://station-builders.demo",
+    website: "https://station-builders.example.invalid",
     contactName: "Yuki Ferrar",
-    contactEmail: "guild@station-builders.demo",
+    contactEmail: "guild@station-builders.example.invalid",
   },
 ];
 
@@ -480,7 +480,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Orbit Desk Systems",
     bio: "Designs multi-agent stacks that check people in faster than a coffee line and still know when to page a human. Former ops lead who got tired of radios.",
     xHandle: "@NebulaVex",
-    linkedinUrl: "https://linkedin.com/in/nebula-vex-demo",
+    linkedinUrl: "https://example.org/profiles/nebula-vex-demo",
   },
   quasar: {
     name: "Cmdr. Quasar Lune",
@@ -488,7 +488,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Horizon Event Corps",
     bio: "Ran three mega-conferences with radios, spreadsheets, and grit. Now teaches agent swarms to do the boring half so humans keep the judgment calls.",
     xHandle: "@CmdrQuasarLune",
-    linkedinUrl: "https://linkedin.com/in/quasar-lune-demo",
+    linkedinUrl: "https://example.org/profiles/quasar-lune-demo",
   },
   comet: {
     name: "Prof. Comet Ashford",
@@ -503,7 +503,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Mission Control Events",
     bio: "Runs day-of sims where every room flips late and the keynote mic dies. Cheerfully ruthless about escalation trees.",
     xHandle: "@FlightSolara",
-    linkedinUrl: "https://linkedin.com/in/solara-mink-demo",
+    linkedinUrl: "https://example.org/profiles/solara-mink-demo",
   },
   zeno: {
     name: "Zeno Pulsar",
@@ -511,7 +511,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Stellar Dynamics",
     bio: "Built an agent that booked 400 speakers from a messy CRM and a polite email voice. Still apologizes to the humans it looped.",
     xHandle: "@ZenoPulsar",
-    linkedinUrl: "https://linkedin.com/in/zeno-pulsar-demo",
+    linkedinUrl: "https://example.org/profiles/zeno-pulsar-demo",
   },
   lyra: {
     name: "Lyra Kest",
@@ -525,7 +525,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Principal Engineer, Logistics Mesh",
     company: "Orbital Freight Co",
     bio: "Turns booth crates, badge stock, and late trucks into a plan agents can renegotiate when the loading dock lies.",
-    linkedinUrl: "https://linkedin.com/in/orion-vale-demo",
+    linkedinUrl: "https://example.org/profiles/orion-vale-demo",
   },
   nova: {
     name: "Dr. Nova Helix",
@@ -540,14 +540,14 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Apollo Ventures",
     bio: "Funds the unsexy glue layer of event AI: inventory, check-in, and the ops tools that never make keynotes.",
     xHandle: "@AtlasRinn",
-    linkedinUrl: "https://linkedin.com/in/atlas-rinn-demo",
+    linkedinUrl: "https://example.org/profiles/atlas-rinn-demo",
   },
   mira: {
     name: "Mira Quill",
     title: "Head of Scheduling Agents",
     company: "Nebula Compute",
     bio: "Zero-touch room assignment for people who still fight over 2 p.m. slots. Humans approve; agents do the sudoku.",
-    linkedinUrl: "https://linkedin.com/in/mira-quill-demo",
+    linkedinUrl: "https://example.org/profiles/mira-quill-demo",
   },
   juno: {
     name: "Juno Drift",
@@ -568,7 +568,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Director of Reliability",
     company: "Aether Ops",
     bio: "Believes every conference is a distributed system with stage fright and a catering dependency.",
-    linkedinUrl: "https://linkedin.com/in/rio-celeste-demo",
+    linkedinUrl: "https://example.org/profiles/rio-celeste-demo",
   },
   vex: {
     name: "Vex Andromeda",
@@ -582,7 +582,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Product Lead, Attendee Agents",
     company: "Orbit Desk Systems",
     bio: "Designs chat UIs for people in a hurry, on Wi-Fi that is lying, and slightly lost between ballrooms.",
-    linkedinUrl: "https://linkedin.com/in/iris-kalu-demo",
+    linkedinUrl: "https://example.org/profiles/iris-kalu-demo",
   },
   titan: {
     name: "Titan Brooks",
@@ -1288,11 +1288,11 @@ const SPONSORS: SponsorSeed[] = [
   // Presenting (2) — one PAID, one COMMITTED
   {
     companyName: "Mars Colonization Project",
-    website: "https://mars-colonization.demo",
+    website: "https://mars-colonization.example.invalid",
     description:
       "Habitat ops for the long haul — agent swarms that keep colonies (and conferences) on the clock when gravity is optional.",
     contactName: "Cmdr. Quasar Lune",
-    contactEmail: "quasar@mars-colonization.demo",
+    contactEmail: "quasar@mars-colonization.example.invalid",
     xHandle: "@MarsColonyDemo",
     tierName: "Presenting",
     paid: true,
@@ -1301,11 +1301,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Helios Dynamics",
-    website: "https://helios-dynamics.demo",
+    website: "https://helios-dynamics.example.invalid",
     description:
       "Power systems and solar-grade reliability for live stages that cannot go dark mid-keynote.",
     contactName: "Sol Helios",
-    contactEmail: "sol@helios-dynamics.demo",
+    contactEmail: "sol@helios-dynamics.example.invalid",
     xHandle: "@HeliosDynamics",
     tierName: "Presenting",
     paid: false,
@@ -1315,11 +1315,11 @@ const SPONSORS: SponsorSeed[] = [
   // Gold (4) — PAID, COMMITTED, PAID, PROSPECT
   {
     companyName: "Kepler Intelligence",
-    website: "https://kepler-intelligence.demo",
+    website: "https://kepler-intelligence.example.invalid",
     description:
       "Decision intelligence for operators who need answers before the queue turns into a black hole.",
     contactName: "Kira Kepler",
-    contactEmail: "kira@kepler-intelligence.demo",
+    contactEmail: "kira@kepler-intelligence.example.invalid",
     xHandle: "@KeplerIntel",
     tierName: "Gold",
     paid: true,
@@ -1328,11 +1328,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Zenith Aerospace",
-    website: "https://zenith-aerospace.demo",
+    website: "https://zenith-aerospace.example.invalid",
     description:
       "Aerospace-grade telemetry stacks that treat venue Wi-Fi like deep space: delayed, lossy, and still mission-critical.",
     contactName: "Zed Apex",
-    contactEmail: "zed@zenith-aerospace.demo",
+    contactEmail: "zed@zenith-aerospace.example.invalid",
     xHandle: "@ZenithAero",
     tierName: "Gold",
     paid: false,
@@ -1341,11 +1341,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Nova Foundry",
-    website: "https://nova-foundry.demo",
+    website: "https://nova-foundry.example.invalid",
     description:
       "Prototype-to-floor foundry for event agents — weld the demo to something that survives day-of heat.",
     contactName: "Nia Forge",
-    contactEmail: "nia@nova-foundry.demo",
+    contactEmail: "nia@nova-foundry.example.invalid",
     xHandle: "@NovaFoundry",
     tierName: "Gold",
     paid: true,
@@ -1354,11 +1354,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Parsec Ventures",
-    website: "https://parsec-ventures.demo",
+    website: "https://parsec-ventures.example.invalid",
     description:
       "Early capital for the unsexy glue of agent-run events: inventory, check-in, and ops tools that never make keynotes.",
     contactName: "Atlas Rinn",
-    contactEmail: "atlas@parsec-ventures.demo",
+    contactEmail: "atlas@parsec-ventures.example.invalid",
     xHandle: "@ParsecVentures",
     tierName: "Gold",
     paid: false,
@@ -1368,11 +1368,11 @@ const SPONSORS: SponsorSeed[] = [
   // Silver (5) — mix of PAID / COMMITTED / PROSPECT
   {
     companyName: "Cygnus Robotics",
-    website: "https://cygnus-robotics.demo",
+    website: "https://cygnus-robotics.example.invalid",
     description:
       "Friendly floor robots that move crates, not conversations — and know when to freeze for a human.",
     contactName: "Cyra Swan",
-    contactEmail: "cyra@cygnus-robotics.demo",
+    contactEmail: "cyra@cygnus-robotics.example.invalid",
     xHandle: "@CygnusRobotics",
     tierName: "Silver",
     paid: true,
@@ -1381,11 +1381,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Aether Compute",
-    website: "https://aether-compute.demo",
+    website: "https://aether-compute.example.invalid",
     description:
       "Edge compute for venues where the cloud is a rumor and the keynote starts in four minutes.",
     contactName: "Aeon Drift",
-    contactEmail: "aeon@aether-compute.demo",
+    contactEmail: "aeon@aether-compute.example.invalid",
     xHandle: "@AetherCompute",
     tierName: "Silver",
     paid: false,
@@ -1394,11 +1394,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Redshift Research",
-    website: "https://redshift-research.demo",
+    website: "https://redshift-research.example.invalid",
     description:
       "Applied research lab studying agent coordination under time pressure, stage lights, and catering delays.",
     contactName: "Rex Shift",
-    contactEmail: "rex@redshift-research.demo",
+    contactEmail: "rex@redshift-research.example.invalid",
     tierName: "Silver",
     paid: true,
     pipelineStage: "PAID",
@@ -1406,11 +1406,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Meridian Space Systems",
-    website: "https://meridian-space-systems.demo",
+    website: "https://meridian-space-systems.example.invalid",
     description:
       "Navigation and wayfinding systems for campuses that feel like small moons — and expo halls that feel bigger.",
     contactName: "Mira Meridian",
-    contactEmail: "mira@meridian-space.demo",
+    contactEmail: "mira@meridian-space.example.invalid",
     xHandle: "@MeridianSpace",
     tierName: "Silver",
     paid: false,
@@ -1419,11 +1419,11 @@ const SPONSORS: SponsorSeed[] = [
   },
   {
     companyName: "Orbital Freight Co",
-    website: "https://orbital-freight.demo",
+    website: "https://orbital-freight.example.invalid",
     description:
       "Booth crates, badge stock, and logistics agents that renegotiate when the loading dock lies.",
     contactName: "Orion Vale",
-    contactEmail: "orion@orbital-freight.demo",
+    contactEmail: "orion@orbital-freight.example.invalid",
     xHandle: "@OrbitalFreight",
     tierName: "Silver",
     paid: false,
@@ -1433,33 +1433,33 @@ const SPONSORS: SponsorSeed[] = [
   // Community (3) — PAID, COMMITTED, PROSPECT
   {
     companyName: "Andromeda Galaxy Chamber of Commerce",
-    website: "https://andromeda-chamber.demo",
+    website: "https://andromeda-chamber.example.invalid",
     description:
       "Community partners who believe agents should still say please — and small businesses deserve a booth on the main drag.",
     contactName: "Dr. Nova Helix",
-    contactEmail: "nova@andromeda-chamber.demo",
+    contactEmail: "nova@andromeda-chamber.example.invalid",
     tierName: "Community",
     paid: true,
     pipelineStage: "PAID",
   },
   {
     companyName: "The Europa Institute",
-    website: "https://europa-institute.demo",
+    website: "https://europa-institute.example.invalid",
     description:
       "Ice-moon ethics and education nonprofit bringing consent curricula for autonomous guest systems.",
     contactName: "Prof. Comet Ashford",
-    contactEmail: "comet@europa-institute.demo",
+    contactEmail: "comet@europa-institute.example.invalid",
     tierName: "Community",
     paid: false,
     pipelineStage: "COMMITTED",
   },
   {
     companyName: "Starbound Collective",
-    website: "https://starbound-collective.demo",
+    website: "https://starbound-collective.example.invalid",
     description:
       "Open community of builders shipping polite agents for meetups, workshops, and neighborhood science nights.",
     contactName: "Lyra Kest",
-    contactEmail: "lyra@starbound-collective.demo",
+    contactEmail: "lyra@starbound-collective.example.invalid",
     xHandle: "@StarboundCollab",
     tierName: "Community",
     paid: false,
@@ -1486,13 +1486,13 @@ const PARTNER_CONTACTS: Array<{
     contacts: [
       {
         name: "Cmdr. Quasar Lune",
-        email: "quasar@mars-colonization.demo",
+        email: "quasar@mars-colonization.example.invalid",
         role: "SIGNATORY",
         isPrimary: true,
       },
       {
         name: "Vesper Caldera",
-        email: "vesper.caldera@mars-colonization.demo",
+        email: "vesper.caldera@mars-colonization.example.invalid",
         role: "BILLING",
         isPrimary: false,
       },
@@ -1503,13 +1503,13 @@ const PARTNER_CONTACTS: Array<{
     contacts: [
       {
         name: "Kira Kepler",
-        email: "kira@kepler-intelligence.demo",
+        email: "kira@kepler-intelligence.example.invalid",
         role: "MARKETING",
         isPrimary: true,
       },
       {
         name: "Bode Tessera",
-        email: "bode.tessera@kepler-intelligence.demo",
+        email: "bode.tessera@kepler-intelligence.example.invalid",
         role: "ONSITE",
         isPrimary: false,
       },
@@ -1520,13 +1520,13 @@ const PARTNER_CONTACTS: Array<{
     contacts: [
       {
         name: "Nia Forge",
-        email: "nia@nova-foundry.demo",
+        email: "nia@nova-foundry.example.invalid",
         role: "SIGNATORY",
         isPrimary: true,
       },
       {
         name: "Cal Rourke",
-        email: "cal.rourke@nova-foundry.demo",
+        email: "cal.rourke@nova-foundry.example.invalid",
         role: "BILLING",
         isPrimary: false,
       },
@@ -1537,13 +1537,13 @@ const PARTNER_CONTACTS: Array<{
     contacts: [
       {
         name: "Cyra Swan",
-        email: "cyra@cygnus-robotics.demo",
+        email: "cyra@cygnus-robotics.example.invalid",
         role: "MARKETING",
         isPrimary: true,
       },
       {
         name: "Pike Helion",
-        email: "pike.helion@cygnus-robotics.demo",
+        email: "pike.helion@cygnus-robotics.example.invalid",
         role: "ONSITE",
         isPrimary: false,
       },
@@ -1573,13 +1573,13 @@ type BoothFloorSeed = {
 };
 
 /**
- * Fictional Orbital Assembly Hall expo floor for AI Space Jam (#1798).
+ * Fictional Mission Assembly Hall expo floor for AI Space Jam (#1798).
  *
  * Geometry is percentage coords of a notional floor plan ({x,y,w,h}, 0–100).
  * The organizer Booths tab and the sponsor BoothPicker render inventory as a
  * CSS grid of status cards and never paint `BoothSpace.mapUrl` or `geometry`,
- * so this seed stores `mapUrl: null`. The only real floor-plan images in
- * `public/` are Raleigh Convention Center assets and must not be reused here.
+ * so this seed stores `mapUrl: null`. The venue maps are illustrative SVGs;
+ * this inventory uses its own notional geometry and does not overlay them.
  *
  * Premium / stage-adjacent row sits closer to y:0; standard aisle and back
  * row follow. ASSIGNED/HELD booth numbers match EventSponsor.boothNumber.
@@ -2230,7 +2230,7 @@ const PLAYBOOK_TASK_STATUS_OVERRIDES: Record<
 
 const EXTRA_PRODUCTION_TASKS: ExtraProductionTask[] = [
   {
-    title: "Walk Raleigh Convention Center load-in path with venue ops",
+    title: "Walk Mission Assembly Hall load-in path with venue ops",
     description:
       "Confirm dock hours, freight elevator, and the badge-print staging alcove before the room block is released.",
     milestone: "Venue & ops",
@@ -2417,10 +2417,10 @@ const MEDIA_REGISTRATIONS: Array<{
   {
     firstName: "Tess",
     lastName: "Perigee",
-    email: "tess.perigee@helios-brief.demo",
+    email: "tess.perigee@helios-brief.example.invalid",
     outlet: "Helios Brief",
     roleTitle: "Staff reporter",
-    portfolioUrl: "https://helios-brief.demo/authors/tess-perigee",
+    portfolioUrl: "https://helios-brief.example.invalid/authors/tess-perigee",
     coverageIntent:
       "Day-of ops desk: how check-in agents, badge print, and VIP exceptions actually fail, and what the kill-switch looks like when they do.",
     datesAttending: "Both days — June 15–16, 2027",
@@ -2429,10 +2429,10 @@ const MEDIA_REGISTRATIONS: Array<{
   {
     firstName: "Kai",
     lastName: "Lagrange",
-    email: "kai.lagrange@lagrange-letter.demo",
+    email: "kai.lagrange@lagrange-letter.example.invalid",
     outlet: "Lagrange Letter",
     roleTitle: "Editor",
-    portfolioUrl: "https://lagrange-letter.demo/masthead",
+    portfolioUrl: "https://lagrange-letter.example.invalid/masthead",
     coverageIntent:
       "A reported feature on the Mission Control track — swarm supervision, override design, and whether operators still trust a radio when the dashboard goes dark.",
     datesAttending: "June 15 keynotes plus the full June 16 workshop block",
@@ -2443,7 +2443,7 @@ const MEDIA_REGISTRATIONS: Array<{
   {
     firstName: "Wren",
     lastName: "Apsides",
-    email: "wren.apsides@circadian-broadcast.demo",
+    email: "wren.apsides@circadian-broadcast.example.invalid",
     outlet: "Circadian Broadcast",
     roleTitle: "Producer",
     coverageIntent:
@@ -2457,10 +2457,10 @@ const MEDIA_REGISTRATIONS: Array<{
   {
     firstName: "Soren",
     lastName: "Vela",
-    email: "soren.vela@transit-beacon.demo",
+    email: "soren.vela@transit-beacon.example.invalid",
     outlet: "Transit Beacon",
     roleTitle: "Freelance correspondent",
-    portfolioUrl: "https://transit-beacon.demo/byline/soren-vela",
+    portfolioUrl: "https://transit-beacon.example.invalid/byline/soren-vela",
     coverageIntent:
       "A reported piece on autonomous logistics on the expo floor — late-kit sequencing, stowage agents, and what still needs a human with a clipboard.",
     datesAttending: "June 16 only — expo floor and closing keynote",
@@ -2469,10 +2469,10 @@ const MEDIA_REGISTRATIONS: Array<{
   {
     firstName: "Nia",
     lastName: "Kestrel",
-    email: "nia.kestrel@libration-ledger.demo",
+    email: "nia.kestrel@libration-ledger.example.invalid",
     outlet: "Libration Ledger",
     roleTitle: "Senior correspondent",
-    portfolioUrl: "https://libration-ledger.demo/staff/nia-kestrel",
+    portfolioUrl: "https://libration-ledger.example.invalid/staff/nia-kestrel",
     coverageIntent:
       "A long interview with the Robo-Concierge speakers on guest-experience agents, consent windows, and the override staff can find in the dark.",
     datesAttending: "June 15–16, arriving late morning on the 15th",
@@ -2502,27 +2502,27 @@ const MEDIA_PARTNER_APPLICATIONS: Array<{
 }> = [
   {
     orgName: "Nightside Wire",
-    website: "https://nightside-wire.demo",
+    website: "https://nightside-wire.example.invalid",
     description:
       "Late-shift trade desk covering orbital night ops, anomaly reports, and the people who stay on console after the launch window closes.",
     contactName: "Rook Calder",
-    contactEmail: "partnerships@nightside-wire.demo",
+    contactEmail: "partnerships@nightside-wire.example.invalid",
     ctaTitle: "Read the night desk",
     ctaDescription: "Daily briefing on overnight orbital operations.",
-    ctaUrl: "https://nightside-wire.demo/subscribe",
+    ctaUrl: "https://nightside-wire.example.invalid/subscribe",
     ctaLabel: "Subscribe",
     status: "SUBMITTED",
   },
   {
     orgName: "Apogee Signal",
-    website: "https://apogee-signal.demo",
+    website: "https://apogee-signal.example.invalid",
     description:
       "Weekly engineering newsletter on guidance, navigation, and the software that keeps a stack from becoming a headline.",
     contactName: "Lumen Iyer",
-    contactEmail: "hello@apogee-signal.demo",
+    contactEmail: "hello@apogee-signal.example.invalid",
     ctaTitle: "This week in GNC",
     ctaDescription: "One engineering brief, once a week, no launch hype.",
-    ctaUrl: "https://apogee-signal.demo",
+    ctaUrl: "https://apogee-signal.example.invalid",
     ctaLabel: "Read Apogee Signal",
     status: "APPROVED",
     reviewedBy: MEDIA_REVIEWER_EMAIL,
@@ -2530,11 +2530,11 @@ const MEDIA_PARTNER_APPLICATIONS: Array<{
   },
   {
     orgName: "Docking Bay Dispatch",
-    website: "https://docking-bay-dispatch.demo",
+    website: "https://docking-bay-dispatch.example.invalid",
     description:
       "A clip-aggregation feed that recuts other outlets’ conference coverage into short verticals.",
     contactName: "Pax Helion",
-    contactEmail: "desk@docking-bay-dispatch.demo",
+    contactEmail: "desk@docking-bay-dispatch.example.invalid",
     status: "DENIED",
     reviewedBy: MEDIA_REVIEWER_EMAIL,
     reviewNotes:
@@ -2673,41 +2673,41 @@ const VENDORS: Array<{
   notes?: string;
 }> = [
   {
-    name: "Raleigh Convention Center",
+    name: "Mission Assembly Hall",
     contactName: "Mara Holt",
-    contactEmail: "mara.holt@rcc-events.demo",
-    contactPhone: "+1 555 0101",
-    website: "https://rcc-events.demo",
+    contactEmail: "mara.holt@mission-hall.example.invalid",
+    contactPhone: "+1 202 555 0101",
+    website: "https://mission-hall.example.invalid",
     // Main hall + breakouts package quote (matches Venue expense budget sum)
     quoteAmountCents: 7_300_000,
-    quoteReference: "Q-RCC-ASJ-27-014",
+    quoteReference: "Q-MISSION-ASJ-27-014",
     notes: "Facility master agreement; includes load-in windows and house power.",
   },
   {
-    name: "RCC Network Services",
+    name: "Signal Harbor Networks",
     contactName: "Dev Patel",
-    contactEmail: "dev.patel@rcc-net.demo",
-    contactPhone: "+1 555 0102",
-    website: "https://rcc-net.demo",
+    contactEmail: "dev.patel@signal-harbor.example.invalid",
+    contactPhone: "+1 202 555 0102",
+    website: "https://signal-harbor.example.invalid",
     quoteAmountCents: 450_000,
-    quoteReference: "Q-RCCNET-8821",
+    quoteReference: "Q-SIGNALHARBOR-8821",
     notes: "Dedicated uplink + spare last-mile path for livestream.",
   },
   {
-    name: "RCC Security",
+    name: "Comet Watch Security",
     contactName: "Jules Ortega",
-    contactEmail: "jules.ortega@rcc-secure.demo",
-    contactPhone: "+1 555 0103",
+    contactEmail: "jules.ortega@comet-watch.example.invalid",
+    contactPhone: "+1 202 555 0103",
     quoteAmountCents: 320_000,
-    quoteReference: "Q-RCCSEC-4410",
+    quoteReference: "Q-COMETWATCH-4410",
     notes: "Overnight lockup + badge-door coverage both nights.",
   },
   {
     name: "Orbit Catering Co.",
     contactName: "Sable Quinn",
-    contactEmail: "sable.quinn@orbit-catering.demo",
-    contactPhone: "+1 555 0110",
-    website: "https://orbit-catering.demo",
+    contactEmail: "sable.quinn@orbit-catering.example.invalid",
+    contactPhone: "+1 202 555 0110",
+    website: "https://orbit-catering.example.invalid",
     // Coffee + lunch service combined quote
     quoteAmountCents: 6_000_000,
     quoteReference: "Q-ORBIT-ASJ-2027",
@@ -2716,9 +2716,9 @@ const VENDORS: Array<{
   {
     name: "Downtown Skyline Events",
     contactName: "Noah Reyes",
-    contactEmail: "noah.reyes@skyline-events.demo",
-    contactPhone: "+1 555 0111",
-    website: "https://skyline-events.demo",
+    contactEmail: "noah.reyes@skyline-events.example.invalid",
+    contactPhone: "+1 202 555 0111",
+    website: "https://skyline-events.example.invalid",
     quoteAmountCents: 1_500_000,
     quoteReference: "Q-SKY-REC-09",
     notes: "Speaker & sponsor reception — outdoor terrace weather backup included.",
@@ -2726,9 +2726,9 @@ const VENDORS: Array<{
   {
     name: "Launchpad AV",
     contactName: "Ivy Chen",
-    contactEmail: "ivy.chen@launchpad-av.demo",
-    contactPhone: "+1 555 0120",
-    website: "https://launchpad-av.demo",
+    contactEmail: "ivy.chen@launchpad-av.example.invalid",
+    contactPhone: "+1 202 555 0120",
+    website: "https://launchpad-av.example.invalid",
     // Main stage + breakout AV package
     quoteAmountCents: 4_300_000,
     quoteReference: "Q-LPAV-7781",
@@ -2737,9 +2737,9 @@ const VENDORS: Array<{
   {
     name: "Signal Relay Media",
     contactName: "Theo Marsh",
-    contactEmail: "theo.marsh@signal-relay.demo",
-    contactPhone: "+1 555 0121",
-    website: "https://signal-relay.demo",
+    contactEmail: "theo.marsh@signal-relay.example.invalid",
+    contactPhone: "+1 202 555 0121",
+    website: "https://signal-relay.example.invalid",
     quoteAmountCents: 1_800_000,
     quoteReference: "Q-SRM-LIVE-33",
     notes: "Livestream + multi-cam record; 48h turnaround on session cuts.",
@@ -2747,9 +2747,9 @@ const VENDORS: Array<{
   {
     name: "Nebula Ads Desk",
     contactName: "Priya Nadir",
-    contactEmail: "priya.nadir@nebula-ads.demo",
-    contactPhone: "+1 555 0130",
-    website: "https://nebula-ads.demo",
+    contactEmail: "priya.nadir@nebula-ads.example.invalid",
+    contactPhone: "+1 202 555 0130",
+    website: "https://nebula-ads.example.invalid",
     quoteAmountCents: 2_700_000,
     quoteReference: "Q-NAD-SOC-2027",
     notes: "Paid social + retargeting pool; weekly spend report to ops.",
@@ -2757,9 +2757,9 @@ const VENDORS: Array<{
   {
     name: "Perigee Design",
     contactName: "Ellis Quinn",
-    contactEmail: "ellis.quinn@perigee-design.demo",
-    contactPhone: "+1 555 0131",
-    website: "https://perigee-design.demo",
+    contactEmail: "ellis.quinn@perigee-design.example.invalid",
+    contactPhone: "+1 202 555 0131",
+    website: "https://perigee-design.example.invalid",
     quoteAmountCents: 900_000,
     quoteReference: "Q-PDG-SIGN-12",
     notes: "Design system, wayfinding, and onsite signage art package.",
@@ -2767,9 +2767,9 @@ const VENDORS: Array<{
   {
     name: "Thread Orbit",
     contactName: "Mira Solis",
-    contactEmail: "mira.solis@thread-orbit.demo",
-    contactPhone: "+1 555 0140",
-    website: "https://thread-orbit.demo",
+    contactEmail: "mira.solis@thread-orbit.example.invalid",
+    contactPhone: "+1 202 555 0140",
+    website: "https://thread-orbit.example.invalid",
     quoteAmountCents: 1_200_000,
     quoteReference: "Q-TO-TEE-440",
     notes: "Agent-edition conference tees; size curve from prior demo year.",
@@ -2777,9 +2777,9 @@ const VENDORS: Array<{
   {
     name: "Real-Time Events",
     contactName: "Kip Halberd",
-    contactEmail: "kip.halberd@realtime-events.demo",
-    contactPhone: "+1 555 0141",
-    website: "https://realtime-events.demo",
+    contactEmail: "kip.halberd@realtime-events.example.invalid",
+    contactPhone: "+1 202 555 0141",
+    website: "https://realtime-events.example.invalid",
     quoteAmountCents: 350_000,
     quoteReference: "Q-RTE-BADGE-07",
     notes: "Badge stock, lanyards, and onsite print spare kit.",
@@ -2789,9 +2789,9 @@ const VENDORS: Array<{
   {
     name: "Apogee Freight Collective",
     contactName: "Reed Calder",
-    contactEmail: "reed.calder@apogee-freight.demo",
-    contactPhone: "+1 555 0150",
-    website: "https://apogee-freight.demo",
+    contactEmail: "reed.calder@apogee-freight.example.invalid",
+    contactPhone: "+1 202 555 0150",
+    website: "https://apogee-freight.example.invalid",
     quoteAmountCents: 875_000,
     quoteReference: "Q-AFC-INBOUND-19",
     notes: "Inbound/outbound exhibitor freight + empty storage during show.",
@@ -2799,9 +2799,9 @@ const VENDORS: Array<{
   {
     name: "Stellar Floor Staffing",
     contactName: "Noor Hale",
-    contactEmail: "noor.hale@stellar-floor.demo",
-    contactPhone: "+1 555 0151",
-    website: "https://stellar-floor.demo",
+    contactEmail: "noor.hale@stellar-floor.example.invalid",
+    contactPhone: "+1 202 555 0151",
+    website: "https://stellar-floor.example.invalid",
     quoteAmountCents: 640_000,
     quoteReference: "Q-SFS-CREW-2027",
     notes: "Badge checkers, room monitors, and overnight floor leads.",
@@ -2809,9 +2809,9 @@ const VENDORS: Array<{
   {
     name: "Lumen Print & Signage",
     contactName: "Anya Cruz",
-    contactEmail: "anya.cruz@lumen-print.demo",
-    contactPhone: "+1 555 0152",
-    website: "https://lumen-print.demo",
+    contactEmail: "anya.cruz@lumen-print.example.invalid",
+    contactPhone: "+1 202 555 0152",
+    website: "https://lumen-print.example.invalid",
     quoteAmountCents: 420_000,
     quoteReference: "Q-LPS-PRINT-55",
     notes: "Rigid foam boards, stage headers, and last-mile reprint window.",
@@ -2819,9 +2819,9 @@ const VENDORS: Array<{
   {
     name: "Helios Captioning Co.",
     contactName: "Len Voss",
-    contactEmail: "len.voss@helios-caption.demo",
-    contactPhone: "+1 555 0153",
-    website: "https://helios-caption.demo",
+    contactEmail: "len.voss@helios-caption.example.invalid",
+    contactPhone: "+1 202 555 0153",
+    website: "https://helios-caption.example.invalid",
     quoteAmountCents: 280_000,
     quoteReference: "Q-HCC-CART-2027",
     notes: "Live CART on keynotes plus two captioned breakout rooms.",
@@ -2829,9 +2829,9 @@ const VENDORS: Array<{
   {
     name: "Aperture Drift Studio",
     contactName: "Cora Baines",
-    contactEmail: "cora.baines@aperture-drift.demo",
-    contactPhone: "+1 555 0154",
-    website: "https://aperture-drift.demo",
+    contactEmail: "cora.baines@aperture-drift.example.invalid",
+    contactPhone: "+1 202 555 0154",
+    website: "https://aperture-drift.example.invalid",
     quoteAmountCents: 510_000,
     quoteReference: "Q-ADS-PHOTO-08",
     notes: "Two-day stills + highlight reel; speaker headshots on load-in day.",
@@ -2858,28 +2858,28 @@ const EXPENSES: Array<{
     items: [
       {
         description: "Main hall + breakout package (2 days)",
-        vendor: "Raleigh Convention Center",
+        vendor: "Mission Assembly Hall",
         budgetedCents: 5_500_000,
         actualCents: 5_200_000,
         paid: true,
       },
       {
         description: "Meeting rooms (breakouts + workshop lab)",
-        vendor: "Raleigh Convention Center",
+        vendor: "Mission Assembly Hall",
         budgetedCents: 1_800_000,
         actualCents: 1_750_000,
         paid: true,
       },
       {
         description: "Internet / dedicated uplink",
-        vendor: "RCC Network Services",
+        vendor: "Signal Harbor Networks",
         budgetedCents: 450_000,
         actualCents: 480_000,
         paid: false,
       },
       {
         description: "Security & overnight lockup",
-        vendor: "RCC Security",
+        vendor: "Comet Watch Security",
         budgetedCents: 320_000,
       },
     ],
@@ -3407,28 +3407,28 @@ const DIRECTORY_PROFILES: Array<{
     bio: "Calls the two-day run-of-show for Mission Control Events. At Space Jam to steal bounded-agent patterns for the minute the keynote mic dies and the lobby is already a black hole.",
     interests: ["run-of-show", "check-in agents", "live ops"],
     xHandle: "@AriaKepler",
-    linkedinUrl: "https://linkedin.com/in/aria-kepler-demo",
+    linkedinUrl: "https://example.org/profiles/aria-kepler-demo",
   },
   {
     email: "bo.t@demo.space",
     contactPolicy: "MUTUAL_ONLY",
     bio: "Second-time founder at Launchpad Nine, still recovering from a badge-printer fire drill. Looking for operators who have shipped check-in agents that survive day-of heat.",
     interests: ["early-stage event tech", "badge printing", "founder war stories"],
-    websiteUrl: "https://launchpad-nine.demo",
+    websiteUrl: "https://launchpad-nine.example.invalid",
   },
   {
     email: "cyra.valles@demo.space",
     contactPolicy: "EVERYONE",
     bio: "PhD candidate at the Kepler Institute of Coordination studying agent handoffs under time pressure. Here for Astro-Ethics and anyone willing to argue about kill switches over coffee.",
     interests: ["agent coordination", "astro-ethics", "kill switches"],
-    githubUrl: "https://github.com/cyra-valles-demo",
+    githubUrl: "https://example.org/code/cyra-valles",
   },
   {
     email: "dex.mare@demo.space",
     contactPolicy: "MUTUAL_ONLY",
     bio: "Keeps Cosmos Cloud's live-event telemetry readable when session heat and queue depth disagree. Hunting for decision logs that ops will actually open.",
     interests: ["telemetry", "session heat", "decision logs"],
-    linkedinUrl: "https://linkedin.com/in/dex-mare-demo",
+    linkedinUrl: "https://example.org/profiles/dex-mare-demo",
   },
   {
     email: "elara.sagan@demo.space",
@@ -3442,14 +3442,14 @@ const DIRECTORY_PROFILES: Array<{
     contactPolicy: "EVERYONE",
     bio: "Independent community organizer who still believes agents should say please. Building a meetup circuit and looking for polite concierge patterns, not vendor pitches.",
     interests: ["community organizing", "polite agents", "meetups"],
-    websiteUrl: "https://gia-rille.demo",
+    websiteUrl: "https://gia-rille.example.invalid",
   },
   {
     email: "hux.perigee@demo.space",
     contactPolicy: "MUTUAL_ONLY",
     bio: "Architects scheduling agents at Nebula Compute — the ones that draft the grid so humans only approve the deltas. Mutuals only; the inbox is a load-bearing wall.",
     interests: ["scheduling agents", "room assignment", "approval deltas"],
-    linkedinUrl: "https://linkedin.com/in/hux-perigee-demo",
+    linkedinUrl: "https://example.org/profiles/hux-perigee-demo",
   },
   {
     email: "pip.nova@demo.space",
@@ -3463,7 +3463,7 @@ const DIRECTORY_PROFILES: Array<{
     contactPolicy: "MUTUAL_ONLY",
     bio: "Implements speaker-booking agents at Stellar Dynamics. Collecting war stories from people who have had to apologize to humans their agents looped.",
     interests: ["speaker CRM", "solutions engineering", "agent apologies"],
-    linkedinUrl: "https://linkedin.com/in/jax-helix-demo",
+    linkedinUrl: "https://example.org/profiles/jax-helix-demo",
   },
   {
     email: "sable.orbit@demo.space",
@@ -3471,7 +3471,7 @@ const DIRECTORY_PROFILES: Array<{
     bio: "On-call for attendee-agent UIs at Orbit Desk Systems — the chat that has to work on lying Wi-Fi between ballrooms. Bring a failed demo, not a slide deck.",
     interests: ["reliability", "attendee chat", "venue wifi"],
     xHandle: "@SableOrbit",
-    githubUrl: "https://github.com/sable-orbit-demo",
+    githubUrl: "https://example.org/code/sable-orbit",
   },
 ];
 
@@ -3577,23 +3577,23 @@ const HYBRID_SESSIONS: Array<{
   {
     title: "Opening Keynote: Let the Agents Run Check-In",
     provider: "YOUTUBE_LIVE",
-    joinUrl: "https://youtube.demo/live/ai-space-jam-opening",
-    registrationUrl: "https://youtube.demo/live/ai-space-jam-opening?signup=1",
+    joinUrl: "https://youtube.example.invalid/live/ai-space-jam-opening",
+    registrationUrl: "https://youtube.example.invalid/live/ai-space-jam-opening?signup=1",
   },
   {
     title: "Keynote: Polite Agents, Hard SLAs",
     provider: "ZOOM",
-    joinUrl: "https://zoom.demo/j/ai-space-jam-polite-agents",
-    hostUrl: "https://zoom.demo/s/ai-space-jam-polite-agents",
-    registrationUrl: "https://zoom.demo/j/ai-space-jam-polite-agents/register",
+    joinUrl: "https://zoom.example.invalid/j/ai-space-jam-polite-agents",
+    hostUrl: "https://zoom.example.invalid/s/ai-space-jam-polite-agents",
+    registrationUrl: "https://zoom.example.invalid/j/ai-space-jam-polite-agents/register",
     externalId: "zj-spacejam-day2-keynote",
   },
   {
     title: "The Robo-Concierge",
     provider: "YOUTUBE_LIVE",
-    joinUrl: "https://youtube.demo/live/ai-space-jam-robo-concierge",
+    joinUrl: "https://youtube.example.invalid/live/ai-space-jam-robo-concierge",
     registrationUrl:
-      "https://youtube.demo/live/ai-space-jam-robo-concierge?signup=1",
+      "https://youtube.example.invalid/live/ai-space-jam-robo-concierge?signup=1",
   },
 ];
 
@@ -3726,7 +3726,7 @@ const FAQ_ITEMS: Array<{
     category: "Getting here",
     question: "Where is the conference, and where do I park?",
     answer:
-      "Orbital Assembly Hall, 1 Agent Concourse. The pier garage underneath is the reliable option and validates for the full two days at the registration desk. Street parking on Improbability Drive exists but rarely stays where you left it.",
+      "Mission Assembly Hall, 1 Agent Concourse. The pier garage underneath is the reliable option and validates for the full two days at the registration desk. Street parking on Improbability Drive exists but rarely stays where you left it.",
   },
   {
     category: "Getting here",
@@ -3856,24 +3856,56 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   id: string;
   name: string;
 }> {
-  const existing = await prisma.venue.findFirst({
-    where: { name: "Orbital Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo" },
+  // A stamped owning event proves provenance; matching names and Wi-Fi do not.
+  // Shared/operator venues and rooms referenced by another event are excluded.
+  const roomNames = ["Main Stage — Mission Deck", "Breakout A — Agentic Ops",
+    "Breakout B — Logistics Bay", "Breakout C — Concierge Lounge",
+    "Workshop Lab — Agent Garage", "Keynote Overflow"];
+  const legacy = await prisma.venue.findMany({
+    where: {
+      name: "Orbital Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo",
+      events: { some: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-ai-space-jam:" } }, every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { some: {}, every: { name: { in: roomNames },
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } } } },
+    },
+    include: { rooms: true },
+  });
+  const ownedLegacy = legacy.filter((venue) => venue.rooms.length === roomNames.length &&
+    new Set(venue.rooms.map((room) => room.name)).size === roomNames.length);
+  // Names and Wi-Fi markers alone never prove seed ownership.
+  const current = await prisma.venue.findFirst({
+    where: { name: "Mission Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo",
+      events: { some: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-ai-space-jam:" } }, every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
+  const existing = current ?? ownedLegacy[0];
   if (existing) {
-    console.log(`   reusing venue: ${existing.name} (${existing.id})`);
-    return existing;
+    const updated = await prisma.venue.update({
+      where: { id: existing.id },
+      data: { name: "Mission Assembly Hall", address: "1 Agent Concourse",
+        city: "Example City", state: "EX", zip: "00000", country: "US",
+        website: "https://mission-assembly-hall.example.invalid" },
+      select: { id: true, name: true },
+    });
+    // Unreferenced lookalikes have no provenance and must remain untouched.
+    return updated;
   }
 
   const created = await prisma.venue.create({
     data: {
-      name: "Orbital Assembly Hall",
+      name: "Mission Assembly Hall",
       address: "1 Agent Concourse",
       city: "Example City",
       state: "EX",
       zip: "00000",
       country: "US",
-      website: "https://orbital-assembly-hall.demo",
+      website: "https://mission-assembly-hall.example.invalid",
       parkingInfo: "Demo venue — fictional space-themed hall for AI Space Jam.",
       accessibilityInfo: "Step-free main entrances; elevators to all breakout levels.",
       wifiNetwork: "AI-Space-Jam-Demo",
@@ -3932,13 +3964,26 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
   id: string;
   name: string;
 }> {
+  // Offsite ownership comes from a seed-stamped session on the demo event.
   const existing = await prisma.venue.findFirst({
-    where: { name: "The Heart of Gold" },
+    where: { name: "The Heart of Gold", address: "42 Improbability Drive", wifiNetwork: "HeartOfGold-Guest",
+      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { some: { sessions: { some: { seedBatch: { startsWith: "seed-ai-space-jam:" }, event: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-ai-space-jam:" } } } } }, every: {
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
   if (existing) {
     console.log(`   reusing offsite venue: ${existing.name} (${existing.id})`);
-    return existing;
+    return prisma.venue.update({
+      where: { id: existing.id },
+      data: { address: "42 Improbability Drive", city: "Example City", state: "EX", zip: "00000",
+        country: "US", website: "https://heart-of-gold.example.invalid", mapUrl: "https://maps.example.invalid/heart-of-gold",
+        emergencyContact: "Reception desk, +1 202 555 0142 (answers on the second ring, always)" },
+      select: { id: true, name: true },
+    });
   }
 
   const created = await prisma.venue.create({
@@ -3949,15 +3994,15 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
       state: "EX",
       zip: "00000",
       country: "US",
-      website: "https://heart-of-gold.demo",
-      mapUrl: "https://maps.demo/heart-of-gold",
+      website: "https://heart-of-gold.example.invalid",
+      mapUrl: "https://maps.example.invalid/heart-of-gold",
       parkingInfo:
         "Valet exists and is very proud of itself. Street parking on Improbability Drive is technically available, though the space you find is rarely the space you were aiming for. The pier garage underneath is reassuringly ordinary and four minutes' walk.",
       accessibilityInfo:
         "Step-free entry from the pier, lift to the observation deck, and quiet seating at the stern. Staff have been asked not to recite the specials unless invited to.",
       wifiNetwork: "HeartOfGold-Guest",
       wifiPassword: "bring-a-towel",
-      emergencyContact: "Reception desk, +1 555 0142 (answers on the second ring, always)",
+      emergencyContact: "Reception desk, +1 202 555 0142 (answers on the second ring, always)",
       rooms: {
         create: [
           {
@@ -4260,11 +4305,10 @@ async function clearEventProductionHub(
 
 // ─── Main ──────────────────────────────────────────────────
 
+/** Guarded CLI and exported entry point; always constructs its own client. */
 export async function seedAiSpaceJamDatabase() {
   assertAiSpaceJamSeedTarget();
-
   const prisma = createPrismaClient();
-
   try {
     // ── HARD SAFETY: only ever operate on slug ai-space-jam ──
     const seedBatch = makeSeedBatch("seed-ai-space-jam");
@@ -4327,10 +4371,10 @@ export async function seedAiSpaceJamDatabase() {
           ticketSaleOpen: true,
           scholarshipOpen: true,
           cfpOpen: true,
-          supportEmail: "sponsors@ai-space-jam.demo",
-          codeOfConduct: `AI Space Jam Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@ai-space-jam.demo. This is sample demo policy content.`,
-          privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.demo for data requests. This is sample demo policy content.`,
-          termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.demo.`,
+          supportEmail: "sponsors@ai-space-jam.example.invalid",
+          codeOfConduct: `AI Space Jam Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@ai-space-jam.example.invalid. This is sample demo policy content.`,
+          privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.example.invalid for data requests. This is sample demo policy content.`,
+          termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.example.invalid.`,
           refundPolicy: `AI Space Jam Refund Policy\n\nDemo event: refunds are simulated. For a real event, organizers would state cut-off dates here.`,
           features: mergeEventFeatures(null, { attendee_directory: true }),
         },
@@ -4385,10 +4429,10 @@ export async function seedAiSpaceJamDatabase() {
           scheduleStatus: "PUBLISHED",
           schedulePublishedAt: new Date(),
           demoMode: true,
-          supportEmail: "sponsors@ai-space-jam.demo",
-          codeOfConduct: `AI Space Jam Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@ai-space-jam.demo. This is sample demo policy content.`,
-          privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.demo for data requests. This is sample demo policy content.`,
-          termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.demo.`,
+          supportEmail: "sponsors@ai-space-jam.example.invalid",
+          codeOfConduct: `AI Space Jam Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@ai-space-jam.example.invalid. This is sample demo policy content.`,
+          privacyPolicy: `AI Space Jam Privacy Policy\n\nWe collect registration and volunteer data only to operate the event. Contact sponsors@ai-space-jam.example.invalid for data requests. This is sample demo policy content.`,
+          termsOfService: `AI Space Jam Terms of Service\n\nTickets and sponsorships are subject to these demo terms. Not a real commercial offer. Contact sponsors@ai-space-jam.example.invalid.`,
           refundPolicy: `AI Space Jam Refund Policy\n\nDemo event: refunds are simulated. For a real event, organizers would state cut-off dates here.`,
           features: mergeEventFeatures(event.features, {
             attendee_directory: true,
@@ -5318,7 +5362,7 @@ export async function seedAiSpaceJamDatabase() {
     // ═══════════════════════════════════════════════════════
     // Geometry is stored for a future overlay; the current Booths tab and
     // sponsor picker render a CSS grid and do not require mapUrl.
-    // Shipped Orbital Assembly Hall SVGs are independent illustrative diagrams.
+    // This inventory uses independent notional geometry, without a map overlay.
     console.log(`\n🗺️  Expo floor at ${venue.name}…`);
     const delFloor = await prisma.boothSpace.deleteMany({
       where: { eventId },

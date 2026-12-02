@@ -157,7 +157,7 @@ describe('parseOrbitalBoothCsv', () => {
   });
 });
 
-describe('the committed ORBITAL booth CSV fixture (prisma/seed-data/orbital-booth-inventory.csv)', () => {
+describe('the committed Orbital booth CSV fixture (prisma/seed-data/orbital-booth-inventory.csv)', () => {
   const csvPath = path.join(
     process.cwd(),
     'prisma',

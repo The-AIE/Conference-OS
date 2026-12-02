@@ -30,26 +30,26 @@ import {
 } from "@/lib/support/defaults";
 import { normalizeEmail } from "@/lib/support/parse";
 
-const HELIOS_EMAIL = "sol@helios-dynamics.demo";
+const HELIOS_EMAIL = "sol@helios-dynamics.example.invalid";
 const HELIOS_NAME = "Sol Helios";
 const HELIOS_COMPANY = "Helios Dynamics";
 const HELIOS_SUBJECT = "Booth placement question for AI Space Jam";
-const HELIOS_INBOUND_MID = "seed-1798-asj-helios-booth@ai-space-jam.demo";
-const ASJ_SUPPORT_EMAIL = "sponsors@ai-space-jam.demo";
+const HELIOS_INBOUND_MID = "seed-1798-asj-helios-booth@ai-space-jam.example.invalid";
+const ASJ_SUPPORT_EMAIL = "sponsors@ai-space-jam.example.invalid";
 
-const DEORBIT_EMAIL = "hello@deorbit-systems.demo";
+const DEORBIT_EMAIL = "hello@deorbit-systems.example.invalid";
 const DEORBIT_NAME = "Kai Morrow";
 const DEORBIT_SUBJECT = "Post-event invoice follow-up";
-const DEORBIT_INBOUND_MID = "seed-1798-os26-deorbit-invoice-in@orbital-summit-2026.demo";
-const DEORBIT_OUTBOUND_MID = "seed-1798-os26-deorbit-invoice-out@orbital-summit-2026.demo";
-const OS26_SUPPORT_EMAIL = "sponsors@orbital-summit.demo";
+const DEORBIT_INBOUND_MID = "seed-1798-os26-deorbit-invoice-in@orbital-summit-2026.example.invalid";
+const DEORBIT_OUTBOUND_MID = "seed-1798-os26-deorbit-invoice-out@orbital-summit-2026.example.invalid";
+const OS26_SUPPORT_EMAIL = "sponsors@orbital-summit.example.invalid";
 
 /** Stable Message-ID so either event seeder can refresh the single holding row. */
 export const SEED_UNROUTED_MESSAGE_ID =
-  "seed-1798-unrouted-needs-event@conferenceos.demo";
-const UNROUTED_FROM_EMAIL = "rye@lumen-keel.demo";
+  "seed-1798-unrouted-needs-event@conferenceos.example.invalid";
+const UNROUTED_FROM_EMAIL = "rye@lumen-keel.example.invalid";
 const UNROUTED_FROM_NAME = "Rye Calder";
-const UNROUTED_TO_EMAIL = "sponsors@conferenceos.demo";
+const UNROUTED_TO_EMAIL = "sponsors@conferenceos.example.invalid";
 const UNROUTED_SUBJECT = "Interested in sponsoring — which event should we join?";
 const UNROUTED_REASON = "unroutable_needs_event";
 
@@ -306,7 +306,7 @@ async function upsertSponsorDealContactLink(
  */
 export async function seedUnroutedNeedsEventEmail(prisma: SeedPrisma): Promise<void> {
   await prisma.unroutedInboundEmail.deleteMany({
-    where: { messageId: SEED_UNROUTED_MESSAGE_ID },
+    where: { messageId: { in: [SEED_UNROUTED_MESSAGE_ID, "seed-1798-unrouted-needs-event@conferenceos.demo"] } },
   });
 
   const rawPayload = {
