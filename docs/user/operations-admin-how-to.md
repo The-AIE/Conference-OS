@@ -315,14 +315,16 @@ for subject phone `1234567`. Longer same-width digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
-Full-width ASCII letters are token glue too: a phone embedded in a full-width
-product identifier is preserved. For spaced plus prefixes, a group of at most
-three digits must be a complete supported calling code to protect its suffix.
-Ambiguous short groups such as `+ 2` and `+ 12` cannot hide a following subject phone.
-
-An explicit `+`, full-width `＋`, or `%2B`/`%2b` immediately followed by digits
-marks a country-code start in free text or JSON when ASCII token glue does not
-precede it. A plus separated from its digits by horizontal whitespace counts
+Full-width letters remain prose boundaries: an attached full-width label or
+extension letter must not hide an ASCII subject number. Full-width extension
+letters are not consumed. Compact ASCII `+` and `%2B`/`%2b` retain their original
+country-prefix boundaries. Additional foreign-number protection for spaced
+pluses, full-width `＋`, or full-width calling-code digits requires a complete
+supported one-to-three-digit calling code. Unsupported prefixes and groups of
+four or more digits cannot hide a subject span that the original ASCII matcher
+erases. A real neighbour's different number and a supported different-country
+number remain intact.
+A plus separated from its digits by horizontal whitespace counts
 only at the start of input or immediately after whitespace or a line break.
 Here whitespace means ASCII whitespace and Unicode separators; invisible format
 controls such as BOM remain attached text. Every other preceding character,
@@ -330,8 +332,8 @@ including punctuation, symbols, private-use characters and controls, leaves a
 spaced plus unable to suppress a later subject span. Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
 and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
-beside full-width digits, hyphens and periods. Longer all-full-width groups stay
-intact, and full-width country prefixes still protect foreign-number suffixes.
+beside full-width digits and every recognized Unicode separator. Longer all-full-width groups stay
+intact, and supported full-width country prefixes still protect foreign-number suffixes.
 A full-width plus glued between ASCII token glue and the subject digits still
 allows those digits to be discovered and erased. Foreign-prefix protection
 ends at digit 15 even inside a group containing both ASCII and full-width
