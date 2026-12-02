@@ -63,6 +63,11 @@ describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getD
     const db = getDb().client;
     const event = await db.event.findUniqueOrThrow({ where: { slug: 'ai-space-jam' }, include: { venue: true } });
     expect(event.venue).toMatchObject({ city: 'Example City', state: 'EX', zip: '00000' });
+    const reception = await db.session.findFirstOrThrow({
+      where: { eventId: event.id, room: { name: 'The Improbability Lounge' } },
+      include: { room: { include: { venue: true } } },
+    });
+    expect(reception.room?.venue).toMatchObject({ name: 'The Heart of Gold', city: 'Example City', state: 'EX', zip: '00000' });
     const vendors = await db.vendor.findMany({ where: { eventId: event.id } });
     expect(vendors.map((vendor) => vendor.name)).toEqual(expect.arrayContaining(['Signal Harbor Networks', 'Comet Watch Security']));
     for (const vendor of vendors) expect(vendor.contactPhone).toMatch(/^\+1 202 555 01\d{2}$/);

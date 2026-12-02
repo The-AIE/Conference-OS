@@ -129,7 +129,8 @@ Navigation changes where visitors can click; they do not publish a draft
 schedule, open registration, or make a private organizer route public.
 
 The bundled `config/examples/site-chrome.example.json` uses ConferenceOS marks,
-fictional partner logos and reserved example links. Replace its destinations
+fictional partner logos and reserved example links. Its organization `marks`
+map starts empty. Replace its destinations
 with your event URLs when configuring a real installation.
 
 ## Manage the shared venue, room, and booth-layout library

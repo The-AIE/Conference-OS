@@ -50,6 +50,25 @@ test('site chrome example references existing assets', () => {
   assert.deepEqual(missingAssets(example), []);
 });
 
+function assertProductExampleMarks(marks) {
+  // The product example has no organizer-specific organization mark choices.
+  assert.deepEqual(marks, {});
+}
+
+test('site chrome example contains no organization mark domains', () => {
+  assertProductExampleMarks(example.marks);
+});
+
+test('example mark check rejects each former organization host', () => {
+  for (const host of ['advanceautoparts.com', 'amgen.com', 'bandwidth.com', 'basf.com',
+    'db.com', 'dukehealth.org', 'epicgames.com', 'fidelity.com', 'fujifilmdiosynth.com',
+    'ibm.com', 'iqvia.com', 'labcorp.com', 'lenovo.com', 'martinmarietta.com',
+    'metlife.com', 'ncsecu.org', 'redhat.com', 'syngenta.com', 'unchealth.org',
+    'wakemed.org', 'wolfspeed.com']) {
+    assert.throws(() => assertProductExampleMarks({ [host]: 'wordmark' }), assert.AssertionError, host);
+  }
+});
+
 test('site chrome asset check rejects missing nested and relative files', () => {
   assert.deepEqual(missingAssets({ logo: { src: '/absent-example.svg' }, icons: {
     recognizePathnames: ['/absent-example.png'], probeIcoRelativePath: 'absent-example.ico',
@@ -160,4 +179,34 @@ test('seed comments acknowledge shipped fictional diagrams and avoid false acron
   assert.doesNotMatch(seed, /floor-plan asset exists under public/);
   for (const file of ['scripts/seed-ai-space-jam.ts', 'scripts/seed-orbital-booths.ts', 'src/lib/orbital-booth-seed.ts'])
     assert.doesNotMatch(readFileSync(resolve(root, file), 'utf8'), /ORBITAL(?: Network| Security|NET|SEC| booth)/);
+});
+
+const boothFloorComment = `/**
+ * Fictional Mission Assembly Hall expo floor for AI Space Jam (#1798).
+ *
+ * Geometry is percentage coords of a notional floor plan ({x,y,w,h}, 0–100).
+ * The organizer Booths tab and the sponsor BoothPicker render inventory as a
+ * CSS grid of status cards and never paint \`BoothSpace.mapUrl\` or \`geometry\`,
+ * so this seed stores \`mapUrl: null\`. The venue maps are illustrative SVGs;
+ * this inventory uses its own notional geometry and does not overlay them.
+ *
+ * Premium / stage-adjacent row sits closer to y:0; standard aisle and back
+ * row follow. ASSIGNED/HELD booth numbers match EventSponsor.boothNumber.
+ */`;
+
+function assertBoothFloorComment(source) {
+  assert.doesNotMatch(source, /Raleigh Convention Center assets/);
+  assert.ok(source.includes(boothFloorComment), 'pin the complete fictional booth-floor explanation');
+}
+
+test('Space Jam booth-floor comment describes only shipped fictional maps', () => {
+  assertBoothFloorComment(readFileSync(resolve(root, 'scripts/seed-ai-space-jam.ts'), 'utf8'));
+});
+
+test('booth-floor text check rejects the removed real-venue asset claim', () => {
+  const stale = boothFloorComment.replace(
+    'The venue maps are illustrative SVGs;\n * this inventory uses its own notional geometry and does not overlay them.',
+    'The only real floor-plan images in\n * `public/` are Raleigh Convention Center assets and must not be reused here.',
+  );
+  assert.throws(() => assertBoothFloorComment(stale), assert.AssertionError);
 });

@@ -19,6 +19,8 @@ const factory = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('@/lib/prisma-factory', () => ({ createPrismaClient: () => factory.create() }));
 
 describeWithPostgres('primary release fixtures remain independent (#541)', (getDb) => {
+  let legacyHallId: string;
+  let legacyOffsiteId: string;
   beforeAll(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     live.db = getDb().client;
@@ -26,12 +28,42 @@ describeWithPostgres('primary release fixtures remain independent (#541)', (getD
     vi.stubEnv('DATABASE_URL', getDb().databaseUrl);
     await seedDatabase();
     await getDb().client.organization.create({ data: { name: "Example Organizer" } });
+    const db = getDb().client;
+    const legacyPostal = { city: 'Raleigh', state: 'NC', zip: '27601' };
+    const hall = await db.venue.create({ data: {
+      name: 'Orbital Assembly Hall', address: '1 Agent Concourse',
+      wifiNetwork: 'AI-Space-Jam-Demo', ...legacyPostal,
+      rooms: { create: ['Main Stage — Mission Deck', 'Breakout A — Agentic Ops',
+        'Breakout B — Logistics Bay', 'Breakout C — Concierge Lounge',
+        'Workshop Lab — Agent Garage', 'Keynote Overflow'].map((name) => ({ name })) },
+    } });
+    const offsite = await db.venue.create({ data: {
+      name: 'The Heart of Gold', address: '42 Improbability Drive',
+      wifiNetwork: 'HeartOfGold-Guest', ...legacyPostal,
+      rooms: { create: [{ name: 'The Improbability Lounge' }, { name: 'Panorama Deck' }] },
+    } });
+    legacyHallId = hall.id;
+    legacyOffsiteId = offsite.id;
     vi.stubEnv('DATABASE_URL', 'postgresql://ep-fixture-pooler.example.invalid/test');
     vi.stubEnv('DEMO_DATABASE_HOST_MARKER', 'ep-fixture');
     await seedAiSpaceJamDatabase();
   }, 120_000);
 
   afterAll(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+  it('neutralizes both pre-existing owned postal triples before attaching venues and on reseed', async () => {
+    const db = getDb().client;
+    for (let run = 0; run < 2; run++) {
+      if (run) await seedAiSpaceJamDatabase();
+      const jam = await db.event.findUniqueOrThrow({ where: { slug: 'ai-space-jam' }, include: { venue: true } });
+      expect.soft(jam.venue).toMatchObject({ id: legacyHallId, city: 'Example City', state: 'EX', zip: '00000' });
+      const reception = await db.session.findFirstOrThrow({
+        where: { eventId: jam.id, room: { name: 'The Improbability Lounge' } },
+        include: { room: { include: { venue: true } } },
+      });
+      expect.soft(reception.room?.venue).toMatchObject({ id: legacyOffsiteId, city: 'Example City', state: 'EX', zip: '00000' });
+    }
+  }, 120_000);
 
   it('gives each seeded event its own venue and intended rooms', async () => {
     const db = getDb().client;
