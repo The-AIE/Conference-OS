@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { trustedClientAddress } from '@/lib/client-address';
+
 import { headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import { EULA_VERSION } from "@/lib/legal/eula";
@@ -30,18 +32,12 @@ export async function hasAcceptedEulaVersion(
 }
 
 /**
- * Best-effort client IP from proxy headers. Empty string is treated as unknown.
+ * Client address from the shared trusted-proxy resolver. Empty string is treated as unknown.
  */
 async function resolveClientIpAddress(): Promise<string | undefined> {
   try {
     const requestHeaders = await headers();
-    const forwarded = requestHeaders
-      .get("x-forwarded-for")
-      ?.split(",")[0]
-      ?.trim();
-    if (forwarded) return forwarded;
-    const realIp = requestHeaders.get("x-real-ip")?.trim();
-    if (realIp) return realIp;
+    return trustedClientAddress({ headers: requestHeaders }) ?? undefined;
   } catch {
     // headers() unavailable outside a request context (e.g. some tests).
   }

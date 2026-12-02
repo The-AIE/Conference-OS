@@ -32,7 +32,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import test from "node:test";
+import test, { describe } from "node:test";
 import { dump, load } from "js-yaml";
 
 import {
@@ -2718,7 +2718,8 @@ export function loadWorkflowDocs(dir) {
   return docs;
 }
 
-const realCow = load(readFileSync(COW_PATH, "utf8"));
+const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].map(name =>
+  [name, load(readFileSync(join(WORKFLOWS_DIR, name), "utf8"))]);
 const realGuard = load(readFileSync(GUARD_PATH, "utf8"));
 const realWorkflows = loadWorkflowDocs(WORKFLOWS_DIR);
 
@@ -3202,6 +3203,8 @@ function fixtureCowUses(sha) {
   return `${COW_USES_PREFIX}${sha}`;
 }
 
+for (const [workflowName, realCow] of realCows) {
+describe(workflowName, () => {
 test("pull_request schema-migration-guard.yml does not interpolate NEON_API_KEY (#1437)", () => {
   assertPullRequestGuardHasNoNeonKey(realGuard);
 });
@@ -3345,6 +3348,14 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
     allowlisted,
     "every allowlisted workflow must exist on disk (inventory is not a comment)"
   );
+});
+
+test("v2 inventory entry admits only the exact reusable workflow path", () => {
+  const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
+  assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
+  for (const name of ["neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-v2.yaml"]) {
+    assert.throws(() => assertNeonWorkflowInventory({ [name]: v2 }), /outside the allowlist/);
+  }
 });
 
 test("neon-rehearsal-baseline-sync.yml earns its NEON_API_KEY entry: dispatch/push-to-main/schedule only, never PR code", () => {
@@ -4861,3 +4872,6 @@ test("mutation: skipping empty jobId re-opens fail-open (empty accepted)", async
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+});
+}
