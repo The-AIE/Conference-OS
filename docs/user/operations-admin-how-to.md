@@ -315,9 +315,9 @@ for subject phone `1234567`. Longer same-width digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
-Full-width letters remain prose boundaries: an attached full-width label or
-extension letter must not hide an ASCII subject number. Full-width extension
-letters are not consumed. Compact ASCII `+` and `%2B`/`%2b` retain their original
+Full-width labels and extension letters bound ASCII subject spans. They remain
+token glue around folded full-width digit spans: `ＳＫＵ５５５１２３４５６７` and
+`Ｖ５５５１２３４５６７ｘ` stay unchanged. Full-width extension letters are not consumed. Compact ASCII `+` and `%2B`/`%2b` retain their original
 country-prefix boundaries. Run-level foreign-number protection requires an
 ASCII plus encoding directly attached to an all-ASCII first digit group.
 Spaced pluses, full-width `＋`, and mixed-width calling-code groups cannot
@@ -328,12 +328,14 @@ Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
 and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
 beside full-width digits and every recognized Unicode separator. Longer
-all-full-width groups stay intact. Folded country-prefix protection never
-extends into the independent ASCII fallback. An additional ASCII-digit view
+all-full-width groups stay intact. ASCII-prefixed foreign runs protect mixed-width
+local digits across ASCII separators through raw digit 15, including ASCII fallback
+spans: subject `1234567` leaves `+44 ５５５ 123 4567` unchanged. Unicode punctuation
+that splits the original ASCII run does not carry this protection. An additional ASCII-digit view
 joins recognized Unicode punctuation without absorbing adjacent full-width digits.
 A full-width plus glued between ASCII token glue and the subject digits still
 allows those digits to be discovered and erased. Foreign-prefix protection
-ends at digit 15 within each view; candidates ending after it still use the
+ends at raw digit 15, counting both digit widths; candidates ending after it still use the
 existing boundary rules.
 For subject `5551234567`, both `+44 555 123 4567` and `%2B44 555 123 4567`
 stay unchanged. Spaced prefixes do not protect the local span, including at
