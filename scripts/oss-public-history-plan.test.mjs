@@ -379,7 +379,7 @@ test("release guard: nothing on the public strip list is tracked again", () => {
 
 test("release plan strips every document removed by archive cleanup without matching live review assets", () => {
   const strip = loadLists().strip;
-  const removed = ["docs/archive/2026-07-27/NEXT.md", "docs/archive/2026-07-27/README.md", "docs/archive/2026-07-27/architecture-notes.md", "docs/archive/luma-checkout.md", "docs/config-audit.md", "docs/review/528/README.md", "docs/review/528/selected-quote-desktop.png", "docs/review/528/selected-quote-mobile.png"];
+  const removed = ["docs/archive/2026-07-27/NEXT.md", "docs/archive/2026-07-27/README.md", "docs/archive/2026-07-27/architecture-notes.md", "docs/integrations/luma-checkout.md", "docs/archive/luma-checkout.md", "docs/config-audit.md", "docs/review/528/README.md", "docs/review/528/selected-quote-desktop.png", "docs/review/528/selected-quote-mobile.png"];
   for (const path of removed) assert.ok(strip.some((entry) => pathMatches(entry, path)), path);
   for (const path of ["docs/review/573/README.md", "docs/review/573/group-desktop.png", "docs/review/573/refund-mobile.png"]) assert.equal(strip.some((entry) => pathMatches(entry, path)), false, path);
 });

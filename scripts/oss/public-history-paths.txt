@@ -66,6 +66,7 @@ docs/handoff-2026-07-23-grok-fanout.md
 docs/NEXT.md
 docs/architecture-notes.md
 docs/archive/2026-07-30/
+docs/integrations/luma-checkout.md
 docs/archive/luma-checkout.md
 docs/config-audit.md
 docs/concurrent-agents.md
