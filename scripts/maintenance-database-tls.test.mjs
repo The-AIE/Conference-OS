@@ -16,7 +16,6 @@ import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
 import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
-
 // Exercise the constructors used by each maintenance path, not just the helper.
 async function driverConfig(maintenancePath, url) {
   let config;
@@ -37,7 +36,6 @@ async function driverConfig(maintenancePath, url) {
   }
   return config;
 }
-
 const certificateDirectories = new Set();
 function certificateFixture() {
   const dir = mkdtempSync(path.join(tmpdir(), "cos-maintenance-tls-"));
@@ -55,7 +53,6 @@ function certificateFixture() {
     "-out", cert, "-days", "1", "-extfile", extensions]);
   return { dir, ca, context: createSecureContext({ key: readFileSync(key), cert: readFileSync(cert) }) };
 }
-
 // Policy tables need a readable CA, never a subprocess or generated key.
 const fixtureDir = mkdtempSync(path.join(tmpdir(), "cos-maintenance-policy-"));
 mkdirSync(path.join(fixtureDir, "001_dsar_test"));
@@ -70,7 +67,6 @@ after(() => {
     rmSync(dir, { recursive: true, force: true }); assert.equal(existsSync(dir), false);
   }
 });
-
 for (const maintenancePath of ["ledger", "rollback"]) {
   test(`${maintenancePath}: effective TLS driver configuration`, async (t) => {
     const fixture = { ca: policyCa };
@@ -117,7 +113,6 @@ for (const maintenancePath of ["ledger", "rollback"]) {
     }
     await assert.rejects(driverConfig(maintenancePath, "invalid"), { code: "DATABASE_URL_TLS_AMBIGUOUS" });
   });
-
   test(`${maintenancePath}: real pg TLS authenticates chain and hostname`, { timeout: 20_000 }, async (t) => {
     if (!opensslAvailable) return t.skip("openssl unavailable; policy tables still run");
     const fixture = sharedCertificates();
@@ -155,7 +150,6 @@ for (const maintenancePath of ["ledger", "rollback"]) {
         } finally { await client.end(); }
         assert.equal(sslRequests, 1);
         assert.equal(startup, expectedStartup);
-
       } finally {
         for (const socket of sockets) socket.destroy();
         await new Promise((resolve) => server.close(resolve));
@@ -163,7 +157,6 @@ for (const maintenancePath of ["ledger", "rollback"]) {
     });
   });
 }
-
 
 test("ledger connection failures omit driver identity and certificate details", async () => {
   class RefusingClient {
@@ -173,7 +166,6 @@ test("ledger connection failures omit driver identity and certificate details", 
   await assert.rejects(connectAndApplyLedgerRenames("postgresql://reader@database.example/app", { Client: RefusingClient }),
     { message: "Migration ledger rename preflight failed: Database maintenance connection failed (connection; DATABASE_CONNECTION)." });
 });
-
 test("trusted rollback copy resolves drivers from the workspace", (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "cos-pinned-rollback-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -188,7 +180,6 @@ test("trusted rollback copy resolves drivers from the workspace", (t) => {
   `], { encoding: "utf8", env: { ...process.env, COPIED_MODULE: path.join(dir, "neon-rehearsal-rollback.mjs") } });
   assert.equal(output, "");
 });
-
 for (const maintenancePath of ["ledger", "rollback"]) {
   test(`${maintenancePath}: real main path gates all work on verified TLS`, { timeout: 20_000 }, async (t) => {
     if (!opensslAvailable) return t.skip("openssl unavailable; policy tables still run");
@@ -265,13 +256,11 @@ for (const maintenancePath of ["ledger", "rollback"]) {
     });
   });
 }
-
 test("certificate fixtures contain no committed key material", () => {
   const files = execFileSync("git", ["ls-files", "scripts", "tests"], { encoding: "utf8" }).trim().split("\n");
   const marker = "-----BEGIN " + "PRIVATE KEY-----";
   for (const file of files) assert.equal(new RegExp(marker + "\\s+[A-Za-z0-9+/=\\s]{64,}-----END " + "PRIVATE KEY-----").test(readFileSync(file, "utf8")), false, file);
 });
-
 for (const consumer of ["ledger", "rollback", "dsar"]) {
   test(`${consumer}: credentials round-trip into pg without URL overrides`, async () => {
     for (const value of ["a@b", "a:b", "a/b", "a%b", "a b", "é用户", "%40", "%2F", "%25"]) {
@@ -299,7 +288,6 @@ for (const consumer of ["ledger", "rollback", "dsar"]) {
     }
   });
 }
-
 test("verifyFull uses the same DNS and IP identity policy", () => {
   for (const host of ["database.example", "203.0.113.5", "[2001:db8::5]"]) {
     const { ssl } = pgConfigForDatabaseUrl(`postgresql://reader@${host}/app`, {}, { verifyFull: true });
@@ -310,14 +298,12 @@ test("verifyFull uses the same DNS and IP identity policy", () => {
     assert.equal(ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:wrong.example" }).code, "ERR_TLS_CERT_ALTNAME_INVALID");
   }
 });
-
 function maintenanceTestDirectory(t, prefix) {
   // Own the parent as well as the fixture; never depend on or remove shared .audit.
   const parent = mkdtempSync(path.resolve(".maintenance-tls-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   return mkdtempSync(path.join(parent, prefix));
 }
-
 test("maintenance subprocess tests pass without a pre-existing audit directory", (t) => {
   const dir = mkdtempSync(path.resolve(".maintenance-tls-regression-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -338,7 +324,6 @@ test("maintenance subprocess tests pass without a pre-existing audit directory",
   assert.equal(existsSync(path.join(dir, ".audit")), false);
   assert.deepEqual(readdirSync(dir), ["scripts"]);
 });
-
 test("Prisma subprocesses receive verified TLS and intact credentials", (t) => {
   const dir = maintenanceTestDirectory(t, "prisma-tls-");
   const ca = path.join(dir, "root.pem"); writeFileSync(ca, rootCertificates[0]);
@@ -366,7 +351,6 @@ test("Prisma subprocesses receive verified TLS and intact credentials", (t) => {
     assert.equal(spawned, false);
   }
 });
-
 test("connection diagnostics preserve only safe classifications and sanitized causes", () => {
   for (const [code, category] of [["28P01", "authentication"], ["28000", "authentication"], ["3D000", "database_missing"], ["ENOTFOUND", "dns"], ["EAI_AGAIN", "dns"], ["ECONNREFUSED", "refused"], ["ETIMEDOUT", "timeout"], ["ERR_TLS_CERT_ALTNAME_INVALID", "tls"], ["CERT_HAS_EXPIRED", "tls"], ["ERR_TLS_UNKNOWN", "tls"], ["invented-sensitive-value", "connection"]]) {
     const raw = Object.assign(new Error("private peer material and credentials"), { code, cert: { raw: "certificate contents" } });
@@ -379,18 +363,16 @@ test("connection diagnostics preserve only safe classifications and sanitized ca
   assert.equal(safeDatabaseConnectionError(new Error("timeout expired")).category, "timeout");
   assert.equal(safeDatabaseConnectionError(new Error("Connection terminated due to connection timeout")).category, "timeout");
 });
-
 test("maintenance policy imports without dependencies from a non-repository cwd", (t) => {
   const dir = maintenanceTestDirectory(t, "import-tls-");
   mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
   writeFileSync(path.join(dir, "package.json"), "{}");
   writeFileSync(path.join(dir, "node_modules/pg/index.js"), 'throw new Error("unexpected cwd driver");');
   const modulePath = path.resolve("scripts/lib/maintenance-database-policy.mjs");
-  execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(modulePath)}); await import(${JSON.stringify(path.resolve("scripts/migration-ledger-renames.mjs"))}); const { createPgClient } = await import(${JSON.stringify(path.resolve("scripts/neon-rehearsal-rollback.mjs"))}); if (!createPgClient("postgresql://reader@database.example/app").connectionParameters.ssl.rejectUnauthorized) process.exit(1);`], { cwd: dir });
+  execFileSync(process.execPath, ["--input-type=module", "-e", `const { registerHooks } = await import("node:module"); const hook = registerHooks({ load(url, context, next) { if (url.endsWith("/neon-rehearsal-rollback.mjs")) throw Error("production imported rollback CLI"); return next(url, context); } }); await import(${JSON.stringify(modulePath)}); for (const name of ["build", "apply-production-migrations", "build-disposable-stamp-guard", "dsar-index-validity", "migration-ledger-renames"]) await import(${JSON.stringify(path.resolve("scripts"))} + "/" + name + ".mjs"); hook.deregister(); const { createPgClient } = await import(${JSON.stringify(path.resolve("scripts/neon-rehearsal-rollback.mjs"))}); if (!createPgClient("postgresql://reader@database.example/app").connectionParameters.ssl.rejectUnauthorized) process.exit(1);`], { cwd: dir });
   const source = readFileSync(modulePath, "utf8");
   assert.doesNotMatch(source, /from ["'](?!node:)|createRequire|process\.cwd/);
 });
-
 
 test("ledger and rollback preserve safe connect diagnostics before any work", async () => {
   for (const code of ["28P01", "3D000", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "ERR_TLS_CERT_ALTNAME_INVALID"]) {
@@ -414,5 +396,93 @@ test("ledger and rollback preserve safe connect diagnostics before any work", as
       });
       assert.equal(ended, 1);
     }
+  }
+});
+test("Prisma-only strict parameters survive build and apply pg consumers", async () => {
+  for (const query of ["sslaccept=strict", "uselibpqcompat=false", "sslaccept=strict&uselibpqcompat=false", "sslmode=verify-full&uselibpqcompat=true"]) {
+    for (const consumer of ["ledger", "dsar"]) {
+      const config = await driverConfig(consumer, `postgresql://reader@database.example/app?${query}`);
+      assert.equal(new pg.Client(config).ssl.rejectUnauthorized, true);
+      assert.doesNotMatch(config.connectionString, /sslaccept|uselibpqcompat/);
+    }
+  }
+  for (const query of ["sslaccept=strict&sslaccept=strict", "sslaccept=invalid", "uselibpqcompat=maybe", "uselibpqcompat=false&uselibpqcompat=true", "sslmode=require&uselibpqcompat=true"]) {
+    for (const consumer of ["ledger", "dsar"]) await assert.rejects(driverConfig(consumer, `postgresql://reader@database.example/app?${query}`));
+  }
+});
+test("TLS-only selection ignores target defaults and does not read certificate files", async () => {
+  const { sslForDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
+  const old = process.env.PGPORT; process.env.PGPORT = "invalid";
+  try {
+    assert.equal(sslForDatabaseUrl("postgresql://database.example?sslmode=verify-full&sslrootcert=missing").rejectUnauthorized, true);
+    assert.throws(() => pgConfigForDatabaseUrl("postgresql://database.example"));
+    assert.throws(() => pgConfigForDatabaseUrl("postgresql://reader@database.example/app"));
+  } finally { if (old === undefined) delete process.env.PGPORT; else process.env.PGPORT = old; }
+});
+test("sanitized TLS failures remain safe and classified on repeated wrapping", () => {
+  const safe = safeDatabaseConnectionError(Object.assign(new Error("private peer"), { code: "CERT_REVOKED" }));
+  assert.equal(safe.code, "DATABASE_TLS"); assert.equal(safeDatabaseConnectionError(safe), safe);
+});
+test("rollback validates both dialects before construction or injected connection", async () => {
+  for (const command of ["capture", "rollback"]) for (const query of ["sslmode=disable", "sslmode=verify-ca", "sslnegotiation=direct", "sslmode=bogus", "user=x&user=y"]) {
+    let calls = 0;
+    class Spy { constructor() { calls++; } async connect() { calls++; } async query() { calls++; } async end() {} }
+    const env = { DATABASE_URL: `postgresql://reader@database.example/app?${query}` };
+    for (const deps of [{ ClientImpl: Spy }, { connect: async () => { calls++; return new Spy(); } }]) {
+      await assert.rejects(rollbackMain([command], { ...deps, env, runPrisma: () => { throw new Error("unexpected Prisma"); } }));
+      assert.equal(calls, 0);
+    }
+  }
+});
+test("initializer sanitizes failed TLS connect and ends exactly once", async (t) => {
+  const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");
+  const dir = maintenanceTestDirectory(t, "initializer-connect-");
+  mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
+  const sentinel = path.join(dir, "ended");
+  writeFileSync(path.join(dir, "node_modules/pg/index.js"), `module.exports.Client = class { async connect() { throw Object.assign(new Error("private connection details"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }); } async query() { throw new Error("unexpected query"); } async end() { require("node:fs").appendFileSync(${JSON.stringify(sentinel)}, "end"); } };`);
+  await assert.rejects(readPrismaMigrationLedger("postgresql://reader@database.example/app?sslmode=verify-full", dir), error => {
+    assert.equal(error.code, "ERR_TLS_CERT_ALTNAME_INVALID"); assert.equal(error.category, "tls");
+    assert.doesNotMatch(inspect(error), /private connection|database\.example/); return true;
+  });
+  assert.equal(readFileSync(sentinel, "utf8"), "end");
+  writeFileSync(path.join(dir, "node_modules/pg/index.js"), 'module.exports.Client = class { async connect() {} async query() { return { rows: [] }; } async end() { throw Object.assign(new Error("private cleanup"), { code: "ECONNRESET" }); } };');
+  const script = `const {readPrismaMigrationLedger} = await import(${JSON.stringify(path.resolve("scripts/neon-rehearsal-initialize.mjs"))}); await readPrismaMigrationLedger("postgresql://reader@database.example/app?sslmode=verify-full", ${JSON.stringify(dir)});`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+  assert.notEqual(result.status, 0); assert.match(result.stderr, /ECONNRESET/); assert.doesNotMatch(result.stderr, /private cleanup/);
+});
+test("production apply translates deploy and both diff subprocesses before any database work", async () => {
+  const { applyProductionMigrations } = await import("./apply-production-migrations.mjs");
+  for (const query of ["sslmode=require", "sslaccept=strict", "uselibpqcompat=false"]) {
+    const calls = [];
+    await applyProductionMigrations({ databaseUrl: `postgresql://reader@ep-synthetic.neon.tech/app?${query}`, allowNonProductionHost: true,
+      renameLedger: async () => {}, verifyIndexes: async () => {}, runCommand: async (_bin, args, url) => { calls.push(args.slice(0, 2)); const parsed = new URL(url); assert.equal(parsed.searchParams.get("sslaccept"), "strict"); assert.equal(parsed.searchParams.get("sslmode"), "require"); return { code: 0, stdout: "", stderr: "" }; } });
+    assert.deepEqual(calls, [["migrate", "diff"], ["migrate", "deploy"], ["migrate", "diff"]]);
+  }
+  for (const query of ["sslmode=disable", "sslmode=verify-ca", "sslaccept=invalid", "sslmode=require&sslmode=disable", "user=x&user=y"]) {
+    let work = 0;
+    await assert.rejects(applyProductionMigrations({ databaseUrl: `postgresql://reader@ep-synthetic.neon.tech/app?${query}`, allowNonProductionHost: true, renameLedger: async () => { work++; }, runCommand: async () => { work++; throw new Error("unexpected spawn"); } }));
+    assert.equal(work, 0);
+  }
+});
+test("stamp translation uses the shared validated root certificate and target policy", async () => {
+  const { productionPrismaDatabaseUrl } = await import("./build-disposable-stamp-guard.mjs");
+  const { prismaDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
+  const input = `postgresql://reader@database.example/app?sslmode=verify-full&sslrootcert=${encodeURIComponent(path.relative(process.cwd(), policyCa))}`;
+  assert.equal(productionPrismaDatabaseUrl(input), prismaDatabaseUrl(input));
+  for (const suffix of ["&sslaccept=invalid", "&user=x&user=y", "&sslmode=require"]) assert.throws(() => productionPrismaDatabaseUrl(input + suffix));
+});
+test("shared stamp and initializer translations accept and refuse the same strict URL table", async (t) => {
+  const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");
+  const { productionPrismaDatabaseUrl } = await import("./build-disposable-stamp-guard.mjs");
+  const { prismaDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
+  const dir = maintenanceTestDirectory(t, "dialect-table-"); mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
+  writeFileSync(path.join(dir, "node_modules/pg/index.js"), 'module.exports.Client = class { constructor(c) { if(!c.ssl.rejectUnauthorized) throw Error("unverified"); } async connect() {} async query() { return { rows: [] }; } async end() {} };');
+  for (const query of ["", "&sslaccept=strict", "&uselibpqcompat=false", `&sslrootcert=${encodeURIComponent(path.relative(process.cwd(), policyCa))}`]) {
+    const url = `postgresql://reader@database.example/app?sslmode=verify-full${query}`;
+    assert.equal(productionPrismaDatabaseUrl(url), prismaDatabaseUrl(url)); assert.deepEqual(await readPrismaMigrationLedger(url, dir), []);
+  }
+  for (const query of ["&sslaccept=invalid", "&user=x&user=y", "&sslmode=require", "&sslrootcert=missing"]) {
+    const url = `postgresql://reader@database.example/app?sslmode=verify-full${query}`;
+    assert.throws(() => prismaDatabaseUrl(url)); assert.throws(() => productionPrismaDatabaseUrl(url)); await assert.rejects(readPrismaMigrationLedger(url, dir));
   }
 });

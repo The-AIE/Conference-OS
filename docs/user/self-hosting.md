@@ -234,41 +234,31 @@ Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
 from the current URL. There is no exemption variable. Preview and Development
 skip this database read; local `npm run build` does not run it.
 
-The dependency-neutral policy in `scripts/lib/maintenance-database-policy.mjs`
-is consumed by the migration ledger, rehearsal rollback, DSAR index verifier,
-disposable-stamp guard, and rehearsal initializer. The DSAR verifier checks the
-URL only when its migration prefix contains DSAR indexes. The initializer first
-seals its child URL and the stamp guard applies the stricter production rules below.
-For ledger, rollback and DSAR Node clients, omitted `sslmode` keeps `localhost`,
-`127.0.0.1`, and `::1` non-TLS for local development; other hosts verify both the
-certificate chain and the URL's DNS name or IP address. Explicit `prefer`,
-`require`, and `verify-full` require those same checks even on loopback, without
-plaintext fallback. Explicit `verify-ca` checks only the chain; `disable` disables
-TLS. Use `verify-full` to authenticate the intended server. Malformed URLs,
-conflicting target fields, duplicate TLS modes, `allow`, `no-verify`, `ssl`,
-`sslcert`, `sslkey`, `sslpassword`, `sslaccept`, and `uselibpqcompat` overrides
-are refused. URL TLS parameters are stripped before pg parses the connection,
-so they cannot replace the resolved policy. Credentials are decoded and encoded
-once, including reserved characters and literal percent escapes.
+The dependency-neutral `scripts/lib/maintenance-database-policy.mjs` serves the
+migration ledger, rehearsal rollback, DSAR index verifier,
+disposable-stamp guard, and rehearsal initializer. Connection-opening consumers validate the full target; `sslForDatabaseUrl` selects TLS without target defaults
+or certificate-file I/O. DSAR validation runs only for prefixes with DSAR indexes. Node clients verify the certificate chain and the URL's DNS name or IP address
+for remote defaults and explicit `prefer`, `require`, or `verify-full`, including
+loopback, without plaintext fallback. Omitted modes keep loopback non-TLS.
+Explicit Node `verify-ca` checks only the chain; `disable` disables TLS.
+Malformed targets, conflicting/duplicate parameters and identity bypasses refuse.
+`sslaccept=strict` and `uselibpqcompat=false` are accepted and stripped before pg;
+`uselibpqcompat=true` requires `verify-full` (the initializer still refuses it).
+Credentials, including reserved characters and literal percent escapes, round-trip.
 
-For a private CA, provide a readable PEM file and use `sslmode=verify-full`
-with `sslrootcert` set to its absolute, URL-encoded path. The server certificate
-must cover the URL's DNS name or IP address. Node clients accept roots with
-`verify-full` or `verify-ca`; omitted roots and `sslrootcert=system` use Node's
-default trust store. Production's single-root restrictions below still apply.
-Node clients support `sslnegotiation=postgres` and `direct` for TLS connections;
-`PGSSLNEGOTIATION` supplies the default only when the URL omits it. `PGSSLMODE`
-cannot replace the explicit policy. Client-certificate authentication is unsupported.
+Private CAs use a readable PEM file with `sslmode=verify-full&sslrootcert=<path>`;
+relative paths resolve before Prisma runs. Node also accepts roots with `verify-ca`
+and uses its default trust store for absent roots or `sslrootcert=system`.
+Node supports `postgres` or `direct` TLS negotiation, defaulting from
+`PGSSLNEGOTIATION`; `PGSSLMODE` cannot override policy. Client certificates are unsupported.
+Production's stricter single-root, target and environment restrictions below remain.
 
-Every Prisma subprocess launched by rehearsal capture or rollback, including
-`db pull`, `migrate diff`, and the mutating `db execute`, translates the original
-URL to `sslmode=require&sslaccept=strict`; a private `sslrootcert` becomes
-Prisma's `sslcert` pointing to the same file. Credentials and DNS/IP targets are
-preserved. These CLI calls refuse remote non-TLS, chain-only `verify-ca`, direct
-negotiation, and ambiguous or malformed settings before spawning. Loopback
-non-TLS development remains supported. Supply the original maintenance URL;
-no separate Prisma URL is required. Prisma's default trust store may differ from
-Node's; provide the same explicit private CA when both need a custom trust root.
+Build, production apply, initialization and rollback Prisma subprocesses translate
+URLs to `sslmode=require&sslaccept=strict`, mapping private roots to Prisma's
+`sslcert`. They refuse remote non-TLS, chain-only TLS, direct negotiation and
+ambiguous inputs before database work; local non-TLS development remains supported.
+Supply the original URL: no separate Prisma URL is required. Node and Prisma trust
+stores may differ; supply the same private CA when needed by both.
 
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a

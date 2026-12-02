@@ -236,3 +236,15 @@ test("production refuses IP hosts whose application identity checks differ", asy
     }
   }
 });
+
+test("production stamp accepts strict Prisma flags and refuses identity bypasses before loading", async () => {
+  for (const query of ["sslaccept=strict", "uselibpqcompat=false", "uselibpqcompat=true"]) {
+    const config = await effectiveDefaultStampConfig(`postgresql://reader@database.example/app?sslmode=verify-full&${query}`);
+    assert.equal(config.ssl.rejectUnauthorized, true);
+  }
+  for (const query of ["sslaccept=accept_invalid_certs", "sslaccept=strict&sslaccept=strict", "uselibpqcompat=maybe", "uselibpqcompat=false&uselibpqcompat=true"]) {
+    let loaded = false;
+    await assert.rejects(createDefaultStampClient(`postgresql://reader@database.example/app?sslmode=verify-full&${query}`, { loadPrismaClient: async () => { loaded = true; } }));
+    assert.equal(loaded, false);
+  }
+});

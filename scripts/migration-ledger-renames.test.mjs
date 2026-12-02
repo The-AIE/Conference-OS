@@ -382,6 +382,7 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
   });
 
   for (const [code, safeCode] of [
+    ["CERT_REVOKED", "DATABASE_TLS"],
     ["ERR_TLS_UNKNOWN", "DATABASE_TLS"],
     ["ERR_SSL_TLSV1_ALERT_UNKNOWN_CA", "DATABASE_TLS"],
     ["ERR_TLS_CERT_ALTNAME_INVALID", "ERR_TLS_CERT_ALTNAME_INVALID"],
@@ -423,7 +424,7 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     });
   }
 
-  for (const failure of ["ledger refusal", "SQL failure"]) {
+  for (const failure of ["ledger refusal", "SQL failure", "undefined SQL failure"]) {
     it(`redacts the outer ${failure} without a connection cause`, async () => {
       const url = new URL("postgresql://database.example/app");
       const username = "reader@:/%25", password = "fixture@:/%40";
@@ -434,6 +435,7 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
       class FailingClient {
         async connect() {}
         async query(sql, params) {
+          if (failure === "undefined SQL failure" && sql.includes("FOR UPDATE")) return Promise.reject();
           if (failure === "SQL failure" && sql.includes("FOR UPDATE")) {
             throw Object.assign(new Error(`SQL failed for ${url}; ${username}; ${password}; ${url.username}; ${url.password}`), {
               code: "23505", detail: "private query value",
@@ -449,6 +451,8 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
           assert.equal(Object.hasOwn(error, "cause"), false);
           if (failure === "SQL failure") {
             assert.equal(error.message, "Migration ledger rename preflight failed: SQL failed for [REDACTED_DATABASE_URL]; [REDACTED]; [REDACTED]; [REDACTED]; [REDACTED]");
+          } else if (failure === "undefined SQL failure") {
+            assert.equal(error.message, "Migration ledger rename preflight failed: undefined");
           } else {
             assert.match(error.message, /^Migration ledger rename preflight failed: Refusing to rename/);
             assert.match(error.message, /both names are already recorded/);

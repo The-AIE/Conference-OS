@@ -107,34 +107,21 @@ import {
 } from "./schema-diff-guard.mjs";
 
 /**
- * Resolve the repository driver first; only copied trusted verifiers fall back
- * to the installed rehearsal workspace (cwd after npm ci). The workflow copies this helper into
- * $RUNNER_TEMP so a PR cannot edit the verifier; $RUNNER_TEMP has no
- * node_modules. Fail closed if neither cwd nor the script location can
- * resolve the package.
+ * In scripts/, load only this checkout's installed pg. A runner-temp copy loads
+ * only the current rehearsal workspace's node_modules/pg, never an ancestor.
+ * Absolute package loading prevents Node's upward dependency search.
  */
-function loadPgModule(packageName) {
-  const errors = [];
-  const froms = [fileURLToPath(import.meta.url)];
-  const cwdPkg = path.join(process.cwd(), "package.json");
-  if (fs.existsSync(cwdPkg)) {
-    froms.push(cwdPkg);
+function loadPg() {
+  const directory = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.basename(directory) === "scripts" ? path.dirname(directory) : process.cwd();
+  try {
+    return createRequire(path.join(root, "package.json"))(path.join(root, "node_modules/pg"));
+  } catch {
+    throw new Error("Unable to load the workspace database driver (fail closed).");
   }
-  for (const from of froms) {
-    try {
-      return createRequire(from)(packageName);
-    } catch (err) {
-      errors.push(
-        `${from}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
-  throw new Error(
-    `unable to load database driver (fail closed): ${errors.join("; ") || "no resolve candidates"}`
-  );
 }
 
-const pg = loadPgModule("pg");
+const pg = loadPg();
 // PR tree as input: cwd is the rehearsal workspace after PR checkout.
 const repositoryRoot = process.cwd();
 
@@ -2855,6 +2842,8 @@ export async function main(argv, deps = {}) {
   }
 
   const databaseUrl = requireDatabaseUrl(env);
+  // Both consumers must accept the target before any injected or real connection.
+  prismaDatabaseUrl(databaseUrl);
   let query;
   let end = async () => {};
   if (deps.connect) {

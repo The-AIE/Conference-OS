@@ -179,7 +179,7 @@ export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
   } catch (error) {
     throw new Error(
       `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`,
-      error === connectFailure ? { cause: connectFailure } : undefined
+      connectFailure !== undefined && error === connectFailure ? { cause: connectFailure } : undefined
     );
   } finally {
     if (typeof client.end === "function") {

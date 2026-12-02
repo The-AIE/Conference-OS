@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-
 const consumers = ["build-disposable-stamp-guard.mjs", "dsar-index-validity.mjs", "migration-ledger-renames.mjs", "neon-rehearsal-initialize.mjs", "neon-rehearsal-rollback.mjs"];
 function inventory(sources) {
   const actual = Object.entries(sources).filter(([, source]) => /new (?:pg\.)?(?:Client|ClientImpl|Pool)\s*\(|pgConfigForDatabaseUrl/.test(source)).map(([file]) => file).sort();
@@ -40,4 +39,21 @@ test("documentation guard refuses retained contradictory claims including wrappe
   const text = readFileSync("docs/DEPLOYMENT.md", "utf8");
   for (const oldClaim of ["Both maintenance clients", "two Node `pg` maintenance clients", "DNS targets also\nverify hostnames", "use a separate Prisma config"])
     assert.throws(() => assertGuide(`${text}\n${oldClaim}`, "negative fixture"));
+});
+const prismaBoundaries = {
+  "build.mjs": ["validatedPrismaDatabaseUrl(databaseUrl)", "readSchemaDiff(prismaDatabaseUrl, runCommand)", '["migrate", "deploy"], prismaDatabaseUrl)'],
+  "apply-production-migrations.mjs": ["const prismaUrl = prismaDatabaseUrl(databaseUrl)", "readSchemaDiff(prismaUrl, runCommand, driftTarget)", '["migrate", "deploy"], prismaUrl)', "SHADOW_DATABASE_URL: prismaDatabaseUrl(process.env.SHADOW_DATABASE_URL)"],
+  "neon-rehearsal-rollback.mjs": ["DATABASE_URL: prismaDatabaseUrl(requireDatabaseUrl(sourceEnv))"],
+  "neon-rehearsal-initialize.mjs": ["prisma: prismaDatabaseUrl(original)", "databaseUrl: sealed.prisma"],
+};
+function prismaInventory(sources) {
+  for (const [file, boundaries] of Object.entries(prismaBoundaries)) {
+    assert.match(sources[file], /import \{[^}]*prismaDatabaseUrl[^}]*\} from ["']\.\/lib\/maintenance-database-policy\.mjs["']/);
+    for (const boundary of boundaries) assert.ok(sources[file].includes(boundary), `${file}: ${boundary}`);
+  }
+}
+test("Prisma spawn inventory binds build apply rollback and initialization to the validated dialect", () => {
+  const original = sources(); prismaInventory(original);
+  for (const [file, boundaries] of Object.entries(prismaBoundaries)) for (const boundary of boundaries)
+    assert.throws(() => prismaInventory({ ...original, [file]: original[file].replaceAll(boundary, "unvalidatedUrl") }));
 });
