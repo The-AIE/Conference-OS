@@ -63,11 +63,14 @@ describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getD
       expect(await db.venue.findUniqueOrThrow({ where: { id: offsite.id } })).toMatchObject({ city: 'Example City', state: 'EX', zip: '00000', emergencyContact: 'Reception desk, +1 202 555 0142 (answers on the second ring, always)' }); expect(await db.venue.findUniqueOrThrow({ where: { id: unrelated.id }, include: { rooms: true } })).toEqual(unrelated);
     }
   }, 120_000);
-  it('removes only the unreferenced legacy seed hall left beside a current hall', async () => {
+  it('preserves an unstamped legacy hall beside a current seed hall', async () => {
     const db = getDb().client; const jam = await db.event.findUniqueOrThrow({ where: { slug: 'ai-space-jam' } }); const rooms = await db.room.findMany({ where: { venueId: jam.venueId! } });
     const orphan = await db.venue.create({ data: { name: 'Orbital Assembly Hall', address: '1 Agent Concourse', city: 'Raleigh', state: 'NC', zip: '27601', wifiNetwork: 'AI-Space-Jam-Demo', rooms: { create: rooms.map(({ name, roomType, capacity, floor }) => ({ name, roomType, capacity, floor })) } } });
-    await seedAiSpaceJamDatabase();
-    expect(await db.venue.findUnique({ where: { id: orphan.id } })).toBeNull(); expect(await db.room.count({ where: { venueId: orphan.id } })).toBe(0); expect((await db.event.findUniqueOrThrow({ where: { id: jam.id } })).venueId).toBe(jam.venueId);
+    const snapshot = () => db.venue.findUnique({ where: { id: orphan.id }, include: { rooms: { orderBy: { id: 'asc' }, include: { sessions: true, tracks: true } }, events: true, boothLayouts: true } }); const before = Buffer.from(JSON.stringify(await snapshot()));
+    for (let run = 0; run < 2; run++) {
+      await seedAiSpaceJamDatabase();
+      expect(Buffer.from(JSON.stringify(await snapshot())).equals(before)).toBe(true); expect(await db.room.count({ where: { venueId: orphan.id } })).toBe(6); expect((await db.event.findUniqueOrThrow({ where: { id: jam.id } })).venueId).toBe(jam.venueId);
+    }
   }, 120_000);
   it('reuses legacy CSV layouts and preserves booth identities across two applies', async () => {
     const db = getDb().client; const event = await db.event.findUniqueOrThrow({ where: { slug: 'example-conf-2027' } });

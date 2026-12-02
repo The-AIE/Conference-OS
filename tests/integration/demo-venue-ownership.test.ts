@@ -63,11 +63,12 @@ describe.each(['Mission Assembly Hall', 'The Heart of Gold'])('%s ownership', (n
   });
 });
 describe.each([
+  ['ai-space-jam', 'Orbital Assembly Hall', 'AI-Space-Jam-Demo'],
   ['ai-space-jam', 'Mission Assembly Hall', 'AI-Space-Jam-Demo'],
   ['ai-space-jam', 'The Heart of Gold', 'HeartOfGold-Guest'],
   [DEMO_EVENT_SLUG, DEMO_VENUE_NAME, 'ConferenceOS-Demo'],
   ['orbital-summit-2026', 'Lanternwake Orbital Habitat', 'Lanternwake-Guest'],
-])('%s empty operator venue %s', (slug, name, wifiNetwork) => {
+])('%s operator venue %s', (slug, name, wifiNetwork) => {
   describeWithPostgres('requires positive seed provenance (#541)', (getDb) => {
     beforeAll(async () => {
       vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -76,22 +77,25 @@ describe.each([
       await getDb().client.organization.create({ data: { name: 'Example Organizer' } });
     });
     afterAll(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
-    it('preserves an empty matching operator venue byte-for-byte and unattached across initial seed and rerun', async () => {
-      const db = getDb().client, offsite = name === 'The Heart of Gold';
+    it('preserves a matching operator venue byte-for-byte and unattached across initial seed and rerun', async () => {
+      const db = getDb().client, offsite = name === 'The Heart of Gold', legacy = name === 'Orbital Assembly Hall';
+      const fixtureName = legacy ? 'Mission Assembly Hall' : name;
       const operator = await db.venue.create({ data: {
+        rooms: legacy ? { create: ['Main Stage — Mission Deck', 'Breakout A — Agentic Ops', 'Breakout B — Logistics Bay', 'Breakout C — Concierge Lounge', 'Workshop Lab — Agent Garage', 'Keynote Overflow'].map((name) => ({ name })) } : undefined,
         name, wifiNetwork, address: offsite ? '42 Improbability Drive' : 'Operator address',
         city: 'Operator City', state: 'ZZ', zip: '99999', country: 'CA', website: 'https://operator.example.invalid', mapUrl: 'https://maps.example.invalid/operator', parkingInfo: 'Operator parking', accessibilityInfo: 'Operator access', wifiPassword: 'operator-fixture-only', emergencyContact: 'Operator reception', floorPlanUrl: '/operator.svg', floorPlanUrls: ['/operator.svg'],
       } });
-      const snapshot = async () => Buffer.from(JSON.stringify(await db.venue.findUniqueOrThrow({ where: { id: operator.id }, include: { rooms: true, events: true, boothLayouts: true } }))); const before = await snapshot();
+      const snapshot = async () => Buffer.from(JSON.stringify(await db.venue.findUnique({ where: { id: operator.id }, include: { rooms: { orderBy: { id: 'asc' }, include: { sessions: true, tracks: true } }, events: true, boothLayouts: true } }))); const before = await snapshot();
       let identity: string | undefined;
       for (let run = 0; run < 2; run++) {
         if (slug === 'ai-space-jam') await seedAiSpaceJamDatabase();
         else if (slug === DEMO_EVENT_SLUG) await seedDemoDataset(db);
         else await seedOrbitalSummitDatabase();
-        expect((await snapshot()).equals(before)).toBe(true); const event = await db.event.findUniqueOrThrow({ where: { slug } });
+        expect((await snapshot()).equals(before), `operator snapshot changed after seed run ${run + 1}`).toBe(true); const event = await db.event.findUniqueOrThrow({ where: { slug } });
         const id = offsite ? (await db.session.findFirstOrThrow({ where: { eventId: event.id, room: { name: 'The Improbability Lounge' } }, include: { room: true } })).room!.venueId : event.venueId!; expect(id).not.toBe(operator.id);
         if (run === 0) identity = id;
-        expect(id).toBe(identity); expect(await db.venue.count({ where: { name } })).toBe(2); expect(await db.venue.findUniqueOrThrow({ where: { id } })).toMatchObject({ name, state: 'EX', zip: '00000' });
+        expect(id).toBe(identity); expect(await db.venue.count({ where: { name } })).toBe(legacy ? 1 : 2); expect(await db.venue.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: fixtureName, state: 'EX', zip: '00000' });
+        if (legacy) { expect(await db.venue.findUniqueOrThrow({ where: { id } })).toMatchObject({ address: '1 Agent Concourse', city: 'Example City', website: 'https://mission-assembly-hall.example.invalid' }); expect(await db.venue.count({ where: { name: fixtureName } })).toBe(1); expect(await db.room.count({ where: { venueId: id } })).toBe(6); }
       }
     }, 120_000);
   });

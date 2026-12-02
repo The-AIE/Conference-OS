@@ -146,7 +146,7 @@ sample booths. Plaza is floor 1 (display order 0), and Loft is floor 2 (display 
 Use venue-approved plans and inventory for a real event. The community Triangle
 map's orange diamond is an illustrative **Regional hub**, offset from town markers so their click targets remain clear.
 
-Space Jam refreshes its known legacy venue and offsite contact details in place. It removes a duplicate legacy hall only when its six seed rooms and venue have no references; unrelated operator venues remain unchanged.
+Space Jam refreshes legacy venues only with seed-stamped ownership and no operator references. A matching name, Wi-Fi network, or set of room names does not prove ownership; unreferenced lookalikes remain unchanged while the seed creates and reuses a separate fictional venue.
 
 AI Space Jam and Orbital Summit display reserved fictional `.example.invalid` contacts and sponsor links, and accept them when saving their demo records. This exception requires demo mode, the matching event slug, and server-owned seed provenance. Ordinary events continue to reject and hide placeholder contacts. Configure real contacts before using an event for a live conference.
 
