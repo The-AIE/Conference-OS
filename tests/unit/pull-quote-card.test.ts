@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     sessionPullQuote: { findFirst: mocks.findFirst },
-    event: { findUnique: mocks.eventFindUnique },
+    // All event fixtures here are published; individual fixtures supply visibility/password.
+    event: { findUnique: async (...args: unknown[]) => { const row = await mocks.eventFindUnique(...args); return row && { status: 'PUBLISHED', ...row }; } },
   },
 }));
 
@@ -144,6 +145,7 @@ describe('quote-card OG route', () => {
     mocks.fetch.mockReset();
     vi.stubGlobal('fetch', mocks.fetch);
     process.env.NEXT_PUBLIC_APP_URL = 'https://events.example';
+    process.env.EVENT_ACCESS_SECRET = 'unit-signing-key';
   });
 
   afterEach(() => {
@@ -208,11 +210,11 @@ describe('quote-card OG route', () => {
     mocks.findFirst.mockResolvedValue({ id: 'quote-one', quoteText: 'Published quote', status: 'PUBLISHED', session: { speakerName: 'Speaker', isPublished: true }, event: { slug: 'event-one', name: 'Event' } });
     mocks.fetch.mockImplementation(async (url: URL, init: RequestInit) => getQuoteCardData(new NextRequest(url, { headers: init.headers })));
     const name = eventAccessCookieName('event-one');
-    const cookie = `${name}=${issueEventAccessToken('event-one')}`;
+    const cookie = `${name}=${issueEventAccessToken('event-one', 'stored-hash')}`;
     const response = await getQuoteCard(new NextRequest('https://events.example/api/og/quote-card?eventSlug=event-one&quoteId=quote-one', { headers: { cookie: `${cookie}; unrelated=value` } }));
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
-    expect(mocks.fetch.mock.calls[0][1].headers).toEqual({ Cookie: cookie });
+    expect(mocks.fetch.mock.calls[0][1].headers).toEqual({ cookie });
   });
 
   it('never trusts request host for data fetch', async () => {

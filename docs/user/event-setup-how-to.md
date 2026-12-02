@@ -33,8 +33,8 @@ dates, timezone, event type, format, and whether a venue already exists.
    short, stable slug; changing it later changes the public route.
 4. Add the description, start date, and end date.
 5. Choose the event type and **In person**, **Virtual**, or **Hybrid** format.
-6. Keep the status at **Draft** while setup is incomplete. Use **Coming Soon**
-   only when the public preview is intentional.
+6. Keep the status at **Draft** while setup is incomplete. **Coming Soon**
+   also stays closed to anonymous visitors; publish to open public pages.
 7. Select an existing venue if appropriate, then create the event.
 8. Confirm that the workspace header shows the correct event before continuing.
 
@@ -59,6 +59,16 @@ not have to be changed together.
 Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
+
+Event content requires publication/completion plus public visibility or an unlock; staff also have access. Otherwise missing/unpublished/passwordless-private events and unmapped domains return empty, non-cacheable 404s. Shipped assets stay public; password forms omit branding and trackers.
+
+Exact capabilities retain service checks in all statuses; neighbors stay locked. Capability documents omit chrome/trackers and reload on entry/exit. Tokenless group registration retains the full shell; **View Schedule** restores it after group management. Signed-in karma links use registration IDs, never bearers; confirmation checks ownership.
+
+**Group-order links lack expiry, revocation and order-state admission checks; seat-claim expiry is separate. Reports lack expiry/revocation checks and expiresAt.** Media-resource, directory-connect and embed tokens lack expiry checks.
+
+Unsubscribe/webhook checks are separate. Unpublished events deny registration, volunteering, save-the-date/notify and demo pages despite unlocks. Media, media-partner and scholarship application IDs/delivery flags are not capabilities.
+
+Rotation invalidates unlocks. Enabled password limiting allows 10 attempts/event/address/15 minutes, using shared DB buckets in production and memory locally/tests/previews. Outside development, set EVENT_ACCESS_SECRET, NEXTAUTH_SECRET or CLERK_SECRET_KEY.
 
 ## Receive registration and CFP emails
 

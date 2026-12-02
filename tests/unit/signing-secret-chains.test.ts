@@ -6,7 +6,8 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { issuePreferenceToken } from '@/lib/comm-preferences';
 import { issueConfirmationToken } from '@/lib/confirmation-token';
-import { issueEventAccessToken } from '@/lib/event-access';
+import { issueEventAccessToken as issuePasswordToken } from '@/lib/event-access';
+const issueEventAccessToken = (slug: string, now: number, env: NodeJS.ProcessEnv) => issuePasswordToken(slug, 'password-hash', now, env);
 import { issueCfpReviewerInviteToken, issueCfpReviewerSessionToken } from '@/lib/cfp-reviewer-invite';
 import { signSupportChatOwnership } from '@/lib/support-chat-session';
 import { issueTestModeToken } from '@/lib/test-mode-server';
@@ -47,10 +48,11 @@ it.each(chains)('%s uses the ordered secret chain in every environment (#534)', 
       const configured = Object.fromEntries(keys.map((key, i) => [key, i < start ? ' ' : randomBytes(32).toString('base64url')]));
       const input = { ...env, ...configured };
       if (start === keys.length && !fallback) { expect(issue(input)).toBeNull(); continue; }
-      if (start === keys.length && production) { expect(() => issue(input)).toThrow(keys[0]); continue; }
+      if (start === keys.length && (production || (name === 'event access' && env.NODE_ENV !== 'development'))) { expect(() => issue(input)).toThrow(keys[0]); continue; }
       const token = issue(input)!;
       const [body, signature] = name === 'custom domain' ? ['custom-domain|event|example.org', token] : token.split('.');
-      const expected = createHmac('sha256', configured[keys[start]] ?? fallback).update(body).digest('base64url');
+      const secret = configured[keys[start]] ?? fallback;
+      const expected = createHmac('sha256', name === 'event access' ? createHmac('sha256', secret).update('password-hash').digest('base64url') : secret).update(body).digest('base64url');
       expect(signature).toBe(name === 'custom domain' ? expected.slice(0, 32) : expected);
     }
     if (production) expect(() => assertSigningSecrets(env)).toThrow('NEXTAUTH_SECRET');
