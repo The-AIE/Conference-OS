@@ -13,8 +13,8 @@
 >   308-redirects (`next.config.ts`).
 > - Documents a `NetworkingProfile` model with **zero matches** in
 >   `prisma/schema.prisma`.
-> - Documents **seven REST endpoint families with no route handler**, plus
->   `/api/comms/schedule` and `/api/reports/daily`, which do not exist.
+> - Documents **seven REST endpoint families** with no route handler.
+> `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` are removed routes; scheduled work uses Inngest.
 > - Quotes a `vercel.json` cron block verbatim — `vercel.json` has no `crons`
 >   key. Scheduled work runs on Inngest.
 > - Its env table lists variables absent from `.env.example`, including
@@ -79,7 +79,7 @@
    - [UploadThing File Uploads](#uploadthing-file-uploads)
    - [Beehiiv Newsletter Sync](#beehiiv-newsletter-sync)
    - [Resend Transactional Email](#resend-transactional-email)
-9. [Cron Jobs & Automation](#9-cron-jobs--automation)
+9. [Scheduled Jobs & Automation](#9-scheduled-jobs--automation)
 10. [Deployment](#10-deployment)
     - [Vercel Deployment Steps](#vercel-deployment-steps)
     - [Environment Variable Checklist](#environment-variable-checklist)
@@ -128,8 +128,6 @@ conference-os/
       api/
         v1/                # REST API (API key auth)
         webhooks/stripe/   # Stripe webhook handler
-        comms/schedule/    # Cron: scheduled comms
-        reports/daily/     # Cron: daily reports
         support/chat/      # AI support agent endpoint
         docs/              # API documentation
         events/[eventSlug]/tickets/validate-discount/ # Discount validation
@@ -169,7 +167,7 @@ Next.js route groups (parenthesized folder names) organize the app without affec
 
 1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes. Public routes and API routes are explicitly excluded from Clerk protection.
 2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. The token is SHA-256 hashed and matched against the `ApiKey` table. Scopes are checked per-endpoint.
-3. **Cron endpoints** -- Protected by `CRON_SECRET` compared using `crypto.timingSafeEqual`.
+3. **Scheduled work** -- Inngest invokes registered functions through the Inngest route.
 4. **Stripe webhooks** -- Signature verification using `stripe.webhooks.constructEvent`.
 
 ### Database Design Philosophy
@@ -780,8 +778,6 @@ The middleware (`src/middleware.ts`) uses Clerk's `createRouteMatcher` to define
 - `/api/v1(.*)` (uses API key auth instead)
 - `/api/support/chat`
 - `/api/webhooks/stripe`
-- `/api/comms/schedule`
-- `/api/reports/daily`
 - `/api/docs`
 - `/reports/(.*)` (token-gated)
 - `/checkin/(.*)` (kiosk mode)
@@ -1652,54 +1648,11 @@ All transactional emails (comms, reports, blasts) are sent via Resend. Requires 
 
 ---
 
-## 9. Cron Jobs & Automation
+## 9. Scheduled Jobs & Automation
 
-Defined in `vercel.json`:
-
-```json
-{
-  "crons": [
-    { "path": "/api/comms/schedule", "schedule": "0 7 * * *" },
-    { "path": "/api/reports/daily", "schedule": "0 8 * * *" }
-  ]
-}
-```
-
-### Scheduled Comms (`/api/comms/schedule`)
-
-**Schedule:** Daily at 7:00 AM UTC.
-
-Finds all `SpeakerComm` records with `status: "SCHEDULED"` and `scheduledFor <= now`, sends them via Resend, and updates their status to `SENT` or `FAILED`.
-
-**Auth:** Protected by `CRON_SECRET` using timing-safe comparison.
-
-**Response:** `{ processed: 5, sent: 4, failed: 1, timestamp: "..." }`
-
-### Daily Reports (`/api/reports/daily`)
-
-**Schedule:** Daily at 8:00 AM UTC.
-
-1. Finds all published events that haven't ended yet.
-2. For each event, generates a `DAILY_UPDATE` report.
-3. Emails the report to all prior `DAILY_UPDATE` recipients (determined from existing `PromoterReport` records).
-4. Falls back to `ADMIN_EMAIL` env var if no prior recipients exist.
-5. Creates a `PromoterReport` record with a unique token for web viewing.
-
-**Auth:** Protected by `CRON_SECRET` using timing-safe comparison.
-
-### Manual Trigger
-
-Both cron endpoints can be triggered manually:
-
-```bash
-# Scheduled comms
-curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
-  https://your-app.vercel.app/api/comms/schedule
-
-# Daily reports
-curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
-  https://your-app.vercel.app/api/reports/daily
-```
+Scheduled work uses Inngest functions registered through `src/app/api/inngest/route.ts`.
+There are no current Vercel Cron routes or manual `CRON_SECRET` triggers.
+See [`GETTING_STARTED.md`](./GETTING_STARTED.md) for local and hosted Inngest setup.
 
 ---
 
@@ -1709,10 +1662,12 @@ curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
 
 1. Push to the connected Git repository (or use `vercel deploy`).
 2. Set all environment variables in the Vercel dashboard (see checklist below).
-3. Run `npx prisma migrate deploy` during the build step (or use a build command override).
-4. Configure cron jobs by ensuring `vercel.json` is in the repo root.
+3. Keep the repository build command; do not replace it with a raw migration command.
+4. Configure Inngest for scheduled and background work.
 5. Set up Stripe webhook endpoint: `https://your-domain.vercel.app/api/webhooks/stripe`.
 6. Configure Clerk URLs if using custom domains.
+
+Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 
 ### Environment Variable Checklist
 
@@ -1803,7 +1758,7 @@ Conference OS employs defense in depth across multiple layers:
 1. **Authentication layer** -- Clerk handles user identity. Protected routes enforce sign-in via middleware.
 2. **Authorization layer** -- Role-based access control via `requireRole()`. Every server action checks the caller's role.
 3. **API layer** -- Scoped API keys with SHA-256 hashing. Keys are event-scoped to prevent cross-tenant access.
-4. **Webhook layer** -- Stripe webhooks use signature verification. Cron endpoints use timing-safe secret comparison.
+4. **Webhook layer** -- Stripe webhooks use signature verification; Inngest owns scheduled job invocation.
 5. **Data layer** -- Event-scoped queries ensure users only access their own data. API key event scoping is enforced at the query level.
 
 ### API Key Management
@@ -1842,9 +1797,5 @@ Indexed on `[eventId, createdAt]` and `[performedBy]` for efficient querying.
 - Calls `stripe.webhooks.constructEvent(body, signature, STRIPE_WEBHOOK_SECRET)`.
 - Returns 400 on signature mismatch.
 
-**Cron endpoints** (`/api/comms/schedule`, `/api/reports/daily`):
-- Extracts the `Authorization` header.
-- Compares against `CRON_SECRET` using `crypto.timingSafeEqual` to prevent timing attacks.
-- Returns 401 on mismatch.
-
-Both patterns ensure that only Vercel (for crons) or Stripe (for webhooks) can trigger these endpoints, even though they are publicly accessible URLs.
+Scheduled and background work is dispatched through Inngest rather than public cron endpoints.
+Stripe webhook verification remains independent of that job system.

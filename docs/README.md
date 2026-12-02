@@ -86,9 +86,9 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 
 | Question | Answer | Proof |
 |---|---|---|
-| How does schema reach a deployed environment? | `prisma migrate deploy`, from committed `prisma/migrations/` | `scripts/build.mjs` |
+| How does schema reach Production? | Reviewed `production-migrate` workflow applies committed `prisma/migrations/` | `.github/workflows/production-migrate.yml` |
 | Is `prisma db push` ever correct here? | **No.** Never reintroduce it | `scripts/build.mjs` (comment above the apply call) |
-| How do deployments apply schema changes? | `prisma migrate deploy` of the committed history. The push-based path was retired before publication (pre-publication #89) | `scripts/build.mjs` |
+| How do nonproduction deployments apply schema changes? | Eligible builds apply committed migrations only when the target host is not protected | `scripts/build.mjs` |
 | Which database? | Neon Postgres, pooled, `sslmode=require`. Not Supabase | `.env.example` |
 | What port does `npm run dev` use? | **3111** | `package.json` |
 | What is the admin route prefix? | `/organizer`. `/admin` 308-redirects | `next.config.ts` |
@@ -101,6 +101,8 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 | How is scheduled work run? | Inngest. `vercel.json` has no `crons` key | `src/app/api/inngest/route.ts` |
 | Where is the developer API contract? | `docs/api/` + `src/lib/api-surface.ts` + `GET /api/docs?manifest=openapi` | issue #724 |
 | Where is the canonical checkout? | Machine-local; run `git rev-parse --show-toplevel` | — |
+
+Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 
 ## Archive
 

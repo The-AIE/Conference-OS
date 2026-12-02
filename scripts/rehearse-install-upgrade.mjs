@@ -468,9 +468,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   let deploymentUrl = null;
   try {
     run("git", ["worktree", "add", "--detach", tmp, sha], { timeout: 120_000 });
-    // Bind via link --project in this cwd, then deploy. Do not pass --project
-    // to deploy: Vercel CLI v50.x (fleet unpinned) rejects it as unknown;
-    // -p on deploy is --public, not a project id.
+    // Bind via link --project in this cwd, then deploy in the same cwd.
+    // Keep -p, --public, and --project off deploy argv regardless of the
+    // installed CLI version's aliases.
     run(
       "vercel",
       [

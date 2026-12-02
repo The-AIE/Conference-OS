@@ -13,11 +13,11 @@
  * link and without a project id. A checkout whose path segment is a generic
  * name like `repo` produces exactly that project name.
  *
- * Binding is not a flag on `vercel deploy`. Fleet Vercel CLI v50.x rejects
- * `--project` on deploy (`unknown or unexpected option`); `-p` there is
- * `--public`. The version-stable bind is:
+ * The version-stable bind is:
  *   1. `vercel link --yes --project <id>` (or `VERCEL_PROJECT_ID` in env)
  *   2. `vercel deploy` in the same working directory (uses `.vercel/project.json`)
+ * Deploy argv must omit `-p`, `--public`, and `--project`; the repository does
+ * not rely on an unpinned CLI version's flag aliases for project selection.
  *
  * This guard fails in-repo patterns that would auto-create:
  *   1. `actions/checkout` with a generic `path:` (`repo`, `tmp`, …)

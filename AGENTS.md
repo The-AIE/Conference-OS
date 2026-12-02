@@ -154,10 +154,7 @@ See [`docs/testing-strategy.md`](docs/testing-strategy.md).
   `prisma/migrations/<timestamp>_<change>/` directory.
 - **Never edit or delete an applied migration.** Corrections are new,
   follow-up migrations (`scripts/migration-immutability-guard.mjs` flags edits).
-- **Do not reintroduce `prisma db push`.** Deployed environments apply the committed
-  history with `prisma migrate deploy`; the build's schema guard
-  (`scripts/build.mjs`, `scripts/schema-diff-guard.mjs`) refuses non-additive
-  drift, and CI checks that replaying the migrations matches `schema.prisma`.
+- **Do not reintroduce `prisma db push`.** Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow. CI also checks that replaying the migrations matches `schema.prisma`.
 - One schema change per PR. Schema PRs fill in the
   [migration safety checklist](docs/release-architecture/migration-safety-checklist.md).
 

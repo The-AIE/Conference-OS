@@ -1,12 +1,6 @@
 # Pinned-install upgrade runbook
 
-This runbook covers the repository's legacy `ata` install key because the
-upgrade scripts still expose that key. It does not identify a customer,
-production domain, hosting account, database endpoint, or the kind of records
-stored by any deployment.
-
-Use this only for an install present in `config/install-database-map.json`.
-Hosted-service access and production promotion remain operator actions.
+This runbook covers the repository's legacy `ata` install key because upgrade scripts still expose it. It does not identify a customer, production domain, hosting account, database endpoint, or record type. Use it only for an install in `config/install-database-map.json`; hosted-service access and Production promotion remain operator actions.
 
 - The seed and purge scripts use shared production-host checks. Those
   checks refuse a production fingerprint unless `SEED_FORCE` is exactly
@@ -21,26 +15,17 @@ Hosted-service access and production promotion remain operator actions.
 - The target commit is reviewed and passes the repository gates.
 - The install map contains the intended install and controlled apply branch.
 - A separate nonproduction database is available for rehearsal.
-- Provider credentials are supplied at runtime and are not written to files or
-  command history.
-- The operator has read
-  [`tenant-upgrade-pipeline.md`](./tenant-upgrade-pipeline.md) and
-  [`pinned-install-promotion.md`](./pinned-install-promotion.md).
+- Provider credentials are supplied at runtime and are not written to files or command history.
+- The operator has read [`tenant-upgrade-pipeline.md`](./tenant-upgrade-pipeline.md) and [`pinned-install-promotion.md`](./pinned-install-promotion.md).
 
-The repository consistency guard expects this ignored-build fixture. It builds
-production deployments and rehearsal branches under `ata/*`, while skipping
-other previews.
+The repository consistency guard expects this ignored-build fixture. It builds Production deployments and rehearsal branches under `ata/*` while skipping other previews.
 
 <!-- ata-preview-rule:conference-os-ata -->
 ```sh
 if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi
 ```
 
-Verify the checked-in copies agree:
-
-```bash
-node scripts/ata-preview-rule.mjs
-```
+Verify the checked-in copies with `node scripts/ata-preview-rule.mjs`.
 
 ## 2. Rehearse the exact commit
 
@@ -50,35 +35,26 @@ Start with a dry run:
 node scripts/rehearse-install-upgrade.mjs ata <target-sha> --dry-run
 ```
 
-Then create a named rehearsal when an operator has supplied the required
-provider access:
+When an operator has supplied the required provider access, create a named rehearsal:
 
 ```bash
 node scripts/rehearse-install-upgrade.mjs ata <target-sha> --name <name>
 ```
 
-The command uses an `ata/*` branch, resolves the preview deployment's database,
-and checks that the rehearsal is isolated from every protected production
-fingerprint. Stop if database identity cannot be proven.
+The command uses an `ata/*` branch, resolves the Preview deployment's database, and checks that the rehearsal is isolated from every protected production fingerprint. Stop if database identity cannot be proven.
 
 During the rehearsal:
 
 1. Confirm migration history is consistent with `prisma/migrations/`.
-2. Run the additive drift check and `prisma migrate deploy` on the rehearsal
-   database only.
-3. Exercise sign-in, the changed workflow, and any affected integration in a
-   non-contacting test mode.
-4. Record the exact commit and pass/fail evidence without recording endpoints,
-   record contents, or credentials.
+2. Run the additive drift check and `prisma migrate deploy` on the rehearsal database only.
+3. Exercise sign-in, the changed workflow, and affected integrations in a non-contacting test mode.
+4. Record the exact commit and pass/fail evidence without endpoints, record contents, or credentials.
 
-Delete or retire temporary provider resources through the provider's normal
-operator process after evidence is captured.
+Delete or retire temporary provider resources through the provider's normal operator process after evidence is captured.
 
 ## 3. Rehearsal cleanup and CLI fallback
 
-Use [tenant upgrade pipeline §1](./tenant-upgrade-pipeline.md#1-resolve-a-deployments-database_url)
-for credential resolution. It handles sensitive Production pull, sensitive
-Preview pull, and CLI deploy with no branch env override:
+Use [tenant upgrade pipeline §1](./tenant-upgrade-pipeline.md#1-resolve-a-deployments-database_url) for credential resolution. It handles sensitive Production pull, sensitive Preview pull, and CLI deploy with no branch env override:
 
 ```bash
 set -eu
@@ -94,17 +70,9 @@ test -n "$actual_host"
 test "$actual_host" = "$expected_host"
 ```
 
-The detached worktree binds the fallback to the reviewed commit, and `vercel
-link` binds it to the intended project and team. `vercel deploy` does not accept
-`--project`; run it from that linked directory with the intended scope. On
-deploy `-p` means `--public`, not project selection, so never use it to choose
-the project.
-This is the delayed-webhook workaround; never change build rules or promote that Preview.
-Accept evidence only when the deployment's actual database host matches the
-host resolved before deployment. A protected Production fingerprint withholds
-the URL and exits 2 unless `--allow-protected` is set; an unrecognized host is
-printed. Afterward, record sanitized evidence and delete the deployment,
-database branch, and detached worktree.
+The detached worktree binds the fallback to the reviewed commit; `vercel link` binds the intended project and team. Run deploy from that same linked directory and scope. Deploy must never receive `-p`, `--public`, or `--project`; project selection belongs only on the preceding link command. This invariant does not depend on an unpinned CLI's version-specific aliases.
+
+This is the delayed-webhook workaround; never change build rules or promote that Preview. Accept evidence only when the deployment's actual database host matches the host resolved before deployment. A protected Production fingerprint withholds the URL and exits 2 unless `--allow-protected` is set; an unrecognized host is printed. Afterward, record sanitized evidence and delete the deployment, database branch, and detached worktree.
 
 ## 4. Promote
 
@@ -114,9 +82,7 @@ Preview the promotion first:
 node scripts/promote-install.mjs --site ata --target <tag-or-sha> --dry-run
 ```
 
-Promotion must use the same commit that passed rehearsal. Follow the prompts in
-[`pinned-install-promotion.md`](./pinned-install-promotion.md), including its
-freeze, migration, health, rollback, and evidence requirements.
+Promotion must use the same commit that passed rehearsal. Follow [`pinned-install-promotion.md`](./pinned-install-promotion.md), including its freeze, migration, health, rollback, and evidence requirements.
 
 Do not promote when:
 
@@ -128,10 +94,7 @@ Do not promote when:
 
 ## 5. Roll back
 
-Application rollback means promoting the previous known-good application
-commit. Database migrations are additive and are not rolled back automatically.
-If a release needs a schema correction, ship a new forward migration and
-rehearse it through the same process.
+Promote the previous known-good application commit. Database migrations are additive and are not rolled back automatically. A schema correction requires a new forward migration rehearsed through the same process.
 
 ## 6. Compatibility notes
 
