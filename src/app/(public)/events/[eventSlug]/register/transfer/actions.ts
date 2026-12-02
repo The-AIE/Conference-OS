@@ -5,7 +5,6 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { headers } from 'next/headers';
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
@@ -55,28 +54,16 @@ function validIdentifier(value: string): boolean {
   return /^[A-Za-z0-9_-]{1,100}$/.test(value);
 }
 
-async function getRequestOrigin(): Promise<string | null> {
+function getRequestOrigin(): string | null {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      const url = new URL(configured);
-      if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
-    } catch {
-      // Fall through to trusted request headers.
-    }
+  if (!configured) return null;
+  try {
+    const url = new URL(configured);
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin;
+  } catch {
+    // Invalid configuration cannot be repaired with caller-supplied headers.
   }
-
-  const requestHeaders = await headers();
-  const forwardedHost = requestHeaders.get('x-forwarded-host')?.split(',')[0]?.trim();
-  const host = forwardedHost || requestHeaders.get('host')?.trim();
-  if (!host || !/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host)) return null;
-  const forwardedProtocol = requestHeaders
-    .get('x-forwarded-proto')
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase();
-  const protocol = forwardedProtocol === 'http' ? 'http' : 'https';
-  return `${protocol}://${host}`;
+  return null;
 }
 
 function transferUrl(origin: string, eventSlug: string, token: string) {
@@ -160,7 +147,7 @@ export async function requestTicketTransferLink(
       return { data: { message: GENERIC_LINK_MESSAGE } };
     }
 
-    const origin = await getRequestOrigin();
+    const origin = getRequestOrigin();
     if (!origin) return { error: 'Could not create a safe transfer link' };
     const issued = issueTransferToken(transferDeadline, now);
     const linked = await prisma.registration.updateMany({
@@ -493,7 +480,7 @@ export async function transferTicket(
   }
 
   try {
-    const origin = await getRequestOrigin();
+    const origin = getRequestOrigin();
     if (!origin) return { error: 'Could not verify the transfer destination' };
     const result = await performTransfer(input);
     if (result.alreadyCompleted) return { data: { completed: true } };

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { trustedClientAddress } from '@/lib/client-address';
+
 import { type NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, requireAdminApi } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -34,7 +36,7 @@ export async function GET(
     eventSlug: slug,
     segmentId,
     actorId: user.id,
-    ip: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
+    ip: trustedClientAddress(request),
   });
 
   if (!exported.ok) {
