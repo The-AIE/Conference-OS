@@ -18,7 +18,7 @@
  * retiring an assigned, held, or sponsor-linked space reports a conflict and
  * exits non-zero without changing that space.
  *
- * Usage: npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027
+ * Usage: npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027 --venue-name="Example Hall"
  */
 
 import fs from 'node:fs';
@@ -264,7 +264,7 @@ export async function runSeedOrbitalBooths(
       let layout = resolvedLayouts.get(floor) ?? null;
       if (layout) {
         layoutsReused += 1;
-        log(`  Layout "${layout.name}" already exists (${layout.id}) — reusing, not overwriting.`);
+        log('  Reusing existing CSV layout inventory.');
 
         // Fail loudly rather than silently mixing fictional Orbital inventory with
         // an unrelated seed's placeholder booths on the same layout name
@@ -286,8 +286,8 @@ export async function runSeedOrbitalBooths(
           );
           return 1;
         }
-        if (apply && layout.name === layoutSpec.legacyName) {
-          layout = await prisma.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layoutSpec.name } });
+        if (apply && (layout.name === layoutSpec.legacyName || layout.displayOrder === floor)) {
+          layout = await prisma.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layoutSpec.name, displayOrder: floor - 1 } });
         }
       } else {
         layoutsCreated += 1;
@@ -297,7 +297,7 @@ export async function runSeedOrbitalBooths(
               venueId: venue.id,
               name: layoutSpec.name,
               floorPlanUrl: layoutSpec.floorPlanUrl,
-              displayOrder: floor,
+              displayOrder: floor - 1,
             },
           });
           log(`  Created layout "${layout.name}" (${layout.id}).`);

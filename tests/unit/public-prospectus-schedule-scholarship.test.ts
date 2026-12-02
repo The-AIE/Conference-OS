@@ -110,7 +110,7 @@ describe("public sponsorship prospectus", () => {
     );
   });
 
-  it("omits the fictional Orbital Summit email and mailto CTA from the page and PDF", async () => {
+  it("omits the fictional Orbital Summit email and mailto CTA without trusted demo provenance", async () => {
     const slug = 'orbital-summit-2026';
     publishDatabaseProspectus(slug);
     const contact = readFileSync('scripts/seed-orbital-summit-2026.ts', 'utf8').match(/supportEmail: "([^"]+)"/)?.[1];
@@ -125,6 +125,23 @@ describe("public sponsorship prospectus", () => {
     expect(pdf).not.toContain(contact);
     expect(pdf).not.toContain('Talk to us CTA');
     expect(pdf).toContain('Contact details are not published for this event.');
+  });
+
+  it("renders the retained demo contact in the prospectus page and PDF", async () => {
+    for (const slug of ['ai-space-jam', 'orbital-summit-2026']) {
+      publishDatabaseProspectus(slug);
+      for (const suffix of ['demo', 'example.invalid']) {
+        const supportEmail = `sponsors@${slug}.${suffix}`;
+        db.findUnique.mockResolvedValue({ id: "demo", name: "Demo", slug, supportEmail, demoMode: true,
+          seedBatch: `seed-${slug}:20261202T000000Z:abcdef01`,
+          showProspectusAvailability: false, sponsorTiers: [], sponsorAddOns: [] });
+        const html = renderToStaticMarkup(await ProspectusPage({ params: Promise.resolve({ eventSlug: slug }) }));
+        expect(html).toContain(`mailto:${supportEmail}`);
+        const response = await GET(new Request(`https://example.test/events/${slug}/sponsors/prospectus/pdf`),
+          { params: Promise.resolve({ eventSlug: slug }) });
+        expect(await response.text()).toContain(supportEmail);
+      }
+    }
   });
 
   it("returns 404 HTML when the PDF event does not exist", async () => {

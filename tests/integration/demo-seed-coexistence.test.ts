@@ -14,6 +14,7 @@ vi.mock('@/lib/prisma-factory', () => ({ createPrismaClient: () => factory.creat
 
 describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getDb) => {
   beforeAll(async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
     factory.create.mockImplementation(() => getDb().newClient());
     vi.stubEnv('DATABASE_URL', getDb().databaseUrl);
     await seedDatabase();
@@ -23,7 +24,7 @@ describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getD
     await seedAiSpaceJamDatabase();
   }, 120_000);
 
-  afterAll(() => vi.unstubAllEnvs());
+  afterAll(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
   it('gives each seeded event its own venue and intended rooms', async () => {
     const db = getDb().client;
@@ -44,13 +45,15 @@ describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getD
     const before = await db.venueBooth.findMany({ where, orderBy: { id: 'asc' } });
     expect(before).toHaveLength(50);
     expect((await db.venueBoothLayout.findMany({ where: { venueId: event.venueId! } })).map((layout) => layout.name).sort()).toEqual(['Illustrative Comet Plaza', 'Illustrative Starlight Loft']);
+    const importLogs: string[] = [];
     for (const flags of [[], ['--apply'], ['--apply']]) {
       expect(await runSeedOrbitalBooths({
-        argv: ['--event-slug=example-conf-2027', ...flags],
+        argv: ['--event-slug=example-conf-2027', '--venue-name=Example Hall', ...flags],
         env: { DATABASE_URL: getDb().databaseUrl },
-        createPrisma: () => getDb().newClient(),
+        createPrisma: () => getDb().newClient(), log: (message) => importLogs.push(message), error: () => {},
       })).toBe(0);
     }
+    expect(importLogs).toContain('  Reusing existing CSV layout inventory.');
     const after = await db.venueBooth.findMany({ where: { id: { in: before.map((booth) => booth.id) } }, orderBy: { id: 'asc' } });
     expect(after).toEqual(before);
     expect(await db.venueBooth.count({ where })).toBe(66);
@@ -103,22 +106,23 @@ describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getD
     const layouts = await db.venueBoothLayout.findMany({ where: { venueId: event.venueId!, name: { startsWith: 'CSV ' } }, include: { booths: true } });
     expect(layouts).toHaveLength(2);
     // Free the historical display names; fresh bootstrap uses separate names.
-    for (const layout of layouts) await db.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layout.name.slice(4) } });
+    for (const layout of layouts) await db.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layout.name.slice(4), displayOrder: layout.name.endsWith('Plaza') ? 1 : 2 } });
     const before = await db.boothSpace.findMany({ where: { eventId: event.id }, orderBy: { id: 'asc' } });
     for (let run = 0; run < 2; run++) {
-      expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {} })).toBe(0);
+      expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--venue-name=Example Hall', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {} })).toBe(0);
       expect(await db.venueBooth.count({ where: { layout: { venueId: event.venueId! } } })).toBe(66);
+      for (const restored of await db.venueBoothLayout.findMany({ where: { id: { in: layouts.map((row) => row.id) } } })) expect(restored.displayOrder).toBe(restored.name.endsWith('Plaza') ? 0 : 1);
       expect(await db.boothSpace.findMany({ where: { eventId: event.id }, orderBy: { id: 'asc' } })).toEqual(before);
     }
     const layout = layouts[0];
-    await db.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layout.name.slice(4) } });
+    await db.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layout.name.slice(4), displayOrder: layout.name.endsWith('Plaza') ? 1 : 2 } });
     await db.venueBooth.create({ data: { layoutId: layout.id, boothNumber: 'B-operator', sizeLabel: 'Operator size' } });
     const beforeCollision = await db.venueBooth.count();
-    expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {}, error: () => {} })).toBe(1);
+    expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--venue-name=Example Hall', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {}, error: () => {} })).toBe(1);
     expect(await db.venueBooth.count()).toBe(beforeCollision);
     await db.venueBoothLayout.create({ data: { venueId: event.venueId!, name: layout.name } });
     const errors: string[] = [];
-    expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {}, error: (message) => errors.push(message) })).toBe(1);
+    expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--venue-name=Example Hall', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {}, error: (message) => errors.push(message) })).toBe(1);
     expect(errors).toEqual(['Refusing ambiguous current and legacy CSV layouts; reconcile them before importing.']);
     expect(await db.venueBooth.count()).toBe(beforeCollision);
   });

@@ -29,6 +29,7 @@ import {
 import {
   isPlaceholderEmail,
   isPlaceholderUrl,
+  type DemoContactEvent,
 } from "@/lib/placeholder-contact";
 import {
   buildCompClaimPath,
@@ -278,7 +279,9 @@ export const assetInputSchema = z.object({
   }
 });
 
-export const sponsorSignupSchema = z
+/** Use only server-read event provenance; the default schema stays strict. */
+export function sponsorSignupSchemaForEvent(event?: DemoContactEvent) {
+  return z
   .object({
     companyName: z.string().min(1).max(120),
     website: optionalHttpUrlSchema("Sponsor website"),
@@ -289,7 +292,7 @@ export const sponsorSignupSchema = z
     tierId: z.string().min(1),
   })
   .superRefine((data, ctx) => {
-    if (isPlaceholderEmail(data.contactEmail)) {
+    if (isPlaceholderEmail(data.contactEmail, event)) {
       ctx.addIssue({
         code: "custom",
         path: ["contactEmail"],
@@ -297,7 +300,7 @@ export const sponsorSignupSchema = z
           "Contact email looks like a placeholder (example.com / .example / demo@…). Use a real address.",
       });
     }
-    if (data.website && isPlaceholderUrl(data.website)) {
+    if (data.website && isPlaceholderUrl(data.website, event)) {
       ctx.addIssue({
         code: "custom",
         path: ["website"],
@@ -306,6 +309,9 @@ export const sponsorSignupSchema = z
       });
     }
   });
+
+}
+export const sponsorSignupSchema = sponsorSignupSchemaForEvent();
 
 const inventoryCommitmentInputSchema = z.object({
   itemKind: z.enum(["TIER", "ADDON"]),
@@ -1151,7 +1157,14 @@ export async function deleteAsset(eventId: string, assetId: string) {
  */
 export async function addSponsorToEvent(eventId: string, input: z.infer<typeof sponsorSignupSchema>) {
   requireEventId(eventId);
-  const data = sponsorSignupSchema.parse(input);
+  const parsed = sponsorSignupSchema.safeParse(input);
+  // Ordinary inputs keep the existing validation path and need no extra query.
+  const candidate = [input.contactEmail, input.website].some((value) =>
+    typeof value === "string" && value.toLowerCase().includes(".example.invalid"));
+  const event = !parsed.success && candidate
+    ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
+    : undefined;
+  const data = parsed.success ? parsed.data : sponsorSignupSchemaForEvent(event).parse(input);
   return prisma.$transaction(async (tx) => {
     const tier = await tx.sponsorTier.findUnique({ where: { id: data.tierId } });
     if (!tier) throw new Error("Sponsorship level not found.");

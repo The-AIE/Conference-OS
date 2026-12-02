@@ -45,10 +45,10 @@ describe('placeholder-contact', () => {
   });
 });
 
-it('intentionally omits the reserved Orbital Summit contact from public prospectus and PDF CTAs', () => {
+it('omits the reserved Orbital Summit contact without trusted demo provenance', () => {
   const source = readFileSync('scripts/seed-orbital-summit-2026.ts', 'utf8');
   const contact = source.match(/supportEmail: "([^"]+)"/)?.[1];
   expect(contact).toBe('sponsors@orbital-summit.example.invalid');
   expect(publicContactEmail(contact)).toBeNull();
-  expect(readFileSync('docs/user/event-setup-how-to.md', 'utf8')).toContain('Orbital Summit uses a reserved fictional support email. Public prospectus pages and PDFs intentionally omit its contact email and contact CTA; configure a real organizer contact before using these surfaces for a live event.');
+  expect(readFileSync('docs/user/event-setup-how-to.md', 'utf8')).toContain('AI Space Jam and Orbital Summit display reserved fictional `.example.invalid` contacts and sponsor links, and accept them when saving their demo records. This exception requires demo mode, the matching event slug, and server-owned seed provenance. Ordinary events continue to reject and hide placeholder contacts. Configure real contacts before using an event for a live conference.');
 });

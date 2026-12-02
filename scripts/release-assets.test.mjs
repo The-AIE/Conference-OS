@@ -150,3 +150,14 @@ test('owned demo venue creation and reuse write neutral state and postal code', 
   assert.match(venue, /state: "EX"/);
   assert.match(venue, /zip: "00000"/);
 });
+
+test('NOTICE locates event marks outside the product brand directory', () => {
+  assert.match(notice, /AI Space Jam marks live under public\/sponsors\/space-jam and public\/events\/ai-space-jam/);
+  assert.doesNotMatch(notice, /icons, AI Space Jam marks/);
+});
+test('seed comments acknowledge shipped fictional diagrams and avoid false acronyms', () => {
+  const seed = readFileSync(resolve(root, 'scripts/seed-ai-space-jam.ts'), 'utf8');
+  assert.doesNotMatch(seed, /floor-plan asset exists under public/);
+  for (const file of ['scripts/seed-ai-space-jam.ts', 'scripts/seed-orbital-booths.ts', 'src/lib/orbital-booth-seed.ts'])
+    assert.doesNotMatch(readFileSync(resolve(root, file), 'utf8'), /ORBITAL(?: Network| Security|NET|SEC| booth)/);
+});

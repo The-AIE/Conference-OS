@@ -163,7 +163,7 @@ export async function seedExampleConf2027Event(
       ticketSaleOpen: false,
       agentEnabled: true,
       agentName: 'Aiden',
-      agentContext: 'Example Conf 2027 is a fictional sample held March 23-24 at Orbital Assembly Hall. It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. Contact hello@example.org for help.',
+      agentContext: 'Example Conf 2027 is a fictional sample held March 23-24 at Example Hall. It features keynotes, breakout sessions, hands-on workshops, and an expo hall. Meals (breakfast + lunch) are included. Contact hello@example.org for help.',
       eventFormat: 'IN_PERSON',
       codeOfConduct: 'We are dedicated to providing a harassment-free conference experience for everyone. We do not tolerate harassment of conference participants in any form.',
       refundPolicy: 'Full refund up to 30 days before the event. 50% refund 15-30 days before. No refunds within 14 days.',
@@ -611,7 +611,7 @@ async function seedDatabaseContents(prisma: PrismaClient) {
   // ─── VENUE ──────────────────────────────────────────────
   const venue = await prisma.venue.create({
     data: {
-      name: 'Orbital Assembly Hall',
+      name: 'Example Hall',
       address: '100 Example Ave',
       city: 'Example City',
       state: 'EX',
@@ -623,9 +623,9 @@ async function seedDatabaseContents(prisma: PrismaClient) {
       accessibilityInfo: 'Sample accessibility note. A real venue record replaces this.',
       wifiNetwork: 'ExampleConf-2027',
       wifiPassword: 'example-demo',
-      emergencyContact: 'Orbital Assembly Hall front desk',
-      floorPlanUrl: ORBITAL_LOFT_FLOOR,
-      floorPlanUrls: [ORBITAL_LOFT_FLOOR, ORBITAL_PLAZA_FLOOR],
+      emergencyContact: 'Example Hall front desk',
+      floorPlanUrl: ORBITAL_PLAZA_FLOOR,
+      floorPlanUrls: [ORBITAL_PLAZA_FLOOR, ORBITAL_LOFT_FLOOR],
     },
   });
 
@@ -645,7 +645,7 @@ async function seedDatabaseContents(prisma: PrismaClient) {
       softCapacity: 1800,
       roomType: 'MAIN_STAGE',
       floor: '1',
-      building: 'Orbital Assembly Hall',
+      building: 'Example Hall',
       avEquipment: { projector: true, microphone: true, livestream: true, stageMonitors: true },
       accessibleEntrance: true,
       notes: 'Sample main hall. A real venue record replaces this note.',
@@ -1023,7 +1023,7 @@ async function seedDatabaseContents(prisma: PrismaClient) {
   // ─── FAQ ITEMS ─────────────────────────────────────────
   await prisma.faqItem.createMany({
     data: [
-      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Sample answer: parking is next to Orbital Assembly Hall. A real event replaces this text.', category: 'Venue', displayOrder: 1 },
+      { seedBatch, eventId: event.id, question: 'Is parking available?', answer: 'Sample answer: parking is next to Example Hall. A real event replaces this text.', category: 'Venue', displayOrder: 1 },
       { seedBatch, eventId: event.id, question: 'What is the WiFi password?', answer: 'Network: ExampleConf-2027, Password: example-demo — a sample credential, not a live network.', category: 'Venue', displayOrder: 2 },
       { seedBatch, eventId: event.id, question: 'Are meals included?', answer: 'Yes. Continental breakfast and catered lunch are included both days for all in-person ticket holders. VIP ticket holders also receive access to the speaker dinner.', category: 'Food', displayOrder: 3 },
       { seedBatch, eventId: event.id, question: 'What is the dress code?', answer: 'Smart casual. The sample venue is climate controlled.', category: 'General', displayOrder: 4 },
@@ -1045,7 +1045,7 @@ async function seedDatabaseContents(prisma: PrismaClient) {
   await prisma.supportMessage.createMany({
     data: [
       { chatId: chat.id, role: 'USER', content: 'Hi! Is there parking at the venue?' },
-      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! This is a sample reply: parking is next to Orbital Assembly Hall. A real event replaces this text. Anything else I can help with?' },
+      { chatId: chat.id, role: 'ASSISTANT', content: 'Hi Alex! This is a sample reply: parking is next to Example Hall. A real event replaces this text. Anything else I can help with?' },
       { chatId: chat.id, role: 'USER', content: 'That\'s perfect, thanks!' },
     ],
   });
@@ -1326,7 +1326,7 @@ async function seedDatabaseContents(prisma: PrismaClient) {
   console.log('✅ Seed complete!');
   console.log(`   Archive: Example Conf 2026 (slug: example-conf-2026) — ${speakerCount} speakers, ${archiveCount} sessions at Example Hall`);
   console.log('   Event: Example Conf 2027 (slug: example-conf-2027)');
-  console.log('   Venue: Orbital Assembly Hall (5 rooms + sample booth layouts)');
+  console.log('   Venue: Example Hall (5 rooms + sample booth layouts)');
   console.log('   3 tracks, 4 ticket types, 12 sessions (2027 placeholder schedule)');
   console.log('   3 sponsors, 5 CFP submissions, 4 scholarship apps');
   console.log('   10 registrations, 3 discount codes, 6 FAQs');
@@ -1372,7 +1372,7 @@ async function seedOrbitalBoothLayouts(
     {
       name: 'Illustrative Starlight Loft',
       floorPlanUrl: urls.loftFloorPlanUrl,
-      displayOrder: 0,
+      displayOrder: 1,
       prefix: 'B',
       count: 20,
       cols: 10,
@@ -1380,7 +1380,7 @@ async function seedOrbitalBoothLayouts(
     {
       name: 'Illustrative Comet Plaza',
       floorPlanUrl: urls.plazaFloorPlanUrl,
-      displayOrder: 1,
+      displayOrder: 0,
       prefix: 'M',
       count: 30,
       cols: 10,
