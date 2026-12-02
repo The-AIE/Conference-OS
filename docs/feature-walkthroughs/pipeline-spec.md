@@ -153,3 +153,5 @@ Mark’s workspace may also have the **create-product-demos** skill (Demo Forge 
 - Avatar presenters.
 - Generative b-roll intros (allowed later as marketing polish, not walkthrough substance).
 - Replacing written `docs/user/*` guides — videos **supplement** docs, never replace them.
+
+Before local production build/start commands, configure the [required server keys](../testing-strategy.md#local-production-servers-534).

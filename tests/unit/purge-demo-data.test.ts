@@ -42,7 +42,7 @@ import { isForbiddenProductionHost } from "../../scripts/purge-demo-data";
 // ─── Fixtures ──────────────────────────────────────────────
 
 const MARKER_NOISY = "ep-noisy-wildflower-amb4t05z";
-/** ATA production (events.allthingsai.org) — the host the #1268 bug missed. */
+/** ATA production (events.example.invalid) — the host the #1268 bug missed. */
 const MARKER_ATA = "ep-misty-poetry-awxezivj";
 /** Retired misleading project-id marker — never a hostname, must not protect. */
 const MARKER_QUIET_PROJECT_ID = "quiet-dust-32833531";
@@ -79,7 +79,7 @@ describe("isForbiddenProductionHost — production markers", () => {
 
   it("refuses ATA production ep-misty-poetry-awxezivj without SEED_FORCE (#1268)", () => {
     // This is the actual bug: legacy markers omitted ATA production, so a
-    // seed/purge pointed at events.allthingsai.org did not refuse.
+    // seed/purge pointed at events.example.invalid did not refuse.
     expect(isForbiddenProductionHost(ATA_URL, undefined)).toBe(true);
     expect(isForbiddenProductionHost(ATA_UNPOOLED, undefined)).toBe(true);
     expect(isForbiddenProductionHost(ATA_URL, "")).toBe(true);

@@ -28,6 +28,7 @@ export function exportRow(model: string, neighbour = false): Row {
     if (kind) row[kind] = value;
   }
   if (spec.actor) row.actorId = neighbour ? "user_Bob" : "user_Ada";
+  if (model === "RegistrationAnswer") Object.assign(row, { questionId: "diet", question: { label: "Dietary needs" } });
   return row;
 }
 function matches(row: Row, where: unknown): boolean {

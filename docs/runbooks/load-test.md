@@ -250,3 +250,5 @@ Full steps live in [uptime-status.md §4](./uptime-status.md). Minimum:
 | Public branded status page | #10 | See uptime-status.md |
 | PITR + restore drill | #90 | Out of scope |
 | Deep organizer health dashboard | F-42 / backlog | Out of scope |
+
+Before local production build/start commands, configure the [required server keys](../testing-strategy.md#local-production-servers-534).
