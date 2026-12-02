@@ -169,8 +169,8 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}, policy = {}) {
     "DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect.",
   ), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
   try {
-    // The pathname is the sole database identity, even for empty or matching overrides.
-    if (parsed.searchParams.has("database")) throw refuseTarget();
+    // pg uses the full path; Prisma uses its first segment. Never accept divergent identities.
+    if (parsed.searchParams.has("database") || parsed.pathname.slice(1).includes("/")) throw refuseTarget();
     target = {
       host: normalizedHost(parsed.hostname), port: parsed.searchParams.get("port") || parsed.port,
       user: parsed.searchParams.get("user") || decodeURIComponent(parsed.username),

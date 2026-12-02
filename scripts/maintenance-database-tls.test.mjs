@@ -14,11 +14,10 @@ import pg from "pg";
 import { parse as parsePgUrl } from "pg-connection-string";
 import { inspect } from "node:util";
 import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
-import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
+import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
 test("database query overrides refuse before maintenance clients or subprocesses", async (t) => {
-  const { prismaDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
   const { applyProductionMigrations } = await import("./apply-production-migrations.mjs");
   const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");
   const { createDefaultStampClient, productionPrismaDatabaseUrl } = await import("./build-disposable-stamp-guard.mjs");
@@ -30,13 +29,15 @@ test("database query overrides refuse before maintenance clients or subprocesses
     "database=app&database=other", "database=other&database=", "database=&database=app",
     "database=app&database=app", "%64atabase=other", "data%62ase=app", "database=%61pp",
     "database=other%2Fname", "database=other+name", "database=%00", "database=app&%64atabase=other"];
-  for (const [index, query] of queries.entries()) {
-    const url = `postgresql://reader@database.example/app?sslmode=verify-full&${query}`;
-    assert.ok(new URL(url).searchParams.has("database"));
+  const cases = queries.map((query, index) => [index, `/app?sslmode=verify-full&${query}`]);
+  cases.push(...["/app/other", "/app/"].map(pathname => [pathname, `${pathname}?sslmode=verify-full`]));
+  for (const [index, target] of cases) {
+    const url = `postgresql://reader@database.example${target}`;
+    if (typeof index === "number") assert.ok(new URL(url).searchParams.has("database"));
     assert.doesNotThrow(() => parsePgUrl(url)); // Accepted syntax, regardless of driver precedence.
     let work = 0;
     const forbidden = () => { work++; throw new Error("unexpected maintenance work"); };
-    class Spy { constructor() { forbidden(); } }
+    class Spy { constructor() { forbidden(); } connect = forbidden; query = forbidden; end = forbidden; $disconnect = forbidden; }
     const env = { DATABASE_URL: url };
     const actions = {
       policy: () => pgConfigForDatabaseUrl(url), prisma: () => prismaDatabaseUrl(url),
@@ -56,7 +57,10 @@ test("database query overrides refuse before maintenance clients or subprocesses
       work = 0; rmSync(sentinel, { force: true });
       subtest.after(() => { assert.equal(work, 0); assert.equal(existsSync(sentinel), false); });
       await assert.rejects(async () => action(), error => {
-        assert.equal(error.code, consumer === "stamp" ? "STAMP_PARAMETER_UNSUPPORTED" : "DATABASE_URL_TARGET_AMBIGUOUS");
+        assert.equal(error.code, consumer === "stamp" && typeof index === "number" ? "STAMP_PARAMETER_UNSUPPORTED" : "DATABASE_URL_TARGET_AMBIGUOUS");
+        if (typeof index === "string") assert.equal(error.message, consumer === "stamp"
+          ? "[disposable-stamp] DATABASE_URL_TARGET_AMBIGUOUS: Refusing build. Database target or environment overrides are ambiguous."
+          : "DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect.");
         assert.doesNotMatch(inspect(error), /database\.example|reader|other/);
         return true;
       });
@@ -204,7 +208,6 @@ for (const maintenancePath of ["ledger", "rollback"]) {
     });
   });
 }
-
 test("ledger connection failures omit driver identity and certificate details", async () => {
   class RefusingClient {
     async connect() { throw new Error("private certificate identity details"); }
@@ -420,7 +423,6 @@ test("maintenance policy imports without dependencies from a non-repository cwd"
   const source = readFileSync(modulePath, "utf8");
   assert.doesNotMatch(source, /from ["'](?!node:)|createRequire|process\.cwd/);
 });
-
 test("ledger and rollback preserve safe connect diagnostics before any work", async () => {
   for (const code of ["28P01", "3D000", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "ERR_TLS_CERT_ALTNAME_INVALID"]) {
     for (const consumer of ["ledger", "rollback"]) {
@@ -513,7 +515,6 @@ test("production apply translates deploy and both diff subprocesses before any d
 });
 test("stamp translation uses the shared validated root certificate and target policy", async () => {
   const { productionPrismaDatabaseUrl } = await import("./build-disposable-stamp-guard.mjs");
-  const { prismaDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
   const input = `postgresql://reader@database.example/app?sslmode=verify-full&sslrootcert=${encodeURIComponent(path.relative(process.cwd(), policyCa))}`;
   assert.equal(productionPrismaDatabaseUrl(input), prismaDatabaseUrl(input));
   for (const suffix of ["&sslaccept=invalid", "&user=x&user=y", "&sslmode=require"]) assert.throws(() => productionPrismaDatabaseUrl(input + suffix));
@@ -521,7 +522,6 @@ test("stamp translation uses the shared validated root certificate and target po
 test("shared stamp and initializer translations accept and refuse the same strict URL table", async (t) => {
   const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");
   const { productionPrismaDatabaseUrl } = await import("./build-disposable-stamp-guard.mjs");
-  const { prismaDatabaseUrl } = await import("./lib/maintenance-database-policy.mjs");
   const dir = maintenanceTestDirectory(t, "dialect-table-"); mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
   writeFileSync(path.join(dir, "node_modules/pg/index.js"), 'module.exports.Client = class { constructor(c) { if(!c.ssl.rejectUnauthorized) throw Error("unverified"); } async connect() {} async query() { return { rows: [] }; } async end() {} };');
   for (const query of ["", "&sslaccept=strict", "&uselibpqcompat=false", `&sslrootcert=${encodeURIComponent(path.relative(process.cwd(), policyCa))}`]) {
