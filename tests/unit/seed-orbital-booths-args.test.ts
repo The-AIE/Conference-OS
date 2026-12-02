@@ -480,6 +480,7 @@ describe('seed-orbital-booths disposable stamp (#293)', () => {
     expect(result.code).toBe(1);
     expect(result.logs).toContain(PROCEEDING);
     expect(result.errors).toContain('B-101');
+    expect(result.errors).toBe('Refusing CSV layout with foreign booths (including B-101/M-101 bootstrap inventory).');
     expect(result.calls.layoutCreates).toBe(0);
     expect(result.calls.venueBoothCreates).toBe(0);
     expect(result.calls.disconnects).toBe(1);
@@ -516,4 +517,19 @@ describe('seed-orbital-booths disposable stamp (#293)', () => {
     expect(harness.calls.disconnects).toBe(1);
     expect(harness.calls.layoutCreates).toBe(0);
   });
+});
+
+it('normalizes a current-name CSV layout with the wrong display floor once while preserving unrelated data (#541)', async () => {
+  const harness = makeHarness();
+  const client = harness.factory();
+  const layout = { id: 'current-layout', name: 'CSV Comet Plaza', displayOrder: 99, floorPlanUrl: '/operator.svg', notes: 'Operator notes' };
+  const before = { ...layout };
+  client.venueBoothLayout.findFirst = async ({ where }) => where.name === layout.name ? layout : null;
+  const update = vi.fn(async ({ data }) => Object.assign(layout, data));
+  Object.assign(client.venueBoothLayout, { update });
+  for (let run = 0; run < 2; run++) {
+    expect((await execute(harness, { url: LOCAL_URL, apply: true })).code).toBe(0);
+    expect(layout).toEqual({ ...before, displayOrder: 0 });
+    expect(update).toHaveBeenCalledTimes(1);
+  }
 });
