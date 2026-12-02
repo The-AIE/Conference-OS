@@ -78,6 +78,9 @@ export async function GET(
     where: { slug: eventSlug },
     select: {
       name: true,
+      slug: true,
+      seedBatch: true,
+      demoMode: true,
       supportEmail: true,
       themePrimaryColor: true,
       showProspectusAvailability: true,
@@ -105,7 +108,7 @@ export async function GET(
   const levels = event.sponsorTiers;
   const { benefitNames, matrix } = buildBenefitMatrix(levels);
   const showAvailability = event.showProspectusAvailability === true;
-  const contactEmail = publicContactEmail(event.supportEmail);
+  const contactEmail = publicContactEmail(event.supportEmail, event);
 
   const pdf = renderProspectusPdf({
     eventName: event.name,
