@@ -1126,7 +1126,22 @@ describe('Stripe inventory webhook', () => {
     expect(mem.groupOrders?.[0]?.status).toBe(capacity === 2 ? 'ACTIVE' : 'CANCELLED');
     expect(new Set(refundCalls().map(call => call.idempotencyKey)).size).toBe(capacity === 2 ? 0 : 1);
   });
-
+  it('recovers every seat of an EXPIRED group order and ignores captured-payment retries (#524)', async () => {
+    const seats: MemoryRow[] = ['seat-1', 'seat-2'].map(id => ({ ...expiredGroupSeat(id, 'ticket-1', 2), status: 'CANCELLED' }));
+    const order = { ...groupOrderForSeats(seats, 2), status: 'EXPIRED', paymentStatus: 'EXPIRED' };
+    const mem = createInventoryMemory({ registrations: seats, groupOrders: [order] });
+    mocks.transaction.mockImplementation(mem.transaction); mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    expect(order).toMatchObject({ status: 'EXPIRED', paymentStatus: 'EXPIRED', stripePaymentId: null });
+    expect(mem.registrations.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(mem.groupOrders?.[0]).toMatchObject({ status: 'ACTIVE', paymentStatus: 'PAID', stripePaymentId: 'pi_group_1', paidAt: expect.any(Date) });
+    expect(mem.registrations).toEqual(seats.map(seat => expect.objectContaining({ id: seat.id, status: 'GROUP_RESERVED', stripePaymentId: 'pi_group_1', stripeCheckoutSessionId: 'cs_group_1', inventoryExpiresAt: null })));
+    const settled = structuredClone({ order: mem.groupOrders, seats: mem.registrations });
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect({ order: mem.groupOrders, seats: mem.registrations }).toEqual(settled);
+    expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+    expect(mocks.refundsCreate).not.toHaveBeenCalled(); expect(rejectedDurableRows()).toHaveLength(0);
+  });
   it('durably reconciles a failed refund of cleanup-cancelled group seats on retry (#524)', async () => {
     const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 0), status: 'CANCELLED' };
     const mem = createInventoryMemory({ registrations: [seat], groupOrders: [groupOrderForSeats([seat], 0)] });
@@ -1138,7 +1153,6 @@ describe('Stripe inventory webhook', () => {
     expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
     expect((rejectedDurableRows()[0]?.payload as MemoryRow).summary).toBe('Captured payment not confirmed: group order is CANCELLED (REFUND FAILED — manual reconciliation required)');
   });
-
   it('refunds a captured group payment without reinstating an organizer-revoked seat (#524)', async () => {
     const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 1), status: 'CANCELLED' };
     const order = groupOrderForSeats([seat], 1);
@@ -1151,7 +1165,6 @@ describe('Stripe inventory webhook', () => {
     expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
   });
-
   it('refunds an expired single-card hold when its discount use was reassigned (#524)', async () => {
     const registration = pendingRegistration({ createdAt: new Date(0), inventoryExpiresAt: new Date(0), discountCodeId: 'discount', ticketType: { quantity: 10 }, event: { totalCapacity: 10 } });
     const mem = createInventoryMemory({ registrations: [registration, { id: 'other', status: 'CONFIRMED', eventId: 'event-1', ticketTypeId: 'ticket-1', discountCodeId: 'discount' }] });
@@ -1164,7 +1177,6 @@ describe('Stripe inventory webhook', () => {
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
     expect(rejectedActivities()[0]?.fields).toMatchObject({ reason: 'discount_unavailable' });
   });
-
   it('refunds all group seats when only one discount use remains (#524)', async () => {
     const seats = ['seat-1', 'seat-2'].map(id => ({ ...expiredGroupSeat(id, 'ticket-1', 2), status: 'CANCELLED', discountCodeId: 'discount' }));
     const mem = createInventoryMemory({ registrations: seats, groupOrders: [groupOrderForSeats(seats, 2)] });
@@ -1178,7 +1190,6 @@ describe('Stripe inventory webhook', () => {
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
     expect(rejectedActivities()[0]?.fields).toMatchObject({ reason: 'discount_unavailable' });
   });
-
   it('does not call Stripe again after a durable successful group refund (#524)', async () => {
     const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 0), status: 'CANCELLED' };
     const mem = createInventoryMemory({ registrations: [seat], groupOrders: [groupOrderForSeats([seat], 0)] });
@@ -1190,7 +1201,6 @@ describe('Stripe inventory webhook', () => {
     expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
     expect((rejectedDurableRows()[0]?.payload as MemoryRow).summary).toBe('Captured payment not confirmed: group order is CANCELLED (refunded)');
   });
-
   it('records a durable failed refund attempt when the provider throws before returning an ID (#524)', async () => {
     const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 0), status: 'CANCELLED' };
     const mem = createInventoryMemory({ registrations: [seat], groupOrders: [groupOrderForSeats([seat], 0)] });
@@ -1202,7 +1212,6 @@ describe('Stripe inventory webhook', () => {
     expect((await POST(webhookRequest())).status).toBe(200);
     expect(pendingRefundRows).toEqual([expect.objectContaining({ stripeRefundId: 're_test_1', status: 'SUCCEEDED', lastError: null })]);
   });
-
   it('refunds a legacy group payment after the one-hour ceiling when inventory was reassigned (#524)', async () => {
     const seat = expiredGroupSeat('seat-1', 'ticket-1', 50);
     seat.createdAt = new Date(Date.now() - 60 * 60 * 1000);
@@ -1223,9 +1232,7 @@ describe('Stripe inventory webhook', () => {
     });
     mocks.transaction.mockImplementation(mem.transaction);
     mocks.constructEvent.mockReturnValue(completedGroupEvent());
-
     const response = await POST(webhookRequest());
-
     expect(response.status).toBe(200);
     expect(mem.groupOrders?.[0]).toMatchObject({
       status: 'CANCELLED',
@@ -1240,9 +1247,7 @@ describe('Stripe inventory webhook', () => {
       reason: 'inventory_reassigned',
       groupOrderId: 'group-order-1',
     });
-
     const replay = await POST(webhookRequest());
-
     expect(replay.status).toBe(200);
     expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
     expect(mem.groupOrders?.[0]?.paymentStatus).not.toBe('PAID');
@@ -1251,7 +1256,6 @@ describe('Stripe inventory webhook', () => {
     );
     expect(rejectedDurableRows()).toHaveLength(1);
   });
-
   it('confirms a delayed payment when serialized capacity is still available', async () => {
     const mem = createInventoryMemory({
       registrations: [

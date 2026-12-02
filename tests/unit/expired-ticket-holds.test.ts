@@ -8,7 +8,6 @@ vi.mock("@/lib/db", () => ({ prisma: { event: { findMany: mocks.eventFindMany },
 vi.mock("next/cache", () => ({ revalidateTag: mocks.invalidate }));
 import { expiredTicketHolds } from "@/inngest/expired-ticket-holds";
 import { UNPAID_ORDER_HOLD_MINUTES, UNPAID_ORDER_HOLD_NOTICE, CANCELLED_GROUP_PAYMENT_NOTICE, inventoryHoldCutoffs } from "@/lib/ticketing/inventory-policy";
-
 // Exercise the registered handler with real cleanup and cache invalidation.
 type Sweep = { fn: (context: { step: { run: (id: string, work: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown> };
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
@@ -37,7 +36,6 @@ it("pins the full purchaser and organizer hold notice to the policy", () => {
   expect(UNPAID_ORDER_HOLD_MINUTES).toBe(60);
   expect(UNPAID_ORDER_HOLD_NOTICE).toBe("Unpaid invoice and group orders hold seats for up to 60 minutes. Invoice payment terms do not extend the hold. After it expires, ticket confirmation depends on availability.");
 });
-
 it('pages the sweep and scopes every write to one event (#524)', async () => {
   mocks.eventFindMany.mockResolvedValueOnce(Array.from({ length: 100 }, (_, id) => ({ id: `event-${id}` }))).mockResolvedValueOnce([{ id: 'last-event' }]);
   mocks.updateMany.mockResolvedValue({ count: 1 });
@@ -47,7 +45,6 @@ it('pages the sweep and scopes every write to one event (#524)', async () => {
   expect(mocks.updateMany.mock.calls.every(([query]) => typeof query.where.eventId === 'string')).toBe(true);
   expect(mocks.eventFindMany).toHaveBeenLastCalledWith({ take: 100, orderBy: { id: 'asc' }, select: { id: true }, cursor: { id: 'event-99' }, skip: 1 });
 });
-
 it('pins the full cancellation message without promising an unverified refund (#524)', () => {
   expect(CANCELLED_GROUP_PAYMENT_NOTICE).toBe('This group order is cancelled and its seats are not confirmed. If you paid, contact the organizer to check whether your refund has succeeded, is pending, or needs manual reconciliation.');
   expect(inventoryHoldCutoffs(new Date('2026-12-01T12:00:00Z'))).toEqual({ unpaidHoldCutoff: new Date('2026-12-01T11:00:00Z'), legacyHoldCutoff: new Date('2026-12-01T11:15:00Z') });
