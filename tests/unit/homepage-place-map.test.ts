@@ -15,7 +15,7 @@ import {
   MAP_HEIGHT,
   MAP_WIDTH,
   TRIANGLE_TOWNS,
-  VENUE,
+  REGIONAL_HUB,
   defaultTown,
   mapViewBox,
   placeTownKey,
@@ -154,8 +154,8 @@ describe('PLACE map geography (#1983)', () => {
     expect(parsed.sectors[0].organizations.map((item) => item.town)).toEqual([undefined, undefined]);
   });
 
-  it('projects every town and the venue inside the map, the right way round', () => {
-    for (const town of [...TRIANGLE_TOWNS, VENUE]) {
+  it('projects every town and the hub inside the map, the right way round', () => {
+    for (const town of [...TRIANGLE_TOWNS, REGIONAL_HUB]) {
       const point = project(town.lat, town.lng);
       expect(point.x).toBeGreaterThan(0);
       expect(point.x).toBeLessThan(MAP_WIDTH);
@@ -274,7 +274,7 @@ describe('PLACE map render (#2098)', () => {
     expect(html).toContain('data-place-map');
     expect(host.querySelectorAll('[data-place-light]')).toHaveLength(placed.length);
     expect(host.querySelectorAll('[data-place-path]')).toHaveLength(placed.length);
-    expect(host.querySelector('[data-place-venue]')).not.toBeNull();
+    expect(host.querySelector('[data-place-hub]')).not.toBeNull();
     expect(host.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(lightRadius(host, 'raleigh')).toBe(townLightRadius(2));
     expect(lightRadius(host, 'durham')).toBe(townLightRadius(2));
@@ -419,7 +419,7 @@ describe('PLACE map render (#2098)', () => {
     };
   }
 
-  it('draws each town path to the venue once, when the map is first seen', () => {
+  it('draws each town path to the hub once, when the map is first seen', () => {
     const { animate, animation, enter } = stubMotion(false);
     render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
     const motions = townGroups(SECTORS, 'all').length + 1;
@@ -486,4 +486,24 @@ describe('place map marks', () => {
     expect(rendered).toContain('text-base font-medium text-white">Fidelity');
     expect(rendered).toContain('text-base font-medium text-white">Red Hat');
   });
+});
+
+it('marks a neutral regional hub instead of claiming a fictional venue at a real building', () => {
+  expect(REGIONAL_HUB).toEqual({ label: 'Regional hub', lat: 35.95, lng: -78.76 });
+  const html = renderToStaticMarkup(renderPlace({} as HomeRenderContext, CONFIG) as never);
+  expect(hostFrom(html).textContent).toContain('Regional hub');
+});
+
+it('keeps the hub clear of every town hit target and lets RTP receive pointer clicks', () => {
+  const hub = project(REGIONAL_HUB.lat, REGIONAL_HUB.lng);
+  for (const town of TRIANGLE_TOWNS) {
+    const point = project(town.lat, town.lng);
+    expect(Math.hypot(hub.x - point.x, hub.y - point.y)).toBeGreaterThan(7 * Math.SQRT2 + LIGHT_HIT_RADIUS + 4);
+  }
+  const { container } = render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
+  expect(container.querySelector('[data-place-hub]')?.getAttribute('pointer-events')).toBe('none');
+  expect(container.querySelector('[data-place-hub] + text')?.getAttribute('pointer-events')).toBe('none');
+  fireEvent.click(container.querySelector('[data-place-light="rtp"] circle[fill="transparent"]')!);
+  expect((container.querySelector('[data-place-town="rtp"]') as HTMLDetailsElement).open).toBe(true);
+  expect(container.querySelector('[data-place-light="rtp"]')?.getAttribute('data-selected')).toBe('true');
 });

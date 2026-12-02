@@ -128,7 +128,18 @@ generated public navigation.
 Navigation changes where visitors can click; they do not publish a draft
 schedule, open registration, or make a private organizer route public.
 
+The bundled `config/examples/site-chrome.example.json` uses ConferenceOS marks,
+fictional partner logos and reserved example links. Replace its destinations
+with your event URLs when configuring a real installation.
+
 ## Manage the shared venue, room, and booth-layout library
+
+Example Hall uses original fictional Orbital Assembly Hall SVG illustrations.
+Its 50 illustrative booths remain separate from the optional 16-space CSV import:
+`npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027 --venue-name="Example Hall"`
+previews changes; add `--apply` to write the two CSV layouts. Plaza is floor 1
+(display order 0), and Loft is floor 2 (display order 1).
+Use venue-approved plans and inventory for a real event.
 
 Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.
