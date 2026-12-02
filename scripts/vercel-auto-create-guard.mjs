@@ -38,6 +38,7 @@ export const GENERIC_CHECKOUT_BASENAMES = Object.freeze(
 export const CREATING_SUBCOMMANDS = Object.freeze(
   new Set(["", "link", "deploy", "pull", "build"]),
 );
+const LINKED_ONLY_SUBCOMMANDS = new Set(["pull", "build"]);
 
 const BOOLEAN_FLAGS = new Set([
   "--yes",
@@ -199,7 +200,7 @@ export function classifyVercelArgv(argv, context = {}) {
   } else if (creating) {
     const forbiddenFlag = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || argv.some((token) => token === "--public" || String(token).startsWith("--public="));
     if (
-      !new Set(["link", "pull", "build"]).has(first) && forbiddenFlag
+      !LINKED_ONLY_SUBCOMMANDS.has(first) && forbiddenFlag
     ) {
       bound = false;
     } else {

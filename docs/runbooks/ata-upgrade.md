@@ -54,15 +54,15 @@ Delete or retire temporary provider resources through the provider's normal oper
 
 ## 3. Rehearsal cleanup and CLI fallback
 
-Use [tenant upgrade pipeline §1](./tenant-upgrade-pipeline.md#1-resolve-a-deployments-database_url) for credential resolution. It handles sensitive Production pull, sensitive Preview pull, and CLI deploy with no branch env override:
+Use [tenant upgrade pipeline §1](./tenant-upgrade-pipeline.md#1-resolve-a-deployments-database_url) for Preview credential resolution. The worktree must be attached to the same branch used to resolve the branch-specific Preview database:
 
 ```bash
 set -eu
-node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production --allow-protected --host-only
+git worktree add <worktree-path> <git-branch>
+cd <worktree-path>
+test "$(git rev-parse HEAD)" = "$(git rev-parse <target-sha>)"
 expected_host="$(node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview --host-only)"
 test -n "$expected_host"
-git worktree add --detach <worktree-path> <target-sha>
-cd <worktree-path>
 vercel link --yes --project <vercel-project> --scope <team-scope>
 deployment_url="$(vercel deploy --yes --scope <team-scope>)"
 actual_host="$(node scripts/resolve-deployment-database-url.mjs "$deployment_url" --host-only)"
@@ -70,9 +70,9 @@ test -n "$actual_host"
 test "$actual_host" = "$expected_host"
 ```
 
-The detached worktree binds the fallback to the reviewed commit; `vercel link` binds the intended project and team. Run deploy from that same linked directory and scope. Deploy must never receive `-p`, `--public`, or `--project`; project selection belongs only on the preceding link command. This invariant does not depend on an unpinned CLI's version-specific aliases.
+The branch-attached worktree gives Preview resolution and deployment the same branch context, while the SHA check binds the fallback to the reviewed commit. Run this from a control checkout where `<git-branch>` is not already checked out in another worktree. `vercel link` binds the intended project and team. Deploy must never receive `-p`, `--public`, or `--project`; project selection belongs only on the preceding link command. This invariant does not depend on an unpinned CLI's version-specific aliases.
 
-This is the delayed-webhook workaround; never change build rules or promote that Preview. Accept evidence only when the deployment's actual database host matches the host resolved before deployment. A protected Production fingerprint withholds the URL and exits 2 unless `--allow-protected` is set; an unrecognized host is printed. Afterward, record sanitized evidence and delete the deployment, database branch, and detached worktree.
+This is the delayed-webhook workaround; never change build rules or promote that Preview. Accept evidence only when the deployment's actual database host matches the host resolved in that branch-attached worktree. The procedure neither requests nor prints Production credentials. An unrecognized Preview host is printed. Afterward, record sanitized evidence and delete the deployment, database branch, and worktree.
 
 ## 4. Promote
 
