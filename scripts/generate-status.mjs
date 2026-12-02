@@ -30,7 +30,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";

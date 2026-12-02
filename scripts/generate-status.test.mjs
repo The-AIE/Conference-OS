@@ -4,7 +4,19 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   MIRROR_LABEL,
@@ -35,10 +47,70 @@ const labeled = (number) => ({
   labels: [{ name: MIRROR_LABEL }],
 });
 
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
 test("importing the module does not execute the generator", () => {
   // The direct-execution guard is what makes this file testable at all: without
   // it, importing would shell out to `gh` and fail in any offline runner.
   assert.equal(typeof findMirrorIssue, "function");
+});
+
+test("--summary with --publish writes and publishes the same mirror body", () => {
+  const fixtureDir = mkdtempSync(join(tmpdir(), "generate-status-publish-"));
+  const binDir = join(fixtureDir, "bin");
+  const ghPath = join(binDir, "gh");
+  const summaryPath = join(fixtureDir, "summary.md");
+  const capturePath = join(fixtureDir, "published.json");
+
+  try {
+    mkdirSync(binDir);
+    writeFileSync(
+      ghPath,
+      `#!/usr/bin/env node
+const { readFileSync, writeFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "label" && args[1] === "create") process.exit(0);
+if ((args[0] === "issue" || args[0] === "pr") && args[1] === "list") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (args[0] === "issue" && (args[1] === "create" || args[1] === "edit")) {
+  const bodyPath = args[args.indexOf("--body-file") + 1];
+  writeFileSync(process.env.GH_CAPTURE_PATH, JSON.stringify({ args, body: readFileSync(bodyPath, "utf8") }));
+  if (args[1] === "create") process.stdout.write("https://example.invalid/issues/1\\n");
+  process.exit(0);
+}
+process.stderr.write(\`unexpected gh invocation: \${args.join(" ")}\\n\`);
+process.exit(1);
+`
+    );
+    chmodSync(ghPath, 0o755);
+
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/generate-status.mjs", "--summary", "--publish"],
+      {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${binDir}:${process.env.PATH ?? ""}`,
+          GH_CAPTURE_PATH: capturePath,
+          GITHUB_STEP_SUMMARY: summaryPath,
+        },
+      }
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const summary = readFileSync(summaryPath, "utf8");
+    const published = JSON.parse(readFileSync(capturePath, "utf8"));
+    assert.match(summary, /# ConferenceOS status/);
+    assert.equal(published.body, summary);
+    assert.deepEqual(published.args.slice(0, 2), ["issue", "create"]);
+    assert.ok(published.args.includes("--body-file"));
+  } finally {
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
 });
 
 test("returns null when no issue carries the mirror label", () => {
