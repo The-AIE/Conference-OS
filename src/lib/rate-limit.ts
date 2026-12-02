@@ -8,12 +8,13 @@
  * and preview default to memory, and production memory requires an explicit break-glass override.
  * Fail closed for public mutations, authentication failures, and spend-bearing calls, but fail open
  * with logging for low-cost analytics and authenticated revocable machine principals; trust
- * platform-set x-vercel-forwarded-for before forwarded headers, which are spoofable off Vercel, and
+ * only the client address selected by the shared trusted-proxy resolver, and
  * keep signature-verified webhooks and separately limited domains outside these presets as
  * documented in docs/runbooks/rate-limiting.md.
  */
 
 import 'server-only';
+import { trustedClientAddress, type ClientAddressRequest } from '@/lib/client-address';
 import { createHash } from 'node:crypto';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
@@ -523,45 +524,15 @@ export async function checkRateLimitPreset(
   });
 }
 
-/**
- * Best-effort client IP from NextRequest (or any headers-like object).
- * Prefer platform-set x-vercel-forwarded-for, then first hop of
- * x-forwarded-for, then x-real-ip.
- */
-export function clientIpFromRequest(request: {
-  headers: { get(name: string): string | null };
-}): string {
-  const vercelFwd = request.headers.get('x-vercel-forwarded-for');
-  if (vercelFwd) {
-    const first = vercelFwd.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  const fwd = request.headers.get('x-forwarded-for');
-  if (fwd) {
-    const first = fwd.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return request.headers.get('x-real-ip')?.trim() || 'unknown';
+/** Resolve the trusted transport/platform address, or share the unknown bucket. */
+export function clientIpFromRequest(request: ClientAddressRequest): string {
+  return trustedClientAddress(request) ?? 'unknown';
 }
 
-/**
- * Best-effort IP for server actions via next/headers (async).
- * Never throws — returns "unknown" if headers are unavailable.
- */
+/** Server-action adapter. Missing request context shares the unknown bucket. */
 export async function clientIpFromHeaders(): Promise<string> {
   try {
-    const h = await headers();
-    const vercelFwd = h.get('x-vercel-forwarded-for');
-    if (vercelFwd) {
-      const first = vercelFwd.split(',')[0]?.trim();
-      if (first) return first;
-    }
-    const fwd = h.get('x-forwarded-for');
-    if (fwd) {
-      const first = fwd.split(',')[0]?.trim();
-      if (first) return first;
-    }
-    return h.get('x-real-ip')?.trim() || 'unknown';
+    return clientIpFromRequest({ headers: await headers() });
   } catch {
     return 'unknown';
   }

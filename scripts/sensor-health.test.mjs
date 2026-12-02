@@ -724,3 +724,11 @@ test("undeclared always-skip workflow is unaffected", () => {
 });
 
 // Mutation-proof: see PR body marker -> this file, tracked by #1687 / #1742.
+
+test("public report explains blind sensors without an internal ticket reference", async () => {
+  const mock = createGitHubMock();
+  await audit(mock, { dates: THREE_DAYS });
+  const report = reportIssue(mock);
+  assert.match(report.body, /A \*\*BLIND\*\* sensor has never been green/);
+  assert.doesNotMatch(report.body, /Doctrine:|doctrine:|[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#\d+/);
+});
