@@ -55,7 +55,8 @@ test("planning, status, authorship, and case-study pages name their maintained r
   const platformReviews = read("docs/research/platform-reviews.md");
   const stagedPromotion = read("docs/release-architecture/staged-promotion-pipeline.md");
 
-  assert.match(readme, /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
+  assert.doesNotMatch(readme, /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
+  assert.equal(existsSync(resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md")), false);
   assert.match(readme, /November 12, 2026/);
   assert.match(stagedPromotion, /#585/);
   assert.doesNotMatch(readme, /pull\/(?:586|587)/);
@@ -86,4 +87,17 @@ test("planning, status, authorship, and case-study pages name their maintained r
       assert.equal(existsSync(resolve(repoRoot, target)), true, `${source} points to missing ${target}`);
     }
   }
+});
+
+test("case-study removal leaves truthful generated-directory comments and no dangling command", () => {
+  const gitignore = read(".gitignore");
+  const packageJson = JSON.parse(read("package.json"));
+
+  assert.match(
+    gitignore,
+    /^# Repository-local scratch artifacts\.\n\/tmp\/\n# Repository-local generated output\.\n\/output\/$/m,
+  );
+  assert.doesNotMatch(gitignore, /build-conferenceos-case-study-pdf|private appendices|private.*edition/i);
+  assert.equal(packageJson.scripts["docs:case-study-pdf"], undefined);
+  assert.equal(existsSync(resolve(repoRoot, "scripts/build-conferenceos-case-study-pdf.mjs")), false);
 });

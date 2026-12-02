@@ -78,8 +78,7 @@ cos-break-glass-*
 # Generated packs (node scripts/pack-organizer-skills.mjs)
 /dist
 
-# scratch directory for generated artifacts (case-study PDF renders, etc.)
+# Repository-local scratch artifacts.
 /tmp/
-# case-study PDF output (scripts/build-conferenceos-case-study-pdf.mjs); the
-# evidence edition renders private appendices and is kept outside the repo
+# Repository-local generated output.
 /output/

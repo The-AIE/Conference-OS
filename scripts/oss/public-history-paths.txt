@@ -40,9 +40,13 @@ public/sponsors/allthingsopen.svg
 # Renders of the private-repository case-study edition
 tmp/
 
-# Private-repository evidence edition of the case study (20 versions, about
-# 2 MB each; renders private appendices and names production endpoints) and
-# the IP and entity strategy memo to counsel. Copies kept in the owner's Drive.
+# Removed internal case-study source, appendices, generated assets, and builder
+docs/BUILDING-CONFERENCEOS-CASE-STUDY.md
+docs/case-study-appendices/
+docs/case-study-assets/
+scripts/build-conferenceos-case-study-pdf.mjs
+
+# Historical generated output and the IP and entity strategy memo to counsel
 output/
 docs/ip-hardening-briefing.md
 

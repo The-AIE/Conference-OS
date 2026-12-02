@@ -66,6 +66,26 @@ test("pathMatches follows filter-repo literal semantics", () => {
   assert.equal(pathMatches("a.json", "a.json.bak"), false);
 });
 
+test("the literal scrub inventory covers every removed internal case-study path", () => {
+  const { strip } = loadLists();
+  const removedCaseStudyPaths = [
+    "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md",
+    "docs/case-study-appendices/README.md",
+    "docs/case-study-assets/case-study-pdf.css",
+    "docs/case-study-assets/delivery-velocity.svg",
+    "docs/case-study-assets/review-feedback-incidence.svg",
+    "scripts/build-conferenceos-case-study-pdf.mjs",
+  ];
+
+  for (const path of removedCaseStudyPaths) {
+    assert.equal(
+      strip.some((entry) => pathMatches(entry, path)),
+      true,
+      `public-history scrub inventory misses ${path}`,
+    );
+  }
+});
+
 test("livePaths reports only entries that still match a tracked file", () => {
   const tracked = ["docs/ata-moved.md", "public/2027/cover.webp", "src/a.ts"];
   assert.deepEqual(livePaths(["docs/ata/", "public/2027/", "tmp/"], tracked), [
