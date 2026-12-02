@@ -560,7 +560,14 @@ export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, m
   let cursor = null;
   for (let page = 0; page < MEETUP_MAX_PAGES; page += 1) {
     if (signal?.aborted || (deadline != null && Date.now() >= deadline)) throw budgetError(budgetMs);
-    const left = deadline != null ? Math.max(1, deadline - Date.now()) : DEFAULTS.timeoutMs;
+    // The shared signal owns the source deadline. Reusing its remaining time
+    // as this request's local timeout creates a race where millisecond
+    // rounding can report API_UNREACHABLE just before SOURCE_BUDGET.
+    const requestTimeoutMs = signal
+      ? DEFAULTS.timeoutMs
+      : deadline != null
+        ? Math.min(DEFAULTS.timeoutMs, Math.max(1, deadline - Date.now()))
+        : DEFAULTS.timeoutMs;
     const { nodes, hasNextPage, endCursor } = await fetchMeetupPastPage({
       fetchImpl,
       url,
@@ -568,7 +575,7 @@ export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, m
       cursor,
       afterDateTime,
       signal,
-      timeoutMs: Math.min(DEFAULTS.timeoutMs, left),
+      timeoutMs: requestTimeoutMs,
     });
     events.push(...nodes);
     if (!hasNextPage) return events;
@@ -673,7 +680,9 @@ async function syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchI
     fetchImpl,
     url: source.youtubeRssUrl,
     signal,
-    timeoutMs: Math.min(DEFAULTS.timeoutMs, Math.max(1, deadline - Date.now())),
+    // The shared signal owns the source deadline; this remains the distinct
+    // per-request API timeout.
+    timeoutMs: DEFAULTS.timeoutMs,
   });
   if (signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
   const videos = parseYoutubeRss(rssBody);

@@ -827,3 +827,26 @@ test("the recordings source fails closed when its shared time budget is exceeded
   assert.ok(meetupCalls < 20, `paged ${meetupCalls} times`);
   assert.ok(Date.now() - started < 5_000, "budget overrun must not walk the old page cap");
 });
+
+test("a genuine Meetup API failure remains API_UNREACHABLE before the shared budget", async () => {
+  let meetupCalls = 0;
+  const err = await syncRecordings({
+    previous: previousOf([HAND]),
+    syncedAt: "2026-09-25T11:00:00.000Z",
+    budgetMs: 1_000,
+    fetchImpl: async (url) => {
+      if (String(url).includes("videos.xml")) {
+        return response(rss(entry({ id: HAND.youtubeId, title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" })));
+      }
+      meetupCalls += 1;
+      throw new Error("upstream unavailable");
+    },
+  }).then(
+    () => null,
+    (e) => e,
+  );
+
+  assert.equal(err?.code, "API_UNREACHABLE");
+  assert.equal(err?.details?.source, "meetup");
+  assert.equal(meetupCalls, 1);
+});
