@@ -83,7 +83,7 @@
 10. [Deployment](#10-deployment)
     - [Vercel Deployment Steps](#vercel-deployment-steps)
     - [Environment Variable Checklist](#environment-variable-checklist)
-    - [Subdomain Routing Setup](#subdomain-routing-setup)
+    - [Historical Subdomain Routing Example](#historical-subdomain-routing-example)
     - [Custom Domain Config](#custom-domain-config)
 11. [Security](#11-security)
     - [Security Model Summary](#security-model-summary)

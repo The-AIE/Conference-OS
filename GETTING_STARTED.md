@@ -257,9 +257,11 @@ npx prisma migrate deploy
 ```
 
 > **Do not use `prisma db push` on this project.** `prisma/migrations/` is the
-> source of schema history, and `scripts/build.mjs` applies it with
-> `migrate deploy` in every deployed environment — a schema change without a
-> committed migration file fails the build. When you *change* the schema, use
+> source of schema history. `scripts/build.mjs` applies pending committed
+> migrations during eligible nonproduction Vercel builds. Install-map production
+> databases are not migrated during Vercel builds; use the reviewed production
+> migration workflow. A missing migration file alone does not fail that protected
+> production build. When you *change* the schema, use
 > `npx prisma migrate dev --name <change>` on a local or Neon branch database to
 > generate the migration, then commit it. See
 > [docs/runbooks/query-indexes.md](docs/runbooks/query-indexes.md) and the

@@ -87,8 +87,10 @@ test "$actual_host" = "$expected_host"
 ```
 
 The detached worktree binds the fallback to the reviewed commit, and `vercel
-link` binds it to the intended project and team. `vercel deploy` supports
-`--project`/`-p`, but the linked project already supplies the deploy target here.
+link` binds it to the intended project and team. `vercel deploy` does not accept
+`--project`; run it from that linked directory with the intended scope. On
+deploy `-p` means `--public`, not project selection, so never use it to choose
+the project.
 This is the delayed-webhook workaround; never change build rules or promote that Preview.
 Accept evidence only when the deployment's actual database host matches the
 host resolved before deployment. A protected Production fingerprint withholds
