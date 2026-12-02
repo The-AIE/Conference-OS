@@ -3869,13 +3869,14 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
         sessions: { every: { event: { slug: EVENT_SLUG } } },
         tracks: { every: { event: { slug: EVENT_SLUG } } } } },
     },
-    include: { rooms: true, events: { select: { slug: true } } },
+    include: { rooms: true, events: { select: { slug: true, seedBatch: true } } },
   });
   const ownedLegacy = legacy.filter((venue) => venue.rooms.length === roomNames.length &&
     new Set(venue.rooms.map((room) => room.name)).size === roomNames.length);
+  // Names and Wi-Fi markers alone never prove seed ownership.
   const current = await prisma.venue.findFirst({
     where: { name: "Mission Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo",
-      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      events: { some: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-ai-space-jam:" } }, every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
       rooms: { every: {
         sessions: { every: { event: { slug: EVENT_SLUG } } },
         tracks: { every: { event: { slug: EVENT_SLUG } } },
@@ -3883,7 +3884,7 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     },
     select: { id: true, name: true },
   });
-  const existing = current ?? ownedLegacy[0];
+  const existing = current ?? ownedLegacy.find((venue) => venue.events.some((event) => event.seedBatch?.startsWith("seed-ai-space-jam:")));
   if (existing) {
     const updated = await prisma.venue.update({
       where: { id: existing.id },
@@ -3975,10 +3976,11 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
   id: string;
   name: string;
 }> {
+  // Offsite ownership comes from a seed-stamped session on the demo event.
   const existing = await prisma.venue.findFirst({
     where: { name: "The Heart of Gold", address: "42 Improbability Drive", wifiNetwork: "HeartOfGold-Guest",
       events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
-      rooms: { every: {
+      rooms: { some: { sessions: { some: { seedBatch: { startsWith: "seed-ai-space-jam:" }, event: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-ai-space-jam:" } } } } }, every: {
         sessions: { every: { event: { slug: EVENT_SLUG } } },
         tracks: { every: { event: { slug: EVENT_SLUG } } },
       } },

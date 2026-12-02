@@ -175,7 +175,7 @@ it("resolves the fictional hall consistently for lookup and creation", () => {
   const source = readFileSync(SEED, "utf8");
   const helper = source.slice(source.indexOf("async function resolveVenue("), source.indexOf("async function resolveOffsiteVenue("));
   expect(helper).toContain(`where: { name: "Mission Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo",
-      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      events: { some: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-ai-space-jam:" } }, every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
       rooms: { every: {
         sessions: { every: { event: { slug: EVENT_SLUG } } },
         tracks: { every: { event: { slug: EVENT_SLUG } } },

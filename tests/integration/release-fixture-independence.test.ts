@@ -42,6 +42,9 @@ describeWithPostgres('primary release fixtures remain independent (#541)', (getD
       wifiNetwork: 'HeartOfGold-Guest', ...legacyPostal,
       rooms: { create: [{ name: 'The Improbability Lounge' }, { name: 'Panorama Deck' }] },
     } });
+    const seedBatch = 'seed-ai-space-jam:20261202T000000Z:abcdef01', startDate = new Date('2027-06-15T12:00:00Z'), endDate = new Date('2027-06-15T13:00:00Z');
+    const owned = await db.event.create({ data: { slug: 'ai-space-jam', name: 'Legacy seed event', seedBatch, venueId: hall.id, startDate, endDate } });
+    await db.session.create({ data: { eventId: owned.id, seedBatch, title: 'Legacy offsite session', roomId: (await db.room.findFirstOrThrow({ where: { venueId: offsite.id } })).id, startTime: startDate, endTime: endDate } });
     legacyHallId = hall.id;
     legacyOffsiteId = offsite.id;
     vi.stubEnv('DATABASE_URL', 'postgresql://ep-fixture-pooler.example.invalid/test');

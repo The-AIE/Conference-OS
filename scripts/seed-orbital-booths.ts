@@ -286,7 +286,7 @@ export async function runSeedOrbitalBooths(
           );
           return 1;
         }
-        if (apply && (layout.name === layoutSpec.legacyName || layout.displayOrder === floor)) {
+        if (apply && (layout.name === layoutSpec.legacyName || layout.displayOrder !== floor - 1)) {
           layout = await prisma.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layoutSpec.name, displayOrder: floor - 1 } });
         }
       } else {

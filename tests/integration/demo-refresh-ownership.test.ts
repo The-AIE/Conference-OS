@@ -6,8 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { DEMO_EVENT_SLUG, seedDemoDataset } from '../../scripts/seed-demo';
 import { seedOrbitalSummitDatabase } from '../../scripts/seed-orbital-summit-2026';
-const factory = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock('@/lib/prisma-factory', () => ({ createPrismaClient: () => factory.create() }));
+const factory = vi.hoisted(() => ({ create: vi.fn() })); vi.mock('@/lib/prisma-factory', () => ({ createPrismaClient: () => factory.create() }));
 describe.each([DEMO_EVENT_SLUG, 'orbital-summit-2026'])('%s refresh ownership', (slug) => {
   describe.each(['event', 'session', 'track', 'booth layout', 'unshared'])('%s reference', (path) => {
     describeWithPostgres('isolates shared fixtures and refreshes owned fixtures (#541)', (getDb) => {
@@ -20,9 +19,7 @@ describe.each([DEMO_EVENT_SLUG, 'orbital-summit-2026'])('%s refresh ownership', 
       }, 120_000);
       afterAll(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
       it('preserves shared rows byte-for-byte and keeps refreshed fixture identities stable', async () => {
-        const db = getDb().client;
-        const event = await db.event.findUniqueOrThrow({ where: { slug }, include: { venue: { include: { rooms: true } } } });
-        const venue = event.venue!;
+        const db = getDb().client; const event = await db.event.findUniqueOrThrow({ where: { slug }, include: { venue: { include: { rooms: true } } } }); const venue = event.venue!;
         // Demo has no rooms initially; an additional room also exercises the universal room exclusion.
         const room = venue.rooms[0] ?? await db.room.create({ data: { venueId: venue.id, name: 'Operator room' } });
         await db.venue.update({ where: { id: venue.id }, data: {
@@ -31,8 +28,7 @@ describe.each([DEMO_EVENT_SLUG, 'orbital-summit-2026'])('%s refresh ownership', 
           parkingInfo: 'Operator parking', accessibilityInfo: 'Operator access', emergencyContact: 'Operator reception',
           floorPlanUrl: '/operator-plan.svg', floorPlanUrls: ['/operator-plan.svg'], wifiPassword: 'operator-fixture-only', ...(slug === DEMO_EVENT_SLUG ? {} : { wifiNetwork: 'Operator network' }),
         } });
-        await db.room.update({ where: { id: room.id }, data: { notes: 'Operator notes', capacity: 73, floor: 'Operator floor', building: 'Operator wing', avEquipment: { screen: 'Operator screen' } } });
-        const startDate = new Date('2027-01-01T09:00:00Z'), endDate = new Date('2027-01-01T10:00:00Z');
+        await db.room.update({ where: { id: room.id }, data: { notes: 'Operator notes', capacity: 73, floor: 'Operator floor', building: 'Operator wing', avEquipment: { screen: 'Operator screen' } } }); const startDate = new Date('2027-01-01T09:00:00Z'), endDate = new Date('2027-01-01T10:00:00Z');
         const operator = await db.event.create({ data: { name: 'Operator event', slug: 'operator-event', startDate, endDate, venueId: path === 'event' ? venue.id : null } });
         if (path === 'session') await db.session.create({ data: { eventId: operator.id, roomId: room.id, title: 'Operator session', startTime: startDate, endTime: endDate } });
         if (path === 'track') await db.track.create({ data: { eventId: operator.id, roomId: room.id, name: 'Operator track' } });
@@ -49,8 +45,7 @@ describe.each([DEMO_EVENT_SLUG, 'orbital-summit-2026'])('%s refresh ownership', 
           const refreshed = await db.event.findUniqueOrThrow({ where: { slug }, include: { venue: { include: { rooms: { orderBy: { id: 'asc' } } } } } });
           if (path === 'unshared') expect(refreshed.venueId).toBe(venue.id);
           else expect(refreshed.venueId).not.toBe(venue.id);
-          expect(refreshed.venue).toMatchObject({ state: 'EX', zip: '00000' });
-          const ids = JSON.stringify([refreshed.venueId, refreshed.venue!.rooms.map(({ id }) => id)]);
+          expect(refreshed.venue).toMatchObject({ state: 'EX', zip: '00000' }); const ids = JSON.stringify([refreshed.venueId, refreshed.venue!.rooms.map(({ id }) => id)]);
           if (run === 0) identity = ids;
           expect(ids).toBe(identity); expect(await db.venue.count()).toBe(path === 'unshared' ? 1 : 2);
           if (slug !== DEMO_EVENT_SLUG) {
@@ -64,8 +59,7 @@ describe.each([DEMO_EVENT_SLUG, 'orbital-summit-2026'])('%s refresh ownership', 
             }]);
             expect(refreshed.agentContext).toBe('Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the Lanternwake Orbital Habitat venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional. Includes one published OffsiteEvent: Reception Aboard the Lanternwake Orbital Habitat (Starwell Observation Dome, day-one evening; mapsUrl left null — no Earth maps for LEO).');
             if (path === 'unshared') expect(refreshed.venue!.rooms.map(({ id }) => id).sort()).toEqual(venue.rooms.map(({ id }) => id).sort());
-            expect(refreshed.venue!.rooms.find(({ name }) => name === room.name)?.capacity).toBe(venue.rooms.find(({ id }) => id === room.id)?.capacity);
-            const sessions = await db.session.findMany({ where: { eventId: event.id }, include: { room: true } });
+            expect(refreshed.venue!.rooms.find(({ name }) => name === room.name)?.capacity).toBe(venue.rooms.find(({ id }) => id === room.id)?.capacity); const sessions = await db.session.findMany({ where: { eventId: event.id }, include: { room: true } });
             expect(sessions.length).toBeGreaterThan(0); expect(sessions.every(({ room }) => room?.venueId === refreshed.venueId)).toBe(true);
           }
         }

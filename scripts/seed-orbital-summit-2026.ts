@@ -1273,8 +1273,8 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
 }> {
   let venue = await prisma.venue.findFirst({
     where: { name: VENUE_NAME,
-      // Any other event's venue or room reference, or any layout, prevents refresh.
-      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      // Require a seed-stamped owner; exclude other events, room references, and layouts.
+      events: { some: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-orbital-summit-2026:" } }, every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
       rooms: { every: {
         sessions: { every: { event: { slug: EVENT_SLUG } } },
         tracks: { every: { event: { slug: EVENT_SLUG } } },
