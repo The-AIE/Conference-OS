@@ -23,22 +23,18 @@ describeWithPostgres("unpaid order inventory holds (#524)", (getDb) => {
     const event = await db.event.create({ data: { name: "Bounded holds", slug: `holds-${randomUUID()}`,
         startDate: now, endDate: now, ticketSaleOpen: true, totalCapacity: 1,
         ticketTypes: { create: { name: "Last seat", price: 1000, quantity: 1 } }, },
-      include: { ticketTypes: true }, });
-    const ticketTypeId = event.ticketTypes[0].id;
+      include: { ticketTypes: true }, }); const ticketTypeId = event.ticketTypes[0].id;
     const invoice = kind !== "group card" ? await db.ticketOrder.create({ data: { requestKey: randomUUID(), eventId: event.id,
         purchaserFirstName: "Test", purchaserLastName: "Buyer", purchaserEmail: "buyer@example.com",
         billingCompany: "Example", billingContactName: "Test Buyer", billingEmail: "buyer@example.com",
-        billingAddress: "Example address", amountCents: 1000,
-        dueAt: new Date(now.getTime() + 30 * 24 * HOUR), paymentStatus: paid ? "PAID" : "PENDING", },
-    }) : null;
-    const group = kind !== "invoice" ? await db.groupOrder.create({ data: { requestKey: randomUUID(), eventId: event.id, ticketTypeId,
+        billingAddress: "Example address", amountCents: 1000, dueAt: new Date(now.getTime() + 30 * 24 * HOUR), paymentStatus: paid ? "PAID" : "PENDING", },
+    }) : null; const group = kind !== "invoice" ? await db.groupOrder.create({ data: { requestKey: randomUUID(), eventId: event.id, ticketTypeId,
         purchaserFirstName: "Test", purchaserLastName: "Buyer", purchaserEmail: "buyer@example.com",
         quantity: 1, unitPriceCents: 1000, amountCents: 1000,
         paymentMethod: kind === "group card" ? "STRIPE" : "INVOICE",
         paymentStatus: paid ? "PAID" : "PENDING", status: paid ? "ACTIVE" : "PENDING",
         claimExpiresAt: new Date(now.getTime() + 14 * 24 * HOUR), ticketOrderId: invoice?.id, },
-    }) : null;
-    const row = await db.registration.create({ data: { eventId: event.id, ticketTypeId, ticketOrderId: invoice?.id,
+    }) : null; const row = await db.registration.create({ data: { eventId: event.id, ticketTypeId, ticketOrderId: invoice?.id,
         firstName: "Unclaimed", lastName: "Seat", email: "buyer@example.com",
         status: paid ? (group ? "GROUP_RESERVED" : "CONFIRMED") : "PENDING",
         createdAt: new Date(now.getTime() - age),
@@ -47,10 +43,8 @@ describeWithPostgres("unpaid order inventory holds (#524)", (getDb) => {
         ...(group ? { groupSeat: { create: { groupOrderId: group.id } } } : {}), }, });
     return { row, now, scope: { eventId: event.id },
       input: { requireTicketSalesOpen: true, data: { eventId: event.id, ticketTypeId, firstName: "Next", lastName: "Buyer", email: "next@example.com",
-        status: "CONFIRMED" as const,
-      } }, }; }
-  for (const kind of ["invoice", "group invoice", "group card"] as const) {
-    it(`releases a stale ${kind} to exactly one concurrent buyer`, async () => {
+        status: "CONFIRMED" as const, } }, }; }
+  async function releasesStale(kind: Parameters<typeof fixture>[0]) {
       const db = getDb();
       const f = await fixture(kind, HOUR);
       // Force both SERIALIZABLE transactions to observe the old seat before cleanup.
@@ -74,21 +68,30 @@ describeWithPostgres("unpaid order inventory holds (#524)", (getDb) => {
         expect(await db.client.registration.count({ where: occupyingInventoryWhere(f.scope) })).toBe(1);
         expect(await cleanupExpiredPendingRegistrationsWithClient(db.client, f.scope)).toBe(0);
       } finally {
-        for (const client of clients) await client.$disconnect(); } });
-    it(`sweeps a stale ${kind} idempotently at the exact deadline`, async () => {
+        for (const client of clients) await client.$disconnect(); } }
+  async function sweepsStale(kind: Parameters<typeof fixture>[0]) {
       const f = await fixture(kind, HOUR);
       const db = getDb().client;
       expect(await cleanupExpiredPendingRegistrationsWithClient(db, f.scope, f.now)).toBe(1);
       expect(await cleanupExpiredPendingRegistrationsWithClient(db, f.scope, f.now)).toBe(0);
-      expect(await db.registration.findUnique({ where: { id: f.row.id } })).toMatchObject({ status: "CANCELLED" }); });
-    it(`keeps a fresh ${kind} and never releases a paid one`, async () => {
+      expect(await db.registration.findUnique({ where: { id: f.row.id } })).toMatchObject({ status: "CANCELLED" }); }
+  async function keepsFreshAndPaid(kind: Parameters<typeof fixture>[0]) {
       const db = getDb().client;
       for (const paid of [false, true]) {
         const f = await fixture(kind, paid ? 90 * 24 * HOUR : 10 * 60 * 1000, paid);
         expect(await cleanupExpiredPendingRegistrationsWithClient(db, f.scope, f.now)).toBe(0);
         await expect(createRegistrationWithInventoryClient(db, f.input)).rejects.toMatchObject({ code: "TICKET_SOLD_OUT" });
         expect(await db.registration.findUnique({ where: { id: f.row.id } })).toMatchObject({ status: f.row.status });
-        expect(await db.registration.count({ where: f.scope })).toBe(1); } }); }
+        expect(await db.registration.count({ where: f.scope })).toBe(1); } }
+  it('releases a stale invoice to exactly one concurrent buyer', () => releasesStale('invoice'));
+  it('sweeps a stale invoice idempotently at the exact deadline', () => sweepsStale('invoice'));
+  it('keeps a fresh invoice and never releases a paid one', () => keepsFreshAndPaid('invoice'));
+  it('releases a stale group invoice to exactly one concurrent buyer', () => releasesStale('group invoice'));
+  it('sweeps a stale group invoice idempotently at the exact deadline', () => sweepsStale('group invoice'));
+  it('keeps a fresh group invoice and never releases a paid one', () => keepsFreshAndPaid('group invoice'));
+  it('releases a stale group card to exactly one concurrent buyer', () => releasesStale('group card'));
+  it('sweeps a stale group card idempotently at the exact deadline', () => sweepsStale('group card'));
+  it('keeps a fresh group card and never releases a paid one', () => keepsFreshAndPaid('group card'));
   it('agrees across pure, Prisma and SQL hold policies before, at and after every cutoff (#524)', async () => {
     const db = getDb().client;
     for (const kind of ['ceiling', 'explicit', 'legacy'] as const) {

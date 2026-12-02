@@ -107,7 +107,8 @@ describe('refundCapturedPayment', () => {
     expect(pendingRefundRows).toEqual([]);
   });
 
-  it('returns failed and persists a reconciliation marker when refunds.create throws', async () => {
+  // Legacy title: no provider-backed refund row; the uncreated marker still records reconciliation.
+  it('returns failed and writes no PendingRefund row when refunds.create throws', async () => {
     mocks.refundsCreate.mockRejectedValue(new Error('stripe unavailable'));
 
     const outcome = await refundCapturedPayment(
