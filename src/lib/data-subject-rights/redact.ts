@@ -176,10 +176,8 @@ function phoneRuns(value: string): PhoneRuns {
     const raw = match[0].slice(prefixLength);
     const digits = raw.replace(/[０-９]/g, digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
     // Only a complete calling code may add protection absent from main.
-    // A width boundary can expose an ASCII subject inside the first group.
-    const widePrefix = /^[０-９]+(?=[0-9])/u.exec(raw)?.[0];
-    const code = widePrefix ? digits.slice(0, widePrefix.length) : digits;
-    const supported = CALLING_CODES.has(digits) || (!spaced && CALLING_CODES.has(code));
+    // A supported wide prefix alone cannot classify a longer mixed-width group.
+    const supported = CALLING_CODES.has(digits);
     const allowed = !!match[1] && isOutside(value[match.index - 1], PHONE_GLUE) &&
       (!spaced || match.index === 0 || PLUS_WHITESPACE.test(value[match.index - 1]!));
     const international = !allowed ? false : supported ? 'code'
@@ -255,7 +253,7 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
       const begin = Math.max(first, nextNonzero[first]! - 1);
       const skippedZeros = (groups[begin - 1]?.rawEnd ?? 0) - (groups[first - 1]?.rawEnd ?? 0);
       const joinedZeros = nextNonzero[first]! > begin ? (groups[nextNonzero[first]!]?.leadingZeros ?? 0) : 0;
-      const maxDigits = subjectDigits.length + Math.max(2, groups[begin]!.leadingZeros) + joinedZeros + skippedZeros % 2;
+      let maxDigits = subjectDigits.length + Math.max(2, groups[begin]!.leadingZeros) + joinedZeros + skippedZeros % 2;
       let digits = '0'.repeat(skippedZeros % 2);
       let leadingZeros = digits.length;
       let inPrefix = true;
@@ -264,7 +262,10 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         const group = groups[last]!;
         // Only a literal (0) immediately after an explicit country-code group
         // is a trunk prefix. It remains inside the eventual replacement span.
-        if (last === first + 1 && group.trunk) trunkOffset = digits.length;
+        if (last === first + 1 && group.trunk) {
+          trunkOffset = digits.length;
+          maxDigits += 1;
+        }
         if (digits.length + group.digits.length > maxDigits) break;
         digits += group.digits;
         if (inPrefix) {

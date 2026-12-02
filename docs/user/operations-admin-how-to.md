@@ -320,7 +320,9 @@ extension letter must not hide an ASCII subject number. Full-width extension
 letters are not consumed. Compact ASCII `+` and `%2B`/`%2b` retain their original
 country-prefix boundaries. Additional foreign-number protection for spaced
 pluses, full-width `＋`, or full-width calling-code digits requires a complete
-supported one-to-three-digit calling code. Unsupported prefixes and groups of
+supported one-to-three-digit calling code. This check includes every digit in a
+mixed-width first group; a supported wide prefix alone cannot protect later
+subject digits. Unsupported prefixes and groups of
 four or more digits cannot hide a subject span that the original ASCII matcher
 erases. A real neighbour's different number and a supported different-country
 number remain intact.
@@ -366,7 +368,8 @@ JSON values and keys. It never strips any other country code or splits a longer
 same-width digit group. A literal `(0)` group directly after an explicit country-code
 group is optional for matching, so `+44 (0) 20 7946 0958` matches either
 `442079460958` or the literal digit sequence `4402079460958`. This also applies
-to spaced and full-width plus forms. A different final digit remains intact.
+to spaced and full-width plus forms, including prefixes with leading `00`.
+A different final digit remains intact.
 This trunk-prefix exception applies to free text and JSON;
 whole-column phone lookup compares canonical digits with the same NANP leading-1
 equivalence.

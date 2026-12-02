@@ -147,6 +147,7 @@ it.each([0, 1, 2])('never loses main recall across a seeded generated corpus of 
   };
   const failures: number[] = [];
   let compared = 0;
+  let mixedWidthCompared = 0;
   for (let index = 0; index < 12000; index += 1) {
     const digits = `${2 + next(8)}${Array.from({ length: 9 }, () => next(10)).join('')}`;
     const subject = bag([digits]);
@@ -176,7 +177,15 @@ it.each([0, 1, 2])('never loses main recall across a seeded generated corpus of 
     const join = ['', '-', ' '][Math.floor(index / 64) % 3]!;
     const continuation = ['－', '．'][Math.floor(index / 192) % 2]!;
     const dash = ['‐', '–', '−'][index % 3]!;
+    const supportedWidePrefix = ['１', '７', '２０', '４４'][Math.floor(index / 3) % 4]!;
+    const mixedWidthShapes = [
+      `${prefix}${plus}${gap}${supportedWidePrefix}${digits}`,
+      `${prefix}${plus}${gap}${supportedWidePrefix}0 ${forms[index % 3]}`,
+      `${prefix}${plus}${gap}${supportedWidePrefix}00\t${digits}`,
+      `${prefix}${plus}${gap}${supportedWidePrefix}0９${digits}`,
+    ].map(text => ({ text, phone: digits }));
     const shapes = [
+      ...mixedWidthShapes,
       { text: `＋${digits}９`, phone: digits },
       ...['+ 12 ', 'x + 12 ', '+ 2 ', 'Seats 3 + 2 '].map(context => ({ text: `${context}${digits}`, phone: digits })),
       { text: `${['', 'Call', '.', '\n', 'Call\n', '#', '_'][index % 7]}＋${digits}`, phone: digits },
@@ -202,6 +211,7 @@ it.each([0, 1, 2])('never loses main recall across a seeded generated corpus of 
         mainMentions(shape.text, [], shapedSubject.phones);
       if (mainPositive) {
         compared += 1;
+        if (mixedWidthShapes.includes(shape)) mixedWidthCompared += 1;
         const result = redactString(shape.text, shapedSubject);
         // Head may also consume a compact full-width plus that main leaves.
         // Every main-positive must actually erase and leave no main-readable span.
@@ -212,6 +222,7 @@ it.each([0, 1, 2])('never loses main recall across a seeded generated corpus of 
     }
   }
   expect(compared).toBeGreaterThan(10000);
+  expect(mixedWidthCompared).toBe(16000);
   expect(failures).toEqual([]);
 }, 60000);
 
@@ -655,6 +666,54 @@ it('preserves frozen-main recall after full-width non-calling-code prefixes on a
   }
 });
 
+it('requires the complete mixed-width first group to be a calling code on every phone surface', () => {
+  for (const plus of ['+', '%2B', '%2b', '＋']) {
+    for (const prefix of ['', '.', '\n']) {
+      for (const gap of ['', ' ', '\t']) {
+        for (const code of ['１', '７', '２０', '４４']) {
+          for (const number of ['5551234567', '555-123-4567', '555 123 4567']) {
+            // Glued subject groups and intervening digits must not turn a
+            // supported leading wide segment into run-wide country protection.
+            for (const extra of ['', '0 ', '00\t', '000 ', '0９', '0９-', '0９ ']) {
+              const input = `${prefix}${plus}${gap}${code}${extra}${number}`;
+              const subject = bag();
+              const baseline = mainRedact(input, subject);
+              expect(baseline !== input).toBe(true);
+              expect(mainMentions(input, [], subject.phones)).toBe(true);
+              // The existing NANP equivalence also consumes its wide prefix.
+              const expected = code === '１' && extra === ''
+                ? `${prefix}${gap ? plus + gap : ''}[redacted]` : baseline;
+              expect(mainRedact(expected, subject) === expected).toBe(true);
+              checkPhoneSurfaces(input, expected);
+              const neighbour = input.replace(/7$/u, '8');
+              checkPhoneSurfaces(neighbour, neighbour);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+it('keeps complete supported mixed-width codes as explicit foreign-number exceptions', () => {
+  for (const plus of ['+', '%2B', '%2b', '＋']) {
+    for (const prefix of ['', '.', '\n']) {
+      for (const code of ['７', '２0', '４4', '4４', '３5８']) {
+        const input = `${prefix}${plus}${code} 5551234567`;
+        expect(mainRedact(input, bag()) !== input).toBe(true);
+        checkPhoneSurfaces(input, input);
+      }
+      for (const code of ['１', '５', '９', '１2', '４2', '００４４']) {
+        const input = `${prefix}${plus}${code} 5551234567`;
+        // NANP is an equivalence, while the other prefixes are unsupported.
+        const expected = code === '１' ? `${prefix}[redacted]` : mainRedact(input, bag());
+        expect(expected !== input).toBe(true);
+        checkPhoneSurfaces(input, expected);
+      }
+    }
+  }
+});
+
 it('restores frozen-main ASCII recall beside full-width labels and extension letters', () => {
   for (const label of ['ＴＥＬ', 'ＳＫＵ', 'Ａ', '']) {
     for (const number of ['5551234567', '555-123-4567']) {
@@ -700,6 +759,27 @@ it('retains literal trunk erasure when zero-prefix canonicalization changes pari
     for (const plus of ['+', '%2B', '＋']) {
       const input = `${plus}${zeros} (0) 555-123-4567`;
       checkPhoneSurfaces(input, '[redacted]');
+    }
+  }
+});
+
+it('allows the optional trunk digit beyond the zero-prefix raw budget on all phone surfaces', () => {
+  for (const phone of ['442079460958', '4402079460958']) {
+    for (const plus of ['+', '%2B', '%2b', '＋']) {
+      for (const prefix of ['', '.', '\n']) {
+        for (const zeros of ['00', '0000']) {
+          const input = `${prefix}${plus}${zeros}44 (0) 20 7946 0958`;
+          const subject = bag([phone]);
+          const baseline = mainRedact(input, subject);
+          // Frozen main omits the trunk only for its ASCII plus encodings.
+          const mainPositive = (plus !== '＋') === (phone === '442079460958');
+          expect(baseline !== input).toBe(mainPositive);
+          expect(mainMentions(input, [], subject.phones)).toBe(mainPositive);
+          checkPhoneSurfaces(input, `${prefix}[redacted]`, [phone]);
+          const neighbour = input.replace(/8$/u, '9');
+          checkPhoneSurfaces(neighbour, neighbour, [phone]);
+        }
+      }
     }
   }
 });
