@@ -77,10 +77,17 @@ export const REFUSE_FORK_IF =
 export const DELETE_IF =
   "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository";
 
-const COW_USES_PATHS = [
-  "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml",
-  "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml",
-];
+// GitHub workflow syntax: ./ and $/ use the caller commit, without @ref.
+// Only owner/repository names are case-insensitive; paths remain exact.
+function usesCowWorkflow(value) {
+  const relative = value.startsWith("./") || value.startsWith("$/");
+  const parts = value.split("/");
+  if (!relative && `${parts[0]}/${parts[1]}`.toLowerCase() !== TRUSTED_REPOSITORY.toLowerCase()) return false;
+  const path = relative ? value.slice(2) : parts.slice(2).join("/").split("@")[0];
+  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].some(
+    name => path === `.github/workflows/${name}`
+  );
+}
 
 /**
  * @param {unknown} value
@@ -2684,9 +2691,7 @@ export function assertNeonWorkflowInventory(docsByFile) {
     if (holdsKey || Object.hasOwn(callSecrets ?? {}, "NEON_API_KEY")) {
       keyHolders.push(name);
     }
-    const usesCow = strings.some(([, value]) =>
-      COW_USES_PATHS.some((path) => value === path || value.startsWith(`${path}@`))
-    );
+    const usesCow = strings.some(([, value]) => usesCowWorkflow(value));
     if (usesCow) {
       cowCallers.push(name);
     }
@@ -3364,21 +3369,29 @@ test("v2 inventory entry admits only the exact reusable workflow path", () => {
 
 test("inventory: unallowlisted v1 and v2 callers cannot bypass detection with inherited secrets", () => {
   for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
-    for (const secrets of ["inherit", undefined]) {
-      const doc = {
-        jobs: {
-          rehearsal: {
-            uses: `The-AIE/conference-os/.github/workflows/${callee}@0123456789abcdef0123456789abcdef01234567`,
-            ...(secrets ? { secrets } : {}),
+    for (const uses of [
+      `./.github/workflows/${callee}`,
+      `$/.github/workflows/${callee}`,
+      ...["The-AIE/conference-os", "the-aie/conference-os", "The-AIE/Conference-OS"].map(
+        repo => `${repo}/.github/workflows/${callee}@0123456789abcdef0123456789abcdef01234567`
+      ),
+    ]) {
+      for (const secrets of ["inherit", undefined]) {
+        const doc = {
+          jobs: {
+            rehearsal: {
+              uses,
+              ...(secrets ? { secrets } : {}),
+            },
           },
-        },
-      };
-      assert.throws(
-        () => assertNeonWorkflowInventory({ "unexpected-caller.yml": doc }),
-        /workflow\(s\) call .* outside .*unexpected-caller\.yml/,
-        `${callee} must be classified as a caller even without an explicit key reference`
-      );
-      assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+        };
+        assert.throws(
+          () => assertNeonWorkflowInventory({ "unexpected-caller.yml": doc }),
+          /workflow\(s\) call .* outside .*unexpected-caller\.yml/,
+          `${uses} must be classified as a caller even without an explicit key reference`
+        );
+        assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+      }
     }
   }
 });
@@ -3420,12 +3433,27 @@ test("inventory: caller matching is limited to the exact supported reusable work
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml.extra",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml.extra",
     "other/The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml",
+    "other/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml",
+    "The-AIE/conference-os/.github/workflows/Neon-rehearsal-cow-v2.yml",
+    "The-AIE/conference-os/.github/Workflows/neon-rehearsal-cow.yml",
   ]) {
     assertNeonWorkflowInventory({
       "unrelated-workflow.yml": {
         jobs: { unrelated: { uses: `${path}@0123456789abcdef0123456789abcdef01234567` } },
       },
     });
+  }
+});
+
+test("inventory: relative caller paths are exact and cannot carry a ref", () => {
+  for (const prefix of ["./", "$/"]) {
+    for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+      for (const suffix of ["@main", ".extra", ".yaml"]) {
+        assertNeonWorkflowInventory({ "unrelated.yml": {
+          jobs: { unrelated: { uses: `${prefix}.github/workflows/${callee}${suffix}` } },
+        } });
+      }
+    }
   }
 });
 

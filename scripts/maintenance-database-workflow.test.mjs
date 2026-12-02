@@ -51,6 +51,30 @@ test("pinned dependency is read-only and old trusted revisions remain usable", (
 });
 
 function assertV2ActionsAndSecrets(doc) {
+  // Pinned upload v7 / download v8 use ACTIONS_RUNTIME_TOKEN for same-run
+  // artifacts. actions:read is needed only for download's github-token mode.
+  // See download-artifact@9000827 README "Download Artifacts from other
+  // Workflow Runs or Repositories" and both pinned dist clients' getRuntimeToken.
+  const permissions = { contents: "read", "pull-requests": "read" };
+  assert.deepEqual(doc.permissions, permissions);
+  const artifacts = {};
+  for (const [id, job] of Object.entries(doc.jobs)) {
+    assert.deepEqual(job.permissions ?? doc.permissions, permissions);
+    artifacts[id] = [];
+    for (const step of job.steps) {
+      const action = step.uses?.split("@")[0];
+      if (!["actions/upload-artifact", "actions/download-artifact"].includes(action)) continue;
+      const download = action === "actions/download-artifact";
+      assert.equal(step.uses, `${action}@${download ? "9000827ccba6bdab643e8b6fd33ac0654aef8333" : "cf430e030ddbb5b0abf93d22962f4752f3646cd9"}`);
+      assert.deepEqual(Object.keys(step.with).sort(), download
+        ? ["name", "path"] : ["if-no-files-found", "name", "path", "retention-days"]);
+      artifacts[id].push(download ? "download" : "upload");
+    }
+  }
+  assert.deepEqual(artifacts, {
+    provision: ["upload", "upload"], apply: ["upload", "upload"], rehearse: [],
+    verify: ["download", "download", "download", "upload"], cleanup: ["upload"],
+  });
   const allowed = ["NEON_API_KEY", "NEON_PROJECT_ID"];
   assert.deepEqual(Object.keys(doc.on.workflow_call.secrets).sort(), allowed);
   function walk(value) {
@@ -71,6 +95,37 @@ function assertV2ActionsAndSecrets(doc) {
 
 test("v2 pins every action and permits only the existing named secrets", () => {
   assertV2ActionsAndSecrets(load(workflow));
+});
+
+test("v2 artifact flow keeps same-run authentication and minimum token permissions", () => {
+  assertV2ActionsAndSecrets(load(workflow));
+});
+
+test("v2 artifact contract rejects permission escalation and cross-run authentication", () => {
+  const original = load(workflow);
+  const mutations = [
+    doc => { delete doc.permissions; },
+    doc => { doc.permissions.actions = "write"; },
+    doc => { doc.permissions.actions = "read"; },
+    doc => { doc.permissions.contents = "write"; },
+  ];
+  for (const id of Object.keys(original.jobs)) {
+    for (const permissions of ["write-all", { actions: "write" }, { contents: "write" }]) {
+      mutations.push(doc => { doc.jobs[id].permissions = permissions; });
+    }
+    for (const [index, step] of original.jobs[id].steps.entries()) {
+      if (!step.uses?.startsWith("actions/download-artifact@")) continue;
+      for (const key of ["github-token", "repository", "run-id"]) {
+        mutations.push(doc => { doc.jobs[id].steps[index].with[key] = "unexpected"; });
+      }
+      mutations.push(doc => { doc.jobs[id].steps[index].uses = step.uses.replace(/@.*/, `@${"a".repeat(40)}`); });
+    }
+  }
+  for (const mutate of mutations) {
+    const doc = structuredClone(original);
+    mutate(doc);
+    assert.throws(() => assertV2ActionsAndSecrets(doc));
+  }
 });
 
 test("v2 rejects mutable action references and extra or inherited secrets", () => {
