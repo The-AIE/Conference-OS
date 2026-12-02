@@ -10,8 +10,9 @@
 >   registry in `scripts/bootstrap.ts` — not older prose tables in this file.
 > - The organizer surface is `/organizer` (`src/app/(admin)/organizer/`); paths
 >   under `/admin` 308-redirect (`next.config.ts`) and are not the live tree.
-> - Scheduled work runs on **Inngest** (`src/app/api/inngest/route.ts`);
->   `vercel.json` has only `buildCommand` (no `crons` key).
+> - `vercel.json` schedules the authenticated `/api/meetup/sync` and
+>   `/api/meetup/recordings-sync` routes; other scheduled and background work
+>   runs through **Inngest** (`src/app/api/inngest/route.ts`).
 > - Optional integration env names and provider readiness change over time —
 >   stubbed ESP/webinar providers and renamed tokens have appeared here before.
 >
@@ -394,7 +395,7 @@ conference-os/
 │   └── lib/                   # Shared utilities (auth, db, stripe, esp/, …)
 ├── .env.example               # Environment contract (backed by scripts/bootstrap.ts)
 ├── next.config.ts             # Images allowlist, /admin → /organizer redirect, …
-└── vercel.json                # buildCommand only (no crons key — Inngest schedules work)
+└── vercel.json                # build command + two authenticated Meetup cron routes
 ```
 
 ## Custom domains
@@ -439,9 +440,10 @@ workflows — see `docs/MCP-RBAC.md` and `/organizer/docs`.
 
 ## Scheduled Work
 
-Scheduled work runs through **Inngest**, not Vercel cron. `vercel.json` contains
-only a `buildCommand` and has no `crons` key; the handler is
-`src/app/api/inngest/route.ts`.
+Vercel cron calls `GET /api/meetup/sync` at `0 13 * * *` and
+`GET /api/meetup/recordings-sync` at `15 13 * * *`, as declared in
+`vercel.json`. Both routes verify `CRON_SECRET`. Other scheduled and background
+work runs through **Inngest** via `src/app/api/inngest/route.ts`.
 
 The `/api/comms/schedule`, `/api/comms/ticklers`, and `/api/reports/daily`
 endpoints documented in earlier versions of this guide **do not exist** — do
@@ -458,7 +460,8 @@ not build against them. Scheduled work has no route under `/api/comms/`.
 5. Configure Stripe webhook for your production URL
 6. Vercel builds via `scripts/build.mjs`. Install-map production databases are
    not migrated during Vercel builds; use the reviewed production migration
-   workflow in [docs/RELEASING.md](docs/RELEASING.md). Scheduled work runs on Inngest, not Vercel cron.
+   workflow in [docs/RELEASING.md](docs/RELEASING.md). Keep the two authenticated
+   Meetup Vercel cron routes configured; Inngest handles other scheduled work.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
 [docs/runbooks/production-setup.md](docs/runbooks/production-setup.md) for the

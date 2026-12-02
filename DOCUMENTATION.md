@@ -14,9 +14,12 @@
 > - Documents a `NetworkingProfile` model with **zero matches** in
 >   `prisma/schema.prisma`.
 > - Documents **seven REST endpoint families** with no route handler.
-> `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` are removed routes; scheduled work uses Inngest.
-> - Quotes a `vercel.json` cron block verbatim — `vercel.json` has no `crons`
->   key. Scheduled work runs on Inngest.
+> `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` are
+> removed routes. Other scheduled work uses Inngest, while `vercel.json`
+> schedules authenticated `GET /api/meetup/sync` and
+> `GET /api/meetup/recordings-sync` jobs guarded by `CRON_SECRET`.
+> - Its historical cron inventory is stale. The live `vercel.json` entries are
+>   the two Meetup sync routes above; other scheduled work runs on Inngest.
 > - Its env table lists variables absent from `.env.example`, including
 >   `API_SECRET_KEY`, a variable that does not exist in any source file.
 > - Covers 29 of 123 Prisma models and 21 of 57 enums.

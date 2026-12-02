@@ -283,6 +283,8 @@ function maskInlineCode(line) {
   return out;
 }
 
+function referenceLineView(line) { const prefix = /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0] ?? ''; return { content: line.slice(prefix.length), prefixLength: prefix.length }; }
+
 export function githubSlug(raw) {
   const text = raw
     .trim()
@@ -352,10 +354,15 @@ function checkLinks(root, file, text, readText = null) {
   const maskedLines = masked.split('\n'), states = markdownLineStates(text.split('\n'));
   let offset = 0;
   for (let index = 0; index < maskedLines.length; index += 1) {
-    const line = maskedLines[index], indent = indentationColumns(line);
-    const allowed = (states[index].listContent || 0) + 3;
-    const reference = /^\[([^\]]+)]:[ \t]*(\S+)/.exec(line.slice(line.search(/\S|$/)));
-    if (reference && indent <= allowed) targets.push({ url: reference[2], index: offset + line.search(/\S|$/) });
+    const line = maskedLines[index];
+    if (states[index].code) { offset += line.length + 1; continue; } const view = referenceLineView(line), indent = indentationColumns(view.content), allowed = (states[index].listContent || 0) + 3, firstContent = view.content.search(/\S|$/), reference = /^\[([^\]]+)]:[ \t]*(\S+)?/.exec(view.content.slice(firstContent));
+    if (reference && indent <= allowed) {
+      if (reference[2]) targets.push({ url: reference[2], index: offset + view.prefixLength + firstContent });
+      else if (index + 1 < maskedLines.length && !states[index + 1].code) {
+        const nextView = referenceLineView(maskedLines[index + 1]), nextIndent = indentationColumns(nextView.content), nextAllowed = (states[index + 1].listContent || 0) + 3, nextContent = nextView.content.search(/\S|$/), destination = /^(\S+)/.exec(nextView.content.slice(nextContent));
+        if (destination && nextIndent <= nextAllowed) targets.push({ url: destination[1], index: offset + line.length + 1 + nextView.prefixLength + nextContent });
+      }
+    }
     offset += line.length + 1;
   }
 
@@ -458,7 +465,7 @@ function checkOperationalDocContracts(root, readText) { const violations = [], n
     if (/deploy\s+`-p`\s+means\s+`--public`|`vercel deploy`\s+(?:does not accept|lacks)\s+`--project`|deploy\s+lacks\s+`--project`/i.test(section)) violations.push(violation('inaccurate-vercel-cli-claim', ataFile, 1, 'unversioned CLI semantics are not a stable safety contract'));
   } }
   const docs = readText('DOCUMENTATION.md'), vercelText = readText('vercel.json');
-  if (docs != null && vercelText != null) { try { const config = JSON.parse(vercelText), cronPaths = Array.isArray(config.crons) ? config.crons.map((cron) => cron?.path).filter((path) => typeof path === 'string') : []; for (const route of cronPaths) { const routeFile = `src/app${route}/route.ts`, source = readText(routeFile); if (!docs.includes(`\`${route}\``) || !source?.includes('verifyCronSecret') || !source.includes('process.env.CRON_SECRET')) violations.push(violation('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 1, `${route} must be documented and authenticated with CRON_SECRET`)); } if (!docs.includes('Inngest') || !['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'].every((route) => docs.includes(route))) violations.push(violation('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 1, 'removed routes and Inngest ownership must remain documented')); } catch (error) { violations.push(violation('inaccurate-vercel-cron-documentation', 'vercel.json', 1, `cannot parse cron configuration: ${error.message}`)); } }
+  if (docs != null && vercelText != null) { try { const config = JSON.parse(vercelText), cronPaths = Array.isArray(config.crons) ? config.crons.map((cron) => cron?.path).filter((path) => typeof path === 'string') : [], operatorFiles = ['GETTING_STARTED.md', 'docs/README.md', 'DOCUMENTATION.md'], absenceClaim = /(?:vercel\.json.{0,100}(?:no|without)\s+`?crons`?(?:\s+key)?|vercel\.json.{0,100}(?:has|contains)\s+only.{0,50}buildCommand|scheduled work.{0,80}(?:runs|uses).{0,40}not Vercel cron)/i; for (const route of cronPaths) { const routeFile = `src/app${route}/route.ts`, source = readText(routeFile); if (!source?.includes('verifyCronSecret') || !source.includes('process.env.CRON_SECRET')) violations.push(violation('inaccurate-vercel-cron-documentation', routeFile, 1, `${route} must be authenticated with CRON_SECRET`)); for (const file of operatorFiles) { const text = readText(file); if (text != null && !text.includes(`\`${route}\``)) violations.push(violation('inaccurate-vercel-cron-documentation', file, 1, `${route} must be documented as a live Vercel cron route`)); } } if (cronPaths.length > 0) for (const file of operatorFiles) { const text = get(file); if (text != null && absenceClaim.test(text)) violations.push(violation('inaccurate-vercel-cron-documentation', file, 1, 'vercel.json configures live cron routes; Vercel cron cannot be described as absent')); } if (!docs.includes('Inngest') || !['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'].every((route) => docs.includes(route))) violations.push(violation('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 1, 'removed routes and Inngest ownership must remain documented')); } catch (error) { violations.push(violation('inaccurate-vercel-cron-documentation', 'vercel.json', 1, `cannot parse cron configuration: ${error.message}`)); } }
   const ataText = readText('docs/runbooks/ata-upgrade.md'), packageText = readText('package.json'), bootstrapText = readText('scripts/bootstrap.ts');
   if (ataText != null && packageText != null && bootstrapText != null) { let scripts = {}; try { scripts = JSON.parse(packageText).scripts ?? {}; } catch { /* package parsing is reported by the front-door pass */ } if (scripts['seed:org'] !== 'tsx scripts/seed-organization.ts' || !existsExact(root, 'scripts/seed-organization.ts') || !ataText.includes('npm run seed:org -- --apply') || !ataText.includes('IMAGE_REMOTE_HOSTS') || !bootstrapText.includes("key: 'IMAGE_REMOTE_HOSTS'")) violations.push(violation('incomplete-ata-promotion-prerequisites', ataFile, 1, 'promotion must pin the organization seed command and IMAGE_REMOTE_HOSTS registry contract')); }
   requireFacts('AGENTS.md', [/npm run docs:check/], 'missing-docs-gate'); return violations; }

@@ -170,6 +170,12 @@ function flagValue(argv, name) {
   }
   return null;
 }
+function startsWithForbiddenBooleanFlag(argv) { for (let i = 0; i < argv.length; i += 1) { const token = String(argv[i] ?? "");
+    if (token === "-p" || token === "--public" || token.startsWith("-p=") || token.startsWith("--public=")) return true;
+    if (token === "--") return false;
+    if (!token.startsWith("-")) return false;
+    if (!BOOLEAN_FLAGS.has(token) && !token.includes("=") && argv[i + 1] && !String(argv[i + 1]).startsWith("-")) i += 1;
+  } return false; }
 
 /**
  * @param {string[]} argv tokens after the `vercel` binary
@@ -180,10 +186,12 @@ export function classifyVercelArgv(argv, context = {}) {
   const env = context.env ?? {};
   const linkedProject = Boolean(context.linkedProject);
   const positionals = vercelPositionals(argv);
-  const first = positionals[0] ?? "";
+  const positional = positionals[0] ?? "";
+  const flagLedCreating = startsWithForbiddenBooleanFlag(argv) && positional !== "" && !CREATING_SUBCOMMANDS.has(positional);
+  const first = flagLedCreating ? "" : positional;
   const pathDeploy = first !== "" && !CREATING_SUBCOMMANDS.has(first) && isPathToken(first);
   const subcommand = first;
-  const creating = CREATING_SUBCOMMANDS.has(first) || pathDeploy;
+  const creating = flagLedCreating || CREATING_SUBCOMMANDS.has(first) || pathDeploy;
   const isLink = first === "link";
   let bound = false;
   if (isLink) {
