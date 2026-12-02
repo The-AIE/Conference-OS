@@ -49,12 +49,10 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/quote-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('quoteId', quoteId);
-  const cookieName = eventAccessCookieName(eventSlug);
-  const unlock = req.cookies.get(cookieName)?.value;
-  const apiRes = await fetch(dataUrl, {
-    cache: 'no-store',
-    headers: unlock ? { Cookie: `${cookieName}=${unlock}` } : {},
-  });
+  const cookie = dataUrl.protocol !== 'https:' ? '' : [eventAccessCookieName(eventSlug), '__session']
+    .map((name) => req.cookies.get(name)).filter((value) => value !== undefined)
+    .map(({ name, value }) => `${name}=${value}`).join('; ');
+  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie } });
 
   interface QuoteCardData {
     quoteText: string;

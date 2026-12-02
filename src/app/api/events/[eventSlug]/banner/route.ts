@@ -10,20 +10,18 @@ import { CACHEABLE_EVENT_BANNER_DATA_URI } from "@/lib/event-card-presentation";
 /**
  * Some events store their banner as a base64 `data:` URI. Inlined into an
  * img src, that cover ships inside the page HTML on every view. This serves
- * the same bytes as a normal, cacheable image.
+ * the same bytes as a separate image response.
  *
  * Only events the public directory lists are served: published or completed,
  * and not a private (unlisted) event. A missing event and a banner that is
  * not an allowlisted data URI are 404. A database error is not caught, so
  * it is not turned into a 200 or a 404. The route does not fetch remote URLs.
  *
- * Limit: cache-control is five minutes with no stale-while-revalidate window.
- * A banner can keep being served that long after the event is made private
- * or unpublished, because the visibility check runs only on a cache miss.
+ * Event access is checked on every request; banner bytes are not shared-cacheable.
  * Limit: the bytes are not sniffed. The stored type must match the allowlist;
  * the decoded payload is whatever was saved under that type.
  */
-const BANNER_CACHE_CONTROL = "public, max-age=300, s-maxage=300";
+const BANNER_CACHE_CONTROL = "private, no-store";
 
 export async function GET(
   _request: Request,

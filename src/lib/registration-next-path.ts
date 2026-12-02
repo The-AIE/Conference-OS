@@ -5,7 +5,7 @@
 
 /**
  * Where a confirmed free registration lands next. Client-safe: no server
- * imports, so the register form and the karma step page share one builder.
+ * imports; the register form uses this builder before document navigation.
  */
 
 export function confirmationPathForToken(
@@ -37,14 +37,12 @@ export function postRegistrationPath({
   registrationId,
   offerKarmaStep,
 }: PostRegistrationPathInput): string {
-  if (offerKarmaStep === false && confirmationToken) {
+  if (confirmationToken && (offerKarmaStep === false || !registrationId)) {
     return confirmationPathForToken(eventSlug, confirmationToken);
   }
-  // No token means only the server can sign a confirmation URL; the karma
-  // page does that (buildConfirmationUrl) when it skips itself.
+  // Karma and its confirmation link carry only an ID; confirmation checks the authenticated owner.
   const karmaQs = new URLSearchParams();
-  if (confirmationToken) karmaQs.set('token', confirmationToken);
-  else if (registrationId) karmaQs.set('registrationId', registrationId);
+  if (registrationId) karmaQs.set('registrationId', registrationId);
   const qs = karmaQs.toString();
   return `/events/${eventSlug}/register/karma${qs ? `?${qs}` : ''}`;
 }

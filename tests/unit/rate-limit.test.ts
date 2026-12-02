@@ -389,6 +389,7 @@ describe('RATE_LIMIT_PRESETS (#1264 authenticated machine API)', () => {
     // publicTrack was already fail-open (analytics). authenticatedApi is the
     // new machine-API class. Everything else must remain fail-closed.
     const expectedFailOpen: Record<RateLimitPreset, boolean> = {
+      eventPassword: false,
       publicForm: false,
       publicSensitive: false,
       publicBurst: false,

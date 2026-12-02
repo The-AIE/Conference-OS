@@ -15,7 +15,7 @@ import { _resetEventAccessRateLimitForTests } from '@/lib/event-access';
 
 const state = vi.hoisted(() => ({ headers: new Headers(), rows: [] as Record<string, unknown>[] }));
 vi.mock('next/headers', () => ({ headers: async () => state.headers }));
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: async () => ({ visibility: 'PUBLIC', accessPasswordHash: null }) }, eulaAcceptance: { create: async ({ data }: { data: Record<string, unknown> }) => {
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: vi.fn(async () => ({ status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null })) }, eulaAcceptance: { create: async ({ data }: { data: Record<string, unknown> }) => {
   state.rows.push(data); return { id: 'acceptance', version: data.version };
 } } } }));
 
@@ -181,7 +181,7 @@ it.each(['192.0.2.1, bad', 'bad, 10.0.0.1', '192.0.2.1,', ',10.0.0.1'])(
   },
 );
 
-it.each(['', '1'])('keeps event unlock and agent budgets for unknown addresses (Vercel=%s)', async vercel => {
+it.each([undefined, '1'])('keeps event unlock and agent budgets for unknown addresses (Vercel=%s)', async vercel => {
   vi.stubEnv('VERCEL', vercel);
   _resetEventAccessRateLimitForTests();
   const now = vercel ? 10_000_000 : 20_000_000;
@@ -196,3 +196,6 @@ it.each(['', '1'])('keeps event unlock and agent budgets for unknown addresses (
   }
   _resetEventAccessRateLimitForTests();
 });
+it('rejects event unlock when the event status is missing (#528)', async () => { const { prisma } = await import('@/lib/db');
+  vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({ visibility: 'PUBLIC', accessPasswordHash: null } as never);
+  expect(await verifyEventAccessPasswordAction({ eventSlug: 'event', password: '' })).toEqual({ ok: false, error: 'Event not found.' }); });
