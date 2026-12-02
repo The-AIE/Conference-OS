@@ -27,11 +27,10 @@
  *   --publish          upsert the report into the `status-report`-labeled
  *                      mirror (always full backlog so the mirror stays complete)
  *   --summary          also append the report to $GITHUB_STEP_SUMMARY
- *   --write            write docs/STATUS.md locally (do not commit)
  */
 
 import { execFileSync } from "node:child_process";
-import { writeFileSync, appendFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -101,21 +100,19 @@ function fetchOpenIssues() {
 
 /**
  * Parse CLI flags for milestone filtering.
- * @returns {{ milestone: string|null, includeLater: boolean, publish: boolean, write: boolean, summary: boolean }}
+ * @returns {{ milestone: string|null, includeLater: boolean, publish: boolean, summary: boolean }}
  */
 export function parseStatusArgs(argv = process.argv.slice(2)) {
   const args = {
     milestone: null,
     includeLater: false,
     publish: false,
-    write: false,
     summary: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "--publish") args.publish = true;
-    else if (a === "--write") args.write = true;
     else if (a === "--summary") args.summary = true;
     else if (a === "--include-later") args.includeLater = true;
     else if (a === "--milestone") {
@@ -279,8 +276,8 @@ export function render({
   );
   lines.push("2. Read `AGENTS.md` — IP posture and repo-wide conventions.");
   lines.push(
-    "3. Read `docs/MILESTONES.md` — execution milestones M0–M3. Fleet " +
-      "default is M0 → M1 → M2; skip M3 unless asked."
+    "3. Read `docs/MILESTONES.md` — legacy M0–M3 routing aliases and " +
+      "current release milestones."
   );
   lines.push(
     "4. Before spending model tokens on an issue: " +
@@ -308,7 +305,7 @@ export function render({
   );
   lines.push("");
 
-  lines.push("## Execution milestones (M0–M3)");
+  lines.push("## Legacy execution filters (M0–M3)");
   lines.push("");
   lines.push(
     `Open counts (full backlog): **M0** ${milestoneCounts.M0}, **M1** ${milestoneCounts.M1}, **M2** ${milestoneCounts.M2}, **M3** ${milestoneCounts.M3}, **LAUNCH** ${milestoneCounts.LAUNCH}, **GENERAL_RELEASE** ${milestoneCounts.GENERAL_RELEASE}, **HOMEPAGE_1_1** ${milestoneCounts.HOMEPAGE_1_1}, **VENUS** ${milestoneCounts.VENUS}, **EARTH** ${milestoneCounts.EARTH}, **OPEN_SOURCE** ${milestoneCounts.OPEN_SOURCE}, **MERCURY_SHIPPED** ${milestoneCounts.MERCURY_SHIPPED}, unscheduled ${milestoneCounts.unscheduled}, unassigned ${milestoneCounts.unassigned}.`
@@ -541,12 +538,10 @@ function main(argv = process.argv.slice(2)) {
   --include-later     Include M3 / later in the default view
   --publish           Upsert full-backlog mirror issue (always includes later)
   --summary           Append to $GITHUB_STEP_SUMMARY
-  --write             Write docs/STATUS.md locally (do not commit)
 `);
     process.exit(0);
   }
 
-  const shouldWrite = args.write;
   const shouldPublish = args.publish;
   const shouldSummarize = args.summary;
 
@@ -595,13 +590,8 @@ function main(argv = process.argv.slice(2)) {
     publishMirror(output);
   }
 
-  if (shouldWrite) {
-    writeFileSync(resolve(repoRoot, "docs/STATUS.md"), output);
-    console.log("Wrote docs/STATUS.md");
-  }
-
   // Default read path: no side-effect flags means print the report.
-  if (!shouldWrite && !shouldPublish && !shouldSummarize) {
+  if (!shouldPublish && !shouldSummarize) {
     process.stdout.write(output);
   }
 }

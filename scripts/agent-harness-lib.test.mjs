@@ -383,7 +383,7 @@ test("evaluatePreflight still warns (not blocks) on a missing milestone", () => 
   assert.equal(result.ok, true);
   assert.equal(result.meta.milestoneKey, null);
   assert.ok(
-    result.warnings.some((warning) => /no M0–M3 milestone/.test(warning))
+    result.warnings.some((warning) => /no recognized routing milestone/.test(warning))
   );
   assert.equal(result.blockers.length, 0);
 });

@@ -14,3 +14,29 @@ Contributors should:
 
 The code and tests remain authoritative for shipped behavior. The current
 documentation precedence rules are in [`docs/README.md`](./README.md).
+
+## Stable historical identifiers
+
+These definitions remain because surviving design and research documents cite
+them. They are documentation identifiers, not live status rows or public issue
+numbers; GitHub issues and milestones hold current priority and state.
+
+| ID | Stable definition |
+|---|---|
+| S-5 | Adopt Inngest as the background job and event bus; the initial client, route, and heartbeat established that direction. |
+| F-4 | Agent-native service layer: shared mutation services, Zod boundaries, optimistic concurrency, idempotency, audit logging, and domain-event outbox integration. |
+| F-46 | Own-your-data file storage: replace UploadThing with Cloudflare R2, including browser/server upload paths, SSRF-safe host validation, and existing-file backfill. |
+| R-1 | Sponsor lead capture; later folded into the lead-sync work. |
+| R-2 | Session capacity, RSVP, waitlists, and door attendance scans. |
+| R-3 | Live in-session Q&A and polling. |
+| R-4 | AI matchmaking and bookable one-to-one meetings. |
+| R-5 | AI session summaries, transcripts, and highlight clips. |
+| R-6 | Check-in kiosk and on-demand badge printing; later promoted to feature planning. |
+| R-7 | Group and corporate registration; later promoted to feature planning. |
+| R-8 | Gamification passport and leaderboard. |
+| R-9 | Run-of-show and volunteer/staff shift management. |
+| R-10 | Referral and ambassador tracked links. |
+| R-11 | Code-of-conduct incident reporting; later promoted to feature planning. |
+| R-12 | Organizer-side schedule conflict detection. |
+| R-13 | Live captioning integration. |
+| R-14 | Certificates of attendance/completion; later expanded into continuing-education operations. |

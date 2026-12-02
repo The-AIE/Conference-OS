@@ -16,13 +16,13 @@ The **structure, feature set, and architectural decisions** of ConferenceOS were
 - Integration priority and product decisions (e.g., Beehiiv as primary ESP; native registration with Stripe Checkout rather than Payment Links; staging vs. production separation; PWA and accessibility as hard bars).
 - The licensing positioning (proprietary at inception; relicensed as open source under AGPL-3.0-or-later, #1071).
 
-These are the **selection, coordination, arrangement, and structure/sequence/organization** of the system — original human authorship attributable to Mark R. Hinkle, evidenced by the contemporaneous record below.
+The **selection, coordination, arrangement, and structure/sequence/organization** of the system are claimed as original human authorship attributable to Mark R. Hinkle. The surviving public evidence for reviewed contributions is the [commit and sign-off history](https://github.com/The-AIE/Conference-OS/commits/main) and [pull-request review history](https://github.com/The-AIE/Conference-OS/pulls); this page does not claim that this public record proves every listed decision contemporaneously.
 
 Implementation code was produced with AI assistance **under Mark R. Hinkle's direction and review**. Consistent with U.S. Copyright Office guidance, AI-generated portions are disclaimed as to independent authorship; the protectable human authorship lies in the architecture, the selection/arrangement, and the human-authored and human-edited material.
 
 ## Repository record
 
-Git history records the authors and sign-offs for each contribution. Current
+The public Git history records authors and sign-offs for each contribution. Current
 architecture, product behavior, and contribution rules are documented in
 `ARCHITECTURE.md`, `docs/user/`, `AGENTS.md`, and `CONTRIBUTING.md`; executable
 code and tests take precedence over prose.

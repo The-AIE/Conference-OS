@@ -24,6 +24,13 @@ Docs decay here in days, not months — this repo took ~1,000 commits in its fir
 eleven days. Treat any undated claim older than the code it describes as
 suspect.
 
+## Issue numbers in this tree
+
+Unless it contains an explicit URL to `The-AIE/Conference-OS`, a bare `#N` or
+`issue #N` in historical, design, or research prose is an identifier from the
+pre-publication private tracker. It is preserved only to explain the associated
+decision and must not be linked to an unrelated same-number public issue.
+Current work is tracked with explicit repository issue or pull-request URLs.
 
 ## Where to go
 
@@ -33,6 +40,7 @@ suspect.
 | Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
 | How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
+| Case-study publication candidate | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md); disposition is coordinated in public [PR #586](https://github.com/The-AIE/Conference-OS/pull/586) and [PR #587](https://github.com/The-AIE/Conference-OS/pull/587) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
 | Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |
@@ -69,9 +77,8 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 
 | Question | Answer | Proof |
 |---|---|---|
-| How does schema reach a deployed environment? | `prisma migrate deploy`, from committed `prisma/migrations/` | `scripts/build.mjs` |
+| How does schema reach a deployed environment? | Eligible nonproduction builds may run `prisma migrate deploy` from committed `prisma/migrations/`; protected production hosts never migrate during builds and use the reviewed `production-migrate` workflow | `scripts/build.mjs`, `.github/workflows/production-migrate.yml` |
 | Is `prisma db push` ever correct here? | **No.** Never reintroduce it | `scripts/build.mjs` (comment above the apply call) |
-| How do deployments apply schema changes? | `prisma migrate deploy` applies the committed migration history | `scripts/build.mjs` |
 | Which database? | Neon Postgres, pooled, `sslmode=require`. Not Supabase | `.env.example` |
 | What port does `npm run dev` use? | **3111** | `package.json` |
 | What is the admin route prefix? | `/organizer`. `/admin` 308-redirects | `next.config.ts` |

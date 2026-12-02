@@ -138,7 +138,7 @@ const TITLE_TO_KEY = new Map(MILESTONE_TABLE.map((row) => [row.title, row.key]))
 const LEGACY_MILESTONE_KEYS = Object.freeze(["M0", "M1", "M2", "M3"]);
 const LEGACY_ACTIVE_MILESTONE_KEYS = Object.freeze(["M0", "M1", "M2"]);
 
-/** Execution milestones created 2026-07-26 (see docs/MILESTONES.md). */
+/** Legacy routing aliases, defined alongside current milestones in docs/MILESTONES.md. */
 export const EXECUTION_MILESTONE_TITLES = Object.freeze({
   M0: "M0 — Launch foundation",
   M1: "M1 — Luma path",
@@ -434,7 +434,7 @@ export function evaluatePreflight(issue, context = {}) {
 
   if (!milestoneKey) {
     warnings.push(
-      `Issue #${issue.number} has no M0–M3 milestone. Prefer assigning one (see docs/MILESTONES.md) before a large fan-out.`
+      `Issue #${issue.number} has no recognized routing milestone. See docs/MILESTONES.md for legacy M0–M3 aliases and current milestones before a large fan-out.`
     );
   }
 
@@ -508,7 +508,7 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push("");
   lines.push("- **One issue → one worktree → one PR → exit.** Do not chain other issues in this session.");
   lines.push("- Open the PR before mutating and put exactly one `- Active-work claim: <lowercase-kebab-slug>` line in its body; PR closure releases it.");
-  lines.push("- Read `docs/CODEX-HANDOFF.md`, `AGENTS.md`, and `docs/MILESTONES.md` only as needed — do not dump full logs or re-summarize the whole repo.");
+  lines.push("- Read `docs/CODEX-HANDOFF.md`, `AGENTS.md`, and the legacy/current milestone definitions in `docs/MILESTONES.md` only as needed — do not dump full logs or re-summarize the whole repo.");
   lines.push("- Files: stay within the issue scope; schema is single-claimant additive-only.");
   lines.push("");
   lines.push("## Done when");
@@ -556,7 +556,7 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push("");
   lines.push("## References");
   lines.push("");
-  lines.push("- `docs/MILESTONES.md` — M0–M3 execution plan");
+  lines.push("- `docs/MILESTONES.md` — legacy M0–M3 routing aliases and current release milestones");
   lines.push("- `docs/runbooks/agent-efficiency.md` — token/cost control");
   lines.push("- `docs/concurrent-agents.md` — worktree + claims");
   lines.push("");

@@ -81,7 +81,7 @@ The seeder's sample venue is **Example Hall** (a fictional venue: one main hall,
 
 # Addendum — 2026-07-17 later session (Mark, rapid-fire scope)
 
-All items below are tracked in `docs/BACKLOG.md` and modeled in `docs/schema-delta.md` §O–V.
+The items below are defined in this specification and modeled in `docs/schema-delta.md` §O–V. Current scheduling and status live in GitHub issues and milestones.
 
 ## Information architecture (revised)
 
@@ -135,7 +135,7 @@ All items below are tracked in `docs/BACKLOG.md` and modeled in `docs/schema-del
 ## Quality gates
 
 - **UX/UI**: every user-facing surface (marketing site, portals, `/organizer`) goes through the `ui-ux-pro-max` skill review before merge; design tokens from the Launchpad theme.
-- **Backlog discipline**: `docs/BACKLOG.md` is the living tracker (bugs + feature requests, priority, phase); exportable to GitHub Issues once the repo build is green.
+- **Backlog discipline**: GitHub issues and milestones are the living tracker for bugs, feature requests, priority, and phase; this document retains the product requirements.
 
 ## Booth-traffic toolkit (F-29) — creative levers to drive sponsor booth visits
 
