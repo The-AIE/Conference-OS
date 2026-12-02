@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { effectiveInventoryExpiresAt, runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest) {
         seats: {
           select: {
             registration: {
-              select: { inventoryExpiresAt: true, status: true },
+              select: { inventoryExpiresAt: true, createdAt: true, status: true },
             },
           },
         },
@@ -101,9 +102,13 @@ export async function GET(request: NextRequest) {
       );
     if (order.status !== "PENDING")
       return fail("This group order can no longer be paid");
+    // Provider lookup may cross the deadline; check the clock after it returns.
+    const existing = order.stripeCheckoutSessionId
+      ? await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId)
+      : null;
     const reservationDeadline = order.seats.reduce<Date | null>(
       (earliest, seat) => {
-        const deadline = seat.registration?.inventoryExpiresAt ?? null;
+        const deadline = seat.registration ? effectiveInventoryExpiresAt(seat.registration) : null;
         return !deadline || (earliest && earliest <= deadline)
           ? earliest
           : deadline;
@@ -112,30 +117,35 @@ export async function GET(request: NextRequest) {
     );
     if (
       !reservationDeadline ||
-      reservationDeadline.getTime() < Date.now() + 30 * 60 * 1000 ||
+      reservationDeadline.getTime() <= Date.now() ||
       order.seats.some(
         (seat) =>
           seat.registration?.status !== "PENDING" ||
           !seat.registration.inventoryExpiresAt,
       )
     ) {
-      await prisma.$transaction([
-        prisma.registration.updateMany({
+      if (order.stripeCheckoutSessionId) {
+        if (existing?.status === "complete" && existing.payment_status === "paid") {
+          return NextResponse.redirect(`${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`);
+        }
+        if (existing?.status === "open") await stripe.checkout.sessions.expire(order.stripeCheckoutSessionId);
+      }
+      await runInventoryTransactionWithClient(prisma, async tx => {
+        const expired = await tx.groupOrder.updateMany({
+          // A session linked after our read has not been closed. Leave that
+          // order pending so a retry can close it before expiring inventory.
+          where: { id: order.id, status: "PENDING", stripeCheckoutSessionId: order.stripeCheckoutSessionId },
+          data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
+        });
+        if (expired.count === 1) await tx.registration.updateMany({
           where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" },
           data: { status: "CANCELLED" },
-        }),
-        prisma.groupOrder.update({
-          where: { id: order.id },
-          data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
-        }),
-      ]);
+        });
+      });
       invalidatePublicTicketRemainingCounts();
       return fail("The group seat hold expired; create a new order");
     }
-    if (order.stripeCheckoutSessionId) {
-      const existing = await stripe.checkout.sessions.retrieve(
-        order.stripeCheckoutSessionId,
-      );
+    if (existing) {
       if (existing.status === "open" && existing.url)
         return NextResponse.redirect(existing.url);
       // Stripe paid but webhook may not have flipped paymentStatus yet —
@@ -150,6 +160,11 @@ export async function GET(request: NextRequest) {
           `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
         );
       }
+    }
+    // Stripe needs at least 30 minutes at receipt. Leave a transport margin;
+    // refusing a new session must not destroy a still-valid inventory hold.
+    if (reservationDeadline.getTime() < Date.now() + 32 * 60 * 1000) {
+      return fail("Too little time remains to open a new card checkout. Your seats remain held until the hold expires.");
     }
     const expiresAt = Math.floor(reservationDeadline.getTime() / 1000);
     const stableIdempotencyKey = `conference-os-group-${order.id}`;

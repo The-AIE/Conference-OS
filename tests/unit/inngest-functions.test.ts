@@ -17,3 +17,7 @@ describe("Inngest function registry (#2004)", () => {
     expect(ids).not.toContain("meetup-daily-sync");
   });
 });
+
+it("registers the unpaid ticket hold sweep exactly once (#524)", () => {
+  expect(functions.filter(fn => fn.opts.id === "expired-ticket-holds")).toHaveLength(1);
+});
