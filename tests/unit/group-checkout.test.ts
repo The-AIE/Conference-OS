@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
@@ -48,6 +49,11 @@ const originalStripeKey = process.env.STRIPE_SECRET_KEY;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.transaction.mockImplementation(async work => typeof work === 'function' ? work({
+    groupOrder: { updateMany: mocks.groupOrderUpdateMany },
+    registration: { updateMany: mocks.registrationUpdateMany },
+  }) : Promise.all(work));
   process.env.STRIPE_SECRET_KEY = "sk_test_group";
 });
 
@@ -88,18 +94,21 @@ function pendingGroupOrder(
     seats: [
       {
         registration: {
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           status: "PENDING",
         },
       },
       {
         registration: {
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           status: "PENDING",
         },
       },
       {
         registration: {
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           status: "PENDING",
         },
@@ -442,4 +451,121 @@ describe("Group Stripe checkout concurrent session link (#1905)", () => {
     expect(updateArg.where.id).toBe("group-order-1");
     expect(updateArg.where.status).toBe("PENDING");
   });
+});
+
+
+it("rejects a legacy group checkout past the one-hour ceiling (#524)", async () => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) {
+    seat.registration.createdAt = new Date(Date.now() - 60 * 60 * 1000);
+    seat.registration.inventoryExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  }
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  const response = await GET(checkoutRequest());
+  expect(new URL(response.headers.get("location")!).searchParams.get("error")).toBe("The group seat hold expired; create a new order");
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+    where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" }, data: { status: "CANCELLED" },
+  });
+});
+
+it('reopens a live group checkout in the last thirty minutes without releasing seats (#524)', async () => {
+  const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_live' });
+  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.sessionRetrieve.mockResolvedValue({ status: 'open', url: 'https://checkout.stripe.com/live' });
+  const response = await GET(checkoutRequest());
+  expect(response.headers.get('location')).toBe('https://checkout.stripe.com/live');
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
+});
+it('refuses a too-short new checkout without cancelling a valid hold (#524)', async () => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 40 * 60 * 1000);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  const response = await GET(checkoutRequest());
+  expect(decodeURIComponent(response.headers.get('location')!)).toContain('Too little time remains to open a new card checkout. Your seats remain held until the hold expires.');
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+});
+
+it('expires an open Stripe session when the group hold has actually expired (#524)', async () => {
+  const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_old' });
+  for (const seat of order.seats) seat.registration.createdAt = new Date(0);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.sessionRetrieve.mockResolvedValue({ status: 'open' });
+  mocks.sessionExpire.mockResolvedValue({});
+  expect(new URL((await GET(checkoutRequest())).headers.get('location')!).searchParams.get('error')).toBe('The group seat hold expired; create a new order');
+  expect(mocks.sessionExpire).toHaveBeenCalledWith('cs_old');
+});
+it('does not cancel seats when payment wins the checkout-expiry race (#524)', async () => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) seat.registration.createdAt = new Date(0);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 0 });
+  await GET(checkoutRequest());
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+});
+
+
+it.each([30 * 60_000 - 1, 30 * 60_000, 30 * 60_000 + 1, 60 * 60_000 - 1, 60 * 60_000, 60 * 60_000 + 1])('respects the hold boundary on a cancel-url repeat click at %i ms (#524)', async age => {
+  vi.useFakeTimers();
+  try {
+    const start = new Date('2026-12-01T12:00:00Z');
+    vi.setSystemTime(start.getTime() + age);
+    const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_boundary' });
+    for (const seat of order.seats) { seat.registration.createdAt = start; seat.registration.inventoryExpiresAt = new Date(start.getTime() + 3600_000); }
+    mocks.groupOrderFindUnique.mockResolvedValue(order);
+    mocks.sessionRetrieve.mockResolvedValue({ status: 'open', url: 'https://checkout.stripe.test/boundary' });
+    mocks.sessionExpire.mockResolvedValue({ status: 'expired' });
+    const response = await GET(checkoutRequest());
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    if (age < 3600_000) {
+      expect(response.headers.get('location')).toBe('https://checkout.stripe.test/boundary');
+      expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.sessionExpire).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.sessionExpire).toHaveBeenCalledWith('cs_boundary');
+      expect(mocks.groupOrderUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'EXPIRED', paymentStatus: 'EXPIRED' } }));
+    }
+  } finally { vi.useRealTimers(); }
+});
+it('rechecks the deadline after retrieving a live session (#524)', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+    const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_slow' });
+    for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 3600_000 + 1);
+    mocks.groupOrderFindUnique.mockResolvedValue(order);
+    mocks.sessionRetrieve.mockImplementation(async () => { vi.advanceTimersByTime(2); return { status: 'open', url: 'https://checkout.stripe.test/slow' }; });
+    mocks.sessionExpire.mockResolvedValue({ status: 'expired' });
+    expect(new URL((await GET(checkoutRequest())).headers.get('location')!).searchParams.get('error')).toBe('The group seat hold expired; create a new order');
+    expect(mocks.sessionExpire).toHaveBeenCalledWith('cs_slow');
+  } finally { vi.useRealTimers(); }
+});
+it.each([-1, 0, 1])('never submits a new session near Stripe minimum at offset %i (#524)', async offset => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) seat.registration.createdAt = new Date(Date.now() - 30 * 60_000 + offset);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  await GET(checkoutRequest());
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled();
+});
+
+it.each([31, 32])('pins documented new-session threshold at %i minutes (#524)', async minutes => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+  try {
+    expect(readFileSync('docs/user/organizer.md', 'utf8')).toContain('A new group checkout requires at least 32 minutes remaining; an already-open session remains usable until its checkout expiry.');
+    const order = pendingGroupOrder();
+    for (const seat of order.seats) seat.registration.inventoryExpiresAt = new Date(Date.now() + minutes * 60_000);
+    mocks.groupOrderFindUnique.mockResolvedValue(order);
+    mocks.sessionCreate.mockResolvedValue({ id: 'cs_threshold', url: 'https://checkout.stripe.com/threshold' });
+    const response = await GET(checkoutRequest());
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(minutes === 32 ? 1 : 0);
+    if (minutes === 32) expect(mocks.sessionCreate).toHaveBeenCalledWith(expect.objectContaining({ line_items: [expect.objectContaining({ price_data: expect.objectContaining({ unit_amount: 10000 }), quantity: 3 })] }), expect.anything());
+    expect(response.status).toBe(307);
+    if (minutes === 31) expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    else expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({ where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' }, data: { stripeCheckoutSessionId: 'cs_threshold' } });
+  } finally { vi.useRealTimers(); }
 });

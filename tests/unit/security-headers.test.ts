@@ -35,7 +35,7 @@ function directive(csp: string, name: string): string {
 }
 
 /** #289: the deployment-specific host that used to be hard-coded in img-src. */
-const LEGACY_IMAGE_HOST = "allthingsai-org.vercel.app";
+const LEGACY_IMAGE_HOST = "images.example.invalid";
 const LEGACY_IMAGE_HOST_SOURCE = `https://${LEGACY_IMAGE_HOST}`;
 
 /** Every environment variable src/lib/security-headers.ts reads for the CSP. */
@@ -81,7 +81,7 @@ const BASELINE_CSP_BEFORE_289: ReadonlyArray<readonly [string, readonly string[]
   ["default-src", ["'self'"]],
   ["script-src", ["'self'", "'nonce-fixedBaselineNonce'", "'strict-dynamic'", "https://*.clerk.accounts.dev", "https://*.clerk.com", "https://clerk.com", "https://challenges.cloudflare.com", "https://js.stripe.com", "https://va.vercel-scripts.com", "https://vercel.live"]],
   ["style-src", ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"]],
-  ["img-src", ["'self'", "data:", "blob:", "https://api.dicebear.com", "https://img.clerk.com", "https://*.clerk.com", "https://*.clerk.accounts.dev", "https://*.public.blob.vercel-storage.com", "https://utfs.io", "https://*.ufs.sh", "https://allthingsai-org.vercel.app", "https://images.unsplash.com", "https://i.ytimg.com"]],
+  ["img-src", ["'self'", "data:", "blob:", "https://api.dicebear.com", "https://img.clerk.com", "https://*.clerk.com", "https://*.clerk.accounts.dev", "https://*.public.blob.vercel-storage.com", "https://utfs.io", "https://*.ufs.sh", "https://images.example.invalid", "https://images.unsplash.com", "https://i.ytimg.com"]],
   ["media-src", ["'self'", "https://utfs.io", "https://*.ufs.sh", "https://*.public.blob.vercel-storage.com"]],
   ["font-src", ["'self'", "data:", "https://fonts.gstatic.com"]],
   ["connect-src", ["'self'", "https://*.clerk.accounts.dev", "https://*.clerk.com", "https://clerk-telemetry.com", "https://api.stripe.com", "https://api.dicebear.com", "https://vercel.live", "https://vitals.vercel-insights.com", "https://*.uploadthing.com", "https://utfs.io", "wss://*.clerk.accounts.dev"]],
