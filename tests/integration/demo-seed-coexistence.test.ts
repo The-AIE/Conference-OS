@@ -108,6 +108,7 @@ describeWithPostgres('demo seeds coexist without sharing fixtures (#541)', (getD
   it('reuses legacy CSV layouts and preserves booth identities across two applies', async () => {
     const db = getDb().client;
     const event = await db.event.findUniqueOrThrow({ where: { slug: 'example-conf-2027' } });
+    expect(await runSeedOrbitalBooths({ argv: ['--event-slug=example-conf-2027', '--venue-name=Example Hall', '--apply'], env: { DATABASE_URL: getDb().databaseUrl }, createPrisma: () => getDb().newClient(), log: () => {} })).toBe(0);
     const layouts = await db.venueBoothLayout.findMany({ where: { venueId: event.venueId!, name: { startsWith: 'CSV ' } }, include: { booths: true } });
     expect(layouts).toHaveLength(2);
     // Free the historical display names; fresh bootstrap uses separate names.

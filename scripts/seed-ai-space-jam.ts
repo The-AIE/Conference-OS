@@ -3874,7 +3874,13 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   const ownedLegacy = legacy.filter((venue) => venue.rooms.length === roomNames.length &&
     new Set(venue.rooms.map((room) => room.name)).size === roomNames.length);
   const current = await prisma.venue.findFirst({
-    where: { name: "Mission Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo" },
+    where: { name: "Mission Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo",
+      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
   const existing = current ?? ownedLegacy[0];
@@ -3970,7 +3976,13 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   const existing = await prisma.venue.findFirst({
-    where: { name: "The Heart of Gold", address: "42 Improbability Drive", wifiNetwork: "HeartOfGold-Guest" },
+    where: { name: "The Heart of Gold", address: "42 Improbability Drive", wifiNetwork: "HeartOfGold-Guest",
+      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
   if (existing) {
