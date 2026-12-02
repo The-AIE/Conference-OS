@@ -76,8 +76,7 @@ export async function resolvePublicEventAccess(
     cookieToken, event.slug, event.accessPasswordHash, options.now
   )) return { ok: true, event };
 
-  // Middleware has no App Router headers context. Authenticate its actual request,
-  // then reuse the canonical membership resolver and verified Clerk actor mapping.
+  // Middleware authenticates its request outside the App Router context.
   const resolveIdentity = options.request ? async () => {
     const provider = getIdentityProvider();
     return provider.resolveRequestActor
@@ -134,7 +133,6 @@ export function publicEventNeedsUnlock(
   return eventNeedsPasswordGate(visibility, accessPasswordHash);
 }
 
-/** Resolve event ownership without returning event content to a visitor. */
 export async function resolveEventAccessReference(kind: 'embed' | 'report' | 'domain', value: string) {
   if (kind === 'domain') {
     return (await prisma.event.findUnique({ where: { customDomain: value }, select: { slug: true } }))?.slug;

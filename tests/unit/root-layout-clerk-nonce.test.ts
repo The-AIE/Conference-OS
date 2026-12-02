@@ -114,7 +114,6 @@ describe("root layout Clerk nonce plumbing (#1166)", () => {
     function Navigation() {
       const [schedule, navigate] = useState(false); return schedule ? createElement(Schedule) : createElement('a', { href: '/events/gated/schedule', onClick: (event: React.MouseEvent) => { event.preventDefault(); navigate(true); } }, 'View Schedule');
     }
-    // Exercise persistent Clerk context; browser tests cover route changes.
     const tree = await RootLayout({ children: createElement(Navigation) }); const container = document.createElement('div'); const mounted = createRoot(container); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     try { await act(async () => mounted.render(tree.props.children.props.children));
       expect(container.innerHTML).toBe('<a href="/events/gated/schedule">View Schedule</a>');

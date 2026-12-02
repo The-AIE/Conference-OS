@@ -5,7 +5,6 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-/** A capability or unlock page cannot leave a reduced persistent root on its destination. */
 export function LimitedEventShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const search = useSearchParams();

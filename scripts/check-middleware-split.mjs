@@ -41,7 +41,7 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 // #518: pass req.nextUrl.pathname alongside nonce to select the standalone
 // consent CSP. These pairs cover the entire declaration, including directives.
 const APPROVED_DECLARATION_EDITS = new Map([
-  ["if:isClerkConfigured", { before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95", after: "7a9a427b0b072a5c5246b42e1fb83235d3822f5134c005e3aebb91f199b5402c", }],
+  ["if:isClerkConfigured", { before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95", after: "453d2606d4ea7a5378afb0dcb0c3ae987894cff33d05fcb4c574172e58bb6582", }],
   // #529: require consent before tracking cookies and expire them after withdrawal.
   ["captureMarketingAttribution", {
     before: "7ec8af60410c9dd8782c1ccef77e776645c07ee30ce49def211c163da0228499",
@@ -56,7 +56,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
     after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
   }],
   // #528: gate event requests and mapped domains before rendering; keep static-file exclusions.
-  ["middleware", { before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1", after: "b4a6f195c29e387e8df7e809ee5bfbf9e98b314b98601b90539599b7ab90a4a8", }],
+  ["middleware", { before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1", after: "8aee8a6682c3bde6615c75077856327cecbf9c9d1a045636b73bc6dc756bcc20", }],
   ["config", { before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b", after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19", }],
   ["rewriteCustomDomainHost", { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", }],
 ]);

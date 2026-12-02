@@ -48,7 +48,7 @@ function accessSecret(env: EventAccessCookieEnv = process.env): string {
 }
 
 function passwordSigningKey(hash: string, env: EventAccessCookieEnv): string {
-  // The password hash never enters the cookie. Rotation changes its signing key.
+  // Rotation changes the signing key, never exposing the hash.
   return createHmac('sha256', accessSecret(env)).update(hash).digest('base64url');
 }
 function signBody(body: string, hash: string, env: EventAccessCookieEnv): string {
@@ -72,7 +72,6 @@ function verifySig(
   }
 }
 
-/** Only the exact password form is exempt; callers pass the request URL pathname. */
 export function isEventAccessPath(pathname: string, eventSlug: string): boolean {
   return pathname === `/events/${eventSlug}/access` || pathname === `/events/${eventSlug}/access/`;
 }
@@ -94,7 +93,6 @@ export const EVENT_CAPABILITY_ROUTES = [
 export function eventCapabilityRoute(pathname: string) {
   return EVENT_CAPABILITY_ROUTES.find(([pattern]) => new RegExp(`^${pattern}/?$`).test(pathname));
 }
-/** Exact ticket service pages retain their own capability checks and use no event chrome. */
 export function eventTicketPath(pathname: string, slug: string): string | null {
   const path = pathname.startsWith(`/events/${slug}/`) ? pathname.slice(`/events/${slug}/`.length).replace(/\/$/, '') : '';
   return /^(confirmation|verify(?:\/email)?|register\/transfer(?:\/[A-Za-z0-9_-]{43})?)$/.test(path) ? path : null;
@@ -138,12 +136,7 @@ export const PUBLICLY_LISTED_VISIBILITY_WHERE = {
   OR: [{ visibility: null }, { visibility: 'PUBLIC' as const }],
 };
 
-/** httpOnly cookie name scoped per event slug. */
-export function eventAccessCookieName(eventSlug: string): string {
-  // Slugs are [a-z0-9-]; keep cookie name conservative for browsers.
-  const safe = eventSlug.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
-  return `cos_evt_access_${safe}`;
-}
+export { eventAccessCookieName } from '@/lib/event-access/cookie';
 
 /**
  * Cookie options for an unlock scoped by cookie *name* (per event slug).

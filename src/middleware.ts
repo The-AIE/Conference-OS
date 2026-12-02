@@ -107,8 +107,6 @@ if (isClerkConfigured) {
         // Clerk handles renewal redirects and cookies before invoking this callback.
         const eventAccessResponse = await enforceEventAccess(request);
         if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);
-        const embedResponse = await handleEmbedRoute(request);
-        if (embedResponse) return embedResponse;
         const domainRewrite = await rewriteCustomDomainHost(request);
         if (domainRewrite) return domainRewrite;
         // Return nextWithCsp() with nonce-bearing request headers so App Router can stamp Next.js and
@@ -134,6 +132,18 @@ export default async function middleware(req: NextRequest) {
     const normalizedUrl = req.nextUrl.clone();
     normalizedUrl.searchParams.set("demo", "1");
     return withCspHeader(NextResponse.redirect(normalizedUrl), req);
+  }
+
+  // Public embeds/domains must precede Clerk handshakes.
+  if (!isProtectedRouteFallback(req.nextUrl.pathname)) {
+    if (req.nextUrl.pathname.startsWith("/embed/")) {
+      const eventAccessResponse = await enforceEventAccess(req);
+      if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
+      const embedResponse = await handleEmbedRoute(req);
+      if (embedResponse) return embedResponse;
+    }
+    const domainRewrite = await rewriteCustomDomainHost(req);
+    if (domainRewrite) return applyPublicCacheHeaders(req, captureMarketingAttribution(req, domainRewrite));
   }
 
   if (clerkMw) {
@@ -172,21 +182,6 @@ export default async function middleware(req: NextRequest) {
   }
   const eventAccessResponse = await enforceEventAccess(req);
   if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
-
-  // Handle embed framing for deployments without Clerk.
-  const embedResponse = await handleEmbedRoute(req);
-  if (embedResponse) {
-    return embedResponse;
-  }
-
-  // Rewrite custom-domain hosts to /events/{slug}/... before normal routing.
-  const domainRewrite = await rewriteCustomDomainHost(req);
-  if (domainRewrite) {
-    return applyPublicCacheHeaders(
-      req,
-      captureMarketingAttribution(req, domainRewrite),
-    );
-  }
 
   return applyPublicCacheHeaders(
     req,

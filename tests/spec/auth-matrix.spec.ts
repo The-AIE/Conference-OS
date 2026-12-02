@@ -123,8 +123,6 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
-    // Public event requests now resolve visibility before reaching Clerk routing.
-    // Include the public event whose unknown icon path is tested below.
     vi.doMock('@/lib/db', () => ({
       prisma: { groupSeat: { findUnique: vi.fn(async () => null) }, event: { findUnique: vi.fn(async ({ where }: { where: { slug: string } }) =>
         ['test-event', 'x'].includes(where.slug)

@@ -60,15 +60,15 @@ Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
 
-Event pages, downloads, APIs and share images require published/completed public access, a password unlock on a published/completed event, or event staff access. Missing, unpublished, private-without-password and unmapped-domain requests return the same empty, non-cacheable 404 without staff/capability access. Shipped assets remain public. Password forms show generic instructions without branding or trackers.
+Event content requires publication/completion plus public visibility or an unlock; staff also have access. Otherwise missing/unpublished/passwordless-private events and unmapped domains return empty, non-cacheable 404s. Shipped assets stay public; password forms omit branding and trackers.
 
-Capabilities retain their service checks on exact resource routes across every event status; they never unlock neighboring pages. Their documents omit event chrome and trackers; entering or leaving reloads the document. Tokenless group registration keeps the full shell; **View Schedule** restores it after group management. Signed-in registration offers optional karma using a registration ID; confirmation checks authenticated ownership. Karma URLs never carry confirmation bearers.
+Exact capabilities retain service checks in all statuses; neighbors stay locked. Capability documents omit chrome/trackers and reload on entry/exit. Tokenless group registration retains the full shell; **View Schedule** restores it after group management. Signed-in karma links use registration IDs, never bearers; confirmation checks ownership.
 
-**Group-order links have no expiry, revocation or order-state admission check; seat-claim expiry is separate. Shared reports have no expiry/revocation check or expiresAt field.** Media-resource, directory-connect and embed tokens also have no expiry check.
+**Group-order links lack expiry, revocation and order-state admission checks; seat-claim expiry is separate. Reports lack expiry/revocation checks and expiresAt.** Media-resource, directory-connect and embed tokens lack expiry checks.
 
-Unsubscribe/webhook checks are separate. Unpublished events deny registration, volunteering, save-the-date/notify and demo pages even after a password unlock. Media, media-partner and scholarship application IDs or delivery flags are not capabilities.
+Unsubscribe/webhook checks are separate. Unpublished events deny registration, volunteering, save-the-date/notify and demo pages despite unlocks. Media, media-partner and scholarship application IDs/delivery flags are not capabilities.
 
-Password rotation invalidates unlocks. When enabled, limiting allows 10 attempts per event/address per 15 minutes: shared DB buckets in production, memory locally/tests/previews. Outside development configure EVENT_ACCESS_SECRET, NEXTAUTH_SECRET or CLERK_SECRET_KEY.
+Rotation invalidates unlocks. Enabled password limiting allows 10 attempts/event/address/15 minutes, using shared DB buckets in production and memory locally/tests/previews. Outside development, set EVENT_ACCESS_SECRET, NEXTAUTH_SECRET or CLERK_SECRET_KEY.
 
 ## Receive registration and CFP emails
 
