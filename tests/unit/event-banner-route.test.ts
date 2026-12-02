@@ -50,7 +50,7 @@ describe('GET /api/events/{eventSlug}/banner', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('image/png');
     expect(response.headers.get('cache-control')).toBe(
-      'public, max-age=300, s-maxage=300',
+      'private, no-store',
     );
     const bytes = Buffer.from(await response.arrayBuffer());
     expect(bytes).toEqual(HELLO);
@@ -67,7 +67,7 @@ describe('GET /api/events/{eventSlug}/banner', () => {
     expect(response.headers.get('content-type')).toBe('image/png');
     expect(response.headers.get('content-length')).toBe(String(bytes.length));
     expect(response.headers.get('cache-control')).toBe(
-      'public, max-age=300, s-maxage=300',
+      'private, no-store',
     );
     expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
   });

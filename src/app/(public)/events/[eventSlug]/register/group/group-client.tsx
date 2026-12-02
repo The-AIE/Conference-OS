@@ -84,6 +84,7 @@ export default function GroupRegistrationClient({
       <main className="mx-auto max-w-4xl px-4 py-12 text-gray-900">
         <StripeTestModeBanner />
         <h1 className="text-3xl font-bold">Manage group seats</h1>
+        <Link href={`/events/${event.slug}/schedule`} className="underline">View Schedule</Link>
         <p className="mt-2">
           {groupOrder.ticketType.name} · {claimed}/{groupOrder.quantity} claimed
           · {formatCentsUsd(groupOrder.amountCents)} ·{" "}
@@ -271,7 +272,7 @@ export default function GroupRegistrationClient({
           setLoading(false);
           if ("error" in result && result.error) return setError(result.error);
           const token = result.data!.accessToken;
-          router.push(`/events/${event.slug}/register/group?order=${token}`);
+          window.location.assign(`/events/${event.slug}/register/group?order=${encodeURIComponent(token)}`);
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">

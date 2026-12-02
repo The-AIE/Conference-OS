@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   event: vi.fn(),
   org: vi.fn(),
+  headers: new Headers(),
 }));
 
 vi.mock("next/script", () => ({
@@ -28,7 +29,7 @@ vi.mock("next/script", () => ({
 
 vi.mock("next/headers", () => ({
   headers: async () => ({
-    get: (name: string) => (name === "x-nonce" ? "nonce-test" : null),
+    get: (name: string) => mocks.headers.get(name),
   }),
 }));
 
@@ -80,7 +81,7 @@ vi.mock("@/components/space-background", () => ({
 
 import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
 import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
-import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
+import EventPublicLayout, { generateMetadata } from "@/app/(public)/events/[eventSlug]/layout";
 import {
   MARKETING_CONSENT_KEY,
   writeMarketingConsent,
@@ -143,6 +144,7 @@ async function renderEventLayout(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  mocks.headers = new Headers({ "x-nonce": "nonce-test" });
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
@@ -200,4 +202,19 @@ describe("event layout consent when the only tracker is custom head", () => {
       immediateOnly.container.querySelector("script")?.getAttribute("src"),
     ).toBe("https://js.stripe.com/v3");
   });
+});
+
+it('keeps theme and footer for ordinary public group registration (#528)', async () => {
+  mocks.headers.set('x-pathname', '/events/example-conf/register/group');
+  const view = await renderEventLayout();
+  expect(view.container.querySelector('[data-event-theme]')).not.toBeNull();
+  expect(view.getByRole('contentinfo')).toBeTruthy();
+});
+it('renders no event chrome or metadata for a verified limited capability (#528)', async () => {
+  mocks.headers.set('x-event-shell', 'minimal'); mocks.headers.set('x-pathname', '/events/example-conf/register/group');
+  mocks.event.mockClear();
+  const view = await renderEventLayout({ customHeadScripts: '<meta name="private-marker" content="secret">' });
+  expect(view.container.querySelector('[data-event-theme]')).toBeNull();
+  expect(view.queryByRole('contentinfo')).toBeNull(); expect(view.container.innerHTML).not.toContain('private-marker');
+  expect(await generateMetadata({ params: Promise.resolve({ eventSlug: 'example-conf' }) })).toEqual({ robots: { index: false, follow: false }, icons: {} }); expect(mocks.event).not.toHaveBeenCalled();
 });

@@ -23,7 +23,7 @@ describe('postRegistrationPath', () => {
     ).toBe(`/events/example-conf-2027/confirmation?token=${encodeURIComponent(TOKEN)}`);
   });
 
-  it('routes an account holder through the karma step with the signed token', () => {
+  it('routes an account holder through the karma step without a bearer in the URL', () => {
     expect(
       postRegistrationPath({
         eventSlug: 'example-conf-2027',
@@ -31,7 +31,7 @@ describe('postRegistrationPath', () => {
         registrationId: 'reg-1',
         offerKarmaStep: true,
       })
-    ).toBe(`/events/example-conf-2027/register/karma?token=${encodeURIComponent(TOKEN)}`);
+    ).toBe('/events/example-conf-2027/register/karma?registrationId=reg-1');
   });
 
   it('keeps the self-skipping karma route when the server verdict is missing', () => {
@@ -41,10 +41,10 @@ describe('postRegistrationPath', () => {
         confirmationToken: TOKEN,
         registrationId: 'reg-1',
       })
-    ).toBe(`/events/example-conf-2027/register/karma?token=${encodeURIComponent(TOKEN)}`);
+    ).toBe('/events/example-conf-2027/register/karma?registrationId=reg-1');
   });
 
-  it('lets the karma page sign the confirmation URL when no token was issued', () => {
+  it('keeps the registration ID when no token was issued', () => {
     expect(
       postRegistrationPath({
         eventSlug: 'example-conf-2027',
