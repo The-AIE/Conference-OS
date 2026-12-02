@@ -27,8 +27,9 @@ connection string in a local `.env` or a preview environment.
 
 ## Schema application
 
-Committed migrations under `prisma/migrations/` are the source of truth. Apply
-them with:
+Committed migrations under `prisma/migrations/` are the source of truth. Run
+`npx prisma migrate deploy` directly only against nonproduction databases;
+Production uses the reviewed `production-migrate` workflow.
 
 ```bash
 npx prisma migrate deploy

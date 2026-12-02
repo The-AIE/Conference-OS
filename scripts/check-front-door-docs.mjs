@@ -46,12 +46,7 @@ import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
-const CITED_PATH_FILES = new Set([
-  'DOCUMENTATION.md',
-  'docs/DEPLOYMENT.md',
-  'docs/api/inventory.md',
-  'docs/runbooks/ata-upgrade.md',
-]);
+const CITED_PATH_FILES = new Set(['DOCUMENTATION.md', 'docs/DEPLOYMENT.md', 'docs/api/inventory.md', 'docs/runbooks/ata-upgrade.md']);
 
 export const README_LINE_LIMIT = 200;
 
@@ -229,12 +224,15 @@ function unclosedFenceLine(text) {
 }
 
 function fenceMarker(line) {
-  return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r$/, ''));
+  if (!match || (match[1][0] === '`' && match[2].includes('`'))) return null;
+  return match[1];
 }
 
 function closesFence(line, fence) {
-  const marker = fenceMarker(line);
-  return marker?.[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(line.slice(line.indexOf(marker) + marker.length));
+  const normalized = line.replace(/\r$/, '');
+  const marker = fenceMarker(normalized);
+  return marker?.[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(normalized.slice(normalized.indexOf(marker) + marker.length));
 }
 
 function maskFencesAndInlineCode(text) {
@@ -296,7 +294,13 @@ function headingSlugs(text) {
   const slugs = new Set();
   const seen = new Map();
   let fence = null;
-  for (const line of lines) {
+  const add = (raw) => {
+    const base = githubSlug(raw); if (!base) return;
+    const n = seen.get(base) || 0; seen.set(base, n + 1);
+    slugs.add(n === 0 ? base : `${base}-${n}`);
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].replace(/\r$/, '');
     if (fence) {
       if (closesFence(line, fence)) fence = null;
       continue;
@@ -307,12 +311,11 @@ function headingSlugs(text) {
       continue;
     }
     const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (!heading) continue;
-    const base = githubSlug(heading[2]);
-    if (!base) continue;
-    const n = seen.get(base) || 0;
-    seen.set(base, n + 1);
-    slugs.add(n === 0 ? base : `${base}-${n}`);
+    if (heading) add(heading[2]);
+    else if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(line) && index > 0) {
+      const candidate = lines[index - 1].replace(/\r$/, '');
+      if (candidate.trim() && !/^(?: {4}|\t)/.test(candidate) && !fenceMarker(candidate) && !/^ {0,3}#{1,6}(?:\s|$)/.test(candidate)) add(candidate.trim());
+    }
   }
   return slugs;
 }
@@ -470,7 +473,10 @@ function checkOperationalDocContracts(root) {
     if (phrases.some((phrase) => !text.includes(phrase.replace(/\s+/g, ' ')))) violations.push(violation(code, file, 1, 'required operational wording is incomplete'));
   };
   requireAll('docs/DEPLOYMENT.md', ['Every deployed environment, including Vercel Preview, refuses to start without signing material.', 'Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`.', 'Production requires a valid `SECRETS_ENCRYPTION_KEY`.'], 'missing-deployment-runtime-contract');
+  requireAll('docs/DEPLOYMENT.md', ['Run `npx prisma migrate deploy` directly only against nonproduction databases; Production uses the reviewed `production-migrate` workflow.'], 'missing-deployment-migration-boundary');
   requireAll('GETTING_STARTED.md', ['Install-map production databases are not migrated during Vercel builds', 'reviewed production migration workflow'], 'missing-build-migration-refusal');
+  requireAll('DOCUMENTATION.md', ['Event workspaces allow global admins, opted-in demo visitors, and active event members.'], 'inaccurate-organizer-access');
+  requireAll('DOCUMENTATION.md', ['The current `MondayAdapter` in `src/lib/crm/adapter.ts` makes env-gated push calls to the Monday.com GraphQL API.', 'Historical per-event configuration', '`mondayBoardId` and `mondayApiKey` are not current `Event` fields.'], 'inaccurate-monday-documentation');
   const marker = "demo install's `neon.production.endpointFingerprint` in committed `config/install-database-map.json`";
   requireAll('docs/DEPLOYMENT.md', [marker], 'inconsistent-demo-marker-source');
   requireAll('docs/runbooks/demo-refresh.md', [marker], 'inconsistent-demo-marker-source');
@@ -486,7 +492,7 @@ function checkOperationalDocContracts(root) {
     const end = tail.slice(1).search(/^## /m);
     const section = (end < 0 ? tail : tail.slice(0, end + 1)).replace(/\s+/g, ' ');
     const required = [
-      'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview', 'git worktree add --detach <worktree-path> <target-sha>', 'cd <worktree-path>', 'vercel link --yes --project <vercel-project> --scope <team-scope>', 'vercel deploy --yes --scope <team-scope>', 'must not use `--project` or `-p`', '`-p` means `--public`',
+      'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production --allow-protected --host-only', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview --host-only', 'git worktree add --detach <worktree-path> <target-sha>', 'cd <worktree-path>', 'vercel link --yes --project <vercel-project> --scope <team-scope>', 'vercel deploy --yes --scope <team-scope>', "deployment's actual database host matches the host resolved before deployment", 'must not use `--project` or `-p`', '`-p` means `--public`', 'protected Production fingerprint withholds the URL and exits 2 unless `--allow-protected` is set', 'an unrecognized host is printed',
     ];
     if (required.some((phrase) => !section.includes(phrase))) violations.push(violation('incomplete-ata-fallback-procedure', ataFile, 1, 'section 3 lacks a required failure mode or CLI command'));
   }
@@ -877,10 +883,7 @@ function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const frontDoor = checkFrontDoorDocs(root);
   const repositoryLinks = checkRepositoryMarkdownLinks(root);
-  const violations = [
-    ...frontDoor.violations,
-    ...repositoryLinks.violations,
-  ];
+  const violations = [...frontDoor.violations, ...repositoryLinks.violations];
   const result = { ok: violations.length === 0, violations };
   if (result.ok) {
     console.log('[front-door] OK');

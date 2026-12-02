@@ -832,7 +832,7 @@ API keys can be **event-scoped** (only access a single event) or **global** (`ev
 
 ### Admin Pages
 
-All admin pages live under `src/app/(admin)/organizer/` and require the `admin` role.
+Organizer pages live under `src/app/(admin)/organizer/`. Event workspaces allow global admins, opted-in demo visitors, and active event members.
 
 | # | Page | Path | Purpose |
 |---|---|---|---|
@@ -1544,8 +1544,9 @@ Virtual sessions are linked to regular sessions via the `VirtualSession` model. 
 
 ### Monday.com Sync
 
-There is no current Monday.com synchronization module. The subsection below is
-an unimplemented historical design, not shipped behavior.
+The current `MondayAdapter` in `src/lib/crm/adapter.ts` makes env-gated push
+calls to the Monday.com GraphQL API. Broader bidirectional items below remain
+design notes unless reflected in current code.
 
 Bidirectional sync with Monday.com boards via their GraphQL API.
 
@@ -1555,7 +1556,7 @@ Bidirectional sync with Monday.com boards via their GraphQL API.
 - **Pull** status updates from Monday.com back to Conference OS
 - Get board structure (columns, groups)
 
-**Configuration:** Monday.com board ID and API key are stored per-event on the `Event` model (`mondayBoardId`, `mondayApiKey`), configured in admin Settings > Integrations.
+**Historical per-event configuration:** `mondayBoardId` and `mondayApiKey` are not current `Event` fields. The adapter currently uses `MONDAY_API_TOKEN` and a board ID from integration configuration or `MONDAY_BOARD_ID`.
 
 **Sync types:** `VOLUNTEERS`, `REGISTRATIONS`, `SPONSORS`, `CFP_SUBMISSIONS`, `TASKS`, `CRM_CONTACTS`.
 

@@ -83,8 +83,8 @@ asynchronous: type them as `Promise<...>` and `await` them
 
 ## The gates
 
-Run these before you open a pull request. CI runs the same steps and they must
-pass with zero new failures.
+Run these before you open a pull request; they must pass with zero new failures.
+CI runs the listed steps except the explicit local/PR `npm run docs:check` gate.
 
 ```bash
 npx prisma generate
