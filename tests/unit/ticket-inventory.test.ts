@@ -46,6 +46,7 @@ type InventoryRow = {
   firstName?: string;
   lastName?: string;
   email?: string;
+  ticketOrderId?: string;
 };
 
 function matchesWhere(
@@ -53,6 +54,7 @@ function matchesWhere(
   where: Record<string, unknown>,
 ): boolean {
   return Object.entries(where).every(([key, predicate]) => {
+    if (key === 'NOT') return !matchesWhere(record, predicate as Record<string, unknown>);
     if (key === 'OR' && Array.isArray(predicate)) {
       return predicate.some((clause) =>
         matchesWhere(record, clause as Record<string, unknown>),
@@ -110,6 +112,7 @@ function inventoryRow(
     id,
     eventId: 'event-1',
     ticketTypeId: 'general',
+    ticketOrderId: 'invoice-order',
     status: 'PENDING',
     inventoryExpiresAt: null,
     createdAt: new Date('2026-07-19T03:00:00.000Z'),
@@ -298,8 +301,10 @@ describe('ticket inventory timing', () => {
       where: {
         eventId: 'event-1',
         status: 'PENDING',
+        NOT: { ticketOrderId: null, groupSeat: null },
         OR: [
           { inventoryExpiresAt: { lte: now } },
+          { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },
           {
             inventoryExpiresAt: null,
             createdAt: { lte: legacyCutoff },
@@ -410,7 +415,7 @@ describe('derived inventory counts', () => {
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
             OR: [
-              { inventoryExpiresAt: { gt: now } },
+              { inventoryExpiresAt: { gt: now }, createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') } },
               {
                 inventoryExpiresAt: null,
                 createdAt: { gt: new Date('2026-07-19T03:15:00.000Z') },
@@ -862,5 +867,30 @@ describe('standalone sale windows (#523)', () => {
     expect(create).toHaveBeenCalledWith({ data: {
       ...pendingAda, status: 'CONFIRMED', inventoryExpiresAt: null,
     } });
+  });
+});
+
+
+describe("bounded pending holds (#524)", () => {
+  it("releases legacy long invoice and group holds at one hour, retains fresh and paid seats, and is idempotent", async () => {
+    const now = new Date("2026-07-19T04:00:00.000Z");
+    const deadline = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const rows = [
+      inventoryRow("invoice", { inventoryExpiresAt: deadline }),
+      inventoryRow("group", { inventoryExpiresAt: deadline }),
+      inventoryRow("fresh", { createdAt: new Date(now.getTime() - 60 * 60 * 1000 + 1), inventoryExpiresAt: deadline }),
+      ...["CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"].map(status => inventoryRow(status, { status, inventoryExpiresAt: deadline })),
+    ];
+    db.updateMany.mockImplementation(async ({ where, data }) => {
+      let count = 0;
+      for (const row of rows) {
+        if (matchesWhere(row, where)) { Object.assign(row, data); count++; }
+      }
+      return { count };
+    });
+    expect(rows.filter(row => matchesWhere(row, occupyingInventoryWhere({}, now))).map(row => row.id)).toEqual(["fresh", "CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"]);
+    await expect(cleanupExpiredPendingRegistrations({}, now)).resolves.toBe(2);
+    await expect(cleanupExpiredPendingRegistrations({}, now)).resolves.toBe(0);
+    expect(rows.map(row => row.status)).toEqual(["CANCELLED", "CANCELLED", "PENDING", "CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"]);
   });
 });

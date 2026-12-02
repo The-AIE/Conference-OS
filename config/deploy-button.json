@@ -3,7 +3,8 @@
     "repository-url": "The Deploy Button clones https://github.com/The-AIE/conference-os (GitHub repository names are case-insensitive). The repository must be public for the clone to work for visitors.",
     "stores": "productSlug neon is the Neon Marketplace product at https://vercel.com/marketplace/neon/neon (install command vc i neon/neon, read 2026-11-01). Vercel documents stores as a JSON array whose integration item requires type, integrationSlug, and productSlug: https://vercel.com/docs/deploy-button/source",
     "integration-ids": "Clerk and Resend oac_ ids are issued in the Vercel Integrations Console (https://vercel.com/docs/deploy-button/integrations). They are not on the public Marketplace pages. The array is empty on purpose. Do not invent an id.",
-    "demo-image": "Omitted. public/ has brand marks and event logos, not a product screenshot suitable for the Deploy Button demo card."
+    "demo-image": "Omitted. public/ has brand marks and event logos, not a product screenshot suitable for the Deploy Button demo card.",
+    "demo-url": "Omitted: a public template does not bind installs to an operator demo hostname."
   },
   "repository-url": "https://github.com/The-AIE/conference-os",
   "project-name": "conference-os",
@@ -16,10 +17,11 @@
     }
   ],
   "integration-ids": [],
-  "env": ["SECRETS_ENCRYPTION_KEY"],
+  "env": [
+    "SECRETS_ENCRYPTION_KEY"
+  ],
   "envDescription": "Generate SECRETS_ENCRYPTION_KEY with openssl rand -base64 32. It encrypts integration secrets at rest.",
   "envLink": "https://github.com/The-AIE/conference-os/blob/main/docs/runbooks/production-setup.md#deploy-button",
   "demo-title": "ConferenceOS",
-  "demo-description": "Multi-event conference operating system for registration, ticketing, CFP, sponsors, and the organizer back office.",
-  "demo-url": "https://demo.conferenceos.io"
+  "demo-description": "Multi-event conference operating system for registration, ticketing, CFP, sponsors, and the organizer back office."
 }

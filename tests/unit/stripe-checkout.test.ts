@@ -99,7 +99,7 @@ function pendingRegistration(
     eventId: 'event-1',
     email: 'ada@example.com',
     status: overrides.status ?? 'PENDING',
-    createdAt: new Date('2026-07-19T04:00:00.000Z'),
+    createdAt: new Date(),
     inventoryExpiresAt: new Date(Date.now() + 45 * 60 * 1000),
     stripeCheckoutSessionId:
       overrides.stripeCheckoutSessionId === undefined

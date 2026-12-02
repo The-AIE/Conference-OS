@@ -234,20 +234,11 @@ Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
 from the current URL. There is no exemption variable. Preview and Development
 skip this database read; local `npm run build` does not run it.
 
-The shared migration-ledger TLS parser also validates URLs in Preview and
-Development. In every environment, both `pgConfigForDatabaseUrl` and
-`sslForDatabaseUrl` accept only `disable`, `prefer`, `require`, `verify-ca`, and
-`verify-full` when `sslmode` is supplied; `allow` and `no-verify` now refuse with
-`DATABASE_URL_TLS_AMBIGUOUS`. Omitted modes remain supported outside the production
-stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
-configuration. The DSAR index verifier also refuses malformed URLs before opening
-a client when its migration prefix contains DSAR indexes; older prefixes without
-those indexes return before URL validation. Production's stricter requirements
-below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
-ledger connections verify certificates, including on loopback; DNS targets also
-verify hostnames.
-With no mode supplied, loopback connections remain non-TLS and remote ledger
-connections use TLS without certificate verification.
+The dependency-neutral `scripts/lib/maintenance-database-policy.mjs` serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Connection-opening consumers validate the full target; `sslForDatabaseUrl` selects TLS without target defaults or certificate-file I/O. DSAR validation runs only for prefixes with DSAR indexes. Node clients verify the certificate chain and the URL's DNS name or IP address for remote defaults and explicit `prefer`, `require`, or `verify-full`, including loopback, without plaintext fallback. Omitted modes keep loopback non-TLS. Explicit Node `verify-ca` checks only the chain; `disable` disables TLS. Malformed targets, conflicting/duplicate parameters and identity bypasses refuse. Every `database` query parameter is rejected, including empty or matching values; the pathname is the sole database identity. `sslaccept=strict` and `uselibpqcompat=false` are accepted and stripped before pg; `uselibpqcompat=true` requires `verify-full` (the initializer still refuses it). Credentials, including reserved characters and literal percent escapes, round-trip.
+
+Private CAs use a readable PEM file with `sslmode=verify-full&sslrootcert=<path>`; relative paths resolve before Prisma runs. Node also accepts roots with `verify-ca` and uses its default trust store for absent roots or `sslrootcert=system`. Node supports `postgres` or `direct` TLS negotiation, defaulting from `PGSSLNEGOTIATION`; `PGSSLMODE` cannot override policy. Client certificates are unsupported. Production's stricter single-root, target and environment restrictions below remain.
+
+Build, production apply, initialization and rollback Prisma subprocesses translate URLs to `sslmode=require&sslaccept=strict`, mapping private roots to Prisma's `sslcert`. They refuse remote non-TLS, chain-only TLS, direct negotiation and ambiguous inputs before database work; local non-TLS development remains supported. Supply the original URL: no separate Prisma URL is required. Node and Prisma trust stores may differ; supply the same private CA when needed by both.
 
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a
@@ -352,3 +343,12 @@ Read the release diff, back up the database, test against an isolated copy, run
 the full validation suite, and rehearse applicable migrations before updating a
 production branch. After deployment, verify the live SHA, migrations, public
 routes, protected access, and required providers before announcing success.
+
+### Outbound bot contact
+
+The link checker and Meetup GraphQL/iCal clients include a contact URL in their
+User-Agent only when `NEXT_PUBLIC_APP_URL` is an explicit valid HTTP(S) origin.
+Set it to your install's public origin without credentials, a path, query, or
+fragment. If it is absent or invalid, requests retain their product/version
+identifier and omit the contact URL. Hosting aliases and the public URL helper's
+fallback are not used as bot contacts.

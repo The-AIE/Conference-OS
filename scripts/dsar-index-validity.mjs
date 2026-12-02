@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainModule } from './lib/is-main.mjs';
 import pg from 'pg';
-import { sslForDatabaseUrl } from './migration-ledger-renames.mjs';
+import { pgConfigForDatabaseUrl } from './lib/maintenance-database-policy.mjs';
 
 /** Read definitions from the staged migration prefix, including ordinary indexes. */
 export function dsarIndexDefinitions(migrationsDir) {
@@ -121,12 +121,10 @@ export async function verifyDsarIndexes(databaseUrl, migrationsDir, options = {}
   if (names.length === 0) return; // Older pinned prefixes may predate DSAR.
   const schema = new URL(databaseUrl).searchParams.get('schema') || 'public';
   const Client = options.Client ?? pg.Client;
-  const client = new Client({
-    connectionString: databaseUrl,
-    ssl: sslForDatabaseUrl(databaseUrl),
+  const client = new Client(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
     statement_timeout: 10_000,
-  });
+  }));
   let failure;
   try {
     await client.connect();
