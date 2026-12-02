@@ -189,9 +189,14 @@ export function classifyVercelArgv(argv, context = {}) {
   if (isLink) {
     bound = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || envHasProjectId(env);
   } else if (creating) {
-    // deploy / pull / build / bare / path: bound by env or a prior link, never
-    // by --project on this argv (that flag is not on CLI v50 deploy).
-    bound = envHasProjectId(env) || linkedProject;
+    if (
+      first === "deploy" &&
+      (hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || argv.includes("--public"))
+    ) {
+      bound = false;
+    } else {
+      bound = envHasProjectId(env) || linkedProject;
+    }
   }
   return { bound, creating, subcommand, pathDeploy };
 }
