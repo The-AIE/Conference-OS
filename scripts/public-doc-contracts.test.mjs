@@ -17,6 +17,24 @@ const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
 
+test("human documentation goals have unique, truthful destinations", () => {
+  const index = read("docs/README.md");
+  const humanTable = index
+    .split("### If you are a person setting this up\n")[1]
+    ?.split("\n### If you are an agent about to change the repo")[0];
+  assert.ok(humanTable, "human navigation table is missing");
+
+  const rows = humanTable.split("\n").filter((line) => /^\| [^|-].* \|$/.test(line));
+  const destinations = rows.flatMap((line) =>
+    [...line.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1])
+  );
+  assert.equal(new Set(destinations).size, destinations.length, "navigation targets must be unique");
+
+  const productRow = rows.find((line) => line.startsWith("| What the product does |"));
+  assert.match(productRow, /\[root README feature summary\]\(\.\.\/README\.md#features\)/);
+  assert.match(read("README.md"), /^## Features$/m);
+});
+
 test("public documentation keeps historical identifiers honest and reachable", () => {
   const readme = read("docs/README.md");
   const risks = read("docs/RISKS.md");
