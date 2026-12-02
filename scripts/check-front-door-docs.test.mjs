@@ -137,25 +137,31 @@ test('deployment safety prose is pinned against exact negative mutations', () =>
       'Every deployed environment, including Vercel Preview, refuses to start without signing material.',
       'Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`.',
       'Production requires a valid `SECRETS_ENCRYPTION_KEY`.',
-      'Read `DEMO_DATABASE_HOST_MARKER` from the demo install\'s `neon.production.endpointFingerprint` in the operator-supplied private install map.',
+      'Read `DEMO_DATABASE_HOST_MARKER` from the demo install\'s `neon.production.endpointFingerprint` in committed `config/install-database-map.json`.',
     ].join('\n'),
     'GETTING_STARTED.md': 'Install-map production databases are not migrated during Vercel builds; use the reviewed production migration workflow.\n',
-    'docs/runbooks/demo-refresh.md': 'Read `DEMO_DATABASE_HOST_MARKER` from the demo install\'s `neon.production.endpointFingerprint` in the operator-supplied private install map.\n',
-    'scripts/seed-ai-space-jam.ts': 'Read DEMO_DATABASE_HOST_MARKER from the demo install\'s neon.production.endpointFingerprint in the operator-supplied private install map.\n',
+    'docs/runbooks/demo-refresh.md': 'Read `DEMO_DATABASE_HOST_MARKER` from the demo install\'s `neon.production.endpointFingerprint` in committed `config/install-database-map.json`.\n',
+    'scripts/seed-ai-space-jam.ts': 'Read DEMO_DATABASE_HOST_MARKER from the demo install\'s neon.production.endpointFingerprint in committed config/install-database-map.json.\n',
   };
   const mutations = [
     ['docs/DEPLOYMENT.md', 'including Vercel Preview', 'missing-deployment-runtime-contract'],
     ['docs/DEPLOYMENT.md', 'Production requires a valid `SECRETS_ENCRYPTION_KEY`.', 'missing-deployment-runtime-contract'],
     ['GETTING_STARTED.md', 'not migrated during Vercel builds', 'missing-build-migration-refusal'],
-    ['docs/DEPLOYMENT.md', 'operator-supplied private install map', 'inconsistent-demo-marker-source'],
-    ['docs/runbooks/demo-refresh.md', 'operator-supplied private install map', 'inconsistent-demo-marker-source'],
-    ['scripts/seed-ai-space-jam.ts', 'operator-supplied private install map', 'inconsistent-demo-marker-source'],
+    ['docs/DEPLOYMENT.md', 'committed `config/install-database-map.json`', 'inconsistent-demo-marker-source'],
+    ['docs/runbooks/demo-refresh.md', 'committed `config/install-database-map.json`', 'inconsistent-demo-marker-source'],
+    ['scripts/seed-ai-space-jam.ts', 'committed config/install-database-map.json', 'inconsistent-demo-marker-source'],
   ];
+  inFixture(files, (root) => {
+    assert.equal(codes(checkRepositoryMarkdownLinks(root)).includes('inconsistent-demo-marker-source'), false);
+  });
   for (const [file, phrase, code] of mutations) {
     inFixture({ ...files, [file]: files[file].replace(phrase, '') }, (root) => {
       assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes(code), `${file}: ${phrase}`);
     });
   }
+  inFixture({ ...files, 'docs/DEPLOYMENT.md': `${files['docs/DEPLOYMENT.md']}\noperator-supplied private install map\n` }, (root) => {
+    assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes('inconsistent-demo-marker-source'));
+  });
 });
 
 test('ATA section 3 pins all credential failures and CLI fallback commands', () => {
@@ -163,7 +169,9 @@ test('ATA section 3 pins all credential failures and CLI fallback commands', () 
     'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override',
     'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production',
     'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview',
-    'vercel deploy --yes --scope <team-scope>',
+    'git worktree add --detach <worktree-path> <target-sha>', 'cd <worktree-path>',
+    'vercel link --yes --project <vercel-project> --scope <team-scope>',
+    'vercel deploy --yes --scope <team-scope>', 'must not use `--project` or `-p`', '`-p` means `--public`',
   ];
   const valid = `# ATA\n\n## 3. Rehearsal cleanup and CLI fallback\n\n${required.join('\n')}\n`;
   for (const phrase of required) {
@@ -254,6 +262,19 @@ test('a broken link inside a fence is not a link; the same link outside is', () 
   }
 });
 
+test('fence closers require the same marker, sufficient length, and whitespace-only suffix', () => {
+  const hidden = '[Gone](./no-such-file.md)\n## Hidden\n`docs/no-such.md`';
+  for (const close of ['```', '~~~', '~~~~literal']) {
+    inFixture({ 'docs/fences.md': `~~~~md\n${close}\n${hidden}\n~~~~\n[Hidden](#hidden)\n` }, (root) => {
+      const result = checkRepositoryMarkdownLinks(root);
+      assert.deepEqual(codes(result), ['broken-relative-link'], `${close}: ${JSON.stringify(result.violations)}`);
+    });
+  }
+  inFixture({ 'docs/fences.md': '~~~~md\n~~~~literal\n' }, (root) => {
+    assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes('unclosed-fence'));
+  });
+});
+
 test('an indented fenced example is not parsed as a link', () => {
   const readme = `# Hi\n\n    \`\`\`md\n    [Example](./no-such-file.md)\n    \`\`\`\n\n${QUICK}`;
   inFixture({
@@ -262,6 +283,13 @@ test('an indented fenced example is not parsed as a link', () => {
   }, (root) => {
     const result = checkRepositoryMarkdownLinks(root);
     assert.equal(result.ok, true, JSON.stringify(result.violations));
+  });
+});
+
+test('four-space code cannot open a fence that masks following prose', () => {
+  inFixture({ 'docs/indent.md': '    ~~~md\n    [Example](./no-such.md)\n[Live](./no-such.md)\n' }, (root) => {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.deepEqual(codes(result), ['broken-relative-link'], JSON.stringify(result.violations));
   });
 });
 
@@ -309,6 +337,13 @@ test('a same-file heading anchor must exist', () => {
     cleanup(goodRoot);
     cleanup(badRoot);
   }
+});
+
+test('ATX fragments accept up to three leading spaces but exclude indented code', () => {
+  inFixture({ 'docs/headings.md': '   ## Real heading\n    ## Code heading\n[Real](#real-heading)\n[Code](#code-heading)\n' }, (root) => {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.deepEqual(codes(result), ['broken-relative-link'], JSON.stringify(result.violations));
+  });
 });
 
 test('a link whose case does not match the filename fails', () => {
