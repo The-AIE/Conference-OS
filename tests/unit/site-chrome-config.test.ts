@@ -158,7 +158,11 @@ describe('example install file', () => {
     expect(chrome.footer.copyrightHolder).toBe('ConferenceOS');
     expect(chrome.footer.partners).toHaveLength(2);
     expect(chrome.marquee).toEqual({ tile: 'compact', preferPlaceMarks: true });
-    expect(chrome.marks['redhat.com']).toBe('symbol');
+    expect(chrome.marks).toEqual({});
+    const customized = parseSiteChromeJson(JSON.stringify({
+      ...JSON.parse(text), marks: { 'organization.example.invalid': 'symbol' },
+    }));
+    expect(customized.marks['organization.example.invalid']).toBe('symbol');
     expect(chrome.icons?.recognizePathnames).toContain('/brand/product-favicon-v1/favicon.ico');
     expect(fontFaceCss(chrome)).toContain('/fonts/montserrat-400.woff2');
     expect(text).not.toMatch(RESIDUE);

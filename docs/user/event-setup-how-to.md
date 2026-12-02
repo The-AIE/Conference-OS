@@ -139,17 +139,26 @@ Navigation changes where visitors can click; they do not publish a draft
 schedule, open registration, or make a private organizer route public.
 
 The bundled `config/examples/site-chrome.example.json` uses ConferenceOS marks,
-fictional partner logos and reserved example links. Replace its destinations
+fictional partner logos and reserved example links. Its organization `marks`
+map starts empty. Replace its destinations
 with your event URLs when configuring a real installation.
 
 ## Manage the shared venue, room, and booth-layout library
 
-Example Hall uses original fictional Orbital Assembly Hall SVG illustrations.
-Its 50 illustrative booths remain separate from the optional 16-space CSV import:
-`npx tsx scripts/seed-orbital-booths.ts --event-slug=example-conf-2027 --venue-name="Example Hall"`
-previews changes; add `--apply` to write the two CSV layouts. Plaza is floor 1
-(display order 0), and Loft is floor 2 (display order 1).
-Use venue-approved plans and inventory for a real event.
+The main seed uses fictional Example Hall; AI Space Jam uses its own
+Mission Assembly Hall in Example City. The original Orbital SVG maps and
+16-row booth inventory are illustrations, not real venue plans. The optional
+`scripts/seed-orbital-booths.ts --event-slug=<slug>` command previews inventory
+changes; `--apply` writes them after the script checks the database and venue.
+For the main seed, use `--event-slug=example-conf-2027 --venue-name="Example Hall"`. Imports use separate
+**CSV Comet Plaza** and **CSV Starlight Loft** layouts and preserve the main seed's
+sample booths. Plaza is floor 1 (display order 0), and Loft is floor 2 (display order 1). Their layouts are named **Illustrative Comet Plaza** and **Illustrative Starlight Loft**. Legacy CSV layout names are reused and renamed only after collision checks. An older bootstrap sharing those names requires manual reconciliation. Space Jam creates its own event booth inventory during its seed.
+Use venue-approved plans and inventory for a real event. The community Triangle
+map's orange diamond is an illustrative **Regional hub**, offset from town markers so their click targets remain clear.
+
+Space Jam refreshes legacy venues only with seed-stamped ownership and no operator references. A matching name, Wi-Fi network, or set of room names does not prove ownership; unreferenced lookalikes remain unchanged while the seed creates and reuses a separate fictional venue.
+
+AI Space Jam and Orbital Summit display reserved fictional `.example.invalid` contacts and sponsor links, and accept them when saving their demo records. This exception requires demo mode, the matching event slug, and server-owned seed provenance. Ordinary events continue to reject and hide placeholder contacts. Configure real contacts before using an event for a live conference.
 
 Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.
@@ -298,3 +307,5 @@ when that event meets the same rule; otherwise they use the generic deadline.
 The organizer's quote-card preview and download controls appear only after both
 the quote and its session are published. Password-protected cards require an
 unlocked browser; an unlocked request forwards only that event's access cookie.
+
+The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.
