@@ -86,7 +86,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'organizer-api',
   },
   'event-settings.visibility': {
-    hint: 'Public events appear in listings and search. Private events stay unlisted; only people with the link can open them.',
+    hint: 'Published public events are open to visitors. Private events require an unlock password or event staff access.',
     learnMoreKey: 'event-settings',
   },
   'event-settings.access-password': {

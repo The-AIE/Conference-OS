@@ -28,11 +28,16 @@ export async function generateMetadata({ params }: EmbedSchedulePageProps) {
   const config = await prisma.embedConfig.findUnique({
     where: { token },
     select: {
-      enabled: true,
-      event: { select: { name: true } },
+      enabled: true, kind: true, allowedDomains: true, allowedCidrs: true,
+      event: { select: { name: true, scheduleStatus: true } },
     },
   });
-  if (!config?.enabled) {
+  const headerStore = await headers();
+  if (!config || config.kind !== "SCHEDULE" || !isSchedulePublished(config.event.scheduleStatus) || !evaluateEmbedAccess({
+    enabled: config.enabled, allowedDomains: config.allowedDomains, allowedCidrs: config.allowedCidrs,
+    requestHost: hostFromOriginOrReferer(headerStore.get("origin"), headerStore.get("referer")),
+    clientIp: clientIpFromHeaders(headerStore),
+  }).allowed) {
     return { title: "Embed unavailable", robots: { index: false, follow: false } };
   }
   return {
@@ -71,8 +76,7 @@ export default async function EmbedSchedulePage({
     notFound();
   }
 
-  // Treat an enabled EmbedConfig with a nonempty allowlist as the organizer's explicit permission to
-  // embed a private event. Disabled configurations and empty allowlists fail closed.
+  // The bearer token authorizes this schedule; origin/IP and schedule publication still apply.
 
   const headerStore = await headers();
   const requestHost = hostFromOriginOrReferer(

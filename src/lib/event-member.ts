@@ -96,7 +96,8 @@ export function pickHighestEventMemberRole(
  * when matched by verified email. Returns null when none / fail-closed.
  */
 export async function getEventMemberAccess(
-  eventId: string
+  eventId: string,
+  resolveIdentity = resolveCurrentIdentity,
 ): Promise<EventMemberAccess | null> {
   if (!eventId || !isIdentityProviderConfigured()) {
     return null;
@@ -109,7 +110,7 @@ export async function getEventMemberAccess(
     // Use the identity adapter's retry strategy instead of sharing a memoized currentUser() failure
     // with the earlier workspace check. A transient first request must not become a cached denial for a
     // valid event member.
-    const result = await resolveCurrentIdentity();
+    const result = await resolveIdentity();
     if (result.status !== "ok") {
       return null;
     }
