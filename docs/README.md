@@ -26,11 +26,10 @@ suspect.
 
 ## Issue numbers in this tree
 
-Unless it contains an explicit URL to `The-AIE/Conference-OS`, a bare `#N` or
-`issue #N` in historical, design, or research prose is an identifier from the
-pre-publication private tracker. It is preserved only to explain the associated
-decision and must not be linked to an unrelated same-number public issue.
-Current work is tracked with explicit repository issue or pull-request URLs.
+Issue and pull-request numbers written before November 12, 2026 are identifiers
+from the pre-publication private tracker and must not be linked to unrelated
+same-number public items. References written on or after that date identify this
+repository's public tracker; use a full URL when the prose intends a clickable link.
 
 ## Where to go
 
@@ -40,7 +39,7 @@ Current work is tracked with explicit repository issue or pull-request URLs.
 | Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
 | How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
-| Case-study publication candidate | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md); disposition is coordinated in public [PR #586](https://github.com/The-AIE/Conference-OS/pull/586) and [PR #587](https://github.com/The-AIE/Conference-OS/pull/587) |
+| How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md), retained as project history; future disposition is tracked in [issue #540](https://github.com/The-AIE/Conference-OS/issues/540) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
 | Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |

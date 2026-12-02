@@ -508,7 +508,7 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push("");
   lines.push("- **One issue → one worktree → one PR → exit.** Do not chain other issues in this session.");
   lines.push("- Open the PR before mutating and put exactly one `- Active-work claim: <lowercase-kebab-slug>` line in its body; PR closure releases it.");
-  lines.push("- Read `docs/CODEX-HANDOFF.md`, `AGENTS.md`, and the legacy/current milestone definitions in `docs/MILESTONES.md` only as needed — do not dump full logs or re-summarize the whole repo.");
+  lines.push("- Read `AGENTS.md`, `docs/README.md`, and the legacy/current milestone definitions in `docs/MILESTONES.md` only as needed — do not dump full logs or re-summarize the whole repo.");
   lines.push("- Files: stay within the issue scope; schema is single-claimant additive-only.");
   lines.push("");
   lines.push("## Done when");
@@ -557,8 +557,8 @@ export function buildDispatchPacket(issue, preflightResult, options = {}) {
   lines.push("## References");
   lines.push("");
   lines.push("- `docs/MILESTONES.md` — legacy M0–M3 routing aliases and current release milestones");
-  lines.push("- `docs/runbooks/agent-efficiency.md` — token/cost control");
-  lines.push("- `docs/concurrent-agents.md` — worktree + claims");
+  lines.push("- `AGENTS.md` — worktree, claims, gates, and contribution rules");
+  lines.push("- `docs/README.md` — documentation index and precedence");
   lines.push("");
 
   return lines.join("\n");

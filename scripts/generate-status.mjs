@@ -12,7 +12,7 @@
  * THIS SCRIPT is the source of truth, not a file it writes. Derived state
  * is not committed: an earlier design pushed docs/STATUS.md to `main` on
  * every run, which branch protection now rejects (GH006), so the committed
- * file went silently stale for two days while docs/CODEX-HANDOFF.md still
+ * file went silently stale for two days while incoming instructions still
  * told agents to trust it (#672). A command that always re-derives beats a
  * file carrying a freshness promise it cannot keep.
  *
@@ -51,8 +51,11 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MIRROR_LABEL = "status-report";
 export const MIRROR_TITLE = "ConferenceOS status (auto-generated mirror)";
 
+const defaultGhRunner = (args, options) => execFileSync("gh", args, options);
+let ghRunner = defaultGhRunner;
+
 function gh(args) {
-  return execFileSync("gh", args, {
+  return ghRunner(args, {
     encoding: "utf8",
     cwd: repoRoot,
     maxBuffer: 64 * 1024 * 1024,
@@ -271,10 +274,9 @@ export function render({
   lines.push("## Start here (any agent, any session)");
   lines.push("");
   lines.push(
-    "1. Read `docs/CODEX-HANDOFF.md` — the operating protocol (worktree " +
-      "isolation, open-PR-body claims, schema/Tier-C gating, DCO)."
+    "1. Read `AGENTS.md` — the repository-wide operating, safety, and contribution rules."
   );
-  lines.push("2. Read `AGENTS.md` — IP posture and repo-wide conventions.");
+  lines.push("2. Read `docs/README.md` — documentation index, precedence, and durable operating records.");
   lines.push(
     "3. Read `docs/MILESTONES.md` — legacy M0–M3 routing aliases and " +
       "current release milestones."
@@ -283,11 +285,11 @@ export function render({
     "4. Before spending model tokens on an issue: " +
       "`node scripts/agent-preflight.mjs --issue <n>` then " +
       "`node scripts/agent-dispatch-packet.mjs --issue <n>` " +
-      "(see `docs/runbooks/agent-efficiency.md`)."
+      "and follow the worktree and claim rules in `AGENTS.md`."
   );
   lines.push(
-    "5. Read `docs/concurrent-agents.md` — the full claim/worktree protocol " +
-      "this status doc's \"In-flight claims\" section reflects."
+    "5. Use the claim/worktree protocol in `AGENTS.md`; this status doc's " +
+      "\"In-flight claims\" section reflects it."
   );
   lines.push(
     "6. Check `docs/design/` for the current schema batch plan(s) before " +
@@ -301,7 +303,7 @@ export function render({
       "but never merges; schema and auth/consent/security-surface Tier-C " +
       "PRs need explicit manual authorization from Claude (delegated); " +
       "secrets- or billing-surface Tier-C PRs still need Mark — see " +
-      "`docs/runbooks/merge-cadence.md`."
+      "`AGENTS.md`."
   );
   lines.push("");
 
@@ -469,8 +471,7 @@ function publishMirror(output) {
   // "error" line on every scheduled run, and a log that cries wolf is a log
   // nobody reads.
   try {
-    execFileSync(
-      "gh",
+    ghRunner(
       [
         "label",
         "create",
@@ -521,7 +522,7 @@ function publishMirror(output) {
   }
 }
 
-function main(argv = process.argv.slice(2)) {
+function runMain(argv) {
   let args;
   try {
     args = parseStatusArgs(argv);
@@ -582,7 +583,8 @@ function main(argv = process.argv.slice(2)) {
     filterNote,
   });
 
-  if (shouldSummarize && process.env.GITHUB_STEP_SUMMARY) {
+  const summaryWritten = shouldSummarize && Boolean(process.env.GITHUB_STEP_SUMMARY);
+  if (summaryWritten) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, output);
   }
 
@@ -591,8 +593,18 @@ function main(argv = process.argv.slice(2)) {
   }
 
   // Default read path: no side-effect flags means print the report.
-  if (!shouldPublish && !shouldSummarize) {
+  if (!shouldPublish && !summaryWritten) {
     process.stdout.write(output);
+  }
+}
+
+export function main(argv = process.argv.slice(2), dependencies = {}) {
+  const previousRunner = ghRunner;
+  ghRunner = dependencies.ghRunner ?? defaultGhRunner;
+  try {
+    return runMain(argv);
+  } finally {
+    ghRunner = previousRunner;
   }
 }
 

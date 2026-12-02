@@ -7,10 +7,11 @@ write target for the status command. With authenticated GitHub CLI access, run:
 npm run status
 ```
 
-The command reads current issues, pull requests, claims, and recent merges and
-prints an informational report to standard output. It does not write a file;
-the former `--write` mode was removed so a normal status command cannot clobber
-this committed policy page.
+The default invocation reads current issues, pull requests, claims, and recent
+merges and prints an informational report to standard output. No mode writes to
+the repository tree. `--summary` appends the report to `GITHUB_STEP_SUMMARY`.
+`--publish` stages a temporary body file outside the repository, updates or
+creates the labeled GitHub issue, and removes the temporary file afterward.
 
 Without local `gh` authentication, use the maintained
 [`status-report` issue](https://github.com/The-AIE/Conference-OS/issues?q=is%3Aissue+label%3Astatus-report)

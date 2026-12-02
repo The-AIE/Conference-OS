@@ -149,4 +149,4 @@ Everything below rides rails we're already building (QR badges, SMS router, sche
 6. **Physical anchors as sponsorships** — charging tables, coffee cart, headshot station placed *at* booths, bookable through the sponsor portal as add-ons.
 7. **Booth analytics for renewal conversations** — scans, passport completions, demo attendance, funnel conversions per booth in the sponsor dashboard; the renewal pitch writes itself.
 
-Prioritized in BACKLOG as F-29 (passport + demo drops + session funnels first — cheapest, highest traffic).
+Retained in BACKLOG as the stable F-29 definition; current priority and sequencing live in GitHub issues and milestones.
