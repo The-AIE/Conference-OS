@@ -101,3 +101,9 @@ test("case-study removal leaves truthful generated-directory comments and no dan
   assert.equal(packageJson.scripts["docs:case-study-pdf"], undefined);
   assert.equal(existsSync(resolve(repoRoot, "scripts/build-conferenceos-case-study-pdf.mjs")), false);
 });
+
+test("the case-study map contains only anchors backed by surviving headings", () => {
+  const caseStudyPath = resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
+  assert.equal(existsSync(caseStudyPath), false, "removed case-study map must not return");
+  assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
+});
