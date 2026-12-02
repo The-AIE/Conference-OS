@@ -1651,7 +1651,11 @@ All transactional emails (comms, reports, blasts) are sent via Resend. Requires 
 ## 9. Scheduled Jobs & Automation
 
 Scheduled work uses Inngest functions registered through `src/app/api/inngest/route.ts`.
-There are no current Vercel Cron routes or manual `CRON_SECRET` triggers.
+Vercel Cron calls `/api/meetup/sync` and `/api/meetup/recordings-sync`; both
+routes also allow a manual authenticated trigger and verify the
+`Authorization` bearer value against `CRON_SECRET`. The removed
+`/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` paths
+remain unavailable. Inngest covers other scheduled and background work.
 See [`GETTING_STARTED.md`](./GETTING_STARTED.md) for local and hosted Inngest setup.
 
 ---
@@ -1797,5 +1801,6 @@ Indexed on `[eventId, createdAt]` and `[performedBy]` for efficient querying.
 - Calls `stripe.webhooks.constructEvent(body, signature, STRIPE_WEBHOOK_SECRET)`.
 - Returns 400 on signature mismatch.
 
-Scheduled and background work is dispatched through Inngest rather than public cron endpoints.
+The two Meetup sync routes listed in §9 are the current Vercel Cron surface;
+Inngest dispatches other scheduled and background work.
 Stripe webhook verification remains independent of that job system.

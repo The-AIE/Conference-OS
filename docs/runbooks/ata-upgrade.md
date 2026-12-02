@@ -84,6 +84,12 @@ node scripts/promote-install.mjs --site ata --target <tag-or-sha> --dry-run
 
 Promotion must use the same commit that passed rehearsal. Follow [`pinned-install-promotion.md`](./pinned-install-promotion.md), including its freeze, migration, health, rollback, and evidence requirements.
 
+Before promotion, run the Organization singleton seed through its reviewed
+command (`npm run seed:org -- --apply`) so tenant branding exists, and set
+`IMAGE_REMOTE_HOSTS` for every approved legacy image origin still referenced
+by the install. Use operator inventory values; this runbook intentionally does
+not embed an organization identifier or image hostname.
+
 Do not promote when:
 
 - the target differs from the rehearsed commit;

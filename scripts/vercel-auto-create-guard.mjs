@@ -189,9 +189,9 @@ export function classifyVercelArgv(argv, context = {}) {
   if (isLink) {
     bound = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || envHasProjectId(env);
   } else if (creating) {
+    const forbiddenFlag = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || argv.some((token) => token === "--public" || String(token).startsWith("--public="));
     if (
-      first === "deploy" &&
-      (hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || argv.includes("--public"))
+      !new Set(["link", "pull", "build"]).has(first) && forbiddenFlag
     ) {
       bound = false;
     } else {

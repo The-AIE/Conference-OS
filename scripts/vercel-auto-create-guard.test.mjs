@@ -118,6 +118,12 @@ test("classifyVercelArgv binds deploy via env or prior link, not --project", () 
   for (const argv of [["deploy", "-p"], ["deploy", "--public"], ["deploy", "--project", "conference-os-ata"]]) {
     assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, false);
   }
+  for (const argv of [["-p"], ["--public"], ["--public=true"], ["--project", "example"], [".", "--public"]]) {
+    assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, false, argv.join(" "));
+  }
+  for (const argv of [["link", "--project", "example"], ["pull"], ["build"]]) {
+    assert.equal(classifyVercelArgv(argv, { linkedProject: true }).bound, true, argv.join(" "));
+  }
   assert.equal(
     classifyVercelArgv(["."], { env: { VERCEL_PROJECT_ID: "prj_x" } }).bound,
     true,

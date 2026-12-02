@@ -1,8 +1,59 @@
-# Known false positives, verified by hand. Commit-prefixed entries apply to the
-# source repository's scanned history; path-only entries below still apply to
-# matching files after a history rewrite. Never suppress a real credential.
+# Known false positives, verified by hand — never add an entry here without
+# confirming the flagged value is a fake/fixture string, not a real secret.
+#
+# gitleaks scans full PR commit history, not just the current tree, so a
+# later commit that renames a flagged fixture does not remove the finding
+# from a PR whose range still includes the original commit. These two
+# fingerprints are fake Clerk test-fixture values (see PR #756) — the
+# stripe-access-token rule matched their sk_test_-prefixed shape, not any
+# real secret material.
+
+# #1249: an early mock value on a field named tokenHash, later renamed to a
+# non-hex fixture string, matched the generic-api-key rule on its original
+# commit -- the field name plus a short hex-shaped literal, not any real
+# secret. The renamed value in the current tree no longer matches; this
+# suppresses the finding still present in that earlier commit's history.
 05684d61d60732808c02fe9c176efe2c848d0c55:tests/unit/booth-lead-capture.test.ts:generic-api-key:114
+# A follow-up commit's explanatory prose for the entry above quoted the
+# original flagged literal, which re-triggered the same rule against this
+# file's own diff at that commit. Suppresses that self-referential finding;
+# the current comment text above no longer quotes the literal.
 78392eb68f74cae62ac30912f08009bd52bb891c:.gitleaksignore:generic-api-key:13
+
+# 2026-08-11: first full-history scan run via the direct gitleaks CLI (see
+# security-gate.yml — gitleaks-action started requiring a paid license for
+# org-owned repos after this repo's transfer to The-AIE, so the workflow now
+# calls the CLI directly, which unlike the Action's default config has no
+# baked-in allowlist and surfaces every historical match). Hand-verified
+# every one of the following by reading the actual matched text (not just
+# the redacted CI log) — all fourteen are literal placeholder strings in
+# docs/skills/test fixtures, never real credentials:
+#   - eventbrite-client.test.ts: CORRECTION (2026-10-14, #2289): this was
+#     NOT fabricated. #1227 copied a live Eventbrite x-rate-limit header
+#     (OAuth token + app key) from a real curl. The tree now uses fake
+#     values, and the token is revoked: it authenticated in August 2026
+#     (that is how the header was produced), and on 2026-11-04 Eventbrite's
+#     API rejected it as INVALID_AUTH. The public repo's history is also
+#     scrubbed by scripts/oss/scrub-public-history.sh. The entries stay
+#     only because this private repo's history cannot be rewritten.
+#   - promotions-client.tsx:105: not a secret at all — a false match on a
+#     component prop assignment (LinkedIn-campaigns state initializer), not
+#     a credential value.
+#   - api-docs/page.tsx, GETTING_STARTED.md, DOCUMENTATION.md: curl examples
+#     with placeholder bearer tokens (generic "your API key" / "your MCP
+#     key" / "your cron secret" style filler, and a redacted-looking
+#     "abc123..." example).
+#   - clerk-chrome-extension-patterns skill docs (SKILL.md,
+#     references/sync-host.md, references/headless-extension.md): the same
+#     Clerk API curl example with an all-caps "fill in your secret key"
+#     placeholder, copied across three files.
+#   - docs/BACKLOG.md:11: prose stating a demo-auth bypass value is not
+#     configured (a status description, not a credential).
+#   - docs/architecture-notes.md:28: false match on an API route path
+#     segment, not a secret.
+#   - auth-matrix.spec.ts:69: a fixture string using the Stripe test-key
+#     prefix followed by the word "placeholder" — not a real key (also
+#     described rather than quoted, same self-match reason as above).
 31030a3f7aa08b3387cc7d9a46bc385a65753138:src/app/(admin)/organizer/events/[slug]/promotions/promotions-client.tsx:linkedin-client-secret:105
 8bc41ccb822e06efff59f139917ac4d82cc14684:.agents/skills/clerk-chrome-extension-patterns/SKILL.md:curl-auth-header:154
 8bc41ccb822e06efff59f139917ac4d82cc14684:.agents/skills/clerk-chrome-extension-patterns/references/headless-extension.md:curl-auth-header:109
@@ -16,16 +67,102 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 9fad9234a0ee3cfe33ff2ada268084f262ac4752:docs/BACKLOG.md:generic-api-key:11
 2229cb971e560ad75df33595b0b64cd64b1029ca:docs/architecture-notes.md:generic-api-key:28
 9fad9234a0ee3cfe33ff2ada268084f262ac4752:tests/spec/auth-matrix.spec.ts:stripe-access-token:69
+
+# Same self-referential pattern as the #1249 entry near the top of this
+# file: the first version of the block above (commit 9c86f046) quoted the
+# flagged literals directly in its explanatory prose, which retriggered the
+# same four rules against this file's own diff at that commit. The current
+# prose above describes rather than quotes them; these four suppress the
+# now-historical commit only.
 408d208fb216720f6139e861dc29886ffe55beb7:.gitleaksignore:generic-api-key:34
 408d208fb216720f6139e861dc29886ffe55beb7:.gitleaksignore:linkedin-client-secret:36
 408d208fb216720f6139e861dc29886ffe55beb7:.gitleaksignore:generic-api-key:44
 408d208fb216720f6139e861dc29886ffe55beb7:.gitleaksignore:stripe-access-token:47
+
+# 2026-08-27, #1363 (PR #1632, commit 39fbea2b): the generic-api-key rule
+# matched a Playbook source-identifier constant — a lowercase kebab slug
+# naming the ATA 2027 organizer-plan import source — because the surrounding
+# identifier ends in KEY (and the JSON field is named sourceKey) and the slug
+# clears the rule's entropy floor. Hand-verified by reading the actual matched
+# text on that branch: a stable content identifier persisted as plan data, not
+# credential material. Described rather than quoted, per the #1249 entry above.
+# Because the workflow scans every fetched ref, this one branch's finding reds
+# the `secrets` job on EVERY open PR until it is suppressed here; if #1632's
+# head is rewritten (rebase/amend), the fingerprints change and must be
+# re-added.
+
+# Same finding as the entry directly above, different commit: 39fbea2b was the
+# feature-branch commit; 6a932a39 is that same content after PR #1632 squash-
+# merged it onto main (#1649). gitleaks fingerprints the literal commit SHA,
+# so the pre-merge and post-merge SHAs need separate entries even though the
+# content is identical -- this is what was still reding the `secrets` job on
+# every PR based on main after #1632 merged.
 4566374227853a5cb75479e6a644efeb1cccd325:src/lib/ata-2027-plan-import-core.ts:generic-api-key:28
+
+# Same recurring false positive as the two entries in this file's earlier
+# "fourteen findings" block: the historical line is a plain component
+# parameter default, not a credential. This is a third commit touching the
+# same line (verified with git show), needing its own fingerprint because
+# gitleaks fingerprints each commit separately.
+
+# The first explanatory comment for the entry above quoted the matched
+# parameter declaration and became a historical finding itself. The current
+# prose no longer quotes it; this suppresses only that exact comment commit.
+
+# 2026-08-29, #1701: the same recurring LinkedIn-rule false positive appeared
+# on the typed campaigns parameter default after the promotions controller was
+# extracted. Hand-verified at the exact historical commit: this is an ordinary
+# TypeScript declaration with an empty-array default, not credential material.
 681f0ebfafbb9d0a13e42e99192100b31fe748be:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:45
+
+# 2026-09-01, #1788 (PR #1789): the case-study PDF builder's intermediate
+# markdown was committed by accident from its scratch directory (tmp/pdfs/,
+# now gitignored). Its appendix header states the source commit the render was
+# generated from, and the generic-api-key rule matched that 40-character hex
+# git SHA. Hand-verified at the exact historical commit: a git commit
+# identifier in prose, not credential material. The commit that removed the
+# file cannot clear the finding — gitleaks scans full history and every fetched
+# ref, so this one reds the `secrets` job on every open PR until suppressed.
+
+# 2026-09-11, PR #1991 (meetup sync cron): the first commit of the new cron
+# middleware test used two synthetic fixtures. A fake Clerk secret-key value
+# with an sk_test_ prefix matched the stripe-access-token rule, and a
+# placeholder bearer-token constant matched generic-api-key. Hand-verified at
+# the exact historical commit: both are made-up test strings passed only to
+# in-process middleware calls, never real credentials. The next commit
+# replaced them with values that do not match; these suppress only the
+# findings left in that first commit's history.
+
+# #2095 / PR #2125: the linkedin-client-secret rule matched the Prisma column
+# name "createdByClerkId" (16 alphanumerics) after a "LinkedInAdCampaign"
+# model-name string in the account-reference registry. Not a secret. The line
+# now carries `gitleaks:allow`; this entry suppresses the original commit.
+# PR #2125: field createdByClerkId on model LinkedInAdCampaign matches linkedin-client-secret; registry fixture metadata, not a secret.
+
+# PR #1969 / issue #1964: full-history scanning still matches the
+# stripe-access-token rule on a historical fake Clerk test fixture in
+# require-admin-or-demo-event.test.ts (the unconfigured-Clerk
+# requirePageActor case that routes to /setup-required). The current source
+# no longer contains that token-shaped literal; suppressing it requires this
+# exact fingerprint. Described, not quoted, so the comment cannot self-trigger.
+
+# PR #344 commit 11903f9: the linkedin-client-secret rule matched an ordinary
+# destructuring default (the LinkedIn campaigns prop renamed to a 16-letter
+# local). The next commit renamed the local so current source no longer
+# matches; this fingerprint covers the historical commit only.
 11903f952e23c24235be8264387b2f58d033b5fe:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:60
-# PR #384: these path-only entries pin migration-ledger fixture checksums. If
-# fixture line numbers move, keep old path-only entries and add new entries,
-# because full history is scanned.
+
+# PR #384: tests/unit/migration-ledger-literals.ts pins the live migration
+# ledger, one migration folder name per line, some paired with that
+# migration's checksum. generic-api-key matched names containing words like
+# oauth, token or key next to a 64-character hex value, and discord-api-token
+# matched the discord_integration migration. Each hex value was checked by
+# hand: it is the SHA-256 of that migration's migration.sql on main (Prisma's
+# migration checksum), not secret material. Described, not quoted, so this
+# comment cannot self-trigger.
+# These entries leave out the commit on purpose (file:rule:line), so they
+# match in #384's original commit 0a74aee7 and in the squash commit #384
+# lands as. If that file's line numbers change before it lands, update them.
 tests/unit/migration-ledger-literals.ts:discord-api-token:230
 tests/unit/migration-ledger-literals.ts:generic-api-key:109
 tests/unit/migration-ledger-literals.ts:generic-api-key:181
@@ -37,7 +174,15 @@ tests/unit/migration-ledger-literals.ts:generic-api-key:261
 tests/unit/migration-ledger-literals.ts:generic-api-key:269
 tests/unit/migration-ledger-literals.ts:generic-api-key:273
 tests/unit/migration-ledger-literals.ts:generic-api-key:405
+
+# #489 / PR #502: the split-declaration test pins public Git commit identifiers.
+# The scanner matched their old variable names. These are reviewed repository
+# object IDs, not credentials. Renamed variables prevent new matches; retain
+# only these exact fingerprints because full-history scanning sees old commits.
 57ee7adba2b982cf6abfb8b8c64ae8887ccb56f1:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:278
 ce61986244339293df2cbc4ddbb8b5998d331763:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299
-# Remove only after no fetched ref contains the historical object.
+# P3b only: the retired account-claim sensor baseline was another public Git
+# object ID, not a secret. Its source literal is gone; full-history scanning
+# still matches that exact old commit. This exception is not part of P3a.
+# remove this entry only after no fetched ref (including remote branches) contains ee1926e
 ee1926e0fbfa762e18c05c8456f9ba97b2e7be51:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299
