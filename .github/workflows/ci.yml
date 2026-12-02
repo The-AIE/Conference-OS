@@ -53,7 +53,7 @@ jobs:
 
   quality:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     # check-active-work.mjs (#775) reads the live open-PR list via the GitHub
     # REST API to find claim state, which needs pull-requests: read. The repo's
     # default GITHUB_TOKEN permission level does not include it, so it must be
