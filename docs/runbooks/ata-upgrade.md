@@ -30,10 +30,13 @@ similar in the Vercel dashboard but must not be treated the same way.
   is a documentation snapshot and is not read at runtime. The environment
   guard treats every install's production fingerprint as production, including
   demo installs without a pin branch. `PROTECTED_DATABASE_HOSTS` can add hosts.
-- The seed and purge scripts use the shared production-host checks. Remote
-  destructive operations also require a matching disposable-database stamp;
-  a stamp never proves that a known production host is disposable. Do not use
-  `SEED_FORCE` to bypass a production refusal.
+- The seed and purge scripts use shared production-host checks. Those
+  checks refuse a production fingerprint unless `SEED_FORCE` is exactly
+  `"1"`. That override is a deliberate, owner-only authorization for a
+  destructive production run, never a routine default; scripts using this
+  contract proceed without reading a disposable-database stamp. For scripts
+  that consult the stamp, a matching stamp can authorize only a non-production
+  target refused by the strict guard. It cannot unlock a known production host.
 - Agents must not run any `--apply` / `--force` seed or migration step
   against ATA's real production database. Operator-run only, same posture
   as `scripts/seed-ai-space-jam.ts` and `scripts/seed-orbital-summit-2026.ts`.
