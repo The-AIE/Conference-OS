@@ -143,7 +143,9 @@ test("planning, status, authorship, and case-study pages name their maintained r
 });
 
 test("maintained docs do not cite deleted root documentation as live pages", () => {
-  const deletedRootPages = /\b(?:DOCUMENTATION|FEATURES)\.md\b/;
+  const deletedRootPages = /\bFEATURES\.md\b/;
+  assert.doesNotMatch("See DOCUMENTATION.md.", deletedRootPages);
+  assert.match("See FEATURES.md.", deletedRootPages);
   const maintainedFiles = maintainedMarkdownFiles();
   const liveCitations = maintainedFiles
     .flatMap((path) => readFileSync(path, "utf8")

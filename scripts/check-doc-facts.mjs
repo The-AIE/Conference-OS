@@ -184,7 +184,7 @@ export const RULES = [
   },
   {
     id: 'schema-sold-counter',
-    pattern: /`?sold`?.{0,80}\bincremented on purchase\b/i,
+    pattern: /`?sold`?.{0,80}\bincremented on purchase\b|\b(?:increments?|decrements?)\s+(?:the\s+)?ticket\s+`?sold`?\s+count\b/i,
     allowPattern: /`?sold`?[^.!?;\n]{0,30}\b(?:is|was)\s+(?:not|never)\b[^.!?;\n]{0,30}\bincremented on purchase\b/i,
     exempt: neverExempt,
     message: 'TicketType.sold records imported Eventbrite occupancy and is not an application purchase counter.',
@@ -213,7 +213,7 @@ export const RULES = [
   {
     id: 'documentation-middleware-routes',
     continues: continuesWrappedClaim,
-    pattern: /\bmiddleware\b[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i,
+    pattern: /\bmiddleware\b(?:\s*\([^\n)]*\))?[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i,
     allowPattern: /\bmiddleware\b[^.;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^.;\n]{0,100}(?<!\/api)\/admin\b|\bnot\s+`?(?<!\/api)\/admin\b)/i,
     exempt: neverExempt,
     message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',

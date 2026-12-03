@@ -168,7 +168,7 @@ Next.js route groups (parenthesized folder names) organize the app without affec
 
 ### Authentication Flow
 
-1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes. Public routes and API routes are explicitly excluded from Clerk protection.
+1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/organizer`, `/speaker`, and `/sponsor` routes; `/organizer/admin` pages add server-side `requireAuthorized("organizer:admin")` or `requireSiteAdmin()` authorization. Public routes and API routes are explicitly excluded from Clerk protection.
 2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. Its prefix narrows the active-key candidates, then bcrypt verifies the token against `ApiKey.keyHash`. Scopes are checked per-endpoint.
 3. **Scheduled work** -- Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`; both routes authenticate with `CRON_SECRET`. Inngest invokes the remaining scheduled and background functions through the Inngest route.
 4. **Stripe webhooks** -- Signature verification using `stripe.webhooks.constructEvent`.
@@ -1576,9 +1576,9 @@ Handles three event types:
 
 | Stripe Event | Action |
 |---|---|
-| `checkout.session.completed` | Confirms registration, sets `stripePaymentId`, increments ticket `sold` count, tracks discount code usage. Idempotent -- skips if already confirmed. |
-| `charge.refunded` | Cancels registration, decrements ticket `sold` count. |
-| `payment_intent.payment_failed` | Cancels the associated registration. |
+| `checkout.session.completed` | Confirms paid registrations, stores payment details, checks reservation-backed ticket and event occupancy, and tracks discount usage. Idempotent -- skips if already confirmed. |
+| `charge.refunded` | Reconciles refund state; a full refund cancels the registration and releases its reservation-backed occupancy. |
+| `payment_intent.payment_failed` | Logs the failure; the reservation remains pending until Checkout expiry so card retries can succeed. |
 
 Webhook signature is verified using `stripe.webhooks.constructEvent` with `STRIPE_WEBHOOK_SECRET`.
 

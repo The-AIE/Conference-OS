@@ -68,6 +68,7 @@ test('parent documentation protections apply to maintained documents', () => {
   for (const claim of [
     'Admin pages live under `src/app/(admin)/admin/`.',
     'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.',
+    'Browser sessions -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes.',
     'Middleware protects\nthe `/admin` page path.',
     'The `/admin` page path is protected by middleware.',
     'Middleware protects `/admin` routes. Public pages are not `/admin`.',
@@ -79,6 +80,8 @@ test('parent documentation protections apply to maintained documents', () => {
 
   for (const truth of [
     'The organizer lives at `src/app/(admin)/organizer/`.',
+    'Documents admin pages under “src/app/(admin)/admin/” — that directory does not exist.',
+    'Middleware protects `/organizer`.',
     'Middleware protects `/organizer`, not `/admin`.',
     'Middleware redirects `/admin` to `/organizer`.',
     'Middleware does not protect the `/admin` page path.',
@@ -262,6 +265,8 @@ test('public schema facts reject stale values and allow current descriptions', (
   const claims = [
     ['`keyHash` uses SHA-256.', 'schema-key-hash-sha256'],
     ['The `sold` counter is incremented on purchase.', 'schema-sold-counter'],
+    ['| `checkout.session.completed` | Confirms registration, sets `stripePaymentId`, increments ticket `sold` count, tracks discount code usage. |', 'schema-sold-counter'],
+    ['| `charge.refunded` | Cancels registration, decrements ticket `sold` count. |', 'schema-sold-counter'],
     ['ESP `direction` is `push` or `pull`; `status` is `success` or `failed`.', 'schema-lowercase-esp-values'],
     ['ScholarshipApplication `reviewedBy` stores the Clerk user ID of the reviewer.', 'schema-reviewed-by-clerk'],
   ];
@@ -270,6 +275,7 @@ test('public schema facts reject stale values and allow current descriptions', (
   for (const truth of [
     '`keyHash` stores a bcrypt hash.',
     'The `sold` field records Eventbrite occupancy.',
+    '| `sold` | Int | Default `0`; records imported Eventbrite occupancy |',
     'ESP `direction` is `OUTBOUND` or `INBOUND`; `status` is `SUCCESS` or `FAILED`.',
     'ScholarshipApplication `reviewedBy` is not written by approve or deny and is not a Clerk user ID.',
 ]) assert.equal(scanText(truth).length, 0, truth);
