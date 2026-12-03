@@ -348,9 +348,9 @@ routes, protected access, and required providers before announcing success.
 
 Supply `CONFERENCEOS_DATABASE_IDENTIFIERS` as JSON matching the
 [example](../../config/database-identifiers.example.json), with private values
-kept outside git. Build, runtime and maintenance need it; bare Node scripts
-do not load `.env`. Missing, malformed or incomplete inventory refuses database
-operations. Topology, branch policy and production denylists remain committed;
+kept outside git. Protected database operations and nonlocal Preview/Development connections need it; ordinary production imports and loopback clients do not. Bare Node scripts
+do not load `.env`. Missing or malformed inventory, or an invalid required slot, refuses the database
+operation that needs it. Topology, branch policy and production denylists remain committed;
 there is no example fallback. Extra protected hosts only add restrictions.
 Remote disposability still requires a matching stamp and cannot override
 production protection. Trusted workflows receive the inventory secret;
@@ -360,13 +360,13 @@ slot using the delivery/runtime validators. Unset inventory remains a feature
 gap; database operations still refuse it, including doctor probes.
 
 The manual hosting check requires `VERCEL_TEAM_ID`. Set `NEXT_PUBLIC_APP_URL`
-for public links and, whenever `RESEND_API_KEY` is set, `RESEND_FROM_EMAIL`
-on a domain verified in Resend. Public email status uses the same sender validity check as delivery; it does not probe Resend or verify domain ownership. Support auto-acks preserve display names in delivery headers and store only the normalized mailbox in message history. Missing, malformed or reserved-domain senders
+for public links and set `RESEND_FROM_EMAIL` for default-sender email
+on a domain verified in Resend. Explicit event/support senders work with `RESEND_API_KEY` even without a default. Public email status describes default-sender readiness and uses the same sender validity check as delivery; it does not probe Resend or verify domain ownership. Support auto-acks preserve display names in delivery headers and store only the normalized mailbox in message history. Missing, malformed or reserved-domain senders
 refuse delivery. Unconfigured defaults use `example.invalid`.
 
-Optional `SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed copy; see the
+`SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed production copy; see the
 [example](../../config/examples/scholarship-programs.example.json).
-Invalid configuration is logged without contents and uses generic copy.
+Missing or invalid production entries (including absent `workshopAccess`) fail closed with "Scholarship program information is unavailable." Local/test runs may use generic copy. Validation and sanitized errors are cached until configuration changes.
 
 ### Outbound bot contact
 

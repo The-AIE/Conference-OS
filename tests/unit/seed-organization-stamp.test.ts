@@ -11,8 +11,6 @@
  * No live database and no real seed invocation.
  */
 
-import { DEV_ENDPOINT, OTHER_DEV_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureSponsorDealPipeline } from "@/lib/crm/ensure-sponsor-pipeline";
@@ -47,19 +45,19 @@ vi.mock("@/lib/crm/ensure-sponsor-pipeline", () => ({
 
 /** Unlisted dev branch: the strict guard refuses it; a matching stamp can open it. */
 const DEV_URL =
-  `postgresql://u:p@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
+  `postgresql://u:p@ep-example-dev-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 const OTHER_DEV_URL =
-  `postgresql://u:p@${OTHER_DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
+  `postgresql://u:p@ep-example-other-dev-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 /** Not protected until PROTECTED_DATABASE_HOSTS names it. */
 const PROTECTED_URL =
   "postgresql://u:p@db.acme-events.example:5432/conferenceos?sslmode=require";
 /** Proven-safe local host. The strict guard allows it without a stamp. */
 const LOCAL_URL = "postgresql://postgres@localhost:5433/cos";
 const AMBIGUOUS_URL =
-  `postgresql://u:p@${DEV_ENDPOINT}.us-east-2.aws.neon.tech/db?host=${OTHER_DEV_ENDPOINT}.us-east-2.aws.neon.tech`;
+  `postgresql://u:p@ep-example-dev.us-east-2.aws.neon.tech/db?host=ep-example-other-dev.us-east-2.aws.neon.tech`;
 const HOSTADDR_URL = `${DEV_URL}&hostaddr=203.0.113.42`;
 const NULL_TARGET_URL =
-  `postgresql://u:p@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`;
+  `postgresql://u:p@ep-example-dev-pooler.us-east-2.aws.neon.tech`;
 
 /**
  * Tuple a stamp row would hold for PROTECTED_URL if that host were eligible.

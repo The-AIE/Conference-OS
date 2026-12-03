@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * #1106 ingest-external-images: dry-run reporting, live rewrite, partial
  * failure, re-run idempotency, SSRF (fetch must not run), never-delete-source.
@@ -1331,7 +1329,7 @@ describe('runIngestCli', () => {
     const stderr: string[] = [];
     const code = await runIngestCli(['--live'], {
       databaseUrl:
-        `postgresql://user:pass@${PROD_ENDPOINT}.us-east-1.aws.neon.tech/neondb`,
+        `postgresql://user:pass@ep-example-prod.us-east-1.aws.neon.tech/neondb`,
       stdout: () => undefined,
       stderr: (text) => stderr.push(text),
     });

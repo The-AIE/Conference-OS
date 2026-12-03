@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * Unit tests for scripts/seed-demo.ts (issue #282).
  *
@@ -39,13 +37,13 @@ const PROD_URL = `postgresql://user:pass@${PRODUCTION_HOST_MARKER}-pooler.us-eas
 const DEV_URL =
   "postgresql://user:pass@localhost/neondb?sslmode=require";
 const DEMO_PROD_URL =
-  `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`;
+  `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`;
 const HOST_REDIRECT_URL =
-  `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`;
+  `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`;
 
 describe("seed-demo prod-host guard (B-5)", () => {
   it("uses the same production host marker as prisma/seed.ts", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it("isForbiddenProductionHost refuses the prod host without SEED_FORCE", () => {

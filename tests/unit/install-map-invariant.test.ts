@@ -26,7 +26,13 @@ import {
   isProductionDatabaseHost,
   validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
-import * as tsHosts from "@/lib/protected-database-hosts";
+import * as tsHostsAccessors from "@/lib/protected-database-hosts";
+
+const tsHosts = { ...tsHostsAccessors,
+  ALL_PRODUCTION_ENDPOINT_FINGERPRINTS: tsHostsAccessors.ALL_PRODUCTION_ENDPOINT_FINGERPRINTS(),
+  DEFAULT_PROTECTED_DATABASE_HOSTS: tsHostsAccessors.DEFAULT_PROTECTED_DATABASE_HOSTS(),
+  PRODUCTION_DATABASE_HOST_MARKER: tsHostsAccessors.PRODUCTION_DATABASE_HOST_MARKER(),
+};
 
 const committedMap = resolveOperatorIdentifiers(template);
 

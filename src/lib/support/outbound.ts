@@ -12,7 +12,7 @@ import 'server-only';
 
 import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/db';
-import { sendEmail } from '@/lib/resend';
+import { senderDomain, sendEmail } from '@/lib/resend';
 import {
   MAX_REPLY_BODY,
   buildOutboundReplySubject,
@@ -59,10 +59,10 @@ export {
 } from '@/lib/support/outbound-core';
 
 /** Generate a stable unique RFC 5322 Message-ID for an outbound reply. */
-function generateOutboundMessageId(caseId: string): string {
+function generateOutboundMessageId(caseId: string, domain: string): string {
   const rand = randomBytes(8).toString('hex');
   const safeCase = caseId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'case';
-  return `support-${safeCase}-${rand}@example.invalid`;
+  return `support-${safeCase}-${rand}@${domain}`;
 }
 
 /**
@@ -196,8 +196,6 @@ export async function sendSupportCaseReply(
     inReplyToRaw
   );
 
-  const outboundMessageId = generateOutboundMessageId(supportCase.id);
-  const outboundAngle = formatAngleMessageId(outboundMessageId);
   const subject = buildOutboundReplySubject(
     supportCase.number,
     supportCase.subject
@@ -217,6 +215,10 @@ export async function sendSupportCaseReply(
     ? fromAddress
     : `${fromLabel} <${fromAddress}>`;
 
+  const domain = senderDomain(from);
+  if (!domain) return { ok: false, error: "Email is not configured", code: "ERR_EMAIL_001" };
+  const outboundMessageId = generateOutboundMessageId(supportCase.id, domain);
+  const outboundAngle = formatAngleMessageId(outboundMessageId);
   const headers: Record<string, string> = {
     'Message-ID': outboundAngle,
   };

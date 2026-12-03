@@ -13,7 +13,7 @@ import 'server-only';
  */
 
 import { prisma } from '@/lib/db';
-import { isResendConfigured, resolveDefaultFrom, sendEmail } from '@/lib/resend';
+import { resolveDefaultFrom, sendEmail } from '@/lib/resend';
 import {
   autoAckMessageId,
   evaluateAutoAckEligibility,
@@ -65,10 +65,6 @@ export async function sendSupportAutoAck(
   });
   if (!eligibility.ok) {
     return { sent: false, reason: eligibility.reason };
-  }
-
-  if (!isResendConfigured()) {
-    return { sent: false, reason: 'resend_unconfigured' };
   }
 
   const caseToken = formatCaseSubjectToken(input.caseNumber);

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+let lastRaw, lastIdentifiers;
+
 /**
  * Fill committed identifier slots; never replace topology or default to examples.
  * @template T
@@ -17,7 +19,9 @@ export function resolveOperatorIdentifiers(template, env = process.env) {
       const key = value.slice("@operator/".length);
       if (!identifiers) {
         try {
-          identifiers = JSON.parse(env.CONFERENCEOS_DATABASE_IDENTIFIERS ?? "");
+          const raw = env.CONFERENCEOS_DATABASE_IDENTIFIERS ?? "";
+          if (raw !== lastRaw) { lastIdentifiers = JSON.parse(raw); lastRaw = raw; }
+          identifiers = lastIdentifiers;
         } catch {
           throw new Error("CONFERENCEOS_DATABASE_IDENTIFIERS is required and must be a JSON object; database operations refused");
         }
@@ -39,4 +43,20 @@ export function resolveOperatorIdentifiers(template, env = process.env) {
     return value;
   };
   return resolve(template);
+}
+
+/**
+ * Resolve slots only when read, retaining public topology without rebuilding.
+ * @template T
+ * @param {T} template
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {T}
+ */
+export function lazyOperatorIdentifiers(template, env = process.env) {
+  return Object.defineProperties({}, Object.fromEntries(Object.entries(template).map(([key, value]) => {
+    if (typeof value === "string" && value.startsWith("@operator/")) {
+      return [key, { enumerable: true, get: () => resolveOperatorIdentifiers(value, env) }];
+    }
+    return [key, { enumerable: true, value: value && typeof value === "object" ? lazyOperatorIdentifiers(value, env) : value }];
+  })));
 }

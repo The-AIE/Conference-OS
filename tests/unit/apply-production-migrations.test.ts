@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PINNED_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -90,10 +88,11 @@ import {
   workflowRefFor,
 } from "../../scripts/production-rehearsal-guard.mjs";
 
+
 const PROD_URL = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
   "postgresql://u:p@ep-example-nonprod.us-east-1.aws.neon.tech/neondb?sslmode=require";
-const ATA_PROD_HOST = `${PINNED_ENDPOINT}`;
+const ATA_PROD_HOST = `ep-example-pinned`;
 const ATA_PROD_URL =
   `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const CANONICAL_INSTALL = DEFAULT_INSTALL;

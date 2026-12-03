@@ -367,8 +367,8 @@ export async function collectSystemStatus(
     name: "Email",
     status: emailConfigured ? "operational" : "not_configured",
     description: emailConfigured
-      ? "Resend is configured for transactional email."
-      : "Resend is not configured.",
+      ? "Resend is configured for transactional email with a default sender."
+      : "Resend default-sender email is not configured; explicit event/support senders require an API key and a valid sender.",
   });
 
   const smsConfigured = isTwilioEnvConfigured(env);

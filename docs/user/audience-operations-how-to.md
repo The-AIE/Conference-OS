@@ -160,10 +160,10 @@ attendee data even if the source report was easy to open.
 ## Run scholarships
 
 The public description can include an operator-configured program name, rules,
-link, decision timing and optional `workshopAccess` text. Ask the site operator to configure
+link, decision timing and `workshopAccess` text (required in production). Ask the site operator to configure
 `SCHOLARSHIP_PROGRAMS_JSON` using the fictional
 [example](../../config/examples/scholarship-programs.example.json). Without a
-valid entry, the page uses generic wording and promises no decision date.
+valid entry, production fails closed with "Scholarship program information is unavailable." Local/test runs may use generic wording and promise no decision date.
 
 1. Open **Audience → Scholarships** and configure categories, eligibility,
    application dates, public instructions, and fulfillment process.

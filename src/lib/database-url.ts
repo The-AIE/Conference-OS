@@ -171,7 +171,7 @@ export function extractDatabaseHostname(
  */
 function productionFingerprintsForGuard(marker?: string): string[] {
   const combined = [
-    ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+    ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS(),
     ...resolveProtectedDatabaseHosts(),
   ];
   if (marker !== undefined) combined.push(marker);
@@ -559,6 +559,11 @@ export function assertDatabaseUrlSafety(
     databaseUrl,
     env.ALLOW_INSECURE_DATABASE_URL === "1",
   );
+  const targets = extractDatabaseConnectionTargets(databaseUrl);
+  const hosts = targets && [targets.authorityHost, targets.driverHost, targets.hostaddr].filter(Boolean);
+  // Ordinary loopback clients need no inventory; destructive callers still use the full guard.
+  if (targets && !targets.parseError && !targets.neonEndpoints.length && hosts?.length && hosts.every(isLocalDatabaseHost)
+    && normalizeDatabaseHost(targets.authorityHost) === normalizeDatabaseHost(targets.driverHost)) return;
   assertNonProductionDatabaseIsolation(databaseUrl, {
     vercelEnv: env.VERCEL_ENV,
     allowProductionDatabaseUrl: env.ALLOW_PRODUCTION_DATABASE_URL === "1",

@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT, PINNED_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * Unit tests for the production-host guards on seed-organization.ts and
  * seed-orbital-summit-2026.ts (issue #1268).
@@ -78,8 +76,8 @@ vi.mock("dotenv", () => ({
   config: () => ({ parsed: {} }),
 }));
 
-const MARKER_NOISY = `${PROD_ENDPOINT}`;
-const MARKER_ATA = `${PINNED_ENDPOINT}`;
+const MARKER_NOISY = `ep-example-prod`;
+const MARKER_ATA = `ep-example-pinned`;
 
 const PROD_NOISY = `postgresql://user:pass@${MARKER_NOISY}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const ATA_URL = `postgresql://user:pass@${MARKER_ATA}-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;

@@ -34,7 +34,7 @@ const fullyConfiguredEnv: StatusEnv = {
   STRIPE_SECRET_KEY: "sk_test_x",
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_x",
   RESEND_API_KEY: "re_test",
-  RESEND_FROM_EMAIL: "support@example.org",
+  RESEND_FROM_EMAIL: "support@example-mail.org",
   TWILIO_ACCOUNT_SID: "ACtest",
   TWILIO_AUTH_TOKEN: "token",
   TWILIO_PHONE_NUMBER: "+15555550100",
@@ -58,7 +58,7 @@ describe("config helpers", () => {
   it.each(resendConfigCases)("agrees with delivery for %s", (_label, key, sender, expected) => {
     // Opposite ambient configuration must not override the explicit status bag.
     vi.stubEnv("RESEND_API_KEY", expected ? undefined : "test-key");
-    vi.stubEnv("RESEND_FROM_EMAIL", expected ? undefined : "a@example.org");
+    vi.stubEnv("RESEND_FROM_EMAIL", expected ? undefined : "a@example-mail.org");
     const configured = isResendEnvConfigured({ RESEND_API_KEY: key, RESEND_FROM_EMAIL: sender });
     expect(configured).toBe(expected);
     vi.stubEnv("RESEND_API_KEY", key);

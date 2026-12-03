@@ -3,4 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-export { resolveOperatorIdentifiers } from "./operator-identifiers-guard.mjs";
+import { readFileSync } from "node:fs";
+import { resolveOperatorIdentifiers } from "./operator-identifiers-guard.mjs";
+export { resolveOperatorIdentifiers, lazyOperatorIdentifiers } from "./operator-identifiers-guard.mjs";
+
+/** @param {string | URL} [mapPath] */
+export function loadInstallMap(mapPath = new URL("../../config/install-database-map.json", import.meta.url)) {
+  const raw = resolveOperatorIdentifiers(JSON.parse(readFileSync(mapPath, "utf8")));
+  if (!raw?.installs || typeof raw.installs !== "object") throw new Error("Install map missing installs object");
+  return raw;
+}

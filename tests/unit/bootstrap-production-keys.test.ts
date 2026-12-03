@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import template from '../../config/install-database-map.json';
 import { identifiers as example } from '../fixtures/operator-identifiers.mjs';
+import { resendConfigCases } from '../fixtures/resend-config';
 import { resolveOperatorIdentifiers } from '../../scripts/lib/operator-identifiers.mjs';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 
@@ -357,20 +358,8 @@ it.each(['development', 'preview'])('rejects configured malformed keys in %s doc
 
 
 describe('bootstrap runtime configuration parity (#539)', () => {
-  it.each([
-    ['bare', 'person@example.org', true],
-    ['display name', 'Conference OS <person@example.org>', true],
-    ['padded', '  person@example.org  ', true],
-    ['malformed', 'person@@example.org', false],
-    ['dot atom', 'person..name@example.org', false],
-    ['reserved invalid', 'person@example.invalid', false],
-    ['reserved test', 'Person <person@example.test>', false],
-    ['reserved example', 'person@mail.example', false],
-    ['reserved localhost', 'person@mail.localhost', false],
-    ['absent', undefined, false],
-    ['empty', '', false],
-    ['whitespace', '  \t  ', false],
-  ])('sender %s agrees with delivery', async (_label, value, valid) => {
+  it.each(resendConfigCases.filter(([, key]) => Boolean(key?.trim()))
+    .map(([label, , value, valid]) => [label, value, valid] as const))('sender %s agrees with delivery', async (_label, value, valid) => {
     vi.stubEnv('RESEND_API_KEY', 're_unit_value');
     vi.stubEnv('RESEND_FROM_EMAIL', value);
     delivery.send.mockReset().mockResolvedValue({ data: { id: 'email-unit' }, error: null });

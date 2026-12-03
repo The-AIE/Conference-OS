@@ -24,18 +24,19 @@
  * Exit 0 on success, 1 on failure.
  */
 
-import { loadInstallMap } from "./resolve-deployment-database-url.mjs";
+import { loadInstallMap } from "./lib/operator-identifiers.mjs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-const canonical = loadInstallMap().installs["conference-os-vercel"].neon;
-export const NONPROD_PROJECT_ID = canonical.preview.projectId;
-export const PROD_PROJECT_ID = canonical.production.projectId;
+const canonical = () => loadInstallMap().installs["conference-os-vercel"].neon;
+export const NONPROD_PROJECT_ID = () => canonical().preview.projectId;
+export const PROD_PROJECT_ID = () => canonical().production.projectId;
 export const DEFAULT_PARENT = "main";
 
 export function parseArgs(argv) {
   const out = {
-    projectId: NONPROD_PROJECT_ID,
+    get projectId() { return NONPROD_PROJECT_ID(); },
+    set projectId(value) { Object.defineProperty(this, "projectId", { value, writable: true, enumerable: true }); },
     parent: DEFAULT_PARENT,
     minutesAgo: 5,
     keep: false,
@@ -91,12 +92,12 @@ export function safeErrorText(value, max = 500) {
  */
 export function assertSafeTarget(opts) {
   if (!opts.projectId) throw new Error("project id is required");
-  if (opts.projectId === PROD_PROJECT_ID && !opts.allowProdBranch) {
+  if (opts.projectId === PROD_PROJECT_ID() && !opts.allowProdBranch) {
     throw new Error(
-      `refusing project ${PROD_PROJECT_ID} (production). Pass --allow-prod-branch to create a disposable child branch only — this script never restores production main.`,
+      `refusing project ${PROD_PROJECT_ID()} (production). Pass --allow-prod-branch to create a disposable child branch only — this script never restores production main.`,
     );
   }
-  if (opts.projectId !== NONPROD_PROJECT_ID && opts.projectId !== PROD_PROJECT_ID) {
+  if (opts.projectId !== NONPROD_PROJECT_ID() && opts.projectId !== PROD_PROJECT_ID()) {
     // Allow unknown project ids only when explicitly set — operator responsibility.
     // Still never run in-place restore.
   }
@@ -363,7 +364,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (opts.help) {
     console.log(`Usage: node scripts/neon-restore-drill.mjs [options]
-  --project-id ID     default: ${NONPROD_PROJECT_ID} (nonprod)
+  --project-id ID     default: configured canonical preview project (nonprod)
   --parent NAME       default: main
   --minutes-ago N     restore point N minutes in the past (default 5)
   --keep              do not delete the drill branch

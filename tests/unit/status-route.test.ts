@@ -34,7 +34,7 @@ it.each(resendConfigCases)("public status agrees with delivery for %s", async (_
   expect(report.components.find((component: { id: string }) => component.id === "email")).toEqual({
     id: "email", name: "Email",
     status: expected ? "operational" : "not_configured",
-    description: expected ? "Resend is configured for transactional email." : "Resend is not configured.",
+    description: expected ? "Resend is configured for transactional email with a default sender." : "Resend default-sender email is not configured; explicit event/support senders require an API key and a valid sender.",
   });
   expect(report.status).toBe(expected ? "operational" : "degraded");
   expect(report.ok).toBe(true);

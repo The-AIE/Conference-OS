@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * Unit tests for EventBrite bulk import (#1142): normalize, dedupe,
  * dry-run/live posture, and production host guard. No network, no DB.
@@ -14,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
-  PRODUCTION_HOST_MARKER,
+  PRODUCTION_HOST_MARKER as getProductionHostMarker,
   applyImport,
   assertLiveImportAllowed,
   buildExistingRegistrationIndex,
@@ -37,6 +35,7 @@ type FixtureShape = {
   orders?: { id: string; costs?: { gross?: { value: number } } }[];
 };
 
+const PRODUCTION_HOST_MARKER = getProductionHostMarker();
 const PROD_URL = `postgresql://user:pass@${PRODUCTION_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const DEV_URL =
   "postgresql://user:pass@ep-dev-branch-xxxxx.us-east-1.aws.neon.tech/neondb?sslmode=require";
@@ -454,7 +453,7 @@ describe("eventbrite dry-run / live CLI posture", () => {
 
 describe("eventbrite production host guard", () => {
   it("uses the same production host marker as seed-demo", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it("refuses prod host without force", () => {

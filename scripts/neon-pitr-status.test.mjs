@@ -111,3 +111,25 @@ test("buildReport ready only when production passes", () => {
   );
   assert.equal(ok.ready, true);
 });
+
+for (const script of ["neon-pitr-status", "neon-restore-drill"]) {
+  test(`${script} imports and helps without inventory, refuses execution before infrastructure`, async () => {
+    const { spawnSync } = await import("node:child_process");
+    for (const raw of [undefined, "{", "{}", process.env.CONFERENCEOS_DATABASE_IDENTIFIERS]) {
+      const env = { PATH: "", CONFERENCEOS_DATABASE_IDENTIFIERS: raw };
+      const run = (args) => spawnSync(process.execPath, args, { env, encoding: "utf8" });
+      const imported = run(["--input-type=module", "-e", `await import('./scripts/${script}.mjs')`]);
+      assert.equal(imported.status, 0, imported.stderr);
+      const help = run([`scripts/${script}.mjs`, "--help"]);
+      assert.equal(help.status, 0, help.stderr); assert.match(help.stdout, /Usage:/);
+      const result = run([`scripts/${script}.mjs`, "--dry-run"]);
+      if (raw === process.env.CONFERENCEOS_DATABASE_IDENTIFIERS) {
+        assert.equal(result.status, script === "neon-restore-drill" ? 0 : 1);
+        assert.match(result.stdout + result.stderr, script === "neon-restore-drill" ? /Dry-run OK/ : /neonctl is not available/);
+      } else {
+        assert.equal(result.status, 1); assert.match(result.stderr, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+        assert.doesNotMatch(result.stderr, /at |neonctl|SyntaxError/);
+      }
+    }
+  });
+}

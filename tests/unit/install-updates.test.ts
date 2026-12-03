@@ -1222,8 +1222,9 @@ it("loads explicit maps and GitHub helpers but refuses unconfigured database fal
       expect(helpers.githubTokenFromEnv({})).toBeNull();
       expect(target.isGitHubConfigured({})).toBe(false);
       expect(target.loadInstallMap(MAP)).toBe(MAP);
-      expect(() => target.loadInstallMap().installs).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
-      expect(() => target.resolveThisInstall({})).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
+      const privateMap = (await import("@/lib/operator-install-map")).default;
+      expect(() => privateMap.installs["conference-os-vercel"].neon.production.projectId).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
+      expect(() => privateMap.installs["conference-os-vercel"].neon.preview.projectId).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
     }
     vi.stubEnv("CONFERENCEOS_DATABASE_IDENTIFIERS", inventory);
     expect((await import("../../src/lib/install-updates/install-target")).loadInstallMap().installs).toHaveProperty("conference-os-ata");

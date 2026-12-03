@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { DEV_ENDPOINT, OTHER_DEV_ENDPOINT, PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * Disposable-database stamps (#45): the stamp target, the stamp check,
  * the seed guard that honours it, and the `db:stamp-disposable` command.
@@ -33,14 +31,14 @@ import {
 // An operator's own dev branch: not on any list, so the strict guard
 // refuses it and only a stamp can open it.
 const DEV_URL =
-  `postgresql://u:p@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
+  `postgresql://u:p@ep-example-dev-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 const DEV_DIRECT_URL =
-  `postgresql://u:p@${DEV_ENDPOINT}.us-east-2.aws.neon.tech/neondb?sslmode=require`;
+  `postgresql://u:p@ep-example-dev.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 const OTHER_DEV_URL =
-  `postgresql://u:p@${OTHER_DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
+  `postgresql://u:p@ep-example-other-dev-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 // Canonical production endpoint from config/install-database-map.json.
 const PROD_URL =
-  `postgresql://u:p@${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb`;
+  `postgresql://u:p@ep-example-prod-pooler.us-east-2.aws.neon.tech/neondb`;
 const SELF_HOSTED_PROD_URL =
   "postgresql://u:p@db.acme-events.example:5432/conferenceos?sslmode=require";
 
@@ -54,7 +52,7 @@ function target(host: string, port: number, database: string, selectors: string[
  * test that still refuses it proves the production check, not a mismatch.
  */
 const PROD_LITERAL_TARGET = target(
-  `${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
+  `ep-example-prod-pooler.us-east-2.aws.neon.tech`,
   5432,
   "neondb",
 );
@@ -80,7 +78,7 @@ afterEach(() => {
 describe("disposableStampTarget", () => {
   it("binds to the driver host, port, and database", () => {
     expect(disposableStampTarget(DEV_URL, {})).toBe(
-      target(`${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`, 5432, "neondb"),
+      target(`ep-example-dev-pooler.us-east-2.aws.neon.tech`, 5432, "neondb"),
     );
     expect(disposableStampTarget("postgresql://postgres@localhost:5433/cos", {})).toBe(
       target("localhost", 5433, "cos"),
@@ -110,11 +108,11 @@ describe("disposableStampTarget", () => {
 
   it("cannot be forged by a database name that looks like a selector", () => {
     const forged = disposableStampTarget(
-      `postgresql://u@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb%7C${DEV_ENDPOINT}`,
+      `postgresql://u@ep-example-dev-pooler.us-east-2.aws.neon.tech/neondb%7Cep-example-dev`,
       {},
     );
     const real = disposableStampTarget(
-      `postgresql://u@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?options=endpoint%3D${DEV_ENDPOINT}`,
+      `postgresql://u@ep-example-dev-pooler.us-east-2.aws.neon.tech/neondb?options=endpoint%3Dep-example-dev`,
       {},
     );
     expect(forged).not.toBeNull();
@@ -134,17 +132,17 @@ describe("disposableStampTarget", () => {
 
   it("uses the query host the driver connects to, not the URL authority", () => {
     const url =
-      `postgresql://u:p@/neondb?host=${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`;
+      `postgresql://u:p@/neondb?host=ep-example-dev-pooler.us-east-2.aws.neon.tech`;
     expect(disposableStampTarget(url, {})).toBe(
-      target(`${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`, 5432, "neondb"),
+      target(`ep-example-dev-pooler.us-east-2.aws.neon.tech`, 5432, "neondb"),
     );
   });
 
   it("includes a Neon endpoint selector in the target", () => {
-    const url = `${DEV_URL}&options=endpoint%3D${DEV_ENDPOINT}`;
+    const url = `${DEV_URL}&options=endpoint%3Dep-example-dev`;
     expect(disposableStampTarget(url, {})).toBe(
-      target(`${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`, 5432, "neondb", [
-        `${DEV_ENDPOINT}`,
+      target(`ep-example-dev-pooler.us-east-2.aws.neon.tech`, 5432, "neondb", [
+        `ep-example-dev`,
       ]),
     );
   });
@@ -160,7 +158,7 @@ describe("disposableStampTarget", () => {
   });
 
   it("returns null when a production selector hides behind a dev host", () => {
-    const url = `${DEV_URL}&options=endpoint%3D${PROD_ENDPOINT}`;
+    const url = `${DEV_URL}&options=endpoint%3Dep-example-prod`;
     expect(disposableStampTarget(url)).toBeNull();
   });
 
@@ -168,7 +166,7 @@ describe("disposableStampTarget", () => {
     // authority and query host disagree
     expect(
       disposableStampTarget(
-        `postgresql://u:p@${DEV_ENDPOINT}.us-east-2.aws.neon.tech/db?host=${OTHER_DEV_ENDPOINT}.us-east-2.aws.neon.tech`,
+        `postgresql://u:p@ep-example-dev.us-east-2.aws.neon.tech/db?host=ep-example-other-dev.us-east-2.aws.neon.tech`,
       ),
     ).toBeNull();
     // numeric hostaddr override
@@ -435,7 +433,7 @@ function fakeWithRows(db: FakeDb, counts: Parameters<typeof fakeDb>[0]): FakeDb 
 }
 
 
-const DEV_HOST = `${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`;
+const DEV_HOST = `ep-example-dev-pooler.us-east-2.aws.neon.tech`;
 const EXISTING_ARGS = ["--existing-data", "--confirm-target", DEV_HOST];
 
 function observeDb(db: FakeDb) {
@@ -576,7 +574,7 @@ describe("existing-data stamp override", () => {
     { DATABASE_URL: SELF_HOSTED_PROD_URL, PROTECTED_DATABASE_HOSTS: "db.acme-events.example" },
     { DATABASE_URL: `${DEV_URL}&host=another.example` },
     { DATABASE_URL: `${DEV_URL}&hostaddr=203.0.113.42` },
-    { DATABASE_URL: `${DEV_URL}&options=endpoint%3D${PROD_ENDPOINT}` },
+    { DATABASE_URL: `${DEV_URL}&options=endpoint%3Dep-example-prod` },
     { DATABASE_URL: "postgresql://u@db.example" },
     { DATABASE_URL: "not a url" },
     { DATABASE_URL: "" },

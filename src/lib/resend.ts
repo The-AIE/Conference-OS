@@ -10,7 +10,7 @@ import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
 
-/** Side-effect-free configuration probe shared by delivery and public status. */
+/** Side-effect-free default-sender readiness probe for bootstrap and public status. */
 export function isResendConfigured(env: {
   [key: string]: string | undefined;
   RESEND_API_KEY?: string;
@@ -57,7 +57,7 @@ function cleanAddress(value: unknown): string | undefined {
 /** Split `Name <addr>` or a bare address into its parts. */
 function parseFrom(value: string): { name?: string; address?: string } {
   const trimmed = value.trim();
-  const angled = /^(.*)<([^<>]*)>\s*$/.exec(trimmed);
+  const angled = /^([^<>]*)<([^<>]*)>\s*$/.exec(trimmed);
   if (!angled) return { address: cleanAddress(trimmed) };
   const name = safeEmailFromName(angled[1] ?? '');
   return { name: name || undefined, address: cleanAddress(angled[2]) };
@@ -66,7 +66,13 @@ function parseFrom(value: string): { name?: string; address?: string } {
 /** Syntax and reserved-domain check; operators must verify ownership with Resend. */
 export function isUsableSender(value: string): boolean {
   const address = parseFrom(value).address;
-  return Boolean(address && !/\.(invalid|test|example|localhost)$/i.test(address));
+  return Boolean(address && !/[\r\n]/.test(value) &&
+    !/(?:\.(invalid|test|example|localhost)|(?:@|\.)example\.(com|net|org))$/i.test(address));
+}
+
+/** Lowercase validated sender domain for customer-facing Message-ID headers. */
+export function senderDomain(value: string): string | null {
+  return isUsableSender(value) ? parseFrom(value).address!.split('@').pop()!.toLowerCase() : null;
 }
 
 /**
@@ -124,8 +130,8 @@ export async function sendEmail({
   idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  const sender = from || resolveDefaultFrom();
-  if (!apiKey || !isResendConfigured() || !isUsableSender(sender)) {
+  const sender = from ?? resolveDefaultFrom();
+  if (!apiKey || !isUsableSender(sender)) {
     return {
       success: false as const,
       skipped: true as const,

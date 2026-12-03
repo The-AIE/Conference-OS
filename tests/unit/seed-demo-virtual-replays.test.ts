@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * Unit tests for scripts/seed-demo-virtual-replays.ts (issue #915).
  * Pure fixture + guard assertions — no database required.
@@ -30,7 +28,7 @@ const DEV_URL =
 
 describe("seed-demo-virtual-replays prod-host guard (B-5)", () => {
   it("uses the same production host marker as seed-demo", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it("refuses the prod host without SEED_FORCE", () => {

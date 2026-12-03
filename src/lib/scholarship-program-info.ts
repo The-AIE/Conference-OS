@@ -10,7 +10,7 @@ import { createLogger } from '@/lib/logger';
  * Per-event scholarship program details shown in the public
  * /events/{slug}/scholarships page description: the program's rules and a
  * link to the organizer's own page about it. Events without an entry keep
- * the generic description.
+ * the generic description in local/test runs; production requires complete copy.
  */
 export interface ScholarshipProgramInfo {
   /** Program name used in the link text, e.g. "Ada Lovelace Scholarship". */
@@ -38,15 +38,20 @@ const programSchema = z.record(z.string(), z.object({
 }));
 const log = createLogger('scholarship-program-info');
 
-/** Optional operator copy. Invalid configuration keeps the neutral description. */
+/** Cache validation, including failures, until the operator changes the raw configuration. */
+let cachedRaw: string | undefined;
+let cachedPrograms: Readonly<Record<string, ScholarshipProgramInfo>> = {};
+let initialized = false;
 function configuredPrograms(): Readonly<Record<string, ScholarshipProgramInfo>> {
   const raw = process.env.SCHOLARSHIP_PROGRAMS_JSON;
-  if (!raw?.trim()) return {};
+  if (initialized && raw === cachedRaw) return cachedPrograms;
+  initialized = true; cachedRaw = raw; cachedPrograms = {};
+  if (!raw?.trim()) return cachedPrograms;
   try {
-    return programSchema.parse(JSON.parse(raw));
+    return cachedPrograms = programSchema.parse(JSON.parse(raw));
   } catch {
-    log.error('SCHOLARSHIP_PROGRAMS_JSON is invalid; using generic scholarship descriptions');
-    return {};
+    log.error('SCHOLARSHIP_PROGRAMS_JSON is invalid; production scholarship information is unavailable');
+    return cachedPrograms;
   }
 }
 
@@ -61,6 +66,9 @@ export function scholarshipProgramInfo(
   eventSlug: string,
 ): ScholarshipProgramInfo | null {
   const programs = configuredPrograms();
+  if ((!Object.hasOwn(programs, eventSlug) || !programs[eventSlug]?.workshopAccess) && (process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_APP_ENV === "production")) {
+    throw new Error("Scholarship program information is unavailable.");
+  }
   return Object.hasOwn(programs, eventSlug)
     ? programs[eventSlug]
     : null;

@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { describe, expect, it } from "vitest";
 
@@ -14,8 +12,8 @@ import {
   SAFE_DATABASE_HOST_FINGERPRINTS,
   deriveSafeDatabaseHostFingerprints,
   ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
-  PRODUCTION_DATABASE_HOST_MARKER,
+  DEFAULT_PROTECTED_DATABASE_HOSTS as getDefaultProtectedDatabaseHosts,
+  PRODUCTION_DATABASE_HOST_MARKER as getProductionDatabaseHostMarker,
   canonicalProductionEndpointFingerprint,
   deriveAllProductionEndpointFingerprints,
   deriveProtectedDatabaseHosts,
@@ -29,13 +27,16 @@ import {
   validateNonProductionDatabaseIsolation,
 } from "@/lib/database-url";
 
+const DEFAULT_PROTECTED_DATABASE_HOSTS = getDefaultProtectedDatabaseHosts();
+const PRODUCTION_DATABASE_HOST_MARKER = getProductionDatabaseHostMarker();
+
 const installDatabaseMap = resolveOperatorIdentifiers(template);
 
 const FICTIONAL_SAFE = ["ep-example-nonprod"];
 
-const CANONICAL_MARKER = `${PROD_ENDPOINT}`;
-const ATA_MARKER = `${PINNED_ENDPOINT}`;
-const DEMO_MARKER = `${DEMO_ENDPOINT}`;
+const CANONICAL_MARKER = `ep-example-prod`;
+const ATA_MARKER = `ep-example-pinned`;
+const DEMO_MARKER = `ep-example-demo`;
 
 describe("resolveProtectedDatabaseHosts", () => {
   it("falls back to the checked-in default list when unset", () => {
@@ -337,7 +338,7 @@ describe("protected-host resolver lockstep (#1396)", () => {
     );
 
     expect([...nodeResolver.ALL_PRODUCTION_ENDPOINT_FINGERPRINTS]).toEqual([
-      ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+      ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS(),
     ]);
 
     const fixtureMap = {
@@ -408,9 +409,9 @@ describe("protected-host resolver lockstep (#1396)", () => {
     ).toBe(false);
 
     const asciiProd =
-      `${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
+      `ep-example-prod.us-east-1.aws.neon.tech`;
     const fullwidthProd =
-      `${[...PROD_ENDPOINT].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
+      `${[..."ep-example-prod"].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
     expect(nodeResolver.normalizeDatabaseHost(fullwidthProd)).toBe(
       normalizeDatabaseHost(fullwidthProd),
     );
@@ -438,7 +439,7 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
     expect(nodeResolver.isProvenSafeDatabaseHost("localhost", FICTIONAL_SAFE)).toBe(true);
     expect(
       nodeResolver.isProvenSafeDatabaseHost(
-        `${DEMO_ENDPOINT}-pooler.us-east-1.aws.neon.tech`, FICTIONAL_SAFE),
+        `ep-example-demo-pooler.us-east-1.aws.neon.tech`, FICTIONAL_SAFE),
     ).toBe(false);
     expect(nodeResolver.isProvenSafeDatabaseHost("safe.example", FICTIONAL_SAFE)).toBe(false);
 
@@ -504,9 +505,9 @@ describe("env-guard production fingerprints include pinBranch: null (#1470)", ()
 const BARE_SAFE_ID = "ep-example-nonprod";
 const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ";
 const ASCII_PROD_HOST =
-  `${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
+  `ep-example-prod.us-east-1.aws.neon.tech`;
 const FULLWIDTH_PROD_HOST =
-  `${[...PROD_ENDPOINT].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
+  `${[..."ep-example-prod"].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
 const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
 const UNKNOWN_BARE_AUTHORITY =
   "postgresql://u:p@ep-totally-unknown-xx0000/app";

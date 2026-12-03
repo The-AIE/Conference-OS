@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
-
 /**
  * Unit tests for the PII field-encryption backfill planner (#638).
  *
@@ -80,7 +78,7 @@ describe('backfill-field-encryption (#638)', () => {
   });
 
   it('uses the same production host marker as seed / slack backfill guards', () => {
-    expect(PRODUCTION_HOST_MARKER).toBe(`${PROD_ENDPOINT}`);
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it('uses process.exit(await main()) as the CLI entrypoint', () => {
@@ -112,13 +110,13 @@ describe('backfill-field-encryption (#638)', () => {
   it('refuses demo production without BACKFILL_FORCE (#1481)', () => {
     expect(
       isForbiddenProductionHost(
-        `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`,
+        `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`,
         undefined
       )
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-2.aws.neon.tech/db`,
+        `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`,
         '1'
       )
     ).toBe(false);
@@ -127,13 +125,13 @@ describe('backfill-field-encryption (#638)', () => {
   it('refuses the ?host= production redirect without BACKFILL_FORCE (#1481)', () => {
     expect(
       isForbiddenProductionHost(
-        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`,
         undefined
       )
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=${PROD_ENDPOINT}-pooler.us-east-2.aws.neon.tech`,
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`,
         '1'
       )
     ).toBe(false);
