@@ -346,27 +346,11 @@ routes, protected access, and required providers before announcing success.
 
 ## Private infrastructure inventory
 
-Supply `CONFERENCEOS_DATABASE_IDENTIFIERS` as JSON matching the
-[example](../../config/database-identifiers.example.json), with private values
-kept outside git. Protected database operations and nonlocal Preview/Development connections need it; ordinary production imports and loopback clients do not. Bare Node scripts
-do not load `.env`. Missing or malformed inventory, or an invalid required slot, refuses the database
-operation that needs it. Topology, branch policy and production denylists remain committed;
-there is no example fallback. Extra protected hosts only add restrictions.
-Remote disposability still requires a matching stamp and cannot override
-production protection. Trusted workflows receive the inventory secret;
-tests use fictional inventory. Self-hosted processes need their own values.
-The bootstrap doctor checks sender syntax/reserved domains and every inventory
-slot using the delivery/runtime validators. Unset inventory remains a feature
-gap; database operations still refuse it, including doctor probes.
+Keep `CONFERENCEOS_DATABASE_IDENTIFIERS` outside git; follow the [fictional example](../../config/database-identifiers.example.json). Valid slots are required for protected operations and nonlocal Preview/Development, not production imports or loopback. Bare Node scripts do not load `.env`. Committed topology, branch policy and production protection cannot be bypassed by examples or stamps; extra protected hosts only restrict.
 
-The manual hosting check requires `VERCEL_TEAM_ID`. Set `NEXT_PUBLIC_APP_URL`
-for public links and set `RESEND_FROM_EMAIL` for default-sender email
-on a domain verified in Resend. Explicit event/support senders work with `RESEND_API_KEY` even without a default. Public email status describes default-sender readiness and uses the same sender validity check as delivery; it does not probe Resend or verify domain ownership. Support auto-acks preserve display names in delivery headers and store only the normalized mailbox in message history. Missing, malformed or reserved-domain senders
-refuse delivery. Unconfigured defaults use `example.invalid`.
+Set `VERCEL_TEAM_ID` for hosting checks and `NEXT_PUBLIC_APP_URL` for public links. [Email setup](../runbooks/email-deliverability.md) requires a verified sender: `RESEND_FROM_EMAIL` for defaults, or explicit event/support senders with `RESEND_API_KEY`. Invalid/reserved senders refuse delivery; the unconfigured default is `example.invalid`.
 
-`SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed production copy; see the
-[example](../../config/examples/scholarship-programs.example.json).
-Missing or invalid production entries (including absent `workshopAccess`) fail closed with "Scholarship program information is unavailable." Local/test runs may use generic copy. Validation and sanitized errors are cached until configuration changes.
+Set event-keyed `SCHOLARSHIP_PROGRAMS_JSON` per the [example](../../config/examples/scholarship-programs.example.json). Missing/invalid production entries, including `workshopAccess`, fail closed with "Scholarship program information is unavailable." Local/test may use generic copy.
 
 ### Outbound bot contact
 

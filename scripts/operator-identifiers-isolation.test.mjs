@@ -12,7 +12,6 @@ test("fictional fixture and Vitest import from main plus the PR diff without the
   const root = new URL("../", import.meta.url);
   const paths = ["config", "tests/fixtures", "scripts", "src", "package.json",
     "tsconfig.json", "vitest.config.ts", "tests/unit"];
-  // Only read main's objects; apply the working diff so the check also runs before commit.
   const patch = execFileSync("git", ["diff", "--binary", "origin/main", "--", ...paths], { cwd: root, maxBuffer: 16 * 1024 * 1024 });
   const archive = execFileSync("git", ["archive", "origin/main", ...paths], { cwd: root, maxBuffer: 64 * 1024 * 1024 });
   mkdirSync(new URL("../tmp/", import.meta.url), { recursive: true });
@@ -22,7 +21,6 @@ test("fictional fixture and Vitest import from main plus the PR diff without the
     execFileSync("git", ["init", "--quiet", isolated]);
     if (patch.length) execFileSync("git", ["apply"], { cwd: isolated, input: patch });
     symlinkSync(new URL("../node_modules", import.meta.url), join(isolated, "node_modules"), "dir");
-    // Reuse installed/generated dependencies only, never local configuration.
     mkdirSync(join(isolated, "src/generated"), { recursive: true });
     symlinkSync(new URL("../src/generated/prisma", import.meta.url), join(isolated, "src/generated/prisma"), "dir");
     const env = { PATH: process.env.PATH, NODE_ENV: "test" };
@@ -40,7 +38,6 @@ test("fictional fixture and Vitest import from main plus the PR diff without the
       assert.equal(child.status, 0, child.stderr);
     };
     checkImports();
-    // Reproduce the review input omission, rather than hiding it with a local copy.
     rmSync(join(isolated, "config/database-identifiers.example.json"));
     checkImports();
     const focused = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--maxWorkers=2",

@@ -322,10 +322,3 @@ them. Do not change or disconnect anything on
 resolved value at `installs["conference-os-demo"].neon.production.endpointFingerprint`
 in `config/install-database-map.json` (fingerprint only — never the JSON path,
 an `@operator/` slot, or a connection string).
-
-## Private database inventory
-
-Protected database operations and nonlocal Preview/Development connections require `CONFERENCEOS_DATABASE_IDENTIFIERS`; ordinary production imports and loopback clients do not;
-see [private inventory](./user/self-hosting.md#private-infrastructure-inventory).
-Trusted workflows inject the secret; self-hosts supply their own values.
-Committed topology remains authoritative; example JSON is never a fallback.

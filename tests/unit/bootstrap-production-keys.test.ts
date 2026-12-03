@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { spawnSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import template from '../../config/install-database-map.json';
@@ -14,7 +14,7 @@ import { isResendConfigured, sendEmail } from '@/lib/resend';
 const delivery = vi.hoisted(() => ({ send: vi.fn() }));
 vi.mock('resend', () => ({ Resend: class { emails = { send: delivery.send }; } }));
 vi.mock('@/lib/resend-rate-limit', () => ({ waitForResendSendSlot: vi.fn() }));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const repoRoot = path.resolve(__dirname, '../..');
 
@@ -22,7 +22,7 @@ function runDoctorResult(
   args: string[],
   keys: Record<string, string | undefined>,
 ) {
-  const result = spawnSync(
+  const result = childProcess.spawnSync(
     process.execPath,
     ['--import', 'tsx', 'scripts/bootstrap.ts', ...args],
     {
@@ -116,25 +116,40 @@ describe('bootstrap production key validation', () => {
     expectStatus(output, 'STRIPE_SECRET_KEY', '✗ INVALID');
   });
 
-  it('rejects a short data-subject erasure key and accepts a 32-byte or 64-hex key', () => {
-    const short = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'abc' });
+  it('rejects a short data-subject erasure key and accepts a 32-byte or 64-hex key', async () => {
+    const launches = vi.spyOn(childProcess, 'spawnSync');
+    for (const key of Object.keys(process.env)) vi.stubEnv(key, undefined);
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production');
+    const { main } = await import('../../scripts/bootstrap');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const doctor = async (key?: string) => {
+      vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
+      log.mockClear(); expect(await main()).toBe(1);
+      const output = log.mock.calls.flat().join('\n');
+      expect(output).toContain('mode: PRODUCTION');
+      expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
+      for (const value of ['abc', 'ab'.repeat(32), 'k'.repeat(32)]) expect(output).not.toContain(value);
+      return output;
+    };
+    const short = await doctor('abc');
     expectStatus(short, 'DATA_SUBJECT_ERASURE_KEY', '✗ INVALID');
     expect(short).toContain('shorter than 32 bytes');
 
-    const paddedShort = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: '  abc  ' });
+    const paddedShort = await doctor('  abc  ');
     expectStatus(paddedShort, 'DATA_SUBJECT_ERASURE_KEY', '✗ INVALID');
 
-    const unset = runDoctor([], {});
+    const unset = await doctor();
     expectStatus(unset, 'DATA_SUBJECT_ERASURE_KEY', '○ unset');
     expect(unset).toContain('REQUIRED for erasure and export; unset or invalid means both fail closed before writing');
     expect(unset).toContain('Data-subject erasure and export');
 
     const hex = 'ab'.repeat(32);
-    const hexOut = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: `  ${hex}  ` });
+    const hexOut = await doctor(`  ${hex}  `);
     expectStatus(hexOut, 'DATA_SUBJECT_ERASURE_KEY', '✓');
 
-    const bytes = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'k'.repeat(32) });
+    const bytes = await doctor('k'.repeat(32));
     expectStatus(bytes, 'DATA_SUBJECT_ERASURE_KEY', '✓');
+    expect(launches).toHaveBeenCalledTimes(0);
   });
 
   it('rejects a 32-hex erasure key as only 16 decoded bytes', () => {
@@ -355,8 +370,6 @@ it('does not report optional signing overrides as disabled features with Clerk f
 it.each(['development', 'preview'])('rejects configured malformed keys in %s doctor (#534)', VERCEL_ENV => {
   expectStatus(runDoctor([], { VERCEL_ENV, SECRETS_ENCRYPTION_KEY: 'short' }), 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
 });
-
-
 describe('bootstrap runtime configuration parity (#539)', () => {
   it.each(resendConfigCases.filter(([, key]) => Boolean(key?.trim()))
     .map(([label, , value, valid]) => [label, value, valid] as const))('sender %s agrees with delivery', async (_label, value, valid) => {

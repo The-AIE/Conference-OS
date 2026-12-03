@@ -247,7 +247,7 @@ const CHECKS: Check[] = [
 
 const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
 
-async function main() {
+export async function main() {
 // Keep the catalog available when inventory prevents loading database guards.
 // No probe or database warning helper runs unless those guards loaded successfully.
 try {
@@ -314,7 +314,7 @@ console.log('─'.repeat(110));
 rows.forEach(r => console.log(r));
 
 // ── Database connectivity + migration status ────────────────────────────────
-(async () => {
+return (async () => {
   if (databaseChecks && process.env.DATABASE_URL?.startsWith('postgres') && !validateDatabaseUrl(process.env.DATABASE_URL)) {
     try {
       // Imported lazily on purpose: this doctor script runs in environments
@@ -412,10 +412,10 @@ rows.forEach(r => console.log(r));
   console.log('\n' + (missingRequired
     ? `✗ NOT READY — ${missingRequired} required item(s) missing. See docs/runbooks/production-setup.md`
     : '✓ READY — all required configuration present.'));
-  process.exit(missingRequired ? 1 : 0);
+  return missingRequired ? 1 : 0;
 })();
 }
 
 if (isMainModule(import.meta.url)) {
-  void main();
+  void main().then(code => process.exit(code));
 }

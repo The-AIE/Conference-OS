@@ -11,7 +11,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { resolveOperatorIdentifiers, lazyOperatorIdentifiers, loadInstallMap } from "./lib/operator-identifiers.mjs";
 const template = JSON.parse(readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8"));
-const KEY = "CONFERENCEOS_DATABASE_IDENTIFIERS";
+const KEY = "CONFERENCEOS_DATABASE_IDENTIFIERS", inventoryError = new RegExp(KEY);
 const envFor = (values) => ({ [KEY]: JSON.stringify(values) });
 test("private identifiers preserve topology and branch policy", async () => {
   const { loadInstallProductionNeonTarget } = await import("./apply-production-migrations.mjs");
@@ -29,12 +29,11 @@ test("private identifiers preserve topology and branch policy", async () => {
 test("invalid inventory refuses guard import", () => {
   for (const value of [undefined, "", "{", "null", "[]", "{}", "false"]) {
     const env = { ...process.env };
-    delete env[KEY];
-    if (value !== undefined) env[KEY] = value;
+    delete env[KEY]; if (value !== undefined) env[KEY] = value;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e",
       'await import("./scripts/protected-database-hosts.mjs"); console.log("guard loaded");'], { env, encoding: "utf8" });
     assert.notEqual(child.status, 0);
-    assert.match(child.stderr, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    assert.match(child.stderr, inventoryError);
     assert.doesNotMatch(child.stdout, /guard loaded/);
   }
 });
@@ -77,8 +76,7 @@ test("hosting requires team before fetch", async () => {
     assert.equal(calls, 0);
     process.env.VERCEL_TEAM_ID = "team_example";
     const result = await fetchVercelProject("example-project", "fixture-token", async (url) => {
-      calls++;
-      assert.equal(new URL(url).searchParams.get("teamId"), "team_example");
+      calls++; assert.equal(new URL(url).searchParams.get("teamId"), "team_example");
       return new Response('{"id":"example-project"}');
     });
     assert.equal(result.id, "example-project");
@@ -92,8 +90,7 @@ test("resource errors name the missing configuration", async () => {
   const { readTrustedInstallMap: readResourceMap } = await import("./neon-rehearsal-resources.mjs");
   const previous = process.env[KEY];
   try {
-    delete process.env[KEY];
-    assert.throws(() => readResourceMap(import.meta.url), /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    delete process.env[KEY]; assert.throws(() => readResourceMap(import.meta.url), inventoryError);
   } finally {
     process.env[KEY] = previous;
   }
@@ -106,12 +103,10 @@ test("tracked fictional example loads the fixture from an isolated tree", () => 
   const root = new URL("../", import.meta.url);
   const files = ["config/database-identifiers.example.json", "tests/fixtures/operator-identifiers.mjs"];
   assert.deepEqual(JSON.parse(readFileSync(new URL(files[0], root), "utf8")), identifiers);
-  // The index check also catches a local untracked example masking a missing commit.
   execFileSync("git", ["ls-files", "--error-unmatch", ...files], { cwd: root, stdio: "pipe" });
   const isolated = mkdtempSync(join(tmpdir(), "fictional-inventory-"));
   try {
-    mkdirSync(join(isolated, "config"));
-    mkdirSync(join(isolated, "tests/fixtures"), { recursive: true });
+    mkdirSync(join(isolated, "config")); mkdirSync(join(isolated, "tests/fixtures"), { recursive: true });
     for (const file of files) cpSync(new URL(file, root), join(isolated, file));
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
       import assert from "node:assert/strict";
@@ -130,13 +125,12 @@ test("lazy topology and protected reads keep separate configuration boundaries",
     const map = lazyOperatorIdentifiers(template, { [KEY]: raw });
     assert.equal(map.installs["conference-os-vercel"].slug, "canonical");
     assert.equal(map.installs, map.installs);
-    assert.throws(() => map.installs["conference-os-demo"].neon.preview.projectId, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    assert.throws(() => map.installs["conference-os-demo"].neon.preview.projectId, inventoryError);
     if (raw?.startsWith('{"')) assert.equal(map.installs["conference-os-vercel"].neon.production.projectId, identifiers.canonicalProductionProject);
   }
 });
 test("public loader rejects malformed installs and accepts fictional topology", () => {
-  const dir = mkdtempSync(join(import.meta.dirname, "../.install-map-"));
-  const path = join(dir, "map.json");
+  const dir = mkdtempSync(join(import.meta.dirname, "../.install-map-")); const path = join(dir, "map.json");
   try {
     for (const installs of [undefined, null, [], "fictional", 7, false]) {
       writeFileSync(path, JSON.stringify({ installs }));
