@@ -10,6 +10,7 @@ import {
   chmodSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -105,6 +106,136 @@ test('quoted sample fences cannot close an outer fence or hide later prose', () 
  test('list-shaped indented code does not change the following prose base', () => { for (const [parent, indent] of [['', '    '], ['- Parent\n', '      ']]) inFixture({ 'DOCUMENTATION.md': `${parent}\n${indent}- [Sample](./ignored.md) \`scripts/ignored.mjs\`\n\n    [Live](./missing.md) \`scripts/missing.mjs\`\n`, 'scripts/existing.mjs': '' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(result.violations.map(({ code }) => code), parent ? ['broken-relative-link', 'missing-repo-path'] : []); }); });
  test('section citations use full paths and only real headings', () => { for (const heading of ['## 7. Real', '```md\n## 7. Sample\n```', '    ## 7. Indented', '<!--\n## 7. Hidden\n-->\n## 8. Other']) inFixture({ 'src/check.ts': '// docs/release-architecture/nested/plan.md §7\n', 'docs/release-architecture/nested/plan.md': heading, 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), heading.startsWith('##') ? [] : ['missing-doc-section'])); inFixture({ 'src/check.ts': '// docs/release-architecture/missing/plan.md §7\n', 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-repo-path'])); });
 test('HTML-comment headings cannot satisfy Markdown heading links', () => { for (const [file, source] of [['NOTES.md', '[hidden](docs/plan.md#7-hidden)'], ['docs/guide.md', '[hidden](./plan.md#7-hidden)']]) inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n', [file]: source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'])); inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n[see](#7-hidden)\n[rendered](#8-rendered)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])); });
+test('the production scanner uses one decoded case-folded fragment contract without slugifying authored ids', () => {
+  const target = '<a id="v1.2"></a>\n## Install!\n';
+  const ordinary = '[id](./target.md#V1%2E2)\n[heading](./target.md#INSTALL)\n[flat](./target.md#v12)\n[bang](./target.md#install!)\n[dot](./target.md#in.stall)\n';
+  inFixture({
+    'docs/target.md': target,
+    'docs/ordinary.md': ordinary,
+    'src/citation.ts': 'export const source = { runbook: "docs/target.md#V1%2E2" };\n',
+  }, (root) => {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.deepEqual(
+      result.violations.map(({ code, detail }) => ({ code, detail })),
+      [
+        { code: 'missing-doc-section', detail: './target.md is missing heading #v12' },
+        { code: 'missing-doc-section', detail: './target.md is missing heading #install!' },
+        { code: 'missing-doc-section', detail: './target.md is missing heading #in.stall' },
+      ],
+    );
+  });
+});
+test('invalid percent-encoded fragments fail consistently through the real repository gate', () => inFixture({
+  'docs/target.md': '<a id="v1.2"></a>\n',
+  'docs/ordinary.md': '[bad](./target.md#v1%)\n',
+  'src/citation.ts': 'export const source = { runbook: "docs/target.md#v1%" };\n',
+}, (root) => assert.deepEqual(
+  checkRepositoryMarkdownLinks(root).violations.map(({ code }) => code),
+  ['broken-relative-link', 'missing-doc-section'],
+)));
+test('an injected parseMarkdown-shaped reader remains a supported production-scanner contract', () => inFixture({
+  'docs/injected.md': '[Missing](#missing)\n',
+}, (root) => {
+  const readMarkdown = (file) => {
+    const text = readFileSync(join(root, file), 'utf8');
+    return {
+      lines: text.split('\n'),
+      states: text.split('\n').map(() => ({ code: false, fenced: false, listContent: 0 })),
+      masked: text,
+      unclosedFence: 0,
+    };
+  };
+  let result;
+  assert.doesNotThrow(() => { result = checkRepositoryMarkdownLinks(root, { readMarkdown }); });
+  assert.deepEqual(codes(result), ['broken-relative-link']);
+  assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']);
+}));
+test('dedented block interruptions end open code spans while genuine lazy text remains inside', () => {
+  const interrupting = [
+    '## Later', '```', '- item', '1. item', '---', '> quote', '<script>',
+    '| a |\n| --- |',
+  ];
+  for (const boundary of interrupting) inFixture({
+    'docs/margin.md': `- see \`start\n${boundary}\n[Missing](#missing) \`\n`,
+  }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], boundary));
+  for (const markdown of [
+    '- see `start\nlazy text\n[Missing](#missing) `\n',
+    '- outer\n  - see `start\n        ## Code heading\n    [Missing](#missing) `\n',
+  ]) inFixture({ 'docs/lazy.md': markdown }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], markdown));
+  for (const markdown of [
+    '- see `start\n\n[Missing](#missing) `\n',
+    '- see `start\n  ## Later\n  [Missing](#missing) `\n',
+    '    ## Code heading\n[Missing](#code-heading)\n',
+  ]) inFixture({ 'docs/control.md': markdown }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], markdown));
+});
+test('Setext candidates contain only open paragraph lines in the production scanner', () => {
+  for (const [markdown, expected] of [
+    ['[id]: #here\nmore\n---\n[A](#more)\n[B](#id-here-more)\n', ['broken-relative-link']],
+    ['- item\n  more\n---\n[A](#more)\n', ['broken-relative-link']],
+    ['- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)\n', []],
+    ['[Missing](#gone)\nmore\n---\n[Valid](#missing-more)\n', ['broken-relative-link']],
+    ['![Image](./image.png)\nmore\n---\n[Valid](#image-more)\n', ['broken-relative-link']],
+  ]) inFixture({ 'docs/setext.md': markdown }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), expected, markdown));
+});
+test('rendered HTML tags supply complete case-insensitive link and explicit-anchor attributes only', () => {
+  for (const source of [
+    '<a HREF=#missing>text</a>\n',
+    '<a HREF="#missing">text</a>\n',
+    '<img SRC=missing.png>\n',
+  ]) inFixture({ 'docs/html.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
+  inFixture({ 'docs/html.md': 'See href=#missing and src=missing.png in prose.\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
+  for (const source of [
+    '<a title=">" id="custom"></a>\n[Go](#custom)\n',
+    '<a title=\'>\' name=legacy id=modern></a>\n[L](#legacy) [M](#modern)\n',
+  ]) inFixture({ 'docs/html.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], source));
+  for (const source of [
+    '`<a id="fake"></a>`\n[Go](#fake)\n',
+    '```html\n<a id="fake"></a>\n```\n[Go](#fake)\n',
+  ]) inFixture({ 'docs/html.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
+});
+test('comment openers use backslash parity and retain established masking controls', () => {
+  for (const source of [
+    '<!-- <a id="fake"></a> -->\n[Go](#fake)\n',
+    '\\\\<!-- <a id="fake"></a> -->\n[Go](#fake)\n',
+    '```html\n<a id="fake"></a>\n```\n[Go](#fake)\n',
+  ]) inFixture({ 'docs/comments.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
+  inFixture({ 'docs/comments.md': 'unmatched ` tick\n[Go](#fake)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+});
+test('fence masking and unclosed diagnostics come from the same container-aware parse', () => {
+  for (const source of [
+    '- item\n  ```\n  [Hidden](#missing)\n  ```\n',
+    '```\n[Hidden](#missing)\n```\n',
+    '> ```\n> [Hidden](#missing)\n> ```\n',
+  ]) inFixture({ 'docs/fence.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], source));
+  inFixture({
+    'docs/fence.md': '- item\n  ```\n  hidden\n```\n[After](#after)\n## Later\n[Later](#later)\n',
+  }, (root) => {
+    const result = checkRepositoryMarkdownLinks(root);
+    assert.deepEqual(codes(result), ['unclosed-fence']);
+    assert.equal(result.violations[0].line, 4);
+  });
+});
+test('public Markdown recursion prunes excluded directory names before visiting their contents', () => {
+  const root = writeFixture({
+    'docs/kept.md': '[Missing](./missing.md)\n',
+    'docs/nested/node_modules/deep/ignored.md': '[Ignored](./missing.md)\n',
+    'docs/nested/vendor/deep/ignored.md': '[Ignored](./missing.md)\n',
+    'docs/nested/generated/deep/ignored.md': '[Ignored](./missing.md)\n',
+    'docs/nested/archive/deep/ignored.md': '[Ignored](./missing.md)\n',
+  });
+  const visited = [];
+  const readDirectory = (path, options) => {
+    visited.push(path);
+    return readdirSync(path, options);
+  };
+  try {
+    const result = checkRepositoryMarkdownLinks(root, { readDirectory });
+    assert.deepEqual(result.violations.map(({ file }) => file), ['docs/kept.md']);
+    assert.ok(visited.some((path) => path.endsWith('/docs/nested')));
+    for (const name of ['node_modules', 'vendor', 'generated', 'archive'])
+      assert.equal(visited.some((path) => path.includes(`/${name}/`)), false, name);
+  } finally { cleanup(root); }
+});
 test('a missing relative link in a nested documentation file fails', () => inFixture({ 'docs/guides/setup.md': '# Setup\n\n[Missing](../missing.md)\n' }, (root) => assert.ok(checkRepositoryMarkdownLinks(root).violations.some((item) => item.code === 'broken-relative-link' && item.file === 'docs/guides/setup.md'))));
 test('a backticked missing path in a nested documentation file fails', () => inFixture({ 'DOCUMENTATION.md': '# Reference\n\nSee `scripts/does-not-exist.mjs`.\n', 'scripts/existing.mjs': '' }, (root) => assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes('missing-repo-path'))));
 test('a cross-file heading and a source runbook citation must exist', () => inFixture({ 'docs/runbook.md': '# Runbook\n\n## Existing step\n', 'docs/guide.md': '[Missing step](./runbook.md#missing-step)\n', 'src/check.ts': 'export const check = { runbook: "docs/runbook.md#missing-step" };\n// docs/runbooks/runbook.md §9\n', 'docs/runbooks/runbook.md': '# Runbook\n\n## 1. Existing step\n' }, (root) => assert.equal(checkRepositoryMarkdownLinks(root).violations.filter((item) => item.detail.includes('missing heading')).length, 3)));
