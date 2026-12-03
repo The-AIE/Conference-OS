@@ -600,7 +600,9 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
     normalizedCandidate.replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' '),
   ];
   const ownershipClauses = ownershipCandidates.flatMap((ownershipCandidate) =>
-    schedulerSentences(ownershipCandidate).flatMap((sentence) => splitTopLevelClauses(sentence))
+    schedulerSentences(ownershipCandidate)
+      .flatMap((sentence) => splitTopLevelClauses(sentence))
+      .map((clause) => clause.replace(/\s+/g, ' ').trim())
   );
   return ownershipClauses.some((clause) => {
     const exclusive = (
