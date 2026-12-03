@@ -44,6 +44,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { headingSlugs, markdownLinkTargets } from './markdown-anchor-contracts.mjs';
 
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
 
@@ -222,85 +223,6 @@ function unclosedFenceLine(text) {
   return fence ? openedAt : 0;
 }
 
-function maskFencesAndInlineCode(text) {
-  const lines = text.split('\n');
-  let fence = null;
-  const masked = lines.map((line) => {
-    if (fence) {
-      if (line.startsWith(fence)) fence = null;
-      return ' '.repeat(line.length);
-    }
-    const open = /^(```+|~~~+)/.exec(line);
-    if (open) {
-      fence = open[1];
-      return ' '.repeat(line.length);
-    }
-    return maskInlineCode(line);
-  });
-  return masked.join('\n');
-}
-
-function maskInlineCode(line) {
-  let out = '';
-  let index = 0;
-  while (index < line.length) {
-    if (line[index] !== '`') {
-      out += line[index];
-      index += 1;
-      continue;
-    }
-    let ticks = 0;
-    while (line[index + ticks] === '`') ticks += 1;
-    const marker = '`'.repeat(ticks);
-    const close = line.indexOf(marker, index + ticks);
-    if (close === -1) {
-      out += line.slice(index);
-      break;
-    }
-    out += ' '.repeat(close + ticks - index);
-    index = close + ticks;
-  }
-  return out;
-}
-
-export function githubSlug(raw) {
-  const text = raw
-    .trim()
-    .toLowerCase()
-    .replace(/`+/g, '')
-    .replace(/[^\p{Letter}\p{Number}\s-]/gu, '')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-  return text;
-}
-
-function headingSlugs(text) {
-  const lines = text.split('\n');
-  const slugs = new Set();
-  const seen = new Map();
-  let fence = null;
-  for (const line of lines) {
-    if (fence) {
-      if (line.startsWith(fence)) fence = null;
-      continue;
-    }
-    const open = /^(```+|~~~+)/.exec(line);
-    if (open) {
-      fence = open[1];
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (!heading) continue;
-    const base = githubSlug(heading[2]);
-    if (!base) continue;
-    const n = seen.get(base) || 0;
-    seen.set(base, n + 1);
-    slugs.add(n === 0 ? base : `${base}-${n}`);
-  }
-  return slugs;
-}
-
 function classifyUrl(raw) {
   let url = raw.trim();
   if (url.startsWith('<') && url.endsWith('>')) url = url.slice(1, -1).trim();
@@ -328,40 +250,9 @@ function classifyUrl(raw) {
 
 function checkLinks(root, file, text) {
   const violations = [];
-  const masked = maskFencesAndInlineCode(text);
   const slugs = headingSlugs(text);
   const fromDir = join(root, dirname(file));
-  const targets = [];
-
-  const inline = /(!?\[[^\]]*])\((<[^>]*>|[^)\s]*)(?:\s+(?:"[^"]*"|'[^']*'))?\)/g;
-  let match;
-  while ((match = inline.exec(masked))) {
-    targets.push({ url: match[2], index: match.index });
-  }
-
-  const reference = /^\[([^\]]+)]:[ \t]*(\S+)/gm;
-  while ((match = reference.exec(masked))) {
-    targets.push({ url: match[2], index: match.index });
-  }
-
-  const autolink = /<([^>\s]+)>/g;
-  while ((match = autolink.exec(masked))) {
-    const candidate = match[1];
-    if (/^[a-z][a-z0-9+.-]*:/i.test(candidate)) continue;
-    if (
-      candidate.startsWith('./') ||
-      candidate.startsWith('../') ||
-      candidate.startsWith('#') ||
-      candidate.includes('/')
-    ) {
-      targets.push({ url: candidate, index: match.index });
-    }
-  }
-
-  const htmlAttr = /\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')/g;
-  while ((match = htmlAttr.exec(masked))) {
-    targets.push({ url: match[1] || match[2], index: match.index });
-  }
+  const targets = markdownLinkTargets(text).map(({ target, index }) => ({ url: target, index }));
 
   for (const target of targets) {
     const line = lineAt(text, target.index);
@@ -372,8 +263,7 @@ function checkLinks(root, file, text) {
       continue;
     }
     if (classified.kind === 'anchor') {
-      const slug = githubSlug(classified.anchor);
-      if (!slug || !slugs.has(slug)) {
+      if (!classified.anchor || !slugs.has(classified.anchor)) {
         violations.push(
           violation(
             'broken-relative-link',

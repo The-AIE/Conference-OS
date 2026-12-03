@@ -68,37 +68,12 @@ test("pathMatches follows filter-repo literal semantics", () => {
 
 test("the literal scrub inventory covers every removed internal case-study path", () => {
   const { strip } = loadLists();
-  const removedCaseStudyPaths = [
-    "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md",
-    "docs/case-study-appendices/README.md",
-    "docs/case-study-assets/case-study-pdf.css",
-    "docs/case-study-assets/delivery-velocity.svg",
-    "docs/case-study-assets/review-feedback-incidence.svg",
-    "scripts/build-conferenceos-case-study-pdf.mjs",
-  ];
-  const historicalCaseStudyAssets = [
-    "ai-delivery-loop.svg",
-    "cortex-architecture.svg",
-    "product-architecture.svg",
-  ];
-  const caseStudyAssetDirectory = strip.find((entry) => entry === "docs/case-study-assets/");
-
-  assert.equal(caseStudyAssetDirectory, "docs/case-study-assets/");
-
-  for (const path of removedCaseStudyPaths) {
-    assert.equal(
-      strip.some((entry) => pathMatches(entry, path)),
-      true,
-      `public-history scrub inventory misses ${path}`,
-    );
-  }
-  for (const name of historicalCaseStudyAssets) {
-    assert.equal(
-      pathMatches(caseStudyAssetDirectory, `docs/case-study-assets/${name}`),
-      true,
-      `case-study asset directory does not cover ${name}`,
-    );
-  }
+  const removed = ["docs/BUILDING-CONFERENCEOS-CASE-STUDY.md", "docs/case-study-appendices/README.md", "docs/case-study-assets/case-study-pdf.css", "docs/case-study-assets/delivery-velocity.svg", "docs/case-study-assets/review-feedback-incidence.svg", "scripts/build-conferenceos-case-study-pdf.mjs"];
+  const assets = ["ai-delivery-loop.svg", "cortex-architecture.svg", "product-architecture.svg"];
+  const directory = strip.find((entry) => entry === "docs/case-study-assets/");
+  assert.equal(directory, "docs/case-study-assets/");
+  for (const path of removed) assert.equal(strip.some((entry) => pathMatches(entry, path)), true, `public-history scrub inventory misses ${path}`);
+  for (const name of assets) assert.equal(pathMatches(directory, `docs/case-study-assets/${name}`), true, `case-study asset directory does not cover ${name}`);
 });
 
 test("livePaths reports only entries that still match a tracked file", () => {
