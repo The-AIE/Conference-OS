@@ -10,8 +10,13 @@ import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
 
-export function isResendConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim()) && isUsableSender(process.env.RESEND_FROM_EMAIL ?? "");
+/** Side-effect-free configuration probe shared by delivery and public status. */
+export function isResendConfigured(env: {
+  [key: string]: string | undefined;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+} = process.env): boolean {
+  return Boolean(env.RESEND_API_KEY?.trim()) && isUsableSender(env.RESEND_FROM_EMAIL ?? "");
 }
 
 /** Default From, resolved at call time so tests and serverless env mutation apply. */

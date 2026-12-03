@@ -361,7 +361,7 @@ gap; database operations still refuse it, including doctor probes.
 
 The manual hosting check requires `VERCEL_TEAM_ID`. Set `NEXT_PUBLIC_APP_URL`
 for public links and, whenever `RESEND_API_KEY` is set, `RESEND_FROM_EMAIL`
-on a domain verified in Resend. Missing, malformed or reserved-domain senders
+on a domain verified in Resend. Public email status uses the same sender validity check as delivery; it does not probe Resend or verify domain ownership. Support auto-acks preserve display names in delivery headers and store only the normalized mailbox in message history. Missing, malformed or reserved-domain senders
 refuse delivery. Unconfigured defaults use `example.invalid`.
 
 Optional `SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed copy; see the

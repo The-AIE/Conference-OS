@@ -4,8 +4,10 @@
  */
 import { identifiers } from "../tests/fixtures/operator-identifiers.mjs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 
@@ -107,4 +109,28 @@ test("resource errors name the missing configuration", async () => {
 test("operator slots refuse missing inventory", () => {
   assert.throws(() => resolveOperatorIdentifiers("@operator/canonicalProductionEndpoint", {}),
     /CONFERENCEOS_DATABASE_IDENTIFIERS is required and must be a JSON object; database operations refused/);
+});
+
+
+test("tracked fictional example loads the fixture from an isolated tree", () => {
+  const root = new URL("../", import.meta.url);
+  const files = ["config/database-identifiers.example.json", "tests/fixtures/operator-identifiers.mjs"];
+  // The index check also catches a local untracked example masking a missing commit.
+  execFileSync("git", ["ls-files", "--error-unmatch", ...files], { cwd: root, stdio: "pipe" });
+  const isolated = mkdtempSync(join(tmpdir(), "fictional-inventory-"));
+  try {
+    mkdirSync(join(isolated, "config"));
+    mkdirSync(join(isolated, "tests/fixtures"), { recursive: true });
+    for (const file of files) cpSync(new URL(file, root), join(isolated, file));
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import { identifiers } from "./tests/fixtures/operator-identifiers.mjs";
+      assert.ok(Object.keys(identifiers).length > 0);
+      assert.deepEqual(JSON.parse(process.env.CONFERENCEOS_DATABASE_IDENTIFIERS), identifiers);
+      for (const value of Object.values(identifiers)) assert.match(value, /example/);
+    `], { cwd: isolated, env: {}, encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr);
+  } finally {
+    rmSync(isolated, { recursive: true, force: true });
+  }
 });

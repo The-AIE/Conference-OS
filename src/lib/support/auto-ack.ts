@@ -21,6 +21,7 @@ import {
 } from '@/lib/support/rules';
 import { formatCaseSubjectToken } from '@/lib/support/thread';
 import { renderAutoAckTemplate } from '@/lib/support/workflow-config';
+import { parseFromHeader } from '@/lib/support/parse';
 
 export type SendAutoAckInput = {
   caseId: string;
@@ -87,8 +88,12 @@ export async function sendSupportAutoAck(
     input.eventSupportEmail?.trim() ||
     null;
   const from = fromAddress
-    ? `${input.eventName} Support <${fromAddress}>`
+    ? fromAddress.includes('<')
+      ? fromAddress
+      : `${input.eventName} Support <${fromAddress}>`
     : resolveDefaultFrom();
+  const fromEmail = parseFromHeader(from).email;
+  if (!fromEmail) return { sent: false, reason: 'resend_unconfigured' };
 
   const replySubject = input.subject
     .toLowerCase()
@@ -120,7 +125,7 @@ export async function sendSupportAutoAck(
         direction: 'OUTBOUND',
         messageId,
         inReplyTo: input.inReplyToMessageId || null,
-        fromEmail: from,
+        fromEmail,
         toEmails: [input.toEmail.toLowerCase()],
         subject: replySubject,
         bodyText,
