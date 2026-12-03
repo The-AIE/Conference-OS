@@ -14,8 +14,8 @@
 > - Documents a `NetworkingProfile` model with **zero matches** in
 >   `prisma/schema.prisma`.
 > - Documents **seven REST endpoint families** with no route handler.
-> `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` are
-> removed routes. Other scheduled work uses Inngest, while `vercel.json`
+> Removed routes: `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers`.
+> Other scheduled work uses Inngest, while `vercel.json`
 > schedules authenticated `GET /api/meetup/sync` and
 > `GET /api/meetup/recordings-sync` jobs guarded by `CRON_SECRET`.
 > - Its historical cron inventory is stale. The live `vercel.json` entries are
@@ -1656,9 +1656,9 @@ All transactional emails (comms, reports, blasts) are sent via Resend. Requires 
 Scheduled work uses Inngest functions registered through `src/app/api/inngest/route.ts`.
 Vercel Cron calls `/api/meetup/sync` and `/api/meetup/recordings-sync`; both
 routes also allow a manual authenticated trigger and verify the
-`Authorization` bearer value against `CRON_SECRET`. The removed
-`/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` paths
-remain unavailable. Inngest covers other scheduled and background work.
+`Authorization` bearer value against `CRON_SECRET`.
+The removed `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` routes remain unavailable.
+Inngest covers other scheduled and background work.
 See [`GETTING_STARTED.md`](./GETTING_STARTED.md) for local and hosted Inngest setup.
 
 ---

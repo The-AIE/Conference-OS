@@ -220,19 +220,19 @@ function parseMarkdown(text) {
   const lines = text.split('\n'), states = [], stack = [];
   let previousBlank = true, previousCode = false, fence = null, openedAt = 0;
   for (const raw of lines) {
-    if (fence) { states.push({ code: false, fenced: true, listContent: fence.base }); if (closesFence(raw, fence)) fence = null; previousBlank = false; previousCode = false; continue; }
+    if (fence) { const fenceView = referenceLineView(raw.replace(/\r$/, ''), fence.base); if (fenceView.quoteDepth >= fence.quoteDepth) { states.push({ code: false, fenced: true, listContent: fence.base }); if (closesFence(fenceView.content, fence)) fence = null; previousBlank = false; previousCode = false; continue; } fence = null; }
     let base = stack.at(-1)?.content ?? 0;
-    let line = referenceLineView(raw.replace(/\r$/, ''), base).content;
+    let view = referenceLineView(raw.replace(/\r$/, ''), base), line = view.content;
     if (line.trim() === '') { states.push({ code: false, fenced: false, listContent: base }); previousBlank = true; previousCode = false; continue; }
     let indent = indentationColumns(line);
     const item = listItemIndent(line);
     if (item) { while (stack.length && item.marker <= stack.at(-1).marker) stack.pop(); stack.push(item); }
-    else if (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content)) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; line = referenceLineView(raw.replace(/\r$/, ''), base).content; indent = indentationColumns(line); }
+    else if (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content)) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; indent = indentationColumns(line); }
     base = stack.at(-1)?.content ?? 0;
     const open = fenceMarker(line, base);
     const code = !open && indent >= base + 4 && (previousBlank || previousCode);
     states.push({ code, fenced: Boolean(open), listContent: base });
-    if (open) { fence = open; openedAt = states.length; }
+    if (open) { fence = { ...open, quoteDepth: view.quoteDepth }; openedAt = states.length; }
     previousBlank = false; previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].code || states[index].fenced ? ' '.repeat(line.length) : maskInlineCode(line)).join('\n');
@@ -262,7 +262,7 @@ function maskInlineCode(line) {
   return out;
 }
 
-function referenceLineView(line, listContent = 0) { let content = line, prefixLength = 0, match; while ((match = /^([ \t]*)>[ \t]?/.exec(content))) { const indent = indentationColumns(match[1]); if (indent > 3 && !(listContent > 0 && indent >= listContent && indent <= listContent + 3)) break; content = match[1] + content.slice(match[0].length); prefixLength += match[0].length - match[1].length; } return { content, prefixLength }; }
+function referenceLineView(line, listContent = 0) { let content = line, prefixLength = 0, quoteDepth = 0, match; while ((match = /^([ \t]*)>[ \t]?/.exec(content))) { const indent = indentationColumns(match[1]); if (indent > 3 && !(listContent > 0 && indent >= listContent && indent <= listContent + 3)) break; content = match[1] + content.slice(match[0].length); prefixLength += match[0].length - match[1].length; quoteDepth += 1; } return { content, prefixLength, quoteDepth }; }
 
 export function githubSlug(raw) {
   const text = raw
@@ -425,13 +425,13 @@ function scanOperationalDocContracts(root, readText) { const violations = [], no
   const gettingStarted = readText('GETTING_STARTED.md') ?? ''; if (/scripts\/build\.mjs[^\n.!?]{0,160}migrate deploy[^\n.!?]{0,80}every deployed environment/i.test(gettingStarted) || /schema change without a committed migration file[^\n.!?]{0,80}fails (?:the )?(?:protected production )?build/i.test(gettingStarted)) violations.push(violation('inaccurate-build-migration-policy', 'GETTING_STARTED.md', 1, 'protected production builds do not apply migrations and do not fail solely because a migration file is absent'));
   const migrationPolicyFiles = ['docs/README.md', 'AGENTS.md', 'DOCUMENTATION.md', 'docs/runbooks/query-indexes.md', 'docs/release-architecture/staged-promotion-pipeline.md'];
   const migrationPolicy = [/Install-map.{0,40}canonical production databases.{0,60}never migrated/i, /nonproduction builds.{0,100}host is not protected/i, /Missing pending migration.{0,80}does not fail/i, /Non-additive drift.{0,40}destructive SQL.{0,30}fail/i, /Preview.{0,30}Development.{0,80}protected host refuses/i, /Production apply.{0,80}production-migrate/i];
-  for (const file of migrationPolicyFiles) { requireFacts(file, migrationPolicy, 'missing-build-migration-refusal'); const text = readText(file); if (text != null && (/(?:production (?:schema )?apply|production applies migrations|deployed environments? apply)[^\n.!?]{0,140}scripts\/build\.mjs|scripts\/build\.mjs[^\n.!?]{0,140}(?:production (?:schema )?apply|deployed environments? apply)/i.test(text) || /(?:protected )?production build[^\n.!?]{0,160}fails?[^\n.!?]{0,100}(?:database differs|missing (?:pending )?migration|schema\.prisma)/i.test(text) || /npx prisma migrate deploy[^\n.!?]{0,100}(?:build command override|during the build step)/i.test(text))) violations.push(violation('inaccurate-build-migration-policy', file, 1, 'production migration apply is workflow-only and protected builds do not fail solely for pending migration drift')); }
+  for (const file of migrationPolicyFiles) { requireFacts(file, migrationPolicy, 'missing-build-migration-refusal'); const text = readText(file), sentenceGap = '[^\\n.!?]{0,140}(?:\\n(?![ \\t]*\\n)[^\\n.!?]{0,140})?'; if (text != null && (new RegExp(`(?:production (?:schema )?apply|production applies migrations|deployed environments? apply)${sentenceGap}scripts/build\\.mjs|scripts/build\\.mjs${sentenceGap}(?:production (?:schema )?apply|deployed environments? apply)`, 'i').test(text) || /(?:protected )?production build[^\n.!?]{0,160}fails?[^\n.!?]{0,100}(?:database differs|missing (?:pending )?migration|schema\.prisma)/i.test(text) || /npx prisma migrate deploy[^\n.!?]{0,100}(?:build command override|during the build step)/i.test(text))) violations.push(violation('inaccurate-build-migration-policy', file, 1, 'production migration apply is workflow-only and protected builds do not fail solely for pending migration drift')); }
   requireFacts('DOCUMENTATION.md', [/Event workspaces.{0,100}global admins.{0,60}demo visitors.{0,60}active event members/i], 'inaccurate-organizer-access');
   requireFacts('DOCUMENTATION.md', [/MondayAdapter.{0,100}Monday\.com GraphQL API/i, /Historical per-event configuration/i, /mondayBoardId.{0,40}mondayApiKey.{0,80}not current/i], 'inaccurate-monday-documentation');
   requireFacts('DOCUMENTATION.md', [/subdomain rewrite.{0,80}historical example.{0,80}not current/i], 'inaccurate-historical-documentation');
   { const text = readText('DOCUMENTATION.md'); if (text != null) { const section = text.match(/^## 5\. Public Pages\n([\s\S]*?)(?=^## 6\.)/m)?.[1] ?? '';
     if (text.includes('Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event') || /Configured in `next\.config\.ts`:\s*```javascript\s*async rewrites\(\)/.test(text)) violations.push(violation('inaccurate-historical-documentation', 'DOCUMENTATION.md', 1, 'historical design is presented as current behavior'));
-    const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers']; if (retiredRoutes.some((route) => [...text.matchAll(new RegExp(route.replaceAll('/', '\\/'), 'g'))].some((match) => { const start = Math.max(text.lastIndexOf('.', match.index), text.lastIndexOf('!', match.index), text.lastIndexOf('?', match.index)) + 1, tail = text.slice(match.index), endOffset = tail.search(/[.!?]/), sentence = text.slice(start, endOffset < 0 ? text.length : match.index + endOffset + 1); return !/(?:removed|retired|unavailable|historical)/i.test(sentence); }))) violations.push(violation('inaccurate-current-route', 'DOCUMENTATION.md', 1, 'removed cron-style route is presented as current'));
+    const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers']; if (retiredRoutes.some((route) => [...text.matchAll(new RegExp(route.replaceAll('/', '\\/'), 'g'))].some((match) => { const start = text.lastIndexOf('\n', match.index) + 1, end = text.indexOf('\n', match.index), line = text.slice(start, end < 0 ? text.length : end), prose = retiredRoutes.reduce((value, retired) => value.replaceAll(retired, ''), line); return !/(?:removed|retired|unavailable|historical)/i.test(line) || /\b(?:use|configure|hit|schedule)\b/i.test(prose); }))) violations.push(violation('inaccurate-current-route', 'DOCUMENTATION.md', 1, 'removed cron-style route is presented as current'));
     for (const match of section.matchAll(/^\|[^|]+\|\s*`(\/[^`]+)`\s*\|/gm)) if (!existsSync(join(root, 'src/app/(public)', match[1], 'page.tsx'))) violations.push(violation('inaccurate-public-route', 'DOCUMENTATION.md', lineAt(text, text.indexOf(match[0])), `${match[1]} has no matching public page`));
   } }
   const markerFacts = [/neon\.production\.endpointFingerprint.{0,80}config\/install-database-map\.json/]; requireFacts('docs/DEPLOYMENT.md', markerFacts, 'inconsistent-demo-marker-source'); requireFacts('docs/runbooks/demo-refresh.md', markerFacts, 'inconsistent-demo-marker-source'); requireFacts('scripts/seed-ai-space-jam.ts', markerFacts, 'inconsistent-demo-marker-source');
