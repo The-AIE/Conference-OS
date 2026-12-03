@@ -265,6 +265,18 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
       );
     }
 
+    for (const markdown of [
+      "`<!--`\n[Missing](#missing)",
+      "```md\n<!--\n```\n[Missing](#missing)",
+      "Open with `<!--` then [Missing](#missing) before `-->`.",
+    ]) {
+      writeFileSync(fixture, markdown);
+      assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+    }
+
+    writeFileSync(fixture, "[Setup](#setup)\n```md\n<!--\n```\n## Setup\n");
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
     writeFileSync(fixture, "# Present\n[Actually missing](#missing)\n");
     assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
   } finally {
