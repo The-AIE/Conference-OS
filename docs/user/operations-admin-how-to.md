@@ -304,8 +304,8 @@ Unicode prose directly adjoining a phone does not extend its digit boundaries:
 `電話5551234567です` becomes `電話[redacted]です`, and
 `電話+819012345678` becomes `電話[redacted]` for subject `819012345678`.
 ASCII letters and token punctuation (including `#` and `_`) still block a phone match: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
-Attached `x` or `ext` extensions require digits (`5551234567x2`,
-`5551234567ext.23`); in free text and JSON, the complete attached phone and
+Attached `x` or `ext` extensions require ASCII or full-width digits (`5551234567x2`,
+`5551234567ext.23`, `555-123-4567x２`); in free text and JSON, the complete attached phone and
 extension are redacted together. Spaced extensions are not consumed:
 `555-123-4567 x5551234567` becomes `[redacted] x5551234567`, retaining the
 second copy. Whole-column lookup does not recognize extensions:
@@ -315,33 +315,38 @@ for subject phone `1234567`. Longer same-width digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
-Full-width ASCII letters are token glue too: a phone embedded in a full-width
-product identifier is preserved. For spaced plus prefixes, a group of at most
-three digits must be a complete supported calling code to protect its suffix.
-Ambiguous short groups such as `+ 2` and `+ 12` cannot hide a following subject phone.
-
-An explicit `+`, full-width `＋`, or `%2B`/`%2b` immediately followed by digits
-marks a country-code start in free text or JSON when ASCII token glue does not
-precede it. A plus separated from its digits by horizontal whitespace counts
-only at the start of input or immediately after whitespace or a line break.
-Here whitespace means ASCII whitespace and Unicode separators; invisible format
-controls such as BOM remain attached text. Every other preceding character,
-including punctuation, symbols, private-use characters and controls, leaves a
-spaced plus unable to suppress a later subject span. Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
+Full-width labels and extension letters bound ASCII subject spans. They remain
+token glue around folded full-width digit spans: `ＳＫＵ５５５１２３４５６７` and
+`Ｖ５５５１２３４５６７ｘ` stay unchanged. Full-width extension letters are not consumed. Compact ASCII `+` and `%2B`/`%2b` retain their original
+country-prefix boundaries. Run-level foreign-number protection requires an
+ASCII plus encoding directly attached to an all-ASCII first digit group.
+Spaced pluses, full-width `＋`, and mixed-width calling-code groups cannot
+suppress a later subject span. A supported wide prefix alone cannot protect
+later subject digits. Different-final-digit neighbours and complete compact
+ASCII foreign numbers remain intact where the original ASCII matcher preserves them.
+Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
 and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
-beside full-width digits, hyphens and periods. Longer all-full-width groups stay
-intact, and full-width country prefixes still protect foreign-number suffixes.
+beside full-width digits and every recognized Unicode separator. Longer
+all-full-width groups stay intact. Original ASCII matches remain eligible across
+width transitions and Unicode punctuation: subject `1234567` turns
+`+44 ５５５ 123 4567` into `+44 ５５５ [redacted]`. That span remains eligible after
+supported, unsupported, short, zero, and four-or-more-digit prefixes.
+Unicode punctuation joins complete digit groups without discarding intervening
+full-width groups: subject `1234567` leaves `５５５－123－4567` and
+`５５５．123．4567` unchanged, while subject `5551234567` erases either whole number.
+Foreign-number protection is evaluated once per candidate within its tokenizer
+view and cannot suppress a match in the original ASCII view.
 A full-width plus glued between ASCII token glue and the subject digits still
 allows those digits to be discovered and erased. Foreign-prefix protection
-ends at digit 15 even inside a group containing both ASCII and full-width
-digits; candidates ending after it still use the existing boundary rules.
-For subject `5551234567`, both `+ 44 555 123 4567` and `%2B 44 555 123 4567`
-stay unchanged. Spaced prefixes remain outside replacement spans: the subject's
-`+ 1 555 123 4567` becomes `+ [redacted]`.
+ends at raw digit 15 within each view; candidates ending after it still use the
+existing boundary rules.
+For subject `5551234567`, both `+44 555 123 4567` and `%2B44 555 123 4567`
+stay unchanged. Spaced prefixes do not protect the local span, including at
+the start of a new line. Spaced prefixes remain outside replacement spans:
+the subject's `+ 1 555 123 4567` becomes `+ [redacted]`.
 `Café+ 12 555 123 4567` becomes `Café+ 12 [redacted]`; the same rule applies
-after punctuation and symbols. A separated real country code such as
-`Café: + 44 555 123 4567` stays unchanged, including at the start of a new line.
+after punctuation and symbols.
 A literal `(0)` directly after a plus-marked country group is optional even
 when the plus is attached to Unicode prose, so the matching international
 subject is still redacted.
@@ -364,7 +369,8 @@ JSON values and keys. It never strips any other country code or splits a longer
 same-width digit group. A literal `(0)` group directly after an explicit country-code
 group is optional for matching, so `+44 (0) 20 7946 0958` matches either
 `442079460958` or the literal digit sequence `4402079460958`. This also applies
-to spaced and full-width plus forms. A different final digit remains intact.
+to spaced and full-width plus forms, including prefixes with leading `00`.
+A different final digit remains intact.
 This trunk-prefix exception applies to free text and JSON;
 whole-column phone lookup compares canonical digits with the same NANP leading-1
 equivalence.

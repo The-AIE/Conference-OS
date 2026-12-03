@@ -93,9 +93,8 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 
 Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 
-## Archive
+## Historical documents
 
-Superseded product docs move to `docs/archive/<date>/` with their content intact.
-They are not authoritative — nothing outside the archive should link to them
-for a current fact. A note whose content is one customer's production operations
-is removed from this tree rather than rewritten as if it were another tenant.
+Superseded plans, status logs, and operator notes are removed from the public
+tree. Git history already records prior versions; current documentation should
+describe behavior a contributor or self-hoster can verify today.

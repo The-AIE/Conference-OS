@@ -84,7 +84,8 @@ export default function GroupRegistrationClient({
       <main className="mx-auto max-w-4xl px-4 py-12 text-gray-900">
         <StripeTestModeBanner />
         <h1 className="text-3xl font-bold">Manage group seats</h1>
-        <Link href={`/events/${event.slug}/schedule`} className="underline">View Schedule</Link>
+        {/* Leaving the capability must restore every persistent layout in one document request. */}
+        <a href={`/events/${event.slug}/schedule`} referrerPolicy="no-referrer" className="underline">View Schedule</a>
         <p className="mt-2">
           {groupOrder.ticketType.name} · {claimed}/{groupOrder.quantity} claimed
           · {formatCentsUsd(groupOrder.amountCents)} ·{" "}
