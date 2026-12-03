@@ -5559,7 +5559,7 @@ model PartnerOnboardingInvite {
 /// `src/app/(public)/page.tsx` fixed both WHICH sections render and in WHAT
 /// ORDER, in source. Every new marketing block meant editing that one file,
 /// for every tenant — the same shape of mistake as the era when the page
-/// literally WAS allthingsai.org, with names and stats compiled in as string
+/// literally WAS conference.example, with names and stats compiled in as string
 /// literals. A row per section moves that decision into the database.
 ///
 /// Absence stays a first-class state: no row means no section, and a section
