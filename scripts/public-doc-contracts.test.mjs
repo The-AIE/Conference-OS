@@ -18,6 +18,20 @@ const githubHeadingAnchor = (heading) => heading
   .replace(/[`*_~]/g, "")
   .replace(/[^\p{L}\p{N}\s-]/gu, "")
   .replace(/ /g, "-");
+const githubHeadingAnchors = (markdown) => {
+  const occurrences = new Map();
+  return new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => {
+    const baseAnchor = githubHeadingAnchor(heading);
+    let anchor = baseAnchor;
+    while (occurrences.has(anchor)) {
+      const suffix = (occurrences.get(baseAnchor) ?? 0) + 1;
+      occurrences.set(baseAnchor, suffix);
+      anchor = `${baseAnchor}-${suffix}`;
+    }
+    occurrences.set(anchor, 0);
+    return anchor;
+  }));
+};
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.name === "archive" ? [] : entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
@@ -26,7 +40,7 @@ const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap
 const assertSameFileAnchors = (dir) => {
   for (const path of markdownFiles(dir)) {
     const markdown = readFileSync(path, "utf8");
-    const headingAnchors = new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)));
+    const headingAnchors = githubHeadingAnchors(markdown);
     const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
     for (const anchor of sameFileAnchors) {
       const label = relative(repoRoot, path);
