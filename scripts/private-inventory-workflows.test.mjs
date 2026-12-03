@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
@@ -13,7 +13,7 @@ import { load } from "js-yaml";
 const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
 const PRIVATE_INVENTORY = "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}";
-const INVENTORY_LOOKUP = /\bsecrets\s*(?:\.\s*CONFERENCEOS_DATABASE_IDENTIFIERS\b|\[\s*'CONFERENCEOS_DATABASE_IDENTIFIERS'\s*\])/;
+const INVENTORY_LOOKUP = /\bsecrets\s*(?:\.\s*CONFERENCEOS_DATABASE_IDENTIFIERS\b|\[\s*'CONFERENCEOS_DATABASE_IDENTIFIERS'\s*\])/i;
 const INVENTORY_ENV = "CONFERENCEOS_DATABASE_IDENTIFIERS";
 
 function filesUnder(dir) {
@@ -173,7 +173,7 @@ test("preview cleanup resolves project ids at runtime and workflows contain no r
 
 test("inventory lookup mutations reject bracket references and aliases outside reader paths", async (t) => {
   const name = "neon-preview-cleanup.yml";
-  for (const expression of [PRIVATE_INVENTORY, "${{ secrets['CONFERENCEOS_DATABASE_IDENTIFIERS'] }}"]) {
+  for (const expression of [PRIVATE_INVENTORY, "${{ secrets['CONFERENCEOS_DATABASE_IDENTIFIERS'] }}", "${{ secrets.conferenceos_database_identifiers }}", "${{ secrets['conferenceos_database_identifiers'] }}", "${{ SeCrEtS.ConferenceOS_Database_Identifiers }}"]) {
     await t.test(expression, async (t) => {
       assert.deepEqual(secretReferences(expression), [[]]);
       const trusted = workflow(name);
@@ -215,6 +215,7 @@ test("preview sweep attempts later projects after first-project list or count fa
           }
           ${run.replaceAll("/tmp/", `${dir}/`)}
         `], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: `${dir}/summary`, NEON_API_KEY: "fixture", REPO: "fixture", PROTECTED_BRANCHES: "main", MAX_AGE_DAYS: "7", FAILURE: String(failure), [INVENTORY_ENV]: JSON.stringify({ canonicalPreviewProject: "project-alpha", pinnedProject: "project-beta" }) } });
+        assert.ok(existsSync(`${dir}/second`), "second project must be attempted");
         assert.equal(readFileSync(`${dir}/second`, "utf8"), "2\n", "second project must list and count");
         assert.equal(result.status, failure ? 1 : 0, result.stderr);
         assert.doesNotMatch(result.stdout + result.stderr + readFileSync(`${dir}/summary`, "utf8"), /project-alpha|project-beta|private-response/);

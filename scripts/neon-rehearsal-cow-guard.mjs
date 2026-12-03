@@ -258,7 +258,7 @@ export function assertShaPinnedCowUses(uses, label = "uses") {
       `${label} must not use a mutable ref (@main / @master / @HEAD / @refs/...); got ${value}`
     );
   }
-  if (!TRUSTED_COW_USES_RE.test(value)) {
+  if (TRUSTED_COW_USES_RE.test(value) !== true) {
     throw new Error(
       `${label} must be ${TRUSTED_COW_USES_RE} (40-hex SHA pin); got ${value}`
     );
