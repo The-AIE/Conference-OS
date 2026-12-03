@@ -199,7 +199,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
               </div>
             )}
           </div>
-          <h3 className="text-xl font-semibold text-white transition-colors group-hover:text-nebula-300">
+          <h3 className="text-xl font-semibold text-white transition-colors [overflow-wrap:anywhere] group-hover:text-nebula-300">
             {event.name}
           </h3>
           {event.description && <p className="mt-2 line-clamp-2 text-sm text-gray-400">{event.description}</p>}
