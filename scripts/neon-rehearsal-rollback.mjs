@@ -97,6 +97,7 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
@@ -2232,6 +2233,32 @@ export const CONVERSION_ATTRS = Object.freeze([
 ]);
 
 /**
+ * Probe the runner once for the tree-scoped check-attr option. The probe only
+ * asks for an attribute on a fixed path; it neither checks out nor executes
+ * content from the named tree.
+ *
+ * @param {string} attrSource tree-ish (e.g. refs/pr-merge)
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {boolean}
+ */
+export function gitSupportsAttrSource(attrSource, opts = {}) {
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const result = spawnImpl(
+    "git",
+    [
+      `--attr-source=${attrSource}`,
+      "check-attr",
+      "ident",
+      "--",
+      ".gitattributes",
+    ],
+    { cwd, encoding: "utf8" }
+  );
+  return result.status === 0;
+}
+
+/**
  * Resolve one attribute for one path as git resolves it ON the merge-ref tree
  * (the tree production checks out), not the apply runner's working tree. Fail
  * closed if the runner git cannot read attributes from a tree source.
@@ -2267,6 +2294,85 @@ export function checkAttrFromTree(attrSource, attr, file, opts = {}) {
       `git check-attr returned an unparseable line for ${JSON.stringify(
         file
       )} (${attr}): ${JSON.stringify(line)} — fail closed`
+    );
+  }
+  return line.slice(idx + marker.length).trim();
+}
+
+/**
+ * Older Git can resolve attributes from an index but not directly from a
+ * named tree. Populate an isolated index from the intended committed tree,
+ * then use --cached so no attribute file comes from the apply worktree.
+ *
+ * @param {string} attrSource tree-ish (e.g. refs/pr-merge)
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {{ indexFile: string, cleanup: () => void }}
+ */
+function indexForAttrSource(attrSource, opts = {}) {
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "conference-os-attrs-"));
+  const indexFile = path.join(tempDir, "index");
+  let result;
+  try {
+    result = spawnImpl("git", ["read-tree", attrSource], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_INDEX_FILE: indexFile },
+    });
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
+  if (result.status !== 0) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    const err = String(result.stderr ?? result.stdout ?? "").trim();
+    throw new Error(
+      `git read-tree failed for ${attrSource}${err ? `: ${err}` : ""} — fail closed (cannot build the committed-tree attribute index)`
+    );
+  }
+  return {
+    indexFile,
+    cleanup: () => fs.rmSync(tempDir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * @param {string} attrSource
+ * @param {string} attr
+ * @param {string} file
+ * @param {string} indexFile
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {string}
+ */
+function checkAttrFromIndex(attrSource, attr, file, indexFile, opts = {}) {
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const result = spawnImpl(
+    "git",
+    ["check-attr", "--cached", attr, "--", file],
+    {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_INDEX_FILE: indexFile },
+    }
+  );
+  if (result.status !== 0) {
+    const err = String(result.stderr ?? result.stdout ?? "").trim();
+    throw new Error(
+      `git check-attr --cached failed for ${JSON.stringify(
+        file
+      )} (${attr}) in ${attrSource}${err ? `: ${err}` : ""} — fail closed (cannot read committed-tree attributes)`
+    );
+  }
+  const line = String(result.stdout ?? "").trim();
+  const marker = `: ${attr}: `;
+  const idx = line.lastIndexOf(marker);
+  if (idx < 0) {
+    throw new Error(
+      `git check-attr --cached returned an unparseable line for ${JSON.stringify(
+        file
+      )} (${attr}) in ${attrSource}: ${JSON.stringify(line)} — fail closed`
     );
   }
   return line.slice(idx + marker.length).trim();
@@ -2328,22 +2434,38 @@ export function assertNoConversionAttrs(opts = {}) {
   const cwd = opts.cwd ?? process.cwd();
   const spawnImpl = opts.spawnImpl ?? spawnSync;
   const files = listConsumedMigrationFiles(attrSource, { cwd, spawnImpl });
-  for (const file of files) {
-    for (const attr of CONVERSION_ATTRS) {
-      const value = checkAttrFromTree(attrSource, attr, file, {
-        cwd,
-        spawnImpl,
-      });
-      if (value !== "unspecified") {
-        throw new Error(
-          `consumed migration file ${JSON.stringify(
-            file
-          )} has a working-tree attribute set in ${attrSource}: ${attr}=${JSON.stringify(
-            value
-          )} — fail closed (production checkout would materialize different bytes than the gate tested)`
-        );
+  const supportsAttrSource = gitSupportsAttrSource(attrSource, {
+    cwd,
+    spawnImpl,
+  });
+  const fallback = supportsAttrSource
+    ? null
+    : indexForAttrSource(attrSource, { cwd, spawnImpl });
+  try {
+    for (const file of files) {
+      for (const attr of CONVERSION_ATTRS) {
+        const value = supportsAttrSource
+          ? checkAttrFromTree(attrSource, attr, file, { cwd, spawnImpl })
+          : checkAttrFromIndex(
+              attrSource,
+              attr,
+              file,
+              fallback.indexFile,
+              { cwd, spawnImpl }
+            );
+        if (value !== "unspecified") {
+          throw new Error(
+            `consumed migration file ${JSON.stringify(
+              file
+            )} has a working-tree attribute set in ${attrSource}: ${attr}=${JSON.stringify(
+              value
+            )} — fail closed (production checkout would materialize different bytes than the gate tested)`
+          );
+        }
       }
     }
+  } finally {
+    fallback?.cleanup();
   }
 }
 
