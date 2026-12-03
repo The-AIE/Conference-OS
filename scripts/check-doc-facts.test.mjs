@@ -69,8 +69,11 @@ test('cron ownership rejects punctuation and explicit-only evasions', () => {
     'Scheduled work runs on Inngest; nothing else schedules jobs.',
     'Scheduled work runs on Inngest: all jobs live there.',
     'Scheduled work runs only on Inngest. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest only.',
+    'Scheduled work runs on Inngest only. Vercel Cron triggers Meetup endpoints.',
   ]) {
     assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+    assert.equal(scanText(claim)[0]?.line, 1, claim);
   }
 
   for (const truth of [
@@ -84,6 +87,23 @@ test('cron ownership rejects punctuation and explicit-only evasions', () => {
   assert.deepEqual(attributed.map(({ line, ruleId }) => ({ line, ruleId })), [
     { line: 2, ruleId: 'cron-ownership' },
   ]);
+});
+
+test('cron ownership does not mistake negation or prohibition for co-scheduling', () => {
+  for (const claim of [
+    'Scheduled work runs on Inngest, not Vercel Cron. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest instead of Vercel Cron. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest rather than Vercel Cron. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest without Vercel Cron. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest. Do not let Vercel Cron trigger Meetup endpoints.',
+  ]) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  }
+
+  assert.equal(
+    scanText('Scheduled work runs on Inngest. Vercel Cron triggers Meetup endpoints.').length,
+    0
+  );
 });
 
 test('scanner configuration preserves read failures and reports the live rule total', () => {
@@ -108,25 +128,72 @@ test('public schema facts reject stale values and allow current descriptions', (
 });
 
 test('schema direction guard distinguishes CRM and ESP values', () => {
-  const stale = scanText('ESP `direction` is `push` or `pull`.');
-  assert.equal(stale[0]?.ruleId, 'schema-lowercase-esp-values');
-  assert.match(stale[0]?.message ?? '', /EspSync\.direction/);
+  const staleInventories = [
+    ['ESP direction is push or pull.', 'direction'],
+    ['ESP `direction` is `push` or `pull`.', 'direction'],
+    ['ESP `direction` is `pull` or `push`.', 'direction'],
+    ['`direction` is `push` or `pull` for ESP sync.', 'direction'],
+    ['ESP status is success or failed.', 'status'],
+    ['EspSync `status` is "failed" or "success".', 'status'],
+    ["`status` is 'success' or 'failed' for EspSync.", 'status'],
+  ];
+  for (const [claim, field] of staleInventories) {
+    const stale = scanText(claim);
+    assert.equal(stale[0]?.ruleId, 'schema-lowercase-esp-values', claim);
+    assert.match(stale[0]?.message ?? '', new RegExp(`EspSync\\.${field}`), claim);
+    assert.doesNotMatch(
+      stale[0]?.message ?? '',
+      new RegExp(`EspSync\\.${field === 'direction' ? 'status' : 'direction'}`),
+      claim
+    );
+  }
 
   for (const truth of [
     'CrmSync `direction` is `push` or `pull`.',
+    'Unlike ESP, CrmSync direction is push or pull.',
+    'Unlike ESP, CrmSync `direction` is `push` or `pull`.',
     'ESP `direction` is `OUTBOUND` or `INBOUND`.',
+    'ESP `status` is `SUCCESS` or `FAILED`.',
   ]) {
     assert.equal(scanText(truth).length, 0, truth);
   }
 });
 
 test('reviewedBy guard is scoped to scholarship facts', () => {
-  const stale = scanText('ScholarshipApplication `reviewedBy` stores the Clerk user ID of the reviewer.');
-  assert.equal(stale[0]?.ruleId, 'schema-reviewed-by-clerk');
+  for (const claim of [
+    'ScholarshipApplication `reviewedBy` stores the Clerk user ID of the reviewer.',
+    'ScholarshipApplication `reviewedBy` is Clerk user ID.',
+    'ScholarshipApplication `reviewedBy` is the Clerk user ID of the reviewer.',
+    'ScholarshipApplication `reviewedBy` holds the Clerk user ID.',
+    'ScholarshipApplication `reviewedBy` contains the Clerk user ID.',
+    'ScholarshipApplication `reviewedBy` records the Clerk user ID.',
+  ]) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'schema-reviewed-by-clerk', claim);
+  }
 
   for (const truth of [
     'ScholarshipApplication `reviewedBy` is not written by approve or deny and is not a Clerk user ID.',
     'MediaRegistration `reviewedBy` stores the acting organizer Clerk user ID.',
+  ]) {
+    assert.equal(scanText(truth).length, 0, truth);
+  }
+});
+
+test('API-key hashing guard rejects retired SHA-256 prose without overmatching other tokens', () => {
+  for (const claim of [
+    '`keyHash` uses SHA-256.',
+    'Scoped API keys (read, write, admin, mcp) with SHA-256 hashing.',
+    'SHA-256 API Keys — Keys hashed before storage.',
+  ]) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'schema-key-hash-sha256', claim);
+  }
+
+  for (const truth of [
+    'Registration stores a SHA-256 bearer-token hash.',
+    'Transfer tokens use SHA-256 before storage.',
+    'Booth-staff tokens store SHA-256 hashes.',
+    'Rate-limit identifiers use SHA-256.',
+    'API keyHash values are bcrypt hashes.',
   ]) {
     assert.equal(scanText(truth).length, 0, truth);
   }

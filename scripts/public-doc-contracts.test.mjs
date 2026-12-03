@@ -116,6 +116,23 @@ test("planning, status, authorship, and case-study pages name their maintained r
   }
 });
 
+test("maintained docs do not cite deleted root documentation as live pages", () => {
+  const deletedRootPages = /\b(?:DOCUMENTATION|FEATURES)\.md\b/;
+  const liveCitations = markdownFiles(resolve(repoRoot, "docs"))
+    .flatMap((path) => readFileSync(path, "utf8")
+      .split("\n")
+      .map((line, index) => ({ path, line: index + 1, text: line }))
+    )
+    .filter(({ text }) => deletedRootPages.test(text));
+
+  assert.deepEqual(
+    liveCitations,
+    [],
+    "maintained docs must point to surviving pages instead of deleted root documentation"
+  );
+  assert.match(read("docs/archive/2026-07-27/architecture-notes.md"), deletedRootPages);
+});
+
 test("durable job inventory names every configured Vercel cron", () => {
   const inventory = read("docs/design/durable-job-queue.md");
   const cronRow = inventory.split("\n").find((line) => line.startsWith("| Vercel Cron in `vercel.json` |"));
