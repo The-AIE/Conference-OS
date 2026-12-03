@@ -192,8 +192,8 @@ test('cron ownership scopes scheduler evidence and attributes only the real clai
 });
 
 test('cron ownership keeps parent clause and retired Meetup protections', () => {
-  const claims = ['Inngest does not handle Meetup sync, and Inngest handles every scheduled job.', 'Not all email jobs are Inngest — and Inngest handles every scheduled job.', 'Inngest does not handle Meetup sync (and all crons are Inngest functions).', 'The Meetup sync is also daily Inngest function.'];
-  const truths = ["Inngest doesn't handle every scheduled job.", 'Inngest doesn’t own every scheduled job.'];
+  const claims = ['Inngest does not handle Meetup sync, and Inngest handles every scheduled job.', 'Not all email jobs are Inngest — and Inngest handles every scheduled job.', 'Inngest does not handle Meetup sync (and all crons are Inngest functions).', 'The Meetup sync is also daily Inngest function.', 'Inngest does not handle Meetup sync, and scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync — and scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync (and scheduled work runs on Inngest).', "Inngest doesn't handle every scheduled job, but scheduled work runs on Inngest.", 'Scheduled work runs on Inngest and on Vercel Cron for Meetup sync, and scheduled jobs run on Inngest.', 'Inngest does not handle Meetup sync, and vercel.json has no crons key.', 'Inngest does not handle Meetup sync, **and** Inngest handles every scheduled job.', 'Inngest does not handle Meetup sync, and __Inngest__ handles every scheduled job.', 'The Meetup sync is also a daily Inngest function.', 'The Meetup sync is not a daily Inngest function. The Meetup sync is also a daily Inngest function.'];
+  const truths = ["Inngest doesn't handle every scheduled job.", 'Inngest doesn’t own every scheduled job.', 'The Meetup sync is not a daily Inngest function.', 'Do not describe the Meetup sync as a daily Inngest function.', '`/api/meetup/sync` is not a daily Inngest function.'];
   for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
   for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });

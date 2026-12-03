@@ -270,6 +270,8 @@ function isCronExempt(line) {
 
 const scheduledInngestClaim = /\bscheduled (?:work|jobs?) (?:runs?|is run)\s+(?:(only|exclusively)\s+)?(?:on|through|by)\s+[*`]{0,2}Inngest(?:[*`]{0,2})/i;
 const schedulerSentences = (candidate) => candidate.split(/(?<=[.!?;])(?:\s+|$)/);
+const meetupInngestClaim = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i;
+const meetupInngestCorrection = /\b(?:Meetup sync|meetup\/sync)\b.{0,40}\bis(?:\s+not|n['’]t)\s+(?:a\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i;
 
 function isMeetupVercelSentence(sentence) {
   const schedulesMeetup = /\bVercel\s+Cron\b[^.!?;\n]{0,60}\b(?:Meetup|sync)\b|\bMeetup\b[^.!?;\n]{0,60}\bVercel\s+Cron\b/i.test(sentence);
@@ -279,28 +281,33 @@ function isMeetupVercelSentence(sentence) {
 
 function isCronOwnershipViolation(candidate) {
   if (NO_VERCEL_CRONS.test(candidate)) return true;
-  if (/\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?daily Inngest function\b/i.test(candidate)) return true;
-  const sentences = schedulerSentences(candidate);
+  if (schedulerSentences(candidate).some((sentence) =>
+    meetupInngestClaim.test(sentence) && !meetupInngestCorrection.test(sentence)
+  )) return true;
+  const sentences = schedulerSentences(candidate.replace(/\*\*|__/g, ''));
   const scheduledClaimIsExclusive = sentences.some((sentence, index) => {
-    const claim = scheduledInngestClaim.exec(sentence);
-    if (!claim) return false;
-    const remainder = sentence.slice(claim.index + claim[0].length);
-    const scopedSplit = /\breminders?\b[^.!?;\n]{0,50}\bnot\b[^.!?;\n]{0,50}\bMeetup\b[^.!?;\n]{0,50}\bVercel\b/i.test(remainder);
-    const deniesVercel = !scopedSplit && (
-      /\b(?:not|instead of|rather than|without|except)\b[^.!?;\n]{0,40}\bVercel\b/i.test(remainder) ||
-      /\b(?:do\s+not|don't|never)\b[^.!?;\n]{0,50}\bVercel\b/i.test(remainder) ||
-      /\bVercel\b[^.!?;\n]{0,40}\b(?:must\s+not|is\s+not)\b/i.test(remainder)
-    );
-    if (claim[1] || /^\s*(?:[,—–-]\s*)?only\b/i.test(remainder) || deniesVercel) return true;
+    const clauses = sentence.split(/(?:,|—|\()\s*(?=(?:and\s+)?(?:scheduled\b|Inngest\b|all (?:scheduled\b|crons?\b)))/i);
+    return clauses.some((clause) => {
+      const claim = scheduledInngestClaim.exec(clause);
+      if (!claim) return false;
+      const remainder = clause.slice(claim.index + claim[0].length);
+      const scopedSplit = /\breminders?\b[^.!?;\n]{0,50}\bnot\b[^.!?;\n]{0,50}\bMeetup\b[^.!?;\n]{0,50}\bVercel\b/i.test(remainder);
+      const deniesVercel = !scopedSplit && (
+        /\b(?:not|instead of|rather than|without|except)\b[^.!?;\n]{0,40}\bVercel\b/i.test(remainder) ||
+        /\b(?:do\s+not|don't|never)\b[^.!?;\n]{0,50}\bVercel\b/i.test(remainder) ||
+        /\bVercel\b[^.!?;\n]{0,40}\b(?:must\s+not|is\s+not)\b/i.test(remainder)
+      );
+      if (claim[1] || /^\s*(?:[,—–-]\s*)?only\b/i.test(remainder) || deniesVercel) return true;
 
-    const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
-    if (/^[;:]/.test(proseAfterClaim)) return true;
-    const endsAtClaim = proseAfterClaim === '' || /^[.!;:]$/.test(proseAfterClaim);
-    return endsAtClaim && !isMeetupVercelSentence(sentences[index + 1] ?? '');
+      const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
+      if (/^[;:]/.test(proseAfterClaim)) return true;
+      const endsAtClaim = proseAfterClaim === '' || /^[)\].!?;:]+$/.test(proseAfterClaim);
+      return endsAtClaim && !isMeetupVercelSentence(sentences[index + 1] ?? '');
+    });
   });
   if (scheduledClaimIsExclusive) return true;
 
-  const ownershipClauses = candidate.split(/(?:(?<=[.!?;])(?:\s+|$)|(?:,|—|\()\s*(?=(?:(?:and|but)\s+)?(?:\*{0,2})?(?:Inngest\b|all (?:scheduled (?:work|jobs?)|crons?)\b)))/i);
+  const ownershipClauses = candidate.replace(/\*\*|__/g, '').split(/(?:(?<=[.!?;])(?:\s+|$)|(?:,|—|\()\s*(?=(?:(?:and|but)\s+)?(?:Inngest\b|all (?:scheduled (?:work|jobs?)|crons?)\b)))/i);
   return ownershipClauses.some((clause) => {
     const exclusive = (
       /\ball (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i.test(clause) ||
