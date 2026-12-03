@@ -81,7 +81,7 @@ Enqueue helpers already exist:
 | Next.js `after()` | **No usages** under `src/` for deferred work |
 | `waitUntil` | Only service-worker / Playwright (`public/sw.js`, e2e), not request lifecycle |
 | Vercel Cron in `vercel.json` | `/api/meetup/sync` at `0 13 * * *` and `/api/meetup/recordings-sync` at `15 13 * * *` |
-| `src/app/api/comms/ticklers/route.ts` | **Removed** — superseded by AssetDeadline + Inngest (schema-delta §L); was never wired as a real cron |
+| `src/app/api/comms/ticklers/route.ts` | **Stub 501** — superseded by AssetDeadline + Inngest (schema-delta §L); was never wired as a real cron |
 | Second job runner | None in tree |
 
 ### 2.4 Fan-out and bulk send paths **today**
@@ -155,7 +155,7 @@ These are **latency / timeout risks** at large event size, not yet mass-notifica
 
 | Path | Notes |
 |---|---|
-| `POST/GET /api/meetup/sync` and `POST/GET /api/meetup/recordings-sync` | Admin/manual entry points protected by their route contracts; daily scheduling is exclusively through the two `vercel.json` cron paths |
+| `POST/GET /api/meetup/sync` and `GET /api/meetup/recordings-sync` | Admin/manual entry points protected by their route contracts; daily scheduling is exclusively through the two `vercel.json` cron paths |
 | DomainEvent model | Outbox shape exists (`dispatchedAt`); heartbeat writes rows; full generic outbox consumer not the primary broadcast path |
 
 ### 2.5 Where it breaks at scale (summary)
@@ -456,7 +456,7 @@ Inngest unit-of-work function
 | `inngest` | Package + `src/inngest/*` + `/api/inngest` + docs/runbooks |
 | `after(` | No Next.js request deferral usage |
 | `waitUntil` | SW / e2e only |
-| Cron under `src/app/api` | Ticklers route removed; Meetup event and recordings sync scheduled only by two `vercel.json` crons (Inngest `meetup-daily-sync` removed in #2004) |
+| Cron under `src/app/api` | Ticklers stub; Meetup event and recordings sync scheduled only by two `vercel.json` crons (Inngest `meetup-daily-sync` removed in #2004) |
 | Email/SMS fan-out | Broadcast + invite bulk inline; morning brief / session reminders on Inngest |
 | Queue packages in `package.json` | Only `inngest` |
 

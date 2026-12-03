@@ -184,9 +184,9 @@ export const RULES = [
   },
   {
     id: 'schema-sold-counter',
-    pattern: /`?sold`?.{0,80}\bincremented on purchase\b|\b(?:increments?|decrements?)\s+(?:`?TicketType`?\s*\.\s*`?sold`?|(?:the\s+)?ticket\s+\(?`?sold`?\)?\s+(?:counts?|counters?))\b/i,
-    allowPattern: /`?sold`?[^.!?;\n]{0,30}\b(?:is|was)\s+(?:not|never)\b[^.!?;\n]{0,30}\bincremented on purchase\b|\b(?:does not|doesn't|never)\s+(?:increment|decrement)\s+(?:`?TicketType`?\s*\.\s*`?sold`?|(?:the\s+)?ticket\s+\(?`?sold`?\)?\s+(?:counts?|counters?))\b/i,
+    pattern: /`?sold`?.{0,80}\bincremented on purchase\b|\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b.{0,100}(?:`?TicketType`?\s*(?:\?\s*)?(?:\.\s*`?sold`?|\[\s*["']?sold["']?\s*\])|(?:the\s+)?ticket(?:['’]s)?\s+\(?`?sold`?\)?\s+(?:counts?|counters?)|(?:the\s+)?sold\s+(?:counts?|counters?)\s+on\s+(?:the\s+)?ticket)/i,
     exempt: neverExempt,
+    violations: soldCounterViolations,
     message: 'TicketType.sold records imported Eventbrite occupancy and is not an application purchase counter.',
   },
   {
@@ -213,9 +213,9 @@ export const RULES = [
   {
     id: 'documentation-middleware-routes',
     continues: continuesWrappedClaim,
-    pattern: /\bmiddleware\b(?:[^.;\n]|\b[\w/-]+\.[\w./-]+\b){0,180}\b(?:protects?|guards?|handles?)\b[^,.;\n]{0,100}(?<![\w/])\/admin\b|(?<![\w/])\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i,
-    allowPattern: /\bmiddleware\b(?:[^.;\n]|\b[\w/-]+\.[\w./-]+\b){0,180}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^,.;\n]{0,100}(?<![\w/])\/admin\b|\bnot\s+`?(?<![\w/])\/admin\b)/i,
+    pattern: /\bmiddleware\b.{0,260}(?<![\w/])\/admin(?![\w/])|(?<![\w/])\/admin(?![\w/]).{0,160}\bmiddleware\b/i,
     exempt: neverExempt,
+    violations: middlewareRouteViolations,
     message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',
   },
   {
@@ -233,6 +233,18 @@ export const RULES = [
     message: 'These legacy ESP, record-type, and scholarship facts disagree with prisma/schema.prisma and current writers.',
   },
 ];
+
+export const DOCUMENTATION_RULES = [
+  ...RULES.filter(({ id }) => id.startsWith('documentation-')),
+  {
+    id: 'documentation-schema-compatibility',
+    pattern: /`?sold`?.{0,50}\bincremented on purchase\b|`?keyHash`?.{0,50}\bSHA-256\b|`?reviewedBy`?.{0,50}\bClerk user ID\b|\b(?:direction|status)\b.{0,50}\b(?:push|pull|success|failed)\b.{0,20}\b(?:push|pull|success|failed)\b/i,
+    message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.',
+  },
+];
+export const FILE_RULES = new Map([
+  ['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }],
+]);
 
 /**
  * Scanned paths: first-party docs, plus the two automated sources that were
@@ -289,9 +301,13 @@ function normalizeMarkdown(text) {
   do {
     previous = rendered;
     rendered = rendered
+      .replace(/<br\b[^>]*>/gi, ' ')
+      .replace(/<\/?(?:a|b|i|s|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
+      .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
       .replace(/<(em|strong|del|code)\b[^>]*>(.*?)<\/\1>/gi, '$2')
       .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+      .replace(/(?<![\w.])\[([^\]\n]+)](?![([])/g, '$1')
       .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
       .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
   } while (rendered !== previous);
@@ -319,7 +335,7 @@ function isCronExempt(line) {
 const scheduledInngestClaim = /\bscheduled (?:work|jobs?) (?:runs?|(?:is|are) run)\s+(?:(only|exclusively)\s+)?(?:on|through|by)\s+[*`]{0,2}Inngest(?:[*`]{0,2})/i;
 const schedulerSentences = (candidate) => candidate.split(/(?<=[.!?;])(?:\s+|$)/);
 const meetupInngestClaim = /\b(?:Meetup sync|meetup\/sync)\b[^.!?;|\n]{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i;
-const meetupInngestCorrection = /\b(?:Meetup sync|meetup\/sync)\b.{0,40}\bis(?:\s+not|n['’]t)\s+(?:a\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i;
+const meetupInngestCorrection = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\bis(?:\s+(?:not(?:\s+also)?|also\s+not)|n['’]t(?:\s+also)?)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i;
 
 function deniesVercelScheduler(clause) {
   return (
@@ -338,7 +354,7 @@ function isMeetupVercelSentence(candidate, sentences = schedulerSentences(candid
 
 function isGeneralVercelCoScheduling(candidate) {
   return schedulerSentences(candidate).some((sentence) =>
-    /^(?:\s*[,—–-]?\s*)?(?:and\s+)?(?:on\s+)?Vercel\s+Cron\b/i.test(sentence) &&
+    /^\s*[,—–-]?\s*and\s+(?:on\s+)?Vercel\s+Cron\b/i.test(sentence) &&
     !deniesVercelScheduler(sentence)
   );
 }
@@ -346,7 +362,8 @@ function isGeneralVercelCoScheduling(candidate) {
 function hasMeetupInngestClaim(candidate) {
   const normalized = normalizeMarkdown(candidate);
   const clauses = normalized
-    .split(/(?<=[.!?;])(?:\s+|$)|\|/)
+    .split(/(?<=[.!?;])(?:\s+|$)|\||\s+\/\s+/)
+    .flatMap((clause) => splitTopLevelClauses(clause))
     .map((clause) => clause.trim())
     .filter(Boolean);
   let meetupSeen = false;
@@ -356,7 +373,7 @@ function hasMeetupInngestClaim(candidate) {
     if (meetupInngestClaim.test(clause) && !meetupInngestCorrection.test(clause)) return true;
     if (
       meetupSeen &&
-      /^(?:is\s+(?:also\s+)?|also\s+)?(?:a\s+|the\s+)?daily\s+Inngest\s+function\b/i.test(clause) &&
+      /^(?:is\s+(?:(?:also|still|currently)\s+)?|also\s+)?(?:a\s+|the\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(clause) &&
       !/^(?:is\s+)?(?:not|never|n['’]t)\b/i.test(clause)
     ) return true;
   }
@@ -384,6 +401,57 @@ function splitTopLevelClauses(candidate) {
   return clauses.filter(Boolean);
 }
 
+const exactAdminPath = /(?<![\w/])\/admin(?![\w/])/gi;
+
+function middlewareRouteViolations(candidate, _context, rule) {
+  const normalized = normalizeMarkdown(candidate);
+  const passiveClaim = /(?<![\w/])\/admin(?![\w/])[^.!?;\n]{0,100}\b(?:is|are)\s+(?!not\b|never\b)(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i;
+  if (passiveClaim.test(normalized)) return [rule.message];
+
+  const predicates = [...normalized.matchAll(/\b(?:(does\s+not|doesn't|never|no\s+longer)\s+)?(protects?|guards?|handles?)\b/gi)];
+  for (const [predicateIndex, predicate] of predicates.entries()) {
+    if (predicate[1]) continue;
+    const start = predicate.index + predicate[0].length;
+    const end = predicates[predicateIndex + 1]?.index ?? normalized.length;
+    const objectSpan = normalized.slice(start, end);
+    for (const admin of objectSpan.matchAll(exactAdminPath)) {
+      const beforePath = objectSpan.slice(0, admin.index);
+      const afterPath = objectSpan.slice(admin.index + admin[0].length);
+      const pathIsNegated = /\bnot\s*`?\s*$/i.test(beforePath);
+      const pathStartsRedirectClause = /^\s*(?:page(?:\s+path)?\s+)?(?:308[- ]?)?redirects?\b/i.test(afterPath);
+      if (!pathIsNegated && !pathStartsRedirectClause) return [rule.message];
+    }
+  }
+  return [];
+}
+
+function localSubjectPrefix(candidate, verbIndex) {
+  const beforeVerb = candidate.slice(0, verbIndex);
+  const boundaries = [
+    ...beforeVerb.matchAll(/[.!?;,]\s*/g),
+    ...beforeVerb.matchAll(/\s+(?:and|but|while)\s+/gi),
+  ];
+  const boundary = boundaries.sort((left, right) => left.index - right.index).at(-1);
+  return beforeVerb.slice(boundary ? boundary.index + boundary[0].length : 0);
+}
+
+function soldCounterViolations(candidate, _context, rule) {
+  const normalized = normalizeMarkdown(candidate);
+  const passiveClaims = [...normalized.matchAll(/\bsold\b([^.!?;\n]{0,50}?)\bincremented\s+on\s+purchase\b/gi)];
+  if (passiveClaims.some((claim) => !/\b(?:(?:is|was)\s+)?(?:not|never)\s+$/i.test(claim[1]))) return [rule.message];
+
+  const soldObject = /^(?:\s+(?:the\s+)?TicketType\s*(?:\?\s*)?(?:\.\s*sold\b|\[\s*["']?sold["']?\s*\])(?:\s+field\b)?|\s+(?:the\s+)?ticket(?:['’]s)?\s+\(?sold\)?\s+(?:counts?|counters?)\b|\s+(?:the\s+)?sold\s+(?:counts?|counters?)\s+on\s+(?:the\s+)?ticket\b)/i;
+  for (const mutation of normalized.matchAll(/\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b/gi)) {
+    const object = normalized.slice(mutation.index + mutation[0].length);
+    if (!soldObject.test(object)) continue;
+    const subject = localSubjectPrefix(normalized, mutation.index);
+    const isNegated = /\b(?:does\s+not|doesn't|never|no\s+longer)\s*$/i.test(subject);
+    const isEventbriteOccupancy = /\bEventbrite\s+(?:import|importer)\b/i.test(subject);
+    if (!isNegated && !isEventbriteOccupancy) return [rule.message];
+  }
+  return [];
+}
+
 function sha256ApiKeyViolations(candidate, _context, rule) {
   const stale = splitTopLevelClauses(candidate).some((clause) => {
     const namesKeyHash = /`?keyHash`?/i.test(clause);
@@ -398,7 +466,7 @@ function sha256ApiKeyViolations(candidate, _context, rule) {
 }
 
 function analyzeCronCandidate(candidate) {
-  const normalized = normalizeMarkdown(candidate);
+  const normalized = normalizeMarkdown(candidate).replace(/\((only|exclusively)\)/gi, '$1');
   return { normalized, sentences: schedulerSentences(normalized) };
 }
 
@@ -421,8 +489,8 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
 
       const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
       const suppliesVercelScheduler =
-        isMeetupVercelSentence(remainder) ||
-        isGeneralVercelCoScheduling(remainder) ||
+        (!normalizedCandidate.includes('|') && !/^\s*\(\s*on\b/i.test(remainder) && isMeetupVercelSentence(remainder)) ||
+        (!normalizedCandidate.includes('|') && isGeneralVercelCoScheduling(remainder)) ||
         isMeetupVercelSentence(sentences[index - 1] ?? '') ||
         isGeneralVercelCoScheduling(sentences[index - 1] ?? '') ||
         isMeetupVercelSentence(sentences[index + 1] ?? '') ||
@@ -440,8 +508,14 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
   });
   if (scheduledClaimIsExclusive) return true;
 
-  const ownershipClauses = schedulerSentences(normalizedCandidate.replace(/[()]/g, ','))
-    .flatMap((sentence) => splitTopLevelClauses(sentence));
+  const ownershipCandidates = [
+    normalizedCandidate.replace(/[()]/g, ',').replace(/[–—]/g, ','),
+    normalizedCandidate.replace(/\((?![^()]*\b(?:handles?|owns?|runs?|scheduled|crons?)\b)[^()]*\)/gi, ' '),
+    normalizedCandidate.replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' '),
+  ];
+  const ownershipClauses = ownershipCandidates.flatMap((ownershipCandidate) =>
+    schedulerSentences(ownershipCandidate).flatMap((sentence) => splitTopLevelClauses(sentence))
+  );
   return ownershipClauses.some((clause) => {
     const exclusive = (
       /\ball (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i.test(clause) ||
@@ -450,7 +524,7 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
     const corrected = (
       /\bnot all\b[^.;\n]{0,100}\bInngest\b/i.test(clause) ||
       /\bInngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b/i.test(clause) ||
-      /\ball (?:scheduled (?:work|jobs?)|crons?) (?:is|are) not\b[^.;\n]{0,30}\bInngest\b/i.test(clause)
+      /\ball (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest\b/i.test(clause)
     );
     return exclusive && !corrected;
   });
@@ -598,7 +672,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   return violations;
 }
 
-export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.length} rules, no retired facts reasserted.`;
+export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.filter((rule) => rule.enabled !== false).length} rules, no retired facts reasserted.`;
 
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {
@@ -628,7 +702,8 @@ function main() {
     if (SELF_EXEMPT.has(rel)) continue;
     const text = readOptionalText(file);
     if (text === null) continue;
-    for (const violation of scanText(text)) {
+    const config = FILE_RULES.get(rel) ?? { rules: RULES, honorExemptions: true };
+    for (const violation of scanText(text, config.rules, { honorExemptions: config.honorExemptions })) {
       const debt = KNOWN_DEBT.get(rel);
       if (debt) {
         deferred.push({ file: rel, owner: debt, ...violation });
