@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -97,19 +97,31 @@ test("case-study removal leaves truthful generated-directory comments and no dan
   const gitignore = read(".gitignore");
   const packageJson = JSON.parse(read("package.json"));
 
-  assert.match(gitignore, /^# Repository-local scratch artifacts\.\n\/tmp\/$/m);
-  assert.doesNotMatch(gitignore, /^\/output\/$/m);
-  assert.doesNotMatch(gitignore, /build-conferenceos-case-study-pdf|private appendices|private.*edition/i);
+  assert.match(gitignore, /^\/tmp\/$/m);
+  assert.match(gitignore, /^\/output\/$/m);
+  assert.doesNotMatch(gitignore, /build-conferenceos-case-study-pdf|private appendices|(?:private|evidence)[ -]edition/i);
   assert.equal(packageJson.scripts["docs:case-study-pdf"], undefined);
   assert.equal(existsSync(resolve(repoRoot, "scripts/build-conferenceos-case-study-pdf.mjs")), false);
   assert.equal(existsSync(resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md")), false);
+  assert.equal(existsSync(resolve(repoRoot, "docs/case-study-appendices")), false);
+  assert.equal(existsSync(resolve(repoRoot, "docs/case-study-assets")), false);
   assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
 });
 
+test("GitHub heading anchors preserve spaces and literal hyphens", () => {
+  assert.equal(githubHeadingAnchor("Adjacent  spaces"), "adjacent--spaces");
+  assert.equal(githubHeadingAnchor("Repeated   spaces"), "repeated---spaces");
+  assert.equal(githubHeadingAnchor("Literal-hyphen heading"), "literal-hyphen-heading");
+});
+
 test("current documentation maps same-file anchors to surviving headings", () => {
-  const markdown = read("docs/user/self-hosting.md");
-  const headingAnchors = new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)));
-  const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
-  assert.ok(sameFileAnchors.length > 0, "self-hosting guide must retain useful navigation");
-  for (const anchor of sameFileAnchors) assert.equal(headingAnchors.has(anchor), true, `self-hosting guide points to missing #${anchor}`);
+  for (const path of markdownFiles(resolve(repoRoot, "docs"))) {
+    const markdown = readFileSync(path, "utf8");
+    const headingAnchors = new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)));
+    const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
+    for (const anchor of sameFileAnchors) {
+      const label = relative(repoRoot, path);
+      assert.equal(headingAnchors.has(anchor), true, `${label} points to missing #${anchor}`);
+    }
+  }
 });

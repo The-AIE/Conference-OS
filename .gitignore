@@ -78,5 +78,6 @@ cos-break-glass-*
 # Generated packs (node scripts/pack-organizer-skills.mjs)
 /dist
 
-# Repository-local scratch artifacts.
+# Repository-local generated and scratch artifacts.
+/output/
 /tmp/
