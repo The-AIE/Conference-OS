@@ -566,7 +566,7 @@ function sentences(text) {
     if (rendered[index] === '?' || rendered[index] === '!') { endAt(index + 1); index += 1; continue; }
     if (rendered[index] !== '.') { index += 1; continue; }
     let runEnd = index + 1; while (rendered[runEnd] === '.') runEnd += 1;
-    if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { index = runEnd; continue; }
+    if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { const closer = rendered.slice(runEnd).match(/^["'”’)}\]]+/u); if (!closer) { index = runEnd; continue; } const after = runEnd + closer[0].length, whitespace = rendered.slice(after).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[after + whitespace.length] ?? ''; if (!next || /[?!\p{Lu}]/u.test(next) || /\n[ \t]*\n/.test(whitespace)) endAt(after); index = after; continue; }
     const whitespace = rendered.slice(runEnd).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[runEnd + whitespace.length] ?? '', paragraphEnd = /\n[ \t]*\n/.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
     const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (runEnd - index > 1 || abbreviation);
     if (!continues) endAt(runEnd);
