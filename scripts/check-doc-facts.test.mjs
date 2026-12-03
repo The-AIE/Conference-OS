@@ -89,6 +89,34 @@ test('parent documentation protections apply to maintained documents', () => {
   ]) assert.equal(scanText(truth).length, 0, truth);
 });
 
+test('middleware route facts survive source paths and distinguish the retired admin route', () => {
+  for (const claim of [
+    'Middleware in src/middleware.ts protects /admin.',
+    'Middleware in `src/middleware.ts` protects `/admin`.',
+    'Middleware, see src/middleware.ts, protects /admin.',
+    'Middleware (`src/middleware.ts`) (`src/lib/middleware/routes.ts`) protects `/admin`.',
+    'Middleware (`src/middleware.ts`) protects `/admin`.',
+  ]) assert.equal(scanText(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
+
+  for (const truth of [
+    'Middleware protects `/organizer/admin`.',
+    'Middleware protects `/api/admin`.',
+    'Middleware protects `/organizer`, and `/admin` 308-redirects to it.',
+    'Middleware protects `/organizer`.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('middleware route corrections survive parenthesized dotted source paths', () => {
+  for (const truth of [
+    'Middleware (`src/middleware.ts`) does not protect `/admin`.',
+    'Middleware (`src/middleware.ts`) no longer protects `/admin`.',
+    'Middleware (`src/middleware.ts`) protects `/organizer`, not `/admin`.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+
+  const positive = 'Middleware (`src/middleware.ts`) protects `/admin`.';
+  assert.equal(scanText(positive)[0]?.ruleId, 'documentation-middleware-routes', positive);
+});
+
 test('durable queue documentation does not restore duplicate Meetup scheduling', () => {
   const docs = readOptionalText(new URL('../docs/design/durable-job-queue.md', import.meta.url));
   const stale = /Meetup sync.{0,30}also (?:a )?daily Inngest function/i;
@@ -279,6 +307,25 @@ test('public schema facts reject stale values and allow current descriptions', (
     'ESP `direction` is `OUTBOUND` or `INBOUND`; `status` is `SUCCESS` or `FAILED`.',
     'ScholarshipApplication `reviewedBy` is not written by approve or deny and is not a Clerk user ID.',
 ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('sold-counter facts reject retired checkout and refund wording without flagging negation', () => {
+  for (const claim of [
+    'checkout increments TicketType.sold',
+    'a refund decrements TicketType.sold',
+    'increments the ticket `sold` counter',
+    'Checkout increments ticket `sold` counts.',
+    'increments ticket (`sold`) count',
+    '| `charge.refunded` | decrements the ticket `sold` counter |',
+    '| `checkout.session.completed` | Confirms registration, sets `stripePaymentId`, increments ticket `sold` count, tracks discount code usage. |',
+    '| `charge.refunded` | Cancels registration, decrements ticket `sold` count. |',
+  ]) assert.equal(scanText(claim)[0]?.ruleId, 'schema-sold-counter', claim);
+
+  for (const truth of [
+    'does not increment ticket `sold` count',
+    '| `sold` | Int | Default `0`; records imported Eventbrite occupancy |',
+    '`sold` is not incremented on purchase',
+  ]) assert.equal(scanText(truth).length, 0, truth);
 });
 
 test('schema direction guard distinguishes CRM and ESP values', () => {
@@ -501,6 +548,14 @@ test('review round restores the maintained root reference to production scanning
     'Other scheduled work uses Inngest, while `vercel.json` schedules authenticated Meetup jobs.',
     '#### MondaySync\n| Field | Type | Notes |\n|---|---|---|\n| `direction` | String | `"push"`, `"pull"`, `"bidirectional"` |',
   ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('DOCUMENTATION names protected API prefixes instead of excluding every API route', () => {
+  const documentation = readOptionalText(new URL('../DOCUMENTATION.md', import.meta.url));
+  const authenticationFact = '1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/organizer`, `/speaker`, `/sponsor`, `/api/admin`, `/api/comms`, `/api/profile`, `/api/meetup`, and `/api/inngest`; `/organizer/admin` pages add server-side `requireAuthorized("organizer:admin")` or `requireSiteAdmin()` authorization. Public routes are excluded from Clerk protection.';
+  assert.match(documentation, new RegExp(authenticationFact.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.doesNotMatch(documentation, /Public routes and API routes are explicitly excluded from Clerk protection\./);
+  assert.equal(scanText(authenticationFact).length, 0);
 });
 
 test('review round attributes ESP table rows to the nearest real model heading', () => {
