@@ -36,6 +36,7 @@ export async function fetchText({
   method = "GET",
   body,
   signal,
+  timeoutCode,
 }) {
   const c = {
     unreachable: codes.unreachable ?? "FEED_UNREACHABLE",
@@ -44,7 +45,11 @@ export async function fetchText({
     tooLarge: codes.tooLarge ?? "FEED_TOO_LARGE",
   };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   const onAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) controller.abort();
@@ -58,6 +63,7 @@ export async function fetchText({
       if (body !== undefined) init.body = body;
       response = await fetchImpl(url, init);
     } catch {
+      if (timedOut && timeoutCode) throw new ContentSyncError(timeoutCode, { source });
       throw new ContentSyncError(c.unreachable, { source });
     }
 
@@ -77,6 +83,7 @@ export async function fetchText({
       // Still inside the deadline: an abort here rejects rather than hanging.
       text = await response.text();
     } catch {
+      if (timedOut && timeoutCode) throw new ContentSyncError(timeoutCode, { source });
       throw new ContentSyncError(c.unreachable, { source });
     }
     if (text.length > maxResponseBytes) throw new ContentSyncError(c.tooLarge, { source, limit: maxResponseBytes });

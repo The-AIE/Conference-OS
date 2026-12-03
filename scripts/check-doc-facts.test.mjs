@@ -351,6 +351,17 @@ test('Grok sold-counter regressions scope mutations and exemptions by clause', (
   for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });
 
+test('exact-head review regressions share sentence, clause, citation, and continuation analysis', () => {
+  const middlewareClaims = ['Middleware protects routes, e.g. `/admin`.', 'Middleware protects old console, i.e. `/admin`.', 'Middleware protects routes (e.g. `/admin` and `/speaker`).', 'Middleware protects `/admin`, e.g. old console.', 'Middleware protects routes in src/middleware.ts including /admin.', 'Middleware protects `/organizer` — and `/admin`.', 'Middleware protects `/organizer`: also protects `/admin`.', 'The `/admin` page path protected by middleware.', 'The `/admin` routes protected by middleware.', 'The `/admin` page path is protected by app middleware.', 'The `/admin` page path protected by Next.js middleware.', 'The `/admin` page path protected by Clerk auth middleware.', 'Middleware is protecting `/admin`.', 'Do not claim `/admin` page path is protected by middleware. Middleware protects `/admin`.', "Middleware won't protect `/speaker` and protects `/admin`."];
+  const middlewareTruths = ['Middleware protects `/organizer`. retired `/admin` route removed.', 'Middleware protects `/organizer`: documentation no longer lists `/admin`.', 'Middleware protects `/organizer` — retired `/admin` route removed.', 'Middleware protects `/organizer` – retired `/admin` route removed.', 'Middleware protects `/organizer`; documentation no longer lists `/admin`.', 'Do not claim `/admin` page path protected by middleware.', 'Do not claim `/admin` page path is protected by middleware.', 'The `/admin` page path is not protected by middleware.', 'The `/organizer/admin` page path is protected by middleware.', "Middleware won't protect `/admin`.", 'Middleware won’t protect `/admin`.', "Middleware isn't protecting `/admin`.", 'Middleware isn’t protecting `/admin`.', 'Middleware does not [src/middleware.ts](./src/middleware.ts) protect `/admin`.', 'Middleware does not `src/middleware.ts` protect `/admin`.'];
+  const soldClaims = ['checkout will not increment seats, but checkout increments TicketType.sold', 'The Eventbrite importer in src/importer.ts increments TicketType.sold. Checkout increments TicketType.sold.', 'checkout does not (`src/checkout.ts`) increment seats, but checkout increments TicketType.sold', 'checkout increments\nTicketType.sold', 'The `sold` counter is\nincremented on purchase.'];
+  const soldTruths = ["checkout won't increment TicketType.sold", 'checkout won’t increment TicketType.sold', 'The Eventbrite importer in src/importer.ts increments TicketType.sold.', 'The Eventbrite importer (src/importer.ts) increments TicketType.sold.', 'The Eventbrite importer, see src/importer.ts, increments TicketType.sold.', 'checkout does not (`src/checkout.ts`) increment TicketType.sold', 'checkout does not, see src/checkout.ts, increment TicketType.sold', 'never\nincrements TicketType.sold', 'checkout does not\nincrement TicketType.sold', 'checkout doesn’t\nincrement TicketType.sold', 'The Eventbrite importer\nincrements TicketType.sold record occupancy.', 'never increments\nTicketType.sold', 'The Eventbrite importer increments\nTicketType.sold record occupancy.'];
+  for (const claim of middlewareClaims) assert.equal(scanText(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
+  for (const truth of middlewareTruths) assert.equal(scanText(truth).length, 0, truth);
+  for (const claim of soldClaims) assert.equal(scanText(claim)[0]?.ruleId, 'schema-sold-counter', claim);
+  for (const truth of soldTruths) assert.equal(scanText(truth).length, 0, truth);
+});
+
 test('schema direction guard distinguishes CRM and ESP values', () => {
   const staleInventories = [
     ['ESP direction is push or pull.', 'direction'],
@@ -806,50 +817,12 @@ test('rendered inline HTML, spaces, and shortcut references are transparent to c
   assertCronTruths(['Scheduled work runs on Inngest and on <i>Vercel Cron</i> for Meetup sync.', 'Scheduled work runs on Inngest and on <a href="./docs/README.md">Vercel Cron</a> for Meetup sync.', 'Scheduled work runs on Inngest (and on <i>Vercel Cron</i> for Meetup sync).', 'Scheduled work runs on Inngest&nbsp;and&nbsp;on Vercel Cron for Meetup sync.', 'Scheduled work runs on Inngest and on <em>Vercel Cron</em> for Meetup sync.']);
 });
 test('rendered GitHub inline HTML and space entities cannot hide cron ownership claims', () => {
-  assertCronClaims([
-    'Inngest does not handle Meetup sync <sup>and</sup> scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync <abbr>and</abbr> scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync <q>and</q> scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync <wbr>and scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync&#8201;and&#8201;scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync&ThinSpace;and&ThinSpace;scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync&hairsp;and&hairsp;scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync <span title=">">and</span> scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync <!--x-->and<!--x--> scheduled work runs on Inngest.',
-    'Inn&#8203;gest handles every scheduled job.',
-    'Inngest does not handle Meetup sync <span>and</span> scheduled work runs on Inngest.',
-    'Inngest does not handle Meetup sync&thinsp;and&thinsp;scheduled work runs on Inngest.',
-  ]);
-  assertCronTruths([
-    'Scheduled work runs on Inngest and on <sup>Vercel Cron</sup> for Meetup sync.',
-    'Scheduled work runs on Inngest and on&#8201;Vercel Cron for Meetup sync.',
-    'Scheduled work runs on Inngest and on <span>Vercel Cron</span> for Meetup sync.',
-  ]);
+  assertCronClaims(['Inngest does not handle Meetup sync <sup>and</sup> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <abbr>and</abbr> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <q>and</q> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <wbr>and scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync&#8201;and&#8201;scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync&ThinSpace;and&ThinSpace;scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync&hairsp;and&hairsp;scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <span title=">">and</span> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <!--x-->and<!--x--> scheduled work runs on Inngest.', 'Inn&#8203;gest handles every scheduled job.', 'Inngest does not handle Meetup sync <span>and</span> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync&thinsp;and&thinsp;scheduled work runs on Inngest.']);
+  assertCronTruths(['Scheduled work runs on Inngest and on <sup>Vercel Cron</sup> for Meetup sync.', 'Scheduled work runs on Inngest and on&#8201;Vercel Cron for Meetup sync.', 'Scheduled work runs on Inngest and on <span>Vercel Cron</span> for Meetup sync.']);
 });
 test('cron ownership appositives preserve the surrounding claim and scan their contents', () => {
-  assertCronClaims([
-    'All crons, such as Meetup, are Inngest functions.',
-    'All crons, like Meetup, are Inngest functions.',
-    'All crons, namely Meetup, are Inngest functions.',
-    'Inngest, the worker, handles every scheduled job.',
-    'Scheduled work, in other words, runs only on Inngest.',
-    'All crons, including Meetup, are Inngest functions.',
-    'The `/api/meetup/sync` route (admin or CRON_SECRET) is also a daily Inngest function.',
-    'Inngest (our worker) handles every scheduled job.',
-    'Scheduled work runs (only) on Inngest.',
-    'The Meetup sync (not the email digest) is a daily Inngest function.',
-    'Inngest does not handle Meetup sync (Inngest handles every scheduled job).',
-    'Scheduled work runs on Inngest (Vercel Cron).',
-    'Scheduled work runs on Inngest, Vercel Cron.',
-    'Scheduled work runs on Inngest / Vercel Cron',
-  ]);
-  assertCronTruths([
-    'Scheduled work runs (not only) on Inngest.',
-    'All crons (except Meetup) are Inngest functions.',
-    'Inngest (does not) handle every scheduled job.',
-    'All crons (are not) Inngest functions.',
-    'Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).',
-  ]);
+  assertCronClaims(['All crons, such as Meetup, are Inngest functions.', 'All crons, like Meetup, are Inngest functions.', 'All crons, namely Meetup, are Inngest functions.', 'Inngest, the worker, handles every scheduled job.', 'Scheduled work, in other words, runs only on Inngest.', 'All crons, including Meetup, are Inngest functions.', 'The `/api/meetup/sync` route (admin or CRON_SECRET) is also a daily Inngest function.', 'Inngest (our worker) handles every scheduled job.', 'Scheduled work runs (only) on Inngest.', 'The Meetup sync (not the email digest) is a daily Inngest function.', 'Inngest does not handle Meetup sync (Inngest handles every scheduled job).', 'Scheduled work runs on Inngest (Vercel Cron).', 'Scheduled work runs on Inngest, Vercel Cron.', 'Scheduled work runs on Inngest / Vercel Cron']);
+  assertCronTruths(['Scheduled work runs (not only) on Inngest.', 'All crons (except Meetup) are Inngest functions.', 'Inngest (does not) handle every scheduled job.', 'All crons (are not) Inngest functions.', 'Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).']);
 });
 test('Vercel Cron rejoins only a coordinating continuation', () => {
   assertCronClaims(['| Scheduled work runs on Inngest | Vercel Cron |', '| Scheduled jobs run on Inngest | Vercel Cron |', '| Scheduled work runs on Inngest | on Vercel Cron for Meetup sync |', 'Scheduled work runs on Inngest, Vercel Cron.', 'Scheduled work runs through Inngest, Vercel Cron.', 'Scheduled work runs on Inngest — Vercel Cron.', 'Scheduled work runs on Inngest / Vercel Cron', 'Scheduled work runs on Inngest (Vercel Cron).', 'Scheduled work runs on Inngest (on Vercel Cron for Meetup sync).', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Vercel Cron.', 'Scheduled work runs only on Inngest, Vercel Cron.', '| All scheduled work runs on Inngest | Vercel Cron |', 'Scheduled work runs only on Inngest and on Vercel Cron for Meetup sync.']);

@@ -795,6 +795,7 @@ test("the Meetup query uses the caller group, not a built-in slug", async () => 
 
 test("the recordings source fails closed when its shared time budget is exceeded", { timeout: 8_000 }, async () => {
   let meetupCalls = 0;
+  let meetupAborts = 0;
   const started = Date.now();
   const err = await syncRecordings({
     previous: previousOf([HAND]),
@@ -813,6 +814,7 @@ test("the recordings source fails closed when its shared time budget is exceeded
         init?.signal?.addEventListener(
           "abort",
           () => {
+            if (!String(url).includes("videos.xml")) meetupAborts += 1;
             clearTimeout(timer);
             reject(new DOMException("The operation was aborted", "AbortError"));
           },
@@ -824,6 +826,7 @@ test("the recordings source fails closed when its shared time budget is exceeded
     (e) => e
   );
   assert.equal(err?.code, "SOURCE_BUDGET");
+  assert.ok(meetupAborts > 0, "the budget abort, not an API failure, ends the request");
   assert.ok(meetupCalls < 20, `paged ${meetupCalls} times`);
   assert.ok(Date.now() - started < 5_000, "budget overrun must not walk the old page cap");
 });

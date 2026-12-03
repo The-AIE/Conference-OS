@@ -442,31 +442,45 @@ function splitTopLevelClauses(candidate) {
 
 const exactAdminPath = /(?<![\w/])\/admin(?!\w)/gi;
 
+function boundaryMatches(candidate, pattern) {
+  return [...candidate.matchAll(pattern)].filter((match) => match[0] !== '.' || !/(?:\be\.g|\bi\.e)\.$/i.test(candidate.slice(0, match.index + 1)));
+}
+
 function sentenceEnd(candidate, start) {
-  const boundary = /[;!?]|\.(?=\s|$)/g;
-  boundary.lastIndex = start;
-  return boundary.exec(candidate)?.index ?? candidate.length;
+  const boundary = boundaryMatches(candidate.slice(start), /[;!?]|\.(?=\s|$)/g)[0];
+  return boundary ? boundary.index + start : candidate.length;
 }
 
 function sentenceStart(candidate, end) {
-  const boundaries = [...candidate.slice(0, end).matchAll(/[;!?]|\.(?=\s|$)/g)];
+  const boundaries = boundaryMatches(candidate.slice(0, end), /[;!?]|\.(?=\s|$)/g);
   const lastBoundary = boundaries.at(-1);
   return lastBoundary ? lastBoundary.index + lastBoundary[0].length : 0;
 }
 
+function maskSourceCitations(candidate) {
+  const blank = (match) => match.replace(/[^\n]/g, ' ');
+  const sourcePath = String.raw`(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]+`;
+  return candidate
+    .replace(new RegExp(`\\([^)]*${sourcePath}[^)]*\\)`, 'g'), blank)
+    .replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePath}\\s*,`, 'gi'), blank)
+    .replace(new RegExp(sourcePath, 'g'), blank);
+}
+
 function isNegatedPredicate(prefix) {
-  const withoutSourceCitations = prefix
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ');
-  return /\b(?:does\s+not|doesn['’]t|will\s+not|is\s+not|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
+  const withoutSourceCitations = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ');
+  return /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|is\s+not|isn['’]t|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
 }
 
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
-  const passiveAfterPath = new RegExp(`${adminPath}[^.!?;\\n]{0,100}\\b(?:is|are)\\s+(?!not\\b|never\\b|n['’]t\\b)(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w-]+\\s+)?middleware\\b`, 'i');
-  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w-]+\\s+)?middleware\\b[^.!?;\\n]{0,100}${adminPath}`, 'i');
-  if (passiveAfterPath.test(normalized) || passiveBeforePath.test(normalized)) return [rule.message];
+  const passiveAfterPath = new RegExp(`${adminPath}[^.!?;\\n]{0,100}\\b(?:(?:is|are|was|were)\\s+)?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w.-]+\\s+)*middleware\\b`, 'gi');
+  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w.-]+\\s+)*middleware\\b[^.!?;\\n]{0,100}${adminPath}`, 'i');
+  for (const passive of normalized.matchAll(passiveAfterPath)) {
+    const prefix = normalized.slice(sentenceStart(normalized, passive.index), passive.index);
+    if (!/\b(?:is|are|was|were)\s+(?:not|never|n['’]t)\b/i.test(passive[0]) && !/\bdo\s+not\s+claim\s*$/i.test(prefix)) return [rule.message];
+  }
+  if (passiveBeforePath.test(normalized)) return [rule.message];
 
   const predicates = [...normalized.matchAll(/\b(protect(?:s|ing)?|guard(?:s|ing)?|handle(?:s|ing)?)\b/gi)];
   for (const [predicateIndex, predicate] of predicates.entries()) {
@@ -475,7 +489,8 @@ function middlewareRouteViolations(candidate, _context, rule) {
       : sentenceStart(normalized, predicate.index);
     if (isNegatedPredicate(normalized.slice(priorPredicateEnd, predicate.index))) continue;
     const start = predicate.index + predicate[0].length;
-    const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, sentenceEnd(normalized, start));
+    const clauseBoundary = boundaryMatches(normalized.slice(start), /[;!?:—–]|\.(?=\s|$)/g)[0];
+    const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, clauseBoundary ? start + clauseBoundary.index : normalized.length, sentenceEnd(normalized, start));
     const objectSpan = normalized.slice(start, end);
     for (const admin of objectSpan.matchAll(exactAdminPath)) {
       const beforePath = objectSpan.slice(0, admin.index);
@@ -485,15 +500,17 @@ function middlewareRouteViolations(candidate, _context, rule) {
       const isRedirectSubject = beginsIndependentClause && /^\s*(?:page(?:\s+path)?\s+)?(?:308[- ]?)?redirects?\b/i.test(afterPath);
       if (!pathIsNegated && !isRedirectSubject) return [rule.message];
     }
+    if (new RegExp(`^\\s*[:—–]\\s*and\\s+(?:the\\s+)?${adminPath}`, 'i').test(normalized.slice(end))) return [rule.message];
   }
   return [];
 }
 
 function localSubjectPrefix(candidate, verbIndex) {
   const beforeVerb = candidate.slice(0, verbIndex);
+  const boundaryCandidate = maskSourceCitations(beforeVerb);
   const boundaries = [
-    ...beforeVerb.matchAll(/[.!?;,]\s*/g),
-    ...beforeVerb.matchAll(/\s+(?:and|but|while)\s+/gi),
+    ...boundaryCandidate.matchAll(/[.!?;,]\s*/g),
+    ...boundaryCandidate.matchAll(/\s+(?:and|but|while)\s+/gi),
   ];
   const boundary = boundaries.sort((left, right) => left.index - right.index).at(-1);
   return beforeVerb.slice(boundary ? boundary.index + boundary[0].length : 0);
@@ -510,7 +527,7 @@ function soldCounterViolations(candidate, _context, rule) {
     const object = normalized.slice(mutation.index + mutation[0].length);
     if (!soldObject.test(object)) continue;
     const subject = localSubjectPrefix(normalized, mutation.index);
-    const isNegated = /\b(?:does\s+not|doesn['’]t|never|no\s+longer)\s*$/i.test(subject);
+    const isNegated = /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|never|no\s+longer)\s*$/i.test(maskSourceCitations(subject));
     const isEventbriteOccupancy = /\bEventbrite\s+(?:import|importer)\b/i.test(subject);
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
   }
@@ -722,7 +739,7 @@ function continuesWrappedClaim(line, nextLine, rule) {
   const combinedViolations = violations(combined).length;
   return (
     (lineViolations === 0 && nextLineViolations === 0 && combinedViolations > 0) ||
-    (lineViolations > 0 && combinedViolations === 0)
+    ((lineViolations > 0 || nextLineViolations > 0) && combinedViolations === 0)
   );
 }
 
@@ -735,6 +752,8 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
     for (const rule of rules) {
       const exempt = rule.exempt ?? isExempt;
       if (honorExemptions && exempt(normalizedLine)) continue;
+      const previousLine = normalizeMarkdown(lines[index - 1] ?? '');
+      if (index > 0 && matchesPattern(rule, `${previousLine} ${normalizedLine}`) && rule.continues?.(previousLine, normalizedLine, rule)) continue;
 
       const combined = `${normalizedLine} ${nextLine}`;
       const lineMatches = matchesPattern(rule, normalizedLine);
