@@ -550,4 +550,5 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261201144023_dsar_copied_identity_parent_indexes_4",
   "20261201144024_dsar_copied_identity_parent_indexes_5",
   "20261201144025_dsar_copied_identity_parent_indexes_6",
+  "20261203150041_rehearsal_probe_8",
 ] as const;
