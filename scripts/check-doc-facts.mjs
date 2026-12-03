@@ -184,8 +184,9 @@ export const RULES = [
   },
   {
     id: 'schema-sold-counter',
-    pattern: /`?sold`?.{0,80}\bincremented on purchase\b|\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b.{0,100}(?:`?TicketType`?\s*(?:\?\s*)?(?:\.\s*`?sold`?|\[\s*["']?sold["']?\s*\])|(?:the\s+)?ticket(?:['’]s)?\s+\(?`?sold`?\)?\s+(?:counts?|counters?)|(?:the\s+)?sold\s+(?:counts?|counters?)\s+on\s+(?:the\s+)?ticket)/i,
+    pattern: /`?sold`?.{0,80}\bincremented on purchase\b|\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b.{0,100}(?:(?:(?:a|the|our|each|that|corresponding)\s+)?(?:[\w-]+\s+)?`?TicketType`?\s*(?:\?\s*)?(?:\.\s*(?:`?sold`?|\[\s*["']?sold["']?\s*\])|\[\s*["']?sold["']?\s*\])|(?:(?:a|the|our|each|that|corresponding)\s+)?(?:[\w-]+\s+)?ticket(?:['’]s)?\s+\(?`?sold`?\)?\s+(?:counts?|counters?)|(?:the\s+)?sold\s+(?:counts?|counters?)\s+on\s+(?:the\s+)?ticket)/i,
     exempt: neverExempt,
+    continues: continuesWrappedClaim,
     violations: soldCounterViolations,
     message: 'TicketType.sold records imported Eventbrite occupancy and is not an application purchase counter.',
   },
@@ -213,7 +214,7 @@ export const RULES = [
   {
     id: 'documentation-middleware-routes',
     continues: continuesWrappedClaim,
-    pattern: /\bmiddleware\b.{0,260}(?<![\w/])\/admin(?![\w/])|(?<![\w/])\/admin(?![\w/]).{0,160}\bmiddleware\b/i,
+    pattern: /\bmiddleware\b.{0,260}(?<![\w/])\/admin(?!\w)|(?<![\w/])\/admin(?!\w).{0,160}\bmiddleware\b/i,
     exempt: neverExempt,
     violations: middlewareRouteViolations,
     message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',
@@ -439,25 +440,50 @@ function splitTopLevelClauses(candidate) {
   return clauses.filter(Boolean);
 }
 
-const exactAdminPath = /(?<![\w/])\/admin(?![\w/])/gi;
+const exactAdminPath = /(?<![\w/])\/admin(?!\w)/gi;
+
+function sentenceEnd(candidate, start) {
+  const boundary = /[;!?]|\.(?=\s|$)/g;
+  boundary.lastIndex = start;
+  return boundary.exec(candidate)?.index ?? candidate.length;
+}
+
+function sentenceStart(candidate, end) {
+  const boundaries = [...candidate.slice(0, end).matchAll(/[;!?]|\.(?=\s|$)/g)];
+  const lastBoundary = boundaries.at(-1);
+  return lastBoundary ? lastBoundary.index + lastBoundary[0].length : 0;
+}
+
+function isNegatedPredicate(prefix) {
+  const withoutSourceCitations = prefix
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ');
+  return /\b(?:does\s+not|doesn['’]t|will\s+not|is\s+not|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
+}
 
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
-  const passiveClaim = /(?<![\w/])\/admin(?![\w/])[^.!?;\n]{0,100}\b(?:is|are)\s+(?!not\b|never\b)(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i;
-  if (passiveClaim.test(normalized)) return [rule.message];
+  const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
+  const passiveAfterPath = new RegExp(`${adminPath}[^.!?;\\n]{0,100}\\b(?:is|are)\\s+(?!not\\b|never\\b|n['’]t\\b)(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w-]+\\s+)?middleware\\b`, 'i');
+  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w-]+\\s+)?middleware\\b[^.!?;\\n]{0,100}${adminPath}`, 'i');
+  if (passiveAfterPath.test(normalized) || passiveBeforePath.test(normalized)) return [rule.message];
 
-  const predicates = [...normalized.matchAll(/\b(?:(does\s+not|doesn't|never|no\s+longer)\s+)?(protects?|guards?|handles?)\b/gi)];
+  const predicates = [...normalized.matchAll(/\b(protect(?:s|ing)?|guard(?:s|ing)?|handle(?:s|ing)?)\b/gi)];
   for (const [predicateIndex, predicate] of predicates.entries()) {
-    if (predicate[1]) continue;
+    const priorPredicateEnd = predicateIndex > 0
+      ? predicates[predicateIndex - 1].index + predicates[predicateIndex - 1][0].length
+      : sentenceStart(normalized, predicate.index);
+    if (isNegatedPredicate(normalized.slice(priorPredicateEnd, predicate.index))) continue;
     const start = predicate.index + predicate[0].length;
-    const end = predicates[predicateIndex + 1]?.index ?? normalized.length;
+    const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, sentenceEnd(normalized, start));
     const objectSpan = normalized.slice(start, end);
     for (const admin of objectSpan.matchAll(exactAdminPath)) {
       const beforePath = objectSpan.slice(0, admin.index);
       const afterPath = objectSpan.slice(admin.index + admin[0].length);
-      const pathIsNegated = /\bnot\s*`?\s*$/i.test(beforePath);
-      const pathStartsRedirectClause = /^\s*(?:page(?:\s+path)?\s+)?(?:308[- ]?)?redirects?\b/i.test(afterPath);
-      if (!pathIsNegated && !pathStartsRedirectClause) return [rule.message];
+      const pathIsNegated = /\bnot\s+(?:the\s+)?$/i.test(beforePath);
+      const beginsIndependentClause = /(?:\bwhile|\bbut|\band|,\s*and)\s+(?:the\s+)?$/i.test(beforePath);
+      const isRedirectSubject = beginsIndependentClause && /^\s*(?:page(?:\s+path)?\s+)?(?:308[- ]?)?redirects?\b/i.test(afterPath);
+      if (!pathIsNegated && !isRedirectSubject) return [rule.message];
     }
   }
   return [];
@@ -476,14 +502,15 @@ function localSubjectPrefix(candidate, verbIndex) {
 function soldCounterViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const passiveClaims = [...normalized.matchAll(/\bsold\b([^.!?;\n]{0,50}?)\bincremented\s+on\s+purchase\b/gi)];
-  if (passiveClaims.some((claim) => !/\b(?:(?:is|was)\s+)?(?:not|never)\s+$/i.test(claim[1]))) return [rule.message];
+  if (passiveClaims.some((claim) => !/\b(?:(?:is|was)\s+(?:not|never)|(?:is|was)n['’]t)\s+$/i.test(claim[1]))) return [rule.message];
 
-  const soldObject = /^(?:\s+(?:the\s+)?TicketType\s*(?:\?\s*)?(?:\.\s*sold\b|\[\s*["']?sold["']?\s*\])(?:\s+field\b)?|\s+(?:the\s+)?ticket(?:['’]s)?\s+\(?sold\)?\s+(?:counts?|counters?)\b|\s+(?:the\s+)?sold\s+(?:counts?|counters?)\s+on\s+(?:the\s+)?ticket\b)/i;
+  const determinerAndDescriptor = String.raw`(?:(?:a|the|our|each|that|corresponding)\s+)?(?:[\w-]+\s+)?`;
+  const soldObject = new RegExp(`^(?:\\s+${determinerAndDescriptor}TicketType\\s*(?:\\?\\s*)?(?:\\.\\s*(?:sold\\b|\\[\\s*["']?sold["']?\\s*\\])|\\[\\s*["']?sold["']?\\s*\\])(?:\\s+(?:field|value)\\b)?|\\s+${determinerAndDescriptor}ticket(?:['’]s)?\\s+\\(?sold\\)?\\s+(?:counts?|counters?)\\b|\\s+(?:the\\s+)?sold\\s+(?:counts?|counters?)\\s+on\\s+(?:the\\s+)?ticket\\b)`, 'i');
   for (const mutation of normalized.matchAll(/\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b/gi)) {
     const object = normalized.slice(mutation.index + mutation[0].length);
     if (!soldObject.test(object)) continue;
     const subject = localSubjectPrefix(normalized, mutation.index);
-    const isNegated = /\b(?:does\s+not|doesn't|never|no\s+longer)\s*$/i.test(subject);
+    const isNegated = /\b(?:does\s+not|doesn['’]t|never|no\s+longer)\s*$/i.test(subject);
     const isEventbriteOccupancy = /\bEventbrite\s+(?:import|importer)\b/i.test(subject);
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
   }
@@ -567,7 +594,9 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
   const ownershipCandidates = [
     ...appositiveVariants(normalizedCandidate),
     normalizedCandidate.replace(/[()]/g, ',').replace(/[–—]/g, ','),
-    normalizedCandidate.replace(/\((?![^()]*\b(?:handles?|owns?|runs?|scheduled|crons?)\b)[^()]*\)/gi, ' '),
+    normalizedCandidate.replace(/\(([^()]*)\)/g, (parenthetical, content) =>
+      /\b(?:not|except|only|doesn['’]t|isn['’]t|aren['’]t)\b/i.test(content) ? parenthetical : ' '
+    ),
     normalizedCandidate.replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' '),
   ];
   const ownershipClauses = ownershipCandidates.flatMap((ownershipCandidate) =>
@@ -580,6 +609,8 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
     );
     const corrected = (
       /\bnot all\b[^.;\n]{0,100}\bInngest\b/i.test(clause) ||
+      /\ball (?:scheduled (?:work|jobs?)|crons?)\b[^.;\n]{0,40}\bexcept\b[^.;\n]{0,40}\bInngest\b/i.test(clause) ||
+      /\ball (?:scheduled (?:work|jobs?)|crons?)\b\s*\(\s*(?:is|are)\s+not\s*\)[^.;\n]{0,30}\bInngest\b/i.test(clause) ||
       /\bInngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b/i.test(clause) ||
       /\ball (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest\b/i.test(clause)
     );
@@ -680,9 +711,13 @@ function matchesPattern(rule, candidate) {
 
 function continuesWrappedClaim(line, nextLine, rule) {
   const combined = `${line} ${nextLine}`;
-  const lineViolations = defaultViolations(rule, line).length;
-  const nextLineViolations = defaultViolations(rule, nextLine).length;
-  const combinedViolations = defaultViolations(rule, combined).length;
+  const violations = (candidate) => {
+    if (!matchesPattern(rule, candidate)) return [];
+    return rule.violations?.(candidate, {}, rule) ?? defaultViolations(rule, candidate);
+  };
+  const lineViolations = violations(line).length;
+  const nextLineViolations = violations(nextLine).length;
+  const combinedViolations = violations(combined).length;
   return (
     (lineViolations === 0 && nextLineViolations === 0 && combinedViolations > 0) ||
     (lineViolations > 0 && combinedViolations === 0)
