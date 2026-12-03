@@ -359,7 +359,7 @@ test("code spans stop at CommonMark block boundaries", () => {
     writeFileSync(fixture, "Press the ` key.\n## `Setup`\n[Setup](#setup)\n");
     assert.doesNotThrow(() => assertSameFileAnchors(root));
     for (const markdown of [
-      "Press the ` key.\n\n[Missing](#missing)\n", "Press the ` key.\n## Later\n`sample` and [Missing](#missing)\n",
+      "Press the ` key.\n\n[Missing](#missing)\n", "Press the ` key.\n## Later\n`sample` and [Missing](#missing)\n", ...["***", "___", "_ _ _", "--", "---"].map((boundary) => `see \`start\n${boundary}\n[Missing](#missing) \``),
     ]) {
       writeFileSync(fixture, markdown);
       assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
@@ -370,13 +370,13 @@ test("code spans stop at CommonMark block boundaries", () => {
 test("indented code masking respects paragraph and list continuation context", () => {
   withTempRoot("conferenceos-public-doc-indented-", (root, fixture) => {
     for (const markdown of [
-      "Paragraph text\n    [Missing](#missing)\n", "1. Step\n    see [Missing](#missing)\n",
+      "Paragraph text\n    [Missing](#missing)\n", "1. Step\n    see [Missing](#missing)\n", ...["## Setup\n    ", "## Setup\n\t", "```md\ncode\n```\n    ", "---\n    ", "> quote\n    ", "Title\n---\n    ", "- item\n        "].map((prefix) => `${prefix}<!-- hidden\n[Missing](#missing)\n## Later`),
     ]) {
       writeFileSync(fixture, markdown);
       assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
     }
     for (const markdown of [
-      "    [Code sample](#missing)\n", "Intro\n\n    [Code sample](#missing)\n", "\t[Code sample](#missing)\n",
+      "    [Code sample](#missing)\n", "Intro\n\n    [Code sample](#missing)\n", "\t[Code sample](#missing)\n", "[Later](#later)\n## Setup\n    <!-- hidden\n## Later\n", "## Setup\n   <!-- hidden\n[Missing](#missing)\n",
     ]) {
       writeFileSync(fixture, markdown);
       assert.doesNotThrow(() => assertSameFileAnchors(root));
