@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import {
+  type EventAccessCookieEnv,
   EVENT_ACCESS_COOKIE_TTL_MS,
   EVENT_ACCESS_RATE_LIMIT_MAX,
   _resetEventAccessRateLimitForTests,
@@ -13,19 +14,27 @@ import {
   eventAccessCookieName,
   eventNeedsPasswordGate,
   hashEventAccessPassword,
-  hasValidEventAccessCookie,
+  hasValidEventAccessCookie as hasValidEventAccessCookieWithHash,
   isPrivateVisibility,
   isPubliclyListedVisibility,
-  issueEventAccessToken,
+  issueEventAccessToken as issueEventAccessTokenWithHash,
   verifyEventAccessPassword,
-  verifyEventAccessToken,
+  verifyEventAccessToken as verifyEventAccessTokenWithHash,
 } from '@/lib/event-access';
+
+import { _resetRateLimitForTests, _setRateLimitBackendForTests, _setRateLimitStoreForTests } from '@/lib/rate-limit';
 
 const ENV = { EVENT_ACCESS_SECRET: 'test-event-access-secret-116' };
 const OTHER_ENV = { EVENT_ACCESS_SECRET: 'different-secret' };
+const HASH = '$2a$10$placeholder';
+// Keep the cookie fixture's password binding in one place.
+const issueEventAccessToken = (slug: string, now: number, env: EventAccessCookieEnv) => issueEventAccessTokenWithHash(slug, HASH, now, env);
+const verifyEventAccessToken = (token: string, slug: string, now: number, env: EventAccessCookieEnv) => verifyEventAccessTokenWithHash(token, slug, HASH, now, env);
+const hasValidEventAccessCookie = (token: string, slug: string, now: number, env: EventAccessCookieEnv) => hasValidEventAccessCookieWithHash(token, slug, HASH, now, env);
 const NOW = Date.parse('2026-07-23T12:00:00.000Z');
 
 describe('event access (#116)', () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     _resetEventAccessRateLimitForTests();
   });
@@ -106,6 +115,7 @@ describe('event access (#116)', () => {
           NODE_ENV: 'production',
         })
       ).toThrow(/EVENT_ACCESS_SECRET/);
+      expect(() => issueEventAccessToken('private-dinner', NOW, { NODE_ENV: 'development' })).not.toThrow();
     });
 
     it('rejects tampered, forged, wrong-secret, and expired tokens', () => {
@@ -199,12 +209,26 @@ describe('event access (#116)', () => {
   });
 
   describe('rate limit', () => {
-    it('blocks after too many attempts in the window', () => {
+    it('blocks after too many attempts in the window', async () => {
+      vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
       const key = 'evt-access:gated:1.2.3.4';
       for (let i = 0; i < EVENT_ACCESS_RATE_LIMIT_MAX; i++) {
-        expect(checkEventAccessRateLimit(key, NOW + i).allowed).toBe(true);
+        expect((await checkEventAccessRateLimit(key, NOW + i)).allowed).toBe(true);
       }
-      expect(checkEventAccessRateLimit(key, NOW + 100).allowed).toBe(false);
+      expect((await checkEventAccessRateLimit(key, NOW + 100)).allowed).toBe(false);
     });
   });
+});
+
+afterEach(() => { _resetRateLimitForTests(); vi.unstubAllEnvs(); });
+it('uses the shared store and fails closed on backend failure (#528)', async () => { vi.stubEnv('RATE_LIMIT_DISABLED', 'false'); _setRateLimitBackendForTests('db');
+  _setRateLimitStoreForTests({ hit: async () => { throw new Error('unavailable'); } });
+  expect((await checkEventAccessRateLimit('gated:192.0.2.1')).allowed).toBe(false);
+});
+it('counts the same event/address across callers while isolating other events (#528)', async () => { vi.stubEnv('RATE_LIMIT_DISABLED', 'false'); const hits = new Map<string, number>();
+  _setRateLimitStoreForTests({ hit: async (key, windowMs, now) => {
+    const count = (hits.get(key) ?? 0) + 1; hits.set(key, count); return { count, resetAt: now + windowMs }; } });
+  for (let i = 0; i < 10; i++) expect((await checkEventAccessRateLimit('one:192.0.2.1')).allowed).toBe(true);
+  expect((await checkEventAccessRateLimit('one:192.0.2.1')).allowed).toBe(false);
+  expect((await checkEventAccessRateLimit('two:192.0.2.1')).allowed).toBe(true); expect(hits.size).toBe(2);
 });
