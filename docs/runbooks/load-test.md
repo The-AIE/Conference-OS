@@ -13,7 +13,7 @@ Related:
 | #10 | Public status page + external uptime monitor (product surface) |
 | #90 | Neon PITR + restore drill (data recovery; not load) |
 | `docs/testing-strategy.md` | Places load under `tests/load/**` with k6 |
-| `docs/FEATURE-BACKLOG.md` B29 | 10k-attendee scale acceptance bar |
+| [`docs/runbooks/scale-acceptance-gate.md`](./scale-acceptance-gate.md) | Scale acceptance criteria and release gate |
 
 ---
 
