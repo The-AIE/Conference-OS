@@ -135,7 +135,7 @@ test("lazy topology and protected reads keep separate configuration boundaries",
   }
 });
 test("public loader rejects malformed installs and accepts fictional topology", () => {
-  const dir = mkdtempSync(join(import.meta.dirname, "../tmp/install-map-"));
+  const dir = mkdtempSync(join(import.meta.dirname, "../.install-map-"));
   const path = join(dir, "map.json");
   try {
     for (const installs of [undefined, null, [], "fictional", 7, false]) {
