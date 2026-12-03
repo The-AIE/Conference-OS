@@ -234,7 +234,6 @@ function markdownColumns(text) {
 function indentationColumns(text) {
   return markdownColumns(text.match(/^[ \t]*/)?.[0] ?? '');
 }
-
 function listItemIndent(line) {
   const match = /^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)/.exec(line);
   return match ? { marker: indentationColumns(match[1]), content: markdownColumns(match[0]) } : null;
@@ -316,7 +315,6 @@ function maskInlineCode(line) {
   }
   return out;
 }
-
 function referenceLineView(line, listContent = 0, maxQuotes = Infinity) {
   let content = line, prefixLength = 0, quoteDepth = 0, match;
   while (quoteDepth < maxQuotes && (match = /^([ \t]*)>[ \t]?/.exec(content))) {
