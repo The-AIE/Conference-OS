@@ -411,3 +411,18 @@ test("release guard: nothing on the public strip list is tracked again", () => {
   assert.ok(lists.superseded.length > 0, "superseded list is empty");
   assert.deepEqual(checkPlan(repoRoot, lists, { rev: "HEAD" }), []);
 });
+
+test("release plan strips every document removed by archive cleanup without matching live review assets", () => {
+  const strip = loadLists().strip;
+  const historicalRenamePaths = [
+    "docs/2026-07-bigger-stuff.md",
+    "docs/archive/2026-07-27/2026-07-bigger-stuff.md",
+  ];
+  const removed = ["docs/archive/2026-07-27/NEXT.md", "docs/archive/2026-07-27/README.md", "docs/archive/2026-07-27/architecture-notes.md", ...historicalRenamePaths, "docs/NEXT.md", "docs/architecture-notes.md", "docs/integrations/luma-checkout.md", "docs/archive/luma-checkout.md", "docs/config-audit.md", "docs/review/528/README.md", "docs/review/528/selected-quote-desktop.png", "docs/review/528/selected-quote-mobile.png"];
+  for (const path of removed) assert.ok(strip.some((entry) => pathMatches(entry, path)), path);
+  for (const path of historicalRenamePaths) {
+    assert.ok(strip.includes(path), `${path} must be a literal strip entry`);
+    assert.ok(historicalBlobIds(repoRoot, path, { rev: "origin/main" }).length > 0, `${path} must exist in public history`);
+  }
+  for (const path of ["docs/review/573/README.md", "docs/review/573/group-desktop.png", "docs/review/573/refund-mobile.png"]) assert.equal(strip.some((entry) => pathMatches(entry, path)), false, path);
+});

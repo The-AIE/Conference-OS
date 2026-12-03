@@ -75,7 +75,7 @@ runtime app path always goes through `src/lib/db.ts`.
 
 ## Related
 
-- Parent scale epic: #70 / FEATURE-BACKLOG B29
+- Scale acceptance criteria: [`docs/runbooks/scale-acceptance-gate.md`](./scale-acceptance-gate.md)
 - Load-test suite: #100
 - Production schema apply: [DEPLOYMENT.md](../DEPLOYMENT.md)
 - Schema change rules: [AGENTS.md](../../AGENTS.md)
