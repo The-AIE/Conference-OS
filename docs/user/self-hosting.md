@@ -365,9 +365,10 @@ requires a matching database stamp, and a stamp never overrides a known
 production host. Vercel Production continues to refuse any disposable stamp.
 
 Supply this value to production-migrate and rehearsal jobs from trusted owner
-configuration before merging the migration to private identifiers. GitHub secrets
-are not automatically exported: the owner must arrange job environment injection.
-This change does not edit those workflows or any hosted configuration.
+configuration. The committed workflows inject the GitHub Actions repository
+secret `CONFERENCEOS_DATABASE_IDENTIFIERS` into trusted jobs; test jobs use the
+fictional inventory. Self-hosted build, runtime and maintenance processes must
+receive their own private inventory through their environment.
 
 For the live hosting-rule check, set `VERCEL_TEAM_ID` (fictional example:
 `team_example`); an absent team refuses before fetch. Configure the existing
