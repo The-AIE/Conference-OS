@@ -2,31 +2,27 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import assert from "node:assert/strict";
-import test from "node:test";
+import assert from "node:assert/strict"; import test from "node:test";
 import { githubSlug, sameFileAnchorErrors } from "./markdown-anchor-contracts.mjs";
 const errors = (markdown) => sameFileAnchorErrors(markdown).map(({ anchor }) => anchor);
 const throwsMissing = (markdown, anchor = "missing") => assert.deepEqual(errors(markdown), [anchor]);
 const passes = (markdown) => assert.deepEqual(errors(markdown), []);
 test("GitHub heading anchors preserve spaces and literal hyphens", () => {
-  passes("## Setup\r\n[Setup](#setup)\r\n");
-  throwsMissing("## Setup\r\n[Broken](#missing)\r\n");
+  passes("## Setup\r\n[Setup](#setup)\r\n"); throwsMissing("## Setup\r\n[Broken](#missing)\r\n");
   for (const [heading, anchor] of [["Adjacent  spaces", "adjacent--spaces"], ["Repeated   spaces", "repeated---spaces"], ["Literal-hyphen heading", "literal-hyphen-heading"], ["Audio & Video", "audio--video"], ["Audio- Video", "audio--video"], ["SECRETS_ENCRYPTION_KEY", "secrets_encryption_key"], ["ERR_AUTH_*", "err_auth_"], ["_Emphasis_ and __strong__", "emphasis-and-strong"]]) assert.equal(githubSlug(heading), anchor);
   assert.notEqual(githubSlug("Audio & Video"), "audio-video"); assert.notEqual(githubSlug("Audio- Video"), "audio-video"); assert.notEqual(githubSlug("SECRETS_ENCRYPTION_KEY"), "secretsencryptionkey");
-  for (const [heading, anchor] of [["`parseBody()`", "parsebody"], ["`__init__`", "__init__"], ["`_id_`", "_id_"], ["__init__", "init"], ["_id_", "id"]]) {
-    assert.equal(githubSlug(heading), anchor); passes(`## ${heading}\n[Valid](#${anchor})`); throwsMissing(`## ${heading}\n[Invalid](#${anchor}-wrong)`, `${anchor}-wrong`);
-  }
+  for (const [heading, anchor] of [["`parseBody()`", "parsebody"], ["`__init__`", "__init__"], ["`_id_`", "_id_"], ["__init__", "init"], ["_id_", "id"]]) { assert.equal(githubSlug(heading), anchor); passes(`## ${heading}\n[Valid](#${anchor})`); throwsMissing(`## ${heading}\n[Invalid](#${anchor}-wrong)`, `${anchor}-wrong`); }
+  for (const [heading, anchor, wrong] of [["`parseBody()` usage", "parsebody-usage", "parsebody---usage"], ["`foo()bar` method", "foobar-method", "foo--bar-method"], ["`foo#bar` method", "foobar-method", "foo-bar-method"], ["`foo<bar` method", "foobar-method", "foo-bar-method"]]) { passes(`## ${heading}\n[Valid](#${anchor})`); throwsMissing(`## ${heading}\n[Invalid](#${wrong})`, wrong); }
 });
 test("GitHub heading extraction follows ATX and Setext structure", () => {
   passes("   ## Setup ##\n[ATX](#setup)\n###\tTabbed heading ###\n[Tabbed](#tabbed-heading)\nSetext title\n============\n[Setext](#setext-title)\n## See [docs](./guide.md)\n[Link](#see-docs)\n## `SECRETS_ENCRYPTION_KEY` and ERR_AUTH_*\n[Under](#secrets_encryption_key-and-err_auth_)");
   throwsMissing("#\nMissing\n[Bare](#missing)"); throwsMissing("## SECRETS_ENCRYPTION_KEY\n[Wrong](#secretsencryptionkey)", "secretsencryptionkey");
-  passes("> ## Quoted heading\n> [Valid](#quoted-heading)\n- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)");
-  throwsMissing("    ## Code heading\n[Missing](#code-heading)", "code-heading");
+  passes("> ## Quoted heading\n> [Valid](#quoted-heading)\n- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)"); passes("- item\n    ## Nested\n[Valid](#nested)\n- outer\n  - inner\n    ## Deep\n[Valid](#deep)");
+  throwsMissing("    ## Code heading\n[Missing](#code-heading)", "code-heading"); throwsMissing("- item\n        ## Code heading\n[Missing](#code-heading)", "code-heading");
   for (const markdown of ["---\ntitle: nope\n---\n[Missing](#title-nope)", "- List item\n---\n[Missing](#list-item)", "***\n---\n[Missing](#missing)", "## ATX\n---\n[Missing](#atx-setext)"]) throwsMissing(markdown, markdown.match(/#([\w-]+)\)$/)[1]);
 });
 test("same-file anchor validation handles duplicate headings per Markdown file", () => {
-  passes("# Setup\n[First](#setup)\n## Setup\n[Second](#setup-1)\n## Setup\n[Third](#setup-2)\n## Setup-1\n[Collision](#setup-1-1)\n## Ordinary unique heading\n[Unique](#ordinary-unique-heading)"); passes("# Setup\n[Fresh first](#setup)\n## Setup\n[Fresh second](#setup-1)");
-  throwsMissing("# Present\n[Missing](#missing)");
+  passes("# Setup\n[First](#setup)\n## Setup\n[Second](#setup-1)\n## Setup\n[Third](#setup-2)\n## Setup-1\n[Collision](#setup-1-1)\n## Ordinary unique heading\n[Unique](#ordinary-unique-heading)"); passes("# Setup\n[Fresh first](#setup)\n## Setup\n[Fresh second](#setup-1)"); throwsMissing("# Present\n[Missing](#missing)");
 });
 test("same-file anchor validation ignores Markdown code and HTML comments", () => {
   passes("# Present\n`[Inline](#placeholder)`\n<!-- [Comment](#comment-placeholder) -->\n[Present](#present)");
@@ -37,18 +33,16 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
   throwsMissing("<!-- don't use ` here --> [Missing](#missing) and `code`");
 });
 test("same-file links handle titles, decoding, references, and autolinks", () => {
-  passes("## Hello world\n[inline](#hello%2Dworld \"title\")\n[reference][id]\n[id]: #hello%2Dworld 'title'\n<#hello%2Dworld>");
-  for (const markdown of ["[inline](#missing \"title\")", "[reference][id]\n[id]: #missing", "<#missing>"]) throwsMissing(markdown);
+  passes("## Hello world\n[inline](#hello%2Dworld \"title\")\n[reference][id]\n[id]: #hello%2Dworld 'title'\n<#hello%2Dworld>"); passes("[text][id]\n\n    [id]: #missing");
+  for (const markdown of ["[inline](#missing \"title\")", "[reference][id]\n[id]: #missing", "<#missing>", "[text][id]\n\n  [id]: #missing", "> [id]: #missing\n\n[text][id]", "- [text][id]\n\n  [id]: #missing"]) throwsMissing(markdown);
 });
 test("indented code masking respects paragraph and list continuation context", () => {
-  for (const markdown of ["Paragraph text\n    [Missing](#missing)", "1. Step\n    see [Missing](#missing)", ...["## Setup\n    ", "## Setup\n\t", "```md\ncode\n```\n    ", "---\n    ", "> quote\n    ", "Title\n---\n    ", "- item\n        "].map((prefix) => `${prefix}<!-- hidden\n[Missing](#missing)\n## Later`)]) throwsMissing(markdown);
-  for (const markdown of ["    [Code](#missing)", "Intro\n\n    [Code](#missing)", "\t[Code](#missing)", "[Later](#later)\n## Setup\n    <!-- hidden\n## Later", "## Setup\n   <!-- hidden\n[Missing](#missing)", "- item\n  ```md\n  [Hidden](#missing)\n  ```"]) passes(markdown);
+  for (const markdown of ["Paragraph text\n    [Missing](#missing)", "1. Step\n    see [Missing](#missing)", ...["## Setup\n    ", "## Setup\n\t", "```md\ncode\n```\n    ", "---\n    ", "> quote\n    ", "Title\n---\n    ", "- item\n        "].map((prefix) => `${prefix}<!-- hidden\n[Missing](#missing)\n## Later`)]) throwsMissing(markdown); throwsMissing("- item\n\n## Setup\n\n    ```\n[Missing](#missing)\n## Later\n[Later](#later)");
+  for (const markdown of ["    [Code](#missing)", "Intro\n\n    [Code](#missing)", "\t[Code](#missing)", "[Later](#later)\n## Setup\n    <!-- hidden\n## Later", "## Setup\n   <!-- hidden\n[Missing](#missing)", "- item\n  ```md\n  [Hidden](#missing)\n  ```", "```md\n[Hidden](#missing)\n```"]) passes(markdown);
   for (const markdown of ["<!-- c -->\n    <!-- hidden\n[Missing](#missing)", "<script>\n</script>\n    <!-- hidden\n[Missing](#missing)", "<!DOCTYPE html>\n    <!-- hidden\n[Missing](#missing)", "<?xml version=\"1\"?>\n    <!-- hidden\n[Missing](#missing)", ">     <!-- hidden\n[Missing](#missing)", "> ```\n> <!-- hidden\n> ```\n> [Missing](#missing)"]) throwsMissing(markdown);
-  passes("[Later](#later)\n## Setup\n    <!-- hidden\n## Later");
-  passes("## Setup\n   <!-- hidden\n[Missing](#missing)");
+  passes("[Later](#later)\n## Setup\n    <!-- hidden\n## Later"); passes("## Setup\n   <!-- hidden\n[Missing](#missing)");
 });
 test("code spans stop at CommonMark block boundaries", () => {
-  for (const html of ["<!-- comment -->", "<script>\n</script>", "<!DOCTYPE html>", "<?xml?>", "<![CDATA[x]]>"]) throwsMissing(`see \`start\n${html}\n[Missing](#missing) \``);
-  for (const boundary of ["***", "___", "_ _ _", "--", "---"]) throwsMissing(`see \`start\n${boundary}\n[Missing](#missing) \``); throwsMissing("Press the ` key.\n\n[Missing](#missing)"); throwsMissing("Press the ` key.\n## Later\n`sample` and [Missing](#missing)");
-  passes("unmatched ` tick\n## Setup\n[Valid](#setup)"); passes("Press the ` key.\n## `Setup`\n[Setup](#setup)");
+  for (const html of ["<!-- comment -->", "<script>\n</script>", "<!DOCTYPE html>", "<?xml?>", "<![CDATA[x]]>"]) throwsMissing(`see \`start\n${html}\n[Missing](#missing) \``); for (const boundary of ["***", "___", "_ _ _", "--", "---"]) throwsMissing(`see \`start\n${boundary}\n[Missing](#missing) \``);
+  throwsMissing("Press the ` key.\n\n[Missing](#missing)"); throwsMissing("Press the ` key.\n## Later\n`sample` and [Missing](#missing)"); throwsMissing("see `start\n| a | b |\n| --- | --- |\n[Missing](#missing) `"); passes("unmatched ` tick\n## Setup\n[Valid](#setup)"); passes("Press the ` key.\n## `Setup`\n[Setup](#setup)");
 });
