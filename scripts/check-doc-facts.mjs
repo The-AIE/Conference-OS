@@ -443,7 +443,7 @@ function splitTopLevelClauses(candidate) {
 const exactAdminPath = /(?<![\w/])\/admin(?!\w)/gi;
 
 function boundaryMatches(candidate, pattern) {
-  return [...candidate.matchAll(pattern)].filter((match) => match[0] !== '.' || !/(?:\be\.g|\bi\.e)\.$/i.test(candidate.slice(0, match.index + 1)));
+  return [...candidate.matchAll(pattern)].filter((match) => match[0] !== '.' || !/(?:\be\.g|\bi\.e|\betc|\beg)\.$/i.test(candidate.slice(0, match.index + 1)));
 }
 
 function sentenceEnd(candidate, start) {
@@ -470,17 +470,22 @@ function isNegatedPredicate(prefix) {
   const withoutSourceCitations = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ');
   return /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|is\s+not|isn['’]t|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
 }
-
+function isRemovalClause(prefix, suffix = '') { const boundary = [...prefix.matchAll(/(?:\s--?\s|[:—–])/g)].at(-1); return Boolean(boundary && /\b(?:no\s+longer|not|never)\b|\bretired\b.*\bremoved\b|\b(?:is|are|was|were)\s+(?:removed|retired)\b/i.test(`${prefix.slice(boundary.index + boundary[0].length)} /admin ${suffix}`)); }
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
-  const passiveAfterPath = new RegExp(`${adminPath}[^.!?;\\n]{0,100}\\b(?:(?:is|are|was|were)\\s+)?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w.-]+\\s+)*middleware\\b`, 'gi');
-  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?(?:[\\w.-]+\\s+)*middleware\\b[^.!?;\\n]{0,100}${adminPath}`, 'i');
+  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}[^.!?;\\n]{0,100}\\b(?:(?:is|are|was|were)(?:\\s+(?:not|never)|n['’]t)?\\s+)?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
+  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b[^.!?;,\\n]{0,100}${adminPath}`, 'gi');
   for (const passive of normalized.matchAll(passiveAfterPath)) {
-    const prefix = normalized.slice(sentenceStart(normalized, passive.index), passive.index);
-    if (!/\b(?:is|are|was|were)\s+(?:not|never|n['’]t)\b/i.test(passive[0]) && !/\bdo\s+not\s+claim\s*$/i.test(prefix)) return [rule.message];
+    const prefix = normalized.slice(sentenceStart(normalized, passive.index), passive.index); const isNegated = /\b(?:is|are|was|were)(?:\s+(?:not|never)|n['’]t)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
+    const isProhibited = /\b(?:do\s+not|don['’]t)\s+claim\s+(?:(?:that\s+)?the\s+|that\s+)?$/i.test(prefix);
+    if (!isNegated && !isProhibited) return [rule.message];
   }
-  if (passiveBeforePath.test(normalized)) return [rule.message];
+  for (const passive of normalized.matchAll(passiveBeforePath)) {
+    const predicatePrefix = localSubjectPrefix(normalized, passive.index); const pathIndex = passive[0].search(new RegExp(adminPath, 'i')); const beforePath = passive[0].slice(0, pathIndex);
+    const isNegated = /\b(?:is|are|was|were)(?:\s+(?:not|never)|n['’]t)\s*$/i.test(predicatePrefix) || /\bnot\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = /\b(?:do\s+not|don['’]t)\s+claim\b/i.test(predicatePrefix);
+    if (!isNegated && !isProhibited && !isRemovalClause(beforePath, normalized.slice(passive.index + pathIndex + '/admin'.length, sentenceEnd(normalized, passive.index)))) return [rule.message];
+  }
 
   const predicates = [...normalized.matchAll(/\b(protect(?:s|ing)?|guard(?:s|ing)?|handle(?:s|ing)?)\b/gi)];
   for (const [predicateIndex, predicate] of predicates.entries()) {
@@ -489,8 +494,7 @@ function middlewareRouteViolations(candidate, _context, rule) {
       : sentenceStart(normalized, predicate.index);
     if (isNegatedPredicate(normalized.slice(priorPredicateEnd, predicate.index))) continue;
     const start = predicate.index + predicate[0].length;
-    const clauseBoundary = boundaryMatches(normalized.slice(start), /[;!?:—–]|\.(?=\s|$)/g)[0];
-    const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, clauseBoundary ? start + clauseBoundary.index : normalized.length, sentenceEnd(normalized, start));
+    const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, sentenceEnd(normalized, start));
     const objectSpan = normalized.slice(start, end);
     for (const admin of objectSpan.matchAll(exactAdminPath)) {
       const beforePath = objectSpan.slice(0, admin.index);
@@ -498,9 +502,8 @@ function middlewareRouteViolations(candidate, _context, rule) {
       const pathIsNegated = /\bnot\s+(?:the\s+)?$/i.test(beforePath);
       const beginsIndependentClause = /(?:\bwhile|\bbut|\band|,\s*and)\s+(?:the\s+)?$/i.test(beforePath);
       const isRedirectSubject = beginsIndependentClause && /^\s*(?:page(?:\s+path)?\s+)?(?:308[- ]?)?redirects?\b/i.test(afterPath);
-      if (!pathIsNegated && !isRedirectSubject) return [rule.message];
+      if (!pathIsNegated && !isRedirectSubject && !isRemovalClause(beforePath, afterPath)) return [rule.message];
     }
-    if (new RegExp(`^\\s*[:—–]\\s*and\\s+(?:the\\s+)?${adminPath}`, 'i').test(normalized.slice(end))) return [rule.message];
   }
   return [];
 }
@@ -528,7 +531,7 @@ function soldCounterViolations(candidate, _context, rule) {
     if (!soldObject.test(object)) continue;
     const subject = localSubjectPrefix(normalized, mutation.index);
     const isNegated = /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|never|no\s+longer)\s*$/i.test(maskSourceCitations(subject));
-    const isEventbriteOccupancy = /\bEventbrite\s+(?:import|importer)\b/i.test(subject);
+    const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?(?:\s+[\w.-]+)*\s+import(?:er)?\b(?:\s+in)?\s*$/i.test(maskSourceCitations(subject));
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
   }
   return [];
