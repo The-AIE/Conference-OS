@@ -103,8 +103,8 @@ function extractDatabaseHostname(databaseUrl) {
 }
 
 /**
- * True when hostname is the canonical shared Mercury production Neon endpoint
- * (docs/DEPLOYMENT.md). Substring match covers pooler hosts
+ * True when hostname matches the canonical production fingerprint loaded from
+ * config/install-database-map.json. Substring match covers pooler hosts
  * (`ep-…-pooler.…`).
  *
  * @param {string | null | undefined} host

@@ -9,9 +9,8 @@ When two sources disagree, believe them in this order:
 
 1. **Executable code.** `scripts/`, `.github/workflows/`, `package.json`,
    `prisma/`, `src/`. If a doc contradicts the code, the doc is wrong.
-2. **Generated artifacts.** `docs/STATUS.md` (`npm run status`), the organizer
-   nav registry, the report registry. These are derived from code and are
-   regenerated; do not hand-edit them.
+2. **Generated artifacts.** The organizer navigation and report registries are
+   derived from code and must be regenerated rather than hand-edited.
 3. **`.env.example`** for the environment contract, backed by the registry in
    `scripts/bootstrap.ts`.
 4. **Hand-written prose** — everything else in this directory.
@@ -27,12 +26,10 @@ suspect.
 
 ## Issue numbers in this tree
 
-ConferenceOS was developed in a private tracker before this repository was
-published. Issue and pull request numbers written in docs, code comments,
-commit messages, and test names before November 12, 2026 (for example
-"issue #89" or "#1348") refer to that pre-publication tracker. They are
-historical provenance, not links: the same numbers in this repository's
-tracker are unrelated items. New references point at this repository.
+Issue and pull-request numbers written before November 12, 2026 are identifiers
+from the pre-publication private tracker and must not be linked to unrelated
+same-number public items. References written on or after that date identify this
+repository's public tracker; use a full URL when the prose intends a clickable link.
 
 ## Where to go
 
@@ -42,7 +39,7 @@ tracker are unrelated items. New references point at this repository.
 | Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
 | How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
-| How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md) |
+| How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md), retained as project history; future disposition is tracked in [issue #540](https://github.com/The-AIE/Conference-OS/issues/540) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
 | Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |
@@ -65,19 +62,12 @@ tracker are unrelated items. New references point at this repository.
 | Everything else operational | [`runbooks/`](./runbooks/) |
 
 ### Planning
-`docs/BACKLOG.md` and GitHub issues are the live plan. `docs/STATUS.md` is
-generated. `docs/MILESTONES.md` is the historical phase view from the
-pre-publication tracker. Triage open issues by
-**decision** (build / park / decline / needs-decision), not only by
-implementation: [`runbooks/backlog-triage.md`](./runbooks/backlog-triage.md)
-(#777).
 
-**Owner-gated launch configuration** — keys, DNS, env vars, workflow dispatches,
-and the decisions behind them — is not an issue queue (Mark, 2026-08-17).
-Those tasks cannot be merged and are blocked on the owner rather than on review
-capacity, so keeping them in the issue queue overstated the milestone. Code work
-stays on GitHub issues and PRs. A single customer's launch checklist is not
-kept in this tree.
+Use the repository's GitHub issues and milestones for current work. The short
+[`BACKLOG.md`](./BACKLOG.md) and [`MILESTONES.md`](./MILESTONES.md) pages explain
+that policy without duplicating live tracker state. `npm run status` prints a
+current report when authenticated GitHub access is available; it is not a
+committed status ledger.
 
 ## Facts that are settled, so nothing should contradict them
 
@@ -86,9 +76,8 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 
 | Question | Answer | Proof |
 |---|---|---|
-| How does schema reach a deployed environment? | `prisma migrate deploy`, from committed `prisma/migrations/` | `scripts/build.mjs` |
+| How does schema reach a deployed environment? | Eligible nonproduction builds may run `prisma migrate deploy` from committed `prisma/migrations/`; protected production hosts never migrate during builds and use the reviewed `production-migrate` workflow | `scripts/build.mjs`, `.github/workflows/production-migrate.yml` |
 | Is `prisma db push` ever correct here? | **No.** Never reintroduce it | `scripts/build.mjs` (comment above the apply call) |
-| How do deployments apply schema changes? | `prisma migrate deploy` of the committed history. The push-based path was retired before publication (pre-publication #89) | `scripts/build.mjs` |
 | Which database? | Neon Postgres, pooled, `sslmode=require`. Not Supabase | `.env.example` |
 | What port does `npm run dev` use? | **3111** | `package.json` |
 | What is the admin route prefix? | `/organizer`. `/admin` 308-redirects | `next.config.ts` |
@@ -102,9 +91,8 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 | Where is the developer API contract? | `docs/api/` + `src/lib/api-surface.ts` + `GET /api/docs?manifest=openapi` | issue #724 |
 | Where is the canonical checkout? | Machine-local; run `git rev-parse --show-toplevel` | — |
 
-## Archive
+## Historical documents
 
-Superseded product docs move to `docs/archive/<date>/` with their content intact.
-They are not authoritative — nothing outside the archive should link to them
-for a current fact. A note whose content is one customer's production operations
-is removed from this tree rather than rewritten as if it were another tenant.
+Superseded plans, status logs, and operator notes are removed from the public
+tree. Git history already records prior versions; current documentation should
+describe behavior a contributor or self-hoster can verify today.

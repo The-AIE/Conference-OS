@@ -57,10 +57,20 @@ docs/agent-harness.md
 docs/agent-reference.md
 docs/archive/2026-07-27/agent-wave-1.md
 docs/archive/2026-07-27/handoff-2026-07-23-grok-fanout.md
+docs/archive/2026-07-27/NEXT.md
+docs/archive/2026-07-27/README.md
+docs/archive/2026-07-27/architecture-notes.md
+docs/archive/2026-07-27/2026-07-bigger-stuff.md
 # ...and their paths before the 2026-07-27 archive move
 docs/agent-wave-1.md
 docs/handoff-2026-07-23-grok-fanout.md
+docs/NEXT.md
+docs/architecture-notes.md
+docs/2026-07-bigger-stuff.md
 docs/archive/2026-07-30/
+docs/integrations/luma-checkout.md
+docs/archive/luma-checkout.md
+docs/config-audit.md
 docs/concurrent-agents.md
 docs/fleet-board.md
 docs/fleet-memory.md
@@ -70,6 +80,9 @@ docs/runbooks/agent-efficiency.md
 docs/runbooks/agent-qa-playbook.md
 docs/runbooks/merge-cadence.md
 docs/runbooks/three-role-pr-workflow.md
+docs/review/528/README.md
+docs/review/528/selected-quote-desktop.png
+docs/review/528/selected-quote-mobile.png
 plugins/conference-os-dev/
 spec-review.log
 docs/case-study-assets/ai-delivery-loop.svg

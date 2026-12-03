@@ -17,8 +17,7 @@ name: Preview deploy smoke
 #   default-branch YAML, so a PR cannot run branch-authored workflow YAML
 #   with VERCEL_AUTOMATION_BYPASS_SECRET. Harness changes are therefore
 #   only provable post-merge, on the first Preview deployment after
-#   landing — accepted under advisory-first doctrine
-#   (The-AIE/the-gibson#210).
+#   landing — accepted as an advisory rollout.
 #
 # Soft-launch (first week):
 #   This check is intentionally NOT added to branch-protection required

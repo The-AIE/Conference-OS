@@ -123,6 +123,8 @@ const paramsFor = (slug: string) => ({
 });
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
   vi.clearAllMocks();
   _resetRateLimitForTests();
   mocks.assertNotBot.mockResolvedValue({ ok: true });

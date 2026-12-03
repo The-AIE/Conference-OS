@@ -10,18 +10,18 @@
  * children (scoped to its id) and repopulates. Money is integer cents.
  *
  * Theme: a fictional COMPLETED two-day practitioner conference held on the
- * International Space Station (ISS) — produced under the Space Jam site brand
+ * Lanternwake Orbital Habitat (Lanternwake) — produced under the Space Jam site brand
  * as a past archive event. Substance-first program (ops, systems, reliability),
  * tiny rooms (the joke), sold-out headcount of ~2,900. All people, companies,
  * and sponsors are original fiction.
  *
- * Populates: ISS venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
+ * Populates: Lanternwake venue (resolve-or-create) + 11 rooms, 6 tracks, ~14 published
  * sessions with SessionSpeakers, ticket types (sold-out story), a sample of
  * checked-in registrations for the completed-event check-in / no-show story,
  * event-scoped sponsor tiers + EventSponsors, a few session recaps/reviews
  * for the recap page, conference-level EventReview social proof, event-scoped
- * EventMember ACL (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Cupola
- * reception aboard the ISS — no mapsUrl), and a resolved Sponsors-queue
+ * EventMember ACL (OWNER/ADMIN/REVIEWER), one published OffsiteEvent (Starwell
+ * reception aboard the Lanternwake — no mapsUrl), and a resolved Sponsors-queue
  * SupportCase plus the shared UnroutedInboundEmail row for the cross-event
  * Sponsors inbox (#1798 / #1745).
  *
@@ -47,6 +47,7 @@
 // as a parameter, but constructing one now goes through the factory (Prisma 7
 // requires a driver adapter, so `new PrismaClient()` throws).
 import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
+import { isMainModule } from "./lib/is-main.mjs";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   DISPOSABLE_STAMP_HINT,
@@ -61,7 +62,7 @@ import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 import { makeSeedBatch } from "./seed-batch";
 import { seedOrbitalSummitSponsorsInbox } from "./lib/seed-sponsors-inbox";
 
-// ─── Prod host guard (B-5 — same pattern as scripts/seed-rcc-booths.ts) ─
+// ─── Prod host guard (B-5 — same pattern as scripts/seed-orbital-booths.ts) ─
 // This script is destructive for its event's children. Refuse every host in
 // the canonical protected list (the install map and private operator identifiers) unless
 // the operator explicitly opts in with SEED_FORCE=1.
@@ -112,7 +113,7 @@ export function assertNotProductionDatabase(
 
 const EVENT_SLUG = "orbital-summit-2026" as const;
 const EVENT_NAME = "Orbital Summit 2026";
-const VENUE_NAME = "International Space Station";
+const VENUE_NAME = "Lanternwake Orbital Habitat";
 
 // March 12–13 2026 (past relative to 2026-07-26). UTC for LEO honesty.
 const DAY1 = "2026-03-12";
@@ -210,80 +211,80 @@ type RoomSeed = {
 
 const ROOMS: RoomSeed[] = [
   {
-    name: "Cupola Observation Dome",
+    name: "Starwell Observation Dome",
     capacity: 12,
     softCapacity: 15,
     roomType: "KEYNOTE",
     notes: "Seats 12, standing room for 3.",
-    floor: "Cupola",
+    floor: "Starwell",
   },
   {
-    name: "Destiny Lab",
+    name: "Lumenweave Lab",
     capacity: 8,
     roomType: "WORKSHOP",
     notes: "Bench space for hands-on modules. Bring a tether.",
-    floor: "US Lab",
+    floor: "Lumen Deck",
   },
   {
-    name: "Harmony Node",
+    name: "Morrow Junction",
     capacity: 10,
     roomType: "BREAKOUT",
-    floor: "Node 2",
+    floor: "Morrow Deck",
   },
   {
-    name: "Unity Node",
+    name: "Tangle Junction",
     capacity: 10,
     roomType: "BREAKOUT",
-    floor: "Node 1",
+    floor: "Tangle Deck",
   },
   {
-    name: "Columbus Module",
+    name: "Driftglass Lounge",
     capacity: 14,
     roomType: "NETWORKING",
     notes: "Sponsor lounge",
-    floor: "Columbus",
+    floor: "Driftglass",
   },
   {
-    name: "Kibō Porch",
+    name: "Emberwake Porch",
     capacity: 8,
     roomType: "NETWORKING",
     notes: "Outdoor terrace. No atmosphere.",
-    floor: "JEM EF",
+    floor: "Ember Deck",
   },
   {
-    name: "Cygnus Cargo Bay",
+    name: "Cloudspindle Cargo Bay",
     capacity: 20,
     roomType: "EXPO",
     notes: "Exhibits in soft stowage. Mind the hatch.",
     floor: "Cargo",
   },
   {
-    name: "Zvezda Galley",
+    name: "Glowgrain Galley",
     capacity: 6,
     roomType: "NETWORKING",
     notes: "Coffee, recycled.",
-    floor: "Service Module",
+    floor: "Glowgrain Deck",
   },
   {
-    name: "Quest Airlock",
+    name: "Farstep Airlock",
     capacity: 6,
     roomType: "BREAKOUT",
     notes: "Overflow seating. BYO suit.",
-    floor: "Quest",
+    floor: "Farstep",
   },
   {
-    name: "COLBERT Treadmill Nook",
+    name: "Softstep Exercise Nook",
     capacity: 4,
     roomType: "NETWORKING",
     notes: "The hallway track, literally.",
-    floor: "Tranquility",
+    floor: "Stillwater Annex",
   },
   {
-    name: "Tranquility",
+    name: "Stillwater Annex",
     capacity: 4,
     roomType: "REGISTRATION",
     notes: "The one with the toilet in it.",
-    floor: "Node 3",
+    floor: "Stillwater Deck",
   },
 ];
 
@@ -346,7 +347,7 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Osculating Systems",
     bio: "Builds closed-loop ops stacks for programs that cannot 'open another ballroom.' Former flight-software lead; allergic to slideware without a fault tree.",
     xHandle: "@SeraVossOrbital",
-    linkedinUrl: "https://linkedin.com/in/sera-voss-demo",
+    linkedinUrl: "https://example.org/profiles/sera-voss-demo",
   },
   kai: {
     name: "Kai Morrow",
@@ -354,14 +355,14 @@ const SPEAKERS: Record<string, Speaker> = {
     company: "Deorbit Systems",
     bio: "Runs end-of-life planning for hardware that outlives its schedule. Speaks in budgets, mass limits, and honest contingency tables.",
     xHandle: "@KaiMorrow",
-    linkedinUrl: "https://linkedin.com/in/kai-morrow-demo",
+    linkedinUrl: "https://example.org/profiles/kai-morrow-demo",
   },
   lina: {
     name: "Lina Okoye",
     title: "Head of Thermal Systems",
     company: "Vacuum Dynamics",
     bio: "Keeps heat where it belongs when the audience is twelve people and the projector is a heat source. Writes runbooks operators actually open.",
-    linkedinUrl: "https://linkedin.com/in/lina-okoye-demo",
+    linkedinUrl: "https://example.org/profiles/lina-okoye-demo",
   },
   jonas: {
     name: "Jonas Kestrel",
@@ -375,7 +376,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Staff Data Scientist",
     company: "Kuiper Analytics",
     bio: "Turns sparse telemetry into decisions without inventing confidence. Prefers calibration over dashboards that smile.",
-    linkedinUrl: "https://linkedin.com/in/mira-solis-demo",
+    linkedinUrl: "https://example.org/profiles/mira-solis-demo",
   },
   theo: {
     name: "Theo Brandt",
@@ -389,7 +390,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "VP Infrastructure",
     company: "Apogee Cloud",
     bio: "Designs ground segments that degrade gracefully when the path to orbit is a queue, not a guarantee.",
-    linkedinUrl: "https://linkedin.com/in/anya-cruz-demo",
+    linkedinUrl: "https://example.org/profiles/anya-cruz-demo",
   },
   reed: {
     name: "Reed Calder",
@@ -403,7 +404,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Ops Lead, Cargo Programs",
     company: "Northstar Freight",
     bio: "Sequences stowage and late swaps when every kilogram is negotiated. Laughs at 'just ship another pallet.'",
-    linkedinUrl: "https://linkedin.com/in/priya-nadir-demo",
+    linkedinUrl: "https://example.org/profiles/priya-nadir-demo",
   },
   ellis: {
     name: "Ellis Quinn",
@@ -417,7 +418,7 @@ const SPEAKERS: Record<string, Speaker> = {
     title: "Product Lead",
     company: "Ionosphere",
     bio: "Builds attendee tools for places with bad RF and worse Wi-Fi. Soft tone, hard offline modes.",
-    linkedinUrl: "https://linkedin.com/in/noor-hale-demo",
+    linkedinUrl: "https://example.org/profiles/noor-hale-demo",
   },
   maren: {
     name: "Maren Holt",
@@ -494,14 +495,14 @@ const EVENT_REVIEWS: EventReviewBlueprint[] = [
     rating: 5,
     npsScore: 9,
     comment:
-      "Came for the sessions, stayed for the fault tree argument that broke out in the Zvezda Galley at 11pm. Three of us have since rewritten our on-call escalation because of it.",
+      "Came for the sessions, stayed for the fault tree argument that broke out in the Glowgrain Galley at 11pm. Three of us have since rewritten our on-call escalation because of it.",
     attendeeName: "Tomas Ferreira",
   },
   {
     rating: 4,
     npsScore: 9,
     comment:
-      "Excellent programming. The only reason this is not a five is that I could not get into two of the sessions I flew in for. Please stream the Cupola talks next year even if it is just audio.",
+      "Excellent programming. The only reason this is not a five is that I could not get into two of the sessions I flew in for. Please stream the Starwell talks next year even if it is just audio.",
     attendeeName: "Sadie Kwon",
   },
   {
@@ -543,7 +544,7 @@ const EVENT_REVIEWS: EventReviewBlueprint[] = [
     rating: 3,
     npsScore: 6,
     comment:
-      "Content was strong but the logistics were rough. Registration in Tranquility means a queue that backs into the room people are trying to leave. Worth fixing before you sell this many tickets again.",
+      "Content was strong but the logistics were rough. Registration in Stillwater Annex means a queue that backs into the room people are trying to leave. Worth fixing before you sell this many tickets again.",
     attendeeName: "Colin Rafferty",
   },
   {
@@ -595,9 +596,9 @@ type EventMemberBlueprint = {
 };
 
 const EVENT_MEMBERS: EventMemberBlueprint[] = [
-  { email: "nora.helm@orbital-summit.demo", role: "OWNER" },
-  { email: "kit.ops@orbital-summit.demo", role: "ADMIN" },
-  { email: "juno.panel@orbital-summit.demo", role: "REVIEWER" },
+  { email: "nora.helm@orbital-summit.example.invalid", role: "OWNER" },
+  { email: "kit.ops@orbital-summit.example.invalid", role: "ADMIN" },
+  { email: "juno.panel@orbital-summit.example.invalid", role: "REVIEWER" },
 ];
 
 const SESSIONS: SessionBlueprint[] = [
@@ -611,7 +612,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "09:00",
     end: "10:00",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["keynote", "ops", "capacity"],
     recapSummary:
       "Voss framed capacity as a design constraint, not a marketing problem. The takeaway: publish the overflow rules before ticket one, and keep a human veto on every automated waitlist promotion.",
@@ -626,7 +627,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "10:30",
     end: "11:15",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["reliability", "ops"],
     recapSummary:
       "Brandt's fault tree put crew rest and single-point AV failure at the top of the board. Operators left with a one-page template, not a 40-row spreadsheet.",
@@ -641,7 +642,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "10:30",
     end: "11:15",
-    roomName: "Unity Node",
+    roomName: "Tangle Junction",
     tags: ["logistics", "cargo"],
   },
   {
@@ -654,7 +655,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "11:30",
     end: "13:00",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["workshop", "edge", "compute"],
   },
   {
@@ -668,7 +669,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "13:30",
     end: "14:15",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["human-factors", "ux"],
   },
   {
@@ -681,7 +682,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "14:30",
     end: "14:40",
-    roomName: "Quest Airlock",
+    roomName: "Farstep Airlock",
     tags: ["lightning", "safety"],
   },
   {
@@ -695,7 +696,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "15:00",
     end: "16:00",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["panel", "data-quality"],
     recapSummary:
       "The panel agreed: pick a single source of truth for capacity, log every override, and never let a smiling dashboard outrank a crew member on the floor.",
@@ -710,7 +711,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "09:00",
     end: "10:00",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["keynote", "product", "offline"],
     recapSummary:
       "Hale's rule: if the network is a rumor, the product must still route people to the right hatch. Offline modes and human handoff were the whole keynote.",
@@ -725,7 +726,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "10:30",
     end: "11:15",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["networking", "ops"],
   },
   {
@@ -739,7 +740,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "10:30",
     end: "11:30",
-    roomName: "Unity Node",
+    roomName: "Tangle Junction",
     tags: ["panel", "logistics"],
   },
   {
@@ -752,7 +753,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "11:45",
     end: "12:30",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["thermal", "av"],
   },
   {
@@ -765,7 +766,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "13:00",
     end: "13:10",
-    roomName: "Tranquility",
+    roomName: "Stillwater Annex",
     tags: ["lightning", "check-in"],
   },
   {
@@ -779,7 +780,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "13:30",
     end: "15:00",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["workshop", "safety", "governance"],
   },
   {
@@ -793,7 +794,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "15:30",
     end: "16:15",
-    roomName: "Cupola Observation Dome",
+    roomName: "Starwell Observation Dome",
     tags: ["closing", "reliability"],
     recapSummary:
       "Calder closed the summit on boring contingencies: printed cards, early fails, and latency budgets that survive a bad pass. No rocket emoji required.",
@@ -814,7 +815,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "13:30",
     end: "16:30",
-    roomName: "Destiny Lab",
+    roomName: "Lumenweave Lab",
     tags: ["workshop", "hands-on", "maintenance", "reliability"],
     recapSummary:
       "Voss and Frame ran the coolant loop twice — once by the manual, once by feel — and the room's own failure stories filled the last hour. The recurring lesson: most teams escalate noise and ignore signal because the checklist never taught them which was which.",
@@ -830,7 +831,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY1,
     start: "10:30",
     end: "13:00",
-    roomName: "Quest Airlock",
+    roomName: "Farstep Airlock",
     tags: ["workshop", "hands-on", "robotics", "build"],
     recapSummary:
       "Eleven teams, nine working grippers, and one memorable failure that dropped its payload every single time until someone questioned the assumption in the spec rather than the code. Kestrel's abort-before-you-run rule caught two builds that would have damaged the bench.",
@@ -846,7 +847,7 @@ const SESSIONS: SessionBlueprint[] = [
     day: DAY2,
     start: "12:00",
     end: "15:00",
-    roomName: "Harmony Node",
+    roomName: "Morrow Junction",
     tags: ["workshop", "hands-on", "machine-learning", "time-series"],
     recapSummary:
       "Every team found the leak; most were unhappy about what the honest accuracy number turned out to be. Alvi's line stuck: a model that looks great in backtest and bad in production is not a broken model, it is a broken backtest.",
@@ -929,7 +930,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Ryn",
     lastName: "Solstice",
-    email: "ryn.solstice@orbital-summit.demo",
+    email: "ryn.solstice@orbital-summit.example.invalid",
     organization: "Deorbit Systems",
     jobTitle: "Flight Director",
     ticketName: "Early Bird",
@@ -940,7 +941,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Tess",
     lastName: "Okoye",
-    email: "tess.okoye@orbital-summit.demo",
+    email: "tess.okoye@orbital-summit.example.invalid",
     organization: "Halcyon Robotics",
     jobTitle: "Reliability Lead",
     ticketName: "General Admission",
@@ -951,7 +952,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Ivo",
     lastName: "Brandt",
-    email: "ivo.brandt@orbital-summit.demo",
+    email: "ivo.brandt@orbital-summit.example.invalid",
     organization: "Apogee Cloud",
     jobTitle: "Platform Engineer",
     ticketName: "Early Bird",
@@ -962,7 +963,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Nessa",
     lastName: "Quill",
-    email: "nessa.quill@orbital-summit.demo",
+    email: "nessa.quill@orbital-summit.example.invalid",
     organization: "Cascade Compute",
     jobTitle: "Ops Analyst",
     ticketName: "General Admission",
@@ -973,7 +974,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Pax",
     lastName: "Meridian",
-    email: "pax.meridian@orbital-summit.demo",
+    email: "pax.meridian@orbital-summit.example.invalid",
     organization: "Meridian Health",
     jobTitle: "Crew Physician",
     ticketName: "General Admission",
@@ -984,7 +985,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Lumen",
     lastName: "Hart",
-    email: "lumen.hart@orbital-summit.demo",
+    email: "lumen.hart@orbital-summit.example.invalid",
     organization: "Northstar Freight",
     jobTitle: "Logistics Lead",
     ticketName: "Crew / Ops Pass",
@@ -995,7 +996,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Soren",
     lastName: "Vale",
-    email: "soren.vale@orbital-summit.demo",
+    email: "soren.vale@orbital-summit.example.invalid",
     organization: "Occultation Systems",
     jobTitle: "Research Engineer",
     ticketName: "Early Bird",
@@ -1006,7 +1007,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Yara",
     lastName: "Kestrel",
-    email: "yara.kestrel@orbital-summit.demo",
+    email: "yara.kestrel@orbital-summit.example.invalid",
     organization: "Vacuum Dynamics",
     jobTitle: "Systems Engineer",
     ticketName: "General Admission",
@@ -1017,7 +1018,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Oren",
     lastName: "Peck",
-    email: "oren.peck@orbital-summit.demo",
+    email: "oren.peck@orbital-summit.example.invalid",
     organization: "Terminal Velocity",
     jobTitle: "Site Lead",
     ticketName: "General Admission",
@@ -1028,7 +1029,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Indira",
     lastName: "Moss",
-    email: "indira.moss@orbital-summit.demo",
+    email: "indira.moss@orbital-summit.example.invalid",
     organization: "Kepler Institute of Coordination",
     jobTitle: "Fellow",
     ticketName: "Scholarship Comp",
@@ -1039,7 +1040,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Quin",
     lastName: "Adler",
-    email: "quin.adler@orbital-summit.demo",
+    email: "quin.adler@orbital-summit.example.invalid",
     organization: "Stellar Dynamics",
     jobTitle: "Product Manager",
     ticketName: "General Admission",
@@ -1050,7 +1051,7 @@ const ORBITAL_REGISTRATIONS: Array<{
   {
     firstName: "Bryn",
     lastName: "Voss",
-    email: "bryn.voss@orbital-summit.demo",
+    email: "bryn.voss@orbital-summit.example.invalid",
     organization: "Aether Ops",
     jobTitle: "Community Organizer",
     ticketName: "Scholarship Comp",
@@ -1089,7 +1090,7 @@ const TIERS: Array<{
     benefits: [
       { name: "Opening keynote recognition", description: "Verbal + slide recognition at open." },
       { name: "Primary logo placement", description: "Largest logo on site and signage." },
-      { name: "Expo bay priority", description: "Preferred location in Cygnus Cargo Bay.", quantity: 1 },
+      { name: "Expo bay priority", description: "Preferred location in Cloudspindle Cargo Bay.", quantity: 1 },
     ],
   },
   {
@@ -1105,7 +1106,7 @@ const TIERS: Array<{
     displayOrder: 1,
     benefits: [
       { name: "Logo on event site", description: "Gold-tier logo block." },
-      { name: "Columbus lounge access", description: "Sponsor lounge passes.", quantity: 4 },
+      { name: "Driftglass lounge access", description: "Sponsor lounge passes.", quantity: 4 },
     ],
   },
   {
@@ -1138,10 +1139,10 @@ const SPONSORS: Array<{
 }> = [
   {
     companyName: "Osculating Systems",
-    website: "https://osculating-systems.demo",
+    website: "https://osculating-systems.example.invalid",
     description: "Closed-loop ops tooling for constrained venues.",
     contactName: "Sera Voss",
-    contactEmail: "sponsors@osculating-systems.demo",
+    contactEmail: "sponsors@osculating-systems.example.invalid",
     tierName: "Presenting",
     boothNumber: "C-01",
     paid: true,
@@ -1149,64 +1150,64 @@ const SPONSORS: Array<{
   },
   {
     companyName: "Deorbit Systems",
-    website: "https://deorbit-systems.demo",
+    website: "https://deorbit-systems.example.invalid",
     description: "End-of-life planning and safe teardown playbooks.",
     contactName: "Kai Morrow",
-    contactEmail: "hello@deorbit-systems.demo",
+    contactEmail: "hello@deorbit-systems.example.invalid",
     tierName: "Gold",
     boothNumber: "C-02",
     paid: true,
   },
   {
     companyName: "Apogee Cloud",
-    website: "https://apogee-cloud.demo",
+    website: "https://apogee-cloud.example.invalid",
     description: "Ground-segment infrastructure that degrades gracefully.",
     contactName: "Anya Cruz",
-    contactEmail: "partners@apogee-cloud.demo",
+    contactEmail: "partners@apogee-cloud.example.invalid",
     tierName: "Gold",
     boothNumber: "C-03",
     paid: true,
   },
   {
     companyName: "Cascade Compute",
-    website: "https://cascade-compute.demo",
+    website: "https://cascade-compute.example.invalid",
     description: "Edge models for power-constrained programs.",
     contactName: "Ellis Quinn",
-    contactEmail: "sponsors@cascade-compute.demo",
+    contactEmail: "sponsors@cascade-compute.example.invalid",
     tierName: "Gold",
     paid: true,
   },
   {
     companyName: "Northstar Freight",
-    website: "https://northstar-freight.demo",
+    website: "https://northstar-freight.example.invalid",
     description: "Cargo sequencing for late kits and visiting vehicles.",
     contactName: "Priya Nadir",
-    contactEmail: "sales@northstar-freight.demo",
+    contactEmail: "sales@northstar-freight.example.invalid",
     tierName: "Silver",
     paid: true,
   },
   {
     companyName: "Halcyon Robotics",
-    website: "https://halcyon-robotics.demo",
+    website: "https://halcyon-robotics.example.invalid",
     description: "Dexterous tools for cramped modules.",
     contactName: "Jonas Kestrel",
-    contactEmail: "hello@halcyon-robotics.demo",
+    contactEmail: "hello@halcyon-robotics.example.invalid",
     tierName: "Silver",
     paid: true,
   },
   {
     companyName: "Meridian Health",
-    website: "https://meridian-health.demo",
+    website: "https://meridian-health.example.invalid",
     description: "Human-factors systems for multi-day closed environments.",
     contactName: "Maren Holt",
-    contactEmail: "partnerships@meridian-health.demo",
+    contactEmail: "partnerships@meridian-health.example.invalid",
     tierName: "Silver",
     paid: true,
   },
 ];
 
 const REVIEW_COMMENTS = [
-  "Packed cupola, clear takeaways, zero hype — rare for a keynote.",
+  "Packed starwell, clear takeaways, zero hype — rare for a keynote.",
   "Fault-tree session was immediately useful on Monday morning ops.",
   "Workshop paced for real constraints; left with a power budget sheet.",
   "Panel stayed honest about bad sensors and who owns the call.",
@@ -1229,7 +1230,7 @@ Sessions covered day-of ops, reliability, logistics, human factors, and governan
 
 Produced by Space Jam as a past archive event. All speakers and sponsors are fictional sample content for ConferenceOS.`;
 
-const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the International Space Station venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional. Includes one published OffsiteEvent: Reception Aboard the International Space Station (Cupola Observation Dome, day-one evening; mapsUrl left null — no Earth maps for LEO).`;
+const AGENT_CONTEXT = `Orbital Summit 2026 (slug orbital-summit-2026) is a COMPLETED fictional two-day conference (March 12–13, 2026) held at the Lanternwake Orbital Habitat venue. Tracks: Orbital Ops, Systems & Reliability, Human Factors, Logistics Mesh, Compute in Vacuum, Governance & Safety. Status COMPLETED, sold out (~2,900). All speakers and sponsors are fictional. Includes one published OffsiteEvent: Reception Aboard the Lanternwake Orbital Habitat (Starwell Observation Dome, day-one evening; mapsUrl left null — no Earth maps for LEO).`;
 
 // ─── Offsite events (published social / venue extras) ──────
 //
@@ -1253,10 +1254,10 @@ type OffsiteEventBlueprint = {
 
 const OFFSITE_EVENTS: OffsiteEventBlueprint[] = [
   {
-    title: "Reception Aboard the International Space Station",
+    title: "Reception Aboard the Lanternwake Orbital Habitat",
     description:
-      "Day one closes in the Cupola Observation Dome with the full speaker roster, rehydrated small plates, and a view of the Earth that does not care about your session overrun. Capacity is whatever the current hatch configuration allows; Mission Control will not re-berth a visiting vehicle for one more guest. Bring a towel if you must — the air circulation will explain the rest. Drinks are pouch-sealed. Networking is not.",
-    locationName: "International Space Station",
+      "Day one closes in the Starwell Observation Dome with the full speaker roster, rehydrated small plates, and a view of the Earth that does not care about your session overrun. Capacity is whatever the current hatch configuration allows; Mission Control will not re-berth a visiting vehicle for one more guest. Bring a towel if you must — the air circulation will explain the rest. Drinks are pouch-sealed. Networking is not.",
+    locationName: "Lanternwake Orbital Habitat",
     day: DAY1,
     start: "18:30",
     end: "20:30",
@@ -1271,7 +1272,14 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   let venue = await prisma.venue.findFirst({
-    where: { name: VENUE_NAME },
+    where: { name: VENUE_NAME,
+      // Require a seed-stamped owner; exclude other events, room references, and layouts.
+      events: { some: { slug: EVENT_SLUG, seedBatch: { startsWith: "seed-orbital-summit-2026:" } }, every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
 
@@ -1280,17 +1288,17 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     await prisma.venue.update({
       where: { id: venue.id },
       data: {
-        address: "Unity Node Docking Port, Truss Segment S0",
-        city: "Low Earth Orbit",
-        state: "LEO",
+        address: "Orbital demo setting — no postal address",
+        city: "Lanternwake Orbit",
+        state: "EX",
         zip: "00000",
         country: "US",
-        website: "https://www.nasa.gov/international-space-station/",
+        website: "https://lanternwake.example.invalid",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:
           "Handrails throughout. Hatch lip thresholds vary by module. Accessible paths depend on current configuration.",
-        wifiNetwork: "ISS-Crew-Guest",
+        wifiNetwork: "Lanternwake-Guest",
         wifiPassword: "demo-only-not-real",
         emergencyContact: "Mission Control (demo)",
       },
@@ -1299,17 +1307,17 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
     venue = await prisma.venue.create({
       data: {
         name: VENUE_NAME,
-        address: "Unity Node Docking Port, Truss Segment S0",
-        city: "Low Earth Orbit",
-        state: "LEO",
+        address: "Orbital demo setting — no postal address",
+        city: "Lanternwake Orbit",
+        state: "EX",
         zip: "00000",
         country: "US",
-        website: "https://www.nasa.gov/international-space-station/",
+        website: "https://lanternwake.example.invalid",
         parkingInfo:
           "No parking. Visiting vehicles only. Coordinate berthing with Mission Control.",
         accessibilityInfo:
           "Handrails throughout. Hatch lip thresholds vary by module. Accessible paths depend on current configuration.",
-        wifiNetwork: "ISS-Crew-Guest",
+        wifiNetwork: "Lanternwake-Guest",
         wifiPassword: "demo-only-not-real",
         emergencyContact: "Mission Control (demo)",
       },
@@ -1525,7 +1533,7 @@ async function clearEventChildren(
 
 // ─── Main ──────────────────────────────────────────────────
 
-async function main() {
+export async function seedOrbitalSummitDatabase() {
   if (!process.env.DATABASE_URL) {
     console.error(
       "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
@@ -1600,9 +1608,9 @@ async function main() {
       ticketSaleOpen: false,
       scholarshipOpen: false,
       cfpOpen: false,
-      supportEmail: "sponsors@orbital-summit.demo",
-      codeOfConduct: `Orbital Summit Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@orbital-summit.demo. Sample past-event policy content.`,
-      privacyPolicy: `Orbital Summit Privacy Policy\n\nWe collected registration data only to operate the event. Contact sponsors@orbital-summit.demo for data requests. Sample past-event policy content.`,
+      supportEmail: "sponsors@orbital-summit.example.invalid",
+      codeOfConduct: `Orbital Summit Code of Conduct\n\nWe are committed to a harassment-free conference for everyone. Be excellent to each other. Report concerns to sponsors@orbital-summit.example.invalid. Sample past-event policy content.`,
+      privacyPolicy: `Orbital Summit Privacy Policy\n\nWe collected registration data only to operate the event. Contact sponsors@orbital-summit.example.invalid for data requests. Sample past-event policy content.`,
       termsOfService: `Orbital Summit Terms of Service\n\nTickets and sponsorships were subject to these demo terms. Not a real commercial offer.`,
       refundPolicy: `Orbital Summit Refund Policy\n\nPast event — registration is closed. Refund windows closed with the event.`,
     };
@@ -1672,12 +1680,12 @@ async function main() {
     console.log("🛰️  Creating tracks…");
     const trackByName = new Map<string, string>();
     const trackRoomHints = [
-      "Cupola Observation Dome",
-      "Harmony Node",
-      "Unity Node",
-      "Cygnus Cargo Bay",
-      "Destiny Lab",
-      "Quest Airlock",
+      "Starwell Observation Dome",
+      "Morrow Junction",
+      "Tangle Junction",
+      "Cloudspindle Cargo Bay",
+      "Lumenweave Lab",
+      "Farstep Airlock",
     ];
     for (let i = 0; i < TRACKS.length; i++) {
       const t = TRACKS[i]!;
@@ -2100,7 +2108,7 @@ async function main() {
     // ═══════════════════════════════════════════════════════
     // INSERT — offsite events (published social / venue extras)
     // ═══════════════════════════════════════════════════════
-    // mapsUrl is never set: ISS is fictional LEO content with no real map.
+    // This fictional event has no terrestrial map or postal address.
     console.log("\n🛸 Offsite events…");
     let offsiteCount = 0;
     for (const o of OFFSITE_EVENTS) {
@@ -2156,7 +2164,7 @@ async function main() {
   }
 }
 
-main().catch((err: unknown) => {
+if (isMainModule(import.meta.url)) seedOrbitalSummitDatabase().catch((err: unknown) => {
   console.error("\n💥 Seed failed:", err);
   process.exit(1);
 });

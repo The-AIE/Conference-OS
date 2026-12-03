@@ -660,7 +660,11 @@ class Client {
       constructed: 1,
       sawChildHost: url.includes(${JSON.stringify(ENDPOINT_HOST)}),
       ambientMatches: ambientDir !== "" && process.cwd() === ambientDir,
-      sealedTls: /(?:^|[?&])sslmode=verify-full(?:&|$)/.test(url)
+      sealedTls: config.ssl?.rejectUnauthorized === true
+        && typeof config.ssl.checkServerIdentity === "function"
+        && config.ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:" + new URL(url).hostname }) === undefined
+        && config.ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:wrong.example" })?.code === "ERR_TLS_CERT_ALTNAME_INVALID"
+        && !/(?:^|[?&])sslmode=/.test(url)
         && !/(?:^|[?&])sslmode=(?:require|verify-ca|no-verify|prefer|disable|allow)(?:&|$)/.test(url)
         && !/(?:^|[?&])sslaccept=/.test(url)
         && !/(?:^|[?&])uselibpqcompat=/.test(url),

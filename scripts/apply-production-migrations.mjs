@@ -41,6 +41,7 @@
 
 import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { spawn } from "node:child_process";
+import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -177,7 +178,9 @@ function run(command, args, databaseUrl) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: repositoryRoot,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
+      env: { ...process.env, DATABASE_URL: databaseUrl,
+        ...(process.env.SHADOW_DATABASE_URL ? { SHADOW_DATABASE_URL: prismaDatabaseUrl(process.env.SHADOW_DATABASE_URL) } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -1191,6 +1194,7 @@ async function readSchemaDiff(
  */
 export async function applyProductionMigrations(input) {
   const databaseUrl = input.databaseUrl;
+  const prismaUrl = prismaDatabaseUrl(databaseUrl);
   const runCommand = input.runCommand ?? run;
   const driftTarget = input.driftTarget ?? "schema";
   if (driftTarget !== "schema" && driftTarget !== "migrations") {
@@ -1203,11 +1207,11 @@ export async function applyProductionMigrations(input) {
   // prisma migrate diff / migrate deploy. `prisma generate` is DB-less
   // codegen and does not need this guard.
   if (driftTarget === "migrations") {
-    assertShadowDatabaseConfigured(input.env ?? process.env, databaseUrl);
+    prismaDatabaseUrl(assertShadowDatabaseConfigured(input.env ?? process.env, databaseUrl));
   }
   const readDiff =
     input.readDiff ??
-    (() => readSchemaDiff(databaseUrl, runCommand, driftTarget));
+    (() => readSchemaDiff(prismaUrl, runCommand, driftTarget));
   const fsModule = input.fsModule ?? fs;
   const root = input.repositoryRoot ?? repositoryRoot;
 
@@ -1285,7 +1289,7 @@ export async function applyProductionMigrations(input) {
   }
 
   const deployResult = await retryTransientDatabaseOperation(
-    () => runCommand(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+    () => runCommand(prismaExecutable, ["migrate", "deploy"], prismaUrl),
     {
       delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
       onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {

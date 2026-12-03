@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-labelledby="title desc">
+  <!-- Copyright (c) 2026 Mark R. Hinkle; SPDX-License-Identifier: AGPL-3.0-or-later -->
+  <title id="title">Orbital Assembly Hall — Comet Plaza</title>
+  <desc id="desc">Original fictional demo floor plan. Three rooms above an open expo area, with an entrance below. Not to scale; not for navigation.</desc>
+  <rect width="1000" height="600" fill="#f8fafc"/>
+  <g font-family="sans-serif" font-size="24" fill="#0f172a">
+  <text x="40" y="50">Orbital Assembly Hall — Comet Plaza</text>
+  <text x="40" y="85" font-size="18">FICTIONAL DEMO • Illustrative only • Not to scale</text>
+  <rect x="40" y="110" width="280" height="150" rx="8" fill="#dbeafe" stroke="#1e3a8a"/><text x="180" y="190" text-anchor="middle">Comet Stage</text>
+  <rect x="350" y="110" width="280" height="150" rx="8" fill="#dbeafe" stroke="#1e3a8a"/><text x="490" y="190" text-anchor="middle">Nebula Studio</text>
+  <rect x="660" y="110" width="280" height="150" rx="8" fill="#dbeafe" stroke="#1e3a8a"/><text x="800" y="190" text-anchor="middle">Meteor Studio</text>
+  <rect x="40" y="290" width="900" height="190" rx="8" fill="#e2e8f0" stroke="#334155"/>
+  <text x="490" y="390" text-anchor="middle">Open demo expo area</text>
+  <rect x="380" y="500" width="220" height="60" fill="#dcfce7" stroke="#166534"/>
+  <text x="490" y="540" text-anchor="middle">Entrance</text>
+  </g>
+</svg>

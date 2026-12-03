@@ -97,7 +97,7 @@ test("parseGitBranchFromAliases recovers feat prefix", () => {
 });
 
 test("parseGitBranchFromAliases returns null when no git alias", () => {
-  assert.equal(parseGitBranchFromAliases(["conference-os-ata.vercel.app"]), null);
+  assert.equal(parseGitBranchFromAliases(["example-install.vercel.app"]), null);
   assert.equal(parseGitBranchFromAliases(null), null);
 });
 

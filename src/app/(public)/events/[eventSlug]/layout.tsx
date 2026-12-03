@@ -5,7 +5,6 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { THEME_FONTS } from '@/lib/theme';
 import { getOrganization } from '@/lib/organization';
@@ -37,10 +36,6 @@ import {
   sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
 import { isPrivateVisibility, isPubliclyListedVisibility } from '@/lib/event-access';
-import {
-  isEventAccessPath,
-  resolveEventAccessGate,
-} from '@/lib/event-access-server';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { withLegacySiteIcon } from '@/lib/site-favicon';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
@@ -61,6 +56,7 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }): Promise<Metadata> {
   const { eventSlug } = await params;
+  if ((await headers()).get('x-event-shell') === 'minimal') return { robots: { index: false, follow: false }, icons: {} };
   // Validate the slug for every brand before any lookup.
   const eventIcons = buildEventSegmentIcons(eventSlug);
   const event = await prisma.event.findUnique({
@@ -84,6 +80,7 @@ export default async function EventPublicLayout({
   params,
 }: EventPublicLayoutProps) {
   const { eventSlug } = await params;
+  if ((await headers()).get('x-event-shell') === 'minimal') return <>{children}</>;
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -132,18 +129,6 @@ export default async function EventPublicLayout({
         getCachedOrgRootBranding(),
       ])
     : null;
-
-  // Require an unlock cookie for password-protected private events across all public event pages.
-  const onAccessPath = await isEventAccessPath(eventSlug);
-  const gate = await resolveEventAccessGate({
-    visibility: event.visibility,
-    accessPasswordHash: event.accessPasswordHash,
-    eventSlug,
-    isAccessPath: onAccessPath,
-  });
-  if (!gate.allowed) {
-    redirect(`/events/${eventSlug}/access`);
-  }
 
   // Show the full demo role bar only after explicit opt-in through the UI-only cookie. Ordinary
   // public visits retain the attendee view and a compact opt-in notice.
@@ -195,6 +180,7 @@ export default async function EventPublicLayout({
 
   return (
     <div
+      className="min-w-0 wrap-anywhere"
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
     >
