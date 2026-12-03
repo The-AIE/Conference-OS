@@ -7,7 +7,7 @@ import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifie
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import type * as DsarIndexValidity from "../../scripts/dsar-index-validity.mjs";
 
@@ -97,9 +97,107 @@ const ATA_PROD_URL =
   `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const CANONICAL_INSTALL = DEFAULT_INSTALL;
 const CANONICAL_EXPECTED_HOST = PRODUCTION_DATABASE_HOST_MARKER;
-const SHADOW_OK_URL = "postgresql://shadow.example/db";
+const SHADOW_OK_URL = "postgresql://shadow:shadow@shadow.example/db";
+
+// Rehearsal jobs deliberately expose a live throwaway DATABASE_URL to the
+// complete unit suite. URL-policy tests must not inherit that target or any
+// libpq/Marketplace side channel that can complete or replace URL fields.
+const DATABASE_TARGET_ENV_KEYS = [
+  "DATABASE_URL",
+  "SHADOW_DATABASE_URL",
+  "SOURCE_DATABASE_URL",
+  "TARGET_DATABASE_URL",
+  "PRODUCTION_DATABASE_URL",
+  "conferenceos_DATABASE_URL",
+  "conferenceos_POSTGRES_URL",
+  "conferenceos_POSTGRES_PRISMA_URL",
+  "POSTGRES_URL",
+  "POSTGRES_PRISMA_URL",
+  "POSTGRES_URL_NON_POOLING",
+  "DATABASE_URL_UNPOOLED",
+  "PGHOST",
+  "PGHOSTADDR",
+  "PGPORT",
+  "PGDATABASE",
+  "PGUSER",
+  "PGPASSWORD",
+  "PGPASSFILE",
+  "PGSERVICE",
+  "PGSERVICEFILE",
+  "PGOPTIONS",
+  "PGAPPNAME",
+  "PGSSLMODE",
+  "PGREQUIRESSL",
+  "PGSSLNEGOTIATION",
+  "PGCHANNELBINDING",
+  "PGTARGETSESSIONATTRS",
+] as const;
+
+function isolateDatabaseTargetEnvironment(): () => void {
+  const saved = new Map<string, string | undefined>();
+  for (const key of DATABASE_TARGET_ENV_KEYS) {
+    saved.set(key, process.env[key]);
+    delete process.env[key];
+  }
+  return () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+}
+
+let restoreDatabaseTargetEnvironment: (() => void) | undefined;
+
+beforeEach(() => {
+  restoreDatabaseTargetEnvironment = isolateDatabaseTargetEnvironment();
+});
+
+afterEach(() => {
+  restoreDatabaseTargetEnvironment?.();
+  restoreDatabaseTargetEnvironment = undefined;
+});
 
 describe("apply-production-migrations (#1290)", () => {
+  it("isolates every ambient database target and restores it after URL selection", async () => {
+    const fixtureUrl =
+      "postgresql://fixture:fixture@database.example/fixture?sslmode=require";
+    for (const key of DATABASE_TARGET_ENV_KEYS) {
+      process.env[key] = key.startsWith("PG") ? "fixture" : fixtureUrl;
+    }
+
+    const restore = isolateDatabaseTargetEnvironment();
+    try {
+      expect(
+        DATABASE_TARGET_ENV_KEYS.every((key) => process.env[key] === undefined),
+      ).toBe(true);
+      const fetchImpl = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/branches") && !url.includes("connection_uri")) {
+          return {
+            ok: true,
+            json: async () => ({ branches: [{ id: "br-prod", name: "main" }] }),
+          };
+        }
+        return { ok: true, json: async () => ({ uri: PROD_URL }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        }),
+      ).resolves.toBe(PROD_URL);
+      expect(fetchImpl).toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+
+    for (const key of DATABASE_TARGET_ENV_KEYS) {
+      expect(process.env[key]).toBe(key.startsWith("PG") ? "fixture" : fixtureUrl);
+    }
+  });
+
   it("loads the canonical production Neon target from an injected install map", () => {
     const fsModule = {
       readFileSync: () =>
@@ -1507,21 +1605,34 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
       })
     );
 
-    await applyProductionMigrations({
-      databaseUrl: PROD_URL,
-      expectedHost: CANONICAL_EXPECTED_HOST,
-      runCommand,
-      driftTarget: "migrations",
-      env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
-      renameLedger: async () => [],
-    });
+    const savedUser = process.env.USER;
+    const savedUsername = process.env.USERNAME;
+    delete process.env.USER;
+    delete process.env.USERNAME;
+    try {
+      await applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        driftTarget: "migrations",
+        env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
+        renameLedger: async () => [],
+      });
 
-    expect(runCommand).toHaveBeenCalledTimes(3);
-    expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
-      migrateDiffArgs("migrations"),
-      ["migrate", "deploy"],
-      migrateDiffArgs("migrations"),
-    ]);
+      expect(process.env.USER).toBeUndefined();
+      expect(process.env.USERNAME).toBeUndefined();
+      expect(runCommand).toHaveBeenCalledTimes(3);
+      expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
+        migrateDiffArgs("migrations"),
+        ["migrate", "deploy"],
+        migrateDiffArgs("migrations"),
+      ]);
+    } finally {
+      if (savedUser === undefined) delete process.env.USER;
+      else process.env.USER = savedUser;
+      if (savedUsername === undefined) delete process.env.USERNAME;
+      else process.env.USERNAME = savedUsername;
+    }
   });
 
   it("prisma migrate diff help lists --to-migrations (real CLI help, no database)", () => {
