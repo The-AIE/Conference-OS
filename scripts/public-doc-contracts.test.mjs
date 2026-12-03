@@ -4,7 +4,8 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,17 @@ const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
+const assertSameFileAnchors = (dir) => {
+  for (const path of markdownFiles(dir)) {
+    const markdown = readFileSync(path, "utf8");
+    const headingAnchors = new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)));
+    const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
+    for (const anchor of sameFileAnchors) {
+      const label = relative(repoRoot, path);
+      assert.equal(headingAnchors.has(anchor), true, `${label} points to missing #${anchor}`);
+    }
+  }
+};
 
 test("public documentation keeps historical identifiers honest and reachable", () => {
   const readme = read("docs/README.md");
@@ -114,14 +126,37 @@ test("GitHub heading anchors preserve spaces and literal hyphens", () => {
   assert.equal(githubHeadingAnchor("Literal-hyphen heading"), "literal-hyphen-heading");
 });
 
-test("current documentation maps same-file anchors to surviving headings", () => {
-  for (const path of markdownFiles(resolve(repoRoot, "docs"))) {
-    const markdown = readFileSync(path, "utf8");
-    const headingAnchors = new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)));
-    const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
-    for (const anchor of sameFileAnchors) {
-      const label = relative(repoRoot, path);
-      assert.equal(headingAnchors.has(anchor), true, `${label} points to missing #${anchor}`);
-    }
+test("same-file anchor validation handles duplicate headings per Markdown file", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "conferenceos-public-doc-contracts-"));
+  try {
+    writeFileSync(resolve(root, "first.md"), [
+      "# Setup",
+      "[First](#setup)",
+      "## Setup",
+      "[Second](#setup-1)",
+      "## Setup",
+      "[Third](#setup-2)",
+      "## Setup-1",
+      "[Collision](#setup-1-1)",
+      "## Ordinary unique heading",
+      "[Unique](#ordinary-unique-heading)",
+    ].join("\n"));
+    writeFileSync(resolve(root, "second.md"), [
+      "# Setup",
+      "[Fresh first](#setup)",
+      "## Setup",
+      "[Fresh second](#setup-1)",
+    ].join("\n"));
+
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
+    writeFileSync(resolve(root, "broken.md"), "# Present\n[Missing](#missing)\n");
+    assert.throws(() => assertSameFileAnchors(root), /broken\.md points to missing #missing/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("current documentation maps same-file anchors to surviving headings", () => {
+  assertSameFileAnchors(resolve(repoRoot, "docs"));
 });
