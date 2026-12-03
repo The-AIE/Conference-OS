@@ -26,6 +26,8 @@ on:
   push:
     branches: [release]
   workflow_call:
+    secrets:
+      SNYK_TOKEN: { required: false }
 
 concurrency:
   group: security-gate-${{ github.event.pull_request.number || github.run_id }}
