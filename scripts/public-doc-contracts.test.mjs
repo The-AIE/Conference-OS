@@ -20,9 +20,8 @@ const githubHeadingAnchor = (heading) => heading
   .replace(/ /g, "-");
 const maskMarkdown = (markdown) => markdown.replace(/[^\r\n]/g, " ");
 const renderedMarkdown = (markdown) => {
-  const withoutComments = markdown.replace(/<!--[\s\S]*?(?:-->|$)/g, maskMarkdown);
   let fence;
-  return withoutComments.split(/(?<=\n)/).map((line) => {
+  const withoutBlockCode = markdown.split(/(?<=\n)/).map((line) => {
     const content = line.replace(/[\r\n]+$/, "");
     if (fence) {
       const closing = content.match(/^ {0,3}(`+|~+)[ \t]*$/);
@@ -39,6 +38,13 @@ const renderedMarkdown = (markdown) => {
     }
     return /^(?: {4}|\t)/.test(content) ? maskMarkdown(line) : line;
   }).join("");
+  const withoutCode = inlineCodeRanges(withoutBlockCode).reduce((rendered, [start, end]) =>
+    rendered.slice(0, start) + maskMarkdown(rendered.slice(start, end)) + rendered.slice(end),
+  withoutBlockCode);
+  return [...withoutCode.matchAll(/<!--[\s\S]*?(?:-->|$)/g)].reduce((rendered, match) => {
+    const end = match.index + match[0].length;
+    return rendered.slice(0, match.index) + maskMarkdown(rendered.slice(match.index, end)) + rendered.slice(end);
+  }, withoutBlockCode);
 };
 const inlineCodeRanges = (markdown) => {
   const ranges = [];
