@@ -30,7 +30,7 @@ Pull the user's avatar from their OAuth identity (Google/LinkedIn/etc. via Clerk
 
 ## B2. User documentation
 
-End-user docs for every role: organizer admin guide, attendee guide, speaker guide, sponsor guide, self-hosting/deploy guide. Today the deep docs (DOCUMENTATION.md, FEATURES.md, GETTING_STARTED.md) are written for developers/agents, not end users.
+End-user docs for every role: organizer admin guide, attendee guide, speaker guide, sponsor guide, self-hosting/deploy guide. Today the maintained developer docs (FEATURES.md, GETTING_STARTED.md, and the index at docs/README.md) are written for developers/agents, not end users; DOCUMENTATION.md is only a partial legacy schema reference.
 
 - **How:** Markdown docs in-repo under `docs/user/`, rendered at an in-app `/help` route (MDX or simple markdown renderer) so docs ship with the deploy and stay version-matched. Fixes the known `/api/docs` 404 while in there. Single source of truth shared with B3 and B4's help agent.
 - **Effort:** Medium (mostly writing; rendering is a day).

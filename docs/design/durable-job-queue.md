@@ -456,7 +456,7 @@ Inngest unit-of-work function
 | `inngest` | Package + `src/inngest/*` + `/api/inngest` + docs/runbooks |
 | `after(` | No Next.js request deferral usage |
 | `waitUntil` | SW / e2e only |
-| Cron under `src/app/api` | Ticklers stub; Meetup sync also runs from two `vercel.json` crons |
+| Cron under `src/app/api` | Ticklers stub; Meetup event and recordings sync scheduled only by two `vercel.json` crons (Inngest `meetup-daily-sync` removed in #2004) |
 | Email/SMS fan-out | Broadcast + invite bulk inline; morning brief / session reminders on Inngest |
 | Queue packages in `package.json` | Only `inngest` |
 

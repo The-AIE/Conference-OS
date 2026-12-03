@@ -29,6 +29,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const HAS_VERCEL_CRONS = (JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8')).crons ?? []).length > 0;
 
 /**
  * A line containing any of these is exempt. Two categories:
@@ -130,15 +131,16 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bno\b.{0,20}\bvercel\.json\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**.{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[.!]?\s*$/i, message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', enabled: HAS_VERCEL_CRONS, multiline: true, pattern: /\bvercel\.json`?\s+(?:has|contains)\s+no\s+`?crons?\b|\bthere\s+(?:are|is)\s+no\s+`?vercel\.json`?\s+crons?\b|(?<!other )\bscheduled (?:work|jobs?)\b(?=[^\n]*\bInngest\b)(?![^\n]*\b(?:Vercel|other|both)\b)[^\n]*|\bscheduled (?:work|jobs?)\b.{0,40}\bInngest\b.{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\ball crons?\b.{0,30}\bInngest\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i, message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 /** Retired claims forbidden in the noncanonical DOCUMENTATION.md pointer. */
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', pattern: /\bmiddleware\b(?:(?!\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)).){0,80}\b(?:protects?|guards?|handles?)\b\s+(?:the\s+)?`?(?<!\/api)\/admin\b|(?<!\/api)\/admin`?(?:\s+page path)?\s+(?:is|are)\s+\b(?:protected|guarded|handled)\b\s+by\s+(?:the\s+)?\bmiddleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', multiline: true, pattern: /\bmiddleware\b(?:(?!\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)).){0,80}\b(?:protects?|guards?|handles?)\b\s+(?:the\s+)?`?(?<!\/api)\/admin\b|(?<!\/api)\/admin`?(?:\s+page path)?\s+(?:is|are)\s+\b(?:protected|guarded|handled)\b\s+by\s+(?:the\s+)?\bmiddleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
   { id: 'documentation-schema-facts', pattern: /`sold`.*incremented on purchase|`espTagId`\s*\|\s*String\?\s*\|\s*Tag applied in ESP on purchase|`reviewedBy`\s*\|\s*String\?\s*\|\s*Clerk user ID of reviewer|`discountCodeId`.*assigned on approval|`direction`.*["`]push["`].*["`]pull["`]|`recordType`.*["`]registration["`]|`status`.*["`]success["`].*["`]failed["`]|`keyHash`.*SHA-256/, message: 'The retained schema notes must match the current writers: stored ticket settings and scholarship fields, Eventbrite occupancy, denial consolation codes, uppercase ESP values, and bcrypt API-key hashes.' },
 ];
+export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
 
 /**
  * Scanned paths: first-party docs, plus the two automated sources that were
@@ -199,9 +201,12 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const lines = text.split('\n');
   for (const [index, line] of lines.entries()) {
     if (honorExemptions && isExempt(line)) continue;
+    const stripped = line.replace(/^\s*>\s?/, ''); const nextLine = lines[index + 1] ?? ''; const nextStripped = nextLine.replace(/^\s*>\s?/, '');
     for (const rule of rules) {
-      const candidates = rule.id === 'cron-ownership' || rule.id === 'documentation-middleware-routes' ? [line.replace(/^\s*>\s?/, ''), `${line.replace(/^\s*>\s?/, '')} ${(lines[index + 1] ?? '').replace(/^\s*>\s?/, '')}`] : [line];
-      if (candidates.some((candidate) => rule.pattern.test(candidate))) {
+      if (rule.enabled === false) continue;
+      const singleLineMatch = rule.pattern.test(stripped); const nextLineExempt = honorExemptions && isExempt(nextLine);
+      const matched = rule.multiline && nextLine && !nextLineExempt ? (singleLineMatch && rule.pattern.test(nextStripped)) || (!rule.pattern.test(nextStripped) && rule.pattern.test(`${stripped} ${nextStripped}`)) : singleLineMatch;
+      if (matched) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
@@ -243,16 +248,14 @@ function main() {
     if (SELF_EXEMPT.has(rel)) continue;
     const text = readOptionalText(file);
     if (text === null) continue;
-    for (const violation of scanText(text, RULES, { honorExemptions: rel !== 'DOCUMENTATION.md' })) {
+    const config = FILE_RULES.get(rel) ?? { rules: RULES, honorExemptions: true };
+    for (const violation of scanText(text, config.rules, { honorExemptions: config.honorExemptions })) {
       const debt = KNOWN_DEBT.get(rel);
       if (debt) {
         deferred.push({ file: rel, owner: debt, ...violation });
       } else {
         failures.push({ file: rel, ...violation });
       }
-    }
-    if (rel === 'DOCUMENTATION.md') {
-      for (const violation of scanText(text, DOCUMENTATION_RULES, { honorExemptions: false })) failures.push({ file: rel, ...violation });
     }
   }
 

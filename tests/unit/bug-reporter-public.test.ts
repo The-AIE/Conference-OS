@@ -367,11 +367,12 @@ describe('BugReporter launcher (#2341)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit report' }));
     await waitFor(() => {
       expect(actions.submitBugReportAction).toHaveBeenCalledTimes(1);
-      expect(
-        screen.getByText('Thanks — your report was submitted.'),
-      ).toBeTruthy();
     });
+    await waitFor(() => expect(screen.getByText('Thanks — your report was submitted.')).toBeTruthy());
     expect(fetch).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('Thanks — your report was submitted.'),
+    ).toBeTruthy();
   });
 
   it('does not retry when the action returns a validation error', async () => {
