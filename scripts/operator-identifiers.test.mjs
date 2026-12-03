@@ -5,16 +5,14 @@
 import { identifiers } from "../tests/fixtures/operator-identifiers.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { resolveOperatorIdentifiers, lazyOperatorIdentifiers, loadInstallMap } from "./lib/operator-identifiers.mjs";
-
 const template = JSON.parse(readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8"));
 const KEY = "CONFERENCEOS_DATABASE_IDENTIFIERS";
 const envFor = (values) => ({ [KEY]: JSON.stringify(values) });
-
 test("private identifiers preserve topology and branch policy", async () => {
   const { loadInstallProductionNeonTarget } = await import("./apply-production-migrations.mjs");
   const map = resolveOperatorIdentifiers(template, envFor(identifiers));
@@ -28,7 +26,6 @@ test("private identifiers preserve topology and branch policy", async () => {
     assert.equal(target.endpointFingerprint, install.neon.production.endpointFingerprint);
   }
 });
-
 test("invalid inventory refuses guard import", () => {
   for (const value of [undefined, "", "{", "null", "[]", "{}", "false"]) {
     const env = { ...process.env };
@@ -41,7 +38,6 @@ test("invalid inventory refuses guard import", () => {
     assert.doesNotMatch(child.stdout, /guard loaded/);
   }
 });
-
 test("every identifier is mandatory; errors omit values", () => {
   for (const key of Object.keys(identifiers)) {
     for (const invalid of [undefined, "", null, 123, {}, "sensitive-value/path", "line\nbreak"]) {
@@ -56,7 +52,6 @@ test("every identifier is mandatory; errors omit values", () => {
   }
   assert.throws(() => resolveOperatorIdentifiers(template, envFor({ ...identifiers, canonicalProductionEndpoint: "not-an-endpoint" })), /canonicalProductionEndpoint/);
 });
-
 test("inventory cannot remove installs or allow production", () => {
   const env = envFor({ ...identifiers, installs: {} });
   const map = resolveOperatorIdentifiers(template, env);
@@ -72,7 +67,6 @@ test("inventory cannot remove installs or allow production", () => {
   `], { env: { ...process.env, ...env }, encoding: "utf8" });
   assert.equal(child.status, 0, child.stderr);
 });
-
 test("hosting requires team before fetch", async () => {
   const { fetchVercelProject } = await import("./ata-preview-rule.mjs");
   const previous = process.env.VERCEL_TEAM_ID;
@@ -94,7 +88,6 @@ test("hosting requires team before fetch", async () => {
     else process.env.VERCEL_TEAM_ID = previous;
   }
 });
-
 test("resource errors name the missing configuration", async () => {
   const { readTrustedInstallMap: readResourceMap } = await import("./neon-rehearsal-resources.mjs");
   const previous = process.env[KEY];
@@ -105,13 +98,10 @@ test("resource errors name the missing configuration", async () => {
     process.env[KEY] = previous;
   }
 });
-
 test("operator slots refuse missing inventory", () => {
   assert.throws(() => resolveOperatorIdentifiers("@operator/canonicalProductionEndpoint", {}),
     /CONFERENCEOS_DATABASE_IDENTIFIERS is required and must be a JSON object; database operations refused/);
 });
-
-
 test("tracked fictional example loads the fixture from an isolated tree", () => {
   const root = new URL("../", import.meta.url);
   const files = ["config/database-identifiers.example.json", "tests/fixtures/operator-identifiers.mjs"];
@@ -131,11 +121,8 @@ test("tracked fictional example loads the fixture from an isolated tree", () => 
       for (const value of Object.values(identifiers)) assert.match(value, /example/);
     `], { cwd: isolated, env: {}, encoding: "utf8" });
     assert.equal(child.status, 0, child.stderr);
-  } finally {
-    rmSync(isolated, { recursive: true, force: true });
-  }
+  } finally { rmSync(isolated, { recursive: true, force: true }); }
 });
-
 test("lazy topology and protected reads keep separate configuration boundaries", () => {
   assert.equal(loadInstallMap().installs["conference-os-vercel"].slug, "canonical");
   assert.throws(() => loadInstallMap(new URL("../config/protected-database-hosts.example.json", import.meta.url)), /Install map missing installs object/);
@@ -146,4 +133,17 @@ test("lazy topology and protected reads keep separate configuration boundaries",
     assert.throws(() => map.installs["conference-os-demo"].neon.preview.projectId, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
     if (raw?.startsWith('{"')) assert.equal(map.installs["conference-os-vercel"].neon.production.projectId, identifiers.canonicalProductionProject);
   }
+});
+test("public loader rejects malformed installs and accepts fictional topology", () => {
+  const dir = mkdtempSync(join(import.meta.dirname, "../tmp/install-map-"));
+  const path = join(dir, "map.json");
+  try {
+    for (const installs of [undefined, null, [], "fictional", 7, false]) {
+      writeFileSync(path, JSON.stringify({ installs }));
+      assert.throws(() => loadInstallMap(path), /Install map missing installs object/);
+    }
+    const valid = resolveOperatorIdentifiers(template, envFor(identifiers));
+    writeFileSync(path, JSON.stringify(valid));
+    assert.doesNotThrow(() => assert.deepEqual(loadInstallMap(path), valid));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

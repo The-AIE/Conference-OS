@@ -174,14 +174,28 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     );
   });
 
+  it.each([undefined, '{', '{}', '{"example-conf-2027":{}}'])('production configuration %s refuses before persistence or delivery', async (raw) => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', raw);
+    mockIp('10.0.0.6');
+    const result = await submitScholarshipApplication('example-conf-2027', VALID_FORM);
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: false, error: 'Scholarship program information is unavailable.' });
+  });
+
   it('tells a configured program its own award timing in the confirmation email', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify(programExample));
     mockIp('10.0.0.4');
     const result = await submitScholarshipApplication(
       'example-conf-2027',
       VALID_FORM,
     );
+    expect(result).toEqual({ success: true, applicationId: 'app-1' });
     expect(result.success).toBe(true);
+    expect(mocks.scholarshipCreate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: expect.objectContaining({ eventId: 'event-1', email: VALID_FORM.email, status: 'PENDING' }) }));
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
     expect(html).toContain(
       "We&#39;ll make the awards in 2027, most likely in early March, and we&#39;ll email you with our decision.",

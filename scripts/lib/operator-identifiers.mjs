@@ -10,6 +10,6 @@ export { resolveOperatorIdentifiers, lazyOperatorIdentifiers } from "./operator-
 /** @param {string | URL} [mapPath] */
 export function loadInstallMap(mapPath = new URL("../../config/install-database-map.json", import.meta.url)) {
   const raw = resolveOperatorIdentifiers(JSON.parse(readFileSync(mapPath, "utf8")));
-  if (!raw?.installs || typeof raw.installs !== "object") throw new Error("Install map missing installs object");
+  if (!raw?.installs || typeof raw.installs !== "object" || Array.isArray(raw.installs)) throw new Error("Install map missing installs object");
   return raw;
 }

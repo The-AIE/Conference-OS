@@ -143,7 +143,9 @@ test("untrusted database setup and build steps use only the fictional inventory"
       const env = { PATH: process.env.PATH, GITHUB_ENV: `${dir}/env` };
       const run = cwd => spawnSync("bash", [resolve(ROOT, "scripts/ci-fictional-inventory.sh")], { cwd, env, encoding: "utf8" });
       assert.equal(run(ROOT).status, 0);
-      assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), `${INVENTORY_ENV}=${JSON.stringify(inventory)}\n`);
+      const programs = JSON.parse(readFileSync(resolve(ROOT, "config/examples/scholarship-programs.example.json"), "utf8"));
+      programs["example-conf-2026"] = programs["example-conf-2027"];
+      assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), `${INVENTORY_ENV}=${JSON.stringify(inventory)}\nSCHOLARSHIP_PROGRAMS_JSON=${JSON.stringify(programs)}\n`);
       writeFileSync(env.GITHUB_ENV, "");
       assert.notEqual(run(dir).status, 0, "missing input must fail"); assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), "");
     } finally { rmSync(dir, { recursive: true, force: true }); }

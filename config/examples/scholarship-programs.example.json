@@ -1,9 +1,1 @@
-{
-  "example-conf-2027": {
-    "name": "Example Scholarship",
-    "url": "https://organizer.example.invalid/scholarships",
-    "terms": "Every recipient gets a full-price conference ticket with the same access as a paid attendee. Scholarships do not include travel, lodging or transportation assistance. Example Region applicants are awarded first, then other applicants based on need.",
-    "workshopAccess": "Conference sessions; training workshop access depends on the scholarship awarded",
-    "decisionTiming": "We'll make the awards in 2027, most likely in early March, and we'll email you with our decision."
-  }
-}
+{"example-conf-2027": {"name": "Example Scholarship", "url": "https://organizer.example.invalid/scholarships", "terms": "Every recipient gets a full-price conference ticket with the same access as a paid attendee. Scholarships do not include travel, lodging or transportation assistance. Example Region applicants are awarded first, then other applicants based on need.", "workshopAccess": "Conference sessions; training workshop access depends on the scholarship awarded", "decisionTiming": "We'll make the awards in 2027, most likely in early March, and we'll email you with our decision."}}

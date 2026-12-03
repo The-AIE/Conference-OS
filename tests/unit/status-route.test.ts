@@ -2,10 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-
 import { afterEach, expect, it, vi } from "vitest";
 import { resendConfigCases } from "../fixtures/resend-config";
-
 const delivery = vi.hoisted(() => ({ send: vi.fn() }));
 vi.mock("resend", () => ({ Resend: class { emails = { send: delivery.send }; } }));
 vi.mock("@/lib/db", () => ({ prisma: {
@@ -14,9 +12,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
 } }));
 import { GET, HEAD } from "@/app/api/status/route";
 import { isResendConfigured } from "@/lib/resend";
-
 afterEach(() => vi.unstubAllEnvs());
-
 it.each(resendConfigCases)("public status agrees with delivery for %s", async (_label, key, sender, expected) => {
   for (const name of ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY", "STRIPE_SECRET_KEY", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "INNGEST_EVENT_KEY", "INNGEST_SIGNING_KEY"]) {
     vi.stubEnv(name, "test-value");

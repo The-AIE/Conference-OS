@@ -163,7 +163,7 @@ The public description can include an operator-configured program name, rules,
 link, decision timing and `workshopAccess` text (required in production). Ask the site operator to configure
 `SCHOLARSHIP_PROGRAMS_JSON` using the fictional
 [example](../../config/examples/scholarship-programs.example.json). Without a
-valid entry, production fails closed with "Scholarship program information is unavailable." Local/test runs may use generic wording and promise no decision date.
+valid entry, production returns "Scholarship program information is unavailable." before saving an application or sending confirmation. Local/test runs may use generic wording and promise no decision date.
 
 1. Open **Audience → Scholarships** and configure categories, eligibility,
    application dates, public instructions, and fulfillment process.

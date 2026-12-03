@@ -48,7 +48,5 @@ test("fictional fixture and Vitest import from main plus the PR diff without the
       "tests/unit/status-route.test.ts", "tests/unit/resend.test.ts"],
     { cwd: isolated, env, encoding: "utf8", timeout: 180_000 });
     assert.equal(focused.status, 0, focused.stdout + focused.stderr);
-  } finally {
-    rmSync(isolated, { recursive: true, force: true });
-  }
+  } finally { rmSync(isolated, { recursive: true, force: true }); }
 });
