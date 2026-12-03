@@ -30,7 +30,7 @@ Pull the user's avatar from their OAuth identity (Google/LinkedIn/etc. via Clerk
 
 ## B2. User documentation
 
-End-user docs for every role: organizer admin guide, attendee guide, speaker guide, sponsor guide, self-hosting/deploy guide. Today the deep docs (DOCUMENTATION.md, FEATURES.md, GETTING_STARTED.md) are written for developers/agents, not end users.
+End-user docs for every role: organizer admin guide, attendee guide, speaker guide, sponsor guide, self-hosting/deploy guide. The maintained handbook under `docs/user/` and `GETTING_STARTED.md` cover these audiences and setup paths.
 
 - **How:** Markdown docs in-repo under `docs/user/`, rendered at an in-app `/help` route (MDX or simple markdown renderer) so docs ship with the deploy and stay version-matched. Fixes the known `/api/docs` 404 while in there. Single source of truth shared with B3 and B4's help agent.
 - **Effort:** Medium (mostly writing; rendering is a day).
@@ -39,7 +39,7 @@ End-user docs for every role: organizer admin guide, attendee guide, speaker gui
 
 Every admin and user-facing feature gets contextual help: a "?" affordance per page/section that opens a slide-over with the relevant doc section, plus inline field-level hints where forms are non-obvious (CFP scoring, ticket scheduling, broadcast audiences).
 
-- **How:** A help-content registry keyed by route/feature ID, sourcing the same `docs/user/` markdown as B2 (anchor-linked sections). One `<HelpPanel feature="messaging" />` component dropped into each page layout. Content coverage tracked as a checklist per feature in FEATURES.md.
+- **How:** A help-content registry keyed by route/feature ID, sourcing the same `docs/user/` markdown as B2 (anchor-linked sections). One `<HelpPanel feature="messaging" />` component dropped into each page layout. The registry becomes the per-feature content-coverage checklist.
 - **Depends on:** B2 (shared content).
 - **Effort:** Medium.
 

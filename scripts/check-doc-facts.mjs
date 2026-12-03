@@ -139,7 +139,7 @@ export const RULES = [
   },
   {
     id: 'schema-key-hash-sha256',
-    pattern: /`?keyHash`?.{0,80}\bSHA-256\b/i,
+    pattern: /`?keyHash`?.{0,80}\bSHA-256\b|\bSHA-256\b.{0,80}`?keyHash`?|\b(?:scoped\s+)?API[- ]keys?\b.{0,100}\bSHA-256\b|\bSHA-256\b.{0,100}\bAPI[- ]keys?\b/i,
     message: 'API keyHash values are bcrypt hashes; public documentation must not describe the retired SHA-256 representation.',
   },
   {
@@ -149,12 +149,12 @@ export const RULES = [
   },
   {
     id: 'schema-lowercase-esp-values',
-    pattern: /\b(?:ESP|EspSync)\b.{0,100}(?:`?direction`?.{0,80}["'`]push["'`].{0,40}["'`]pull["'`]|`?status`?.{0,80}["'`]success["'`].{0,40}["'`]failed["'`])/,
+    pattern: /\b(?:direction|status)\b[^.!?\n]{0,60}\b(?:push|pull|success|failed)\b/,
     message: 'EspSync.direction and EspSync.status values are uppercase in current writers; lowercase ESP value inventories are stale.',
   },
   {
     id: 'schema-reviewed-by-clerk',
-    pattern: /\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\b(?:stores?|contains?)\b.{0,40}\bClerk\b.{0,40}\buser ID\b|\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\bis\s+(?:a\s+)?Clerk\b.{0,40}\buser ID\b/i,
+    pattern: /\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\b(?:stores?|contains?|holds?|records?|is)\s+(?:(?:a|the)\s+)?Clerk\b.{0,40}\buser ID\b/i,
     message: 'ScholarshipApplication.reviewedBy is not written by approve or deny and is not a Clerk user ID.',
   },
 ];
@@ -219,15 +219,58 @@ function isCronOwnershipViolation(candidate) {
     return true;
   }
 
-  const claim = /\bscheduled work runs\s+(only\s+)?(?:on|through)\s+\*{0,2}Inngest\b/i.exec(candidate);
+  const claim = /\bscheduled work runs\s+(only\s+)?(?:on|through)\s+\*{0,2}Inngest\b(?:\*{0,2})?(\s+only\b)?/i.exec(candidate);
   if (!claim) return false;
   const remainder = candidate.slice(claim.index + claim[0].length);
-  if (claim[1]) return true;
+  if (claim[1] || claim[2]) return true;
+  if (
+    /\b(?:not|instead of|rather than|without)\b.{0,30}\bVercel\b/i.test(remainder) ||
+    /\b(?:do\s+not|don't|never)\b.{0,40}\bVercel\b/i.test(remainder)
+  ) return true;
   if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
-  if (/\b(?:not|instead of|rather than|without)\b.{0,30}\bVercel\b/i.test(remainder)) return true;
 
   const proseAfterClaim = remainder.replace(/^\*{1,2}/, '').trimStart();
   return proseAfterClaim === '' || /^[.!;:]/.test(proseAfterClaim);
+}
+
+const ESP_MODEL_PATTERN = /\b(?:CrmSync|EspSync|ESP(?:\s+sync)?)\b/gi;
+
+function staleEspFields(candidate) {
+  const fields = new Set();
+  const inventories = [
+    ['direction', /\bdirection\b[^.!?\n]{0,60}\b(?:push|pull)\b[^.!?\n]{0,30}\b(?:push|pull)\b/g],
+    ['status', /\bstatus\b[^.!?\n]{0,60}\b(?:success|failed)\b[^.!?\n]{0,30}\b(?:success|failed)\b/g],
+  ];
+
+  for (const [field, inventoryPattern] of inventories) {
+    for (const match of candidate.matchAll(inventoryPattern)) {
+      const values = match[0].match(field === 'direction' ? /\b(?:push|pull)\b/g : /\b(?:success|failed)\b/g) ?? [];
+      if (new Set(values).size !== 2) continue;
+
+      const sentenceStart = Math.max(
+        candidate.lastIndexOf('.', match.index - 1),
+        candidate.lastIndexOf('!', match.index - 1),
+        candidate.lastIndexOf('?', match.index - 1)
+      ) + 1;
+      const prefix = candidate.slice(sentenceStart, match.index);
+      const models = [...prefix.matchAll(ESP_MODEL_PATTERN)];
+      const nearestModel = models.at(-1)?.[0] ?? '';
+      if (nearestModel && !/^CrmSync$/i.test(nearestModel)) {
+        fields.add(field);
+        continue;
+      }
+      if (nearestModel) continue;
+
+      const sentenceEndOffsets = ['.', '!', '?']
+        .map((mark) => candidate.indexOf(mark, match.index + match[0].length))
+        .filter((offset) => offset >= 0);
+      const sentenceEnd = sentenceEndOffsets.length > 0 ? Math.min(...sentenceEndOffsets) : candidate.length;
+      const suffix = candidate.slice(match.index + match[0].length, sentenceEnd);
+      if (/\b(?:for|in|on)\s+(?:EspSync|ESP(?:\s+sync)?)\b/i.test(suffix)) fields.add(field);
+    }
+  }
+
+  return [...fields];
 }
 
 function continuesOntoNextLine(rule, line) {
@@ -260,6 +303,17 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
       )) continue;
 
       const patternMatches = rule.pattern.test(candidate);
+      if (patternMatches && rule.id === 'schema-lowercase-esp-values') {
+        for (const field of staleEspFields(candidate)) {
+          violations.push({
+            line: index + 1,
+            ruleId: rule.id,
+            message: `EspSync.${field} values are uppercase in current writers; lowercase ESP ${field} inventories are stale.`,
+            text: line.trim().slice(0, 120),
+          });
+        }
+        continue;
+      }
       const matches = patternMatches && (
         rule.id !== 'cron-ownership' || isCronOwnershipViolation(candidate)
       );
