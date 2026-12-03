@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, PINNED_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * Unit tests for the production-host guards on seed-organization.ts and
  * seed-orbital-summit-2026.ts (issue #1268).

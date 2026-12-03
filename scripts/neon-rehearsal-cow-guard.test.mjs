@@ -5,9 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
-
-
 /**
  * Resource attestation for a fresh rehearsal child, before role rotation.
  * Fixtures are hardcoded. A fake client is not a live Neon proof.

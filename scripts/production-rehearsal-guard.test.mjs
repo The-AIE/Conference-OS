@@ -5,7 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
 /**
  * Mocked Stage 1 proofs for production-rehearsal-guard.mjs.
  * Fixture ids are independent oracles. No live Neon, SQL, or network.
@@ -71,18 +70,23 @@ globalThis.fetch = async () => {
 };
 
 // Self-contained git fixture: never borrow the lane HEAD or private repository objects.
+const gitEnv = {
+  ...process.env,
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "commit.gpgSign",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_PARAMETERS: undefined,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+};
 const SOURCE_ROOT = mkdtempSync(join(tmpdir(), "rehearsal-source-"));
 mkdirSync(join(SOURCE_ROOT, "config"));
 const mapTemplate = readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8");
 writeFileSync(join(SOURCE_ROOT, "config/install-database-map.json"), mapTemplate);
 for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
-  execFileSync("git", args, { cwd: SOURCE_ROOT, stdio: "pipe" });
+  execFileSync("git", args, { cwd: SOURCE_ROOT, stdio: "pipe", env: gitEnv });
 }
-const gitEnv = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_SYSTEM: "/dev/null",
-};
+
 const installMap = resolveOperatorIdentifiers(JSON.parse(mapTemplate));
 const ataProduction = installMap.installs["conference-os-ata"].neon.production;
 const canonicalProduction = installMap.installs["conference-os-vercel"].neon.production;
@@ -1177,6 +1181,7 @@ test("isolated checkout imports the guard and runs never-admitted cleanup with n
   copyFileSync(sourceModule, script);
   copyFileSync(sourceHelper, helper);
   copyFileSync(new URL("./lib/operator-identifiers.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers.mjs"));
+  copyFileSync(new URL("./lib/operator-identifiers-guard.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers-guard.mjs"));
   assert.equal(readFileSync(script, "utf8"), readFileSync(sourceModule, "utf8"));
   assert.equal(readFileSync(helper, "utf8"), readFileSync(sourceHelper, "utf8"));
   assert.equal(existsSync(join(isolated, "node_modules")), false);

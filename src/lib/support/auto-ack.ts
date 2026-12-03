@@ -13,7 +13,7 @@ import 'server-only';
  */
 
 import { prisma } from '@/lib/db';
-import { isResendConfigured, sendEmail } from '@/lib/resend';
+import { isResendConfigured, resolveDefaultFrom, sendEmail } from '@/lib/resend';
 import {
   autoAckMessageId,
   evaluateAutoAckEligibility,
@@ -88,7 +88,7 @@ export async function sendSupportAutoAck(
     null;
   const from = fromAddress
     ? `${input.eventName} Support <${fromAddress}>`
-    : undefined;
+    : resolveDefaultFrom();
 
   const replySubject = input.subject
     .toLowerCase()
@@ -120,7 +120,7 @@ export async function sendSupportAutoAck(
         direction: 'OUTBOUND',
         messageId,
         inReplyTo: input.inReplyToMessageId || null,
-        fromEmail: fromAddress?.toLowerCase() || 'noreply@example.invalid',
+        fromEmail: from,
         toEmails: [input.toEmail.toLowerCase()],
         subject: replySubject,
         bodyText,

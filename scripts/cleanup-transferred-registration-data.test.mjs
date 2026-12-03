@@ -5,8 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
-
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanupOptions, cleanupTransferredRegistrationData, runCleanup } from './cleanup-transferred-registration-data.mjs';

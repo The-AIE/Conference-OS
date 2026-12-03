@@ -7,8 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
+  findUnique: vi.fn().mockResolvedValue(null),
+  create: vi.fn().mockResolvedValue({ id: "message-1" }),
   waitForResendSendSlot: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock('@/lib/db', () => ({ prisma: { supportCaseMessage: { findUnique: mocks.findUnique, create: mocks.create } } }));
 
 vi.mock('resend', () => ({
   Resend: class {
@@ -26,6 +30,8 @@ const originalApiKey = process.env.RESEND_API_KEY;
 const originalFromEmail = process.env.RESEND_FROM_EMAIL;
 
 beforeEach(() => {
+  process.env.RESEND_FROM_EMAIL = "Conference OS <support@example.org>";
+  mocks.create.mockClear();
   mocks.send.mockReset();
   mocks.waitForResendSendSlot.mockReset();
   mocks.waitForResendSendSlot.mockResolvedValue(undefined);
@@ -144,23 +150,34 @@ describe('Resend email adapter', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('uses the hardcoded default From when RESEND_FROM_EMAIL is unset', async () => {
+  it('refuses keyed delivery without a usable configured sender', async () => {
     process.env.RESEND_API_KEY = 'test-key';
-    delete process.env.RESEND_FROM_EMAIL;
-    mocks.send.mockResolvedValue({ data: { id: 'email-4' }, error: null });
+    for (const sender of [undefined, '', '  ', 'Conference OS <noreply@example.invalid>', 'bad-address']) {
+      if (sender === undefined) delete process.env.RESEND_FROM_EMAIL;
+      else process.env.RESEND_FROM_EMAIL = sender;
+      expect(isResendConfigured()).toBe(false);
+      await expect(sendEmail({ to: 'attendee@example.com', subject: 'Update', html: '<p>Update</p>' }))
+        .resolves.toEqual({ success: false, skipped: true, error: 'Email is not configured', code: 'ERR_EMAIL_001' });
+    }
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.waitForResendSendSlot).not.toHaveBeenCalled();
+  });
 
-    await sendEmail({
-      to: 'attendee@example.com',
-      subject: 'Event update',
-      html: '<p>Update</p>',
-    });
-
-    expect(mocks.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        from: 'Conference OS <noreply@example.invalid>',
-      }),
-      { idempotencyKey: undefined }
-    );
+  it('records the exact auto-ack sender for empty queue and event addresses', async () => {
+    process.env.RESEND_API_KEY = 'test-key';
+    mocks.send.mockResolvedValue({ data: { id: 'email-ack' }, error: null });
+    const { sendSupportAutoAck } = await import('@/lib/support/auto-ack');
+    for (const address of [null, '', '  ']) {
+      const result = await sendSupportAutoAck({
+        caseId: 'case-1', caseNumber: 1, eventId: 'event-1', eventName: 'Example', queueName: 'Help',
+        queueInboundAddress: address, eventSupportEmail: address, toEmail: 'attendee@example.com',
+        subject: 'Help', inReplyToMessageId: 'inbound-1', autoAckEnabled: true,
+        autoAckTemplate: 'Thank you.', isNewCase: true,
+      });
+      expect(result.sent).toBe(true);
+      expect(mocks.send.mock.lastCall?.[0].from).toBe('Conference OS <support@example.org>');
+      expect(mocks.create.mock.lastCall?.[0].data.fromEmail).toBe(mocks.send.mock.lastCall?.[0].from);
+    }
   });
 
   it('uses RESEND_FROM_EMAIL when set', async () => {

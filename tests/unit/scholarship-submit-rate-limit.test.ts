@@ -166,7 +166,7 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     // without program timing.
     const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
     expect(html).not.toContain('business days');
-    expect(html).toContain("We'll email you when we've made a decision.");
+    expect(html).toContain("We&#39;ll email you when we&#39;ve made a decision.");
     expect(mocks.scholarshipCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ homeState: 'NC' }),
@@ -184,10 +184,23 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     expect(result.success).toBe(true);
     const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
     expect(html).toContain(
-      "We'll make the awards in 2027, most likely in early March, and we'll email you with our decision.",
+      "We&#39;ll make the awards in 2027, most likely in early March, and we&#39;ll email you with our decision.",
     );
     expect(html).not.toContain('business days');
-    expect(html).not.toContain("We'll email you when we've made a decision.");
+    expect(html).not.toContain("We&#39;ll email you when we&#39;ve made a decision.");
+  });
+
+  it('escapes configured timing only at the email HTML boundary', async () => {
+    const timing = '<img src=x onerror="alert(1)"> & \'reply\' <scholarships@example.org>';
+    vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify({ 'test-event': {
+      ...programExample['example-conf-2027'], decisionTiming: timing,
+    } }));
+    mockIp('10.0.0.5');
+    expect((await submitScholarshipApplication('test-event', VALID_FORM)).success).toBe(true);
+    const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
+    expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &#39;reply&#39; &lt;scholarships@example.org&gt;');
+    expect(html).not.toContain(timing);
+    expect((await import('@/lib/scholarship-program-info')).scholarshipDecisionTiming('test-event')).toBe(timing);
   });
 
   it('requires a valid home state or OUTSIDE_US', async () => {

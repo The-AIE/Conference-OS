@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import {

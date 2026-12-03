@@ -10,8 +10,9 @@ record shapes to paste once Resend issues them.
 `src/lib/resend.ts`).  
 **Default From identity in code today:**
 `Conference OS <noreply@example.invalid>`, used only when nothing else is
-configured. Set `RESEND_FROM_EMAIL` to an address on a domain you have verified
-in Resend. Organizer broadcasts and their test sends resolve From with
+configured. A keyed install requires `RESEND_FROM_EMAIL` on a domain verified
+in Resend. Invalid or reserved-domain senders refuse delivery. The app checks syntax;
+Resend verifies domain ownership. Organizer broadcasts and their test sends resolve From with
 `resolveBroadcastFrom` (`src/lib/resend.ts`): the event's Resend
 integration **From email** / **From name**, then `RESEND_FROM_EMAIL`, then the
 code default, with the event name as the display name.  

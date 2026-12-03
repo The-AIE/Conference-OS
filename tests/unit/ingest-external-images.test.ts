@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * #1106 ingest-external-images: dry-run reporting, live rewrite, partial
  * failure, re-run idempotency, SSRF (fetch must not run), never-delete-source.

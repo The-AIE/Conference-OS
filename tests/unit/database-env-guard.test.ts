@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * Unit tests for scripts/database-env-guard.mjs (#1470).
  *

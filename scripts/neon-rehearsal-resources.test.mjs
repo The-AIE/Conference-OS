@@ -5,9 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
-
-
 /**
  * Paired tests for the rehearsal resource module.
  *

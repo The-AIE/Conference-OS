@@ -5,8 +5,6 @@
  */
 
 import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
-import "../tests/fixtures/operator-identifiers.mjs";
-
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

@@ -9,7 +9,6 @@
  * call vendor APIs or reveal secrets from the status endpoint.
  */
 
-import { prisma } from "@/lib/db";
 
 /** DomainEvent.name written by src/inngest/functions.ts `heartbeat`. */
 const HEARTBEAT_EVENT_NAME = "app.health.heartbeat";
@@ -240,10 +239,12 @@ export function aggregateOverallStatus(
 }
 
 async function defaultPingDatabase(): Promise<void> {
+  const { prisma } = await import("@/lib/db");
   await prisma.$queryRaw`SELECT 1`;
 }
 
 async function defaultLoadLatestHeartbeat(): Promise<{ createdAt: Date } | null> {
+  const { prisma } = await import("@/lib/db");
   const row = await prisma.domainEvent.findFirst({
     where: { name: HEARTBEAT_EVENT_NAME },
     orderBy: { createdAt: "desc" },

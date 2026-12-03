@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * #1481 — listed destructive scripts must delegate to the shared hardened
  * production-DB guard. Pins both defects per script:

@@ -346,40 +346,24 @@ routes, protected access, and required providers before announcing success.
 
 ## Private infrastructure inventory
 
-Before building or starting the app, set `CONFERENCEOS_DATABASE_IDENTIFIERS`
-to a JSON object matching
-[`config/database-identifiers.example.json`](../../config/database-identifiers.example.json).
-Replace every fictional value with the verified private inventory. Store the JSON
-outside git (or in a gitignored `.env`), and supply it to trusted build, server,
-CI, migration and maintenance processes. Bare Node scripts read process.env;
-they do not automatically load `.env`.
+Supply `CONFERENCEOS_DATABASE_IDENTIFIERS` as JSON matching the
+[example](../../config/database-identifiers.example.json), with private values
+kept outside git. Build, runtime and maintenance need it; bare Node scripts
+do not load `.env`. Missing, malformed or incomplete inventory refuses database
+operations. Topology, branch policy and production denylists remain committed;
+there is no example fallback. Extra protected hosts only add restrictions.
+Remote disposability still requires a matching stamp and cannot override
+production protection. Trusted workflows receive the inventory secret;
+tests use fictional inventory. Self-hosted processes need their own values.
 
-The committed install map retains the reviewed install keys and branch policy.
-`scripts/lib/operator-identifiers.mjs` resolves its `@operator/` slots; a missing,
-malformed or incomplete value refuses database operations, including import of
-the host guards. There is no example fallback and no replacement-map switch.
-The production denylist still includes every install; `PROTECTED_DATABASE_HOSTS`
-only adds hosts. The former protected-host JSON snapshot is removed; its
-`.example.json` counterpart is documentation only. Remote disposability still
-requires a matching database stamp, and a stamp never overrides a known
-production host. Vercel Production continues to refuse any disposable stamp.
+The manual hosting check requires `VERCEL_TEAM_ID`. Set `NEXT_PUBLIC_APP_URL`
+for public links and, whenever `RESEND_API_KEY` is set, `RESEND_FROM_EMAIL`
+on a domain verified in Resend. Missing, malformed or reserved-domain senders
+refuse delivery. Unconfigured defaults use `example.invalid`.
 
-Supply this value to production-migrate and rehearsal jobs from trusted owner
-configuration. The committed workflows inject the GitHub Actions repository
-secret `CONFERENCEOS_DATABASE_IDENTIFIERS` into trusted jobs; test jobs use the
-fictional inventory. Self-hosted build, runtime and maintenance processes must
-receive their own private inventory through their environment.
-
-For the live hosting-rule check, set `VERCEL_TEAM_ID` (fictional example:
-`team_example`); an absent team refuses before fetch. Configure the existing
-`NEXT_PUBLIC_APP_URL` and `RESEND_FROM_EMAIL` for public links and delivery.
-Unconfigured public origins and email fallbacks use reserved `example.invalid`
-values, never another operator's production host. Support queues can also supply
-their own sender through queue settings or `SUPPORT_FROM_EMAIL`.
-
-Optional `SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed program copy; see the
-[fictional example](../../config/examples/scholarship-programs.example.json).
-Invalid data is logged without its contents and uses generic scholarship copy.
+Optional `SCHOLARSHIP_PROGRAMS_JSON` supplies event-keyed copy; see the
+[example](../../config/examples/scholarship-programs.example.json).
+Invalid configuration is logged without contents and uses generic copy.
 
 ### Outbound bot contact
 

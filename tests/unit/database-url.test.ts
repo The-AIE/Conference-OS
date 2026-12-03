@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * Unit tests for DATABASE_URL safety helpers (TLS #503, isolation #229).
  * Pure validation — no database required.

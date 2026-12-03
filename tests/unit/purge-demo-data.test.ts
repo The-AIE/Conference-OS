@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, PINNED_ENDPOINT, identifiers } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * Unit tests for scripts/purge-demo-data.ts.
  *
@@ -80,7 +79,7 @@ describe("isForbiddenProductionHost — production markers", () => {
     );
   });
 
-  it(`refuses ATA production ${PINNED_ENDPOINT} without SEED_FORCE (#1268)`, () => {
+  it("refuses ATA production without SEED_FORCE (#1268)", () => {
     // This is the actual bug: legacy markers omitted ATA production, so a
     // seed/purge pointed at events.example.invalid did not refuse.
     expect(isForbiddenProductionHost(ATA_URL, undefined)).toBe(true);
@@ -488,7 +487,7 @@ describe("purge main() — deletion selection (mock Prisma)", () => {
     expect(mocks.disconnect).not.toHaveBeenCalled();
   });
 
-  it(`refuses --apply against ATA production ${PINNED_ENDPOINT} (#1268)`, async () => {
+  it("refuses --apply against ATA production (#1268)", async () => {
     await loadPurgeModuleAndAwaitMain({
       apply: true,
       databaseUrl: ATA_URL,

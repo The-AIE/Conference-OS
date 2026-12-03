@@ -8,14 +8,13 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
-import { loadInstallProductionNeonTarget } from "./apply-production-migrations.mjs";
-import { readTrustedInstallMap as readResourceMap } from "./neon-rehearsal-resources.mjs";
-import { fetchVercelProject } from "./ata-preview-rule.mjs";
 
 const template = JSON.parse(readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8"));
-const envFor = (values) => ({ CONFERENCEOS_DATABASE_IDENTIFIERS: JSON.stringify(values) });
+const KEY = "CONFERENCEOS_DATABASE_IDENTIFIERS";
+const envFor = (values) => ({ [KEY]: JSON.stringify(values) });
 
-test("private identifiers fill every committed slot without changing install or branch policy", () => {
+test("private identifiers preserve topology and branch policy", async () => {
+  const { loadInstallProductionNeonTarget } = await import("./apply-production-migrations.mjs");
   const map = resolveOperatorIdentifiers(template, envFor(identifiers));
   assert.deepEqual(Object.keys(map.installs), Object.keys(template.installs));
   for (const [key, install] of Object.entries(map.installs)) {
@@ -28,11 +27,11 @@ test("private identifiers fill every committed slot without changing install or 
   }
 });
 
-test("missing or malformed private configuration refuses before a guard can load", () => {
+test("invalid inventory refuses guard import", () => {
   for (const value of [undefined, "", "{", "null", "[]", "{}", "false"]) {
     const env = { ...process.env };
-    delete env.CONFERENCEOS_DATABASE_IDENTIFIERS;
-    if (value !== undefined) env.CONFERENCEOS_DATABASE_IDENTIFIERS = value;
+    delete env[KEY];
+    if (value !== undefined) env[KEY] = value;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e",
       'await import("./scripts/protected-database-hosts.mjs"); console.log("guard loaded");'], { env, encoding: "utf8" });
     assert.notEqual(child.status, 0);
@@ -41,7 +40,7 @@ test("missing or malformed private configuration refuses before a guard can load
   }
 });
 
-test("each private identifier is mandatory and validates without echoing its value", () => {
+test("every identifier is mandatory; errors omit values", () => {
   for (const key of Object.keys(identifiers)) {
     for (const invalid of [undefined, "", null, 123, {}, "sensitive-value/path", "line\nbreak"]) {
       const values = { ...identifiers, [key]: invalid };
@@ -56,7 +55,7 @@ test("each private identifier is mandatory and validates without echoing its val
   assert.throws(() => resolveOperatorIdentifiers(template, envFor({ ...identifiers, canonicalProductionEndpoint: "not-an-endpoint" })), /canonicalProductionEndpoint/);
 });
 
-test("private configuration cannot remove installs or create a fallback safe list", () => {
+test("inventory cannot remove installs or allow production", () => {
   const env = envFor({ ...identifiers, installs: {} });
   const map = resolveOperatorIdentifiers(template, env);
   assert.equal(Object.keys(map.installs).length, Object.keys(template.installs).length);
@@ -72,7 +71,8 @@ test("private configuration cannot remove installs or create a fallback safe lis
   assert.equal(child.status, 0, child.stderr);
 });
 
-test("hosting checks refuse missing team before fetch and scope valid requests", async () => {
+test("hosting requires team before fetch", async () => {
+  const { fetchVercelProject } = await import("./ata-preview-rule.mjs");
   const previous = process.env.VERCEL_TEAM_ID;
   let calls = 0;
   try {
@@ -93,12 +93,18 @@ test("hosting checks refuse missing team before fetch and scope valid requests",
   }
 });
 
-test("resource map boundary preserves the actionable configuration error", () => {
-  const previous = process.env.CONFERENCEOS_DATABASE_IDENTIFIERS;
+test("resource errors name the missing configuration", async () => {
+  const { readTrustedInstallMap: readResourceMap } = await import("./neon-rehearsal-resources.mjs");
+  const previous = process.env[KEY];
   try {
-    delete process.env.CONFERENCEOS_DATABASE_IDENTIFIERS;
+    delete process.env[KEY];
     assert.throws(() => readResourceMap(import.meta.url), /CONFERENCEOS_DATABASE_IDENTIFIERS/);
   } finally {
-    process.env.CONFERENCEOS_DATABASE_IDENTIFIERS = previous;
+    process.env[KEY] = previous;
   }
+});
+
+test("operator slots refuse missing inventory", () => {
+  assert.throws(() => resolveOperatorIdentifiers("@operator/canonicalProductionEndpoint", {}),
+    /CONFERENCEOS_DATABASE_IDENTIFIERS is required and must be a JSON object; database operations refused/);
 });

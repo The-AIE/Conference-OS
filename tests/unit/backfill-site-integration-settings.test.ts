@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * Unit tests for scripts/backfill-site-integration-settings.ts (#1481).
  *

@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 /**
  * Unit tests for prisma/seed.ts production-host guard (#1481).
  *

@@ -5,7 +5,6 @@
 
 import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 
-
 import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { describe, expect, it } from "vitest";
 

@@ -11,7 +11,7 @@ import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 const log = createLogger('resend');
 
 export function isResendConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim());
+  return Boolean(process.env.RESEND_API_KEY?.trim()) && isUsableSender(process.env.RESEND_FROM_EMAIL ?? "");
 }
 
 /** Default From, resolved at call time so tests and serverless env mutation apply. */
@@ -56,6 +56,12 @@ function parseFrom(value: string): { name?: string; address?: string } {
   if (!angled) return { address: cleanAddress(trimmed) };
   const name = safeEmailFromName(angled[1] ?? '');
   return { name: name || undefined, address: cleanAddress(angled[2]) };
+}
+
+/** Syntax and reserved-domain check; operators must verify ownership with Resend. */
+function isUsableSender(value: string): boolean {
+  const address = parseFrom(value).address;
+  return Boolean(address && !/\.(invalid|test|example|localhost)$/i.test(address));
 }
 
 /**
@@ -113,7 +119,8 @@ export async function sendEmail({
   idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) {
+  const sender = from || resolveDefaultFrom();
+  if (!apiKey || !isResendConfigured() || !isUsableSender(sender)) {
     return {
       success: false as const,
       skipped: true as const,
@@ -147,7 +154,7 @@ export async function sendEmail({
     await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(
       {
-        from: from || resolveDefaultFrom(),
+        from: sender,
         to,
         subject,
         html,

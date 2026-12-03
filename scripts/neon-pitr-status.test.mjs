@@ -5,7 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
 import assert from "node:assert/strict";
 import test from "node:test";
 

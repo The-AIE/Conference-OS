@@ -591,10 +591,7 @@ with no override.
 
 ## Private database inventory
 
-Database identifier slots require private `CONFERENCEOS_DATABASE_IDENTIFIERS`
-in every trusted build/runtime/operator process. See
-[self-hosting: private inventory](./user/self-hosting.md#private-infrastructure-inventory).
-The committed map supplies topology only; IDs resolve at runtime. The old
-`config/protected-database-hosts.json` snapshot is removed; its example is not a
-runtime input. Production-migrate/rehearsal environment injection is an owner
-prerequisite before merge. No hosted configuration is changed by this code.
+Build, runtime and maintenance require `CONFERENCEOS_DATABASE_IDENTIFIERS`;
+see [private inventory](./user/self-hosting.md#private-infrastructure-inventory).
+Trusted workflows inject the secret; self-hosts supply their own values.
+Committed topology remains authoritative; example JSON is never a fallback.

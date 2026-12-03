@@ -5,9 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
-
-
 /**
  * Structural pin for #1437 / #1442 / #1529: NEON_API_KEY must not be
  * reachable from a same-repo PR's edit of a pull_request-triggered

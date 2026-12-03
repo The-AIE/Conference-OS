@@ -4,8 +4,6 @@
  */
 
 import { PROD_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
-import "../tests/fixtures/operator-identifiers.mjs";
-
 
 /**
  * Fail-closed contract for the project-local verification kit.

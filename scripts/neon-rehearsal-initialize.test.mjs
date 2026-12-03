@@ -5,7 +5,6 @@
 
 import "../tests/fixtures/operator-identifiers.mjs";
 
-
 /**
  * Initializer identity, replay ordering, and ledger checks.
  * Git HEAD and extractDatabaseConnectionTargets are the real ones.
