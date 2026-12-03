@@ -2,7 +2,6 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -10,24 +9,18 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { load } from "js-yaml";
 import { inventoryReferences as secretReferences } from "./lib/workflow-expressions.mjs";
-
 const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
 const PRIVATE_INVENTORY = "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}";
-const INVENTORY_LOOKUP = /\bsecrets\s*(?:\.\s*CONFERENCEOS_DATABASE_IDENTIFIERS\b|\[\s*'CONFERENCEOS_DATABASE_IDENTIFIERS'\s*\])/i;
-const COMPUTED_SECRET_LOOKUP = /\bsecrets\s*\[(?!\s*'(?:[^']|'')*'\s*\])/i;
 const INVENTORY_ENV = "CONFERENCEOS_DATABASE_IDENTIFIERS";
-
 function filesUnder(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = resolve(dir, entry.name);
     return entry.isDirectory() ? filesUnder(path) : [path];
   });
 }
-
 const workflowFiles = readdirSync(WORKFLOWS)
   .filter((entry) => entry.endsWith(".yml") || entry.endsWith(".yaml"));
-
 const trustedJobs = new Map([
   ["neon-preview-cleanup.yml", new Set(["cleanup"])],
   ["neon-rehearsal-baseline-sync.yml", new Set(["sync-baseline"])],
@@ -35,18 +28,15 @@ const trustedJobs = new Map([
   ["neon-rehearsal-cow-v3.yml", new Set(["provision", "cleanup"])],
   ["production-migrate.yml", new Set(["apply-production-migrations", "cleanup-ephemeral-rehearsal"])],
 ]);
-
 function workflow(name) {
   return load(readFileSync(resolve(WORKFLOWS, name), "utf8"));
 }
-
 
 function stepByName(job, name) {
   const step = job.steps?.find((entry) => entry?.name === name);
   assert.ok(step, `missing step ${name}`);
   return step;
 }
-
 function assertTrustedJobs(name, document) {
   for (const path of secretReferences(document)) {
     const events = typeof document.on === "string" ? [document.on] : Array.isArray(document.on) ? document.on : Object.keys(document.on ?? {});
@@ -62,7 +52,6 @@ function assertTrustedJobs(name, document) {
     assert.ok(trustedJobs.get(name)?.has(String(path[1])), `${name}: job is not allowed the private inventory`);
   }
 }
-
 test("private operator inventory is referenced only by explicitly trusted jobs", () => {
   const seen = new Set();
   for (const name of workflowFiles) {
@@ -76,12 +65,10 @@ test("private operator inventory is referenced only by explicitly trusted jobs",
     }
   }
   for (const path of filesUnder(resolve(ROOT, ".github")).filter((entry) => !entry.startsWith(`${WORKFLOWS}/`))) {
-    assert.doesNotMatch(readFileSync(path, "utf8"), INVENTORY_LOOKUP, `${path}: private inventory reference outside workflows`);
-    assert.doesNotMatch(readFileSync(path, "utf8"), COMPUTED_SECRET_LOOKUP, `${path}: computed secrets indices are forbidden`);
+    assert.deepEqual(secretReferences(readFileSync(path, "utf8")), [], `${path}: private inventory reference outside workflows`);
   }
   assert.deepEqual(seen, new Set([...trustedJobs].flatMap(([name, jobs]) => [...jobs].map((job) => `${name}:${job}`))));
 });
-
 const rehearsalReaders = {
   provision: ["Create Neon COW branch off the clean rehearsal baseline", "Initialize rehearsal child from the trusted commit", "Publish rehearsal database_url"],
   cleanup: ["Delete Neon rehearsal branch"],
@@ -100,7 +87,6 @@ const expectedSteps = {
     "cleanup-ephemeral-rehearsal": ["Stage keyless admission provenance", "Cleanup ephemeral production rehearsal"],
   },
 };
-
 function assertReaderScope(name, document) {
   const jobs = expectedSteps[name];
   for (const path of secretReferences(document)) {
@@ -124,7 +110,6 @@ function assertReaderScope(name, document) {
 test("trusted readers receive the private inventory at step scope", () => {
   for (const name of Object.keys(expectedSteps)) assertReaderScope(name, workflow(name));
 });
-
 test("reusable rehearsal boundary stages the private inventory without changing the active pin", () => {
   for (const name of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"]) {
     const declaration = workflow(name).on.workflow_call.secrets[INVENTORY_ENV];
@@ -138,7 +123,6 @@ test("reusable rehearsal boundary stages the private inventory without changing 
     assert.equal(caller.jobs[jobName].secrets?.[INVENTORY_ENV], undefined);
   }
 });
-
 test("untrusted database setup and build steps use only the fictional inventory", () => {
   const fixture = resolve(ROOT, "config/database-identifiers.example.json");
   assert.ok(existsSync(fixture), "fictional inventory must exist");
@@ -165,20 +149,17 @@ test("untrusted database setup and build steps use only the fictional inventory"
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });
-
 test("preview cleanup resolves project ids at runtime and workflows contain no real Neon identifier pattern", () => {
   const cleanup = stepByName(workflow("neon-preview-cleanup.yml").jobs.cleanup, "Delete Neon branches with no open PR");
   assert.match(cleanup.run, /canonicalPreviewProject/);
   assert.match(cleanup.run, /pinnedProject/);
   assert.equal(workflow("neon-preview-cleanup.yml").jobs.cleanup.strategy, undefined);
-
   const realIdentifierPattern = /\b(?:[a-z]+-[a-z]+-[0-9]{8}|org-[a-z0-9-]+-[0-9]{8}|ep-[a-z]+-[a-z]+-[a-z0-9]+)\b/g;
   for (const path of filesUnder(resolve(ROOT, ".github"))) {
     const source = readFileSync(path, "utf8");
     assert.deepEqual(source.match(realIdentifierPattern), null, `${path}: real Neon identifier pattern found`);
   }
 });
-
 
 test("inventory lookup mutations reject bracket references and aliases outside reader paths", async (t) => {
   const name = "neon-preview-cleanup.yml";
@@ -203,7 +184,6 @@ test("inventory lookup mutations reject bracket references and aliases outside r
   }
   for (const expression of ["${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS_EXTRA }}", "${{ secrets['OTHER_CONFERENCEOS_DATABASE_IDENTIFIERS'] }}", "${{ othersecrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}"]) assert.deepEqual(secretReferences(expression), []);
 });
-
 test("inventory event mutations reject PR code and arbitrary manual refs", async (t) => {
   const name = "neon-preview-cleanup.yml";
   const trusted = workflow(name);
@@ -219,7 +199,6 @@ test("inventory event mutations reject PR code and arbitrary manual refs", async
     await t.test(String(condition), () => assert.throws(() => assertTrustedJobs(name, doc), /main/, "manual runs must refuse non-main refs"));
   }
 });
-
 test("computed secrets indices fail closed even in trusted inventory readers", async (t) => {
   for (const key of ["format('CONFERENCEOS_DATABASE_IDENTIFIERS')", "format('{0}', 'conferenceos_database_identifiers')", "env.INVENTORY_KEY", '"CONFERENCEOS_DATABASE_IDENTIFIERS"']) {
     for (const name of workflowFiles) {
@@ -232,7 +211,6 @@ test("computed secrets indices fail closed even in trusted inventory readers", a
     }
   }
 });
-
 function runSweep({ inventory = { canonicalPreviewProject: "project-alpha", pinnedProject: "project-beta" }, key = "fixture", failure = 0, status = 401, branches = [] } = {}) {
   mkdirSync(resolve(ROOT, "tmp"), { recursive: true });
   const dir = mkdtempSync(resolve(ROOT, "tmp/preview-contract-"));
@@ -302,10 +280,10 @@ test("close events include non-main bases while execution stays on the trusted b
   assert.doesNotMatch(doc.jobs.cleanup.steps[0].run, /git (?:checkout|switch)|github\.event\.pull_request|github\.head_ref/);
 });
 
-
 test("all secret-context reads fail closed through the production scanner", async (t) => {
   const expressions = ["(secrets).CONFERENCEOS_DATABASE_IDENTIFIERS", "(secrets)['CONFERENCEOS_DATABASE_IDENTIFIERS']", "(SeCrEtS).conferenceos_database_identifiers", "toJSON(secrets)", "tojson(secrets)", "fromJSON(toJSON(secrets)).CONFERENCEOS_DATABASE_IDENTIFIERS", "fromJSON(toJSON(secrets))['CONFERENCEOS_DATABASE_IDENTIFIERS']", "toJSON(secrets.*)", "(secrets).*", "secrets.*", "secrets", "secrets[env.KEY]", 'secrets["CONFERENCEOS_DATABASE_IDENTIFIERS"]', "secrets[format('{0}', 'CONFERENCEOS_DATABASE_IDENTIFIERS')]"];
-  for (const expression of expressions) for (const name of ["neon-preview-cleanup.yml", "ci.yml", "schema-migration-guard.yml"]) {
+  for (const raw of expressions) for (const prefix of ["", "'secrets' == 'secrets' && ", "'}}' == '}}' && "]) for (const name of ["neon-preview-cleanup.yml", "ci.yml", "schema-migration-guard.yml"]) {
+    const expression = prefix + raw;
     await t.test(`${name}: ${expression}`, () => {
       const doc = workflow(name), id = name === "ci.yml" ? "build-e2e" : Object.keys(doc.jobs)[0];
       const step = doc.jobs[id].steps[0];
@@ -328,7 +306,6 @@ test("inherited inventory cannot reach an unallowlisted reusable workflow", () =
     assert.throws(() => assertTrustedJobs(name, doc), /inherit/);
   }
 });
-
 test("aggregate script glob never imports another discovered test suite", () => {
   for (const file of readdirSync(resolve(ROOT, "scripts")).filter(name => name.endsWith(".test.mjs"))) {
     assert.doesNotMatch(readFileSync(resolve(ROOT, "scripts", file), "utf8"), /import\s+["']\.\/(?:private-inventory-workflows|neon-rehearsal-trust)\.test\.mjs["']/, `${file}: duplicate suite runner`);

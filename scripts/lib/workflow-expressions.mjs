@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 export function inventoryReferences(value, path = []) {
   if (typeof value === "string") {
     let found = false;
-    for (const expression of value.match(/\$\{\{[\s\S]*?\}\}/g) ?? []) {
+    for (const expression of value.match(/\$\{\{(?:'(?:[^']|'')*'|}(?!})|[^'}])*}}/g) ?? []) {
       const tokens = expression.match(/'(?:[^']|'')*'|[a-zA-Z_][a-zA-Z0-9_-]*|[^\s]/g) ?? [];
       for (let i = 0; i < tokens.length; i++) {
         if (tokens[i].toLowerCase() !== "secrets" || tokens[i - 1] === ".") continue;

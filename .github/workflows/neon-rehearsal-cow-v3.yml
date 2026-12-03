@@ -9,32 +9,20 @@ on:
       CONFERENCEOS_DATABASE_IDENTIFIERS: { required: true }
       NEON_API_KEY: { required: true }
       NEON_PROJECT_ID: { required: true }
-permissions:
-  contents: read
-  pull-requests: read
+permissions: { contents: "read", pull-requests: "read" }
 jobs:
   provision:
     name: Neon COW provision
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    outputs:
-      database_url: ${{ steps.publish.outputs.database_url }}
-      pre_apply_id: ${{ steps.pre_apply.outputs.artifact-id }}
-      pre_apply_digest: ${{ steps.pre_apply.outputs.artifact-digest }}
+    outputs: { database_url: "${{ steps.publish.outputs.database_url }}", pre_apply_id: "${{ steps.pre_apply.outputs.artifact-id }}", pre_apply_digest: "${{ steps.pre_apply.outputs.artifact-digest }}" }
     env: { NEON_DB_NAME: "neondb", NEON_ROLE_NAME: "neondb_owner", NODE_OPTIONS: "--max-old-space-size=6144" }
     steps:
       - name: Refuse fork PRs
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error title=Fork PR::schema rehearsal does not run for fork PRs (privileged trigger)"
-            exit 1
-          fi
+        run: "set -euo pipefail\nif [ \"${{ github.event.pull_request.head.repo.full_name }}\" != \"${{ github.repository }}\" ]; then\n  echo \"::error title=Fork PR::schema rehearsal does not run for fork PRs (privileged trigger)\"\n  exit 1\nfi\n"
       - name: Reject unknown operation
         if: inputs.operation != 'create' && inputs.operation != 'delete'
-        run: |
-          echo "::error::operation must be create or delete"
-          exit 1
+        run: "echo \"::error::operation must be create or delete\"\nexit 1\n"
       - name: Check out trusted cow-guard
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -66,18 +54,12 @@ jobs:
             chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
           fi
       - name: Authenticate caller
-        env: { EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}",
-          JOB_ID: "${{ github.job }}", GUARD: "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs" }
-        run: |
-          set -euo pipefail
-          node "$GUARD" authenticate-caller
+        env: { EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}", JOB_ID: "${{ github.job }}", GUARD: "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs" }
+        run: "set -euo pipefail\nnode \"$GUARD\" authenticate-caller\n"
       - name: Create Neon COW branch off the clean rehearsal baseline
         id: create
         if: inputs.operation == 'create'
-        env: { NEON_API_KEY: "${{ secrets.NEON_API_KEY }}", NEON_PROJECT_ID: "${{ secrets.NEON_PROJECT_ID }}", CONFERENCEOS_DATABASE_IDENTIFIERS: "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}",
-          EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}",
-          WORKFLOW_SHA: "${{ github.workflow_sha }}", PR_NUMBER: "${{ github.event.pull_request.number }}", RUN_ID: "${{ github.run_id }}",
-          JOB_ID: "${{ github.job }}", REHEARSAL_MANIFEST_PATH: "${{ runner.temp }}/rehearsal-manifest.json", CREATE_RECEIPT_PATH: "${{ runner.temp }}/rehearsal-create-receipt.json" }
+        env: { NEON_API_KEY: "${{ secrets.NEON_API_KEY }}", NEON_PROJECT_ID: "${{ secrets.NEON_PROJECT_ID }}", CONFERENCEOS_DATABASE_IDENTIFIERS: "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}", EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}", WORKFLOW_SHA: "${{ github.workflow_sha }}", PR_NUMBER: "${{ github.event.pull_request.number }}", RUN_ID: "${{ github.run_id }}", JOB_ID: "${{ github.job }}", REHEARSAL_MANIFEST_PATH: "${{ runner.temp }}/rehearsal-manifest.json", CREATE_RECEIPT_PATH: "${{ runner.temp }}/rehearsal-create-receipt.json" }
         run: |
           set -euo pipefail
           echo "PRECONDITION: schema-rehearsal-baseline must be scrubbed/schema-only; unique child credentials protect the parent password but not cloned data"
@@ -100,21 +82,13 @@ jobs:
           fi
       - name: Require rehearsal DATABASE_URL
         if: inputs.operation == 'create'
-        run: |
-          set -euo pipefail
-          if [ -z "${DATABASE_URL:-}" ]; then
-            echo "::error::Create step did not export DATABASE_URL to GITHUB_ENV; failing closed."
-            exit 1
-          fi
+        run: "set -euo pipefail\nif [ -z \"${DATABASE_URL:-}\" ]; then\n  echo \"::error::Create step did not export DATABASE_URL to GITHUB_ENV; failing closed.\"\n  exit 1\nfi\n"
       # Trusted tree (github.workflow_sha), not PR code. ignore-scripts: the initializer and capture need installed deps (prisma, pg), not git hooks.
       - run: npm ci --ignore-scripts
         if: inputs.operation == 'create'
       - name: Initialize rehearsal child from the trusted commit
         if: inputs.operation == 'create'
-        env: { CONFERENCEOS_DATABASE_IDENTIFIERS: "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}", EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}",
-          REPOSITORY: "${{ github.repository }}", WORKFLOW_SHA: "${{ github.workflow_sha }}", PR_NUMBER: "${{ github.event.pull_request.number }}",
-          RUN_ID: "${{ github.run_id }}", JOB_ID: "${{ github.job }}", REHEARSAL_MANIFEST_PATH: "${{ runner.temp }}/rehearsal-manifest.json",
-          INIT_RECEIPT_PATH: "${{ runner.temp }}/rehearsal-init-receipt.json" }
+        env: { CONFERENCEOS_DATABASE_IDENTIFIERS: "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}", EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}", WORKFLOW_SHA: "${{ github.workflow_sha }}", PR_NUMBER: "${{ github.event.pull_request.number }}", RUN_ID: "${{ github.run_id }}", JOB_ID: "${{ github.job }}", REHEARSAL_MANIFEST_PATH: "${{ runner.temp }}/rehearsal-manifest.json", INIT_RECEIPT_PATH: "${{ runner.temp }}/rehearsal-init-receipt.json" }
         run: |
           set -euo pipefail
           if [ -n "${NEON_API_KEY:-}" ]; then
@@ -126,8 +100,7 @@ jobs:
       # #1417: snapshot the live baseline BEFORE any PR migrate so verify can fail if undo does not restore it. Capture lives here — never in rehearse — so the baseline is out of PR-tainted reach.
       - name: Capture pre-apply schema on rehearsal branch
         if: inputs.operation == 'create'
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -141,11 +114,7 @@ jobs:
         id: pre_apply
         if: inputs.operation == 'create'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: neon-rehearsal-pre-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rehearsal-rollback/
-          if-no-files-found: error
-          retention-days: 1
+        with: { name: "neon-rehearsal-pre-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}", path: "${{ runner.temp }}/rehearsal-rollback/", if-no-files-found: "error", retention-days: 1 }
       - name: Publish rehearsal database_url
         id: publish
         if: inputs.operation == 'create'
@@ -199,20 +168,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
   apply:
-    outputs:
-      merge_sha: ${{ steps.overlay.outputs.merge_sha }}
-      post_apply_id: ${{ steps.post_apply.outputs.artifact-id }}
-      post_apply_digest: ${{ steps.post_apply.outputs.artifact-digest }}
-      ledger_id: ${{ steps.ledger.outputs.artifact-id }}
-      ledger_digest: ${{ steps.ledger.outputs.artifact-digest }}
+    outputs: { merge_sha: "${{ steps.overlay.outputs.merge_sha }}", post_apply_id: "${{ steps.post_apply.outputs.artifact-id }}", post_apply_digest: "${{ steps.post_apply.outputs.artifact-digest }}", ledger_id: "${{ steps.ledger.outputs.artifact-id }}", ledger_digest: "${{ steps.ledger.outputs.artifact-digest }}" }
     name: Neon COW apply
     needs: provision
     if: inputs.operation == 'create'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      DATABASE_URL: ${{ needs.provision.outputs.database_url }}
-      NODE_OPTIONS: --max-old-space-size=6144
+    env: { DATABASE_URL: "${{ needs.provision.outputs.database_url }}", NODE_OPTIONS: "--max-old-space-size=6144" }
     steps:
       - &decode_database_url
         name: Decode throwaway DATABASE_URL
@@ -241,10 +203,7 @@ jobs:
           echo "Rehearsal DATABASE_URL host=${HOST:-unknown} (credentials masked)"
       - name: Check out trusted apply tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ${{ github.repository }}
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
+        with: { repository: "${{ github.repository }}", ref: "${{ github.workflow_sha }}", persist-credentials: false }
       - name: Pin verifiers off the PR tree
         run: |
           set -euo pipefail
@@ -265,9 +224,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Overlay PR migration SQL as data
         id: overlay
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_FETCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        env: { PR_NUMBER: "${{ github.event.pull_request.number }}", GH_FETCH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           set -euo pipefail
           if [ -z "${PR_NUMBER:-}" ]; then
@@ -294,8 +251,7 @@ jobs:
           git checkout refs/pr-merge -- prisma/migrations
           echo "Overlaid PR prisma/migrations onto the trusted tree (SQL as data)"
       - name: Reject destructive SQL in committed migrations
-        env:
-          PINNED_DIFF_GUARD: ${{ runner.temp }}/schema-diff-guard.mjs
+        env: { PINNED_DIFF_GUARD: "${{ runner.temp }}/schema-diff-guard.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_DIFF_GUARD}" ]; then
@@ -327,8 +283,7 @@ jobs:
           console.log(`Scanned ${result.scanned.length} migration(s); no destructive SQL.`);
           EOF
       - name: Attest pending PR migration ledger
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -353,8 +308,7 @@ jobs:
           echo "Attesting pending PR migration set (fail closed if schema.prisma changed with no pending migration)..."
           node "${PINNED_ROLLBACK}" attest-pending-ledger --dir "$LEDGER"
       - name: Reject migrations under a conversion attribute
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -365,8 +319,7 @@ jobs:
           echo "Requiring no working-tree-conversion attribute on accepted migrations in refs/pr-merge..."
           node "${PINNED_ROLLBACK}" assert-no-conversion-attrs
       - name: Bind overlaid migration bytes to attested blob OIDs
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -383,8 +336,7 @@ jobs:
           npx prisma migrate deploy
           echo "trusted migrate deploy OK"
       - name: Require pending migrations recorded applied
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -394,8 +346,7 @@ jobs:
           echo "Requiring every attested pending migration recorded applied in _prisma_migrations..."
           node "${PINNED_ROLLBACK}" assert-ledger-applied --dir "${{ runner.temp }}/rehearsal-ledger"
       - name: Capture post-apply schema on rehearsal branch
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -408,30 +359,19 @@ jobs:
       - name: Upload post-apply schema capture
         id: post_apply
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rehearsal-post-apply/
-          if-no-files-found: error
-          retention-days: 1
+        with: { name: "neon-rehearsal-post-apply-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}", path: "${{ runner.temp }}/rehearsal-post-apply/", if-no-files-found: "error", retention-days: 1 }
       - name: Upload pending migration ledger
         id: ledger
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rehearsal-ledger/
-          if-no-files-found: error
-          retention-days: 1
+        with: { name: "neon-rehearsal-ledger-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}", path: "${{ runner.temp }}/rehearsal-ledger/", if-no-files-found: "error", retention-days: 1 }
   rehearse:
-    permissions:
-      contents: read
+    permissions: { contents: "read" }
     name: Neon COW rehearse
     needs: [provision, apply]
     if: inputs.operation == 'create'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      DATABASE_URL: ${{ needs.provision.outputs.database_url }}
-      NODE_OPTIONS: --max-old-space-size=6144
+    env: { DATABASE_URL: "${{ needs.provision.outputs.database_url }}", NODE_OPTIONS: "--max-old-space-size=6144" }
     steps:
       # A sparse checkout into the default working directory leaves core.sparseCheckout / skip-worktree state behind that the FULL checkout of the PR merge ref (below) cannot always cleanly reconcile - git then refuses to remove paths it thinks are "not uptodate", crashing the job before the PR checkout ever completes. Checking out into its own path avoids the two `actions/checkout@` calls ever sharing a working tree.
       - *decode_database_url
@@ -462,19 +402,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Require applied merge SHA
-        env:
-          PR_MERGE_SHA: ${{ needs.apply.outputs.merge_sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$PR_MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$(git rev-parse HEAD)" != "$PR_MERGE_SHA" ]]; then
-            echo "::error::Rehearsal must check out the exact merge commit applied."
-            exit 1
-          fi
+        env: { PR_MERGE_SHA: "${{ needs.apply.outputs.merge_sha }}" }
+        run: "set -euo pipefail\nif [[ ! \"$PR_MERGE_SHA\" =~ ^[0-9a-f]{40}$ ]] || [[ \"$(git rev-parse HEAD)\" != \"$PR_MERGE_SHA\" ]]; then\n  echo \"::error::Rehearsal must check out the exact merge commit applied.\"\n  exit 1\nfi\n"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with: { node-version: 22 }
       - name: Reject destructive SQL in committed migrations
-        env:
-          PINNED_DIFF_GUARD: ${{ runner.temp }}/schema-diff-guard.mjs
+        env: { PINNED_DIFF_GUARD: "${{ runner.temp }}/schema-diff-guard.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_DIFF_GUARD}" ]; then
@@ -526,9 +459,7 @@ jobs:
     if: inputs.operation == 'create'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      DATABASE_URL: ${{ needs.provision.outputs.database_url }}
-      NODE_OPTIONS: --max-old-space-size=6144
+    env: { DATABASE_URL: "${{ needs.provision.outputs.database_url }}", NODE_OPTIONS: "--max-old-space-size=6144" }
     steps:
       - *decode_database_url
       - name: Check out trusted rollback verifier
@@ -585,32 +516,16 @@ jobs:
           NODE
       - name: Require trusted artifact IDs
         env: { PRE_ID: "${{ needs.provision.outputs.pre_apply_id }}", POST_ID: "${{ needs.apply.outputs.post_apply_id }}", LEDGER_ID: "${{ needs.apply.outputs.ledger_id }}" }
-        run: |
-          set -euo pipefail
-          for id in "$PRE_ID" "$POST_ID" "$LEDGER_ID"; do
-            [[ "$id" =~ ^[1-9][0-9]*$ ]] || exit 1
-          done
+        run: "set -euo pipefail\nfor id in \"$PRE_ID\" \"$POST_ID\" \"$LEDGER_ID\"; do\n  [[ \"$id\" =~ ^[1-9][0-9]*$ ]] || exit 1\ndone\n"
       - name: Download pre-apply schema capture
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: ${{ runner.temp }}/rehearsal-rollback/archive
-          artifact-ids: ${{ needs.provision.outputs.pre_apply_id }}
-          digest-mismatch: error
-          skip-decompress: true
+        with: { path: "${{ runner.temp }}/rehearsal-rollback/archive", artifact-ids: "${{ needs.provision.outputs.pre_apply_id }}", digest-mismatch: "error", skip-decompress: true }
       - name: Download post-apply schema capture
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: ${{ runner.temp }}/rehearsal-post-apply/archive
-          artifact-ids: ${{ needs.apply.outputs.post_apply_id }}
-          digest-mismatch: error
-          skip-decompress: true
+        with: { path: "${{ runner.temp }}/rehearsal-post-apply/archive", artifact-ids: "${{ needs.apply.outputs.post_apply_id }}", digest-mismatch: "error", skip-decompress: true }
       - name: Download pending migration ledger
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          path: ${{ runner.temp }}/rehearsal-ledger/archive
-          artifact-ids: ${{ needs.apply.outputs.ledger_id }}
-          digest-mismatch: error
-          skip-decompress: true
+        with: { path: "${{ runner.temp }}/rehearsal-ledger/archive", artifact-ids: "${{ needs.apply.outputs.ledger_id }}", digest-mismatch: "error", skip-decompress: true }
       - name: Check producer digests before extracting evidence
         env: { PRE_APPLY: "${{ needs.provision.outputs.pre_apply_digest }}", POST_APPLY: "${{ needs.apply.outputs.post_apply_digest }}", LEDGER: "${{ needs.apply.outputs.ledger_digest }}" }
         run: |
@@ -628,8 +543,7 @@ jobs:
                   archive.extractall(root)
           PYTHON
       - name: Require trusted capture contents are non-empty
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -642,8 +556,7 @@ jobs:
           node "${PINNED_ROLLBACK}" assert-capture-nonempty --dir "${{ runner.temp }}/rehearsal-ledger"
       # Positive attestation (#1529): live schema must equal the trusted post-apply capture BEFORE rollback. A no-op apply leaves the branch at the clean baseline, which cannot match that capture. Ledger re-assert: live _prisma_migrations must still contain exactly the attested pending set as applied. Schema-bytes equality alone does not prove a migration ran.
       - name: Require live schema equals trusted post-apply capture
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -653,8 +566,7 @@ jobs:
           echo "Requiring live COW-branch schema to equal the trusted post-apply capture..."
           node "${PINNED_ROLLBACK}" assert-live-matches --dir "${{ runner.temp }}/rehearsal-post-apply"
       - name: Re-assert pending migration ledger
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -665,8 +577,7 @@ jobs:
           node "${PINNED_ROLLBACK}" assert-ledger-applied --dir "${{ runner.temp }}/rehearsal-ledger"
       # #1417: reverse-diff the live (post-apply) DB back to the captured pre-apply Prisma schema, execute that SQL, and fail if the post-rollback dump/catalog does not match the capture. DATABASE_URL only — this runner never executed PR code.
       - name: Roll back PR migrations and verify schema
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -676,8 +587,7 @@ jobs:
           echo "Rolling back PR migrations on the rehearsal branch and verifying the schema round-trip..."
           node "${PINNED_ROLLBACK}" rollback --dir "${{ runner.temp }}/rehearsal-rollback" --post-apply-dir "${{ runner.temp }}/rehearsal-post-apply"
       - name: Restore migration ledger to baseline
-        env:
-          PINNED_ROLLBACK: ${{ runner.temp }}/neon-rehearsal-rollback.mjs
+        env: { PINNED_ROLLBACK: "${{ runner.temp }}/neon-rehearsal-rollback.mjs" }
         run: |
           set -euo pipefail
           if [ ! -f "${PINNED_ROLLBACK}" ]; then
@@ -689,11 +599,7 @@ jobs:
       - name: Upload rehearsal rollback evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: neon-rehearsal-rollback-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/rehearsal-rollback/
-          if-no-files-found: ignore
-          retention-days: 14
+        with: { name: "neon-rehearsal-rollback-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}", path: "${{ runner.temp }}/rehearsal-rollback/", if-no-files-found: "ignore", retention-days: 14 }
   cleanup:
     name: Neon COW cleanup
     needs: [provision, apply, rehearse, verify]
@@ -703,12 +609,7 @@ jobs:
     env: { NEON_DB_NAME: "neondb", NEON_ROLE_NAME: "neondb_owner", NODE_OPTIONS: "--max-old-space-size=6144" }
     steps:
       - name: Refuse fork PRs
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error title=Fork PR::schema rehearsal does not run for fork PRs (privileged trigger)"
-            exit 1
-          fi
+        run: "set -euo pipefail\nif [ \"${{ github.event.pull_request.head.repo.full_name }}\" != \"${{ github.repository }}\" ]; then\n  echo \"::error title=Fork PR::schema rehearsal does not run for fork PRs (privileged trigger)\"\n  exit 1\nfi\n"
       - name: Check out trusted cow-guard
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -740,17 +641,10 @@ jobs:
             chmod a-w "${DEST}/lib/operator-identifiers.mjs"
           fi
       - name: Authenticate caller
-        env: { EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}",
-          JOB_ID: "${{ github.job }}", GUARD: "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs" }
-        run: |
-          set -euo pipefail
-          node "$GUARD" authenticate-caller
+        env: { EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}", JOB_ID: "${{ github.job }}", GUARD: "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs" }
+        run: "set -euo pipefail\nnode \"$GUARD\" authenticate-caller\n"
       - name: Delete Neon rehearsal branch
-        env: { NEON_API_KEY: "${{ secrets.NEON_API_KEY }}", NEON_PROJECT_ID: "${{ secrets.NEON_PROJECT_ID }}", CONFERENCEOS_DATABASE_IDENTIFIERS: "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}",
-          EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}",
-          WORKFLOW_SHA: "${{ github.workflow_sha }}", PR_NUMBER: "${{ github.event.pull_request.number }}", RUN_ID: "${{ github.run_id }}",
-          RUN_ATTEMPT: "${{ github.run_attempt }}", OPERATION: "${{ inputs.operation }}", JOB_ID: "${{ github.job }}",
-          DELETE_RECEIPT_PATH: "${{ runner.temp }}/rehearsal-delete-receipt.json" }
+        env: { NEON_API_KEY: "${{ secrets.NEON_API_KEY }}", NEON_PROJECT_ID: "${{ secrets.NEON_PROJECT_ID }}", CONFERENCEOS_DATABASE_IDENTIFIERS: "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}", EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}", WORKFLOW_SHA: "${{ github.workflow_sha }}", PR_NUMBER: "${{ github.event.pull_request.number }}", RUN_ID: "${{ github.run_id }}", RUN_ATTEMPT: "${{ github.run_attempt }}", OPERATION: "${{ inputs.operation }}", JOB_ID: "${{ github.job }}", DELETE_RECEIPT_PATH: "${{ runner.temp }}/rehearsal-delete-receipt.json" }
         run: |
           set -euo pipefail
           if [ -z "${NEON_API_KEY:-}" ] || [ -z "${NEON_PROJECT_ID:-}" ]; then
@@ -766,8 +660,4 @@ jobs:
       - name: Upload rehearsal delete receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: neon-rehearsal-delete-${{ inputs.operation }}-${{ github.run_attempt }}-${{ github.event.pull_request.number }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/rehearsal-delete-receipt.json
-          if-no-files-found: error
-          retention-days: 1
+        with: { name: "neon-rehearsal-delete-${{ inputs.operation }}-${{ github.run_attempt }}-${{ github.event.pull_request.number }}-${{ github.run_id }}", path: "${{ runner.temp }}/rehearsal-delete-receipt.json", if-no-files-found: "error", retention-days: 1 }
