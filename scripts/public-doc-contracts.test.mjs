@@ -214,6 +214,42 @@ test("GitHub heading anchors preserve spaces and literal hyphens", () => {
   assert.equal(githubHeadingAnchor("Adjacent  spaces"), "adjacent--spaces");
   assert.equal(githubHeadingAnchor("Repeated   spaces"), "repeated---spaces");
   assert.equal(githubHeadingAnchor("Literal-hyphen heading"), "literal-hyphen-heading");
+  assert.equal(githubHeadingAnchor("Audio & Video"), "audio--video");
+  assert.notEqual(githubHeadingAnchor("Audio & Video"), "audio-video");
+  assert.equal(githubHeadingAnchor("Audio- Video"), "audio--video");
+  assert.notEqual(githubHeadingAnchor("Audio- Video"), "audio-video");
+  assert.equal(githubHeadingAnchor("SECRETS_ENCRYPTION_KEY"), "secrets_encryption_key");
+  assert.notEqual(githubHeadingAnchor("SECRETS_ENCRYPTION_KEY"), "secretsencryptionkey");
+  assert.equal(githubHeadingAnchor("ERR_AUTH_*"), "err_auth_");
+});
+
+test("GitHub heading extraction follows ATX and Setext structure", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "conferenceos-public-doc-headings-"));
+  const fixture = resolve(root, "fixture.md");
+  try {
+    writeFileSync(fixture, [
+      "   ## Setup ##",
+      "[ATX](#setup)",
+      "###\tTabbed heading ###",
+      "[Tabbed](#tabbed-heading)",
+      "Setext title",
+      "============",
+      "[Setext](#setext-title)",
+      "## See [docs](./guide.md)",
+      "[Link label](#see-docs)",
+      "## `SECRETS_ENCRYPTION_KEY` and ERR_AUTH_*",
+      "[Underscores](#secrets_encryption_key-and-err_auth_)",
+    ].join("\n"));
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
+    writeFileSync(fixture, "#\nMissing\n[Bare marker](#missing)\n");
+    assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+
+    writeFileSync(fixture, "## SECRETS_ENCRYPTION_KEY\n[Wrong](#secretsencryptionkey)\n");
+    assert.throws(() => assertSameFileAnchors(root), /points to missing #secretsencryptionkey/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("same-file anchor validation handles duplicate headings per Markdown file", () => {
@@ -275,6 +311,7 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
       "`<!--`\n[Missing](#missing)",
       "```md\n<!--\n```\n[Missing](#missing)",
       "Open with `<!--` then [Missing](#missing) before `-->`.",
+      "\\<!-- literal opener\n[Missing](#missing)",
     ]) {
       writeFileSync(fixture, markdown);
       assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
@@ -283,6 +320,24 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
     writeFileSync(fixture, "[Setup](#setup)\n```md\n<!--\n```\n## Setup\n");
     assert.doesNotThrow(() => assertSameFileAnchors(root));
 
+    for (const closer of ["``` -->", "    -->", "`-->`"]) {
+      writeFileSync(fixture, `<!-- comment\n${closer}\n[Missing](#missing)\n`);
+      assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+    }
+
+    writeFileSync(fixture, "[Setup](#setup)\n<!-- comment\n``` -->\n## Setup\n");
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
+    for (const markdown of [
+      "<!-- closed -->\n# Present\n[Present](#present)",
+      "# Present\n[Present](#present)\n<!-- unclosed",
+      "```md\n<!-- code marker -->\n```\n# Present\n[Present](#present)",
+      "`<!-- inline marker -->`\n# Present\n[Present](#present)",
+    ]) {
+      writeFileSync(fixture, markdown);
+      assert.doesNotThrow(() => assertSameFileAnchors(root));
+    }
+
     writeFileSync(fixture, "# Present\n[Actually missing](#missing)\n");
     assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
   } finally {
@@ -290,6 +345,58 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
   }
 });
 
+test("code spans stop at CommonMark block boundaries", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "conferenceos-public-doc-code-spans-"));
+  const fixture = resolve(root, "fixture.md");
+  try {
+    writeFileSync(fixture, "Press the ` key.\n\n## Setup\n[Setup](#setup)\n");
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
+    writeFileSync(fixture, "Press the ` key.\n## `Setup`\n[Setup](#setup)\n");
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
+    for (const markdown of [
+      "Press the ` key.\n\n[Missing](#missing)\n",
+      "Press the ` key.\n## Later\n`sample` and [Missing](#missing)\n",
+    ]) {
+      writeFileSync(fixture, markdown);
+      assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("indented code masking respects paragraph and list continuation context", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "conferenceos-public-doc-indented-"));
+  const fixture = resolve(root, "fixture.md");
+  try {
+    for (const markdown of [
+      "Paragraph text\n    [Missing](#missing)\n",
+      "1. Step\n    see [Missing](#missing)\n",
+    ]) {
+      writeFileSync(fixture, markdown);
+      assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+    }
+
+    for (const markdown of [
+      "    [Code sample](#missing)\n",
+      "Intro\n\n    [Code sample](#missing)\n",
+      "\t[Code sample](#missing)\n",
+    ]) {
+      writeFileSync(fixture, markdown);
+      assert.doesNotThrow(() => assertSameFileAnchors(root));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("current documentation maps same-file anchors to surviving headings", () => {
-  assertSameFileAnchors(resolve(repoRoot, "docs"));
+  const checked = assertSameFileAnchors(resolve(repoRoot, "docs"), [
+    "README.md",
+    "GETTING_STARTED.md",
+    "AGENTS.md",
+  ]);
+  assert.ok(checked >= 25, `expected at least 25 maintained same-file links, checked ${checked}`);
 });
