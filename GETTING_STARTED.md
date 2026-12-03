@@ -10,8 +10,9 @@
 >   registry in `scripts/bootstrap.ts` — not older prose tables in this file.
 > - The organizer surface is `/organizer` (`src/app/(admin)/organizer/`); paths
 >   under `/admin` 308-redirect (`next.config.ts`) and are not the live tree.
-> - Scheduled work uses **Inngest** (`src/app/api/inngest/route.ts`) and the two
->   Meetup sync entries in `vercel.json`.
+> - `vercel.json` schedules the authenticated `/api/meetup/sync` and
+>   `/api/meetup/recordings-sync` routes; other scheduled and background work
+>   runs through **Inngest** (`src/app/api/inngest/route.ts`).
 > - Optional integration env names and provider readiness change over time —
 >   stubbed ESP/webinar providers and renamed tokens have appeared here before.
 >
@@ -257,9 +258,11 @@ npx prisma migrate deploy
 ```
 
 > **Do not use `prisma db push` on this project.** `prisma/migrations/` is the
-> source of schema history, and `scripts/build.mjs` applies it with
-> `migrate deploy` in every deployed environment — a schema change without a
-> committed migration file fails the build. When you *change* the schema, use
+> source of schema history. `scripts/build.mjs` applies pending committed
+> migrations during eligible nonproduction Vercel builds. Install-map production
+> databases are not migrated during Vercel builds; use the reviewed production
+> migration workflow. A missing migration file alone does not fail that protected
+> production build. When you *change* the schema, use
 > `npx prisma migrate dev --name <change>` on a local or Neon branch database to
 > generate the migration, then commit it. See
 > [docs/runbooks/query-indexes.md](docs/runbooks/query-indexes.md) and the
@@ -392,7 +395,7 @@ conference-os/
 │   └── lib/                   # Shared utilities (auth, db, stripe, esp/, …)
 ├── .env.example               # Environment contract (backed by scripts/bootstrap.ts)
 ├── next.config.ts             # Images allowlist, /admin → /organizer redirect, …
-└── vercel.json                # buildCommand plus two Meetup sync cron entries
+└── vercel.json                # build command + two authenticated Meetup cron routes
 ```
 
 ## Custom domains
@@ -437,13 +440,14 @@ workflows — see `docs/MCP-RBAC.md` and `/organizer/docs`.
 
 ## Scheduled Work
 
-Scheduled work uses both **Vercel cron** and **Inngest**. `vercel.json` triggers
-the Meetup event and recording sync endpoints; the other scheduled jobs are
-registered in `src/inngest/functions.ts` and served by `src/app/api/inngest/route.ts`.
+Vercel cron calls `GET /api/meetup/sync` at `0 13 * * *` and
+`GET /api/meetup/recordings-sync` at `15 13 * * *`, as declared in
+`vercel.json`. Both routes verify `CRON_SECRET`. Other scheduled and background
+work runs through **Inngest** via `src/app/api/inngest/route.ts`.
 
-The `/api/comms/schedule` and `/api/reports/daily` endpoints documented in
-earlier versions of this guide **do not exist** — do not build against them.
-`/api/comms/ticklers` is the one route under `/api/comms/`.
+The `/api/comms/schedule`, `/api/comms/ticklers`, and `/api/reports/daily`
+endpoints documented in earlier versions of this guide **do not exist** — do
+not build against them. Scheduled work has no route under `/api/comms/`.
 
 `CRON_SECRET` still guards the endpoints that accept externally-triggered work.
 
@@ -454,9 +458,10 @@ earlier versions of this guide **do not exist** — do not build against them.
 3. Add all environment variables from `.env` to Vercel project settings
 4. Set up your custom domain
 5. Configure Stripe webhook for your production URL
-6. Vercel builds via `scripts/build.mjs`, which applies committed Prisma
-   migrations with `migrate deploy` before `next build`. Vercel Cron triggers
-   the two Meetup sync endpoints; Inngest owns the other scheduled jobs.
+6. Vercel builds via `scripts/build.mjs`. Install-map production databases are
+   not migrated during Vercel builds; use the reviewed production migration
+   workflow in [docs/RELEASING.md](docs/RELEASING.md). Keep the two authenticated
+   Meetup Vercel cron routes configured; Inngest handles other scheduled work.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
 [docs/runbooks/production-setup.md](docs/runbooks/production-setup.md) for the

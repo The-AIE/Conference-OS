@@ -87,9 +87,11 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 | Is the MCP surface read-only? | **No.** Write tools are live; the key's `mcpRole` bounds it | `src/lib/mcp-server.ts`, [`MCP-RBAC.md`](./MCP-RBAC.md) |
 | Is PII encrypted at rest? | **Selected fields only:** integration tokens, sponsor contract URLs, lead-capture contacts, and sensitive registration answers. Core attendee names and emails are not encrypted at rest | `src/lib/field-encryption.ts`, `src/lib/registration-answer-encryption.ts`, [`runbooks/field-encryption.md`](./runbooks/field-encryption.md) |
 | Does `npm audit` block on high? | No — **critical only**, by dated owner decision | `scripts/audit-check.mjs` |
-| How is scheduled work run? | Vercel cron triggers the two Meetup sync endpoints; Inngest owns the other scheduled jobs | `vercel.json`, `src/inngest/functions.ts` |
+| How is scheduled work run? | Vercel cron sends authenticated GET requests to `/api/meetup/sync` and `/api/meetup/recordings-sync`; Inngest handles other scheduled and background work | `vercel.json`, `src/app/api/inngest/route.ts` |
 | Where is the developer API contract? | `docs/api/` + `src/lib/api-surface.ts` + `GET /api/docs?manifest=openapi` | issue #724 |
 | Where is the canonical checkout? | Machine-local; run `git rev-parse --show-toplevel` | — |
+
+Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 
 ## Historical documents
 

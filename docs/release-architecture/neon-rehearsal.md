@@ -268,9 +268,9 @@ Helper: `scripts/neon-rehearsal-rollback.mjs` (`capture` / `rollback`).
   `schema-rehearsal-baseline` receives `migrate deploy` or the rollback SQL.
 - **Cleanup always runs** — primary delete on success/failure; `expires_at` if
   delete fails. Capture / rollback failures cannot skip the delete step.
-- **Role/database defaults:** `neondb` / `neondb_owner` (nonproduction defaults
-  in `docs/DEPLOYMENT.md`). If Neon renames the owner role, update the workflow
-  `NEON_ROLE_NAME` env.
+- **Role/database defaults:** `neondb` / `neondb_owner`, set by `NEON_DB_NAME`
+and `NEON_ROLE_NAME` in `.github/workflows/neon-rehearsal-cow.yml`. If Neon
+renames the owner role, update that workflow environment.
 
 ## Related
 

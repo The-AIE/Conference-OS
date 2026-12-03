@@ -2,6 +2,22 @@
 
 > This noncanonical compatibility document retains a schema subset; obsolete architecture and runtime sections have been removed. Use [`docs/README.md`](./docs/README.md) for the documentation index, [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, and [`prisma/schema.prisma`](./prisma/schema.prisma) for the complete data model. Executable code and committed configuration take precedence.
 
+Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
+
+Event workspaces allow global admins, opted-in demo visitors, and active event members. The current `MondayAdapter` makes env-gated push calls to the Monday.com GraphQL API. Historical per-event configuration fields `mondayBoardId` and `mondayApiKey` are not current `Event` fields. The subdomain rewrite is a historical example, not current `next.config.ts` configuration.
+
+### Authentication Flow
+
+Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`; both authenticate with `CRON_SECRET`. Inngest invokes the remaining scheduled and background functions. The removed `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` routes remain unavailable.
+
+### Vercel Deployment Steps
+
+Keep the `CRON_SECRET`-authenticated `/api/meetup/sync` and `/api/meetup/recordings-sync` Vercel Cron jobs configured. Inngest handles the remaining scheduled and background work.
+
+### Security Model Summary
+
+The `/api/meetup/sync` and `/api/meetup/recordings-sync` Vercel Cron routes authenticate with `CRON_SECRET`; Inngest dispatches the other scheduled and background work.
+
 ---
 
 ## Table of Contents
