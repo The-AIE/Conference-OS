@@ -130,26 +130,15 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership',
-    pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**.{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[.!]?\s*$/i,
-    message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.',
-  },
+  { id: 'cron-ownership', pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bno\b.{0,20}\bvercel\.json\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**.{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[.!]?\s*$/i, message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 
 /** Retired claims forbidden in the noncanonical DOCUMENTATION.md pointer. */
 export const DOCUMENTATION_RULES = [
-  { id: 'documentation-admin-tree',
-    pattern: /src\/app\/\(admin\)\/admin\//,
-    message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.',
-  },
-  { id: 'documentation-middleware-routes',
-    pattern: /^(?=.*\bmiddleware\b)(?=.*\/admin\b).*$/i,
-    message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',
-  },
-  { id: 'documentation-networking-profile',
-    pattern: /\bNetworkingProfile\b/,
-    message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.',
-  },
+  { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
+  { id: 'documentation-middleware-routes', pattern: /^(?=.*\bmiddleware\b)(?=.*\b(?:protects?|guards?|handles?|handled)\b)(?=.*(?<!\/api)\/admin\b)(?!.*\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)).*$/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
+  { id: 'documentation-schema-facts', pattern: /`sold`.*incremented on purchase|`discountCodeId`.*assigned on approval|`direction`.*["`]push["`].*["`]pull["`]|`recordType`.*["`]registration["`]|`status`.*["`]success["`].*["`]failed["`]|`keyHash`.*SHA-256/, message: 'The retained schema notes must match the current writers: Eventbrite occupancy, denial consolation codes, uppercase ESP values, and bcrypt API-key hashes.' },
 ];
 
 /**
@@ -212,7 +201,8 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   for (const [index, line] of lines.entries()) {
     if (honorExemptions && isExempt(line)) continue;
     for (const rule of rules) {
-      if (rule.pattern.test(line)) {
+      const candidate = rule.id === 'cron-ownership' && /scheduled work runs/i.test(line) ? `${line} ${lines[index + 1] ?? ''}` : line;
+      if (rule.pattern.test(candidate)) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
@@ -226,10 +216,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
 }
 
 export function readOptionalText(file, reader = readFileSync) {
-  try { return reader(file, 'utf8'); } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
-    return null;
-  }
+  try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; }
 }
 
 export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.length + DOCUMENTATION_RULES.length} rules, no retired facts reasserted.`;
@@ -259,7 +246,7 @@ function main() {
     if (SELF_EXEMPT.has(rel)) continue;
     const text = readOptionalText(file);
     if (text === null) continue;
-    for (const violation of scanText(text)) {
+    for (const violation of scanText(text, RULES, { honorExemptions: rel !== 'DOCUMENTATION.md' })) {
       const debt = KNOWN_DEBT.get(rel);
       if (debt) {
         deferred.push({ file: rel, owner: debt, ...violation });

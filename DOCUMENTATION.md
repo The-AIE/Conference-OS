@@ -1,13 +1,9 @@
 # ConferenceOS — Legacy Schema Reference
 
-> This file is a noncanonical compatibility document for inbound links. The
-> obsolete architecture and runtime sections have been removed. The surviving
-> schema tables are a verified subset, not a complete schema reference.
+> This noncanonical compatibility document retains a verified schema subset;
+> obsolete architecture and runtime sections have been removed.
 >
-> Use [`docs/README.md`](./docs/README.md) for the documentation index,
-> [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, and
-> [`prisma/schema.prisma`](./prisma/schema.prisma) for the complete data model.
-> Executable code and committed configuration take precedence.
+> Use [`docs/README.md`](./docs/README.md) for the documentation index, [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, and [`prisma/schema.prisma`](./prisma/schema.prisma) for the complete data model. Executable code and committed configuration take precedence.
 
 ---
 
@@ -146,7 +142,7 @@ Defines a class of ticket for an event.
 | `description` | String? | |
 | `price` | Int | In cents |
 | `quantity` | Int | Total available |
-| `sold` | Int | Default `0`, incremented on purchase |
+| `sold` | Int | Default `0`; denormalized Eventbrite import counter. Authoritative occupancy uses registrations plus active holds |
 | `isScholarship` | Boolean | Scholarship ticket type |
 | `isComped` | Boolean | Complimentary ticket |
 | `isVirtual` | Boolean | Virtual-only ticket |
@@ -205,7 +201,7 @@ An individual attendee registration.
 | `status` | ScholarshipStatus | Default `PENDING` |
 | `reviewedBy` | String? | Clerk user ID of reviewer |
 | `reviewNotes` | String? | |
-| `discountCodeId` | String? | FK to DiscountCode (assigned on approval) |
+| `discountCodeId` | String? | Optional FK to the denial consolation DiscountCode |
 
 #### CfpSubmission
 A Call for Papers submission.
@@ -356,11 +352,11 @@ Logs every ESP sync attempt.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String | FK to Event |
 | `provider` | EspProvider | |
-| `direction` | String | `"push"` or `"pull"` |
-| `recordType` | String | e.g. `"registration"` |
+| `direction` | String | `OUTBOUND` or `INBOUND` |
+| `recordType` | String | `REGISTRATION` or `VIRTUAL_REGISTRATION` |
 | `recordId` | String | |
 | `espContactId` | String? | External ID in ESP |
-| `status` | String | `"success"` or `"failed"` |
+| `status` | String | `SUCCESS`, `FAILED`, or `SKIPPED` |
 | `errorMessage` | String? | |
 
 #### PromoterReport
@@ -424,7 +420,7 @@ API keys for REST endpoint access.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String? | Null = access all events |
 | `name` | String | Human-readable label |
-| `keyHash` | String | SHA-256 hash (unique) |
+| `keyHash` | String | bcrypt hash of the plaintext token (unique) |
 | `keyPrefix` | String | First 12 chars for identification |
 | `scopes` | String[] | List of granted scopes |
 | `mcpRole` | String? | Limits the MCP permissions granted to this key |
