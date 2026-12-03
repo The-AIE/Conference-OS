@@ -2,7 +2,7 @@
 
 Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Security posture (TLS, Clerk live keys, secrets encryption key, DB isolation, security headers): `npm run harden` (add `-- --prod` for production grading, `-- --json` for agents, `-- --fix` for self-owned process-local auto-fixes only). Site Admin → Site hardening runs the same report on demand. Variable reference: `.env.example`.
 
-Current shape: Vercel project `conference-os-vercel`. The team slug is not stored in this file; read it from the Vercel project and do not guess it. Neon project, region, and endpoint come from the committed install map. It deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the authoritative environment and maturity status. This sentence is not a live host list.
+Current shape: Vercel project `conference-os-vercel`. The team slug is not stored in this file; read it from the Vercel project and do not guess it. Neon project, region, and endpoint come from the committed install map. It deploys the `release` branch to Production; `main` produces the Integration Preview. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the repository's deployment behavior and safety contract. This sentence is not a live host list.
 
 ## 0. Prerequisites
 

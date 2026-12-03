@@ -13,11 +13,11 @@
  * link and without a project id. A checkout whose path segment is a generic
  * name like `repo` produces exactly that project name.
  *
- * Binding is not a flag on `vercel deploy`. Fleet Vercel CLI v50.x rejects
- * `--project` on deploy (`unknown or unexpected option`); `-p` there is
- * `--public`. The version-stable bind is:
+ * The version-stable bind is:
  *   1. `vercel link --yes --project <id>` (or `VERCEL_PROJECT_ID` in env)
  *   2. `vercel deploy` in the same working directory (uses `.vercel/project.json`)
+ * Deploy argv must omit `-p`, `--public`, and `--project`; the repository does
+ * not rely on an unpinned CLI version's flag aliases for project selection.
  *
  * This guard fails in-repo patterns that would auto-create:
  *   1. `actions/checkout` with a generic `path:` (`repo`, `tmp`, …)
@@ -38,6 +38,7 @@ export const GENERIC_CHECKOUT_BASENAMES = Object.freeze(
 export const CREATING_SUBCOMMANDS = Object.freeze(
   new Set(["", "link", "deploy", "pull", "build"]),
 );
+const LINKED_ONLY_SUBCOMMANDS = new Set(["pull", "build"]);
 
 const BOOLEAN_FLAGS = new Set([
   "--yes",
@@ -117,7 +118,7 @@ export function vercelPositionals(argv) {
       positionals.push(...argv.slice(i + 1).filter(Boolean));
       break;
     }
-    if (token.startsWith("--") && token.includes("=")) continue;
+    if (token.startsWith("-") && token.includes("=")) continue;
     if (token.startsWith("-")) {
       if (!BOOLEAN_FLAGS.has(token) && argv[i + 1] && !argv[i + 1].startsWith("-")) {
         i += 1;
@@ -170,6 +171,19 @@ function flagValue(argv, name) {
   }
   return null;
 }
+function hasPublicFlag(argv) {
+  return hasShortProjectFlag(argv) || argv.some(
+    (token) => token === "--public" || String(token).startsWith("--public="),
+  );
+}
+
+// Recognized commands that do not implicitly create an unbound project.
+const NON_CREATING_SUBCOMMANDS = new Set([
+  "alias", "bisect", "certs", "curl", "dns", "domains", "env", "help",
+  "inspect", "install", "integration", "integrations", "list", "ls", "login",
+  "logout", "logs", "open", "project", "projects", "promote", "redeploy",
+  "remove", "rm", "rollback", "teams", "telemetry", "whoami", "dev",
+]);
 
 /**
  * @param {string[]} argv tokens after the `vercel` binary
@@ -180,18 +194,20 @@ export function classifyVercelArgv(argv, context = {}) {
   const env = context.env ?? {};
   const linkedProject = Boolean(context.linkedProject);
   const positionals = vercelPositionals(argv);
-  const first = positionals[0] ?? "";
+  const positional = positionals[0] ?? "";
+  const flagLedCreating = hasPublicFlag(argv) && positional !== "" && !CREATING_SUBCOMMANDS.has(positional) && !NON_CREATING_SUBCOMMANDS.has(positional);
+  const first = flagLedCreating ? "" : positional;
   const pathDeploy = first !== "" && !CREATING_SUBCOMMANDS.has(first) && isPathToken(first);
   const subcommand = first;
-  const creating = CREATING_SUBCOMMANDS.has(first) || pathDeploy;
+  const creating = flagLedCreating || CREATING_SUBCOMMANDS.has(first) || pathDeploy;
   const isLink = first === "link";
   let bound = false;
   if (isLink) {
     bound = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || envHasProjectId(env);
   } else if (creating) {
-    // deploy / pull / build / bare / path: bound by env or a prior link, never
-    // by --project on this argv (that flag is not on CLI v50 deploy).
-    bound = envHasProjectId(env) || linkedProject;
+    const forbiddenFlag = hasLongProjectFlag(argv) || hasPublicFlag(argv);
+    bound = (LINKED_ONLY_SUBCOMMANDS.has(first) || !forbiddenFlag) &&
+      (envHasProjectId(env) || linkedProject);
   }
   return { bound, creating, subcommand, pathDeploy };
 }

@@ -17,7 +17,7 @@ Related:
 - Install doctor (prefix check): `npm run bootstrap -- --prod` (`scripts/bootstrap.ts`)
 - Build-time hard-assert: `scripts/build.mjs` → `scripts/clerk-production-keys.mjs`
 - Startup hard-assert: `src/lib/clerk-production-keys.ts` (imported from auth + middleware)
-- Canonical deploy map: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
+- Deployment safety policy: [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 - Auth setup overview: [`docs/runbooks/production-setup.md`](./production-setup.md) §2
 
 ---
@@ -92,8 +92,7 @@ Rules:
    git. At most record a short prefix fingerprint (`pk_live_…` / first 8
    visible chars after the prefix) in the evidence table.
 4. Preview and Development keep **development** keys (`pk_test_` / `sk_test_`)
-   from a separate Clerk development instance (see Preview auth notes in
-   `docs/DEPLOYMENT.md`).
+from a separate Clerk development instance; see [Preview authentication](../DEPLOYMENT.md#preview-authentication).
 
 ---
 
