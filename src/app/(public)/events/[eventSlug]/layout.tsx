@@ -180,6 +180,7 @@ export default async function EventPublicLayout({
 
   return (
     <div
+      className="min-w-0 wrap-anywhere"
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
     >
