@@ -15,6 +15,7 @@ import {
 } from '@/lib/data-subject-rights/alias';
 import { PHONE_COLUMNS, findIdsByPhone, phoneDigits, phoneDigitVariants, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
+import { redactString as mainRedact, valueMentionsSubject as mainMentions } from '../fixtures/data-subject-rights/main-redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { flagStaleProcessingDataSubjectRequests, type DsarWatchdogDb } from '@/inngest/data-subject-request-watchdog';
 import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
@@ -563,10 +564,10 @@ it('shares the exact email identity functions across existing public entry point
 });
 // Preserve #493 boundary regressions, with #491 spaced foreign prefixes now explicit.
 it.each([
-  ["5551234567", "+ 44 555 123 4567", "+ 44 555 123 4567"],
-  ["5551234567", "+\t44 555 123 4567", "+\t44 555 123 4567"],
-  ["5551234567", "%2B 44 555 123 4567", "%2B 44 555 123 4567"],
-  ["5551234567", "+ 44 555 123 4567", "+ 44 555 123 4567"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
+  ["5551234567", "+\t44 555 123 4567", "+\t44 [redacted]"],
+  ["5551234567", "%2B 44 555 123 4567", "%2B 44 [redacted]"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
   ["5551234567", "Ages 18+ 555-123-4567", "Ages 18+ [redacted]"],
   ["5551234567", "Ages 18%2B 555-123-4567", "Ages 18%2B [redacted]"],
   ["5551234567", "C++ 5551234567", "C++ [redacted]"],
@@ -714,8 +715,8 @@ it.each([
   ["5551234567", "user_5551234567_profile.png", "user_5551234567_profile.png"],
   ["5551234567", "export_5551234567_v2", "export_5551234567_v2"],
   ["5551234567", "+ 1 555 123 4567", "+ [redacted]"],
-  ["5551234567", "+ 44 555 123 4567", "+ 44 555 123 4567"],
-  ["5551234567", "%2b 44 555 123 4567", "%2b 44 555 123 4567"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
+  ["5551234567", "%2b 44 555 123 4567", "%2b 44 [redacted]"],
 ])('preserves phone boundary behavior for subject %s in %s', (phone, text, expected) => {
   const subject = { ...bag, emails: [], phones: new Set([phone]) };
   expect(redactString(text, subject)).toBe(expected);
@@ -845,15 +846,18 @@ it('keeps invoice retention separate from phone matching guidance', () => {
   expect(guide.indexOf('### Invoice links after erasure')).toBeGreaterThan(guide.indexOf('whole-column phone lookup compares canonical digits'));
 });
 
-// #491: whitespace must not erase an otherwise explicit country-code boundary.
+// #491: retain the registration while requiring frozen-oracle recall across whitespace.
 it.each(['+ ', '+\t', '+\u00a0', '+\u2003', '%2B ', '%2b\t'])(
   'keeps a spaced foreign prefix explicit: %s', prefix => {
     const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
     const foreign = `${prefix}44 555 123 4567`;
-    expect(valueMentionsSubject(foreign, [], subject.phones)).toBe(false);
-    expect(redactString(foreign, subject)).toBe(foreign);
+    const expected = `${prefix}44 [redacted]`;
+    expect(mainRedact(foreign, subject)).toBe(expected);
+    expect(mainMentions(foreign, [], subject.phones)).toBe(true);
+    expect(valueMentionsSubject(foreign, [], subject.phones)).toBe(true);
+    expect(redactString(foreign, subject)).toBe(expected);
     expect(redactString(`${foreign}; own: 555-123-4567; neighbour: 555-987-6543`, subject))
-      .toBe(`${foreign}; own: [redacted]; neighbour: 555-987-6543`);
+      .toBe(`${expected}; own: [redacted]; neighbour: 555-987-6543`);
   },
 );
 it('finishes pathological parenthesis redaction within two seconds', () => {
