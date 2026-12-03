@@ -64,6 +64,28 @@ test('cron ownership joins only claims that start on the current line', () => {
   assert.equal(continued[0].line, 1);
 });
 
+test('cron ownership rejects punctuation and explicit-only evasions', () => {
+  for (const claim of [
+    'Scheduled work runs on Inngest; nothing else schedules jobs.',
+    'Scheduled work runs on Inngest: all jobs live there.',
+    'Scheduled work runs only on Inngest. Vercel Cron triggers Meetup endpoints.',
+  ]) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  }
+
+  for (const truth of [
+    'Scheduled work runs on Inngest. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest for reminders.',
+  ]) {
+    assert.equal(scanText(truth).length, 0, truth);
+  }
+
+  const attributed = scanText('Intro\nScheduled work runs on Inngest.');
+  assert.deepEqual(attributed.map(({ line, ruleId }) => ({ line, ruleId })), [
+    { line: 2, ruleId: 'cron-ownership' },
+  ]);
+});
+
 test('scanner configuration preserves read failures and reports the live rule total', () => {
   const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
   assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length} rules\\b`)); });
@@ -73,16 +95,41 @@ test('public schema facts reject stale values and allow current descriptions', (
     ['`keyHash` uses SHA-256.', 'schema-key-hash-sha256'],
     ['The `sold` counter is incremented on purchase.', 'schema-sold-counter'],
     ['ESP `direction` is `push` or `pull`; `status` is `success` or `failed`.', 'schema-lowercase-esp-values'],
-    ['`reviewedBy` stores the Clerk user ID of the reviewer.', 'schema-reviewed-by-clerk'],
+    ['ScholarshipApplication `reviewedBy` stores the Clerk user ID of the reviewer.', 'schema-reviewed-by-clerk'],
   ];
   for (const [claim, ruleId] of claims) assert.equal(scanText(claim)[0]?.ruleId, ruleId, claim);
 
   for (const truth of [
     '`keyHash` stores a bcrypt hash.',
     'The `sold` field records Eventbrite occupancy.',
-    'ESP `direction` is `PUSH` or `PULL`; `status` is `SUCCESS` or `FAILED`.',
-    '`reviewedBy` stores the organizer database user ID.',
-  ]) assert.equal(scanText(truth).length, 0, truth);
+    'ESP `direction` is `OUTBOUND` or `INBOUND`; `status` is `SUCCESS` or `FAILED`.',
+    'ScholarshipApplication `reviewedBy` is not written by approve or deny and is not a Clerk user ID.',
+]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('schema direction guard distinguishes CRM and ESP values', () => {
+  const stale = scanText('ESP `direction` is `push` or `pull`.');
+  assert.equal(stale[0]?.ruleId, 'schema-lowercase-esp-values');
+  assert.match(stale[0]?.message ?? '', /EspSync\.direction/);
+
+  for (const truth of [
+    'CrmSync `direction` is `push` or `pull`.',
+    'ESP `direction` is `OUTBOUND` or `INBOUND`.',
+  ]) {
+    assert.equal(scanText(truth).length, 0, truth);
+  }
+});
+
+test('reviewedBy guard is scoped to scholarship facts', () => {
+  const stale = scanText('ScholarshipApplication `reviewedBy` stores the Clerk user ID of the reviewer.');
+  assert.equal(stale[0]?.ruleId, 'schema-reviewed-by-clerk');
+
+  for (const truth of [
+    'ScholarshipApplication `reviewedBy` is not written by approve or deny and is not a Clerk user ID.',
+    'MediaRegistration `reviewedBy` stores the acting organizer Clerk user ID.',
+  ]) {
+    assert.equal(scanText(truth).length, 0, truth);
+  }
 });
 
 test('flags the retired db push apply path', () => {

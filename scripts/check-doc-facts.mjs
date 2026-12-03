@@ -149,13 +149,13 @@ export const RULES = [
   },
   {
     id: 'schema-lowercase-esp-values',
-    pattern: /`?direction`?.{0,80}["'`]push["'`].{0,40}["'`]pull["'`]|`?status`?.{0,80}["'`]success["'`].{0,40}["'`]failed["'`]/,
-    message: 'ESP direction and status values are uppercase in current writers; lowercase value inventories are stale.',
+    pattern: /\b(?:ESP|EspSync)\b.{0,100}(?:`?direction`?.{0,80}["'`]push["'`].{0,40}["'`]pull["'`]|`?status`?.{0,80}["'`]success["'`].{0,40}["'`]failed["'`])/,
+    message: 'EspSync.direction and EspSync.status values are uppercase in current writers; lowercase ESP value inventories are stale.',
   },
   {
     id: 'schema-reviewed-by-clerk',
-    pattern: /`?reviewedBy`?.{0,100}\bClerk\b.{0,40}\buser ID\b|`?reviewedBy`?.{0,100}\buser ID\b.{0,40}\bClerk\b/i,
-    message: 'Scholarship reviewedBy stores the organizer database user ID, not a Clerk user identifier.',
+    pattern: /\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\b(?:stores?|contains?)\b.{0,40}\bClerk\b.{0,40}\buser ID\b|\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\bis\s+(?:a\s+)?Clerk\b.{0,40}\buser ID\b/i,
+    message: 'ScholarshipApplication.reviewedBy is not written by approve or deny and is not a Clerk user ID.',
   },
 ];
 
@@ -222,12 +222,12 @@ function isCronOwnershipViolation(candidate) {
   const claim = /\bscheduled work runs\s+(only\s+)?(?:on|through)\s+\*{0,2}Inngest\b/i.exec(candidate);
   if (!claim) return false;
   const remainder = candidate.slice(claim.index + claim[0].length);
-  if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
   if (claim[1]) return true;
+  if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
   if (/\b(?:not|instead of|rather than|without)\b.{0,30}\bVercel\b/i.test(remainder)) return true;
 
   const proseAfterClaim = remainder.replace(/^\*{1,2}/, '').trimStart();
-  return proseAfterClaim === '' || /^[.!]/.test(proseAfterClaim);
+  return proseAfterClaim === '' || /^[.!;:]/.test(proseAfterClaim);
 }
 
 function continuesOntoNextLine(rule, line) {
