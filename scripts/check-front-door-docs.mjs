@@ -44,7 +44,13 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { markdownAnalysis, normalizeAnchor } from './markdown-anchor-contracts.mjs';
+import {
+  indentationColumns,
+  listItemIndent,
+  markdownAnalysis,
+  normalizeAnchor,
+  referenceLineView,
+} from './markdown-anchor-contracts.mjs';
 
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
 const CITED_PATH_FILES = new Set(['DOCUMENTATION.md', 'docs/DEPLOYMENT.md', 'docs/api/inventory.md', 'docs/runbooks/ata-upgrade.md']);
@@ -226,19 +232,6 @@ function closesFence(line, fence) {
   const match = /^ {0,3}(`{3,}|~{3,})([ \t]*)$/.exec(relative);
   return Boolean(match && match[1][0] === fence.marker[0] && match[1].length >= fence.marker.length);
 }
-function markdownColumns(text) {
-  let column = 0;
-  for (const character of text)
-    column += character === '\t' ? 4 - (column % 4) : 1;
-  return column;
-}
-function indentationColumns(text) {
-  return markdownColumns(text.match(/^[ \t]*/)?.[0] ?? '');
-}
-function listItemIndent(line) {
-  const match = /^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)/.exec(line);
-  return match ? { marker: indentationColumns(match[1]), content: markdownColumns(match[0]) } : null;
-}
 function frontMatterEnd(lines) {
   if (lines[0]?.replace(/\r$/, '') !== '---') return -1;
   let metadata = false;
@@ -246,7 +239,6 @@ function frontMatterEnd(lines) {
     const body = lines[index].replace(/\r$/, '');
     if (body === '---') return metadata ? index : -1;
     if (/^[A-Za-z0-9_-]+[ \t]*:/.test(body)) metadata = true;
-    if (!body.trim()) return -1;
   }
   return -1;
 }
@@ -256,8 +248,9 @@ const BLANK_HTML_BLOCK_END = /^[ \t]*$/;
 function htmlBlockEnd(line, paragraphOpen) {
   if (!/^ {0,3}</.test(line)) return null;
   const body = line.trimStart();
-  const raw = /^<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(body);
+  const raw = /^<(script|style)(?:[ \t>]|$)/i.exec(body);
   if (raw) return new RegExp(`</${raw[1]}>`, 'i');
+  if (/^<(?:pre|textarea)(?:[ \t>]|$)/i.test(body)) return null;
   if (body.startsWith('<?')) return /\?>/;
   if (/^<![A-Z]/.test(body)) return />/;
   if (body.startsWith('<![CDATA[')) return /\]\]>/;
@@ -278,7 +271,7 @@ function renderedHtmlOpening(line) {
 function parseMarkdown(text) {
   const lines = text.split('\n'), states = [], stack = [];
   const metadataEnd = frontMatterEnd(lines);
-  let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, comment = false, htmlEnd = null, openedAt = 0;
+  let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, htmlEnd = null, openedAt = 0;
   for (const [lineIndex, raw] of lines.entries()) {
     if (lineIndex <= metadataEnd) {
       states.push({ code: false, fenced: false, metadata: true, listContent: 0 });
@@ -286,7 +279,7 @@ function parseMarkdown(text) {
     }
     if (fence) {
       const fenceView = referenceLineView(raw.replace(/\r$/, ''), fence.base);
-      if (fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null) {
+      if (raw.trim() === '' || fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null) {
         states.push({ code: false, fenced: true, listContent: fence.base });
         if (closesFence(raw, fence)) fence = null;
         paragraphOpen = false;
@@ -294,13 +287,6 @@ function parseMarkdown(text) {
         continue;
       }
       fence = null;
-    }
-    if (comment) {
-      states.push({ code: false, fenced: false, comment: true, listContent: stack.at(-1)?.content ?? 0 });
-      if (raw.includes('-->')) comment = false;
-      paragraphOpen = false;
-      previousBlank = previousCode = false;
-      continue;
     }
     if (htmlEnd) {
       states.push({ code: false, fenced: false, html: true, listContent: stack.at(-1)?.content ?? 0 });
@@ -324,15 +310,6 @@ function parseMarkdown(text) {
       states.push({ code: true, fenced: false, listContent: base });
       paragraphOpen = false;
       previousBlank = false; previousCode = true;
-      continue;
-    }
-    const inlineVisible = maskInlineCode(line);
-    const commentAt = /^ {0,3}<!--/.exec(inlineVisible)?.index;
-    if (commentAt != null && !line.includes('-->', commentAt + 4)) {
-      states.push({ code: false, fenced: false, comment: true, listContent: base });
-      comment = true;
-      paragraphOpen = false;
-      previousBlank = previousCode = false;
       continue;
     }
     const blockEnd = htmlBlockEnd(line, paragraphOpen);
@@ -366,42 +343,8 @@ function parseMarkdown(text) {
     previousBlank = false;
     previousCode = code;
   }
-  const masked = lines.map((line, index) => states[index].htmlOpening ? renderedHtmlOpening(line) : states[index].code || states[index].fenced || states[index].comment || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
+  const masked = lines.map((line, index) => states[index].htmlOpening ? renderedHtmlOpening(line) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
   return { lines, states, unclosedFence: fence ? openedAt : 0, masked };
-}
-
-function maskInlineCode(line) {
-  let out = '';
-  let index = 0;
-  while (index < line.length) {
-    if (line[index] !== '`') {
-      out += line[index];
-      index += 1;
-      continue;
-    }
-    let ticks = 0;
-    while (line[index + ticks] === '`') ticks += 1;
-    const marker = '`'.repeat(ticks);
-    const close = line.indexOf(marker, index + ticks);
-    if (close === -1) {
-      out += ' '.repeat(line.length - index);
-      break;
-    }
-    out += ' '.repeat(close + ticks - index);
-    index = close + ticks;
-  }
-  return out;
-}
-function referenceLineView(line, listContent = 0, maxQuotes = Infinity) {
-  let content = line, prefixLength = 0, quoteDepth = 0, match;
-  while (quoteDepth < maxQuotes && (match = /^([ \t]*)>[ \t]?/.exec(content))) {
-    const indent = indentationColumns(match[1]);
-    if (indent > 3 && !(listContent > 0 && indent >= listContent && indent <= listContent + 3)) break;
-    content = match[1] + content.slice(match[0].length);
-    prefixLength += match[0].length - match[1].length;
-    quoteDepth += 1;
-  }
-  return { content, prefixLength, quoteDepth };
 }
 
 function classifyUrl(raw) {
@@ -484,7 +427,7 @@ function filesUnder(root, rel = '', pattern = /\.md$/, violations = [], options 
   }
   for (const entry of entries) {
     const child = rel ? `${rel}/${entry.name}` : entry.name;
-    if (entry.isDirectory() && !options.excludedNames?.has(entry.name))
+    if (entry.isDirectory() && !options.excludedPaths?.has(child))
       files.push(...filesUnder(root, child, pattern, violations, options));
     else if (entry.isFile() && pattern.test(entry.name))
       files.push(child);
@@ -509,7 +452,7 @@ function safeReader(root, violations, readFile = readFileSync) {
   };
 }
 
-export function markdownReader(readText) {
+export function markdownReader(readText, diagnostics) {
   const cache = new Map();
   return (file) => {
     if (!cache.has(file)) {
@@ -517,7 +460,7 @@ export function markdownReader(readText) {
       const markdown = text == null ? null : parseMarkdown(text);
       if (markdown) {
         let analysis;
-        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked) });
+        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics) });
         Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
         Object.defineProperty(markdown, 'sections', { get: () => markdown.anchorAnalysis.sections });
       }
@@ -527,22 +470,22 @@ export function markdownReader(readText) {
   };
 }
 
-// Public source Markdown ships to repository consumers. Archives are historical
-// snapshots, while generated and vendor trees are derived or third-party inputs.
-const PUBLIC_MARKDOWN_EXCLUSIONS = new Set(['archive', 'generated', 'node_modules', 'vendor']);
+// This committed historical tree is not part of the maintained public docs.
+// Other directories are scanned regardless of their bare name.
+const PUBLIC_MARKDOWN_EXCLUSIONS = new Set(['docs/archive']);
 export function publicMarkdownFiles(root, violations = [], options = {}) {
   let rootEntries = [];
   try { rootEntries = (options.readDirectory ?? readdirSync)(root, { withFileTypes: true }); }
   catch (error) { violations.push(violation('cannot-resolve', '.', 1, `cannot list repository: ${error.code || error.message}`)); }
   const files = rootEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.md')).map((entry) => entry.name);
   for (const directory of ['docs', 'plugins', '.agents/skills']) if (existsSync(join(root, directory))) {
-    files.push(...filesUnder(root, directory, /\.md$/, violations, { ...options, excludedNames: PUBLIC_MARKDOWN_EXCLUSIONS }));
+    files.push(...filesUnder(root, directory, /\.md$/, violations, { ...options, excludedPaths: PUBLIC_MARKDOWN_EXCLUSIONS }));
   }
   return [...new Set(files)].sort();
 }
 
 export function checkRepositoryMarkdownLinks(root, options = {}) {
-  const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile), readMarkdown = options.readMarkdown ?? markdownReader(readText);
+  const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile), readMarkdown = options.readMarkdown ?? markdownReader(readText, options.diagnostics);
   for (const file of publicMarkdownFiles(root, violations, options).filter((file) => !FRONT_DOOR_FILES.includes(file))) {
     const text = readText(file), markdown = readMarkdown(file);
     if (text == null || markdown == null) continue;

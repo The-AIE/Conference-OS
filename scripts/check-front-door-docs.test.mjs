@@ -247,13 +247,57 @@ test('fence masking and unclosed diagnostics come from the same container-aware 
     assert.equal(result.violations[0].line, 4);
   });
 });
-test('public Markdown recursion prunes excluded directory names before visiting their contents', () => {
+test('blank lines remain inside list-item fences and prose after the closer stays live', () => inFixture({
+  'docs/list-fence.md': '1. Step\n   ```bash\n   echo a\n\n   # not a heading [hidden](./ignored.md)\n   ```\n\n[Missing](./missing.md)\n',
+}, (root) => assert.deepEqual(
+  checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })),
+  [{ code: 'broken-relative-link', line: 8 }],
+)));
+test('comment spans mask only valid comment bytes and leave surrounding links live', () => {
+  for (const source of [
+    '[Before](./before.md) <!-- todo\n--> and [After](./after.md)\n',
+    '[Before](./before.md) <!-- todo --> [After](./after.md)\n',
+  ]) inFixture({ 'docs/comment-span.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link', 'broken-relative-link'], source));
+  inFixture({ 'docs/comment-blank.md': 'Paragraph <!-- unfinished\n\n[After](./after.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+  inFixture({ 'docs/comment-container.md': '> - <!-- block\n>\n>   [Hidden](./hidden.md) --> [After](./after.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+  for (const source of [
+    '    <!-- code opener\n[After](./after.md)\n',
+    '`code <!-- across\nlines`\n[After](./after.md)\n',
+  ]) inFixture({ 'docs/comment-control.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
+  for (const closed of ['<!-->', '<!--->']) inFixture({ 'docs/comment-closed.md': `${closed} [After](./after.md)\n` }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], closed));
+});
+test('multi-line HTML tags retain rendered links, images, ids, and names', () => {
+  inFixture({ 'docs/multiline-html.md': '<img\n  src="./missing.png"\n  width="600">\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+  for (const anchor of ['id="rendered"', 'name="rendered"']) inFixture({ 'docs/multiline-anchor.md': `<a\n  ${anchor}\n></a>\n[Go](#rendered)\n` }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], anchor));
+  inFixture({ 'docs/blank-stop.md': '<img\n\n[Missing](./missing.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+  inFixture({ 'docs/malformed-tag.md': '<img title="unfinished\n\n[Missing](./missing.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+});
+test('pre and textarea retain rendered links and anchors while script and style stay inert', () => {
+  for (const tag of ['pre', 'textarea']) {
+    inFixture({ 'docs/live-html-link.md': `<${tag}>\n<a href="./missing.md">missing</a>\n</${tag}>\n` }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], tag));
+    inFixture({ 'docs/live-html-anchor.md': `<${tag}>\n<a id="live"></a>\n</${tag}>\n[Go](#live)\n` }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], tag));
+  }
+  for (const tag of ['script', 'style']) inFixture({ 'docs/inert-html.md': `<${tag}>\n<a href="./missing.md" id="inert"></a>\n</${tag}>\n[Go](#inert)\n` }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], tag));
+});
+test('container and inline analysis traverses a long document with bounded forward work', () => inFixture({
+  'docs/linear.md': Array.from({ length: 2_000 }, (_, index) => `> - row ${index} \`code <!-- ${index}\``).join('\n') + `\n${Array.from({ length: 4_000 }, () => 'text <!--').join(' ')}\n## Target\n[Go](#target)\n`,
+}, (root) => {
+  const diagnostics = {};
+  assert.deepEqual(checkRepositoryMarkdownLinks(root, { diagnostics }).violations, []);
+  assert.ok(diagnostics.structureSteps <= 12_500, JSON.stringify(diagnostics));
+  assert.ok(diagnostics.inlineSteps <= 250_000, JSON.stringify(diagnostics));
+}));
+test('one container model governs quoted list code spans, comments, fences, and live links', () => inFixture({
+  'docs/shared-model.md': '> - `sample <!--\n>   still code`\n>   ```md\n>   [Hidden](./hidden.md)\n>   ```\n>   <!-- hidden [Hidden](./also-hidden.md) -->\n>   [Live](./missing.md)\n',
+}, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])));
+test('public Markdown recursion excludes only explicit repository paths', () => {
   const root = writeFixture({
     'docs/kept.md': '[Missing](./missing.md)\n',
-    'docs/nested/node_modules/deep/ignored.md': '[Ignored](./missing.md)\n',
-    'docs/nested/vendor/deep/ignored.md': '[Ignored](./missing.md)\n',
-    'docs/nested/generated/deep/ignored.md': '[Ignored](./missing.md)\n',
-    'docs/nested/archive/deep/ignored.md': '[Ignored](./missing.md)\n',
+    'docs/archive/deep/ignored.md': '[Ignored](./missing.md)\n',
+    'docs/nested/node_modules/deep/public.md': '[Public](./missing.md)\n',
+    'docs/nested/vendor/deep/public.md': '[Public](./missing.md)\n',
+    'docs/nested/generated/deep/public.md': '[Public](./missing.md)\n',
+    'docs/nested/archive/deep/public.md': '[Public](./missing.md)\n',
   });
   const visited = [];
   const readDirectory = (path, options) => {
@@ -262,11 +306,16 @@ test('public Markdown recursion prunes excluded directory names before visiting 
   };
   try {
     const result = checkRepositoryMarkdownLinks(root, { readDirectory });
-    assert.deepEqual(result.violations.map(({ file }) => file), ['docs/kept.md']);
+    assert.equal(codes(result).filter((code) => code === 'broken-relative-link').length, 5);
     assert.ok(visited.some((path) => path.endsWith('/docs/nested')));
+    assert.equal(visited.some((path) => path.includes('/docs/archive')), false, 'docs/archive');
     for (const name of ['node_modules', 'vendor', 'generated', 'archive'])
-      assert.equal(visited.some((path) => path.includes(`/${name}/`)), false, name);
+      assert.equal(visited.some((path) => path.includes(`/docs/nested/${name}`)), true, name);
   } finally { cleanup(root); }
+});
+test('front matter closes across blank lines but malformed metadata remains visible', () => {
+  inFixture({ 'docs/front-matter.md': '---\ntitle: Example\n\nsummary: "[Hidden](./hidden.md)"\n## Phantom\n---\n## Real\n[Real](#real)\n[Missing](./missing.md)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+  for (const source of ['---\ntitle: Example\n\n[Visible](./missing.md)\n', '---\nnot metadata\n---\n[Visible](./missing.md)\n']) inFixture({ 'docs/malformed-front-matter.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
 });
 test('a missing relative link in a nested documentation file fails', () => inFixture({ 'docs/guides/setup.md': '# Setup\n\n[Missing](../missing.md)\n' }, (root) => assert.ok(checkRepositoryMarkdownLinks(root).violations.some((item) => item.code === 'broken-relative-link' && item.file === 'docs/guides/setup.md'))));
 test('a backticked missing path in a nested documentation file fails', () => inFixture({ 'DOCUMENTATION.md': '# Reference\n\nSee `scripts/does-not-exist.mjs`.\n', 'scripts/existing.mjs': '' }, (root) => assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes('missing-repo-path'))));
