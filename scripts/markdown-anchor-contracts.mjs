@@ -12,6 +12,8 @@ const containers = (line) => {
     if (list) { prefix += list[0]; body = body.slice(list[0].length); listed = true; continue; }
     break;
   } return { body, prefix, listed }; };
+const quoteContainer = (line) => { let body = line, prefix = "", match; while ((match = body.match(/^ {0,3}>[ \t]?/))) { prefix += match[0]; body = body.slice(match[0].length); } return { body, prefix }; };
+const listContext = (line, active) => { const quoted = quoteContainer(line), indent = width(quoted.body.match(/^[ \t]*/)?.[0]), match = quoted.body.match(/^([ \t]*)(?:[-+*]|\d+[.)])([ \t]+)/), marker = match && (indent <= 3 || active !== undefined && indent >= active && indent <= active + 3) ? match : undefined; if (marker) active = width(marker[0]); else if (quoted.body.trim() && active !== undefined && indent < active) active = undefined; return { active, indent, marker, quoted }; };
 const htmlBlock = (body) => {
   if (!/^ {0,3}</.test(body)) return null;
   const text = body.trimStart();
@@ -19,13 +21,14 @@ const htmlBlock = (body) => {
   if (text.startsWith("<?")) return /\?>/;
   if (/^<![A-Z]/.test(text)) return />/;
   return text.startsWith("<![CDATA[") ? /\]\]>/ : null; };
-const tableDelimiter = (line) => /^ {0,3}\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/.test(line);
+const tableDelimiter = (line) => /^(?=[^\r\n]*\|) {0,3}\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$/.test(line);
 const inlineBoundary = (markdown, start) => {
   const boundary = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-+*]|\d+[.)])[ \t]+|(?:=+|(?:-[ \t]*)+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$|<(?:!--|\?|![A-Z]|!\[CDATA\[|\/?(?:script|pre|style|textarea)(?:[ \t>]|$)))/i;
+  const rawBoundary = /^ {0,3}(?:>|[-+*][ \t]+|1[.)][ \t]+)/;
   for (let newline = markdown.indexOf("\n", start); newline !== -1; newline = markdown.indexOf("\n", newline + 1)) {
     const end = markdown.indexOf("\n", newline + 1), line = markdown.slice(newline + 1, end < 0 ? markdown.length : end).replace(/\r$/, "");
     const nextEnd = end < 0 ? -1 : markdown.indexOf("\n", end + 1), next = end < 0 ? "" : markdown.slice(end + 1, nextEnd < 0 ? markdown.length : nextEnd).replace(/\r$/, "");
-    if (!line.trim() || boundary.test(containers(line).body) || line.includes("|") && tableDelimiter(containers(next).body)) return newline;
+    if (!line.trim() || rawBoundary.test(line) || boundary.test(containers(line).body) || line.includes("|") && tableDelimiter(containers(next).body)) return newline;
   } return markdown.length; };
 const codeEnd = (markdown, start) => {
   let open = start; while (markdown[open] === "`") open += 1;
@@ -52,7 +55,7 @@ export function renderedMarkdown(markdown, mask = true) {
   const lines = markdown.match(/[^\n]*(?:\n|$)/g).filter(Boolean);
   let output = "", fence, htmlEnd, comment = false, frontMatter = false, paragraph = false, previousBlank = true, listIndent;
   for (let index = 0; index < lines.length; index += 1) {
-    const raw = lines[index], content = raw.endsWith("\n") ? raw.slice(0, -1).replace(/\r$/, "") : raw.replace(/\r$/, ""), ending = raw.slice(content.length), nested = containers(content), body = nested.body;
+    const raw = lines[index], content = raw.endsWith("\n") ? raw.slice(0, -1).replace(/\r$/, "") : raw.replace(/\r$/, ""), ending = raw.slice(content.length), nested = containers(content), body = nested.body, context = listContext(content, listIndent);
     if (index === 0 && body === "---" && lines.slice(1).some((line) => line.replace(/[\r\n]+$/, "") === "---")) { frontMatter = true; output += blank(raw); continue; }
     if (frontMatter) { output += blank(raw); if (body === "---" && index > 0) frontMatter = false; continue; }
     if (fence) {
@@ -64,9 +67,7 @@ export function renderedMarkdown(markdown, mask = true) {
       output += blank(raw); if ((htmlEnd ?? /-->/).test(body)) { htmlEnd = undefined; comment = false; paragraph = false; }
       continue;
     }
-    const indent = width(body.match(/^[ \t]*/)?.[0]), list = content.match(/^ {0,3}(?:[-+*]|\d+[.)])([ \t]+)/);
-    if (!list && body.trim() && listIndent !== undefined && indent < listIndent) listIndent = undefined;
-    if (list) listIndent = width(list[0]);
+    const indent = context.indent, list = context.marker; listIndent = context.active;
     const relativeIndent = listIndent === undefined ? indent : Math.max(0, indent - listIndent), opening = body.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
     if (opening && relativeIndent <= 3 && (opening[1][0] === "~" || !opening[2].includes("`"))) { fence = opening[1]; output += blank(raw); paragraph = false; previousBlank = false; continue; }
     const empty = !body.trim(), listContinuation = listIndent !== undefined && indent >= listIndent && indent < listIndent + 4;
@@ -92,14 +93,12 @@ export function headingSlugs(markdown) {
   const lines = renderedMarkdown(markdown, false).split(/\r?\n/), headings = [], seen = new Map(), slugs = new Set();
   let candidate, listIndent;
   for (const raw of lines) {
-    const nested = containers(raw), indent = width(nested.body.match(/^[ \t]*/)?.[0]), list = raw.match(/^ {0,3}(?:[-+*]|\d+[.)])([ \t]+)/);
-    if (!list && nested.body.trim() && listIndent !== undefined && indent < listIndent) listIndent = undefined;
-    if (list) listIndent = width(list[0]);
+    const nested = containers(raw), context = listContext(raw, listIndent), indent = context.indent, list = context.marker; listIndent = context.active;
     const relative = listIndent !== undefined && indent >= listIndent ? nested.body.slice(listIndent) : nested.body, body = nested.listed ? nested.body : relative;
     const atx = body.match(/^ {0,3}#{1,6}[ \t]+(.+)$/);
     if (atx) { headings.push(headingLabel(atx[1])); candidate = undefined; continue; }
     if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(body)) { if (candidate) headings.push(candidate); candidate = undefined; continue; }
-    const structural = !body.trim() || nested.listed || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/.test(body);
+    const structural = !body.trim() || nested.listed || list || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/.test(body);
     candidate = structural ? undefined : headingLabel(body.replace(/^ {0,3}/, ""));
   }
   for (const heading of headings) {
@@ -110,7 +109,8 @@ export function headingSlugs(markdown) {
 export function markdownLinkTargets(markdown) {
   const visible = renderedMarkdown(markdown), targets = [];
   const add = (match, target) => targets.push({ target: target.replace(/^<|>$/g, ""), index: match.index, line: visible.slice(0, match.index).split("\n").length });
-  for (const pattern of [/!?\[[^\]]*\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g, /^(?: {0,3}>[ \t]?)* {0,3}\[[^\]]+\]:[ \t]*(<[^>]*>|\S+)/gm]) for (const match of visible.matchAll(pattern)) add(match, match[1]);
+  for (const match of visible.matchAll(/!?\[[^\]]*\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g)) add(match, match[1]);
+  let offset = 0, listIndent; for (const raw of visible.match(/[^\n]*(?:\n|$)/g).filter(Boolean)) { const content = raw.replace(/[\r\n]+$/, ""), context = listContext(content, listIndent), definition = context.quoted.body.match(/^([ \t]*)\[[^\]]+\]:[ \t]*(<[^>]*>|\S+)/), indent = definition && width(definition[1]); listIndent = context.active; if (definition && (indent <= 3 || listIndent !== undefined && indent >= listIndent && indent <= listIndent + 3)) add({ index: offset + context.quoted.prefix.length + definition.index }, definition[2]); offset += raw.length; }
   for (const match of visible.matchAll(/<([^>\s]+)>/g)) if (/^(?:\.\.?\/|#)|\//.test(match[1])) add(match, match[1]);
   for (const match of visible.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')/g)) add(match, match[1] ?? match[2]);
   return targets; }
