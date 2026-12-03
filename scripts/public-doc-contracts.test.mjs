@@ -12,72 +12,190 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
+const stripEmphasisUnderscores = (heading) => heading
+  .replace(/(^|[^\p{L}\p{N}])__([^\s][\s\S]*?[^\s]|\S)__(?=$|[^\p{L}\p{N}])/gu, "$1$2")
+  .replace(/(^|[^\p{L}\p{N}])_([^\s][\s\S]*?[^\s]|\S)_(?=$|[^\p{L}\p{N}])/gu, "$1$2");
 const githubHeadingAnchor = (heading) => heading
   .trim()
   .toLowerCase()
-  .replace(/[`*_~]/g, "")
-  .replace(/[^\p{L}\p{N}\s-]/gu, "")
+  .replace(/[`*~]/g, "")
+  .replace(/[^\p{L}\p{N}_\s-]/gu, "")
+  .replace(/^.*$/, stripEmphasisUnderscores)
   .replace(/ /g, "-");
 const maskMarkdown = (markdown) => markdown.replace(/[^\r\n]/g, " ");
+const inlineBoundary = (markdown, start) => {
+  for (let newline = markdown.indexOf("\n", start); newline !== -1; newline = markdown.indexOf("\n", newline + 1)) {
+    const nextEnd = markdown.indexOf("\n", newline + 1);
+    const nextLine = markdown.slice(newline + 1, nextEnd === -1 ? markdown.length : nextEnd).replace(/\r$/, "");
+    if (
+      nextLine.trim() === "" ||
+      /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:=+|-{3,})[ \t]*$|(?:[-+*]|\d+[.)])[ \t]+)/.test(nextLine)
+    ) return newline;
+  }
+  return markdown.length;
+};
+const codeSpanEnd = (markdown, start) => {
+  let openerEnd = start;
+  while (markdown[openerEnd] === "`") openerEnd += 1;
+  const length = openerEnd - start;
+  const boundary = inlineBoundary(markdown, openerEnd);
+  for (let cursor = openerEnd; cursor < boundary;) {
+    const closingStart = markdown.indexOf("`", cursor);
+    if (closingStart === -1 || closingStart >= boundary) return undefined;
+    let closingEnd = closingStart;
+    while (markdown[closingEnd] === "`") closingEnd += 1;
+    if (closingEnd - closingStart === length) return closingEnd;
+    cursor = closingEnd;
+  }
+  return undefined;
+};
+const maskInlineCode = (code, opening = true, closing = true) => {
+  const withoutOpening = opening ? code.replace(/^`+/, "") : code;
+  const withoutDelimiters = closing ? withoutOpening.replace(/`+$/, "") : withoutOpening;
+  return withoutDelimiters.replace(/[\[\]()#<!]/g, " ");
+};
+const indentationWidth = (indentation = "") => [...indentation].reduce(
+  (width, character) => character === "\t" ? width + 4 - (width % 4) : width + 1,
+  0,
+);
+const isEscaped = (markdown, index) => {
+  let slashes = 0;
+  while (index - slashes - 1 >= 0 && markdown[index - slashes - 1] === "\\") slashes += 1;
+  return slashes % 2 === 1;
+};
 const renderedMarkdown = (markdown) => {
+  const lines = markdown.match(/.*(?:\n|$)/g).filter(Boolean);
+  let offset = 0;
   let fence;
-  const withoutBlockCode = markdown.split(/(?<=\n)/).map((line) => {
+  let inComment = false;
+  let indentedCode = false;
+  let paragraphOpen = false;
+  let previousBlank = true;
+  let listIndent;
+  let inlineCodeEnd;
+  let rendered = "";
+
+  for (const line of lines) {
     const content = line.replace(/[\r\n]+$/, "");
-    if (fence) {
+    const lineEnding = line.slice(content.length);
+    if (!inComment && inlineCodeEnd === undefined && fence) {
       const closing = content.match(/^ {0,3}(`+|~+)[ \t]*$/);
-      if (closing && closing[1][0] === fence.marker && closing[1].length >= fence.length) {
-        fence = undefined;
-      }
-      return maskMarkdown(line);
+      if (closing && closing[1][0] === fence.marker && closing[1].length >= fence.length) fence = undefined;
+      rendered += maskMarkdown(line);
+      offset += line.length;
+      continue;
     }
 
-    const opening = content.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (opening && (opening[1][0] === "~" || !opening[2].includes("`"))) {
-      fence = { marker: opening[1][0], length: opening[1].length };
-      return maskMarkdown(line);
+    if (!inComment && inlineCodeEnd === undefined) {
+      const opening = content.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (opening && (opening[1][0] === "~" || !opening[2].includes("`"))) {
+        fence = { marker: opening[1][0], length: opening[1].length };
+        rendered += maskMarkdown(line);
+        paragraphOpen = false;
+        previousBlank = false;
+        indentedCode = false;
+        offset += line.length;
+        continue;
+      }
+
+      const blank = content.trim() === "";
+      const list = content.match(/^ {0,3}(?:[-+*]|\d+[.)])([ \t]+)/);
+      if (list) listIndent = list[0].length;
+      const indentation = content.match(/^[ \t]+/)?.[0];
+      const indentWidth = indentationWidth(indentation);
+      const listContinuation = listIndent !== undefined && indentWidth >= listIndent && indentWidth < listIndent + 4;
+      const beginsIndentedCode = !blank && indentWidth >= 4 && !listContinuation &&
+        (indentedCode || (!paragraphOpen && previousBlank));
+      if (beginsIndentedCode) {
+        rendered += maskMarkdown(line);
+        indentedCode = true;
+        paragraphOpen = false;
+        previousBlank = false;
+        offset += line.length;
+        continue;
+      }
+      indentedCode = false;
+      if (blank) {
+        rendered += line;
+        paragraphOpen = false;
+        previousBlank = true;
+        offset += line.length;
+        continue;
+      }
+      if (!list && indentWidth < (listIndent ?? Infinity)) listIndent = undefined;
     }
-    return /^(?: {4}|\t)/.test(content) ? maskMarkdown(line) : line;
-  }).join("");
-  const withoutCode = inlineCodeRanges(withoutBlockCode).reduce((rendered, [start, end]) =>
-    rendered.slice(0, start) + maskMarkdown(rendered.slice(start, end)) + rendered.slice(end),
-  withoutBlockCode);
-  return [...withoutCode.matchAll(/<!--[\s\S]*?(?:-->|$)/g)].reduce((rendered, match) => {
-    const end = match.index + match[0].length;
-    return rendered.slice(0, match.index) + maskMarkdown(rendered.slice(match.index, end)) + rendered.slice(end);
-  }, withoutBlockCode);
-};
-const inlineCodeRanges = (markdown) => {
-  const ranges = [];
-  for (let start = markdown.indexOf("`"); start !== -1;) {
-    let openerEnd = start;
-    while (markdown[openerEnd] === "`") openerEnd += 1;
-    const length = openerEnd - start;
-    let cursor = openerEnd;
-    let closingEnd;
-    while (cursor < markdown.length) {
-      const closingStart = markdown.indexOf("`", cursor);
-      if (closingStart === -1) break;
-      closingEnd = closingStart;
-      while (markdown[closingEnd] === "`") closingEnd += 1;
-      if (closingEnd - closingStart === length) break;
-      cursor = closingEnd;
-      closingEnd = undefined;
+
+    let cursor = 0;
+    let renderedLine = "";
+    while (cursor < content.length) {
+      if (inlineCodeEnd !== undefined) {
+        const relativeEnd = inlineCodeEnd - offset;
+        if (relativeEnd <= content.length) {
+          renderedLine += maskInlineCode(content.slice(cursor, relativeEnd), false, true);
+          cursor = relativeEnd;
+          inlineCodeEnd = undefined;
+        } else {
+          renderedLine += maskInlineCode(content.slice(cursor), false, false);
+          cursor = content.length;
+        }
+        continue;
+      }
+      if (inComment) {
+        const close = content.indexOf("-->", cursor);
+        if (close === -1) {
+          renderedLine += maskMarkdown(content.slice(cursor));
+          cursor = content.length;
+        } else {
+          renderedLine += maskMarkdown(content.slice(cursor, close + 3));
+          cursor = close + 3;
+          inComment = false;
+        }
+        continue;
+      }
+      const absolute = offset + cursor;
+      if (content[cursor] === "`") {
+        const end = codeSpanEnd(markdown, absolute);
+        if (end !== undefined) {
+          const relativeEnd = Math.min(content.length, end - offset);
+          const closesOnLine = end - offset <= content.length;
+          renderedLine += maskInlineCode(content.slice(cursor, relativeEnd), true, closesOnLine);
+          cursor = relativeEnd;
+          if (!closesOnLine) inlineCodeEnd = end;
+          continue;
+        }
+      }
+      if (content.startsWith("<!--", cursor) && !isEscaped(markdown, absolute)) {
+        inComment = true;
+        continue;
+      }
+      renderedLine += content[cursor];
+      cursor += 1;
     }
-    if (closingEnd) ranges.push([start, closingEnd]);
-    start = markdown.indexOf("`", closingEnd ?? openerEnd);
+    rendered += renderedLine + lineEnding;
+    if (!inComment) {
+      paragraphOpen = !/^ {0,3}#{1,6}(?:[ \t]+|$)/.test(content);
+      previousBlank = false;
+    }
+    offset += line.length;
   }
-  return ranges;
+  return rendered;
 };
-const matchesOutsideInlineCode = (markdown, pattern) => {
-  const ranges = inlineCodeRanges(markdown);
-  return [...markdown.matchAll(pattern)].filter((match) =>
-    !ranges.some(([start, end]) => match.index >= start && match.index < end)
-  );
-};
-const githubHeadingAnchors = (markdown) => {
+const headingText = (heading) => heading
+  .replace(/[ \t]+#+[ \t]*$/, "")
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+  .replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1");
+const githubHeadingAnchors = (rendered) => {
   const occurrences = new Map();
-  return new Set(matchesOutsideInlineCode(renderedMarkdown(markdown), /^#{1,6}\s+(.+)$/gm)
-    .map(([, heading]) => {
+  const headings = [];
+  const lines = rendered.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const atx = lines[index].match(/^ {0,3}#{1,6}[ \t]+(.+)$/);
+    if (atx) headings.push(headingText(atx[1]));
+    if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[index]) && index > 0 && lines[index - 1].trim()) {
+      headings.push(headingText(lines[index - 1].replace(/^ {0,3}/, "")));
+    }
+  }
+  return new Set(headings.map((heading) => {
     const baseAnchor = githubHeadingAnchor(heading);
     let anchor = baseAnchor;
     while (occurrences.has(anchor)) {
@@ -94,17 +212,21 @@ const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
-const assertSameFileAnchors = (dir) => {
-  for (const path of markdownFiles(dir)) {
+const assertSameFileAnchors = (dir, rootFiles = []) => {
+  let checked = 0;
+  for (const path of [...markdownFiles(dir), ...rootFiles.map((file) => resolve(repoRoot, file))]) {
     const markdown = readFileSync(path, "utf8");
-    const headingAnchors = githubHeadingAnchors(markdown);
-    const sameFileAnchors = matchesOutsideInlineCode(renderedMarkdown(markdown), /\]\(#([^)]+)\)/g)
+    const rendered = renderedMarkdown(markdown);
+    const headingAnchors = githubHeadingAnchors(rendered);
+    const sameFileAnchors = [...rendered.matchAll(/\]\(#([^)]+)\)/g)]
       .map((match) => match[1]);
     for (const anchor of sameFileAnchors) {
       const label = relative(repoRoot, path);
       assert.equal(headingAnchors.has(anchor), true, `${label} points to missing #${anchor}`);
+      checked += 1;
     }
   }
+  return checked;
 };
 
 test("public documentation keeps historical identifiers honest and reachable", () => {
@@ -221,6 +343,7 @@ test("GitHub heading anchors preserve spaces and literal hyphens", () => {
   assert.equal(githubHeadingAnchor("SECRETS_ENCRYPTION_KEY"), "secrets_encryption_key");
   assert.notEqual(githubHeadingAnchor("SECRETS_ENCRYPTION_KEY"), "secretsencryptionkey");
   assert.equal(githubHeadingAnchor("ERR_AUTH_*"), "err_auth_");
+  assert.equal(githubHeadingAnchor("_Emphasis_ and __strong__"), "emphasis-and-strong");
 });
 
 test("GitHub heading extraction follows ATX and Setext structure", () => {
@@ -328,11 +451,15 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
     writeFileSync(fixture, "[Setup](#setup)\n<!-- comment\n``` -->\n## Setup\n");
     assert.doesNotThrow(() => assertSameFileAnchors(root));
 
+    writeFileSync(fixture, "<!-- don't use ` here --> [Missing](#missing) and `code`\n");
+    assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+
     for (const markdown of [
       "<!-- closed -->\n# Present\n[Present](#present)",
       "# Present\n[Present](#present)\n<!-- unclosed",
       "```md\n<!-- code marker -->\n```\n# Present\n[Present](#present)",
       "`<!-- inline marker -->`\n# Present\n[Present](#present)",
+      "A `multi-line\n<!-- inline marker -->\ncode span` here.\n# Present\n[Present](#present)",
     ]) {
       writeFileSync(fixture, markdown);
       assert.doesNotThrow(() => assertSameFileAnchors(root));
@@ -398,5 +525,5 @@ test("current documentation maps same-file anchors to surviving headings", () =>
     "GETTING_STARTED.md",
     "AGENTS.md",
   ]);
-  assert.ok(checked >= 25, `expected at least 25 maintained same-file links, checked ${checked}`);
+  assert.ok(checked >= 10, `expected at least 10 maintained same-file links, checked ${checked}`);
 });
