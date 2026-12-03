@@ -355,6 +355,9 @@ there is no example fallback. Extra protected hosts only add restrictions.
 Remote disposability still requires a matching stamp and cannot override
 production protection. Trusted workflows receive the inventory secret;
 tests use fictional inventory. Self-hosted processes need their own values.
+The bootstrap doctor checks sender syntax/reserved domains and every inventory
+slot using the delivery/runtime validators. Unset inventory remains a feature
+gap; database operations still refuse it, including doctor probes.
 
 The manual hosting check requires `VERCEL_TEAM_ID`. Set `NEXT_PUBLIC_APP_URL`
 for public links and, whenever `RESEND_API_KEY` is set, `RESEND_FROM_EMAIL`

@@ -59,7 +59,7 @@ function parseFrom(value: string): { name?: string; address?: string } {
 }
 
 /** Syntax and reserved-domain check; operators must verify ownership with Resend. */
-function isUsableSender(value: string): boolean {
+export function isUsableSender(value: string): boolean {
   const address = parseFrom(value).address;
   return Boolean(address && !/\.(invalid|test|example|localhost)$/i.test(address));
 }
