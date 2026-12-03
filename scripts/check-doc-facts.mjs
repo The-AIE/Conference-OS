@@ -163,7 +163,7 @@ export const RULES = [
   },
   {
     id: 'schema-key-hash-sha256',
-    pattern: /`?keyHash`?.{0,80}\bSHA-256\b|\bSHA-256\b.{0,80}`?keyHash`?|\b(?:scoped\s+)?API[- ]keys?\b.{0,100}\bSHA-256\b|\bSHA-256\b.{0,100}\bAPI[- ]keys?\b/i,
+    pattern: /`?keyHash`?[^.!?;\n]{0,80}\bSHA-256\b|\bSHA-256\b[^.!?;\n]{0,80}`?keyHash`?|\b(?:scoped\s+)?API[- ]keys?\b[^.!?;\n]{0,100}\bSHA-256\b|\bSHA-256\b[^.!?;\n]{0,100}\bAPI[- ]keys?\b/i,
     message: 'API keyHash values are bcrypt hashes; public documentation must not describe the retired SHA-256 representation.',
   },
   {
@@ -178,7 +178,7 @@ export const RULES = [
   },
   {
     id: 'schema-reviewed-by-clerk',
-    pattern: /\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\b(?:stores?|contains?|holds?|records?|is)\s+(?:(?:a|the)\s+)?Clerk\b.{0,40}\buser ID\b/i,
+    pattern: /\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\b(?:stores?|contains?|holds?|records?|is)\s+(?!not\b)[^.!?\n]{0,50}\bClerk\b.{0,40}\buser ID\b/i,
     message: 'ScholarshipApplication.reviewedBy is not written by approve or deny and is not a Clerk user ID.',
   },
   {
@@ -263,13 +263,14 @@ const isCronExempt = (line) => CRON_ALLOW_MARKERS.some((marker) => line.includes
 function isCronOwnershipViolation(candidate) {
   if (NO_VERCEL_CRONS.test(candidate)) return true;
 
-  const claim = /\bscheduled work runs\s+(only\s+)?(?:on|through)\s+\*{0,2}Inngest\b(?:\*{0,2})?(\s+only\b)?/i.exec(candidate);
+  const claim = /\bscheduled (?:work|jobs?) (?:runs?|is run)\s+(only\s+)?(?:on|through|by)\s+\*{0,2}Inngest\b(?:\*{0,2})?/i.exec(candidate);
   if (claim) {
     const remainder = candidate.slice(claim.index + claim[0].length);
-    if (claim[1] || claim[2]) return true;
+    if (claim[1] || /^\s*(?:[,—–-]\s*)?only\b/i.test(remainder)) return true;
     if (
-      /\b(?:not|instead of|rather than|without)\b.{0,30}\bVercel\b/i.test(remainder) ||
-      /\b(?:do\s+not|don't|never)\b.{0,40}\bVercel\b/i.test(remainder)
+      /\b(?:not|instead of|rather than|without|except)\b.{0,30}\bVercel\b/i.test(remainder) ||
+      /\b(?:do\s+not|don't|never)\b.{0,40}\bVercel\b/i.test(remainder) ||
+      /\bVercel\b.{0,30}\b(?:must\s+not|is\s+not)\b/i.test(remainder)
     ) return true;
     if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
 
@@ -324,7 +325,7 @@ function staleEspFields(candidate) {
         .filter((offset) => offset >= 0);
       const sentenceEnd = sentenceEndOffsets.length > 0 ? Math.min(...sentenceEndOffsets) : candidate.length;
       const suffix = candidate.slice(match.index + match[0].length, sentenceEnd);
-      if (/\b(?:for|in|on)\s+(?:EspSync|ESP(?:\s+sync)?)\b/i.test(suffix)) fields.add(field);
+      if (/(?:\b(?:for|in|on|via)\s+(?:EspSync|ESP(?:\s+sync)?)\b|\(\s*(?:EspSync|ESP(?:\s+sync)?)\s*\))/i.test(suffix)) fields.add(field);
     }
   }
 
