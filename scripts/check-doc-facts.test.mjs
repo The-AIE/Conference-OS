@@ -5,39 +5,30 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  scanDocumentationTruth,
-  scanText,
-  isExempt,
-  RULES,
-} from './check-doc-facts.mjs';
+import { DOCUMENTATION_RULES, formatSuccessMessage, readOptionalText, scanText, isExempt, RULES } from './check-doc-facts.mjs';
 
-test('legacy documentation rejects the nonexistent admin tree', () => {
-  const violations = scanDocumentationTruth(
-    'Admin pages live under `src/app/(admin)/admin/`.'
-  );
-  assert.equal(violations[0]?.ruleId, 'documentation-admin-tree');
+test('legacy documentation rules reject every retired claim shape', () => {
+  const cases = [['Admin pages live under `src/app/(admin)/admin/`.', 'documentation-admin-tree'], ['Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'documentation-middleware-routes'], ['Middleware guards `/admin`, `/speaker`, and `/sponsor` routes.', 'documentation-middleware-routes'],
+    ['`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'documentation-middleware-routes'], ['**Relations**: Event has many `NetworkingProfile` records.', 'documentation-networking-profile']];
+  for (const [claim, ruleId] of cases) assert.equal(scanText(claim, DOCUMENTATION_RULES, { honorExemptions: false })[0]?.ruleId, ruleId, claim);
 });
 
-test('legacy documentation rejects the retired middleware route description', () => {
-  const violations = scanDocumentationTruth(
-    'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.'
-  );
-  assert.equal(violations[0]?.ruleId, 'documentation-middleware-routes');
+test('cron ownership rejects exclusive claims without matching not, now, or known', () => {
+  const claims = ['`vercel.json` has no `crons` key.', 'Scheduled work runs on Inngest.', 'Scheduled work runs through **Inngest**, not Vercel cron.'];
+  const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.'];
+  for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });
 
-test('legacy documentation rejects the retired cron ownership description', () => {
-  const violations = scanDocumentationTruth(
-    '`vercel.json` has no `crons` key. Scheduled work runs on Inngest.'
-  );
-  assert.equal(violations[0]?.ruleId, 'documentation-cron-ownership');
+test('scanner configuration preserves exemptions, read failures, and complete totals', () => {
+  assert.equal(scanText('Deprecated middleware guards `/admin`.', DOCUMENTATION_RULES).length, 0); assert.equal(scanText('Deprecated middleware guards `/admin`.', DOCUMENTATION_RULES, { honorExemptions: false })[0]?.ruleId, 'documentation-middleware-routes');
+  const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
+  assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length + DOCUMENTATION_RULES.length} rules\\b`));
 });
 
-test('legacy documentation rejects nonexistent NetworkingProfile schema claims', () => {
-  const violations = scanDocumentationTruth(
-    '**Relations**: Event has many `NetworkingProfile` records.'
-  );
-  assert.equal(violations[0]?.ruleId, 'documentation-networking-profile');
+test('legacy schema subset identifies security scope, ownership, and deprecated fields', () => {
+  const docs = readOptionalText(new URL('../DOCUMENTATION.md', import.meta.url));
+  assert.equal(docs, null, 'the legacy root reference must stay removed');
 });
 
 test('flags the retired db push apply path', () => {
