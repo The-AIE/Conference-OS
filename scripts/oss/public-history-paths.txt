@@ -37,7 +37,7 @@ public/org-marks/
 public/sponsors/seed/
 public/sponsors/allthingsopen.svg
 
-# Renders of the private-repository case-study edition
+# Historical scratch renders
 tmp/
 
 # Removed internal case-study source, appendices, generated assets, and builder
@@ -51,7 +51,7 @@ output/
 docs/ip-hardening-briefing.md
 
 # Private agent-fleet and dev-process material removed for the open source
-# tree in 37ad0c16 and held back in 4b71735e (case-study disclosure call)
+# tree in 37ad0c16 and held back in 4b71735e during public-release cleanup
 MEMORY.md
 SPEC.md
 STATE.md
@@ -76,6 +76,3 @@ docs/runbooks/merge-cadence.md
 docs/runbooks/three-role-pr-workflow.md
 plugins/conference-os-dev/
 spec-review.log
-docs/case-study-assets/ai-delivery-loop.svg
-docs/case-study-assets/cortex-architecture.svg
-docs/case-study-assets/product-architecture.svg

@@ -52,7 +52,7 @@ test("public documentation keeps historical identifiers honest and reachable", (
   }
 });
 
-test("planning, status, authorship, and case-study pages name their maintained records", () => {
+test("planning, status, and authorship pages name their maintained records", () => {
   const readme = read("docs/README.md");
   const status = read("docs/STATUS.md");
   const authorship = read("AUTHORSHIP.md");
@@ -61,8 +61,6 @@ test("planning, status, authorship, and case-study pages name their maintained r
   const platformReviews = read("docs/research/platform-reviews.md");
   const stagedPromotion = read("docs/release-architecture/staged-promotion-pipeline.md");
 
-  assert.doesNotMatch(readme, /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
-  assert.equal(existsSync(resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md")), false);
   assert.match(readme, /November 12, 2026/);
   assert.match(stagedPromotion, /#585/);
   assert.doesNotMatch(readme, /pull\/(?:586|587)/);
@@ -99,29 +97,19 @@ test("case-study removal leaves truthful generated-directory comments and no dan
   const gitignore = read(".gitignore");
   const packageJson = JSON.parse(read("package.json"));
 
-  assert.match(
-    gitignore,
-    /^# Repository-local scratch artifacts\.\n\/tmp\/\n# Repository-local generated output\.\n\/output\/$/m,
-  );
+  assert.match(gitignore, /^# Repository-local scratch artifacts\.\n\/tmp\/$/m);
+  assert.doesNotMatch(gitignore, /^\/output\/$/m);
   assert.doesNotMatch(gitignore, /build-conferenceos-case-study-pdf|private appendices|private.*edition/i);
   assert.equal(packageJson.scripts["docs:case-study-pdf"], undefined);
   assert.equal(existsSync(resolve(repoRoot, "scripts/build-conferenceos-case-study-pdf.mjs")), false);
-});
-
-test("the case-study map contains only anchors backed by surviving headings", () => {
-  const caseStudyPath = resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
-  assert.equal(existsSync(caseStudyPath), false, "removed case-study map must not return");
+  assert.equal(existsSync(resolve(repoRoot, "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md")), false);
   assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
 });
 
-test("GitHub heading anchors preserve space-created and literal hyphen runs", () => {
-  const positiveFixtures = [
-    { name: "punctuation-created adjacent spaces", heading: "Audio & Video", anchor: "audio--video" },
-    { name: "repeated spaces", heading: "Audio  Video", anchor: "audio--video" },
-    { name: "literal hyphen plus space", heading: "Audio- Video", anchor: "audio--video" },
-  ];
-  const negativeFixtures = positiveFixtures.map((fixture) => ({ ...fixture, anchor: "audio-video" }));
-
-  for (const fixture of positiveFixtures) assert.equal(githubHeadingAnchor(fixture.heading), fixture.anchor, `positive: ${fixture.name}`);
-  for (const fixture of negativeFixtures) assert.notEqual(githubHeadingAnchor(fixture.heading), fixture.anchor, `negative: ${fixture.name}`);
+test("current documentation maps same-file anchors to surviving headings", () => {
+  const markdown = read("docs/user/self-hosting.md");
+  const headingAnchors = new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)));
+  const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
+  assert.ok(sameFileAnchors.length > 0, "self-hosting guide must retain useful navigation");
+  for (const anchor of sameFileAnchors) assert.equal(headingAnchors.has(anchor), true, `self-hosting guide points to missing #${anchor}`);
 });

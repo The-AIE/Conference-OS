@@ -80,5 +80,3 @@ cos-break-glass-*
 
 # Repository-local scratch artifacts.
 /tmp/
-# Repository-local generated output.
-/output/
