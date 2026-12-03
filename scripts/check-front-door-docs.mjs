@@ -560,11 +560,11 @@ function sentences(text) {
   while (index < rendered.length) {
     if (rendered[index] === '\n') { endAt(index + 1); index += 1; continue; }
     if (rendered[index] === '?' || rendered[index] === '!') { endAt(index + 1); index += 1; continue; }
-    if (rendered[index] !== '.') { index += 1; continue; }
-    let runEnd = index + 1; while (rendered[runEnd] === '.') runEnd += 1;
-    if (runEnd === index + 1 && /[\p{L}\p{N}]/u.test(rendered[runEnd] ?? '')) { index = runEnd; continue; }
+    if (!['.', '…', '．'].includes(rendered[index])) { index += 1; continue; }
+    let runEnd = index + 1; while (rendered[index] === '.' && rendered[runEnd] === '.') runEnd += 1;
+    const ellipsis = rendered[index] === '…' || runEnd - index > 1; if (!ellipsis && /[\p{L}\p{N}]/u.test(rendered[runEnd] ?? '')) { index = runEnd; continue; }
     const punctuation = rendered.slice(runEnd).match(/^[^\p{L}\p{N}\s]*/u)?.[0] ?? '', after = runEnd + punctuation.length, whitespace = rendered.slice(after).match(/^\s*/u)?.[0] ?? '', next = rendered[after + whitespace.length] ?? '', paragraphEnd = /\n[^\S\r\n]*\n/u.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
-    const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (runEnd - index > 1 || abbreviation);
+    const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (ellipsis || abbreviation);
     if (!continues) endAt(after);
     index = after + whitespace.length;
   }
@@ -617,7 +617,7 @@ function scanOperationalDocContracts(root, readRaw) {
     if (text != null) {
       const section = text.match(/^## 5\. Public Pages\n([\s\S]*?)(?=^## 6\.)/m)?.[1] ?? '';
       if (text.includes('Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event') || /Configured in `next\.config\.ts`:\s*```javascript\s*async rewrites\(\)/.test(text)) report('inaccurate-historical-documentation', 'DOCUMENTATION.md', 'historical design is presented as current behavior');
-      const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'], hasDisclaimer = (sentence) => [...sentence.matchAll(/\b(?:removed|retired|unavailable|historical)\b/gi)].some((match) => !/(?:\b(?:not|never|no)\b|n['’]t\b)/i.test(sentence.slice(Math.max(0, sentence.slice(0, match.index).search(/[^,;:—–]*$/)), match.index)));
+      const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'], negation = /(?:\b(?:not|never|no|cannot|neither|nor|without)\b|n['’]t\b)/i, contrast = /\b(?:but|yet|still|however)\b/gi, hasDisclaimer = (sentence) => [...sentence.matchAll(/\b(?:removed|retired|unavailable|historical)\b/gi)].some((match) => { const before = sentence[match.index - 1] ?? '', after = sentence.slice(match.index + match[0].length); if (before === '-' || after[0] === '-' || /^\.[\p{L}\p{N}]/u.test(after)) return false; const clause = sentence.slice(Math.max(0, sentence.slice(0, match.index).search(/[^,;—–]*$/)), match.index); let reset = 0; for (const marker of clause.matchAll(contrast)) reset = marker.index + marker[0].length; return !negation.test(clause.slice(reset)) && !/^\s*:\s*(?:not|never|no)\b/i.test(after); });
       if (sentences(text).some((sentence) => retiredRoutes.some((route) => sentence.includes(route)) && (!hasDisclaimer(sentence) || /\b(?:use|configure|hit|schedule)\b/i.test(retiredRoutes.reduce((value, route) => value.replaceAll(route, ''), sentence))))) report('inaccurate-current-route', 'DOCUMENTATION.md', 'removed cron-style route is presented as current');
       for (const match of section.matchAll(/^\|[^|]+\|\s*`(\/[^`]+)`\s*\|/gm))
         if (!existsSync(join(root, 'src/app/(public)', match[1], 'page.tsx')))
