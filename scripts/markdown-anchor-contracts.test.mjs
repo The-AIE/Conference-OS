@@ -46,6 +46,20 @@ test("code spans stop at CommonMark block boundaries", () => {
   for (const html of ["<!-- comment -->", "<script>\n</script>", "<!DOCTYPE html>", "<?xml?>", "<![CDATA[x]]>"]) throwsMissing(`see \`start\n${html}\n[Missing](#missing) \``); for (const boundary of ["***", "___", "_ _ _", "--", "---"]) throwsMissing(`see \`start\n${boundary}\n[Missing](#missing) \``);
   for (const markdown of ["Press the ` key.\n\n[Missing](#missing)", "Press the ` key.\n## Later\n`sample` and [Missing](#missing)", "see `start\n| a | b |\n| --- | --- |\n[Missing](#missing) `", ...["| --- |", "|---|", "| :--- |"].map((delimiter) => `see \`start\n| a |\n${delimiter}\n[Missing](#missing) \``), "see `start\n- [Missing](#missing) `", "see `start\n1. [Missing](#missing) `", "see `start\n> [Missing](#missing) `", "see `start\n> quote\n[Missing](#missing) `", "- outer\n    - inner\n      [Missing](#missing)"]) throwsMissing(markdown); for (const markdown of ["unmatched ` tick\n## Setup\n[Valid](#setup)", "Press the ` key.\n## `Setup`\n[Setup](#setup)", "see `start\n| a |\n| -- |\n[Missing](#missing) `", "see `start\n2. item\n[Missing](#missing) `", "see `start\n<div>\n[Missing](#missing) `"]) passes(markdown);
 });
+test("code spans honor active list margins", () => {
+  for (const markdown of ["- outer\n  - see `start\n    - [Missing](#missing) `", "- see `start\n    - [Missing](#missing) `", "- outer\n  - see `start\n    > [Missing](#missing) `", "- outer\n  - see `start\n    ---\n    [Missing](#missing) `", "- outer\n  - see `start\n    ## Later\n    [Missing](#missing) `", "- outer\n  - see `start\n    1. [Missing](#missing) `", "- outer\n  - see `start\n    | a |\n    | --- |\n    [Missing](#missing) `", "- outer\n  - see `start\n    ```\n    [Missing](#missing) `", "- outer\n  - see `start\n    <script>\n    </script>\n    [Missing](#missing) `", "> - see `start\n>   ## Later\n>   [Missing](#missing) `"]) throwsMissing(markdown);
+  throwsMissing("- outer\n  - see `start\n        ## Code heading\n        [Missing](#missing) `");
+  passes("- outer\n  - see `start\n    2. item\n    [Missing](#missing) `");
+  passes("- outer\n  - see `start\n    <div>\n    [Missing](#missing) `");
+});
+test("code spans preserve quote continuations and escaped openers", () => {
+  for (const markdown of ["> see `start\n> [Missing](#missing) `", "> see `start\n> still [Missing](#missing) `", "> see `start\n[Missing](#missing) `"]) passes(markdown);
+  for (const markdown of ["see `start\n> [Missing](#missing) `", "> quote\n[Missing](#missing)", "see `start\n\n[Missing](#missing) `", "see `start\n***\n[Missing](#missing) `", "see `start\n---\n[Missing](#missing) `"]) throwsMissing(markdown);
+  throwsMissing("Use \\` before [Missing](#missing) and `after`.");
+  throwsMissing("\\`[Missing](#missing)`");
+  assert.deepEqual(markdownLinkTargets("`[Hidden](#hidden) \\` still code` then [Real](#real)").map(({ target }) => target), ["#real"]);
+  assert.deepEqual(markdownLinkTargets("unmatched ` then [Real](#real)").map(({ target }) => target), ["#real"]);
+});
 test("inline code masks every link-shaped construct without hiding adjacent links", () => {
   assert.deepEqual(markdownLinkTargets("`![sample](image.svg)` then [Real](#real)").map(({ target }) => target), ["#real"]);
   assert.deepEqual(markdownLinkTargets("`<a href=\"guide.md\">sample</a>` then [Real](#real)").map(({ target }) => target), ["#real"]);
@@ -55,10 +69,21 @@ test("Setext headings join paragraph lines and do not grow from table delimiters
   passes("Line one\nline two\n---\n[Valid](#line-one-line-two)");
   throwsMissing("Line one\nline two\n---\n[Wrong](#line-two)", "line-two");
   throwsMissing("| Column |\n| --- |\n---\n[Invented](#---)", "---");
+  assert.deepEqual(errors("[Missing](#gone)\nmore\n---\n[Valid](#missing-more)"), ["gone"]);
+  assert.deepEqual(errors("[Missing](#gone)\nmore\n---\n[Wrong](#more)"), ["gone", "more"]);
+  passes("[Text](./file.md)\n---\n[Valid](#text)");
+  passes("![Image](./image.png)\nmore\n---\n[Valid](#image-more)");
+  for (const reset of ["", "- item", "> quote", "***", "___", "| --- |"]) throwsMissing(`first\n${reset}\nlast\n---\n[Missing](#first-last)`, "first-last");
 });
 test("heading HTML is stripped while explicit id and name anchors are registered", () => {
   passes("## Use <kbd>Ctrl</kbd>\n[Keys](#use-ctrl)\n## <a id=\"x\"></a>Title\n[Title](#title)\n[Explicit](#x)\n<a name='legacy'></a>\n[Legacy](#legacy)");
   throwsMissing("## <a id=\"x\"></a>Title\n[Missing](#absent)", "absent");
+  for (const markdown of ["`<a id=\"fake\"></a>`\n[Missing](#fake)", "<!-- <a id=\"fake\"></a> -->\n[Missing](#fake)", "```html\n<div id=\"fake\"></div>\n```\n[Missing](#fake)", "<!--\n<a id=\"fake\"></a>\n-->\n[Missing](#fake)"]) throwsMissing(markdown, "fake");
+  for (const markdown of ["<a name=\"legacy\" id=\"modern\"></a>\n[L](#legacy)\n[M](#modern)", "<a id=\"modern\" name=\"legacy\"></a>\n[M](#modern)\n[L](#legacy)", "<h2 id=\"custom\">Title</h2>\n[Custom](#custom)", "<div id=\"custom\"></div>\n[Custom](#custom)"]) passes(markdown);
+});
+test("HTML link attributes include rendered unquoted targets", () => {
+  for (const markdown of ["<a href=#missing>text</a>", "<a href='#missing'>text</a>", "<a href=\"#missing\">text</a>"]) throwsMissing(markdown);
+  assert.deepEqual(markdownLinkTargets("`<a href=#hidden>sample</a>` then [Real](#real)").map(({ target }) => target), ["#real"]);
 });
 test("nested-image links and list-context definitions are scanned", () => {
   throwsMissing("[![badge](img.svg)](#gone)", "gone");
