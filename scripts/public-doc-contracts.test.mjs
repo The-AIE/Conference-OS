@@ -23,7 +23,7 @@ const inlineBoundary = (markdown, start) => {
   for (let newline = markdown.indexOf("\n", start); newline !== -1; newline = markdown.indexOf("\n", newline + 1)) {
     const nextEnd = markdown.indexOf("\n", newline + 1);
     const nextLine = markdown.slice(newline + 1, nextEnd === -1 ? markdown.length : nextEnd).replace(/\r$/, "");
-    const blockStart = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:=+|-{3,})[ \t]*$|(?:[-+*]|\d+[.)])[ \t]+)/;
+    const blockStart = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:=+|(?:-[ \t]*)+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$|(?:[-+*]|\d+[.)])[ \t]+)/;
     if (nextLine.trim() === "" || blockStart.test(nextLine)) return newline;
   }
   return markdown.length;
@@ -74,8 +74,8 @@ const renderedMarkdown = (markdown) => {
       const blank = content.trim() === "", list = content.match(/^ {0,3}(?:[-+*]|\d+[.)])([ \t]+)/);
       if (list) listIndent = list[0].length;
       const indentation = content.match(/^[ \t]+/)?.[0], indentWidth = indentationWidth(indentation);
-      const listContinuation = listIndent !== undefined && indentWidth >= listIndent && indentWidth < listIndent + 4;
-      const beginsIndentedCode = !blank && indentWidth >= 4 && !listContinuation && (indentedCode || (!paragraphOpen && previousBlank));
+      const listContinuation = listIndent !== undefined && indentWidth >= listIndent && indentWidth < listIndent + 4, listCode = listIndent !== undefined && indentWidth >= listIndent + 4;
+      const beginsIndentedCode = !blank && indentWidth >= 4 && !listContinuation && (indentedCode || !paragraphOpen || previousBlank || listCode);
       if (beginsIndentedCode) {
         rendered += maskMarkdown(line); indentedCode = true;
         paragraphOpen = false; previousBlank = false; offset += line.length; continue;
@@ -123,7 +123,7 @@ const renderedMarkdown = (markdown) => {
       renderedLine += content[cursor]; cursor += 1;
     }
     rendered += renderedLine + lineEnding;
-    if (!inComment) { paragraphOpen = !/^ {0,3}#{1,6}(?:[ \t]+|$)/.test(content); previousBlank = false; }
+    if (!inComment) { paragraphOpen = !/^ {0,3}(?:#{1,6}(?:[ \t]+|$)|>|(?:=+|(?:-[ \t]*)+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$)/.test(content); previousBlank = false; }
     offset += line.length;
   }
   return rendered;
