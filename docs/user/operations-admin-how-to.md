@@ -304,8 +304,8 @@ Unicode prose directly adjoining a phone does not extend its digit boundaries:
 `電話5551234567です` becomes `電話[redacted]です`, and
 `電話+819012345678` becomes `電話[redacted]` for subject `819012345678`.
 ASCII letters and token punctuation (including `#` and `_`) still block a phone match: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
-Attached `x` or `ext` extensions require digits (`5551234567x2`,
-`5551234567ext.23`); in free text and JSON, the complete attached phone and
+Attached `x` or `ext` extensions require ASCII or full-width digits (`5551234567x2`,
+`5551234567ext.23`, `555-123-4567x２`); in free text and JSON, the complete attached phone and
 extension are redacted together. Spaced extensions are not consumed:
 `555-123-4567 x5551234567` becomes `[redacted] x5551234567`, retaining the
 second copy. Whole-column lookup does not recognize extensions:
@@ -328,12 +328,15 @@ Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash
 and minus sign are recognized in free text and JSON; whole-column lookup still
 uses ASCII digits. Complete ASCII subject spans retain their original boundaries
 beside full-width digits and every recognized Unicode separator. Longer
-all-full-width groups stay intact. Foreign-number protection belongs to each tokenizer
-view. It is never carried across a width transition or Unicode punctuation that
-splits the original ASCII run: subject `1234567` redacts the later ASCII span in
-`+44 ５５５ 123 4567`. That span remains eligible after supported, unsupported, short,
-zero, and four-or-more-digit prefixes. An additional ASCII-digit view
-joins recognized Unicode punctuation without absorbing adjacent full-width digits.
+all-full-width groups stay intact. Original ASCII matches remain eligible across
+width transitions and Unicode punctuation: subject `1234567` turns
+`+44 ５５５ 123 4567` into `+44 ５５５ [redacted]`. That span remains eligible after
+supported, unsupported, short, zero, and four-or-more-digit prefixes.
+Unicode punctuation joins complete digit groups without discarding intervening
+full-width groups: subject `1234567` leaves `５５５－123－4567` and
+`５５５．123．4567` unchanged, while subject `5551234567` erases either whole number.
+Foreign-number protection is evaluated once per candidate within its tokenizer
+view and cannot suppress a match in the original ASCII view.
 A full-width plus glued between ASCII token glue and the subject digits still
 allows those digits to be discovered and erased. Foreign-prefix protection
 ends at raw digit 15 within each view; candidates ending after it still use the

@@ -852,12 +852,12 @@ it.each(['+ ', '+\t', '+\u00a0', '+\u2003', '%2B ', '%2b\t'])(
     const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
     const foreign = `${prefix}44 555 123 4567`;
     const expected = `${prefix}44 [redacted]`;
-    expect(mainRedact(foreign, subject) === expected).toBe(true);
+    expect(mainRedact(foreign, subject)).toBe(expected);
     expect(mainMentions(foreign, [], subject.phones)).toBe(true);
     expect(valueMentionsSubject(foreign, [], subject.phones)).toBe(true);
-    expect(redactString(foreign, subject) === expected).toBe(true);
-    expect(redactString(`${foreign}; own: 555-123-4567; neighbour: 555-987-6543`, subject) ===
-      `${expected}; own: [redacted]; neighbour: 555-987-6543`).toBe(true);
+    expect(redactString(foreign, subject)).toBe(expected);
+    expect(redactString(`${foreign}; own: 555-123-4567; neighbour: 555-987-6543`, subject))
+      .toBe(`${expected}; own: [redacted]; neighbour: 555-987-6543`);
   },
 );
 it('finishes pathological parenthesis redaction within two seconds', () => {

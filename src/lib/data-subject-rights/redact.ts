@@ -99,8 +99,6 @@ type PhoneSpan = { start: number; end: number };
 type PhoneGroup = PhoneSpan & {
   digits: string;
   leadingZeros: number;
-  international: boolean;
-  glue: RegExp;
   /** A literal/encoded plus allows an optional trunk even in attached prose. */
   plusPrefixed: boolean;
   /** Raw digits from the beginning of this run through this group. */
@@ -109,14 +107,19 @@ type PhoneGroup = PhoneSpan & {
   areaClose: number;
 };
 
-type PhoneRuns = PhoneGroup[][];
-type RunBuilder = { runs: PhoneGroup[][]; current: PhoneGroup[] };
+type PhoneRun = { groups: PhoneGroup[]; glue: RegExp; international: boolean };
+type PhoneRuns = PhoneRun[];
+type RunBuilder = { runs: PhoneRuns; current: PhoneGroup[]; separator: RegExp; glue: RegExp };
 
 /** One tokenizer records folded groups and ASCII subspans with both separator rules. */
 function phoneRuns(value: string): PhoneRuns {
-  const folded: RunBuilder = { runs: [], current: [] };
-  const ascii: RunBuilder = { runs: [], current: [] };
-  const asciiUnicode: RunBuilder = { runs: [], current: [] };
+  const ascii: RunBuilder = { runs: [], current: [], separator: ASCII_PHONE_SEPARATOR, glue: PHONE_GLUE };
+  // Most JSON leaves need only the ASCII view. Neither Unicode prose nor an
+  // ASCII-only value needs duplicate groups, normalization or deduplication.
+  const folded: RunBuilder | undefined = /[０-９]/u.test(value)
+    ? { runs: [], current: [], separator: PHONE_SEPARATOR, glue: FOLDED_PHONE_GLUE } : undefined;
+  const asciiUnicode: RunBuilder | undefined = /[（）－．‐–−]/u.test(value)
+    ? { runs: [], current: [], separator: PHONE_SEPARATOR, glue: PHONE_GLUE } : undefined;
   let closes: Map<number, number> | undefined;
   const areaClose = (start: number): number => {
     if (value[start - 1] !== '(' && value[start - 1] !== '（') return Infinity;
@@ -139,13 +142,12 @@ function phoneRuns(value: string): PhoneRuns {
     international: boolean, plusPrefixed: boolean) => {
     const previous = view.current.at(-1);
     const gap = previous ? value.slice(previous.end, start) : '';
-    if (!previous || plusPrefixed || !(view === ascii ? ASCII_PHONE_SEPARATOR : PHONE_SEPARATOR).test(gap)) view.current = [];
-    const glue = view === folded ? FOLDED_PHONE_GLUE : PHONE_GLUE;
-    if (!isOutside(value[start - 1], glue)) { view.current = []; return; }
-    if (!view.current.length) view.runs.push(view.current);
+    if (!previous || plusPrefixed || !view.separator.test(gap)) view.current = [];
+    if (!isOutside(value[start - 1], view.glue)) { view.current = []; return; }
+    if (!view.current.length) view.runs.push({ groups: view.current, glue: view.glue, international });
     const prior = view.current.at(-1);
     view.current.push({
-      start, end, digits, international, plusPrefixed, glue, areaClose: areaClose(start),
+      start, end, digits, plusPrefixed, areaClose: areaClose(start),
       leadingZeros: /^0*/.exec(digits)![0].length, rawEnd: (prior?.rawEnd ?? 0) + digits.length,
       trunk: digits === '0' && prior?.plusPrefixed === true &&
         /^[\t\p{Zs}]*[（(]$/u.test(gap) && closes?.get(start - 1) === end,
@@ -161,37 +163,51 @@ function phoneRuns(value: string): PhoneRuns {
     const start = spaced || gluedPlus ? digitStart : match.index;
     const end = match.index + match[0].length;
     const raw = match[0].slice(prefixLength);
-    const digits = raw.replace(/[０-９]/g, digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
+    const digits = folded ? raw.replace(/[０-９]/g, digit => String.fromCharCode(digit.charCodeAt(0) - 0xfee0)) : raw;
     // Preserve main's prefix classification; width folding cannot create one.
     const international = !!match[1] && !spaced && match[1] !== '＋' &&
       isOutside(value[match.index - 1], PHONE_GLUE) && /^[0-9]+$/.test(raw);
     // Each view owns its prefix boundary and raw-digit budget. The ASCII view
     // splits at width transitions and Unicode punctuation, just as the frozen
     // tokenizer does; protection from a folded run must not cross those splits.
-    append(folded, start, end, digits, international, !!match[1]);
+    if (folded) append(folded, start, end, digits, international, !!match[1]);
+    if (!folded) {
+      append(ascii, start, end, raw, international, !!match[1]);
+      if (asciiUnicode) append(asciiUnicode, start, end, raw, international, !!match[1]);
+      continue;
+    }
     // Width transitions preserve main's ASCII boundaries without retokenizing
     // the string. No substring of a longer same-width digit group is emitted.
     for (let offset = 0; offset < raw.length;) {
       const begin = offset;
       const narrow = raw[offset]! <= '9';
       while (offset < raw.length && (raw[offset]! <= '9') === narrow) offset += 1;
-      if (!narrow) continue;
-      for (const view of [ascii, asciiUnicode]) {
-        append(view, begin === 0 ? start : digitStart + begin,
-          digitStart + offset, raw.slice(begin, offset), international, begin === 0 && !!match[1]);
-      }
+      const groupStart = begin === 0 ? start : digitStart + begin;
+      const groupEnd = digitStart + offset;
+      const groupDigits = raw.slice(begin, offset);
+      const plusPrefixed = begin === 0 && !!match[1];
+      if (narrow) append(ascii, groupStart, groupEnd, groupDigits, international, plusPrefixed);
+      // Keep wide groups opaque in the Unicode-separator ASCII view. They
+      // cannot match ASCII subject digits, but still join hyphens/periods so
+      // skipping them cannot expose the tail of a different complete number.
+      if (asciiUnicode) append(asciiUnicode, groupStart, groupEnd, groupDigits, international, plusPrefixed);
     }
   }
-  // Width changes split groups or alter their bounds/counts. Identical runs
-  // contain only ASCII digits: prefer their ASCII letter/extension boundaries.
+  // Prefer ASCII boundaries for identical numeric runs. Opaque wide groups
+  // are barriers, not folded numbers, so they cannot replace a folded run.
+  if (!folded && !asciiUnicode) return ascii.runs;
   const key = (groups: PhoneGroup[]) => `${groups[0]!.start}:${groups.at(-1)!.end}:${groups.length}`;
   const seen = new Set<string>();
   const all: PhoneRuns = [];
-  for (const groups of [...ascii.runs, ...asciiUnicode.runs, ...folded.runs]) {
-    const id = key(groups);
+  for (const run of [...ascii.runs, ...(asciiUnicode?.runs ?? []), ...(folded?.runs ?? [])]) {
+    const id = key(run.groups);
+    if (run.groups.some(group => /[０-９]/u.test(group.digits))) {
+      all.push(run);
+      continue;
+    }
     if (seen.has(id)) continue;
     seen.add(id);
-    all.push(groups);
+    all.push(run);
   }
   return all;
 }
@@ -204,20 +220,19 @@ function matchingPhoneSpans(value: string, subjectPhone: string, runs: PhoneRuns
 /** Include a numeric attached extension in the redacted phone token. */
 function phoneEnd(value: string, end: number, glue: RegExp): number | undefined {
   if (isOutside(value[end], glue)) return end;
-  const extension = /^(?:x|ext\.?)[0-9]+/i.exec(value.slice(end));
+  const extension = /^(?:x|ext\.?)[0-9０-９]+/i.exec(value.slice(end));
   return extension !== null && isOutside(value[end + extension[0].length], glue)
     ? end + extension[0].length : undefined;
 }
 
 /** Match one digit form while preserving country-code and whole-group boundaries. */
-function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
+function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneRuns): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
-  for (const groups of runs) {
+  for (const { groups, glue, international } of runs) {
     const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
       PHONE_CONTINUATION.test(value.slice(groups[index - 1]!.end, groups[index]!.start));
     // Explicit plus prefixes begin new runs. Suppress their local suffixes only
     // through 15 raw digits; longer runs can contain a separate subject phone.
-    const international = groups[0]!.international;
     // Jump over zero-only groups in constant time per start. Their parity is
     // enough to normalize arbitrarily many split 00 pairs without rescanning.
     const nextNonzero = new Array<number>(groups.length + 1);
@@ -275,7 +290,7 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         }
         const end = group.end;
         if (matches) {
-          const matchedEnd = phoneEnd(value, end, group.glue);
+          const matchedEnd = phoneEnd(value, end, glue);
           if (matchedEnd === undefined) continue;
           const groupStart = groups[first]!;
           // Include a consumed area-code opener, but keep whole-phone wrappers.
