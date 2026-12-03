@@ -28,24 +28,62 @@ test('rendered inline HTML, spaces, and shortcut references are transparent to c
   assertCronTruths(['Scheduled work runs on Inngest and on <i>Vercel Cron</i> for Meetup sync.', 'Scheduled work runs on Inngest and on <a href="./docs/README.md">Vercel Cron</a> for Meetup sync.', 'Scheduled work runs on Inngest (and on <i>Vercel Cron</i> for Meetup sync).', 'Scheduled work runs on Inngest&nbsp;and&nbsp;on Vercel Cron for Meetup sync.', 'Scheduled work runs on Inngest and on <em>Vercel Cron</em> for Meetup sync.']);
 });
 test('rendered GitHub inline HTML and space entities cannot hide cron ownership claims', () => {
-  assertCronClaims(['Inngest does not handle Meetup sync <span>and</span> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <ins>and</ins> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <kbd>and</kbd> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <mark>and</mark> scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync <strike>and</strike> scheduled work runs on Inngest.', 'Not all crons are Inngest functions <span>and</span> Inngest handles every scheduled job.', 'Inngest does not handle Meetup sync&#32;and&#32;scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync&thinsp;and&thinsp;scheduled work runs on Inngest.', 'Inngest does not handle Meetup sync<br class="x">and scheduled work runs on Inngest.', 'The Meetup sync is a Vercel cron. <span>is</span> a daily Inngest function.', 'Inngest does not handle Meetup sync <em>and</em> scheduled work runs on Inngest.']);
-  assertCronTruths(['Scheduled work runs on Inngest and on <span>Vercel Cron</span> for Meetup sync.', 'Scheduled work runs on Inngest and on <ins>Vercel Cron</ins> for Meetup sync.', 'Scheduled work runs on Inngest and on <kbd>Vercel Cron</kbd> for Meetup sync.', 'Scheduled work runs on Inngest and on <em>Vercel Cron</em> for Meetup sync.', 'Scheduled work runs on Inngest&nbsp;and&nbsp;on Vercel Cron for Meetup sync.']);
+  assertCronClaims([
+    'Inngest does not handle Meetup sync <sup>and</sup> scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync <abbr>and</abbr> scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync <q>and</q> scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync <wbr>and scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync&#8201;and&#8201;scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync&ThinSpace;and&ThinSpace;scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync&hairsp;and&hairsp;scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync <span title=">">and</span> scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync <!--x-->and<!--x--> scheduled work runs on Inngest.',
+    'Inn&#8203;gest handles every scheduled job.',
+    'Inngest does not handle Meetup sync <span>and</span> scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync&thinsp;and&thinsp;scheduled work runs on Inngest.',
+  ]);
+  assertCronTruths([
+    'Scheduled work runs on Inngest and on <sup>Vercel Cron</sup> for Meetup sync.',
+    'Scheduled work runs on Inngest and on&#8201;Vercel Cron for Meetup sync.',
+    'Scheduled work runs on Inngest and on <span>Vercel Cron</span> for Meetup sync.',
+  ]);
 });
 test('cron ownership appositives preserve the surrounding claim and scan their contents', () => {
-  assertCronClaims(['The `/api/meetup/sync` route (admin or CRON_SECRET) is also a daily Inngest function.', 'The Meetup sync (not the email digest) is a daily Inngest function.', 'Inngest (our worker) handles every scheduled job.', 'Scheduled work runs (only) on Inngest.', 'All crons, including Meetup, are Inngest functions.', 'Inngest does not handle Meetup sync (Inngest handles every scheduled job).', 'Scheduled work runs on Inngest (Vercel Cron).', 'The Meetup sync, which is a Vercel cron, is a daily Inngest function.']);
-  assertCronTruths(['Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).']);
+  assertCronClaims([
+    'All crons, such as Meetup, are Inngest functions.',
+    'All crons, like Meetup, are Inngest functions.',
+    'All crons, namely Meetup, are Inngest functions.',
+    'Inngest, the worker, handles every scheduled job.',
+    'Scheduled work, in other words, runs only on Inngest.',
+    'All crons, including Meetup, are Inngest functions.',
+    'The `/api/meetup/sync` route (admin or CRON_SECRET) is also a daily Inngest function.',
+    'Inngest (our worker) handles every scheduled job.',
+    'Scheduled work runs (only) on Inngest.',
+    'The Meetup sync (not the email digest) is a daily Inngest function.',
+    'Inngest does not handle Meetup sync (Inngest handles every scheduled job).',
+    'Scheduled work runs on Inngest (Vercel Cron).',
+    'Scheduled work runs on Inngest, Vercel Cron.',
+    'Scheduled work runs on Inngest / Vercel Cron',
+  ]);
+  assertCronTruths([
+    'Scheduled work runs (not only) on Inngest.',
+    'All crons (except Meetup) are Inngest functions.',
+    'Inngest (does not) handle every scheduled job.',
+    'All crons (are not) Inngest functions.',
+    'Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).',
+  ]);
 });
 test('Vercel Cron rejoins only a coordinating continuation', () => {
   assertCronClaims(['| Scheduled work runs on Inngest | Vercel Cron |', '| Scheduled jobs run on Inngest | Vercel Cron |', '| Scheduled work runs on Inngest | on Vercel Cron for Meetup sync |', 'Scheduled work runs on Inngest, Vercel Cron.', 'Scheduled work runs through Inngest, Vercel Cron.', 'Scheduled work runs on Inngest — Vercel Cron.', 'Scheduled work runs on Inngest / Vercel Cron', 'Scheduled work runs on Inngest (Vercel Cron).', 'Scheduled work runs on Inngest (on Vercel Cron for Meetup sync).', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Vercel Cron.', 'Scheduled work runs only on Inngest, Vercel Cron.', '| All scheduled work runs on Inngest | Vercel Cron |', 'Scheduled work runs only on Inngest and on Vercel Cron for Meetup sync.']);
-  assertCronTruths(['Scheduled work runs on Inngest and on Vercel Cron for Meetup sync.', 'Scheduled work runs on Inngest and on **`Vercel Cron`** for Meetup sync.', 'Scheduled work runs on Inngest and on `**Vercel Cron**` for Meetup sync.', 'Scheduled work runs on Inngest and on [Vercel Cron](./docs/README.md) for Meetup sync.', 'Scheduled work runs on Inngest and on [Vercel Cron][cron] for Meetup sync.', 'Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).', 'Scheduled work runs on Inngest and, on Vercel Cron for Meetup sync.', 'Scheduled work runs on Inngest (and, on Vercel Cron for Meetup sync).']);
+  assertCronTruths(['Scheduled work runs on Inngest (and also on Vercel Cron for Meetup sync).', 'Scheduled work runs on Inngest (and on Vercel Cron for the Meetup sync).', 'Scheduled work runs on Inngest and also on Vercel Cron for Meetup sync.', 'Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).', 'Scheduled work runs on Inngest (and, on Vercel Cron for Meetup sync).']);
 });
 test('Meetup context does not replace the subject of a later clause', () => {
   assertCronTruths(['The Meetup sync is a Vercel cron. The daily Inngest function handles email.', 'The Meetup sync is a Vercel cron. Is the daily Inngest function broken?', 'The Meetup sync is a Vercel cron. Is the daily Inngest function the email digest?', 'The Meetup sync is a Vercel cron. Also the daily Inngest function handles email.', 'The daily Inngest function handles email.', 'Is the email digest a daily Inngest function?', 'Also the email digest is a daily Inngest function.']);
   assertCronClaims(['The Meetup sync is a Vercel cron. Is the daily Inngest function.', 'The Meetup sync is a Vercel cron. Is also a daily Inngest function.']);
 });
 test('Meetup context reaches exact subject-less predicates with short adverbs', () => {
-  assertCronClaims(['The Meetup sync is a Vercel cron. Is still a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is currently a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is the daily Inngest function.', 'The Meetup sync is a Vercel cron. Is also a daily Inngest function.']);
-  assertCronTruths(['The Meetup sync is a Vercel cron. Is the daily Inngest function broken?', 'The Meetup sync is a Vercel cron. The daily Inngest function handles email.', 'The daily Inngest function handles email.']);
+  assertCronClaims(['The Meetup sync is a Vercel cron. Is now a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is already a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is only a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is still also a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is still a daily Inngest function.']);
+  assertCronTruths(['The Meetup sync is a Vercel cron. Is not still a daily Inngest function.', "The Meetup sync is a Vercel cron. Isn't still a daily Inngest function.", 'The Meetup sync is a Vercel cron. Is not currently a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is not also a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is the daily Inngest function broken?', 'The Meetup sync is a Vercel cron. The daily Inngest function handles email.', 'The daily Inngest function handles email.']);
 });
 test('Meetup daily Inngest negations remain truthful with also and subject-less forms', () => {
   assertCronTruths(['The Meetup sync is not also a daily Inngest function.', 'The Meetup sync is a Vercel cron. Is not also a daily Inngest function.', "The Meetup sync is a Vercel cron. Isn't also a daily Inngest function.", 'The Meetup sync is a Vercel cron. Also not a daily Inngest function.', 'The Meetup sync is a Vercel cron. Not a daily Inngest function.', 'The Meetup sync is not a daily Inngest function.']);

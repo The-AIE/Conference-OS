@@ -137,7 +137,7 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b|\\ball (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band (?:on )?Vercel Cron)\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+(?:also|still|currently|now|already|only))*|also\s+not)|isn['’]t(?:\s+(?:also|still|currently|now|already|only))*|not(?:\s+(?:also|still|currently|now|already|only))*|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b|\\ball (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|all (?:scheduled (?:work|jobs?)|crons?)\b[^.;\n]{0,40}\bexcept\b[^.;\n]{0,40}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band (?:also )?(?:on )?Vercel Cron)\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
@@ -200,51 +200,104 @@ export function isExempt(line) {
   return ALLOW_MARKERS.some((marker) => line.includes(marker));
 }
 
+const TRANSPARENT_INLINE_TAGS = new Set([
+  'a', 'abbr', 'b', 'bdo', 'cite', 'code', 'del', 'dfn', 'em', 'i', 'ins',
+  'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong',
+  'sub', 'sup', 'time', 'tt', 'var',
+]);
+const BREAK_TAGS = new Set(['br', 'wbr']);
+const SPACING_ENTITIES = new Map([
+  ['nbsp', '\u00a0'],
+  ['ensp', '\u2002'],
+  ['emsp', '\u2003'],
+  ['thinsp', '\u2009'],
+  ['thinspace', '\u2009'],
+  ['hairsp', '\u200a'],
+]);
+const ZERO_WIDTH_CODE_POINTS = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff]);
+const SHORT_PREDICATE_ADVERBS = String.raw`(?:also|still|currently|now|already|only)`;
+const INHERITED_PREDICATE_PATTERN = new RegExp(`^(?:(?:is(?:\\s+not|n['’]t)?)(?:\\s+${SHORT_PREDICATE_ADVERBS})*|also(?:\\s+not)?|not)?\\s*(?:(?:a|the)\\s+)?daily\\s+Inngest\\s+function[.!?]?$`, 'i');
+
+function decodeRenderedReference(reference, decimal, hexadecimal, named) {
+  let value;
+  if (decimal || hexadecimal) {
+    const codePoint = Number.parseInt(decimal ?? hexadecimal, decimal ? 10 : 16);
+    if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return reference;
+    if (ZERO_WIDTH_CODE_POINTS.has(codePoint)) return '';
+    value = String.fromCodePoint(codePoint);
+  } else {
+    value = SPACING_ENTITIES.get(named.toLowerCase());
+    if (value === undefined) return reference;
+  }
+  return /[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(value) ? ' ' : value;
+}
+
+function normalizeRenderedText(candidate) {
+  let rendered = candidate;
+  let previous;
+  do {
+    previous = rendered;
+    rendered = rendered
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<\/?([a-z][\w:-]*)(?:\s+(?:[^"'<>]|"[^"]*"|'[^']*')*)?\s*\/?>/gi, (tag, name) => {
+        const normalizedName = name.toLowerCase();
+        if (BREAK_TAGS.has(normalizedName)) return ' ';
+        return TRANSPARENT_INLINE_TAGS.has(normalizedName) ? '' : tag;
+      })
+      .replace(/&(?:#([0-9]+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, decodeRenderedReference)
+      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+      .replace(/\[([^\]\n]+)](?![([])/g, '$1')
+      .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
+      .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+  } while (rendered !== previous);
+  return rendered.replace(/\s+/g, ' ').trim();
+}
+
+function appositiveVariants(normalized) {
+  const variants = [normalized];
+  let surrounding = normalized;
+  let previous;
+  do {
+    previous = surrounding;
+    surrounding = surrounding
+      .replace(/\(([^()]*)\)/g, (_parenthetical, content) => {
+        if (/^\s*(?:and|but)\b/i.test(content) || /\b(?:not|except|only|doesn['’]t|isn['’]t|aren['’]t)\b/i.test(content)) return ` ${content} `;
+        return ' ';
+      })
+      .replace(/,\s*([^,]+),\s*/g, ' ');
+    if (surrounding !== previous) variants.push(surrounding);
+  } while (surrounding !== previous);
+  return [...new Set(variants)];
+}
+
+function splitRenderedClauses(candidate) {
+  const split = (rendered) => {
+    const parts = rendered.replace(/\s+/g, ' ').replace(/\s+([.!?])/g, '$1').trim()
+      .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
+      .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
+      .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
+      .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
+      .split('\u001f')
+      .map((clause) => clause.trim().replace(/\)(?=[.!?]*$)/g, '').trim())
+      .filter(Boolean);
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const ownsInngest = /^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(parts[index]);
+      const addsMeetupCron = /^and,?\s+(?:also\s+)?(?:on\s+)?Vercel Cron(?: for (?:the\s+)?Meetup sync)?\.?$/i.test(parts[index + 1]);
+      if (ownsInngest && addsMeetupCron) parts.splice(index, 2, `${parts[index]} ${parts[index + 1]}`);
+    }
+    return parts.map((clause) => clause.replace(/^(?:and|but),?\s+/i, ''));
+  };
+  const normalized = normalizeRenderedText(candidate);
+  return [...new Set(appositiveVariants(normalized).flatMap(split))];
+}
+
 export function matchesRule(rule, current, next, nextExempt) {
   const normalize = (candidate) => {
     if (!rule.clauseScoped) return candidate.replace(/\*\*|__/g, '');
-    let rendered = candidate;
-    let previous;
-    do {
-      previous = rendered;
-      rendered = rendered
-        .replace(/<br\b[^>]*>/gi, ' ')
-        .replace(/<\/?(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
-        .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
-        .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-        .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
-        .replace(/\[([^\]\n]+)](?![([])/g, '$1')
-        .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
-        .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
-    } while (rendered !== previous);
-    return rendered.replace(/\s+/g, ' ');
+    return normalizeRenderedText(candidate);
   };
-  const splitClauses = (candidate) => {
-    const normalized = normalize(candidate);
-    let withoutAppositives = normalized;
-    let previous;
-    do {
-      previous = withoutAppositives;
-      withoutAppositives = withoutAppositives
-        .replace(/\((?!\s*(?:and|but)\b)[^()]*\)/gi, ' ')
-        .replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' ');
-    } while (withoutAppositives !== previous);
-    const split = (rendered) => {
-      const parts = rendered
-        .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
-        .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
-        .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
-        .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
-        .split('\u001f')
-        .map((clause) => clause.trim().replace(/\)(?=[.!?]*$)/g, '').trim())
-        .filter(Boolean);
-      for (let index = 0; index < parts.length - 1; index += 1) {
-        if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(parts[index]) && /^and,?\s+(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(parts[index + 1])) parts.splice(index, 2, `${parts[index]} ${parts[index + 1]}`);
-      }
-      return parts.map((clause) => clause.replace(/^(?:and|but),?\s+/i, ''));
-    };
-    return [...new Set([normalized, withoutAppositives].flatMap(split))];
-  };
+  const splitClauses = (candidate) => splitRenderedClauses(candidate);
   const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
   const lineClauses = (candidate) => {
     if (!rule.clauseScoped) return [candidate];
@@ -252,7 +305,7 @@ export function matchesRule(rule, current, next, nextExempt) {
     return splitClauses(candidate).map((clause) => {
       const normalized = normalize(clause).trim();
       const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
-      const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
+      const inheritsMeetup = meetupSeen && INHERITED_PREDICATE_PATTERN.test(normalized);
       if (hasMeetup) meetupSeen = true;
       return inheritsMeetup ? `Meetup sync ${clause}` : clause;
     });
