@@ -614,7 +614,7 @@ Options:
   --neon-branch       Bypass the install map
   --allow-protected   Do not warn when the resolved host is a protected Production marker
 
-Solves the three failure modes documented in docs/runbooks/ata-upgrade.md:
+Resolves credentials for the limitations documented in docs/runbooks/tenant-upgrade-pipeline.md §1:
   sensitive Production pull, sensitive Preview pull, CLI deploy with no branch env override.
 
 See docs/runbooks/tenant-upgrade-pipeline.md (#1090 implements #462/#464).`);

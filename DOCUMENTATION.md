@@ -8,15 +8,18 @@
 > question.**
 >
 > Verified wrong as of 2026-07-27:
-> - Documents admin pages under `src/app/(admin)/admin/` — **that directory does
+> - Documents admin pages under “src/app/(admin)/admin/” — **that directory does
 >   not exist.** The real surface is `src/app/(admin)/organizer/`; `/admin`
 >   308-redirects (`next.config.ts`).
 > - Documents a `NetworkingProfile` model with **zero matches** in
 >   `prisma/schema.prisma`.
-> - Documents **seven REST endpoint families with no route handler**, plus
->   `/api/comms/schedule` and `/api/reports/daily`, which do not exist.
-> - Quotes a `vercel.json` cron block verbatim — `vercel.json` has no `crons`
->   key. Scheduled work runs on Inngest.
+> - Documents **seven REST endpoint families** with no route handler.
+> Removed routes: `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers`.
+> Other scheduled work uses Inngest, while `vercel.json`
+> schedules authenticated `GET /api/meetup/sync` and
+> `GET /api/meetup/recordings-sync` jobs guarded by `CRON_SECRET`.
+> - Its historical cron inventory is stale. The live `vercel.json` entries are
+>   the two Meetup sync routes above; other scheduled work runs on Inngest.
 > - Its env table lists variables absent from `.env.example`, including
 >   `API_SECRET_KEY`, a variable that does not exist in any source file.
 > - Covers 29 of 123 Prisma models and 21 of 57 enums.
@@ -79,11 +82,11 @@
    - [UploadThing File Uploads](#uploadthing-file-uploads)
    - [Beehiiv Newsletter Sync](#beehiiv-newsletter-sync)
    - [Resend Transactional Email](#resend-transactional-email)
-9. [Cron Jobs & Automation](#9-cron-jobs--automation)
+9. [Scheduled Jobs & Automation](#9-scheduled-jobs--automation)
 10. [Deployment](#10-deployment)
     - [Vercel Deployment Steps](#vercel-deployment-steps)
     - [Environment Variable Checklist](#environment-variable-checklist)
-    - [Subdomain Routing Setup](#subdomain-routing-setup)
+    - [Historical Subdomain Routing Example](#historical-subdomain-routing-example)
     - [Custom Domain Config](#custom-domain-config)
 11. [Security](#11-security)
     - [Security Model Summary](#security-model-summary)
@@ -128,8 +131,6 @@ conference-os/
       api/
         v1/                # REST API (API key auth)
         webhooks/stripe/   # Stripe webhook handler
-        comms/schedule/    # Cron: scheduled comms
-        reports/daily/     # Cron: daily reports
         support/chat/      # AI support agent endpoint
         docs/              # API documentation
         events/[eventSlug]/tickets/validate-discount/ # Discount validation
@@ -169,7 +170,7 @@ Next.js route groups (parenthesized folder names) organize the app without affec
 
 1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes. Public routes and API routes are explicitly excluded from Clerk protection.
 2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. The token is SHA-256 hashed and matched against the `ApiKey` table. Scopes are checked per-endpoint.
-3. **Cron endpoints** -- Protected by `CRON_SECRET` compared using `crypto.timingSafeEqual`.
+3. **Scheduled work** -- Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`; both routes authenticate with `CRON_SECRET`. Inngest invokes the remaining scheduled and background functions through the Inngest route.
 4. **Stripe webhooks** -- Signature verification using `stripe.webhooks.constructEvent`.
 
 ### Database Design Philosophy
@@ -780,8 +781,6 @@ The middleware (`src/middleware.ts`) uses Clerk's `createRouteMatcher` to define
 - `/api/v1(.*)` (uses API key auth instead)
 - `/api/support/chat`
 - `/api/webhooks/stripe`
-- `/api/comms/schedule`
-- `/api/reports/daily`
 - `/api/docs`
 - `/reports/(.*)` (token-gated)
 - `/checkin/(.*)` (kiosk mode)
@@ -832,7 +831,7 @@ API keys can be **event-scoped** (only access a single event) or **global** (`ev
 
 ### Admin Pages
 
-All admin pages live under `src/app/(admin)/admin/` and require the `admin` role.
+Organizer pages live under `src/app/(admin)/organizer/`. Event workspaces allow global admins, opted-in demo visitors, and active event members.
 
 | # | Page | Path | Purpose |
 |---|---|---|---|
@@ -856,7 +855,10 @@ All admin pages live under `src/app/(admin)/admin/` and require the `admin` role
 
 ### Server Actions Reference
 
-All server actions are defined in `src/app/(admin)/admin/actions.ts`. Every action calls `requireRole(["admin"])` (or `["admin", "reviewer"]` for CFP scoring).
+This action list is a historical design snapshot. Current organizer mutations
+are colocated with their routes under `src/app/(admin)/organizer/`; inspect the
+relevant `actions.ts` and the authorization helpers it calls before changing a
+workflow.
 
 **Events:**
 | Action | Signature | Description |
@@ -992,26 +994,23 @@ The event settings page (`/admin/events/[slug]/settings`) provides 10 tabs:
 
 ## 5. Public Pages
 
-All public pages are under `src/app/(public)/[eventSlug]/` and require no authentication.
+These current public routes have matching pages under `src/app/(public)/`; some require a session.
 
 | Page | Path | Description |
 |---|---|---|
-| Event Landing | `/[eventSlug]` | Event overview with description, dates, venue, sponsors |
-| Tickets | `/[eventSlug]/tickets` | Ticket types and purchase flow (Stripe Checkout) |
-| Registration | `/[eventSlug]/register` | Registration form (Clerk sign-in + ticket selection) |
-| Schedule | `/[eventSlug]/schedule` | Published sessions, filterable by track/room/day |
-| CFP Wizard | `/[eventSlug]/cfp` | Multi-step Call for Papers submission form |
-| Scholarships | `/[eventSlug]/scholarships` | Scholarship program info |
-| Scholarship Application | `/[eventSlug]/scholarships/apply` | Scholarship application form |
-| Networking Directory | `/[eventSlug]/networking` | Opt-in attendee directory (requires sign-in) |
-| Volunteers | `/[eventSlug]/volunteers` | Volunteer application form |
-| Watch (Virtual) | `/[eventSlug]/watch` | Virtual event viewing page with live streams |
-| Policies | `/[eventSlug]/policies/[policySlug]` | Individual policy pages |
+| Event Landing | `/events/[eventSlug]` | Event overview with description, dates, venue, sponsors |
+| Registration | `/events/[eventSlug]/register` | Registration form (Clerk sign-in + ticket selection) |
+| Schedule | `/events/[eventSlug]/schedule` | Published sessions, filterable by track/room/day |
+| CFP Wizard | `/events/[eventSlug]/cfp` | Multi-step Call for Papers submission form |
+| Scholarships | `/events/[eventSlug]/scholarships` | Scholarship program info |
+| Scholarship Application | `/events/[eventSlug]/scholarships/apply` | Scholarship application form |
+| Volunteers | `/events/[eventSlug]/volunteers` | Volunteer application form |
+| Policies | `/events/[eventSlug]/policies/[policyKey]` | Individual policy pages |
 
 **Additional standalone pages:**
 | Page | Path | Description |
 |---|---|---|
-| Check-in Kiosk | `/checkin/[slug]` | QR code scanner for on-site check-in |
+| Check-in Kiosk | `/checkin/[eventSlug]` | QR code scanner for on-site check-in |
 | Report Viewer | `/reports/[token]` | Token-gated report page (no auth needed, just the token) |
 
 ---
@@ -1515,7 +1514,9 @@ ESP is configured per-event in the admin panel (Settings > ESP tab). Each regist
 
 ### Webinar Providers
 
-**File:** `src/lib/webinar/index.ts` + provider-specific files.
+Current webinar-related helpers live in `src/lib/webinar-providers.ts`,
+`src/lib/webinar-csv-import.ts`, and `src/lib/esp/`. The provider matrix below
+is historical and must not be treated as an implemented API contract.
 
 Supports virtual and hybrid events via:
 
@@ -1539,7 +1540,9 @@ Virtual sessions are linked to regular sessions via the `VirtualSession` model. 
 
 ### Monday.com Sync
 
-**File:** `src/lib/monday.ts`
+The current `MondayAdapter` in `src/lib/crm/adapter.ts` makes env-gated push
+calls to the Monday.com GraphQL API. Broader bidirectional items below remain
+design notes unless reflected in current code.
 
 Bidirectional sync with Monday.com boards via their GraphQL API.
 
@@ -1549,13 +1552,15 @@ Bidirectional sync with Monday.com boards via their GraphQL API.
 - **Pull** status updates from Monday.com back to Conference OS
 - Get board structure (columns, groups)
 
-**Configuration:** Monday.com board ID and API key are stored per-event on the `Event` model (`mondayBoardId`, `mondayApiKey`), configured in admin Settings > Integrations.
+**Historical per-event configuration:** `mondayBoardId` and `mondayApiKey` are not current `Event` fields. The adapter currently uses `MONDAY_API_TOKEN` and a board ID from integration configuration or `MONDAY_BOARD_ID`.
 
 **Sync types:** `VOLUNTEERS`, `REGISTRATIONS`, `SPONSORS`, `CFP_SUBMISSIONS`, `TASKS`, `CRM_CONTACTS`.
 
 ### Twilio SMS
 
-**File:** `src/lib/sms.ts`
+The current Twilio transport helper is `src/lib/twilio.ts`; inbound SMS is
+handled by `src/app/api/webhooks/twilio/sms/route.ts`. The function list below
+is historical and is not the current module interface.
 
 Two functions:
 - `sendSms({ to, body })` -- Send an immediate SMS
@@ -1646,54 +1651,15 @@ All transactional emails (comms, reports, blasts) are sent via Resend. Requires 
 
 ---
 
-## 9. Cron Jobs & Automation
+## 9. Scheduled Jobs & Automation
 
-Defined in `vercel.json`:
-
-```json
-{
-  "crons": [
-    { "path": "/api/comms/schedule", "schedule": "0 7 * * *" },
-    { "path": "/api/reports/daily", "schedule": "0 8 * * *" }
-  ]
-}
-```
-
-### Scheduled Comms (`/api/comms/schedule`)
-
-**Schedule:** Daily at 7:00 AM UTC.
-
-Finds all `SpeakerComm` records with `status: "SCHEDULED"` and `scheduledFor <= now`, sends them via Resend, and updates their status to `SENT` or `FAILED`.
-
-**Auth:** Protected by `CRON_SECRET` using timing-safe comparison.
-
-**Response:** `{ processed: 5, sent: 4, failed: 1, timestamp: "..." }`
-
-### Daily Reports (`/api/reports/daily`)
-
-**Schedule:** Daily at 8:00 AM UTC.
-
-1. Finds all published events that haven't ended yet.
-2. For each event, generates a `DAILY_UPDATE` report.
-3. Emails the report to all prior `DAILY_UPDATE` recipients (determined from existing `PromoterReport` records).
-4. Falls back to `ADMIN_EMAIL` env var if no prior recipients exist.
-5. Creates a `PromoterReport` record with a unique token for web viewing.
-
-**Auth:** Protected by `CRON_SECRET` using timing-safe comparison.
-
-### Manual Trigger
-
-Both cron endpoints can be triggered manually:
-
-```bash
-# Scheduled comms
-curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
-  https://your-app.vercel.app/api/comms/schedule
-
-# Daily reports
-curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
-  https://your-app.vercel.app/api/reports/daily
-```
+Scheduled work uses Inngest functions registered through `src/app/api/inngest/route.ts`.
+Vercel Cron calls `/api/meetup/sync` and `/api/meetup/recordings-sync`; both
+routes also allow a manual authenticated trigger and verify the
+`Authorization` bearer value against `CRON_SECRET`.
+The removed `/api/comms/schedule`, `/api/reports/daily`, and `/api/comms/ticklers` routes remain unavailable.
+Inngest covers other scheduled and background work.
+See [`GETTING_STARTED.md`](./GETTING_STARTED.md) for local and hosted Inngest setup.
 
 ---
 
@@ -1703,10 +1669,12 @@ curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
 
 1. Push to the connected Git repository (or use `vercel deploy`).
 2. Set all environment variables in the Vercel dashboard (see checklist below).
-3. Run `npx prisma migrate deploy` during the build step (or use a build command override).
-4. Configure cron jobs by ensuring `vercel.json` is in the repo root.
+3. Keep the repository build command; do not replace it with a raw migration command.
+4. Keep the Vercel Cron jobs for `/api/meetup/sync` and `/api/meetup/recordings-sync`, set `CRON_SECRET` for their authentication, and configure Inngest for the remaining scheduled and background work.
 5. Set up Stripe webhook endpoint: `https://your-domain.vercel.app/api/webhooks/stripe`.
 6. Configure Clerk URLs if using custom domains.
+
+Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 
 ### Environment Variable Checklist
 
@@ -1745,13 +1713,13 @@ curl -H "Authorization: Bearer YOUR_CRON_SECRET" \
 | `NANO_BANANA_API_KEY` | Nano Banana image generation |
 | `ADMIN_EMAIL` | Fallback email for daily reports |
 
-Note: Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event in the database, not as environment variables.
+Historical note: `mondayBoardId` and `mondayApiKey` were proposed as per-event fields; they are not current `Event` fields or current configuration.
 
-### Subdomain Routing Setup
+### Historical Subdomain Routing Example
 
-Conference OS supports subdomain-based routing where each event gets its own subdomain: `event-slug.conference-os.com`.
+This section records an unimplemented design where each event would get `event-slug.conference-os.com`.
 
-Configured in `next.config.mjs`:
+This subdomain rewrite is a historical example, not current `next.config.ts` configuration.
 
 ```javascript
 async rewrites() {
@@ -1772,7 +1740,7 @@ async rewrites() {
 }
 ```
 
-This rewrites `my-event.conference-os.com/tickets` to `/my-event/tickets` internally.
+The proposal would rewrite `my-event.conference-os.com/tickets` to `/my-event/tickets` internally.
 
 **Vercel setup:**
 1. Add a wildcard domain `*.conference-os.com` in the Vercel project settings.
@@ -1784,7 +1752,7 @@ For individual event domains (e.g. `myconference2026.com`):
 
 1. Add the custom domain in Vercel project settings.
 2. Set up DNS A/CNAME records pointing to Vercel.
-3. Add an additional rewrite rule in `next.config.mjs` mapping the domain to the event slug.
+3. The historical proposal required a rewrite mapping the domain to the event slug; no such `next.config.ts` rewrite exists today.
 
 ---
 
@@ -1797,7 +1765,7 @@ Conference OS employs defense in depth across multiple layers:
 1. **Authentication layer** -- Clerk handles user identity. Protected routes enforce sign-in via middleware.
 2. **Authorization layer** -- Role-based access control via `requireRole()`. Every server action checks the caller's role.
 3. **API layer** -- Scoped API keys with SHA-256 hashing. Keys are event-scoped to prevent cross-tenant access.
-4. **Webhook layer** -- Stripe webhooks use signature verification. Cron endpoints use timing-safe secret comparison.
+4. **Webhook and job layer** -- Stripe webhooks use signature verification. Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`, which authenticate with `CRON_SECRET`; Inngest owns the remaining scheduled and background invocation.
 5. **Data layer** -- Event-scoped queries ensure users only access their own data. API key event scoping is enforced at the query level.
 
 ### API Key Management
@@ -1836,9 +1804,6 @@ Indexed on `[eventId, createdAt]` and `[performedBy]` for efficient querying.
 - Calls `stripe.webhooks.constructEvent(body, signature, STRIPE_WEBHOOK_SECRET)`.
 - Returns 400 on signature mismatch.
 
-**Cron endpoints** (`/api/comms/schedule`, `/api/reports/daily`):
-- Extracts the `Authorization` header.
-- Compares against `CRON_SECRET` using `crypto.timingSafeEqual` to prevent timing attacks.
-- Returns 401 on mismatch.
-
-Both patterns ensure that only Vercel (for crons) or Stripe (for webhooks) can trigger these endpoints, even though they are publicly accessible URLs.
+The two Meetup sync routes listed in §9 are the current Vercel Cron surface;
+Inngest dispatches other scheduled and background work.
+Stripe webhook verification remains independent of that job system.

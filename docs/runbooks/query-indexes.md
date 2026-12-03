@@ -12,10 +12,7 @@ on event-scoped tables.
    never rename or reformat existing schema lines. Name affected models in your
    open PR body claim when touching `prisma/schema.prisma`.
 3. **Ship a forward migration** under `prisma/migrations/` with matching
-   `CREATE INDEX` statements so CI clean-replay stays green. Production applies
-   it via `prisma migrate deploy` in `scripts/build.mjs`; the migration file is
-   required, not optional — the build fails if the database still differs from
-   `prisma/schema.prisma` after apply.
+   `CREATE INDEX` statements so CI clean-replay stays green. Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 4. **Use deliberate `select` / `include`.** Load only columns the UI needs.
    Nested `include: { relation: true }` that pulls full rows is a bug on hot
    paths. Prefer `select: { id: true, …, relation: { select: { … } } }`.
