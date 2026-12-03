@@ -48,6 +48,7 @@ import {
   indentationColumns,
   listItemIndent,
   markdownAnalysis,
+  markdownLineRecords,
   normalizeAnchor,
   referenceLineView,
 } from './markdown-anchor-contracts.mjs';
@@ -284,17 +285,19 @@ function renderedHtmlTags(text, states) {
 }
 
 function parseMarkdown(text) {
-  const lines = text.split('\n'), states = [], stack = [];
+  const lines = text.split('\n'), records = markdownLineRecords(text), states = [], stack = [];
   const metadataEnd = frontMatterEnd(lines);
   let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, htmlEnd = null, openedAt = 0;
-  for (const [lineIndex, raw] of lines.entries()) {
+  for (const [lineIndex, source] of lines.entries()) {
+    const raw = records[lineIndex]?.line ?? source.replace(/\r$/, '');
     if (lineIndex <= metadataEnd) {
       states.push({ code: false, fenced: false, metadata: true, listContent: 0 });
       continue;
     }
     if (fence) {
       const fenceView = referenceLineView(raw.replace(/\r$/, ''), fence.base);
-      if (raw.trim() === '' || fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null) {
+      const contained = fence.quoteDepth ? fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null : raw.trim() === '' || stripColumns(fenceView.content, fence.base) != null;
+      if (contained) {
         states.push({ code: false, fenced: true, listContent: fence.base });
         if (closesFence(raw, fence)) fence = null;
         paragraphOpen = false;
@@ -309,7 +312,7 @@ function parseMarkdown(text) {
       else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); previousCode = false; continue; }
     }
     let base = stack.at(-1)?.content ?? 0;
-    let view = referenceLineView(raw.replace(/\r$/, ''), base), line = view.content;
+    let view = records[lineIndex]?.priorActive === base ? records[lineIndex].context.quoted : referenceLineView(raw, base), line = view.content;
     if (line.trim() === '') {
       states.push({ code: false, fenced: false, listContent: base });
       paragraphOpen = false;
@@ -325,7 +328,7 @@ function parseMarkdown(text) {
       previousBlank = false; previousCode = true;
       continue;
     }
-    const item = listItemIndent(line);
+    const item = records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
     if (item) { while (stack.length && item.marker <= stack.at(-1).marker) stack.pop(); stack.push(item); base = item.content; }
     let htmlLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
     if (blockEnd && !item && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
@@ -356,7 +359,7 @@ function parseMarkdown(text) {
     previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  return { lines, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
+  return { lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 
 function classifyUrl(raw) {
@@ -472,7 +475,7 @@ export function markdownReader(readText, diagnostics) {
       const markdown = text == null ? null : parseMarkdown(text);
       if (markdown) {
         let analysis;
-        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html) });
+        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html, markdown.records) });
         Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
         Object.defineProperty(markdown, 'sections', { get: () => markdown.anchorAnalysis.sections });
       }
@@ -482,16 +485,13 @@ export function markdownReader(readText, diagnostics) {
   };
 }
 
-// This committed historical tree is not part of the maintained public docs.
-// Other directories are scanned regardless of their bare name.
-const PUBLIC_MARKDOWN_EXCLUSIONS = new Set(['docs/archive']);
 export function publicMarkdownFiles(root, violations = [], options = {}) {
   let rootEntries = [];
   try { rootEntries = (options.readDirectory ?? readdirSync)(root, { withFileTypes: true }); }
   catch (error) { violations.push(violation('cannot-resolve', '.', 1, `cannot list repository: ${error.code || error.message}`)); }
   const files = rootEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.md')).map((entry) => entry.name);
   for (const directory of ['docs', 'plugins', '.agents/skills']) if (existsSync(join(root, directory))) {
-    files.push(...filesUnder(root, directory, /\.md$/, violations, { ...options, excludedPaths: PUBLIC_MARKDOWN_EXCLUSIONS }));
+    files.push(...filesUnder(root, directory, /\.md$/, violations, options));
   }
   return [...new Set(files)].sort();
 }
@@ -668,8 +668,7 @@ function checkSourceRunbookCitations(root, readMarkdown, sharedViolations, readF
         const target = readMarkdown(path);
         if (target == null) continue;
         if (citation.section) {
-          const sections = target.sections ?? target.anchorAnalysis?.sections ?? markdownAnalysis(target.masked ?? target.lines.join('\n')).sections;
-          if (!sections.has(citation.section)) {
+          if (!target.sections.has(citation.section)) {
             violations.push(violation('missing-doc-section', file, index + 1, `${path} is missing heading §${citation.section}`));
           }
         } else if (citation.anchor) {

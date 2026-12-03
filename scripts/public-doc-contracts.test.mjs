@@ -4,16 +4,17 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { publicMarkdownFiles } from "./check-front-door-docs.mjs";
+import { checkRepositoryMarkdownLinks, publicMarkdownFiles } from "./check-front-door-docs.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-  entry.name === "archive" ? [] : entry.isDirectory()
+  entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
@@ -116,15 +117,11 @@ test("case-study removal leaves truthful generated-directory comments and no dan
 });
 test("current public documentation retains the expected public inventory", () => {
   const files = publicMarkdownFiles(repoRoot);
-  const expected = [
-    "AGENTS.md",
-    "CONTRIBUTING.md",
-    "docs/README.md",
-    "docs/testing-strategy.md",
-    "plugins/conference-os-admin/README.md",
-    ".agents/skills/principle-prove-it-works/SKILL.md",
-  ];
-  const missing = (inventory) => expected.filter((file) => !inventory.includes(file));
-  assert.deepEqual(missing(files), []);
-  assert.deepEqual(missing(files.filter((file) => file !== "docs/README.md")), ["docs/README.md"]);
+  const expected = ["AGENTS.md", "CONTRIBUTING.md", "docs/README.md", "docs/testing-strategy.md", "plugins/conference-os-admin/README.md", ".agents/skills/principle-prove-it-works/SKILL.md"];
+  assert.deepEqual(expected.filter((file) => !files.includes(file)), []);
+});
+test("production inventory includes archive, plugins, and agent skills", () => {
+  const root = mkdtempSync(join(tmpdir(), "public-doc-inventory-")), fixture = { "docs/archive/history.md": "[Missing](./gone.md)\n", "plugins/example/README.md": "# Plugin\n", ".agents/skills/example/SKILL.md": "# Skill\n" };
+  try { for (const [file, text] of Object.entries(fixture)) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); } assert.deepEqual(publicMarkdownFiles(root), Object.keys(fixture).sort()); assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.map(({ file, code }) => ({ file, code })), [{ file: "docs/archive/history.md", code: "broken-relative-link" }]); }
+  finally { rmSync(root, { recursive: true, force: true }); }
 });
