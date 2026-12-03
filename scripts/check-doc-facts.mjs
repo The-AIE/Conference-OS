@@ -137,7 +137,7 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\bis(?:\s+not|n['’]t)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b|\\ball (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band (?:on )?Vercel Cron)\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', multiline: true, clauseScoped: true, linePattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i, lineAllowPattern: /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:is\s+(?:not(?:\s+also)?|also\s+not)|isn['’]t(?:\s+also)?|not|also\s+not)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b|\\ball (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), allowPattern: /\b(?:not all\b[^.;\n]{0,100}\bInngest|Inngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b|all (?:scheduled (?:work|jobs?)|crons?) (?:is|are)(?:\s+not|n['’]t)\b[^.;\n]{0,30}\bInngest|scheduled (?:work|jobs?)\b[^.;\n]{0,100}\bInngest\b[^.;\n]{0,100}\band (?:on )?Vercel Cron)\b/i, message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
@@ -208,9 +208,12 @@ export function matchesRule(rule, current, next, nextExempt) {
     do {
       previous = rendered;
       rendered = rendered
-        .replace(/<(em|strong|del|code)\b[^>]*>(.*?)<\/\1>/gi, '$2')
+        .replace(/<br\s*\/?>/gi, ' ')
+        .replace(/<\/?(?:a|b|i|s|em|strong|del|code)\b[^>]*>/gi, '')
+        .replace(/&(?:nbsp|#160|#x0*a0);/gi, ' ')
         .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+        .replace(/\[([^\]\n]+)](?![([])/g, '$1')
         .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
         .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
     } while (rendered !== previous);
@@ -218,16 +221,17 @@ export function matchesRule(rule, current, next, nextExempt) {
   };
   const splitClauses = (candidate) => {
     const split = normalize(candidate)
-      .replace(/\s+(?:and|but)\s*,\s*/gi, '\u001f')
+      .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
+      .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
       .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
-      .replace(/\s+(?:and|but)\s+/gi, '\u001f')
+      .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
       .split('\u001f')
-      .map((clause) => clause.trim().replace(/^(?:and|but)\s+/i, '').replace(/\)(?=[.!?]*$)/g, '').trim())
+      .map((clause) => clause.trim().replace(/\)(?=[.!?]*$)/g, '').trim())
       .filter(Boolean);
     for (let index = 0; index < split.length - 1; index += 1) {
-      if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(split[index]) && /^(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(split[index + 1])) split.splice(index, 2, `${split[index]} and ${split[index + 1]}`);
+      if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(split[index]) && /^and,?\s+(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(split[index + 1])) split.splice(index, 2, `${split[index]} ${split[index + 1]}`);
     }
-    return split;
+    return split.map((clause) => clause.replace(/^(?:and|but),?\s+/i, ''));
   };
   const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
   const lineClauses = (candidate) => {
@@ -236,7 +240,7 @@ export function matchesRule(rule, current, next, nextExempt) {
     return splitClauses(candidate).map((clause) => {
       const normalized = normalize(clause).trim();
       const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
-      const inheritsMeetup = meetupSeen && /^(?:is(?:\s+not|n['’]t)?\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b|also\s+(?:(?:not\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b)|(?:not\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b)/i.test(normalized);
+      const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+also)?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
       if (hasMeetup) meetupSeen = true;
       return inheritsMeetup ? `Meetup sync ${clause}` : clause;
     });
