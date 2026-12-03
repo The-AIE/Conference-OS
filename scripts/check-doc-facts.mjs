@@ -158,7 +158,7 @@ export const RULES = [
   },
   {
     id: 'cron-ownership',
-    pattern: /\bvercel\.json\b|\bno\s+[`"']?crons?[`"']?\s+key\b|\bscheduled (?:work|jobs?) (?:runs?|is run)\b|\ball (?:scheduled (?:work|jobs?)|crons?)\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b/i,
+    pattern: /\bvercel\.json\b|\bno\s+[`"']?crons?[`"']?\s+key\b|\bscheduled (?:work|jobs?) (?:runs?|is run)\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?daily Inngest function\b|\ball (?:scheduled (?:work|jobs?)|crons?)\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b/i,
     exempt: isCronExempt,
     continues: continuesCronClaim,
     violations: cronOwnershipViolations,
@@ -279,6 +279,7 @@ function isMeetupVercelSentence(sentence) {
 
 function isCronOwnershipViolation(candidate) {
   if (NO_VERCEL_CRONS.test(candidate)) return true;
+  if (/\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?daily Inngest function\b/i.test(candidate)) return true;
   const sentences = schedulerSentences(candidate);
   const scheduledClaimIsExclusive = sentences.some((sentence, index) => {
     const claim = scheduledInngestClaim.exec(sentence);
@@ -299,14 +300,15 @@ function isCronOwnershipViolation(candidate) {
   });
   if (scheduledClaimIsExclusive) return true;
 
-  return sentences.some((clause) => {
+  const ownershipClauses = candidate.split(/(?:(?<=[.!?;])(?:\s+|$)|(?:,|—|\()\s*(?=(?:(?:and|but)\s+)?(?:\*{0,2})?(?:Inngest\b|all (?:scheduled (?:work|jobs?)|crons?)\b)))/i);
+  return ownershipClauses.some((clause) => {
     const exclusive = (
       /\ball (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i.test(clause) ||
       /\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i.test(clause)
     );
     const corrected = (
       /\bnot all\b[^.;\n]{0,100}\bInngest\b/i.test(clause) ||
-      /\bInngest\b[^.;\n]{0,30}\bdoes not\b/i.test(clause) ||
+      /\bInngest\b[^.;\n]{0,30}\b(?:does not|doesn['’]t)\b/i.test(clause) ||
       /\ball (?:scheduled (?:work|jobs?)|crons?) (?:is|are) not\b[^.;\n]{0,30}\bInngest\b/i.test(clause)
     );
     return exclusive && !corrected;
