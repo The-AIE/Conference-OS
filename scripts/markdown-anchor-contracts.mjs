@@ -18,7 +18,7 @@ const containers = (line) => {
     if (list) { prefix += list[0]; body = body.slice(list[0].length); listed = true; continue; }
     break;
   } return { body, prefix, listed }; };
-export const referenceLineView = (line, active, maxQuotes = Infinity) => { let body = line, prefix = "", quoteDepth = 0, match; while (quoteDepth < maxQuotes && (match = body.match(/^([ \t]*)>[ \t]?/))) { const indent = markdownColumns(match[1]); if (indent > 3 && (active === undefined || indent < active || indent > active + 3)) break; prefix += match[0].slice(match[1].length); body = match[1] + body.slice(match[0].length); quoteDepth += 1; } return { body, content: body, prefix, prefixLength: prefix.length, quoteDepth }; };
+export const referenceLineView = (line, active, maxQuotes = Infinity) => { let body = line, prefix = "", quoteDepth = 0, match; while (quoteDepth < maxQuotes && (match = body.match(/^([ \t]*)>[ \t]?/))) { const indent = markdownColumns(match[1]); if (indent > 3 && (active === undefined || indent < active || indent > active + 3)) break; prefix += match[0].slice(match[1].length); body = match[1] + body.slice(match[0].length); quoteDepth += 1; } return { body, content: body, contentIndex: containerContentIndex(line, active, maxQuotes), prefix, prefixLength: prefix.length, quoteDepth }; };
 const listContext = (line, active, previousBlank = false) => { const quoted = referenceLineView(line, active), indent = indentationColumns(quoted.body), match = quoted.body.match(/^([ \t]*)(?:[-+*]|\d+[.)])([ \t]+)/), marker = match && (indent <= 3 || active !== undefined && indent >= active && indent <= active + 3) ? match : undefined, structural = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|(?:[*_-][ \t]*){3,}[ \t]*$)/.test(quoted.body); if (marker) active = markdownColumns(marker[0]); else if (quoted.body.trim() && active !== undefined && indent < active && (previousBlank || structural)) active = undefined; return { active, indent, marker, quoted }; };
 const tableDelimiter = (line) => /^(?=[^\r\n]*\|) {0,3}\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$/.test(line);
 const atContentMargin = (body, active) => {
@@ -140,13 +140,13 @@ for (; end < text.length; end += 1) {
 if (end < skipUntil) continue;
 const character = text[end];
 if (!raw && !opensRaw && character === "\n" && /^\n[ \t]*\r?\n/.test(text.slice(end))) break;
-if (character === "\n" && quoteDepth) { const record = records?.[recordAt(records, end + 1)]; if (!record || record.context.quoted.quoteDepth < quoteDepth) break; const lineEnd = text.indexOf("\n", end + 1), line = text.slice(end + 1, lineEnd < 0 ? text.length : lineEnd); skipUntil = end + 1 + containerContentIndex(line, record.priorActive, quoteDepth); }
+if (character === "\n" && quoteDepth) { const record = records?.[recordAt(records, end + 1)]; if (!record || record.context.quoted.quoteDepth < quoteDepth) break; const lineEnd = text.indexOf("\n", end + 1), line = text.slice(end + 1, lineEnd < 0 ? text.length : lineEnd); skipUntil = end + 1 + referenceLineView(line, record.priorActive, quoteDepth).contentIndex; }
       if (quote) { if (character === quote) quote = undefined; continue; }
       if (character === '"' || character === "'") quote = character;
       else if (character === ">") break;
     }
 if (text[end] === ">") {
-const tag = text.slice(start, end + 1); yield { text: tag, index: start };
+let tag = text[start]; for (let cursor = start + 1; cursor <= end;) { if (text[cursor] === "\n" && quoteDepth) { tag += text[cursor]; const record = records?.[recordAt(records, cursor + 1)], lineEnd = text.indexOf("\n", cursor + 1), line = text.slice(cursor + 1, lineEnd < 0 ? text.length : lineEnd); cursor += 1 + (record ? referenceLineView(line, record.priorActive, quoteDepth).contentIndex : 0); } else tag += text[cursor++]; } yield { text: tag, index: start };
 if (opensRaw && !/^<\//.test(tag)) raw = opensRaw;
 else if (raw && new RegExp(`^<\\/${raw}(?:[\\s>]|$)`, "i").test(tag)) raw = undefined;
       start = text.indexOf("<", end + 1);
@@ -158,9 +158,8 @@ const headingSlugsFromRendered = (rendered, explicit = rendered, records) => {
   const lines = rendered.split(/\r?\n/), headings = [], seen = new Map(), slugs = new Set();
   let candidate = [], candidateQuotes, candidateOutsideList = false, listIndent, previousBlank = true;
   for (const [index, raw] of lines.entries()) {
-    const nested = containers(raw), context = records?.[index]?.context ?? listContext(raw, listIndent, previousBlank), priorListIndent = records?.[index]?.priorActive ?? listIndent, indent = context.indent, list = context.marker; listIndent = context.active; previousBlank = records?.[index]?.previousBlank ?? !nested.body.trim();
-    const quotes = (nested.prefix.match(/>/g) ?? []).length;
-    const relative = listIndent !== undefined && indent >= listIndent ? nested.body.slice(listIndent) : nested.body, body = nested.listed ? nested.body : relative;
+    const nested = containers(raw), context = records?.[index]?.context ?? listContext(raw, listIndent, previousBlank), priorListIndent = records?.[index]?.priorActive ?? listIndent, indent = context.indent, list = context.marker, headingView = referenceLineView(raw, priorListIndent, context.quoted.quoteDepth); listIndent = context.active; previousBlank = records?.[index]?.previousBlank ?? !headingView.body.trim();
+    const quotes = context.quoted.quoteDepth, leavesList = priorListIndent !== undefined && indent < priorListIndent, relative = atContentMargin(headingView.body, priorListIndent), body = list ? headingView.body.slice(list[0].length) : relative ?? (leavesList ? headingView.body.trimStart() : headingView.body);
     const atx = body.match(/^ {0,3}#{1,6}[ \t]+(.+)$/);
     if (atx) { headings.push({ label: headingLabel(atx[1]), level: body.match(/^ {0,3}(#+)/)[1].length }); candidate = []; candidateQuotes = undefined; candidateOutsideList = false; continue; }
     const underline = /^ {0,3}(?:=+|-+)[ \t]*$/.test(body);
@@ -169,7 +168,7 @@ const headingSlugsFromRendered = (rendered, explicit = rendered, records) => {
     const reference = /^ {0,3}\[[^\]]+\]:/.test(body);
     const structural = !body.trim() || nested.listed || list || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/.test(body);
     if (structural || reference || tableDelimiter(body)) { candidate = []; candidateQuotes = undefined; candidateOutsideList = false; }
-    else { const leavesList = priorListIndent !== undefined && indent < priorListIndent; if (candidate.length && (quotes !== candidateQuotes || leavesList && !candidateOutsideList)) candidate = []; candidate.push(headingLabel(body.replace(/^ {0,3}/, ""))); candidateQuotes = quotes; candidateOutsideList ||= leavesList; }
+    else { if (candidate.length && (quotes !== candidateQuotes || leavesList && !candidateOutsideList)) candidate = []; candidate.push(headingLabel(body.replace(/^ {0,3}/, ""))); candidateQuotes = quotes; candidateOutsideList ||= leavesList; }
   }
   for (const heading of headings) {
     const base = githubSlug(heading.label); let count = seen.get(base) ?? 0, slug = count ? `${base}-${count}` : base;
@@ -178,7 +177,7 @@ const headingSlugsFromRendered = (rendered, explicit = rendered, records) => {
   }
 for (const tag of htmlTags(explicit, records)) {
     const tagName = /^<\/?([A-Za-z][\w:-]*)/.exec(tag.text)?.[1].toLowerCase();
-    for (const attribute of tag.text.matchAll(/\b(id|name)[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) if (attribute[1].toLowerCase() === "id" || tagName === "a") slugs.add(normalizeAnchor(attribute[2] ?? attribute[3] ?? attribute[4]));
+    for (const attribute of tag.text.matchAll(/\b(id|name)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) if (attribute[1].toLowerCase() === "id" || tagName === "a") slugs.add(normalizeAnchor(attribute[2] ?? attribute[3] ?? attribute[4]));
   }
   return { headings, slugs };
 };
