@@ -14,8 +14,8 @@ test('legacy documentation rules reject every retired claim shape', () => {
 });
 
 test('cron ownership rejects exclusive claims without matching not, now, or known', () => {
-  const claims = ['`vercel.json` has no `crons` key.', 'Scheduled work runs on Inngest.', 'Scheduled work runs through **Inngest**, not Vercel cron.'];
-  const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.'];
+  const claims = ['`vercel.json` has no `crons` key.', 'Scheduled work runs on Inngest.', 'Scheduled work runs through **Inngest**, not Vercel cron.', 'Vercel builds via `scripts/build.mjs`, which applies committed Prisma\nmigrations with `migrate deploy` before `next build`. Scheduled work runs on\nInngest, not Vercel cron.'];
+  const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Vercel Cron triggers `/api/meetup/sync` and `/api/meetup/recordings-sync`; Inngest owns the other scheduled jobs.'];
   for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
   for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });

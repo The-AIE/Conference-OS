@@ -131,7 +131,8 @@ export const RULES = [
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
   { id: 'cron-ownership',
-    pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**.{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[.!]?\s*$/i,
+    pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[\s\S]{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[.!]?\s*$/i,
+    document: true,
     message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.',
   },
 ];
@@ -212,6 +213,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   for (const [index, line] of lines.entries()) {
     if (honorExemptions && isExempt(line)) continue;
     for (const rule of rules) {
+      if (rule.document) continue;
       if (rule.pattern.test(line)) {
         violations.push({
           line: index + 1,
@@ -222,6 +224,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
       }
     }
   }
+  for (const rule of rules.filter((candidate) => candidate.document)) { const match = rule.pattern.exec(text); if (match && !(honorExemptions && isExempt(match[0]))) violations.push({ line: text.slice(0, match.index).split('\n').length, ruleId: rule.id, message: rule.message, text: match[0].trim().replace(/\s+/g, ' ').slice(0, 120) }); }
   return violations;
 }
 
