@@ -202,7 +202,7 @@ export function isExempt(line) {
 
 export function matchesRule(rule, current, next, nextExempt) {
   const normalize = (candidate) => candidate.replace(/\*\*|__/g, '');
-  const clauses = (candidate) => rule.clauseScoped ? candidate.split(/(?:(?<=[.;!?])(?:\s+|$)|(?:,|—|\()\s*(?=\S))/) : [candidate]; const lineClauses = (candidate) => rule.clauseScoped ? candidate.split(/(?:(?<=[.!?])(?:\s+|$)|(?:,|—|\()\s*(?=\S))/) : [candidate];
+  const splitClauses = (candidate) => candidate.split(/(?:(?<=[.;!?:])(?:\s+|$)|(?:,|\(|\s[-–—])\s*(?=\S)|\s+(?:and|but)\s+(?!on\b)(?=\S))/i); const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate]; const lineClauses = (candidate) => { if (!rule.clauseScoped) return [candidate]; const split = splitClauses(candidate); return /\b(?:Meetup sync|meetup\/sync)\b/i.test(candidate) ? split.map((clause) => /\b(?:Meetup sync|meetup\/sync)\b/i.test(clause) ? clause : `Meetup sync ${clause}`) : split; };
   const violates = (candidate) => lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
   if (violates(current)) return true;
   if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
