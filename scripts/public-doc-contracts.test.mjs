@@ -18,7 +18,7 @@ const githubHeadingAnchor = (heading) => heading
   .replace(/[^\p{L}\p{N}\s-]/gu, "")
   .replace(/ /g, "-");
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-  entry.name === "archive" ? [] : entry.isDirectory()
+  entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
@@ -28,6 +28,7 @@ const maintainedMarkdownFiles = () => [
     .map((entry) => resolve(repoRoot, entry.name)),
   ...markdownFiles(resolve(repoRoot, "docs")),
 ];
+const matchingLines = (files, pattern) => files.flatMap((path) => readFileSync(path, "utf8").split("\n").map((text, index) => ({ path, line: index + 1, text }))).filter(({ text }) => pattern.test(text));
 const cronEntryIsPresent = (text, { path, schedule }) => {
   const entries = [...text.matchAll(/`([^`]+)`\s+at\s+`([^`]+)`/g)];
   return entries.some(([, entryPath, entrySchedule]) =>
@@ -147,12 +148,7 @@ test("maintained docs do not cite deleted root documentation as live pages", () 
   assert.doesNotMatch("See DOCUMENTATION.md.", deletedRootPages);
   assert.match("See FEATURES.md.", deletedRootPages);
   const maintainedFiles = maintainedMarkdownFiles();
-  const liveCitations = maintainedFiles
-    .flatMap((path) => readFileSync(path, "utf8")
-      .split("\n")
-      .map((line, index) => ({ path, line: index + 1, text: line }))
-    )
-    .filter(({ text }) => deletedRootPages.test(text));
+  const liveCitations = matchingLines(maintainedFiles, deletedRootPages);
 
   assert.deepEqual(
     liveCitations,
@@ -161,7 +157,8 @@ test("maintained docs do not cite deleted root documentation as live pages", () 
   );
   assert.ok(maintainedFiles.includes(resolve(repoRoot, "README.md")));
   assert.ok(maintainedFiles.includes(resolve(repoRoot, "GETTING_STARTED.md")));
-  assert.equal(maintainedFiles.some((path) => path.includes("/docs/archive/")), false);
+  const archiveFixture = markdownFiles(resolve(repoRoot, "tests/fixtures/public-doc-contracts/docs"));
+  assert.deepEqual(matchingLines(archiveFixture, deletedRootPages).map(({ text }) => text), ["Historical outbound citation: FEATURES.md"]);
 });
 
 test("durable job inventory names every configured Vercel cron", () => {

@@ -664,7 +664,7 @@ export async function syncRecordings({ previous, syncedAt = new Date().toISOStri
   try {
     return await syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal: controller.signal, deadline, budgetMs, source });
   } catch (err) {
-    if (controller.signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
+    if (err?.code === "SOURCE_BUDGET" || controller.signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
     throw err;
   } finally {
     clearTimeout(timer);

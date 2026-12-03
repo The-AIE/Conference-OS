@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { test } from "vitest";
 import {
   excerptSummary,
+  fetchMeetupPastPage,
   MEETUP_MAX_PAGES,
   normalizeMeetupUrl,
   parseYoutubeRss,
@@ -830,3 +831,4 @@ test("the recordings source fails closed when its shared time budget is exceeded
   assert.ok(meetupCalls < 20, `paged ${meetupCalls} times`);
   assert.ok(Date.now() - started < 5_000, "budget overrun must not walk the old page cap");
 });
+test("budget-derived transport timeout is canonical only at the recordings boundary", { timeout: 8_000 }, async () => { let aborted = 0; const hanging = (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => { aborted += 1; reject(new DOMException("aborted", "AbortError")); }, { once: true })); const fetchImpl = async (url, init) => String(url).includes("videos.xml") ? response(rss(entry({ id: HAND.youtubeId, title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" }))) : hanging(url, init); const err = await syncRecordings({ previous: previousOf([HAND]), budgetMs: 80, fetchImpl }).then(() => null, (error) => error); assert.equal(err?.code, "SOURCE_BUDGET"); assert.deepEqual(err?.details, { source: "recordings", limit: 80 }); assert.ok(aborted); const transport = await fetchMeetupPastPage({ meetupGroup: SOURCE.meetupGroup, afterDateTime: "2026-01-01T00:00:00Z", timeoutMs: 10, fetchImpl: hanging }).then(() => null, (error) => error); assert.equal(transport?.code, "API_UNREACHABLE"); assert.deepEqual(transport?.details, { source: "meetup" }); for (const [fetcher, code] of [[async () => { throw new Error("network"); }, "API_UNREACHABLE"], [async () => response("bad", { status: 500 }), "API_STATUS"]]) { const failure = await fetchMeetupPastPage({ meetupGroup: SOURCE.meetupGroup, afterDateTime: "2026-01-01T00:00:00Z", fetchImpl: fetcher }).then(() => null, (error) => error); assert.equal(failure?.code, code); } });

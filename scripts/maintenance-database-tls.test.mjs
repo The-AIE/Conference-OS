@@ -16,7 +16,8 @@ import { inspect } from "node:util";
 import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
 import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
-import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
+import { createPgClient, createPrismaRunner, CATALOG_COLUMNS_SQL, PRISMA_MIGRATIONS_EXISTS_SQL, gitSupportsAttrSource, main as rollbackMain } from "./neon-rehearsal-rollback.mjs";
+test("attr-source probe falls back only for Git's unknown-option signature", () => { const spawnImpl = () => spawnImpl.result; spawnImpl.result = { status: 0, stdout: "ok", stderr: "" }; assert.equal(gitSupportsAttrSource("refs/pr-merge", { spawnImpl }), true); spawnImpl.result = { status: 129, stdout: "", stderr: "error: unknown option `attr-source=refs/pr-merge'\nusage: git" }; assert.equal(gitSupportsAttrSource("refs/pr-merge", { spawnImpl }), false); for (const result of [{ status: 128, stderr: "fatal: bad revision 'missing-ref'" }, { status: 129, stderr: "fatal: not a git repository" }, { status: 1, stderr: "repository read failed" }]) { spawnImpl.result = { stdout: "", ...result }; assert.throws(() => gitSupportsAttrSource("missing-ref", { spawnImpl }), new RegExp(result.stderr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))); } });
 test("database query overrides refuse before maintenance clients or subprocesses", async (t) => {
   const { applyProductionMigrations } = await import("./apply-production-migrations.mjs");
   const { readPrismaMigrationLedger } = await import("./neon-rehearsal-initialize.mjs");

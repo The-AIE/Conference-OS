@@ -2255,7 +2255,10 @@ export function gitSupportsAttrSource(attrSource, opts = {}) {
     ],
     { cwd, encoding: "utf8" }
   );
-  return result.status === 0;
+  if (result.status === 0) return true;
+  const err = String(result.stderr ?? result.stdout ?? "").trim();
+  if (result.status === 129 && /unknown option(?::|\s+)[^\n]*\battr-source(?:=|\b)/i.test(err)) return false;
+  throw new Error(`git --attr-source capability probe failed for ${attrSource}${err ? `: ${err}` : ""} — fail closed`);
 }
 
 /**
