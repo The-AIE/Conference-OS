@@ -10,7 +10,7 @@ import { DOCUMENTATION_RULES, formatSuccessMessage, readOptionalText, scanText, 
 test('legacy documentation rules reject every retired claim shape', () => { const cases = [['Admin pages live under `src/app/(admin)/admin/`.', 'documentation-admin-tree'], ['Admin pages live under `(admin)/admin/`.', 'documentation-admin-tree'], ['Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'documentation-middleware-routes'], ['Middleware guards `/admin`, `/speaker`, and `/sponsor` routes.', 'documentation-middleware-routes'], ['`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'documentation-middleware-routes'], ['Middleware protects\nthe `/admin` page path.', 'documentation-middleware-routes'], ['Middleware protects the `/admin` page path; this note does not protect unrelated text.', 'documentation-middleware-routes'], ['The `/admin` page path is protected by middleware.', 'documentation-middleware-routes'], ['**Relations**: Event has many `NetworkingProfile` records.', 'documentation-networking-profile']]; for (const [claim, ruleId] of cases) assert.equal(scanText(claim, DOCUMENTATION_RULES, { honorExemptions: false })[0]?.ruleId, ruleId, claim); for (const truth of ['The organizer lives at `src/app/(admin)/organizer/`.', 'Middleware protects `/organizer`; the `/admin` page path redirects.', 'Middleware protects `/api/admin` and `/organizer`.', 'Middleware does not protect the `/admin` page path.']) assert.equal(scanText(truth, DOCUMENTATION_RULES, { honorExemptions: false }).length, 0, truth); });
 
 test('cron ownership rejects exclusive claims without matching not, now, or known', () => {
-  const claims = ['`vercel.json` has no `crons` key.', '`vercel.json` has no\n`crons` key.', 'There are no `vercel.json` crons.', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest.\nA following line.', 'Scheduled work runs on Inngest.\n\nA line after a blank.', '```\nScheduled work runs on Inngest.\n```', 'Scheduled work runs on\nInngest, not Vercel cron.', '> Scheduled work runs on\n> Inngest, not Vercel cron.', 'Scheduled work runs through **Inngest**, not Vercel cron.']; const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Vercel Cron triggers the two Meetup sync endpoints,\nand Inngest owns the other scheduled jobs.'];
+  const claims = ['`vercel.json` has no `crons` key.', '`vercel.json` has no\n`crons` key.', 'There are no `vercel.json` crons.', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Set CRON_SECRET next.', 'Scheduled work runs on\nInngest. Set CRON_SECRET next.', '> Scheduled work runs on\n> Inngest. set domain.', 'Scheduled work runs through **Inngest.**', 'Scheduled work runs on Inngest.\nA following line.', 'Scheduled work runs on Inngest.\n\nA line after a blank.', '```\nScheduled work runs on Inngest.\n```', 'Scheduled work runs on\nInngest, not Vercel cron.', '> Scheduled work runs on\n> Inngest, not Vercel cron.', 'Scheduled work runs through **Inngest**, not Vercel cron.']; const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Scheduled work runs on Inngest for reminders.', 'Vercel Cron triggers the two Meetup sync endpoints,\nand Inngest owns the other scheduled jobs.'];
   for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
   assert.equal(scanText('Historical: Scheduled work runs on Inngest.', RULES, { honorExemptions: false })[0]?.ruleId, 'cron-ownership'); });
 
@@ -32,6 +32,18 @@ test('cron ownership scans every document line while honoring same-line exemptio
     scanText('Checklist start\nScheduled work runs on\nInngest, not Vercel cron.\nChecklist end')[0]?.ruleId,
     'cron-ownership'
   );
+  for (const claim of [
+    'Scheduled work runs on\nInngest, not Vercel cron. Do not use a second scheduler.',
+    'Scheduled work runs on\nInngest, not Vercel cron; the old path no longer applies.',
+  ]) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  }
+  for (const historicalTruth of [
+    'Historical: Scheduled work runs on Inngest, not Vercel cron.',
+    'Scheduled work runs on\nHistorical: Inngest, not Vercel cron.',
+  ]) {
+    assert.equal(scanText(historicalTruth).length, 0, historicalTruth);
+  }
   assert.equal(
     scanText('Checklist start\nVercel Cron triggers the two Meetup sync endpoints; Inngest owns the other scheduled jobs.\nChecklist end').length,
     0

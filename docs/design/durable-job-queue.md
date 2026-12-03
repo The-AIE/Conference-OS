@@ -80,7 +80,7 @@ Enqueue helpers already exist:
 |---|---|
 | Next.js `after()` | **No usages** under `src/` for deferred work |
 | `waitUntil` | Only service-worker / Playwright (`public/sw.js`, e2e), not request lifecycle |
-| Vercel Cron in `vercel.json` | `$schema`, `buildCommand` (`node scripts/build.mjs`), and one cron `{ "path": "/api/meetup/sync", "schedule": "0 13 * * *" }` |
+| Vercel Cron in `vercel.json` | `$schema`, `buildCommand` (`node scripts/build.mjs`), and two crons: `{ "path": "/api/meetup/sync", "schedule": "0 13 * * *" }` and `{ "path": "/api/meetup/recordings-sync", "schedule": "15 13 * * *" }` |
 | `src/app/api/comms/ticklers/route.ts` | **Stub 501** — superseded by AssetDeadline + Inngest (schema-delta §L); was never wired as a real cron |
 | Second job runner | None in tree |
 

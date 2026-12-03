@@ -112,6 +112,17 @@ test("planning, status, authorship, and case-study pages name their maintained r
   }
 });
 
+test("durable job inventory names every configured Vercel cron", () => {
+  const inventory = read("docs/design/durable-job-queue.md");
+  const cronRow = inventory.split("\n").find((line) => line.startsWith("| Vercel Cron in `vercel.json` |"));
+  const configuredCrons = JSON.parse(read("vercel.json")).crons;
+
+  assert.ok(cronRow, "durable job inventory is missing its Vercel Cron row");
+  for (const { path, schedule } of configuredCrons) {
+    assert.match(cronRow, new RegExp(`\\${path}.*${schedule.replaceAll("*", "\\*")}`), `${path} and its schedule are absent from the inventory`);
+  }
+});
+
 test("the case-study map contains only anchors backed by surviving headings", () => {
   const markdown = read("docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
   const headingAnchors = new Set(

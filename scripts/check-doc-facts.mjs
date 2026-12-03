@@ -130,7 +130,7 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bno\b.{0,20}\bvercel\.json\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[\s\S]{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[.!]?\s*$/i, message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bno\b.{0,20}\bvercel\.json\b.{0,20}\bcrons?\b|\bscheduled work runs\s+only\s+(?:on|through)\s+\**Inngest\b|\bscheduled work runs\s+(?:on|through)\s+\**Inngest\**[\s\S]{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\bscheduled work runs\s+(?:on|through)\s+\*{0,2}Inngest(?:(?:\*{0,2}[.!]|[.!]\*{1,2})(?=\s|$)|\*{0,2}\s*$)/i, message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
 
 /** Retired claims forbidden in the noncanonical DOCUMENTATION.md pointer. */
@@ -199,15 +199,24 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const violations = [];
   const lines = text.split('\n');
   for (const [index, line] of lines.entries()) {
-    if (honorExemptions && isExempt(line)) continue;
     for (const rule of rules) {
       if (rule.document) continue;
+      if (honorExemptions && rule.id !== 'cron-ownership' && isExempt(line)) continue;
       const normalizedLine = line.replace(/^\s*>\s?/, '');
       const nextLine = lines[index + 1] ?? '';
       const candidates = rule.id === 'cron-ownership' || rule.id === 'documentation-middleware-routes'
-        ? [normalizedLine, ...(honorExemptions && isExempt(nextLine) ? [] : [`${normalizedLine} ${nextLine.replace(/^\s*>\s?/, '')}`])]
+        ? [normalizedLine, `${normalizedLine} ${nextLine.replace(/^\s*>\s?/, '')}`]
         : [line];
-      if (candidates.some((candidate) => rule.pattern.test(candidate))) {
+      const matches = candidates.some((candidate) => {
+        const match = rule.pattern.exec(candidate);
+        if (!match) return false;
+        if (!honorExemptions || rule.id !== 'cron-ownership') return true;
+        return !ALLOW_MARKERS.some((marker) => {
+          const markerIndex = candidate.indexOf(marker);
+          return markerIndex >= 0 && markerIndex < match.index;
+        });
+      });
+      if (matches) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
