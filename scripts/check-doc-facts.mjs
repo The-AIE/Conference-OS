@@ -136,9 +136,9 @@ export const RULES = [
 /** Retired claims forbidden in the noncanonical DOCUMENTATION.md pointer. */
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', pattern: /^(?=.*\bmiddleware\b)(?=.*\b(?:protects?|guards?|handles?|handled)\b)(?=.*(?<!\/api)\/admin\b)(?!.*\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)).*$/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', pattern: /\bmiddleware\b(?:(?!\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)).){0,80}\b(?:protects?|guards?|handles?)\b\s+(?:the\s+)?`?(?<!\/api)\/admin\b|(?<!\/api)\/admin`?(?:\s+page path)?\s+(?:is|are)\s+\b(?:protected|guarded|handled)\b\s+by\s+(?:the\s+)?\bmiddleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
-  { id: 'documentation-schema-facts', pattern: /`sold`.*incremented on purchase|`discountCodeId`.*assigned on approval|`direction`.*["`]push["`].*["`]pull["`]|`recordType`.*["`]registration["`]|`status`.*["`]success["`].*["`]failed["`]|`keyHash`.*SHA-256/, message: 'The retained schema notes must match the current writers: Eventbrite occupancy, denial consolation codes, uppercase ESP values, and bcrypt API-key hashes.' },
+  { id: 'documentation-schema-facts', pattern: /`sold`.*incremented on purchase|`espTagId`\s*\|\s*String\?\s*\|\s*Tag applied in ESP on purchase|`reviewedBy`\s*\|\s*String\?\s*\|\s*Clerk user ID of reviewer|`discountCodeId`.*assigned on approval|`direction`.*["`]push["`].*["`]pull["`]|`recordType`.*["`]registration["`]|`status`.*["`]success["`].*["`]failed["`]|`keyHash`.*SHA-256/, message: 'The retained schema notes must match the current writers: stored ticket settings and scholarship fields, Eventbrite occupancy, denial consolation codes, uppercase ESP values, and bcrypt API-key hashes.' },
 ];
 
 /**
@@ -201,8 +201,8 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   for (const [index, line] of lines.entries()) {
     if (honorExemptions && isExempt(line)) continue;
     for (const rule of rules) {
-      const candidate = rule.id === 'cron-ownership' && /scheduled work runs/i.test(line) ? `${line} ${lines[index + 1] ?? ''}` : line;
-      if (rule.pattern.test(candidate)) {
+      const candidates = rule.id === 'cron-ownership' || rule.id === 'documentation-middleware-routes' ? [line.replace(/^\s*>\s?/, ''), `${line.replace(/^\s*>\s?/, '')} ${(lines[index + 1] ?? '').replace(/^\s*>\s?/, '')}`] : [line];
+      if (candidates.some((candidate) => rule.pattern.test(candidate))) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,

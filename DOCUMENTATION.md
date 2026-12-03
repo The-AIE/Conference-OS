@@ -148,7 +148,7 @@ Defines a class of ticket for an event.
 | `isVirtual` | Boolean | Virtual-only ticket |
 | `saleStartsAt` | DateTime? | |
 | `saleEndsAt` | DateTime? | |
-| `espTagId` | String? | Tag applied in ESP on purchase |
+| `espTagId` | String? | Optional stored setting; purchase and ESP sync do not read or apply it |
 
 #### Registration
 An individual attendee registration.
@@ -199,7 +199,7 @@ An individual attendee registration.
 | `linkedinUrl`, `xHandle` | String? | |
 | `referredBy` | String? | |
 | `status` | ScholarshipStatus | Default `PENDING` |
-| `reviewedBy` | String? | Clerk user ID of reviewer |
+| `reviewedBy` | String? | Optional stored string; approve and deny do not write it; not a Clerk user ID |
 | `reviewNotes` | String? | |
 | `discountCodeId` | String? | Optional FK to the denial consolation DiscountCode |
 
