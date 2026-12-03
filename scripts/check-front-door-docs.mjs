@@ -212,14 +212,12 @@ function stripColumns(line, columns) {
   }
   return used >= columns ? line.slice(index) : null;
 }
-
 function fenceMarker(line, base = 0) {
   const relative = stripColumns(line.replace(/\r$/, ''), base);
   if (relative == null) return null;
   const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative);
   return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base };
 }
-
 function closesFence(line, fence) {
   const view = referenceLineView(line.replace(/\r$/, ''), fence.base, fence.quoteDepth);
   const relative = stripColumns(view.content, fence.base);
@@ -227,14 +225,12 @@ function closesFence(line, fence) {
   const match = /^ {0,3}(`{3,}|~{3,})([ \t]*)$/.exec(relative);
   return Boolean(match && match[1][0] === fence.marker[0] && match[1].length >= fence.marker.length);
 }
-
 function markdownColumns(text) {
   let column = 0;
   for (const character of text)
     column += character === '\t' ? 4 - (column % 4) : 1;
   return column;
 }
-
 function indentationColumns(text) {
   return markdownColumns(text.match(/^[ \t]*/)?.[0] ?? '');
 }
@@ -566,7 +562,7 @@ function sentences(text) {
     if (rendered[index] === '?' || rendered[index] === '!') { endAt(index + 1); index += 1; continue; }
     if (rendered[index] !== '.') { index += 1; continue; }
     let runEnd = index + 1; while (rendered[runEnd] === '.') runEnd += 1;
-    if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { const closer = rendered.slice(runEnd).match(/^["'”’)}\]]+/u); if (!closer) { index = runEnd; continue; } const after = runEnd + closer[0].length, whitespace = rendered.slice(after).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[after + whitespace.length] ?? ''; if (!next || /[?!\p{Lu}]/u.test(next) || /\n[ \t]*\n/.test(whitespace)) endAt(after); index = after; continue; }
+    if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { const closer = rendered.slice(runEnd).match(/^["'”’)}\]]+/u); if (!closer) { index = runEnd; continue; } const after = runEnd + closer[0].length, whitespace = rendered.slice(after).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[after + whitespace.length] ?? '', paragraphEnd = /\n[ \t]*\n/.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd)), continues = !paragraphEnd && /\p{Ll}/u.test(next) && abbreviation; if (!continues) endAt(after); index = after; continue; }
     const whitespace = rendered.slice(runEnd).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[runEnd + whitespace.length] ?? '', paragraphEnd = /\n[ \t]*\n/.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
     const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (runEnd - index > 1 || abbreviation);
     if (!continues) endAt(runEnd);
