@@ -1,8 +1,8 @@
 # Self-hosting guide
 
 ConferenceOS is a Next.js application backed by PostgreSQL through Prisma. This
-guide summarizes the user-facing operating boundary. The canonical deployment,
-schema, and production record remains [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
+guide summarizes the user-facing operating boundary. The repository deployment
+and schema contract remains [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
 and the production runbook remains
 [`docs/runbooks/production-setup.md`](../runbooks/production-setup.md).
 
