@@ -18,9 +18,60 @@ const githubHeadingAnchor = (heading) => heading
   .replace(/[`*_~]/g, "")
   .replace(/[^\p{L}\p{N}\s-]/gu, "")
   .replace(/ /g, "-");
+const maskMarkdown = (markdown) => markdown.replace(/[^\r\n]/g, " ");
+const renderedMarkdown = (markdown) => {
+  const withoutComments = markdown.replace(/<!--[\s\S]*?(?:-->|$)/g, maskMarkdown);
+  let fence;
+  return withoutComments.split(/(?<=\n)/).map((line) => {
+    const content = line.replace(/[\r\n]+$/, "");
+    if (fence) {
+      const closing = content.match(/^ {0,3}(`+|~+)[ \t]*$/);
+      if (closing && closing[1][0] === fence.marker && closing[1].length >= fence.length) {
+        fence = undefined;
+      }
+      return maskMarkdown(line);
+    }
+
+    const opening = content.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (opening && (opening[1][0] === "~" || !opening[2].includes("`"))) {
+      fence = { marker: opening[1][0], length: opening[1].length };
+      return maskMarkdown(line);
+    }
+    return /^(?: {4}|\t)/.test(content) ? maskMarkdown(line) : line;
+  }).join("");
+};
+const inlineCodeRanges = (markdown) => {
+  const ranges = [];
+  for (let start = markdown.indexOf("`"); start !== -1;) {
+    let openerEnd = start;
+    while (markdown[openerEnd] === "`") openerEnd += 1;
+    const length = openerEnd - start;
+    let cursor = openerEnd;
+    let closingEnd;
+    while (cursor < markdown.length) {
+      const closingStart = markdown.indexOf("`", cursor);
+      if (closingStart === -1) break;
+      closingEnd = closingStart;
+      while (markdown[closingEnd] === "`") closingEnd += 1;
+      if (closingEnd - closingStart === length) break;
+      cursor = closingEnd;
+      closingEnd = undefined;
+    }
+    if (closingEnd) ranges.push([start, closingEnd]);
+    start = markdown.indexOf("`", closingEnd ?? openerEnd);
+  }
+  return ranges;
+};
+const matchesOutsideInlineCode = (markdown, pattern) => {
+  const ranges = inlineCodeRanges(markdown);
+  return [...markdown.matchAll(pattern)].filter((match) =>
+    !ranges.some(([start, end]) => match.index >= start && match.index < end)
+  );
+};
 const githubHeadingAnchors = (markdown) => {
   const occurrences = new Map();
-  return new Set([...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => {
+  return new Set(matchesOutsideInlineCode(renderedMarkdown(markdown), /^#{1,6}\s+(.+)$/gm)
+    .map(([, heading]) => {
     const baseAnchor = githubHeadingAnchor(heading);
     let anchor = baseAnchor;
     while (occurrences.has(anchor)) {
@@ -41,7 +92,8 @@ const assertSameFileAnchors = (dir) => {
   for (const path of markdownFiles(dir)) {
     const markdown = readFileSync(path, "utf8");
     const headingAnchors = githubHeadingAnchors(markdown);
-    const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
+    const sameFileAnchors = matchesOutsideInlineCode(renderedMarkdown(markdown), /\]\(#([^)]+)\)/g)
+      .map((match) => match[1]);
     for (const anchor of sameFileAnchors) {
       const label = relative(repoRoot, path);
       assert.equal(headingAnchors.has(anchor), true, `${label} points to missing #${anchor}`);
