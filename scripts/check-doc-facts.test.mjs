@@ -202,6 +202,58 @@ test('cron ownership keeps parent clause and retired Meetup protections', () => 
   for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });
 
+test('rendered conjunction syntax scopes cron ownership exemptions', () => {
+  for (const claim of [
+    'Scheduled work runs only on Inngest `**and**` on Vercel Cron for Meetup sync.',
+    'All scheduled work runs on Inngest **`and`** on Vercel Cron for Meetup sync.',
+    'Inngest does not handle Meetup sync `**and**` scheduled work runs on Inngest.',
+    'Inngest does not handle Meetup sync ~~**but**~~ scheduled work runs on Inngest.',
+    'Not all crons are Inngest functions `**and**` on Vercel Cron Inngest handles every scheduled job.',
+    'Inngest does not handle Meetup sync <em>and</em> scheduled work runs on Inngest.',
+    "Inngest doesn't handle every scheduled job <em>and</em> Inngest handles every scheduled job.",
+    'Inngest does not handle Meetup sync <em>and</em> vercel.json has no crons key.',
+    'Inngest does not handle Meetup sync [and][1] scheduled work runs on Inngest.',
+  ]) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+
+  for (const truth of [
+    'Scheduled work runs on Inngest and on Vercel Cron for Meetup sync.',
+    'Scheduled work runs on Inngest **and** on Vercel Cron for Meetup sync.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('rendered Vercel Cron continuations preserve truthful mixed ownership', () => {
+  for (const truth of [
+    'Scheduled work runs on Inngest and on **`Vercel Cron`** for Meetup sync.',
+    'Scheduled work runs on Inngest and on `**Vercel Cron**` for Meetup sync.',
+    'Scheduled work runs on Inngest and on [Vercel Cron](./docs/README.md) for Meetup sync.',
+    'Scheduled work runs on Inngest and on [Vercel Cron][cron] for Meetup sync.',
+    'Scheduled work runs on Inngest (and on Vercel Cron for Meetup sync).',
+    'Scheduled work runs on Inngest and, on Vercel Cron for Meetup sync.',
+    'Scheduled work runs on Inngest and on Vercel Cron for Meetup sync.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+
+  for (const claim of [
+    'Inngest does not handle Meetup sync (and scheduled work runs on Inngest).',
+    'Scheduled work runs only on Inngest and on Vercel Cron for Meetup sync.',
+  ]) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+});
+
+test('Meetup context is inherited only by subject-less continuations', () => {
+  for (const truth of [
+    'The Meetup sync is a Vercel cron. Is the email digest a daily Inngest function?',
+    "The Meetup sync is a Vercel cron. Isn't the email digest a daily Inngest function?",
+    'The Meetup sync is a Vercel cron. Isn’t the email digest a daily Inngest function?',
+    'The /api/meetup/sync route is a Vercel cron. Is registration email a daily Inngest function?',
+    '| `/api/meetup/sync` | is a Vercel cron | is registration email a daily Inngest function |',
+    'Also the email digest is a daily Inngest function.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+
+  for (const claim of [
+    'The Meetup sync is a Vercel cron. Is also a daily Inngest function.',
+    '| `/api/meetup/sync` | is not a daily Inngest function | *is* a daily Inngest function |',
+  ]) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+});
+
 test('scanner configuration preserves read failures and reports the live rule total', () => {
   const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
   assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length} rules\\b`)); });

@@ -284,10 +284,18 @@ export const KNOWN_DEBT = new Map([
 ]);
 
 function normalizeMarkdown(text) {
-  return text
-    .replace(/^\s*>\s?/, '')
-    .replace(/(\*{1,3}|~~)(.+?)\1/g, '$2')
-    .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+  let rendered = text.replace(/^\s*>\s?/, '');
+  let previous;
+  do {
+    previous = rendered;
+    rendered = rendered
+      .replace(/<(em|strong|del|code)\b[^>]*>(.*?)<\/\1>/gi, '$2')
+      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+      .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
+      .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+  } while (rendered !== previous);
+  return rendered;
 }
 
 export function isExempt(line) {
@@ -310,7 +318,7 @@ function isCronExempt(line) {
 
 const scheduledInngestClaim = /\bscheduled (?:work|jobs?) (?:runs?|(?:is|are) run)\s+(?:(only|exclusively)\s+)?(?:on|through|by)\s+[*`]{0,2}Inngest(?:[*`]{0,2})/i;
 const schedulerSentences = (candidate) => candidate.split(/(?<=[.!?;])(?:\s+|$)/);
-const meetupInngestClaim = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i;
+const meetupInngestClaim = /\b(?:Meetup sync|meetup\/sync)\b[^.!?;|\n]{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i;
 const meetupInngestCorrection = /\b(?:Meetup sync|meetup\/sync)\b.{0,40}\bis(?:\s+not|n['’]t)\s+(?:a\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i;
 
 function deniesVercelScheduler(clause) {
@@ -333,6 +341,26 @@ function isGeneralVercelCoScheduling(candidate) {
     /^(?:\s*[,—–-]?\s*)?(?:and\s+)?(?:on\s+)?Vercel\s+Cron\b/i.test(sentence) &&
     !deniesVercelScheduler(sentence)
   );
+}
+
+function hasMeetupInngestClaim(candidate) {
+  const normalized = normalizeMarkdown(candidate);
+  const clauses = normalized
+    .split(/(?<=[.!?;])(?:\s+|$)|\|/)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+  let meetupSeen = false;
+  for (const clause of clauses) {
+    const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(clause);
+    if (hasMeetup) meetupSeen = true;
+    if (meetupInngestClaim.test(clause) && !meetupInngestCorrection.test(clause)) return true;
+    if (
+      meetupSeen &&
+      /^(?:is\s+(?:also\s+)?|also\s+)?(?:a\s+|the\s+)?daily\s+Inngest\s+function\b/i.test(clause) &&
+      !/^(?:is\s+)?(?:not|never|n['’]t)\b/i.test(clause)
+    ) return true;
+  }
+  return false;
 }
 
 function splitTopLevelClauses(candidate) {
@@ -377,9 +405,7 @@ function analyzeCronCandidate(candidate) {
 function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(candidate)) {
   const { normalized: normalizedCandidate, sentences } = analysis;
   if (NO_VERCEL_CRONS.test(normalizedCandidate)) return true;
-  if (sentences.some((sentence) =>
-    meetupInngestClaim.test(sentence) && !meetupInngestCorrection.test(sentence)
-  )) return true;
+  if (hasMeetupInngestClaim(normalizedCandidate)) return true;
 
   const scheduledClaimIsExclusive = sentences.some((sentence, index) => {
     const clauses = sentence.split(/(?:,|—|\()\s*(?=(?:and\s+)?(?:scheduled\b|Inngest\b|all (?:scheduled\b|crons?\b)))/i);
@@ -414,7 +440,8 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
   });
   if (scheduledClaimIsExclusive) return true;
 
-  const ownershipClauses = normalizedCandidate.split(/(?:(?<=[.!?;])(?:\s+|$)|(?:,|—|\()\s*(?=(?:(?:and|but)\s+)?(?:Inngest\b|all (?:scheduled (?:work|jobs?)|crons?)\b)))/i);
+  const ownershipClauses = schedulerSentences(normalizedCandidate.replace(/[()]/g, ','))
+    .flatMap((sentence) => splitTopLevelClauses(sentence));
   return ownershipClauses.some((clause) => {
     const exclusive = (
       /\ball (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i.test(clause) ||
