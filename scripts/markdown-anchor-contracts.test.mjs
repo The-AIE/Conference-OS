@@ -17,7 +17,7 @@ test("GitHub heading anchors preserve spaces and literal hyphens", () => {
 test("GitHub heading extraction follows ATX and Setext structure", () => {
   passes("   ## Setup ##\n[ATX](#setup)\n###\tTabbed heading ###\n[Tabbed](#tabbed-heading)\nSetext title\n============\n[Setext](#setext-title)\n## See [docs](./guide.md)\n[Link](#see-docs)\n## `SECRETS_ENCRYPTION_KEY` and ERR_AUTH_*\n[Under](#secrets_encryption_key-and-err_auth_)");
   throwsMissing("#\nMissing\n[Bare](#missing)"); throwsMissing("## SECRETS_ENCRYPTION_KEY\n[Wrong](#secretsencryptionkey)", "secretsencryptionkey");
-  passes("> ## Quoted heading\n> [Valid](#quoted-heading)\n- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)"); passes("- item\n    ## Nested\n[Valid](#nested)\n- outer\n  - inner\n    ## Deep\n[Valid](#deep)");
+  passes("> ## Quoted heading\n> [Valid](#quoted-heading)\n- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)"); for (const markdown of ["- item\n    ## Nested\n[Valid](#nested)\n- outer\n  - inner\n    ## Deep\n[Valid](#deep)", "- outer\n    - inner\n      ## Deep\n[Valid](#deep)", "> - item\n>     ## Nested\n> [Valid](#nested)"]) passes(markdown);
   throwsMissing("    ## Code heading\n[Missing](#code-heading)", "code-heading"); throwsMissing("- item\n        ## Code heading\n[Missing](#code-heading)", "code-heading");
   for (const markdown of ["---\ntitle: nope\n---\n[Missing](#title-nope)", "- List item\n---\n[Missing](#list-item)", "***\n---\n[Missing](#missing)", "## ATX\n---\n[Missing](#atx-setext)"]) throwsMissing(markdown, markdown.match(/#([\w-]+)\)$/)[1]);
 });
@@ -34,7 +34,7 @@ test("same-file anchor validation ignores Markdown code and HTML comments", () =
 });
 test("same-file links handle titles, decoding, references, and autolinks", () => {
   passes("## Hello world\n[inline](#hello%2Dworld \"title\")\n[reference][id]\n[id]: #hello%2Dworld 'title'\n<#hello%2Dworld>"); passes("[text][id]\n\n    [id]: #missing");
-  for (const markdown of ["[inline](#missing \"title\")", "[reference][id]\n[id]: #missing", "<#missing>", "[text][id]\n\n  [id]: #missing", "> [id]: #missing\n\n[text][id]", "- [text][id]\n\n  [id]: #missing"]) throwsMissing(markdown);
+  for (const markdown of ["[inline](#missing \"title\")", "[reference][id]\n[id]: #missing", "<#missing>", "[text][id]\n\n  [id]: #missing", "> [id]: #missing\n\n[text][id]", "- [text][id]\n\n  [id]: #missing", "- outer\n  - [text][id]\n\n    [id]: #missing", "10. [text][id]\n\n    [id]: #missing"]) throwsMissing(markdown);
 });
 test("indented code masking respects paragraph and list continuation context", () => {
   for (const markdown of ["Paragraph text\n    [Missing](#missing)", "1. Step\n    see [Missing](#missing)", ...["## Setup\n    ", "## Setup\n\t", "```md\ncode\n```\n    ", "---\n    ", "> quote\n    ", "Title\n---\n    ", "- item\n        "].map((prefix) => `${prefix}<!-- hidden\n[Missing](#missing)\n## Later`)]) throwsMissing(markdown); throwsMissing("- item\n\n## Setup\n\n    ```\n[Missing](#missing)\n## Later\n[Later](#later)");
@@ -44,5 +44,5 @@ test("indented code masking respects paragraph and list continuation context", (
 });
 test("code spans stop at CommonMark block boundaries", () => {
   for (const html of ["<!-- comment -->", "<script>\n</script>", "<!DOCTYPE html>", "<?xml?>", "<![CDATA[x]]>"]) throwsMissing(`see \`start\n${html}\n[Missing](#missing) \``); for (const boundary of ["***", "___", "_ _ _", "--", "---"]) throwsMissing(`see \`start\n${boundary}\n[Missing](#missing) \``);
-  throwsMissing("Press the ` key.\n\n[Missing](#missing)"); throwsMissing("Press the ` key.\n## Later\n`sample` and [Missing](#missing)"); throwsMissing("see `start\n| a | b |\n| --- | --- |\n[Missing](#missing) `"); passes("unmatched ` tick\n## Setup\n[Valid](#setup)"); passes("Press the ` key.\n## `Setup`\n[Setup](#setup)");
+  for (const markdown of ["Press the ` key.\n\n[Missing](#missing)", "Press the ` key.\n## Later\n`sample` and [Missing](#missing)", "see `start\n| a | b |\n| --- | --- |\n[Missing](#missing) `", ...["| --- |", "|---|", "| :--- |"].map((delimiter) => `see \`start\n| a |\n${delimiter}\n[Missing](#missing) \``), "see `start\n- [Missing](#missing) `", "see `start\n1. [Missing](#missing) `", "see `start\n> [Missing](#missing) `", "see `start\n> quote\n[Missing](#missing) `", "- outer\n    - inner\n      [Missing](#missing)"]) throwsMissing(markdown); for (const markdown of ["unmatched ` tick\n## Setup\n[Valid](#setup)", "Press the ` key.\n## `Setup`\n[Setup](#setup)", "see `start\n| a |\n| -- |\n[Missing](#missing) `", "see `start\n2. item\n[Missing](#missing) `", "see `start\n<div>\n[Missing](#missing) `"]) passes(markdown);
 });
