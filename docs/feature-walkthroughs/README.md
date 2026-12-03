@@ -77,7 +77,7 @@ npm run dev         # or preview URL of a nonprod deploy
 
 ## Related docs
 
-- Backlog item: [`docs/FEATURE-BACKLOG.md`](../FEATURE-BACKLOG.md) § B35
+- Proposed automation work should be tracked in the repository's GitHub issues.
 - Organizer / attendee / speaker / sponsor guides: [`docs/user/`](../user/)
 - Pipeline implementation plan: [`pipeline-spec.md`](./pipeline-spec.md)
 - Contributor rules: [`AGENTS.md`](../../AGENTS.md)
