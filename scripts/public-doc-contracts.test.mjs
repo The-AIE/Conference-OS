@@ -29,8 +29,10 @@ const maintainedMarkdownFiles = () => [
   ...markdownFiles(resolve(repoRoot, "docs")),
 ];
 const cronEntryIsPresent = (text, { path, schedule }) => {
-  const pathIndex = text.indexOf(path);
-  return pathIndex >= 0 && text.indexOf(schedule, pathIndex + path.length) >= 0;
+  const entries = [...text.matchAll(/`([^`]+)`\s+at\s+`([^`]+)`/g)];
+  return entries.some(([, entryPath, entrySchedule]) =>
+    entryPath === path && entrySchedule === schedule
+  );
 };
 
 test("human documentation goals have unique, truthful destinations", () => {
@@ -172,10 +174,14 @@ test("durable job inventory names every configured Vercel cron", () => {
 });
 
 test("Vercel cron inventory compares configured paths and schedules literally", () => {
-  const fixture = "api/no-leading/slash => 1 2 * * *; /api/a.+(b) => 3 4 * * *";
+  const fixture = "`api/no-leading/slash` at `1 2 * * *` and `/api/a.+(b)` at `3 4 * * *`";
   assert.equal(cronEntryIsPresent(fixture, { path: "api/no-leading/slash", schedule: "1 2 * * *" }), true);
   assert.equal(cronEntryIsPresent(fixture, { path: "/api/a.+(b)", schedule: "3 4 * * *" }), true);
-  assert.equal(cronEntryIsPresent("/api/axxxb => 3 4 * * *", { path: "/api/a.+(b)", schedule: "3 4 * * *" }), false);
+  assert.equal(cronEntryIsPresent("`/api/axxxb` at `3 4 * * *`", { path: "/api/a.+(b)", schedule: "3 4 * * *" }), false);
+  assert.equal(cronEntryIsPresent("`/api/meetup/sync-v2` at `0 13 * * *`", { path: "/api/meetup/sync", schedule: "0 13 * * *" }), false);
+  const swapped = "`/api/meetup/sync` at `15 13 * * *` and `/api/meetup/recordings-sync` at `0 13 * * *`";
+  assert.equal(cronEntryIsPresent(swapped, { path: "/api/meetup/sync", schedule: "0 13 * * *" }), false);
+  assert.equal(cronEntryIsPresent(swapped, { path: "/api/meetup/recordings-sync", schedule: "15 13 * * *" }), false);
 });
 
 test("the case-study map contains only anchors backed by surviving headings", () => {

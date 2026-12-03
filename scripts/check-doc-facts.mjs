@@ -159,11 +159,14 @@ export const RULES = [
   {
     id: 'cron-ownership',
     pattern: /\bvercel\.json\b|\bno\s+[`"']?crons?[`"']?\s+key\b|\bscheduled (?:work|jobs?) (?:runs?|is run)\b|\ball (?:scheduled (?:work|jobs?)|crons?)\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b/i,
+    exempt: isCronExempt,
+    continues: continuesCronClaim,
+    violations: cronOwnershipViolations,
     message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.',
   },
   {
     id: 'schema-key-hash-sha256',
-    pattern: /`?keyHash`?[^.!?;\n]{0,80}\bSHA-256\b|\bSHA-256\b[^.!?;\n]{0,80}`?keyHash`?|\b(?:scoped\s+)?API[- ]keys?\b[^.!?;\n]{0,100}\bSHA-256\b|\bSHA-256\b[^.!?;\n]{0,100}\bAPI[- ]keys?\b/i,
+    pattern: /`?keyHash`?[^.!?;\n]{0,80}\bSHA-256\b|\bSHA-256\b[^.!?;\n]{0,80}`?keyHash`?|\b(?:scoped\s+)?API[- ]keys?\b[^.!?;\n]{0,80}\b(?:with|using|uses?|hashed?|hashing|stored as)\b[^.!?;\n]{0,40}\bSHA-256\b|\b(?:scoped\s+)?API[- ]keys?\b[^.!?;\n]{0,30}\bare\b[^.!?;\n]{0,20}\bSHA-256\b[^.!?;\n]{0,20}\bhash|\bSHA-256\b[^.!?;\n]{0,60}\bAPI[- ]keys?\b[^.!?;\n]{0,40}\b(?:hashed?|hashing)\b|\bSHA-256\b[^.!?;\n]{0,20}\bhash(?:es)?\b[^.!?;\n]{0,40}\bAPI[- ]keys?\b/i,
     message: 'API keyHash values are bcrypt hashes; public documentation must not describe the retired SHA-256 representation.',
   },
   {
@@ -174,6 +177,7 @@ export const RULES = [
   {
     id: 'schema-lowercase-esp-values',
     pattern: /\b(?:direction|status)\b[^.!?\n]{0,60}\b(?:push|pull|success|failed)\b/,
+    violations: staleEspViolations,
     message: 'EspSync.direction and EspSync.status values are uppercase in current writers; lowercase ESP value inventories are stale.',
   },
   {
@@ -188,19 +192,21 @@ export const RULES = [
   },
   {
     id: 'documentation-middleware-routes',
-    multiline: true,
+    continues: continuesWrappedClaim,
     pattern: /\bmiddleware\b[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i,
     allowPattern: /\bmiddleware\b[^.;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^.;\n]{0,100}(?<!\/api)\/admin\b|\bnot\s+`?(?<!\/api)\/admin\b)/i,
     message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',
   },
   {
     id: 'documentation-networking-profile',
-    pattern: /\bNetworkingProfile\b/,
+    pattern: /(?:\b(?:has|have|uses?|owns?)\b[^.!?\n]{0,50}\bNetworkingProfile\b|\bNetworkingProfile\b[^.!?\n]{0,50}\b(?:records?|model|relation(?:ship)?s?)\b)/i,
+    allowPattern: /\b(?:not|no)\b[^.!?\n]{0,80}\bNetworkingProfile\b|\bNetworkingProfile\b[^.!?\n]{0,40}\bnot\b/i,
     message: 'NetworkingProfile is not a Prisma model, so maintained documentation must not claim schema relationships to it.',
   },
   {
     id: 'documentation-schema-facts',
-    pattern: /`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|\brecordType\b.{0,50}[`"']?registration\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/,
+    pattern: /`espTagId`[^.!?\n]{0,50}(?:tag )?applied in ESP on purchase|\brecordType\b[^.!?\n]{0,30}\b(?:is|equals?|stores?|values?)\b\s*[`"']?registration\b|\bdiscountCodeId\b[^.!?\n]{0,30}\b(?:is\s+)?assigned on approval\b/,
+    allowPattern: /\b(?:not|never|no longer)\b[^.!?\n]{0,50}\b(?:applied in ESP on purchase|assigned on approval)\b/,
     message: 'These legacy ESP, record-type, and scholarship facts disagree with prisma/schema.prisma and current writers.',
   },
 ];
@@ -258,27 +264,42 @@ export function isExempt(line) {
 }
 
 const CRON_ALLOW_MARKERS = ['historical', 'Historical', 'superseded', 'Superseded'];
-const isCronExempt = (line) => CRON_ALLOW_MARKERS.some((marker) => line.includes(marker));
+function isCronExempt(line) {
+  return CRON_ALLOW_MARKERS.some((marker) => line.includes(marker));
+}
+
+const scheduledInngestClaim = /\bscheduled (?:work|jobs?) (?:runs?|is run)\s+(?:(only|exclusively)\s+)?(?:on|through|by)\s+[*`]{0,2}Inngest(?:[*`]{0,2})/i;
+const schedulerSentences = (candidate) => candidate.split(/(?<=[.!?;])(?:\s+|$)/);
+
+function isMeetupVercelSentence(sentence) {
+  const schedulesMeetup = /\bVercel\s+Cron\b[^.!?;\n]{0,60}\b(?:Meetup|sync)\b|\bMeetup\b[^.!?;\n]{0,60}\bVercel\s+Cron\b/i.test(sentence);
+  const negated = /\b(?:not|never)\b|\bmust\s+not\b|\bis\s+not\b/i.test(sentence);
+  return schedulesMeetup && !negated;
+}
 
 function isCronOwnershipViolation(candidate) {
   if (NO_VERCEL_CRONS.test(candidate)) return true;
+  const sentences = schedulerSentences(candidate);
+  const scheduledClaimIsExclusive = sentences.some((sentence, index) => {
+    const claim = scheduledInngestClaim.exec(sentence);
+    if (!claim) return false;
+    const remainder = sentence.slice(claim.index + claim[0].length);
+    const scopedSplit = /\breminders?\b[^.!?;\n]{0,50}\bnot\b[^.!?;\n]{0,50}\bMeetup\b[^.!?;\n]{0,50}\bVercel\b/i.test(remainder);
+    const deniesVercel = !scopedSplit && (
+      /\b(?:not|instead of|rather than|without|except)\b[^.!?;\n]{0,40}\bVercel\b/i.test(remainder) ||
+      /\b(?:do\s+not|don't|never)\b[^.!?;\n]{0,50}\bVercel\b/i.test(remainder) ||
+      /\bVercel\b[^.!?;\n]{0,40}\b(?:must\s+not|is\s+not)\b/i.test(remainder)
+    );
+    if (claim[1] || /^\s*(?:[,—–-]\s*)?only\b/i.test(remainder) || deniesVercel) return true;
 
-  const claim = /\bscheduled (?:work|jobs?) (?:runs?|is run)\s+(only\s+)?(?:on|through|by)\s+\*{0,2}Inngest\b(?:\*{0,2})?/i.exec(candidate);
-  if (claim) {
-    const remainder = candidate.slice(claim.index + claim[0].length);
-    if (claim[1] || /^\s*(?:[,—–-]\s*)?only\b/i.test(remainder)) return true;
-    if (
-      /\b(?:not|instead of|rather than|without|except)\b.{0,30}\bVercel\b/i.test(remainder) ||
-      /\b(?:do\s+not|don't|never)\b.{0,40}\bVercel\b/i.test(remainder) ||
-      /\bVercel\b.{0,30}\b(?:must\s+not|is\s+not)\b/i.test(remainder)
-    ) return true;
-    if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
+    const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
+    if (/^[;:]/.test(proseAfterClaim)) return true;
+    const endsAtClaim = proseAfterClaim === '' || /^[.!;:]$/.test(proseAfterClaim);
+    return endsAtClaim && !isMeetupVercelSentence(sentences[index + 1] ?? '');
+  });
+  if (scheduledClaimIsExclusive) return true;
 
-    const proseAfterClaim = remainder.replace(/^\*{1,2}/, '').trimStart();
-    if (proseAfterClaim === '' || /^[.!;:]/.test(proseAfterClaim)) return true;
-  }
-
-  return candidate.split(/(?<=[.!?;])(?:\s+|$)/).some((clause) => {
+  return sentences.some((clause) => {
     const exclusive = (
       /\ball (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i.test(clause) ||
       /\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i.test(clause)
@@ -292,9 +313,16 @@ function isCronOwnershipViolation(candidate) {
   });
 }
 
-const ESP_MODEL_PATTERN = /\b(?:CrmSync|EspSync|ESP(?:\s+sync)?)\b/gi;
+function cronOwnershipViolations(candidate, _context, rule) {
+  return isCronOwnershipViolation(candidate) ? [rule.message] : [];
+}
 
-function staleEspFields(candidate) {
+function continuesCronClaim(line, nextLine) {
+  const combined = `${line} ${nextLine}`;
+  return !isCronOwnershipViolation(line) && !isCronOwnershipViolation(nextLine) && isCronOwnershipViolation(combined);
+}
+
+function staleEspFields(candidate, { lines = [], index = 0 } = {}) {
   const fields = new Set();
   const inventories = [
     ['direction', /\bdirection\b[^.!?\n]{0,60}\b(?:push|pull)\b[^.!?\n]{0,30}\b(?:push|pull)\b/g],
@@ -306,13 +334,14 @@ function staleEspFields(candidate) {
       const values = match[0].match(field === 'direction' ? /\b(?:push|pull)\b/g : /\b(?:success|failed)\b/g) ?? [];
       if (new Set(values).size !== 2) continue;
 
-      const sentenceStart = Math.max(
-        candidate.lastIndexOf('.', match.index - 1),
-        candidate.lastIndexOf('!', match.index - 1),
-        candidate.lastIndexOf('?', match.index - 1)
-      ) + 1;
+      const boundaryMatches = [...candidate.matchAll(/[.!?](?=\s|$)/g)]
+        .filter((boundary) => boundary.index < match.index);
+      const sentenceStart = boundaryMatches.at(-1)?.index + 1 || 0;
       const prefix = candidate.slice(sentenceStart, match.index);
-      const models = [...prefix.matchAll(ESP_MODEL_PATTERN)];
+      const priorLines = lines.slice(Math.max(0, index - 4), index);
+      const lastBlank = priorLines.findLastIndex((line) => line.trim() === '');
+      const priorContext = priorLines.slice(lastBlank + 1).join(' ');
+      const models = [...`${priorContext} ${prefix}`.matchAll(/\b(?:CrmSync|EspSync|ESP(?:\s+sync)?)\b/gi)];
       const nearestModel = models.at(-1)?.[0] ?? '';
       if (nearestModel && !/^CrmSync$/i.test(nearestModel)) {
         fields.add(field);
@@ -332,20 +361,22 @@ function staleEspFields(candidate) {
   return [...fields];
 }
 
-function continuesOntoNextLine(rule, line) {
-  if (rule.id === 'cron-ownership') {
-    return (
-      (/\bscheduled work runs\b/i.test(line) && !/\bInngest\b/i.test(line)) ||
-      (/\bvercel\.json\b/i.test(line) && !/\bcrons?\b/i.test(line))
-    );
-  }
-  return rule.multiline === true && rule.pattern.test(line) === false;
+function staleEspViolations(candidate, context, rule) {
+  return staleEspFields(candidate, context).map((field) =>
+    `EspSync.${field} values are uppercase in current writers; lowercase ESP ${field} inventories are stale.`
+  );
 }
 
-function matchesRuleInScope(rule, candidate) {
-  if (rule.id === 'cron-ownership') return rule.pattern.test(candidate) && isCronOwnershipViolation(candidate);
+function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
-  return clauses.some((clause) => rule.pattern.test(clause) && !rule.allowPattern?.test(clause));
+  return clauses.some((clause) => rule.pattern.test(clause) && !rule.allowPattern?.test(clause)) ? [rule.message] : [];
+}
+
+function continuesWrappedClaim(line, nextLine, rule) {
+  const combined = `${line} ${nextLine}`;
+  return defaultViolations(rule, line).length === 0 &&
+    defaultViolations(rule, nextLine).length === 0 &&
+    defaultViolations(rule, combined).length > 0;
 }
 
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
@@ -354,39 +385,25 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   for (const [index, line] of lines.entries()) {
     for (const rule of rules) {
       const normalizedLine = line.replace(/^\s*>\s?/, '');
-      const nextLine = lines[index + 1] ?? '';
-      if (honorExemptions && (
-        rule.id === 'cron-ownership' ? isCronExempt(normalizedLine) : isExempt(normalizedLine)
-      )) continue;
+      const nextLine = (lines[index + 1] ?? '').replace(/^\s*>\s?/, '');
+      const exempt = rule.exempt ?? isExempt;
+      if (honorExemptions && exempt(normalizedLine)) continue;
 
       let candidate = normalizedLine;
       let usesNextLine = false;
-      if (continuesOntoNextLine(rule, normalizedLine)) {
-        candidate = `${normalizedLine} ${nextLine.replace(/^\s*>\s?/, '')}`;
+      if (rule.continues?.(normalizedLine, nextLine, rule)) {
+        candidate = `${normalizedLine} ${nextLine}`;
         usesNextLine = true;
       }
-      if (honorExemptions && usesNextLine && (
-        rule.id === 'cron-ownership' ? isCronExempt(nextLine) : isExempt(nextLine)
-      )) continue;
+      if (honorExemptions && usesNextLine && exempt(nextLine)) continue;
 
-      const patternMatches = rule.pattern.test(candidate);
-      if (patternMatches && rule.id === 'schema-lowercase-esp-values') {
-        for (const field of staleEspFields(candidate)) {
-          violations.push({
-            line: index + 1,
-            ruleId: rule.id,
-            message: `EspSync.${field} values are uppercase in current writers; lowercase ESP ${field} inventories are stale.`,
-            text: line.trim().slice(0, 120),
-          });
-        }
-        continue;
-      }
-      const matches = patternMatches && matchesRuleInScope(rule, candidate);
-      if (matches) {
+      const context = { lines, index, usesNextLine };
+      const messages = rule.violations?.(candidate, context, rule) ?? defaultViolations(rule, candidate);
+      for (const message of messages) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
-          message: rule.message,
+          message,
           text: line.trim().slice(0, 120),
         });
       }

@@ -151,6 +151,8 @@ test('cron ownership rejects alternate exclusive grammar and negative Vercel men
   for (const claim of [
     'Scheduled jobs run on Inngest.',
     'Scheduled work is run by Inngest.',
+    'Scheduled work runs exclusively on Inngest.',
+    'Scheduled work runs on `Inngest`.',
     'Scheduled work runs on Inngest, only. Vercel Cron triggers Meetup endpoints.',
     'Scheduled work runs on Inngest — only. Vercel Cron triggers Meetup endpoints.',
     'Scheduled work runs on Inngest, except Vercel Cron. Vercel Cron triggers Meetup endpoints.',
@@ -162,11 +164,31 @@ test('cron ownership rejects alternate exclusive grammar and negative Vercel men
 
   for (const truth of [
     'Scheduled work runs on Inngest for reminders.',
+    'Scheduled work runs on Inngest reminders. Do not deploy to Vercel by hand.',
+    'Scheduled work runs on Inngest for reminders, not Meetup syncs handled by Vercel.',
     'Inngest runs reminders. Vercel Cron triggers Meetup endpoints.',
     'Scheduled work runs on Inngest and on Vercel Cron for Meetup sync.',
   ]) {
     assert.equal(scanText(truth).length, 0, truth);
   }
+});
+
+test('cron ownership scopes scheduler evidence and attributes only the real claim line', () => {
+  for (const claim of [
+    'Scheduled work runs on Inngest. Vercel runs the Next.js build.',
+    'Scheduled work runs on Inngest. Vercel Cron triggers Meetup endpoints. All crons are Inngest functions.',
+  ]) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+
+  assert.deepEqual(
+    scanText('Edit vercel.json build settings.\nScheduled work runs on Inngest.')
+      .map(({ line, text }) => ({ line, text })),
+    [{ line: 2, text: 'Scheduled work runs on Inngest.' }]
+  );
+  assert.deepEqual(
+    scanText('Middleware protects\nthe `/admin` page path.')
+      .map(({ line, ruleId }) => ({ line, ruleId })),
+    [{ line: 1, ruleId: 'documentation-middleware-routes' }]
+  );
 });
 
 test('scanner configuration preserves read failures and reports the live rule total', () => {
@@ -201,6 +223,10 @@ test('schema direction guard distinguishes CRM and ESP values', () => {
     ["`status` is 'success' or 'failed' for EspSync.", 'status'],
     ['`direction` is `push` or `pull` (ESP).', 'direction'],
     ['`status` is `success` or `failed` via ESP.', 'status'],
+    ['`EspSync.direction` is `push` or `pull`.', 'direction'],
+    ['`EspSync.status` is `success` or `failed`.', 'status'],
+    ['### EspSync\n| direction | "push" / "pull" |', 'direction'],
+    ['| Model | EspSync |\n| status | "success" / "failed" |', 'status'],
   ];
   for (const [claim, field] of staleInventories) {
     const stale = scanText(claim);
@@ -219,9 +245,30 @@ test('schema direction guard distinguishes CRM and ESP values', () => {
     'Unlike ESP, CrmSync `direction` is `push` or `pull`.',
     'ESP `direction` is `OUTBOUND` or `INBOUND`.',
     'ESP `status` is `SUCCESS` or `FAILED`.',
+    '### CrmSync\n| direction | "push" / "pull" |',
+    '| Model | WebhookSync |\n| status | "success" / "failed" |',
+    '### EspSync\n\n| direction | "push" / "pull" |',
   ]) {
     assert.equal(scanText(truth).length, 0, truth);
   }
+});
+
+test('shared scanner behavior is supplied by optional rule hooks, not rule ids', () => {
+  const hookedRule = {
+    id: 'arbitrary-hooked-rule',
+    pattern: /never-used/,
+    message: 'A sufficiently explanatory fallback message for the custom test rule.',
+    exempt: (line) => line.includes('allowed'),
+    continues: (line, nextLine) => line === 'join' && nextLine === 'target',
+    violations: (candidate) => candidate === 'join target' ? ['hooked violation'] : [],
+  };
+  assert.deepEqual(scanText('join\ntarget', [hookedRule]), [{
+    line: 1,
+    ruleId: 'arbitrary-hooked-rule',
+    message: 'hooked violation',
+    text: 'join',
+  }]);
+  assert.equal(scanText('allowed', [hookedRule]).length, 0);
 });
 
 test('reviewedBy guard is scoped to scholarship facts', () => {
@@ -251,6 +298,8 @@ test('API-key hashing guard rejects retired SHA-256 prose without overmatching o
     '`keyHash` uses SHA-256.',
     'Scoped API keys (read, write, admin, mcp) with SHA-256 hashing.',
     'SHA-256 API Keys — Keys hashed before storage.',
+    'API keys are SHA-256 hashes.',
+    'SHA-256 hashes API keys before storage.',
   ]) {
     assert.equal(scanText(claim)[0]?.ruleId, 'schema-key-hash-sha256', claim);
   }
@@ -262,9 +311,27 @@ test('API-key hashing guard rejects retired SHA-256 prose without overmatching o
     'Rate-limit identifiers use SHA-256.',
     'API keyHash values are bcrypt hashes.',
     'API keys use bcrypt hashes. Transfer tokens use SHA-256 before storage.',
+    'API keys are bcrypt-hashed; webhook payloads are verified with HMAC SHA-256.',
+    'API keys are issued to organizers alongside HMAC SHA-256 webhook verification.',
   ]) {
     assert.equal(scanText(truth).length, 0, truth);
   }
+});
+
+test('legacy schema claims stay case-sensitive and assertion-scoped', () => {
+  for (const claim of [
+    '`recordType` is `registration`.',
+    '`discountCodeId` is assigned on approval.',
+    'Event has many `NetworkingProfile` records.',
+  ]) assert.ok(scanText(claim).length, claim);
+
+  for (const truth of [
+    '`recordType` `REGISTRATION` identifies each in-person registration.',
+    '`recordType` separates virtual registration from in-person registration.',
+    '`discountCodeId` is not assigned on approval.',
+    '`NetworkingProfile` is not a Prisma model.',
+    'No relation uses `NetworkingProfile`.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
 });
 
 test('flags the retired db push apply path', () => {
