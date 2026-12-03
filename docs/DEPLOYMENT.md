@@ -13,8 +13,8 @@ runtime identifiers with private `CONFERENCEOS_DATABASE_IDENTIFIERS` lookups.
 Until #590 lands, runtime IDs remain in the install map and consumers. After it
 lands, resolve `@operator/<key>` slots using that JSON object's exact `<key>`;
 never use the slot text as a host marker. Missing or incomplete inventory must
-refuse database operations, not authorize an unknown target. Owner configuration
-and job injection remain prerequisites; this guide does not claim they are done.
+refuse database operations, not authorize an unknown target. Owner configuration completed on 2026-12-01 (operator decision record);
+workflow injection is delivered separately from the #590 resolver rollout.
 
 Publication cleanup also remains for `.github/workflows/neon-preview-cleanup.yml`,
 `.github/workflows/production-migrate.yml`, `prisma/schema-drift-exceptions.json`
@@ -486,6 +486,12 @@ values, not these path strings. In #590, demo production resolves from private
 `CONFERENCEOS_DATABASE_IDENTIFIERS.demoPreviewProject`. Canonical production uses
 `CONFERENCEOS_DATABASE_IDENTIFIERS.canonicalProductionEndpoint`. The variable
 holds JSON; dotted names here identify its fields, not separate environment keys.
+The fictional contract is `config/database-identifiers.example.json`. Cleanup reads
+`canonicalPreviewProject` (canonical preview) and `pinnedProject` (pinned install),
+not the demo project fields. With `NEON_API_KEY` set, missing/invalid inventory
+entries fail cleanup after sweeping any valid configured entries. Without that
+API key cleanup no-ops. Non-main close events are admitted, but the trusted-base
+job guard skips their workflow revisions; the scheduled main sweep covers them.
 
 | Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
 |---|---|---|---|

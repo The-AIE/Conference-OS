@@ -398,7 +398,11 @@ jobs:
       - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
       - name: Verify migration replay matches Prisma schema
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
-      - run: npm run seed
+      - name: Load fictional database inventory
+        run: bash scripts/ci-fictional-inventory.sh
+      - name: Seed fictional CI database
+        run: |
+          npm run seed
       # Owner-authorized CI-speed change (2026-08-21): persist Next.js's
       # incremental compiler cache between runs — warm builds skip recompiling
       # unchanged modules. github.sha makes each run save; restore-keys
@@ -414,7 +418,9 @@ jobs:
           key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
-      - run: npm run build
+      - name: Build with fictional database identifiers
+        run: |
+          npm run build
       - name: Boot app
         run: |
           npm run start > /tmp/server.log 2>&1 &
