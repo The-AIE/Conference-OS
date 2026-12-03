@@ -1,0 +1,12 @@
+{
+  "orgId": "org-example-00000000",
+  "canonicalProductionProject": "example-prod-1234",
+  "canonicalPreviewProject": "example-preview-1234",
+  "pinnedProject": "example-pinned-1234",
+  "demoProductionProject": "example-demo-1234",
+  "demoPreviewProject": "example-demo-preview-1234",
+  "canonicalProductionEndpoint": "ep-example-prod",
+  "pinnedProductionEndpoint": "ep-example-pinned",
+  "demoProductionEndpoint": "ep-example-demo",
+  "canonicalProductionName": "example-production"
+}

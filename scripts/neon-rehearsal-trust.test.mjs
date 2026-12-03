@@ -52,6 +52,7 @@ import {
   expectedRehearsalBranchName,
   parseWorkflowRef,
 } from "./neon-rehearsal-cow-guard.mjs";
+import { isPrCheckoutRef } from "./lib/workflow-expressions.mjs";
 import { createRehearsalChild, deleteRehearsalChild } from "./neon-rehearsal-resources.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -738,9 +739,7 @@ export function assertCowTrustBoundary(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.equal(
     provisionPrCheckout,
@@ -757,9 +756,7 @@ export function assertCowTrustBoundary(doc) {
       String(/** @type {{ uses: string }} */ (step).uses).startsWith(
         "actions/checkout@"
       ) &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(prCheckout, "rehearse must check out the PR merge ref");
   const prWith = /** @type {{ with?: Record<string, unknown> }} */ (prCheckout)
@@ -777,9 +774,7 @@ export function assertCowTrustBoundary(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.equal(
     verifyPrCheckout,
@@ -961,9 +956,7 @@ export function assertKeyStepBeforePrCheckout(doc) {
       (step) =>
         step &&
         typeof step === "object" &&
-        String(
-          /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-        ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+        isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
     );
     assert.equal(
       hasPrCheckout,
@@ -976,9 +969,7 @@ export function assertKeyStepBeforePrCheckout(doc) {
       (step) =>
         step &&
         typeof step === "object" &&
-        String(
-          /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-        ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+        isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
     ),
     "rehearse must check out the PR merge ref"
   );
@@ -1030,9 +1021,7 @@ export function assertVerifiersFromRunnerTempBeforeNpmCi(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(npmCiIndex >= 0, "missing npm ci --ignore-scripts");
   assert.ok(
@@ -1763,9 +1752,7 @@ export function assertCleanupSeparateJobNoRehearseOutputs(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.equal(
     cleanupPrCheckout,
@@ -2004,9 +1991,7 @@ export function assertForkRefusalIsFirst(doc) {
       String(/** @type {{ uses: string }} */ (step).uses).startsWith(
         "actions/checkout@"
       ) &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(
     prCheckoutIndex >= 0,
@@ -4229,9 +4214,7 @@ test("mutation: allow-unsafe-pr-checkout on merge-ref checkout fails only noUnsa
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).match(/refs\/pull\/|^\$\{\{ needs\.apply\.outputs\.merge_sha \}\}$/)
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(prCheckout && typeof prCheckout === "object");
   const withBlock =
@@ -5126,4 +5109,31 @@ test("exact v1 v2 v3 pins keep all exported trust consumers closed to mutable re
       if (ref !== sha) assert.throws(() => assertPinnedCalleeMatchesTree({ uses, currentCallee: "", cwd: repoRoot }), /mutable ref|40-hex/);
     }
   }
+});
+
+test("PR merge SHA whitespace cannot bypass any key-holding trust assertion", () => {
+  for (const ref of ["${{needs.apply.outputs.merge_sha}}", "${{ needs.apply.outputs.merge_sha }}", "${{  needs . apply . outputs . merge_sha  }}", "${{\nneeds.apply.outputs.merge_sha\n}}"] ) {
+    for (const job of ["provision", "cleanup"]) {
+      const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+      doc.jobs[job].steps.push({ uses: "actions/checkout@v7", with: { ref } });
+      for (const check of [assertCowTrustBoundary, assertKeyStepBeforePrCheckout, ...(job === "cleanup" ? [assertCleanupSeparateJobNoRehearseOutputs] : [])]) assert.throws(() => check(doc), undefined, `${job}: ${ref}`);
+    }
+    const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+    const checkout = doc.jobs.rehearse.steps.find(step => step.with?.ref?.includes("needs.apply.outputs.merge_sha"));
+    checkout.with.ref = ref;
+    assert.doesNotThrow(() => assertCowTrustBoundary(doc));
+  }
+});
+
+test("PR checkout classifier leaves non-PR refs clean", () => {
+  for (const ref of [undefined, "refs/heads/main", "refs/heads/release", "${{ github.workflow_sha }}", "${{ needs.apply.outputs.other_sha }}", "0123456789abcdef0123456789abcdef01234567"]) assert.equal(isPrCheckoutRef(ref), false);
+  assert.equal(isPrCheckoutRef("refs/pull/17/merge"), true);
+});
+
+test("v3 preserves v2 security commentary beside the unchanged guards", () => {
+  const comments = source => source.split("\n").filter(line => /^\s*#/.test(line) && !line.includes("Additive v2:")).map(line => line.replace(/^\s*#\s*/, "").trim()).join(" ");
+  const source = readFileSync(join(WORKFLOWS_DIR, "neon-rehearsal-cow-v3.yml"), "utf8");
+  const retained = comments(source);
+  for (const line of comments(readFileSync(join(WORKFLOWS_DIR, "neon-rehearsal-cow-v2.yml"), "utf8")).split(/(?<=\.) /)) assert.ok(retained.includes(line), `missing safety commentary: ${line}`);
+  assertCowTrustBoundary(load(source));
 });

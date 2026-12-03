@@ -4,11 +4,12 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { load } from "js-yaml";
+import { inventoryReferences as secretReferences } from "./lib/workflow-expressions.mjs";
 
 const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
@@ -39,20 +40,6 @@ function workflow(name) {
   return load(readFileSync(resolve(WORKFLOWS, name), "utf8"));
 }
 
-function secretReferences(value, path = []) {
-  if (typeof value === "string") {
-    const expressions = value.match(/\$\{\{[\s\S]*?\}\}/g) ?? [];
-    for (const expression of expressions) assert.doesNotMatch(expression, COMPUTED_SECRET_LOOKUP, "computed secrets indices are forbidden; use a static single-quoted key");
-    return expressions.some((expression) => INVENTORY_LOOKUP.test(expression)) ? [path] : [];
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((entry, index) => secretReferences(entry, [...path, index]));
-  }
-  if (value && typeof value === "object") {
-    return Object.entries(value).flatMap(([key, entry]) => secretReferences(entry, [...path, key]));
-  }
-  return [];
-}
 
 function stepByName(job, name) {
   const step = job.steps?.find((entry) => entry?.name === name);
@@ -66,7 +53,7 @@ function assertTrustedJobs(name, document) {
     assert.ok(!events.includes("pull_request"), `${name}: pull_request workflow code cannot receive private inventory`);
     if (name === "neon-preview-cleanup.yml") {
       assert.equal(document.jobs.cleanup.if, "github.ref == 'refs/heads/main'", "cleanup must refuse every ref except main");
-      assert.deepEqual(document.on.pull_request_target, { types: ["closed"], branches: ["main"] });
+      assert.deepEqual(document.on.pull_request_target, { types: ["closed"] });
       assert.deepEqual(events.sort(), ["pull_request_target", "schedule", "workflow_dispatch"]);
       assert.equal(document.jobs.cleanup.steps.length, 1, "cleanup must execute only its inline trusted sweep");
       assert.equal(document.jobs.cleanup.steps[0].uses, undefined, "cleanup must not check out or execute PR code");
@@ -153,15 +140,29 @@ test("reusable rehearsal boundary stages the private inventory without changing 
 });
 
 test("untrusted database setup and build steps use only the fictional inventory", () => {
+  const fixture = resolve(ROOT, "config/database-identifiers.example.json");
+  assert.ok(existsSync(fixture), "fictional inventory must exist");
+  const inventory = JSON.parse(readFileSync(fixture, "utf8"));
+  assert.equal(runSweep({ inventory }).status, 0, "documented inventory must be accepted by cleanup");
   for (const [name, jobName] of [["ci.yml", "build-e2e"], ["clerk-authz-matrix.yml", "clerk-authz-matrix"]]) {
     const job = workflow(name).jobs[jobName];
     assert.equal(job.env?.[INVENTORY_ENV], undefined, `${name}:${jobName}: inventory must not be job-wide`);
+    const setup = job.steps.findIndex(step => step.run === "bash scripts/ci-fictional-inventory.sh");
+    assert.ok(setup >= 0, "one shared setup must populate the job environment");
     for (const command of ["npm run seed", "npm run build"]) {
-      const step = job.steps.find((entry) => typeof entry?.run === "string" && entry.run.includes(command));
-      assert.ok(step, `${name}:${jobName}: missing ${command}`);
-      assert.match(step.run, /config\/database-identifiers\.example\.json/, `${name}:${jobName}:${command} must load the fictional inventory`);
-      assert.doesNotMatch(step.run, /secrets\.CONFERENCEOS_DATABASE_IDENTIFIERS/);
+      const consumer = job.steps.findIndex(step => step.run?.includes(command));
+      assert.ok(consumer > setup, `${name}:${command} must receive the fictional inventory`);
+      assert.doesNotMatch(job.steps[consumer].run, /secrets\.CONFERENCEOS_DATABASE_IDENTIFIERS/);
     }
+    const dir = mkdtempSync(resolve(ROOT, "tmp/fictional-contract-"));
+    try {
+      const env = { PATH: process.env.PATH, GITHUB_ENV: `${dir}/env` };
+      const run = cwd => spawnSync("bash", [resolve(ROOT, "scripts/ci-fictional-inventory.sh")], { cwd, env, encoding: "utf8" });
+      assert.equal(run(ROOT).status, 0);
+      assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), `${INVENTORY_ENV}=${JSON.stringify(inventory)}\n`);
+      writeFileSync(env.GITHUB_ENV, "");
+      assert.notEqual(run(dir).status, 0, "missing input must fail"); assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), "");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });
 
@@ -206,7 +207,7 @@ test("inventory lookup mutations reject bracket references and aliases outside r
 test("inventory event mutations reject PR code and arbitrary manual refs", async (t) => {
   const name = "neon-preview-cleanup.yml";
   const trusted = workflow(name);
-  trusted.on = { pull_request_target: { types: ["closed"], branches: ["main"] }, schedule: [{ cron: "31 */6 * * *" }], workflow_dispatch: {} };
+  trusted.on = { pull_request_target: { types: ["closed"] }, schedule: [{ cron: "31 */6 * * *" }], workflow_dispatch: {} };
   trusted.jobs.cleanup.if = "github.ref == 'refs/heads/main'";
   assert.doesNotThrow(() => assertTrustedJobs(name, trusted));
   for (const on of ["pull_request", ["pull_request"], { ...trusted.on, pull_request: { types: ["closed"] } }]) {
@@ -232,31 +233,104 @@ test("computed secrets indices fail closed even in trusted inventory readers", a
   }
 });
 
+function runSweep({ inventory = { canonicalPreviewProject: "project-alpha", pinnedProject: "project-beta" }, key = "fixture", failure = 0, status = 401, branches = [] } = {}) {
+  mkdirSync(resolve(ROOT, "tmp"), { recursive: true });
+  const dir = mkdtempSync(resolve(ROOT, "tmp/preview-contract-"));
+  try {
+    const result = spawnSync("bash", ["-c", `
+      gh() { echo 'open'; }
+      sleep() { :; }
+      curl() {
+        local url="\${!#}" project=second output="" method=GET
+        while [ "$#" -gt 0 ]; do case "$1" in -o) output="$2"; shift;; -X) method="$2"; shift;; esac; shift; done
+        [[ "$url" != *project-alpha/* ]] || project=first
+        if [[ "$method" = DELETE ]]; then echo "$url" >> "$RUNNER_TEMP/deleted"; [[ -z "$output" ]] || echo '{}' > "$output"; echo 200; return; fi
+        local count=0; [[ ! -f "$RUNNER_TEMP/$project" ]] || read -r count < "$RUNNER_TEMP/$project"
+        count=$((count + 1)); echo "$count" > "$RUNNER_TEMP/$project"
+        local body="$BRANCHES" code=200
+        if [[ "$project" = first && "$count" = "$FAILURE" ]]; then body='private-response'; code="$STATUS"; fi
+        if [[ -n "$output" ]]; then printf '%s' "$body" > "$output"; echo "$code"; else echo "$body"; fi
+        [[ "$code" = 200 ]]
+      }
+      ${workflow("neon-preview-cleanup.yml").jobs.cleanup.steps[0].run.replaceAll("/tmp/", `${dir}/`)}
+    `], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: `${dir}/summary`, NEON_API_KEY: key, REPO: "fixture", PROTECTED_BRANCHES: "preview/main", MAX_AGE_DAYS: "7", FAILURE: String(failure), STATUS: String(status), BRANCHES: JSON.stringify({ branches }), [INVENTORY_ENV]: typeof inventory === "string" ? inventory : JSON.stringify(inventory) } });
+    const read = (name) => existsSync(`${dir}/${name}`) ? readFileSync(`${dir}/${name}`, "utf8") : "";
+    const output = result.stdout + result.stderr + read("summary");
+    assert.doesNotMatch(output, /project-alpha|project-beta|private-response|branch-fixture|preview\/closed/);
+    return { status: result.status, output, first: read("first"), second: read("second"), deleted: read("deleted") };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
 test("preview sweep attempts later projects after first-project list or count failures", async (t) => {
-  const run = workflow("neon-preview-cleanup.yml").jobs.cleanup.steps[0].run;
-  for (const failure of [0, 1, 2]) {
-    await t.test(`failure ${failure}`, () => {
-      mkdirSync(resolve(ROOT, "tmp"), { recursive: true });
-      const dir = mkdtempSync(resolve(ROOT, "tmp/preview-contract-"));
-      try {
-        const result = spawnSync("bash", ["-c", `
-          gh() { :; }
-          curl() {
-            local url="\${!#}" project="second"
-            [[ "$url" != *project-alpha/branches ]] || project=first
-            local count=0
-            [[ ! -f "$RUNNER_TEMP/$project" ]] || read -r count < "$RUNNER_TEMP/$project"
-            count=$((count + 1)); echo "$count" > "$RUNNER_TEMP/$project"
-            if [[ "$project" = first && "$count" = "$FAILURE" ]]; then echo 'private-response' >&2; return 22; fi
-            echo '{"branches":[]}'
-          }
-          ${run.replaceAll("/tmp/", `${dir}/`)}
-        `], { encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: `${dir}/summary`, NEON_API_KEY: "fixture", REPO: "fixture", PROTECTED_BRANCHES: "main", MAX_AGE_DAYS: "7", FAILURE: String(failure), [INVENTORY_ENV]: JSON.stringify({ canonicalPreviewProject: "project-alpha", pinnedProject: "project-beta" }) } });
-        assert.ok(existsSync(`${dir}/second`), "second project must be attempted");
-        assert.equal(readFileSync(`${dir}/second`, "utf8"), "2\n", "second project must list and count");
-        assert.equal(result.status, failure ? 1 : 0, result.stderr);
-        assert.doesNotMatch(result.stdout + result.stderr + readFileSync(`${dir}/summary`, "utf8"), /project-alpha|project-beta|private-response/);
-      } finally { rmSync(dir, { recursive: true, force: true }); }
+  for (const failure of [0, 1, 2]) await t.test(`failure ${failure}`, () => {
+    const result = runSweep({ failure });
+    assert.ok(result.second, "second project must be attempted");
+    assert.equal(result.second, "2\n", "second project must list and count");
+    assert.equal(result.status, failure ? 1 : 0, result.output);
+  });
+});
+test("cleanup validates configured inventory and sweeps every available managed project", () => {
+  assert.equal(runSweep({ key: "", inventory: "" }).status, 0);
+  for (const inventory of ["", "{}", "null", "private-response"]) {
+    const result = runSweep({ inventory }); assert.equal(result.status, 1); assert.equal(result.first + result.second, "");
+    assert.match(result.output, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+  }
+  for (const missing of ["canonicalPreviewProject", "pinnedProject"]) {
+    const inventory = { canonicalPreviewProject: "project-alpha", pinnedProject: "project-beta" }; delete inventory[missing];
+    const result = runSweep({ inventory }); assert.equal(result.status, 1); assert.match(result.output, new RegExp(missing));
+    assert.equal(result.first + result.second, "2\n", "available project must still be swept");
+  }
+  const result = runSweep({ branches: [
+    { id: "branch-fixture-closed", name: "preview/closed", created_at: new Date().toISOString() },
+    { id: "branch-fixture-old", name: "preview/open", created_at: "2000-01-01" },
+    ...["preview/main", "not-preview", "preview/open"].map(name => ({ id: "keep", name, created_at: new Date().toISOString() })),
+    { id: "keep", name: "preview/default", default: true, created_at: "2000-01-01" },
+  ] });
+  assert.equal(result.status, 0, result.output); assert.equal(result.deleted.trim().split("\n").length, 4); assert.doesNotMatch(result.deleted, /keep/);
+});
+test("cleanup reports HTTP status without disclosing response bodies or identifiers", () => {
+  for (const status of [401, 429, 500]) for (const failure of [1, 2]) {
+    const result = runSweep({ status, failure }); assert.equal(result.status, 1); assert.match(result.output, new RegExp(`HTTP ${status}`)); assert.equal(result.second, "2\n");
+  }
+});
+test("close events include non-main bases while execution stays on the trusted base", () => {
+  const doc = workflow("neon-preview-cleanup.yml");
+  for (const base of ["main", "demo", "release", "stacked/feature"]) {
+    assert.ok(!doc.on.pull_request_target.branches || doc.on.pull_request_target.branches.includes(base), `${base} closes must trigger`);
+  }
+  assert.equal(doc.jobs.cleanup.if, "github.ref == 'refs/heads/main'");
+  assert.equal(doc.jobs.cleanup.steps.length, 1); assert.equal(doc.jobs.cleanup.steps[0].uses, undefined);
+  assert.doesNotMatch(doc.jobs.cleanup.steps[0].run, /git (?:checkout|switch)|github\.event\.pull_request|github\.head_ref/);
+});
+
+
+test("all secret-context reads fail closed through the production scanner", async (t) => {
+  const expressions = ["(secrets).CONFERENCEOS_DATABASE_IDENTIFIERS", "(secrets)['CONFERENCEOS_DATABASE_IDENTIFIERS']", "(SeCrEtS).conferenceos_database_identifiers", "toJSON(secrets)", "tojson(secrets)", "fromJSON(toJSON(secrets)).CONFERENCEOS_DATABASE_IDENTIFIERS", "fromJSON(toJSON(secrets))['CONFERENCEOS_DATABASE_IDENTIFIERS']", "toJSON(secrets.*)", "(secrets).*", "secrets.*", "secrets", "secrets[env.KEY]", 'secrets["CONFERENCEOS_DATABASE_IDENTIFIERS"]', "secrets[format('{0}', 'CONFERENCEOS_DATABASE_IDENTIFIERS')]"];
+  for (const expression of expressions) for (const name of ["neon-preview-cleanup.yml", "ci.yml", "schema-migration-guard.yml"]) {
+    await t.test(`${name}: ${expression}`, () => {
+      const doc = workflow(name), id = name === "ci.yml" ? "build-e2e" : Object.keys(doc.jobs)[0];
+      const step = doc.jobs[id].steps[0];
+      step.env = { ...step.env, [INVENTORY_ENV]: `\${{ ${expression} }}` };
+      assert.throws(() => { assertTrustedJobs(name, doc); if (expectedSteps[name]) assertReaderScope(name, doc); });
     });
+  }
+  for (const literal of ["'secrets'", "'toJSON(secrets)'", "'secrets.CONFERENCEOS_DATABASE_IDENTIFIERS'", "'it''s secrets'"]) {
+    assert.deepEqual(secretReferences(`\${{ ${literal} }}`), []);
+    assert.deepEqual(secretReferences(`\${{ ${literal} == 'literal' && secrets['CONFERENCEOS_DATABASE_IDENTIFIERS'] }}`), [[]]);
+  }
+  for (const expression of ["secrets.CONFERENCEOS_DATABASE_IDENTIFIERS", "secrets['CONFERENCEOS_DATABASE_IDENTIFIERS']", "(secrets.CONFERENCEOS_DATABASE_IDENTIFIERS)", "((SeCrEtS['conferenceos_database_identifiers']))"]) {
+    const doc = workflow("neon-preview-cleanup.yml"); doc.jobs.cleanup.steps[0].env[INVENTORY_ENV] = `\${{ ${expression} }}`;
+    assert.doesNotThrow(() => { assertTrustedJobs("neon-preview-cleanup.yml", doc); assertReaderScope("neon-preview-cleanup.yml", doc); });
+  }
+});
+test("inherited inventory cannot reach an unallowlisted reusable workflow", () => {
+  for (const name of ["release.yml", "ci.yml", "neon-preview-cleanup.yml"]) {
+    const doc = workflow(name); doc.jobs.forward = { uses: "./.github/workflows/untrusted.yml", secrets: "inherit" };
+    assert.throws(() => assertTrustedJobs(name, doc), /inherit/);
+  }
+});
+
+test("aggregate script glob never imports another discovered test suite", () => {
+  for (const file of readdirSync(resolve(ROOT, "scripts")).filter(name => name.endsWith(".test.mjs"))) {
+    assert.doesNotMatch(readFileSync(resolve(ROOT, "scripts", file), "utf8"), /import\s+["']\.\/(?:private-inventory-workflows|neon-rehearsal-trust)\.test\.mjs["']/, `${file}: duplicate suite runner`);
   }
 });
