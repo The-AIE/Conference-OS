@@ -14,6 +14,7 @@ const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
 const PRIVATE_INVENTORY = "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}";
 const INVENTORY_LOOKUP = /\bsecrets\s*(?:\.\s*CONFERENCEOS_DATABASE_IDENTIFIERS\b|\[\s*'CONFERENCEOS_DATABASE_IDENTIFIERS'\s*\])/i;
+const COMPUTED_SECRET_LOOKUP = /\bsecrets\s*\[(?!\s*'(?:[^']|'')*'\s*\])/i;
 const INVENTORY_ENV = "CONFERENCEOS_DATABASE_IDENTIFIERS";
 
 function filesUnder(dir) {
@@ -40,7 +41,9 @@ function workflow(name) {
 
 function secretReferences(value, path = []) {
   if (typeof value === "string") {
-    return (value.match(/\$\{\{[\s\S]*?\}\}/g) ?? []).some((expression) => INVENTORY_LOOKUP.test(expression)) ? [path] : [];
+    const expressions = value.match(/\$\{\{[\s\S]*?\}\}/g) ?? [];
+    for (const expression of expressions) assert.doesNotMatch(expression, COMPUTED_SECRET_LOOKUP, "computed secrets indices are forbidden; use a static single-quoted key");
+    return expressions.some((expression) => INVENTORY_LOOKUP.test(expression)) ? [path] : [];
   }
   if (Array.isArray(value)) {
     return value.flatMap((entry, index) => secretReferences(entry, [...path, index]));
@@ -59,6 +62,15 @@ function stepByName(job, name) {
 
 function assertTrustedJobs(name, document) {
   for (const path of secretReferences(document)) {
+    const events = typeof document.on === "string" ? [document.on] : Array.isArray(document.on) ? document.on : Object.keys(document.on ?? {});
+    assert.ok(!events.includes("pull_request"), `${name}: pull_request workflow code cannot receive private inventory`);
+    if (name === "neon-preview-cleanup.yml") {
+      assert.equal(document.jobs.cleanup.if, "github.ref == 'refs/heads/main'", "cleanup must refuse every ref except main");
+      assert.deepEqual(document.on.pull_request_target, { types: ["closed"], branches: ["main"] });
+      assert.deepEqual(events.sort(), ["pull_request_target", "schedule", "workflow_dispatch"]);
+      assert.equal(document.jobs.cleanup.steps.length, 1, "cleanup must execute only its inline trusted sweep");
+      assert.equal(document.jobs.cleanup.steps[0].uses, undefined, "cleanup must not check out or execute PR code");
+    }
     assert.equal(path[0], "jobs", `${name}: private inventory reference must be inside a job`);
     assert.ok(trustedJobs.get(name)?.has(String(path[1])), `${name}: job is not allowed the private inventory`);
   }
@@ -78,29 +90,25 @@ test("private operator inventory is referenced only by explicitly trusted jobs",
   }
   for (const path of filesUnder(resolve(ROOT, ".github")).filter((entry) => !entry.startsWith(`${WORKFLOWS}/`))) {
     assert.doesNotMatch(readFileSync(path, "utf8"), INVENTORY_LOOKUP, `${path}: private inventory reference outside workflows`);
+    assert.doesNotMatch(readFileSync(path, "utf8"), COMPUTED_SECRET_LOOKUP, `${path}: computed secrets indices are forbidden`);
   }
   assert.deepEqual(seen, new Set([...trustedJobs].flatMap(([name, jobs]) => [...jobs].map((job) => `${name}:${job}`))));
 });
 
+const rehearsalReaders = {
+  provision: ["Create Neon COW branch off the clean rehearsal baseline", "Initialize rehearsal child from the trusted commit", "Publish rehearsal database_url"],
+  cleanup: ["Delete Neon rehearsal branch"],
+};
 const expectedSteps = {
   "neon-preview-cleanup.yml": { cleanup: ["Delete Neon branches with no open PR"] },
   "neon-rehearsal-baseline-sync.yml": { "sync-baseline": ["Resolve schema-rehearsal-baseline and migrate deploy"] },
-  "neon-rehearsal-cow.yml": {
-    provision: ["Create Neon COW branch off the clean rehearsal baseline", "Initialize rehearsal child from the trusted commit", "Publish rehearsal database_url"],
-    cleanup: ["Delete Neon rehearsal branch"],
-  },
-  "neon-rehearsal-cow-v3.yml": {
-    provision: ["Create Neon COW branch off the clean rehearsal baseline", "Initialize rehearsal child from the trusted commit", "Publish rehearsal database_url"],
-    cleanup: ["Delete Neon rehearsal branch"],
-  },
+  "neon-rehearsal-cow.yml": rehearsalReaders,
+  "neon-rehearsal-cow-v3.yml": rehearsalReaders,
   "production-migrate.yml": {
     "apply-production-migrations": [
-      "Assert install choice list matches the trusted map",
-      "Resolve the install's controlled apply branch",
-      "Assert pinned migrations are a trusted prefix",
-      "Stage pinned migration.sql over the trusted lock file",
-      "Prepare ephemeral production rehearsal",
-      "Apply production migrations",
+      "Assert install choice list matches the trusted map", "Resolve the install's controlled apply branch",
+      "Assert pinned migrations are a trusted prefix", "Stage pinned migration.sql over the trusted lock file",
+      "Prepare ephemeral production rehearsal", "Apply production migrations",
     ],
     "cleanup-ephemeral-rehearsal": ["Stage keyless admission provenance", "Cleanup ephemeral production rehearsal"],
   },
@@ -193,6 +201,35 @@ test("inventory lookup mutations reject bracket references and aliases outside r
     });
   }
   for (const expression of ["${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS_EXTRA }}", "${{ secrets['OTHER_CONFERENCEOS_DATABASE_IDENTIFIERS'] }}", "${{ othersecrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}"]) assert.deepEqual(secretReferences(expression), []);
+});
+
+test("inventory event mutations reject PR code and arbitrary manual refs", async (t) => {
+  const name = "neon-preview-cleanup.yml";
+  const trusted = workflow(name);
+  trusted.on = { pull_request_target: { types: ["closed"], branches: ["main"] }, schedule: [{ cron: "31 */6 * * *" }], workflow_dispatch: {} };
+  trusted.jobs.cleanup.if = "github.ref == 'refs/heads/main'";
+  assert.doesNotThrow(() => assertTrustedJobs(name, trusted));
+  for (const on of ["pull_request", ["pull_request"], { ...trusted.on, pull_request: { types: ["closed"] } }]) {
+    await t.test(JSON.stringify(on), () => assert.throws(() => assertTrustedJobs(name, { ...trusted, on }), /pull_request/, "allowlisted reader must reject PR workflow code"));
+  }
+  for (const condition of [undefined, "true", "github.event_name == 'workflow_dispatch'", "github.ref != 'refs/heads/main'"]) {
+    const doc = structuredClone(trusted);
+    doc.jobs.cleanup.if = condition;
+    await t.test(String(condition), () => assert.throws(() => assertTrustedJobs(name, doc), /main/, "manual runs must refuse non-main refs"));
+  }
+});
+
+test("computed secrets indices fail closed even in trusted inventory readers", async (t) => {
+  for (const key of ["format('CONFERENCEOS_DATABASE_IDENTIFIERS')", "format('{0}', 'conferenceos_database_identifiers')", "env.INVENTORY_KEY", '"CONFERENCEOS_DATABASE_IDENTIFIERS"']) {
+    for (const name of workflowFiles) {
+      const doc = workflow(name);
+      for (const id of Object.keys(doc.jobs)) {
+        const mutated = structuredClone(doc);
+        mutated.jobs[id].env = { EXTRA_INVENTORY: `\${{ secrets[${key}] }}` };
+        await t.test(`${name}:${id}:${key}`, () => assert.throws(() => assertTrustedJobs(name, mutated), /computed secrets/));
+      }
+    }
+  }
 });
 
 test("preview sweep attempts later projects after first-project list or count failures", async (t) => {

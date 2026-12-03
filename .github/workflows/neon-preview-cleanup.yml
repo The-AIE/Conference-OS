@@ -19,8 +19,9 @@ name: Neon preview branch cleanup
 # so a fork or a de-provisioned key does not turn the PR queue red.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
+    branches: [main]
   schedule:
     - cron: "31 */6 * * *"
   workflow_dispatch: {}
@@ -44,6 +45,8 @@ env:
 
 jobs:
   cleanup:
+    # Default-branch code only, including manual runs; never check out PR code.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - name: Delete Neon branches with no open PR

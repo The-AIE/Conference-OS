@@ -13,17 +13,11 @@ name: neon-rehearsal-cow
 on:
   workflow_call:
     inputs:
-      operation:
-        description: "create (fork + rehearse + delete) or delete (namespaced cleanup)"
-        required: true
-        type: string
+      operation: { description: "create (fork + rehearse + delete) or delete (namespaced cleanup)", required: true, type: string }
     secrets:
-      CONFERENCEOS_DATABASE_IDENTIFIERS:
-        required: true
-      NEON_API_KEY:
-        required: true
-      NEON_PROJECT_ID:
-        required: true
+      CONFERENCEOS_DATABASE_IDENTIFIERS: { required: true }
+      NEON_API_KEY: { required: true }
+      NEON_PROJECT_ID: { required: true }
 permissions:
   contents: read
   pull-requests: read
@@ -60,9 +54,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 22
-          cache: npm
+        with: { node-version: 22, cache: npm }
       - name: Pin cow-guard and verifiers off the PR tree
         run: |
           set -euo pipefail
@@ -322,9 +314,7 @@ jobs:
             chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 22
-          cache: npm
+        with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
       - name: Overlay PR migration SQL as data
         id: overlay
@@ -527,8 +517,7 @@ jobs:
             exit 1
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 22
+        with: { node-version: 22 }
       - name: Reject destructive SQL in committed migrations
         env:
           PINNED_DIFF_GUARD: ${{ runner.temp }}/schema-diff-guard.mjs
@@ -624,9 +613,7 @@ jobs:
             chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
           fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 22
-          cache: npm
+        with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
       - name: Require live run-owned rehearsal child
         run: |
@@ -792,8 +779,7 @@ jobs:
             config/install-database-map.json
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 22
+        with: { node-version: 22 }
       - name: Pin cow-guard off the PR tree
         run: |
           set -euo pipefail
