@@ -45,6 +45,7 @@ import {
 import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  containerContentIndex,
   indentationColumns,
   listItemIndent,
   markdownAnalysis,
@@ -264,14 +265,16 @@ function renderedHtmlTags(text, states) {
   for (let start = 0; start < text.length; start += 1) {
     if (text[start] === '\n') { line += 1; continue; }
     if (text[start] !== '<' || !states[line]?.htmlAttributes || !/[A-Za-z/]/.test(text[start + 1] ?? '')) continue;
-    let quote, cursor = start + 1, tagLine = line;
+    let quote, cursor = start + 1, tagLine = line, skipUntil = 0, visible = [start];
     for (; cursor < text.length; cursor += 1) {
+      if (cursor < skipUntil) continue;
       const character = text[cursor];
-      if (character === '\n') { tagLine += 1; if (!states[tagLine]?.htmlAttributes) break; }
+      visible.push(cursor);
+      if (character === '\n') { tagLine += 1; if (!states[tagLine]?.htmlAttributes) break; skipUntil = cursor + 1 + (states[tagLine].containerPrefix ?? 0); }
       else if (quote) { if (character === quote) quote = null; }
       else if (character === '"' || character === "'") quote = character;
       else if (character === '>') {
-        for (let index = start; index <= cursor; index += 1) output[index] = text[index];
+        for (const index of visible) output[index] = text[index];
         start = cursor;
         line = tagLine;
         break;
@@ -304,7 +307,7 @@ function parseMarkdown(text) {
     if (htmlEnd) {
       const htmlView = referenceLineView(raw.replace(/\r$/, ''), htmlEnd.base, htmlEnd.quoteDepth), body = htmlView.content, contained = htmlView.quoteDepth >= htmlEnd.quoteDepth && (!body.trim() || htmlEnd.base === 0 || indentationColumns(body) >= htmlEnd.base);
       if (!contained || htmlEnd.blank && !body.trim()) htmlEnd = null;
-      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); previousCode = false; continue; }
+      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: containerContentIndex(raw.replace(/\r$/, ''), htmlEnd.base, htmlEnd.quoteDepth), listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); previousCode = false; continue; }
     }
     let base = stack.at(-1)?.content ?? 0;
     let view = referenceLineView(raw.replace(/\r$/, ''), base), line = view.content;
@@ -323,19 +326,17 @@ function parseMarkdown(text) {
       previousBlank = false; previousCode = true;
       continue;
     }
-    const blockEnd = htmlBlockEnd(line, paragraphOpen);
+    const item = listItemIndent(line);
+    if (item) { while (stack.length && item.marker <= stack.at(-1).marker) stack.pop(); stack.push(item); base = item.content; }
+    const htmlLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
     if (blockEnd) {
-      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, listContent: base });
-      if (!blockEnd.end.test(line.slice(line.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
+      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: containerContentIndex(raw.replace(/\r$/, ''), base, view.quoteDepth) + (item?.index ?? 0), listContent: base });
+      if (!blockEnd.end.test(htmlLine.slice(htmlLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
       previousBlank = previousCode = false;
       continue;
     }
-    const item = listItemIndent(line);
-    if (item) {
-      while (stack.length && item.marker <= stack.at(-1).marker) stack.pop();
-      stack.push(item);
-    } else if (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content)) {
+    if (!item && (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content))) {
       while (stack.length && indent < stack.at(-1).content) stack.pop();
       base = stack.at(-1)?.content ?? 0;
       view = referenceLineView(raw.replace(/\r$/, ''), base);
@@ -354,7 +355,7 @@ function parseMarkdown(text) {
     previousBlank = false;
     previousCode = code;
   }
-  const masked = lines.map((line, index) => states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
+  const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
   return { lines, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 

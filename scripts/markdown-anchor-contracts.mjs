@@ -7,8 +7,9 @@ export const markdownColumns = (indent = "") => [...indent].reduce((n, char) => 
 export const indentationColumns = (text) => markdownColumns(text.match(/^[ \t]*/)?.[0] ?? "");
 export const listItemIndent = (line) => {
   const match = /^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)/.exec(line);
-  return match ? { marker: indentationColumns(match[1]), content: markdownColumns(match[0]) } : null;
+  return match ? { marker: indentationColumns(match[1]), content: markdownColumns(match[0]), index: match[0].length } : null;
 };
+export const containerContentIndex = (line, active, maxQuotes = Infinity) => { let body = line, index = 0, depth = 0, match; while (depth < maxQuotes && (match = body.match(/^([ \t]*)>[ \t]?/))) { const indent = markdownColumns(match[1]); if (indent > 3 && (active === undefined || indent < active || indent > active + 3)) break; index += match[0].length; body = body.slice(match[0].length); depth += 1; } return index; };
 const containers = (line) => {
   let body = line, prefix = "", listed = false;
   while (true) {
@@ -130,19 +131,24 @@ export function githubSlug(raw) {
     .replace(/(^|[^\p{L}\p{N}])_([^\s][\s\S]*?[^\s]|\S)_(?=$|[^\p{L}\p{N}])/gu, "$1$2");
   return emphasis.trim().toLowerCase().replace(/[`*~]/g, "").replace(/[^\p{L}\p{N}_\uE000 \t-]/gu, "").replace(/\uE000/g, "_").replace(/[ \t]/g, "-"); }
 export const normalizeAnchor = (anchor) => anchor.trim().toLowerCase();
-const htmlTags = function* (text) {
-  for (let start = text.indexOf("<"); start >= 0;) {
-    if (!/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
-    let quote, end = start + 1;
-    for (; end < text.length; end += 1) {
-      const character = text[end];
-      if (character === "\n" && /^\n[ \t]*\r?\n/.test(text.slice(end))) break;
+const htmlTags = function* (text, records) {
+let raw;
+for (let start = text.indexOf("<"); start >= 0;) {
+if (!/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
+let quote, end = start + 1, skipUntil = 0, opensRaw = /^<(pre|textarea)(?:[\s>]|$)/i.exec(text.slice(start))?.[1], quoteDepth = records?.[recordAt(records, start)]?.context.quoted.quoteDepth ?? 0;
+for (; end < text.length; end += 1) {
+if (end < skipUntil) continue;
+const character = text[end];
+if (!raw && !opensRaw && character === "\n" && /^\n[ \t]*\r?\n/.test(text.slice(end))) break;
+if (character === "\n" && quoteDepth) { const record = records?.[recordAt(records, end + 1)]; if (!record || record.context.quoted.quoteDepth < quoteDepth) break; const lineEnd = text.indexOf("\n", end + 1), line = text.slice(end + 1, lineEnd < 0 ? text.length : lineEnd); skipUntil = end + 1 + containerContentIndex(line, record.priorActive, quoteDepth); }
       if (quote) { if (character === quote) quote = undefined; continue; }
       if (character === '"' || character === "'") quote = character;
       else if (character === ">") break;
     }
-    if (text[end] === ">") {
-      yield { text: text.slice(start, end + 1), index: start };
+if (text[end] === ">") {
+const tag = text.slice(start, end + 1); yield { text: tag, index: start };
+if (opensRaw && !/^<\//.test(tag)) raw = opensRaw;
+else if (raw && new RegExp(`^<\\/${raw}(?:[\\s>]|$)`, "i").test(tag)) raw = undefined;
       start = text.indexOf("<", end + 1);
     } else if (end < text.length) start = text.indexOf("<", end + 1);
     else break;
@@ -170,7 +176,7 @@ const headingSlugsFromRendered = (rendered, explicit = rendered, records) => {
     while (slugs.has(slug)) { count += 1; slug = `${base}-${count}`; }
     seen.set(base, count + 1); slugs.add(slug);
   }
-  for (const tag of htmlTags(explicit)) {
+for (const tag of htmlTags(explicit, records)) {
     const tagName = /^<\/?([A-Za-z][\w:-]*)/.exec(tag.text)?.[1].toLowerCase();
     for (const attribute of tag.text.matchAll(/\b(id|name)[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) if (attribute[1].toLowerCase() === "id" || tagName === "a") slugs.add(normalizeAnchor(attribute[2] ?? attribute[3] ?? attribute[4]));
   }
@@ -183,7 +189,7 @@ const linkTargetsFromRendered = (visible, diagnostics, records, explicit = visib
   for (const match of visible.matchAll(/!?\[[^\]]*\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g)) add(match, match[1]);
   const lines = visible.match(/[^\n]*(?:\n|$)/g).filter(Boolean); let offset = 0, listIndent, previousBlank = true; for (let index = 0; index < lines.length; index += 1) { const raw = lines[index], content = raw.replace(/[\r\n]+$/, ""), context = records?.[index]?.context ?? listContext(content, listIndent, previousBlank), markerWidth = context.marker?.[0].length ?? 0, definitionBody = context.marker ? context.quoted.body.slice(markerWidth) : context.quoted.body, definition = definitionBody.match(/^([ \t]*)\[[^\]]+\]:[ \t]*(<[^>]*>|\S+)?/), indent = definition && markdownColumns(definition[1]); listIndent = context.active; previousBlank = records?.[index]?.previousBlank ?? !context.quoted.body.trim(); if (definition && (context.marker || indent <= 3 || listIndent !== undefined && indent >= listIndent && indent <= listIndent + 3)) { let target = definition[2], targetIndex = offset + context.quoted.prefix.length + markerWidth + definition.index; if (!target && lines[index + 1]) { const next = lines[index + 1].replace(/[\r\n]+$/, ""), quoted = records?.[index + 1]?.context.quoted ?? referenceLineView(next, listIndent), first = quoted.body.search(/\S|$/), continued = /^(<[^>]*>|\S+)/.exec(quoted.body.slice(first)); target = continued?.[1]; targetIndex = offset + raw.length + quoted.prefix.length + first; } if (target) add({ index: targetIndex }, target); } offset += raw.length; }
   for (const match of visible.matchAll(/<([^>\s]+)>/g)) if (/^(?:\.\.?\/|#)|\//.test(match[1])) add(match, match[1]);
-  for (const tag of htmlTags(explicit)) for (const attribute of tag.text.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) add({ index: tag.index + attribute.index }, attribute[1] ?? attribute[2] ?? attribute[3]);
+for (const tag of htmlTags(explicit, records)) for (const attribute of tag.text.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) add({ index: tag.index + attribute.index }, attribute[1] ?? attribute[2] ?? attribute[3]);
   const starts = [0]; for (let index = 0; index < visible.length; index += 1) if (visible[index] === "\n") starts.push(index + 1);
   let line = 0, lineLookupSteps = 0; for (const target of [...targets].sort((left, right) => left.index - right.index)) { while (line + 1 < starts.length && starts[line + 1] <= target.index) { line += 1; lineLookupSteps += 1; } target.line = line + 1; lineLookupSteps += 1; }
   if (diagnostics) { diagnostics.lineStartBuildSteps = visible.length; diagnostics.lineLookupSteps = lineLookupSteps; }
