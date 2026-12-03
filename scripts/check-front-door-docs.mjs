@@ -562,20 +562,12 @@ function sentences(text) {
   const result = []; let start = 0, index = 0;
   const endAt = (end) => { result.push(rendered.slice(start, end)); start = end; };
   while (index < rendered.length) {
-    if (rendered[index] === '\n') {
-      endAt(index + 1); index += 1; continue;
-    }
-    if (rendered[index] === '?' || rendered[index] === '!') {
-      endAt(index + 1); index += 1; continue;
-    }
+    if (rendered[index] === '\n') { endAt(index + 1); index += 1; continue; }
+    if (rendered[index] === '?' || rendered[index] === '!') { endAt(index + 1); index += 1; continue; }
     if (rendered[index] !== '.') { index += 1; continue; }
-    let runEnd = index + 1;
-    while (rendered[runEnd] === '.') runEnd += 1;
+    let runEnd = index + 1; while (rendered[runEnd] === '.') runEnd += 1;
     if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { index = runEnd; continue; }
-    const whitespace = rendered.slice(runEnd).match(/^[ \t\n]*/)?.[0] ?? '';
-    const next = rendered[runEnd + whitespace.length] ?? '';
-    const paragraphEnd = /\n[ \t]*\n/.test(whitespace);
-    const abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
+    const whitespace = rendered.slice(runEnd).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[runEnd + whitespace.length] ?? '', paragraphEnd = /\n[ \t]*\n/.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
     const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (runEnd - index > 1 || abbreviation);
     if (!continues) endAt(runEnd);
     index = runEnd;
