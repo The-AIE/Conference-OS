@@ -344,7 +344,8 @@ export function githubSlug(raw) {
 }
 
 function headingSlugs(markdown) {
-  const { lines, states } = markdown;
+  const { states } = markdown;
+  const lines = markdown.lines.join('\n').replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, '')).split('\n');
   const slugs = new Set();
   const seen = new Map();
   for (let index = 0; index < lines.length; index += 1) {
@@ -558,11 +559,26 @@ export function checkOperationalDocContracts(root, options = {}) {
 // Preserve filename and abbreviation dots, but stop at actual sentence/paragraph ends.
 function sentences(text) {
   const rendered = text.replace(/(?<!\n)\n(?![ \t]*\n)/g, ' ');
-  const boundaries = rendered.replace(/\b(?:e\.g|i\.e|etc|cf|vs)\./gi, (word) => word.replaceAll('.', '_'));
-  const result = []; let start = 0;
-  for (const match of boundaries.matchAll(/[.!?](?=\s|$)|\n/g)) {
-    result.push(rendered.slice(start, match.index + 1));
-    start = match.index + 1;
+  const result = []; let start = 0, index = 0;
+  const endAt = (end) => { result.push(rendered.slice(start, end)); start = end; };
+  while (index < rendered.length) {
+    if (rendered[index] === '\n') {
+      endAt(index + 1); index += 1; continue;
+    }
+    if (rendered[index] === '?' || rendered[index] === '!') {
+      endAt(index + 1); index += 1; continue;
+    }
+    if (rendered[index] !== '.') { index += 1; continue; }
+    let runEnd = index + 1;
+    while (rendered[runEnd] === '.') runEnd += 1;
+    if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { index = runEnd; continue; }
+    const whitespace = rendered.slice(runEnd).match(/^[ \t\n]*/)?.[0] ?? '';
+    const next = rendered[runEnd + whitespace.length] ?? '';
+    const paragraphEnd = /\n[ \t]*\n/.test(whitespace);
+    const abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
+    const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (runEnd - index > 1 || abbreviation);
+    if (!continues) endAt(runEnd);
+    index = runEnd;
   }
   result.push(rendered.slice(start)); return result;
 }
