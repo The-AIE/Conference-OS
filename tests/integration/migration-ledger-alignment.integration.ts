@@ -22,11 +22,11 @@
  * datasource.shadowDatabaseUrl"); that is a failure, not an empty diff.
  */
 import { execFile, execFileSync, type ExecFileException } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -183,26 +183,39 @@ async function shadowDatabaseUrl(databaseUrl: string): Promise<string> {
 }
 
 describeWithPostgres("migration ledger alignment (#380)", (getDb) => {
-  it("prisma migrate diff from migrations to the schema exits 0", async () => {
+  let result: CommandResult;
+
+  // Replaying the entire ledger is fixture work. Await process completion before
+  // any test can reset the shadow database or the harness can tear down Postgres.
+  // The hook budget covers pg_config (10s), drop/create (30s each), and the
+  // existing diff deadline (180s), with room to close pipes and remove the file.
+  beforeAll(async () => {
     const db = getDb();
     const shadowUrl = await shadowDatabaseUrl(db.databaseUrl);
     const dotenvDir = await mkdtemp(join(tmpdir(), "cos-ledger-diff-"));
     const dotenvPath = join(dotenvDir, "empty.env");
-    await writeFile(dotenvPath, "", "utf8");
-    const result = await runCommand(
-      PRISMA_BIN,
-      [
-        "migrate",
-        "diff",
-        "--from-migrations",
-        "prisma/migrations",
-        "--to-schema",
-        "prisma/schema.prisma",
-        "--exit-code",
-      ],
-      childEnv(db.databaseUrl, shadowUrl, dotenvPath),
-      DIFF_TIMEOUT_MS,
-    );
+    try {
+      await writeFile(dotenvPath, "", "utf8");
+      result = await runCommand(
+        PRISMA_BIN,
+        [
+          "migrate",
+          "diff",
+          "--from-migrations",
+          "prisma/migrations",
+          "--to-schema",
+          "prisma/schema.prisma",
+          "--exit-code",
+        ],
+        childEnv(db.databaseUrl, shadowUrl, dotenvPath),
+        DIFF_TIMEOUT_MS,
+      );
+    } finally {
+      await rm(dotenvDir, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  it("prisma migrate diff from migrations to the schema exits 0", () => {
     const output = `${result.stdout}\n${result.stderr}`;
     expect(result.timedOut, output).toBe(false);
     expect(result.code, output).toBe(0);
