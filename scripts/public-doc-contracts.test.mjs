@@ -22,6 +22,12 @@ const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
+const maintainedMarkdownFiles = () => [
+  ...readdirSync(repoRoot, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => resolve(repoRoot, entry.name)),
+  ...markdownFiles(resolve(repoRoot, "docs")),
+];
 const cronEntryIsPresent = (text, { path, schedule }) => {
   const pathIndex = text.indexOf(path);
   return pathIndex >= 0 && text.indexOf(schedule, pathIndex + path.length) >= 0;
@@ -136,7 +142,8 @@ test("planning, status, authorship, and case-study pages name their maintained r
 
 test("maintained docs do not cite deleted root documentation as live pages", () => {
   const deletedRootPages = /\b(?:DOCUMENTATION|FEATURES)\.md\b/;
-  const liveCitations = markdownFiles(resolve(repoRoot, "docs"))
+  const maintainedFiles = maintainedMarkdownFiles();
+  const liveCitations = maintainedFiles
     .flatMap((path) => readFileSync(path, "utf8")
       .split("\n")
       .map((line, index) => ({ path, line: index + 1, text: line }))
@@ -148,7 +155,9 @@ test("maintained docs do not cite deleted root documentation as live pages", () 
     [],
     "maintained docs must point to surviving pages instead of deleted root documentation"
   );
-  assert.match(read("docs/archive/2026-07-27/architecture-notes.md"), deletedRootPages);
+  assert.ok(maintainedFiles.includes(resolve(repoRoot, "README.md")));
+  assert.ok(maintainedFiles.includes(resolve(repoRoot, "GETTING_STARTED.md")));
+  assert.equal(maintainedFiles.some((path) => path.includes("/docs/archive/")), false);
 });
 
 test("durable job inventory names every configured Vercel cron", () => {

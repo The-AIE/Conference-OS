@@ -147,6 +147,28 @@ test('cron ownership does not mistake negation or prohibition for co-scheduling'
   );
 });
 
+test('cron ownership rejects alternate exclusive grammar and negative Vercel mentions', () => {
+  for (const claim of [
+    'Scheduled jobs run on Inngest.',
+    'Scheduled work is run by Inngest.',
+    'Scheduled work runs on Inngest, only. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest — only. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest, except Vercel Cron. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest. Vercel Cron must not trigger Meetup endpoints.',
+    'Scheduled work runs on Inngest. Vercel Cron is not used for Meetup endpoints.',
+  ]) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  }
+
+  for (const truth of [
+    'Scheduled work runs on Inngest for reminders.',
+    'Inngest runs reminders. Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest and on Vercel Cron for Meetup sync.',
+  ]) {
+    assert.equal(scanText(truth).length, 0, truth);
+  }
+});
+
 test('scanner configuration preserves read failures and reports the live rule total', () => {
   const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
   assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length} rules\\b`)); });
@@ -177,6 +199,8 @@ test('schema direction guard distinguishes CRM and ESP values', () => {
     ['ESP status is success or failed.', 'status'],
     ['EspSync `status` is "failed" or "success".', 'status'],
     ["`status` is 'success' or 'failed' for EspSync.", 'status'],
+    ['`direction` is `push` or `pull` (ESP).', 'direction'],
+    ['`status` is `success` or `failed` via ESP.', 'status'],
   ];
   for (const [claim, field] of staleInventories) {
     const stale = scanText(claim);
@@ -208,6 +232,8 @@ test('reviewedBy guard is scoped to scholarship facts', () => {
     'ScholarshipApplication `reviewedBy` holds the Clerk user ID.',
     'ScholarshipApplication `reviewedBy` contains the Clerk user ID.',
     'ScholarshipApplication `reviewedBy` records the Clerk user ID.',
+    "ScholarshipApplication `reviewedBy` is the reviewer's Clerk user ID.",
+    'ScholarshipApplication `reviewedBy` is the Clerk user ID of reviewer.',
   ]) {
     assert.equal(scanText(claim)[0]?.ruleId, 'schema-reviewed-by-clerk', claim);
   }
@@ -235,6 +261,7 @@ test('API-key hashing guard rejects retired SHA-256 prose without overmatching o
     'Booth-staff tokens store SHA-256 hashes.',
     'Rate-limit identifiers use SHA-256.',
     'API keyHash values are bcrypt hashes.',
+    'API keys use bcrypt hashes. Transfer tokens use SHA-256 before storage.',
   ]) {
     assert.equal(scanText(truth).length, 0, truth);
   }
