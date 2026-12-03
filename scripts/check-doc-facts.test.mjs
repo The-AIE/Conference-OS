@@ -192,16 +192,10 @@ test('cron ownership scopes scheduler evidence and attributes only the real clai
 });
 
 test('cron ownership keeps parent clause and retired Meetup protections', () => {
-  for (const claim of [
-    'Inngest does not handle Meetup sync, and Inngest handles every scheduled job.',
-    'Not all email jobs are Inngest — and Inngest handles every scheduled job.',
-    'Inngest does not handle Meetup sync (and all crons are Inngest functions).',
-    'The Meetup sync is also daily Inngest function.',
-  ]) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
-  for (const truth of [
-    "Inngest doesn't handle every scheduled job.",
-    'Inngest doesn’t own every scheduled job.',
-  ]) assert.equal(scanText(truth).length, 0, truth);
+  const claims = ['Inngest does not handle Meetup sync, and Inngest handles every scheduled job.', 'Not all email jobs are Inngest — and Inngest handles every scheduled job.', 'Inngest does not handle Meetup sync (and all crons are Inngest functions).', 'The Meetup sync is also daily Inngest function.'];
+  const truths = ["Inngest doesn't handle every scheduled job.", 'Inngest doesn’t own every scheduled job.'];
+  for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });
 
 test('scanner configuration preserves read failures and reports the live rule total', () => {
