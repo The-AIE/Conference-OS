@@ -5698,3 +5698,8 @@ model DisposableDatabaseStamp {
   stampedBy String?
   createdAt DateTime @default(now())
 }
+
+model RehearsalProbe8 {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+}
