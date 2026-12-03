@@ -3010,11 +3010,11 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       ).toThrow(/working-tree attribute set in HEAD/);
     }
 
-    function oldGitSpawn(
+    const oldGitSpawn = ((
       command: string,
       args: readonly string[],
       options: Parameters<typeof spawnSync>[2],
-    ): ReturnType<typeof spawnSync> {
+    ): ReturnType<typeof spawnSync> => {
       if (args.some((arg) => arg.startsWith("--attr-source="))) {
         return {
           status: 129,
@@ -3026,15 +3026,15 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         } as ReturnType<typeof spawnSync>;
       }
       return spawnSync(command, [...args], options);
-    }
+    }) as typeof spawnSync;
 
     it("detects supported --attr-source deterministically with one harmless probe", () => {
       const calls: string[][] = [];
       const supported = gitSupportsAttrSource("HEAD", {
-        spawnImpl: (_command, args) => {
+        spawnImpl: ((_command: string, args: readonly string[]) => {
           calls.push([...args]);
           return { status: 0, stdout: "", stderr: "" } as ReturnType<typeof spawnSync>;
-        },
+        }) as typeof spawnSync,
       });
       expect(supported).toBe(true);
       expect(calls).toEqual([
@@ -3045,14 +3045,14 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     it("detects unsupported --attr-source deterministically with one harmless probe", () => {
       const calls: string[][] = [];
       const supported = gitSupportsAttrSource("HEAD", {
-        spawnImpl: (_command, args) => {
+        spawnImpl: ((_command: string, args: readonly string[]) => {
           calls.push([...args]);
           return {
             status: 129,
             stdout: "",
             stderr: "unknown option: attr-source",
           } as ReturnType<typeof spawnSync>;
-        },
+        }) as typeof spawnSync,
       });
       expect(supported).toBe(false);
       expect(calls).toHaveLength(1);
