@@ -554,7 +554,7 @@ export function checkOperationalDocContracts(root, options = {}) {
 
 // Preserve filename and abbreviation dots, but stop at actual sentence/paragraph ends.
 function sentences(text) {
-  const rendered = text.replace(/(?<!\n)\n(?![ \t]*\n)/g, ' ');
+  const rendered = text.replace(/\r\n?/g, '\n').replace(/(?<!\n)\n(?![ \t]*\n)/g, ' ');
   const result = []; let start = 0, index = 0;
   const endAt = (end) => { result.push(rendered.slice(start, end)); start = end; };
   while (index < rendered.length) {
@@ -562,11 +562,11 @@ function sentences(text) {
     if (rendered[index] === '?' || rendered[index] === '!') { endAt(index + 1); index += 1; continue; }
     if (rendered[index] !== '.') { index += 1; continue; }
     let runEnd = index + 1; while (rendered[runEnd] === '.') runEnd += 1;
-    if (runEnd === index + 1 && runEnd < rendered.length && !/\s/.test(rendered[runEnd])) { const closer = rendered.slice(runEnd).match(/^["'”’)}\]]+/u); if (!closer) { index = runEnd; continue; } const after = runEnd + closer[0].length, whitespace = rendered.slice(after).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[after + whitespace.length] ?? '', paragraphEnd = /\n[ \t]*\n/.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd)), continues = !paragraphEnd && /\p{Ll}/u.test(next) && abbreviation; if (!continues) endAt(after); index = after; continue; }
-    const whitespace = rendered.slice(runEnd).match(/^[ \t\n]*/)?.[0] ?? '', next = rendered[runEnd + whitespace.length] ?? '', paragraphEnd = /\n[ \t]*\n/.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
+    if (runEnd === index + 1 && /[\p{L}\p{N}]/u.test(rendered[runEnd] ?? '')) { index = runEnd; continue; }
+    const punctuation = rendered.slice(runEnd).match(/^[^\p{L}\p{N}\s]*/u)?.[0] ?? '', after = runEnd + punctuation.length, whitespace = rendered.slice(after).match(/^\s*/u)?.[0] ?? '', next = rendered[after + whitespace.length] ?? '', paragraphEnd = /\n[^\S\r\n]*\n/u.test(whitespace), abbreviation = /\b(?:e\.g|i\.e|etc|cf|vs)\.$/i.test(rendered.slice(start, runEnd));
     const continues = !paragraphEnd && /\p{Ll}/u.test(next) && (runEnd - index > 1 || abbreviation);
-    if (!continues) endAt(runEnd);
-    index = runEnd;
+    if (!continues) endAt(after);
+    index = after + whitespace.length;
   }
   result.push(rendered.slice(start)); return result;
 }
@@ -617,8 +617,8 @@ function scanOperationalDocContracts(root, readRaw) {
     if (text != null) {
       const section = text.match(/^## 5\. Public Pages\n([\s\S]*?)(?=^## 6\.)/m)?.[1] ?? '';
       if (text.includes('Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event') || /Configured in `next\.config\.ts`:\s*```javascript\s*async rewrites\(\)/.test(text)) report('inaccurate-historical-documentation', 'DOCUMENTATION.md', 'historical design is presented as current behavior');
-      const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'];
-      if (sentences(text).some((sentence) => retiredRoutes.some((route) => sentence.includes(route)) && (!/(?:removed|retired|unavailable|historical)/i.test(sentence) || /\b(?:use|configure|hit|schedule)\b/i.test(retiredRoutes.reduce((value, route) => value.replaceAll(route, ''), sentence))))) report('inaccurate-current-route', 'DOCUMENTATION.md', 'removed cron-style route is presented as current');
+      const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'], hasDisclaimer = (sentence) => [...sentence.matchAll(/\b(?:removed|retired|unavailable|historical)\b/gi)].some((match) => !/(?:\b(?:not|never|no)\b|n['’]t\b)/i.test(sentence.slice(Math.max(0, sentence.slice(0, match.index).search(/[^,;:—–]*$/)), match.index)));
+      if (sentences(text).some((sentence) => retiredRoutes.some((route) => sentence.includes(route)) && (!hasDisclaimer(sentence) || /\b(?:use|configure|hit|schedule)\b/i.test(retiredRoutes.reduce((value, route) => value.replaceAll(route, ''), sentence))))) report('inaccurate-current-route', 'DOCUMENTATION.md', 'removed cron-style route is presented as current');
       for (const match of section.matchAll(/^\|[^|]+\|\s*`(\/[^`]+)`\s*\|/gm))
         if (!existsSync(join(root, 'src/app/(public)', match[1], 'page.tsx')))
           violations.push(violation('inaccurate-public-route', 'DOCUMENTATION.md', lineAt(text, text.indexOf(match[0])), `${match[1]} has no matching public page`));
