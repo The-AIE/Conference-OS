@@ -243,29 +243,42 @@ function frontMatterEnd(lines) {
   return -1;
 }
 const HTML_BLOCK_TAGS = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
+const HTML_BLOCK_TAG = new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t/>]|$)`, 'i');
 const COMPLETE_HTML_TAG = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ "'=<>`\t]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>[ \t]*$/;
 const BLANK_HTML_BLOCK_END = /^[ \t]*$/;
 function htmlBlockEnd(line, paragraphOpen) {
   if (!/^ {0,3}</.test(line)) return null;
   const body = line.trimStart();
-  const raw = /^<(script|style)(?:[ \t>]|$)/i.exec(body);
-  if (raw) return new RegExp(`</${raw[1]}>`, 'i');
-  if (/^<(?:pre|textarea)(?:[ \t>]|$)/i.test(body)) return null;
-  if (body.startsWith('<?')) return /\?>/;
-  if (/^<![A-Z]/.test(body)) return />/;
-  if (body.startsWith('<![CDATA[')) return /\]\]>/;
-  if (new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t/>]|$)`, 'i').test(body)) return BLANK_HTML_BLOCK_END;
-  return !paragraphOpen && COMPLETE_HTML_TAG.test(line) ? BLANK_HTML_BLOCK_END : null;
+  const raw = /^<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(body);
+  if (raw) return { end: new RegExp(`</${raw[1]}>`, 'i'), attributes: /^(?:pre|textarea)$/i.test(raw[1]) };
+  if (body.startsWith('<?')) return { end: /\?>/ };
+  if (/^<![A-Z]/.test(body)) return { end: />/ };
+  if (body.startsWith('<![CDATA[')) return { end: /\]\]>/ };
+  if (HTML_BLOCK_TAG.test(body)) return { end: BLANK_HTML_BLOCK_END, blank: true, attributes: true };
+  return !paragraphOpen && COMPLETE_HTML_TAG.test(line) ? { end: BLANK_HTML_BLOCK_END, blank: true, attributes: true } : null;
 }
 
-function renderedHtmlOpening(line) {
-  let quote;
-  for (let index = line.indexOf('<') + 1; index < line.length; index += 1) {
-    if (quote) { if (line[index] === quote) quote = null; continue; }
-    if (line[index] === '"' || line[index] === "'") quote = line[index];
-    else if (line[index] === '>') return line.slice(0, index + 1).padEnd(line.length, ' ');
+function renderedHtmlTags(text, states) {
+  const output = Array(text.length).fill('\0');
+  let line = 0;
+  for (let start = 0; start < text.length; start += 1) {
+    if (text[start] === '\n') { line += 1; continue; }
+    if (text[start] !== '<' || !states[line]?.htmlAttributes || !/[A-Za-z/]/.test(text[start + 1] ?? '')) continue;
+    let quote, cursor = start + 1, tagLine = line;
+    for (; cursor < text.length; cursor += 1) {
+      const character = text[cursor];
+      if (character === '\n') { tagLine += 1; if (!states[tagLine]?.htmlAttributes) break; }
+      else if (quote) { if (character === quote) quote = null; }
+      else if (character === '"' || character === "'") quote = character;
+      else if (character === '>') {
+        for (let index = start; index <= cursor; index += 1) output[index] = text[index];
+        start = cursor;
+        line = tagLine;
+        break;
+      }
+    }
   }
-  return ' '.repeat(line.length);
+  return output.join('');
 }
 
 function parseMarkdown(text) {
@@ -289,11 +302,9 @@ function parseMarkdown(text) {
       fence = null;
     }
     if (htmlEnd) {
-      states.push({ code: false, fenced: false, html: true, listContent: stack.at(-1)?.content ?? 0 });
-      if (htmlEnd.test(raw)) htmlEnd = null;
-      paragraphOpen = false;
-      previousBlank = previousCode = false;
-      continue;
+      const htmlView = referenceLineView(raw.replace(/\r$/, ''), htmlEnd.base, htmlEnd.quoteDepth), body = htmlView.content, contained = htmlView.quoteDepth >= htmlEnd.quoteDepth && (!body.trim() || htmlEnd.base === 0 || indentationColumns(body) >= htmlEnd.base);
+      if (!contained || htmlEnd.blank && !body.trim()) htmlEnd = null;
+      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); previousCode = false; continue; }
     }
     let base = stack.at(-1)?.content ?? 0;
     let view = referenceLineView(raw.replace(/\r$/, ''), base), line = view.content;
@@ -314,8 +325,8 @@ function parseMarkdown(text) {
     }
     const blockEnd = htmlBlockEnd(line, paragraphOpen);
     if (blockEnd) {
-      states.push({ code: false, fenced: false, html: true, htmlOpening: blockEnd === BLANK_HTML_BLOCK_END, listContent: base });
-      if (!blockEnd.test(line.slice(line.indexOf('<') + 1))) htmlEnd = blockEnd;
+      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, listContent: base });
+      if (!blockEnd.end.test(line.slice(line.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
       previousBlank = previousCode = false;
       continue;
@@ -343,8 +354,8 @@ function parseMarkdown(text) {
     previousBlank = false;
     previousCode = code;
   }
-  const masked = lines.map((line, index) => states[index].htmlOpening ? renderedHtmlOpening(line) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  return { lines, states, unclosedFence: fence ? openedAt : 0, masked };
+  const masked = lines.map((line, index) => states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
+  return { lines, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 
 function classifyUrl(raw) {
@@ -460,7 +471,7 @@ export function markdownReader(readText, diagnostics) {
       const markdown = text == null ? null : parseMarkdown(text);
       if (markdown) {
         let analysis;
-        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics) });
+        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html) });
         Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
         Object.defineProperty(markdown, 'sections', { get: () => markdown.anchorAnalysis.sections });
       }

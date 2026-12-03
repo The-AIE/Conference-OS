@@ -36,6 +36,22 @@ const lineContexts = (markdown, diagnostics) => {
     records.push({ start: offset, end: offset + rawLine.length, priorActive, context, previousBlank, blockCommentStart: markdownColumns(leading) <= 3 ? contentStart + leading.length : -1 });
     offset += rawLine.length;
   }
+  let nextStructural = markdown.length, deeper = [];
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const record = records[index], { priorActive, context } = record;
+    const quotes = (context.quoted.prefix.match(/>/g) ?? []).length;
+    const body = atContentMargin(context.quoted.body, priorActive), indent = context.indent, dedented = context.quoted.body.trimStart();
+    const leftList = priorActive !== undefined && indent < priorActive;
+    const nextContext = records[index + 1]?.context ?? listContext("", context.active, record.previousBlank);
+    const nextBody = atContentMargin(nextContext.quoted.body, context.active);
+    const table = (body ?? dedented).includes("|") && (nextBody !== undefined && tableDelimiter(nextBody) || leftList && tableDelimiter(nextContext.quoted.body.trimStart()));
+    const structural = /^(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|[-+*][ \t]+|1[.)][ \t]+|>[ \t]?|(?:=+|(?:-[ \t]*)+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$|<(?:!--|\?|![A-Z]|!\[CDATA\[|\/?(?:script|pre|style|textarea)(?:[ \t>]|$)))/i.test(body ?? dedented) || table;
+    const interrupt = !context.quoted.body.trim() || structural && (body !== undefined || leftList) || leftList && /^<[A-Za-z][\w-]*(?:[ \t>]|$)/.test(dedented);
+    while (deeper.length && deeper.at(-1).quotes <= quotes) deeper.pop();
+    record.inlineBoundary = Math.min(nextStructural, deeper.length ? deeper.at(-1).start - 1 : markdown.length);
+    if (interrupt) nextStructural = record.start - 1;
+    deeper.push({ quotes, start: record.start });
+  }
   if (diagnostics) diagnostics.structureSteps = (diagnostics.structureSteps ?? 0) + records.length;
   return records;
 };
@@ -50,19 +66,7 @@ const recordAt = (records, index) => {
   return Math.max(0, records.length - 1);
 };
 const inlineBoundary = (markdown, start, records, diagnostics) => {
-  const boundary = /^(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|[-+*][ \t]+|1[.)][ \t]+|>[ \t]?|(?:=+|(?:-[ \t]*)+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$|<(?:!--|\?|![A-Z]|!\[CDATA\[|\/?(?:script|pre|style|textarea)(?:[ \t>]|$)))/i;
-  const openingIndex = recordAt(records, start), opening = records[openingIndex].context;
-  const openingQuotes = (opening.quoted.prefix.match(/>/g) ?? []).length;
-  for (let index = openingIndex + 1; index < records.length; index += 1) {
-    if (diagnostics) diagnostics.inlineSteps = (diagnostics.inlineSteps ?? 0) + 1;
-    const record = records[index], { priorActive, context } = record, quotes = (context.quoted.prefix.match(/>/g) ?? []).length, body = atContentMargin(context.quoted.body, priorActive), indent = context.indent, dedented = context.quoted.body.trimStart();
-    const leftList = priorActive !== undefined && indent < priorActive;
-    const nextContext = records[index + 1]?.context ?? listContext("", context.active, record.previousBlank), nextBody = atContentMargin(nextContext.quoted.body, context.active);
-    const table = (body ?? dedented).includes("|") && (nextBody !== undefined && tableDelimiter(nextBody) || leftList && tableDelimiter(nextContext.quoted.body.trimStart()));
-    const structural = boundary.test(body ?? dedented) || table;
-    const dedentedHtml = leftList && /^<[A-Za-z][\w-]*(?:[ \t>]|$)/.test(dedented);
-    if (!context.quoted.body.trim() || quotes > openingQuotes || structural && (body !== undefined || leftList) || dedentedHtml) return record.start - 1;
-  } return markdown.length; };
+  return records[recordAt(records, start)]?.inlineBoundary ?? markdown.length; };
 const codeEnd = (markdown, start, records, diagnostics) => {
   let open = start; while (markdown[open] === "`") open += 1;
   const length = open - start, boundary = inlineBoundary(markdown, open, records, diagnostics);
@@ -172,22 +176,23 @@ const headingSlugsFromRendered = (rendered, explicit = rendered, records) => {
   }
   return { headings, slugs };
 };
-const linkTargetsFromRendered = (visible, diagnostics, records) => {
+const linkTargetsFromRendered = (visible, diagnostics, records, explicit = visible) => {
   const targets = [];
   const add = (match, target) => targets.push({ target: target.replace(/^<|>$/g, ""), index: match.index });
   for (const match of visible.matchAll(/\[!?\[[^\]]*\]\([^)]*\)\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g)) add(match, match[1]);
   for (const match of visible.matchAll(/!?\[[^\]]*\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g)) add(match, match[1]);
   const lines = visible.match(/[^\n]*(?:\n|$)/g).filter(Boolean); let offset = 0, listIndent, previousBlank = true; for (let index = 0; index < lines.length; index += 1) { const raw = lines[index], content = raw.replace(/[\r\n]+$/, ""), context = records?.[index]?.context ?? listContext(content, listIndent, previousBlank), markerWidth = context.marker?.[0].length ?? 0, definitionBody = context.marker ? context.quoted.body.slice(markerWidth) : context.quoted.body, definition = definitionBody.match(/^([ \t]*)\[[^\]]+\]:[ \t]*(<[^>]*>|\S+)?/), indent = definition && markdownColumns(definition[1]); listIndent = context.active; previousBlank = records?.[index]?.previousBlank ?? !context.quoted.body.trim(); if (definition && (context.marker || indent <= 3 || listIndent !== undefined && indent >= listIndent && indent <= listIndent + 3)) { let target = definition[2], targetIndex = offset + context.quoted.prefix.length + markerWidth + definition.index; if (!target && lines[index + 1]) { const next = lines[index + 1].replace(/[\r\n]+$/, ""), quoted = records?.[index + 1]?.context.quoted ?? referenceLineView(next, listIndent), first = quoted.body.search(/\S|$/), continued = /^(<[^>]*>|\S+)/.exec(quoted.body.slice(first)); target = continued?.[1]; targetIndex = offset + raw.length + quoted.prefix.length + first; } if (target) add({ index: targetIndex }, target); } offset += raw.length; }
   for (const match of visible.matchAll(/<([^>\s]+)>/g)) if (/^(?:\.\.?\/|#)|\//.test(match[1])) add(match, match[1]);
-  for (const tag of htmlTags(visible)) for (const attribute of tag.text.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) add({ index: tag.index + attribute.index }, attribute[1] ?? attribute[2] ?? attribute[3]);
+  for (const tag of htmlTags(explicit)) for (const attribute of tag.text.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) add({ index: tag.index + attribute.index }, attribute[1] ?? attribute[2] ?? attribute[3]);
   const starts = [0]; for (let index = 0; index < visible.length; index += 1) if (visible[index] === "\n") starts.push(index + 1);
   let line = 0, lineLookupSteps = 0; for (const target of [...targets].sort((left, right) => left.index - right.index)) { while (line + 1 < starts.length && starts[line + 1] <= target.index) { line += 1; lineLookupSteps += 1; } target.line = line + 1; lineLookupSteps += 1; }
   if (diagnostics) { diagnostics.lineStartBuildSteps = visible.length; diagnostics.lineLookupSteps = lineLookupSteps; }
   return targets;
 };
-export function markdownAnalysis(rendered, diagnostics) {
+export function markdownAnalysis(rendered, diagnostics, explicit = rendered) {
   const inline = maskInline(rendered, diagnostics), visible = inline.visible;
-  const headings = headingSlugsFromRendered(inline.headings, visible, inline.records);
+  if (explicit !== rendered) explicit = [...visible].map((character, index) => explicit[index] === '\0' ? character : explicit[index]).join("");
+  const headings = headingSlugsFromRendered(inline.headings, explicit, inline.records);
   const sections = new Set(headings.headings.filter(({ level }) => level === 2).map(({ label }) => /^(\d+)(?:\.|[ \t])/.exec(label)?.[1]).filter(Boolean));
-  return { slugs: headings.slugs, sections, links: linkTargetsFromRendered(visible, diagnostics, inline.records) };
+  return { slugs: headings.slugs, sections, links: linkTargetsFromRendered(visible, diagnostics, inline.records, explicit) };
 }
