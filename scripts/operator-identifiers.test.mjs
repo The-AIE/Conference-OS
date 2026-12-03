@@ -9,7 +9,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
+import { resolveOperatorIdentifiers, lazyOperatorIdentifiers, loadInstallMap } from "./lib/operator-identifiers.mjs";
 
 const template = JSON.parse(readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8"));
 const KEY = "CONFERENCEOS_DATABASE_IDENTIFIERS";
@@ -133,5 +133,17 @@ test("tracked fictional example loads the fixture from an isolated tree", () => 
     assert.equal(child.status, 0, child.stderr);
   } finally {
     rmSync(isolated, { recursive: true, force: true });
+  }
+});
+
+test("lazy topology and protected reads keep separate configuration boundaries", () => {
+  assert.equal(loadInstallMap().installs["conference-os-vercel"].slug, "canonical");
+  assert.throws(() => loadInstallMap(new URL("../config/protected-database-hosts.example.json", import.meta.url)), /Install map missing installs object/);
+  for (const raw of [undefined, "{", JSON.stringify({ ...identifiers, demoPreviewProject: null })]) {
+    const map = lazyOperatorIdentifiers(template, { [KEY]: raw });
+    assert.equal(map.installs["conference-os-vercel"].slug, "canonical");
+    assert.equal(map.installs, map.installs);
+    assert.throws(() => map.installs["conference-os-demo"].neon.preview.projectId, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    if (raw?.startsWith('{"')) assert.equal(map.installs["conference-os-vercel"].neon.production.projectId, identifiers.canonicalProductionProject);
   }
 });
