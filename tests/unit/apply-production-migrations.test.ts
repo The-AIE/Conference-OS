@@ -85,7 +85,7 @@ const ATA_PROD_URL =
   `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const CANONICAL_INSTALL = DEFAULT_INSTALL;
 const CANONICAL_EXPECTED_HOST = PRODUCTION_DATABASE_HOST_MARKER;
-const SHADOW_OK_URL = "postgresql://shadow.example/db";
+const SHADOW_OK_URL = "postgresql://shadow:shadow@shadow.example/db";
 
 // Rehearsal jobs deliberately expose a live throwaway DATABASE_URL to the
 // complete unit suite. URL-policy tests must not inherit that target or any
@@ -1593,21 +1593,34 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
       })
     );
 
-    await applyProductionMigrations({
-      databaseUrl: PROD_URL,
-      expectedHost: CANONICAL_EXPECTED_HOST,
-      runCommand,
-      driftTarget: "migrations",
-      env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
-      renameLedger: async () => [],
-    });
+    const savedUser = process.env.USER;
+    const savedUsername = process.env.USERNAME;
+    delete process.env.USER;
+    delete process.env.USERNAME;
+    try {
+      await applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        driftTarget: "migrations",
+        env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
+        renameLedger: async () => [],
+      });
 
-    expect(runCommand).toHaveBeenCalledTimes(3);
-    expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
-      migrateDiffArgs("migrations"),
-      ["migrate", "deploy"],
-      migrateDiffArgs("migrations"),
-    ]);
+      expect(process.env.USER).toBeUndefined();
+      expect(process.env.USERNAME).toBeUndefined();
+      expect(runCommand).toHaveBeenCalledTimes(3);
+      expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
+        migrateDiffArgs("migrations"),
+        ["migrate", "deploy"],
+        migrateDiffArgs("migrations"),
+      ]);
+    } finally {
+      if (savedUser === undefined) delete process.env.USER;
+      else process.env.USER = savedUser;
+      if (savedUsername === undefined) delete process.env.USERNAME;
+      else process.env.USERNAME = savedUsername;
+    }
   });
 
   it("prisma migrate diff help lists --to-migrations (real CLI help, no database)", () => {
