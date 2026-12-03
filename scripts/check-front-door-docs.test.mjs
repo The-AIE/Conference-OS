@@ -104,7 +104,7 @@ test('a missing relative link fails, and the markdown still parses', () => {
 
 test('quoted sample fences cannot close an outer fence or hide later prose', () => { for (const prefix of ['', '> ']) inFixture({ 'docs/fences.md': `${prefix}\`\`\`md\n${prefix}> \`\`\`\n${prefix}[Sample](./ignored.md)\n${prefix}\`\`\`\n[Live](./missing.md)\n\`\`\`md\n[Sample](./also-ignored.md)\n\`\`\`\n` }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(result.violations.map(({ code, line }) => ({ code, line })), [{ code: 'broken-relative-link', line: 5 }]); }); });
  test('list-shaped indented code does not change the following prose base', () => { for (const [parent, indent] of [['', '    '], ['- Parent\n', '      ']]) inFixture({ 'DOCUMENTATION.md': `${parent}\n${indent}- [Sample](./ignored.md) \`scripts/ignored.mjs\`\n\n    [Live](./missing.md) \`scripts/missing.mjs\`\n`, 'scripts/existing.mjs': '' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(result.violations.map(({ code }) => code), parent ? ['broken-relative-link', 'missing-repo-path'] : []); }); });
- test('section citations use full paths and only real headings', () => { for (const heading of ['## 7. Real', '```md\n## 7. Sample\n```', '    ## 7. Indented', '<!--\n## 7. Hidden\n-->\n## 8. Other']) inFixture({ 'src/check.ts': '// docs/release-architecture/nested/plan.md §7\n', 'docs/release-architecture/nested/plan.md': heading, 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), heading.startsWith('##') ? [] : ['missing-doc-section'])); inFixture({ 'src/check.ts': '// docs/release-architecture/missing/plan.md §7\n', 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-repo-path'])); });
+ test('section citations use full paths and only real headings', () => { for (const heading of ['## 7. Real', '```md\n## 7. Sample\n```', '    ## 7. Indented', '<!--\n## 7. Hidden\n-->\n## 8. Other']) inFixture({ 'src/check.ts': '// docs/release-architecture/nested/plan.md §7\n', 'docs/release-architecture/nested/plan.md': heading, 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), heading.startsWith('##') ? [] : ['missing-doc-section'])); for (const hidden of ['<script>\n## 9. Hidden\n</script>', '<div>\n## 9. Hidden\n\n']) inFixture({ 'src/check.ts': '// docs/runbooks/plan.md §9\n', 'docs/runbooks/plan.md': hidden }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'], hidden)); inFixture({ 'src/check.ts': '// docs/runbooks/plan.md §1\n', 'docs/runbooks/plan.md': '## 1. Real\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [])); inFixture({ 'src/check.ts': '// docs/release-architecture/missing/plan.md §7\n', 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-repo-path'])); });
 test('HTML-comment headings cannot satisfy Markdown heading links', () => { for (const [file, source] of [['NOTES.md', '[hidden](docs/plan.md#7-hidden)'], ['docs/guide.md', '[hidden](./plan.md#7-hidden)']]) inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n', [file]: source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'])); inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n[see](#7-hidden)\n[rendered](#8-rendered)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])); });
 test('the production scanner uses one decoded case-folded fragment contract without slugifying authored ids', () => {
   const target = '<a id="v1.2"></a>\n## Install!\n';
@@ -209,11 +209,29 @@ test('comment openers use backslash parity and retain established masking contro
   inFixture({ 'docs/comments.md': '`<!-- <a id="fake"></a>`\n[Go](#fake)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
   inFixture({ 'docs/comments.md': 'unmatched ` tick\n[Go](#fake)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
 });
+test('only CommonMark type-2 openers begin block comments', () => {
+  for (const source of [
+    '    <!-- not a comment\n[Missing](./missing.md)\n',
+    'See `code <!--\n[Missing](./missing.md)\n',
+    'See <!-- comment\n[Missing](#missing)\n',
+  ]) inFixture({ 'docs/comment-boundary.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
+});
 test('front matter and raw HTML blocks cannot invent rendered links or anchors', () => {
   inFixture({ 'docs/metadata.md': '---\ntitle: "[Hidden](#missing)"\n---\n## Present\n[Present](#present)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
   for (const tag of ['script', 'pre', 'style', 'textarea']) inFixture({
     'docs/html-block.md': `<${tag}>\n<a id="fake"></a> [Hidden](#missing)\n</${tag}>\n[Go](#fake)\n`,
   }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], tag));
+});
+test('CommonMark type 6 and 7 HTML blocks mask headings through the ending blank line', () => {
+  for (const tag of ['div', 'details', 'h1', 'table', 'span']) inFixture({
+    'docs/html-block-heading.md': `<${tag}>\n## Fake heading\n</${tag}>\n\n[Go](#fake-heading)\n`,
+  }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], tag));
+  inFixture({
+    'docs/html-block-heading.md': '<div>\n## Fake heading\n</div>\n\n## Real heading\n[Go](#real-heading)\n',
+  }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
+  inFixture({
+    'docs/html-inline.md': 'Paragraph starts\n<span>\n## Real heading\n[Go](#real-heading)\n',
+  }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
 });
 test('fence masking and unclosed diagnostics come from the same container-aware parse', () => {
   for (const source of [

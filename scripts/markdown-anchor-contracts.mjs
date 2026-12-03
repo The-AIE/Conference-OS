@@ -94,17 +94,17 @@ const headingSlugsFromRendered = (rendered, explicit = rendered) => {
     const quotes = (nested.prefix.match(/>/g) ?? []).length;
     const relative = listIndent !== undefined && indent >= listIndent ? nested.body.slice(listIndent) : nested.body, body = nested.listed ? nested.body : relative;
     const atx = body.match(/^ {0,3}#{1,6}[ \t]+(.+)$/);
-    if (atx) { headings.push(headingLabel(atx[1])); candidate = []; candidateQuotes = undefined; candidateOutsideList = false; continue; }
+    if (atx) { headings.push({ label: headingLabel(atx[1]), level: body.match(/^ {0,3}(#+)/)[1].length }); candidate = []; candidateQuotes = undefined; candidateOutsideList = false; continue; }
     const underline = /^ {0,3}(?:=+|-+)[ \t]*$/.test(body);
     const belowListMargin = priorListIndent !== undefined && indent < priorListIndent;
-    if (underline) { if ((!belowListMargin || candidateOutsideList) && candidate.length && quotes === candidateQuotes) headings.push(candidate.join(" ")); candidate = []; candidateQuotes = undefined; candidateOutsideList = false; continue; }
+    if (underline) { if ((!belowListMargin || candidateOutsideList) && candidate.length && quotes === candidateQuotes) headings.push({ label: candidate.join(" "), level: body.trimStart()[0] === "=" ? 1 : 2 }); candidate = []; candidateQuotes = undefined; candidateOutsideList = false; continue; }
     const reference = /^ {0,3}\[[^\]]+\]:/.test(body);
     const structural = !body.trim() || nested.listed || list || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/.test(body);
     if (structural || reference || tableDelimiter(body)) { candidate = []; candidateQuotes = undefined; candidateOutsideList = false; }
     else { const leavesList = priorListIndent !== undefined && indent < priorListIndent; if (candidate.length && (quotes !== candidateQuotes || leavesList && !candidateOutsideList)) candidate = []; candidate.push(headingLabel(body.replace(/^ {0,3}/, ""))); candidateQuotes = quotes; candidateOutsideList ||= leavesList; }
   }
   for (const heading of headings) {
-    const base = githubSlug(heading); let count = seen.get(base) ?? 0, slug = count ? `${base}-${count}` : base;
+    const base = githubSlug(heading.label); let count = seen.get(base) ?? 0, slug = count ? `${base}-${count}` : base;
     while (slugs.has(slug)) { count += 1; slug = `${base}-${count}`; }
     seen.set(base, count + 1); slugs.add(slug);
   }
@@ -112,7 +112,7 @@ const headingSlugsFromRendered = (rendered, explicit = rendered) => {
     const tagName = /^<\/?([A-Za-z][\w:-]*)/.exec(tag.text)?.[1].toLowerCase();
     for (const attribute of tag.text.matchAll(/\b(id|name)[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) if (attribute[1].toLowerCase() === "id" || tagName === "a") slugs.add(normalizeAnchor(attribute[2] ?? attribute[3] ?? attribute[4]));
   }
-  return slugs;
+  return { headings, slugs };
 };
 const linkTargetsFromRendered = (visible, diagnostics) => {
   const targets = [];
@@ -129,5 +129,7 @@ const linkTargetsFromRendered = (visible, diagnostics) => {
 };
 export function markdownAnalysis(rendered, diagnostics) {
   const visible = maskInline(rendered);
-  return { slugs: headingSlugsFromRendered(rendered, visible), links: linkTargetsFromRendered(visible, diagnostics) };
+  const headings = headingSlugsFromRendered(rendered, visible);
+  const sections = new Set(headings.headings.filter(({ level }) => level === 2).map(({ label }) => /^(\d+)(?:\.|[ \t])/.exec(label)?.[1]).filter(Boolean));
+  return { slugs: headings.slugs, sections, links: linkTargetsFromRendered(visible, diagnostics) };
 }

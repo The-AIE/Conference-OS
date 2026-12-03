@@ -250,20 +250,35 @@ function frontMatterEnd(lines) {
   }
   return -1;
 }
-function htmlBlockEnd(line) {
+const HTML_BLOCK_TAGS = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
+const COMPLETE_HTML_TAG = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ "'=<>`\t]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>[ \t]*$/;
+const BLANK_HTML_BLOCK_END = /^[ \t]*$/;
+function htmlBlockEnd(line, paragraphOpen) {
   if (!/^ {0,3}</.test(line)) return null;
   const body = line.trimStart();
   const raw = /^<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(body);
   if (raw) return new RegExp(`</${raw[1]}>`, 'i');
   if (body.startsWith('<?')) return /\?>/;
   if (/^<![A-Z]/.test(body)) return />/;
-  return body.startsWith('<![CDATA[') ? /\]\]>/ : null;
+  if (body.startsWith('<![CDATA[')) return /\]\]>/;
+  if (new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t/>]|$)`, 'i').test(body)) return BLANK_HTML_BLOCK_END;
+  return !paragraphOpen && COMPLETE_HTML_TAG.test(line) ? BLANK_HTML_BLOCK_END : null;
+}
+
+function renderedHtmlOpening(line) {
+  let quote;
+  for (let index = line.indexOf('<') + 1; index < line.length; index += 1) {
+    if (quote) { if (line[index] === quote) quote = null; continue; }
+    if (line[index] === '"' || line[index] === "'") quote = line[index];
+    else if (line[index] === '>') return line.slice(0, index + 1).padEnd(line.length, ' ');
+  }
+  return ' '.repeat(line.length);
 }
 
 function parseMarkdown(text) {
   const lines = text.split('\n'), states = [], stack = [];
   const metadataEnd = frontMatterEnd(lines);
-  let previousBlank = true, previousCode = false, fence = null, comment = false, htmlEnd = null, openedAt = 0;
+  let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, comment = false, htmlEnd = null, openedAt = 0;
   for (const [lineIndex, raw] of lines.entries()) {
     if (lineIndex <= metadataEnd) {
       states.push({ code: false, fenced: false, metadata: true, listContent: 0 });
@@ -274,6 +289,7 @@ function parseMarkdown(text) {
       if (fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null) {
         states.push({ code: false, fenced: true, listContent: fence.base });
         if (closesFence(raw, fence)) fence = null;
+        paragraphOpen = false;
         previousBlank = previousCode = false;
         continue;
       }
@@ -282,12 +298,14 @@ function parseMarkdown(text) {
     if (comment) {
       states.push({ code: false, fenced: false, comment: true, listContent: stack.at(-1)?.content ?? 0 });
       if (raw.includes('-->')) comment = false;
+      paragraphOpen = false;
       previousBlank = previousCode = false;
       continue;
     }
     if (htmlEnd) {
       states.push({ code: false, fenced: false, html: true, listContent: stack.at(-1)?.content ?? 0 });
       if (htmlEnd.test(raw)) htmlEnd = null;
+      paragraphOpen = false;
       previousBlank = previousCode = false;
       continue;
     }
@@ -295,33 +313,34 @@ function parseMarkdown(text) {
     let view = referenceLineView(raw.replace(/\r$/, ''), base), line = view.content;
     if (line.trim() === '') {
       states.push({ code: false, fenced: false, listContent: base });
+      paragraphOpen = false;
       previousBlank = true; previousCode = false;
       continue;
     }
     let indent = indentationColumns(line);
-    const inlineVisible = maskInlineCode(line);
-    const commentAt = inlineVisible.indexOf('<!--');
-    if (commentAt >= 0) {
-      let backslashes = 0;
-      while (line[commentAt - backslashes - 1] === '\\') backslashes += 1;
-      if (backslashes % 2 === 0 && !line.includes('-->', commentAt + 4)) {
-        states.push({ code: false, fenced: false, comment: true, listContent: base });
-        comment = true;
-        previousBlank = previousCode = false;
-        continue;
-      }
+    // Indented code is classified before block HTML so sample openers cannot
+    // hide rendered links that follow the sample.
+    if (indent >= base + 4 && (previousBlank || previousCode)) {
+      states.push({ code: true, fenced: false, listContent: base });
+      paragraphOpen = false;
+      previousBlank = false; previousCode = true;
+      continue;
     }
-    const blockEnd = htmlBlockEnd(line);
-    if (blockEnd) {
-      states.push({ code: false, fenced: false, html: true, listContent: base });
-      if (!blockEnd.test(line.slice(line.indexOf('<') + 1))) htmlEnd = blockEnd;
+    const inlineVisible = maskInlineCode(line);
+    const commentAt = /^ {0,3}<!--/.exec(inlineVisible)?.index;
+    if (commentAt != null && !line.includes('-->', commentAt + 4)) {
+      states.push({ code: false, fenced: false, comment: true, listContent: base });
+      comment = true;
+      paragraphOpen = false;
       previousBlank = previousCode = false;
       continue;
     }
-    // An indented sample cannot create a list or change its enclosing base.
-    if (indent >= base + 4 && (previousBlank || previousCode)) {
-      states.push({ code: true, fenced: false, listContent: base });
-      previousBlank = false; previousCode = true;
+    const blockEnd = htmlBlockEnd(line, paragraphOpen);
+    if (blockEnd) {
+      states.push({ code: false, fenced: false, html: true, htmlOpening: blockEnd === BLANK_HTML_BLOCK_END, listContent: base });
+      if (!blockEnd.test(line.slice(line.indexOf('<') + 1))) htmlEnd = blockEnd;
+      paragraphOpen = false;
+      previousBlank = previousCode = false;
       continue;
     }
     const item = listItemIndent(line);
@@ -343,10 +362,11 @@ function parseMarkdown(text) {
       fence = { ...open, quoteDepth: view.quoteDepth };
       openedAt = states.length;
     }
+    paragraphOpen = !open && !code && !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[*_-][ \t]*){3,}[ \t]*$)/.test(line);
     previousBlank = false;
     previousCode = code;
   }
-  const masked = lines.map((line, index) => states[index].code || states[index].fenced || states[index].comment || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
+  const masked = lines.map((line, index) => states[index].htmlOpening ? renderedHtmlOpening(line) : states[index].code || states[index].fenced || states[index].comment || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
   return { lines, states, unclosedFence: fence ? openedAt : 0, masked };
 }
 
@@ -364,7 +384,7 @@ function maskInlineCode(line) {
     const marker = '`'.repeat(ticks);
     const close = line.indexOf(marker, index + ticks);
     if (close === -1) {
-      out += line.slice(index);
+      out += ' '.repeat(line.length - index);
       break;
     }
     out += ' '.repeat(close + ticks - index);
@@ -499,6 +519,7 @@ export function markdownReader(readText) {
         let analysis;
         Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked) });
         Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
+        Object.defineProperty(markdown, 'sections', { get: () => markdown.anchorAnalysis.sections });
       }
       cache.set(file, markdown);
     }
@@ -692,9 +713,8 @@ function checkSourceRunbookCitations(root, readMarkdown, sharedViolations, readF
         const target = readMarkdown(path);
         if (target == null) continue;
         if (citation.section) {
-          const heading = new RegExp(`^##[ \\t]+${citation.section}(?:\\.|[ \\t])`);
-          const visibleLines = target.lines.join('\n').replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ' ')).split('\n');
-          if (!visibleLines.some((line, i) => !target.states[i].fenced && !target.states[i].code && heading.test(line))) {
+          const sections = target.sections ?? target.anchorAnalysis?.sections ?? markdownAnalysis(target.masked ?? target.lines.join('\n')).sections;
+          if (!sections.has(citation.section)) {
             violations.push(violation('missing-doc-section', file, index + 1, `${path} is missing heading §${citation.section}`));
           }
         } else if (citation.anchor) {
