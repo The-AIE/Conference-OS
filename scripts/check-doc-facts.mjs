@@ -354,7 +354,10 @@ function isMeetupVercelSentence(candidate, sentences = schedulerSentences(candid
 
 function isGeneralVercelCoScheduling(candidate) {
   return schedulerSentences(candidate).some((sentence) =>
-    /^\s*[,—–-]?\s*and\s+(?:on\s+)?Vercel\s+Cron\b/i.test(sentence) &&
+    (
+      /^\s*[,—–-]?\s*and\s+(?:on\s+)?Vercel\s+Cron\b/i.test(sentence) ||
+      /^\s*Vercel\s+Cron\b.{0,40}\b(?:runs?|owns?|handles?|schedules?|triggers?)\b.{0,40}\bscheduled (?:work|jobs?)\b/i.test(sentence)
+    ) &&
     !deniesVercelScheduler(sentence)
   );
 }
