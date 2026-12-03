@@ -211,6 +211,14 @@ described. The rehearsal does that on the same throwaway branch:
    delta. An executed rollback with COUNT=0 is FAIL, not PASS. A
    non-empty captured pending set with nothing executed is FAIL, not SKIP.
    An observed delta that does not cover the captured pending set is FAIL.
+   Prisma can introspect a composite foreign key as one-to-one when only a
+   subset of its columns is unique, then reject its own output (P1012, #600).
+   Capture changes only that relation's inverse optional field to a list; it
+   preserves the scalar fields, foreign keys, and indexes. Before accepting
+   a changed capture, it requires an empty Prisma diff against the live
+   database. Unknown relation shapes remain unchanged, so parser errors
+   still fail closed. Existing captures containing this invalid shape must
+   be recreated before applying migrations.
 2. **Apply** — attest pending PR migration ledger from a trusted git
    object diff (`git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge -- prisma/migrations
    prisma/schema.prisma`), then bind overlaid bytes to the recorded PR blob OIDs,
