@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import template from '../../config/install-database-map.json';
-import example from '../../config/database-identifiers.example.json';
+import { identifiers as example } from '../fixtures/operator-identifiers.mjs';
 import { resolveOperatorIdentifiers } from '../../scripts/lib/operator-identifiers.mjs';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 
