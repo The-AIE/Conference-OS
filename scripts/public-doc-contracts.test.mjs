@@ -116,7 +116,7 @@ test("case-study removal leaves truthful generated-directory comments and no dan
 });
 test("current documentation maps same-file anchors to surviving headings", () => {
   let checked = 0;
-  for (const path of [...markdownFiles(resolve(repoRoot, "docs")), ...["README.md", "GETTING_STARTED.md", "AGENTS.md"].map((file) => resolve(repoRoot, file))]) {
+  for (const path of [...markdownFiles(repoRoot)].filter((path) => !path.includes("/node_modules/") && !path.includes("/.git/") && !path.includes("/.next/") && !path.includes("/archive/"))) {
     const markdown = readFileSync(path, "utf8"), errors = sameFileAnchorErrors(markdown);
     assert.deepEqual(errors, [], `${relative(repoRoot, path)} points to missing #${errors[0]?.anchor}`);
     checked += markdownLinkTargets(markdown).filter(({ target }) => target.startsWith("#")).length;

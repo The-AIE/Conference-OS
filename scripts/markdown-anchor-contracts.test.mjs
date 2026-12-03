@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import assert from "node:assert/strict"; import test from "node:test";
-import { githubSlug, sameFileAnchorErrors } from "./markdown-anchor-contracts.mjs";
+import { githubSlug, markdownLinkTargets, sameFileAnchorErrors } from "./markdown-anchor-contracts.mjs";
 const errors = (markdown) => sameFileAnchorErrors(markdown).map(({ anchor }) => anchor);
 const throwsMissing = (markdown, anchor = "missing") => assert.deepEqual(errors(markdown), [anchor]);
 const passes = (markdown) => assert.deepEqual(errors(markdown), []);
@@ -45,4 +45,40 @@ test("indented code masking respects paragraph and list continuation context", (
 test("code spans stop at CommonMark block boundaries", () => {
   for (const html of ["<!-- comment -->", "<script>\n</script>", "<!DOCTYPE html>", "<?xml?>", "<![CDATA[x]]>"]) throwsMissing(`see \`start\n${html}\n[Missing](#missing) \``); for (const boundary of ["***", "___", "_ _ _", "--", "---"]) throwsMissing(`see \`start\n${boundary}\n[Missing](#missing) \``);
   for (const markdown of ["Press the ` key.\n\n[Missing](#missing)", "Press the ` key.\n## Later\n`sample` and [Missing](#missing)", "see `start\n| a | b |\n| --- | --- |\n[Missing](#missing) `", ...["| --- |", "|---|", "| :--- |"].map((delimiter) => `see \`start\n| a |\n${delimiter}\n[Missing](#missing) \``), "see `start\n- [Missing](#missing) `", "see `start\n1. [Missing](#missing) `", "see `start\n> [Missing](#missing) `", "see `start\n> quote\n[Missing](#missing) `", "- outer\n    - inner\n      [Missing](#missing)"]) throwsMissing(markdown); for (const markdown of ["unmatched ` tick\n## Setup\n[Valid](#setup)", "Press the ` key.\n## `Setup`\n[Setup](#setup)", "see `start\n| a |\n| -- |\n[Missing](#missing) `", "see `start\n2. item\n[Missing](#missing) `", "see `start\n<div>\n[Missing](#missing) `"]) passes(markdown);
+});
+test("inline code masks every link-shaped construct without hiding adjacent links", () => {
+  assert.deepEqual(markdownLinkTargets("`![sample](image.svg)` then [Real](#real)").map(({ target }) => target), ["#real"]);
+  assert.deepEqual(markdownLinkTargets("`<a href=\"guide.md\">sample</a>` then [Real](#real)").map(({ target }) => target), ["#real"]);
+  passes("## Real\n`![sample](image.svg)` and `<a href=\"guide.md\">sample</a>` then [Real](#real)");
+});
+test("Setext headings join paragraph lines and do not grow from table delimiters", () => {
+  passes("Line one\nline two\n---\n[Valid](#line-one-line-two)");
+  throwsMissing("Line one\nline two\n---\n[Wrong](#line-two)", "line-two");
+  throwsMissing("| Column |\n| --- |\n---\n[Invented](#---)", "---");
+});
+test("heading HTML is stripped while explicit id and name anchors are registered", () => {
+  passes("## Use <kbd>Ctrl</kbd>\n[Keys](#use-ctrl)\n## <a id=\"x\"></a>Title\n[Title](#title)\n[Explicit](#x)\n<a name='legacy'></a>\n[Legacy](#legacy)");
+  throwsMissing("## <a id=\"x\"></a>Title\n[Missing](#absent)", "absent");
+});
+test("nested-image links and list-context definitions are scanned", () => {
+  throwsMissing("[![badge](img.svg)](#gone)", "gone");
+  passes("## Here\n[![badge](img.svg)](#here)");
+  throwsMissing("- [id]: #missing", "missing");
+  passes("## Here\n- [id]: #here");
+});
+test("front matter requires metadata rather than two arbitrary thematic breaks", () => {
+  throwsMissing("---\n[Missing](#missing)\n---\n## Later", "missing");
+  passes("---\ntitle: Sample\n---\n[Hidden](#missing)\n## Present\n[Present](#present)");
+});
+test("link line lookup is linear and preserves CRLF diagnostics", () => {
+  const diagnostics = {}, markdown = Array.from({ length: 600 }, (_, index) => `[${index}](#missing-${index})\r\n`).join("");
+  const targets = markdownLinkTargets(markdown, diagnostics);
+  assert.equal(targets.length, 600); assert.equal(targets[599].line, 600);
+  assert.ok(diagnostics.lineLookupSteps <= markdown.length + targets.length, JSON.stringify(diagnostics));
+});
+test("HTML block closing tags do not depend on mutable legacy RegExp captures", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(RegExp, "$1");
+  Object.defineProperty(RegExp, "$1", { configurable: true, get() { /<(pre)>/.exec("<pre>"); return descriptor.get.call(RegExp); } });
+  try { throwsMissing("<script>\n</pre>\n## Injected\n</script>\n[Missing](#injected)", "injected"); }
+  finally { Object.defineProperty(RegExp, "$1", descriptor); }
 });

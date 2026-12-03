@@ -274,6 +274,20 @@ test('a same-file heading anchor must exist', () => {
   }
 });
 
+test('same-file anchors normalize case, punctuation, and percent encoding', () => inFixture({ 'docs/anchors.md': '## Install!\n[Case](#Install)\n[Decoded](#Install%21)\n[Missing](#Install-later)\n' }, (root) => {
+  const violations = checkRepositoryMarkdownLinks(root).violations.filter(({ file }) => file === 'docs/anchors.md');
+  assert.deepEqual(violations.map(({ detail }) => detail), ['missing heading #Install-later']);
+}));
+
+test('repository Markdown inventory covers root, plugins, and agent skills', () => {
+  const areas = ['FEATURES.md', 'plugins/example/README.md', '.agents/skills/example/SKILL.md'];
+  inFixture(Object.fromEntries(areas.map((file) => [file, '## Present\n[Valid](#present)\n[Missing](#missing)\n'])), (root) => {
+    const findings = checkRepositoryMarkdownLinks(root).violations.filter(({ detail }) => detail === 'missing heading #missing');
+    assert.deepEqual(findings.map(({ file }) => file).sort(), [...areas].sort());
+  });
+  inFixture(Object.fromEntries(areas.map((file) => [file, '## Present\n[Valid](#present)\n'])), (root) => assert.deepEqual(checkRepositoryMarkdownLinks(root).violations, []));
+});
+
 test('ATX and Setext fragments require paragraph heading text', () => inFixture({ 'docs/headings.md': '   ## Real heading\nSetup\n=====\n- missing\n---\n[Real](#real-heading)\n[Setup](#setup)\n[Missing](#missing)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])));
 test('GitHub fragments preserve repeated hyphens and underscores', () => inFixture({ 'docs/headings.md': '## A--B_C\n[Valid](#a--b_c)\n[Collapsed](#a-bc)\n[Encoded](#a%2D%2Db_c)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])));
 test('reference definitions allow three spaces and open-list indentation', () => inFixture({ 'docs/refs.md': '[zero]: ./missing-zero.md\n   [three]: ./missing-three.md\n- item\n\n  [list]: ./missing-list.md\n' }, (root) => assert.equal(codes(checkRepositoryMarkdownLinks(root)).filter((code) => code === 'broken-relative-link').length, 3)));
