@@ -155,7 +155,9 @@ jobs:
       - name: Typecheck
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
-        timeout-minutes: 5
+        # 10m leaves conservative headroom above the reviewed 6m case while
+        # retaining a finite hung-step bound.
+        timeout-minutes: 10
         run: npm run typecheck:ci
       # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
       # this vitest step (~12 min of the job); tests/**-only diffs run the
@@ -175,7 +177,9 @@ jobs:
         run: node scripts/quality-fast-lane.mjs
       - name: Unit + spec tests
         if: steps.fast_lane.outputs.lane == 'full' || steps.fast_lane.outputs.lane == ''
-        timeout-minutes: 20
+        # 25m admits the reviewed 21m growth case while the 30m aggregate cap
+        # remains the final backstop for this job.
+        timeout-minutes: 25
         run: npx vitest run --reporter=verbose
       - name: Unit + spec tests (tests-only lane)
         if: steps.fast_lane.outputs.lane == 'tests-only'
