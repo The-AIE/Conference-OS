@@ -121,35 +121,12 @@ test('middleware route corrections survive parenthesized dotted source paths', (
 });
 
 test('Grok middleware regressions bind protection and negation to the retired path', () => {
-  const claims = [
-    'Middleware protects routes in src/middleware.ts including /admin.',
-    'Middleware protects (`src/middleware.ts`) `/admin`.',
-    'Middleware protects, see src/middleware.ts, `/admin`.',
-    'Middleware in src/middleware.ts protects /admin.',
-    'Middleware in `src/middleware.ts` protects `/admin`.',
-    'Middleware, see src/middleware.ts, protects /admin.',
-    'Middleware (`src/middleware.ts`) (`src/lib/middleware/routes.ts`) protects `/admin`.',
-    'Middleware does not protect `/speaker` and protects `/admin`.',
-    'Middleware does not protect `/organizer/admin` but protects `/admin`.',
-    'Middleware never protects `/organizer/admin` but protects `/admin`.',
-    'Middleware (`src/middleware.ts`) protects `/admin`.',
-  ];
+  const claims = ['Middleware protects routes in src/middleware.ts including /admin.', 'Middleware protects (`src/middleware.ts`) `/admin`.', 'Middleware protects, see src/middleware.ts, `/admin`.', 'Middleware in src/middleware.ts protects /admin.', 'Middleware in `src/middleware.ts` protects `/admin`.', 'Middleware, see src/middleware.ts, protects /admin.', 'Middleware (`src/middleware.ts`) (`src/lib/middleware/routes.ts`) protects `/admin`.', 'Middleware protects `/admin/.`', 'Middleware protects `/admin/(.*)`.', 'Middleware protects `/admin/(.*)`, `/speaker`, and `/sponsor`.', 'Middleware protects `/admin/*`.', 'Middleware protects `/admin/settings`.', 'Middleware protects `/admin/:path*`.', 'Middleware protects `/admin(.*)`.', 'Middleware protects `/admin`.', 'Middleware protects `/admin` redirects to `/organizer`.', 'Middleware protects the `/admin` page path redirects to `/organizer`.', 'Middleware protects the `/admin` page path redirects guests.', 'Middleware protects `/admin`, which redirects to `/organizer`.', 'Middleware protects\nthe routes in src/middleware.ts including /admin.', 'Middleware protects\n(`src/middleware.ts`) `/admin`.', 'The `/admin` page path is protected by the app middleware.', 'The `/admin` page path is protected by Clerk middleware.', 'Middleware is protecting `/admin`.', 'Protected by middleware: `/admin`.', 'Middleware does not protect `/speaker` and protects `/admin`.', 'Middleware does not protect `/organizer/admin` but protects `/admin`.', 'Middleware never protects `/organizer/admin` but protects `/admin`.', 'Middleware (`src/middleware.ts`) protects `/admin`.'];
   for (const claim of claims) {
     assert.equal(scanText(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
   }
 
-  const truths = [
-    'Middleware protects `/organizer` while `/admin` 308-redirects `/organizer`.',
-    'Middleware protects `/organizer` but `/admin` redirects it.',
-    'Middleware protects `/organizer` and `/admin` redirects `/organizer`.',
-    'Middleware protects `/organizer/admin`.',
-    'Middleware protects `/api/admin`.',
-    'Middleware protects `/organizer`, and `/admin` 308-redirects to it.',
-    'Middleware (`src/middleware.ts`) does not protect `/admin`.',
-    'Middleware (`src/middleware.ts`) no longer protects `/admin`.',
-    'Middleware (`src/middleware.ts`) never protects `/admin`.',
-    'Middleware (`src/middleware.ts`) protects `/organizer`, not `/admin`.',
-  ];
+  const truths = ['Middleware protects `/organizer`. retired `/admin` route was removed.', 'Middleware protects `/organizer`. Documentation no longer lists `/admin`.', 'Middleware protects `/organizer` while `/admin` 308-redirects to `/organizer`.', 'Middleware protects `/organizer` but `/admin` redirects to it.', 'Middleware protects `/organizer` and `/admin` redirects to `/organizer`.', 'Middleware protects `/organizer`, and `/admin` 308-redirects to it.', 'Middleware protects `/organizer/admin`.', 'Middleware protects `/organizer/admin/`.', 'Middleware protects `/api/admin`.', 'Middleware protects `/api/admin/`.', 'The `/admin` page path is not protected by middleware.', 'Middleware doesn’t protect `/admin`.', 'Middleware will not protect `/admin`.', 'Middleware does not (`src/middleware.ts`) protect `/admin`.', 'Middleware does not, see src/middleware.ts, protect `/admin`.', 'Middleware protects `/organizer`, not the `/admin` page.', "Middleware doesn't protect `/admin`.", 'Middleware (`src/middleware.ts`) does not protect `/admin`.', 'Middleware (`src/middleware.ts`) no longer protects `/admin`.', 'Middleware (`src/middleware.ts`) never protects `/admin`.', 'Middleware (`src/middleware.ts`) protects `/organizer`, not `/admin`.'];
   for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });
 
@@ -365,38 +342,12 @@ test('sold-counter facts reject retired checkout and refund wording without flag
 });
 
 test('Grok sold-counter regressions scope mutations and exemptions by clause', () => {
-  const claims = [
-    'checkout incremented TicketType.sold',
-    'a refund decremented the ticket sold count',
-    'increments the TicketType.sold field',
-    'increments TicketType["sold"]',
-    "increments TicketType['sold']",
-    'checkout increments TicketType?.sold',
-    'checkout increments TicketType . sold',
-    "increments the ticket's sold count",
-    'a refund decrements the sold counter on the ticket',
-    'checkout increments TicketType.sold',
-    'Checkout increments ticket `sold` counts.',
-    'increments ticket (`sold`) count',
-    '| `checkout.session.completed` | Confirms registration, sets `stripePaymentId`, increments ticket `sold` count, tracks discount code usage. |',
-    '| `charge.refunded` | Cancels registration, decrements ticket `sold` count. |',
-    'does not increment ticket sold count, but checkout increments TicketType.sold',
-    'sold is not incremented on purchase, but checkout increments TicketType.sold',
-  ];
+  const claims = ['checkout incremented TicketType.sold', 'a refund decremented the ticket sold count', 'increments the TicketType.sold field', 'increments TicketType["sold"]', "increments TicketType['sold']", 'checkout increments TicketType?.sold', 'checkout increments TicketType . sold', "increments the ticket's sold count", 'a refund decrements the sold counter on the ticket', 'increments a TicketType.sold field', 'Checkout increments the stored TicketType.sold value.', 'checkout increments our TicketType.sold', 'checkout increments each TicketType.sold field', 'a refund decremented that ticket sold count', 'A refund decrements the corresponding ticket sold count.', 'increments TicketType?.["sold"]', 'checkout increments TicketType.sold', 'Checkout increments ticket `sold` counts.', 'increments ticket (`sold`) count', '| `checkout.session.completed` | Confirms registration, sets `stripePaymentId`, increments ticket `sold` count, tracks discount code usage. |', '| `charge.refunded` | Cancels registration, decrements ticket `sold` count. |', 'does not increment ticket sold count, but checkout increments TicketType.sold', 'checkout doesn’t increment ticket sold count, but checkout increments TicketType.sold', 'sold is not incremented on purchase, but checkout increments TicketType.sold', "`sold` isn't incremented on purchase, but checkout increments TicketType.sold", 'The `sold` counter is\nincremented on purchase.', 'checkout increments\nTicketType.sold'];
   for (const claim of claims) {
     assert.equal(scanText(claim)[0]?.ruleId, 'schema-sold-counter', claim);
   }
 
-  const truths = [
-    'never increments TicketType.sold',
-    'never decrements TicketType.sold',
-    'never increments the ticket sold count',
-    'Eventbrite import increments TicketType.sold',
-    'The Eventbrite importer increments TicketType.sold to record occupancy.',
-    'does not increment ticket `sold` count',
-    '| `sold` | Int | Default `0`; records imported Eventbrite occupancy |',
-    '`sold` is not incremented on purchase',
-  ];
+  const truths = ['never increments TicketType.sold', 'never decrements TicketType.sold', 'never increments the ticket sold count', 'never increments\nTicketType.sold', 'Eventbrite import increments TicketType.sold', 'The Eventbrite importer increments TicketType.sold to record occupancy.', 'The Eventbrite importer increments\nTicketType.sold to record occupancy.', 'checkout doesn’t increment TicketType.sold', "`sold` isn't incremented on purchase", "checkout doesn't increment TicketType.sold", '`sold` is not incremented on purchase', 'does not increment ticket `sold` count', '| `sold` | Int | Default `0`; records imported Eventbrite occupancy |'];
   for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
 });
 
