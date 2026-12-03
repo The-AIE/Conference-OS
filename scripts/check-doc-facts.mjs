@@ -201,7 +201,46 @@ export function isExempt(line) {
 }
 
 export function matchesRule(rule, current, next, nextExempt) {
-  const normalize = (candidate) => rule.clauseScoped ? candidate.replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2').replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2') : candidate.replace(/\*\*|__/g, ''); const splitClauses = (candidate) => { const split = normalize(candidate).replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f').replace(/\s+(?:and|but)\s+/gi, '\u001f').split('\u001f').map((clause) => clause.trim().replace(/^(?:and|but)\s+/i, '')).filter(Boolean); for (let index = 0; index < split.length - 1; index += 1) if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(split[index]) && /^(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(split[index + 1])) split.splice(index, 2, `${split[index]} and ${split[index + 1]}`); return split; }; const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate]; const lineClauses = (candidate) => { if (!rule.clauseScoped) return [candidate]; let meetupSeen = false; return splitClauses(candidate).map((clause) => { const normalized = normalize(clause).trim(); const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized); const inheritsMeetup = meetupSeen && /^(?:is\b|isn['’]t\b|also\s+(?:(?:not\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b)|(?:not\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b)/i.test(normalized); if (hasMeetup) meetupSeen = true; return inheritsMeetup ? `Meetup sync ${clause}` : clause; }); };
+  const normalize = (candidate) => {
+    if (!rule.clauseScoped) return candidate.replace(/\*\*|__/g, '');
+    let rendered = candidate;
+    let previous;
+    do {
+      previous = rendered;
+      rendered = rendered
+        .replace(/<(em|strong|del|code)\b[^>]*>(.*?)<\/\1>/gi, '$2')
+        .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+        .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
+        .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
+        .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+    } while (rendered !== previous);
+    return rendered;
+  };
+  const splitClauses = (candidate) => {
+    const split = normalize(candidate)
+      .replace(/\s+(?:and|but)\s*,\s*/gi, '\u001f')
+      .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
+      .replace(/\s+(?:and|but)\s+/gi, '\u001f')
+      .split('\u001f')
+      .map((clause) => clause.trim().replace(/^(?:and|but)\s+/i, '').replace(/\)(?=[.!?]*$)/g, '').trim())
+      .filter(Boolean);
+    for (let index = 0; index < split.length - 1; index += 1) {
+      if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(split[index]) && /^(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(split[index + 1])) split.splice(index, 2, `${split[index]} and ${split[index + 1]}`);
+    }
+    return split;
+  };
+  const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
+  const lineClauses = (candidate) => {
+    if (!rule.clauseScoped) return [candidate];
+    let meetupSeen = false;
+    return splitClauses(candidate).map((clause) => {
+      const normalized = normalize(clause).trim();
+      const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
+      const inheritsMeetup = meetupSeen && /^(?:is(?:\s+not|n['’]t)?\s+(?:also\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b|also\s+(?:(?:not\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b)|(?:not\s+)?(?:(?:a|the)\s+)?daily\s+Inngest\b)/i.test(normalized);
+      if (hasMeetup) meetupSeen = true;
+      return inheritsMeetup ? `Meetup sync ${clause}` : clause;
+    });
+  };
   const violates = (candidate) => lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
   if (violates(current)) return true;
   if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
