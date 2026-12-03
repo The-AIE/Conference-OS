@@ -19,7 +19,7 @@
 > schedules authenticated `GET /api/meetup/sync` and
 > `GET /api/meetup/recordings-sync` jobs guarded by `CRON_SECRET`.
 > - Its historical cron inventory is stale. The live `vercel.json` entries are
->   the two Meetup sync routes above; other scheduled work runs on Inngest.
+>   the two Vercel Cron Meetup sync routes above; other scheduled work runs on Inngest.
 > - Its env table lists variables absent from `.env.example`, including
 >   `API_SECRET_KEY`, a variable that does not exist in any source file.
 > - Covers 29 of 123 Prisma models and 21 of 57 enums.
@@ -123,7 +123,7 @@ conference-os/
     schema.prisma          # Single schema file with all models
   src/
     app/
-      (admin)/admin/       # Protected admin panel (Clerk auth required)
+      (admin)/organizer/   # Protected organizer panel (Clerk auth required)
       (portals)/
         speaker/[slug]/    # Speaker portal
         sponsor/[slug]/    # Sponsor portal
@@ -169,7 +169,7 @@ Next.js route groups (parenthesized folder names) organize the app without affec
 ### Authentication Flow
 
 1. **Browser sessions** -- Clerk handles sign-in/sign-up. Middleware (`src/middleware.ts`) protects `/admin`, `/speaker`, and `/sponsor` routes. Public routes and API routes are explicitly excluded from Clerk protection.
-2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. The token is SHA-256 hashed and matched against the `ApiKey` table. Scopes are checked per-endpoint.
+2. **REST API** -- Every `/api/v1/*` endpoint validates a Bearer token via `validateApiKey()`. Its prefix narrows the active-key candidates, then bcrypt verifies the token against `ApiKey.keyHash`. Scopes are checked per-endpoint.
 3. **Scheduled work** -- Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`; both routes authenticate with `CRON_SECRET`. Inngest invokes the remaining scheduled and background functions through the Inngest route.
 4. **Stripe webhooks** -- Signature verification using `stripe.webhooks.constructEvent`.
 
@@ -323,13 +323,13 @@ Defines a class of ticket for an event.
 | `description` | String? | |
 | `price` | Int | In cents |
 | `quantity` | Int | Total available |
-| `sold` | Int | Default `0`, incremented on purchase |
+| `sold` | Int | Default `0`; records imported Eventbrite occupancy |
 | `isScholarship` | Boolean | Scholarship ticket type |
 | `isComped` | Boolean | Complimentary ticket |
 | `isVirtual` | Boolean | Virtual-only ticket |
 | `saleStartsAt` | DateTime? | |
 | `saleEndsAt` | DateTime? | |
-| `espTagId` | String? | Tag applied in ESP on purchase |
+| `espTagId` | String? | ESP segment identifier |
 
 #### Registration
 An individual attendee registration.
@@ -381,9 +381,9 @@ An individual attendee registration.
 | `linkedinUrl`, `xHandle` | String? | |
 | `referredBy` | String? | |
 | `status` | ScholarshipStatus | Default `PENDING` |
-| `reviewedBy` | String? | Clerk user ID of reviewer |
+| `reviewedBy` | String? | Optional legacy field; current approve and deny writers leave it unset |
 | `reviewNotes` | String? | |
-| `discountCodeId` | String? | FK to DiscountCode (assigned on approval) |
+| `discountCodeId` | String? | Optional FK to DiscountCode; current approve and deny writers leave it unset |
 
 #### CfpSubmission
 A Call for Papers submission.
@@ -551,11 +551,11 @@ Logs every ESP sync attempt.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String | FK to Event |
 | `provider` | EspProvider | |
-| `direction` | String | `"push"` or `"pull"` |
-| `recordType` | String | e.g. `"registration"` |
+| `direction` | String | `"OUTBOUND"` or `"INBOUND"` |
+| `recordType` | String | e.g. `"REGISTRATION"` or `"VIRTUAL_REGISTRATION"` |
 | `recordId` | String | |
 | `espContactId` | String? | External ID in ESP |
-| `status` | String | `"success"` or `"failed"` |
+| `status` | String | `"SUCCESS"` or `"FAILED"` |
 | `errorMessage` | String? | |
 
 #### PromoterReport
@@ -619,7 +619,7 @@ API keys for REST endpoint access.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String? | Null = access all events |
 | `name` | String | Human-readable label |
-| `keyHash` | String | SHA-256 hash (unique) |
+| `keyHash` | String | bcrypt hash (unique) |
 | `keyPrefix` | String | First 12 chars for identification |
 | `scopes` | String[] | List of granted scopes |
 | `lastUsedAt` | DateTime? | |
@@ -794,8 +794,8 @@ All `/api/v1/*` endpoints use Bearer token authentication. The system is defined
 
 **How it works**:
 1. Extract the token from the `Authorization: Bearer <token>` header.
-2. SHA-256 hash the token.
-3. Look up the hash in the `ApiKey` table.
+2. Use the token prefix to select active candidate keys.
+3. Verify the token against each candidate's bcrypt `keyHash`.
 4. Check `isActive`, expiration, and required scope.
 5. Update `lastUsedAt` on successful use.
 
@@ -1764,13 +1764,13 @@ Conference OS employs defense in depth across multiple layers:
 
 1. **Authentication layer** -- Clerk handles user identity. Protected routes enforce sign-in via middleware.
 2. **Authorization layer** -- Role-based access control via `requireRole()`. Every server action checks the caller's role.
-3. **API layer** -- Scoped API keys with SHA-256 hashing. Keys are event-scoped to prevent cross-tenant access.
+3. **API layer** -- Scoped API keys with bcrypt hashing. Keys are event-scoped to prevent cross-tenant access.
 4. **Webhook and job layer** -- Stripe webhooks use signature verification. Vercel Cron invokes `/api/meetup/sync` and `/api/meetup/recordings-sync`, which authenticate with `CRON_SECRET`; Inngest owns the remaining scheduled and background invocation.
 5. **Data layer** -- Event-scoped queries ensure users only access their own data. API key event scoping is enforced at the query level.
 
 ### API Key Management
 
-- **Generation**: Keys are generated as `cos_<64 hex random bytes>`. Only the SHA-256 hash is stored in the database. The raw key is shown exactly once when created.
+- **Generation**: Keys are generated from cryptographically random bytes with a `cos_` prefix. Only the bcrypt hash is stored in the database. The raw key is shown exactly once when created.
 - **Prefix storage**: The first 12 characters are stored as `keyPrefix` for human identification without exposing the full key.
 - **Scoping**: Keys can be scoped to a single event (`eventId` set) or global (`eventId: null`).
 - **Expiration**: Optional `expiresAt` field. Expired keys are rejected at validation time.
