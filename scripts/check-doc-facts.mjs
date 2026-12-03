@@ -208,30 +208,42 @@ export function matchesRule(rule, current, next, nextExempt) {
     do {
       previous = rendered;
       rendered = rendered
-        .replace(/<br\s*\/?>/gi, ' ')
-        .replace(/<\/?(?:a|b|i|s|em|strong|del|code)\b[^>]*>/gi, '')
-        .replace(/&(?:nbsp|#160|#x0*a0);/gi, ' ')
+        .replace(/<br\b[^>]*>/gi, ' ')
+        .replace(/<\/?(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
+        .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
         .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
         .replace(/\[([^\]\n]+)](?![([])/g, '$1')
         .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
         .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
     } while (rendered !== previous);
-    return rendered;
+    return rendered.replace(/\s+/g, ' ');
   };
   const splitClauses = (candidate) => {
-    const split = normalize(candidate)
-      .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
-      .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
-      .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
-      .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
-      .split('\u001f')
-      .map((clause) => clause.trim().replace(/\)(?=[.!?]*$)/g, '').trim())
-      .filter(Boolean);
-    for (let index = 0; index < split.length - 1; index += 1) {
-      if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(split[index]) && /^and,?\s+(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(split[index + 1])) split.splice(index, 2, `${split[index]} ${split[index + 1]}`);
-    }
-    return split.map((clause) => clause.replace(/^(?:and|but),?\s+/i, ''));
+    const normalized = normalize(candidate);
+    let withoutAppositives = normalized;
+    let previous;
+    do {
+      previous = withoutAppositives;
+      withoutAppositives = withoutAppositives
+        .replace(/\((?!\s*(?:and|but)\b)[^()]*\)/gi, ' ')
+        .replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' ');
+    } while (withoutAppositives !== previous);
+    const split = (rendered) => {
+      const parts = rendered
+        .replace(/\s+(and|but)\s*,\s*/gi, '\u001f$1 ')
+        .replace(/\((and|but)\s*,\s*/gi, '\u001f$1 ')
+        .replace(/(?<=[.;!?])(?:\s+|$)|(?<=:)\s+|(?:,|\()\s*|(?:[–—]|\s-\s*)\s*|\s+\/\s+|\|/g, '\u001f')
+        .replace(/\s+(and|but)\s+/gi, '\u001f$1 ')
+        .split('\u001f')
+        .map((clause) => clause.trim().replace(/\)(?=[.!?]*$)/g, '').trim())
+        .filter(Boolean);
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        if (/^scheduled (?:work|jobs?) (?:runs?|is run) (?:on|through|by) Inngest[.:]?$/i.test(parts[index]) && /^and,?\s+(?:on )?Vercel Cron(?: for Meetup sync)?\.?$/i.test(parts[index + 1])) parts.splice(index, 2, `${parts[index]} ${parts[index + 1]}`);
+      }
+      return parts.map((clause) => clause.replace(/^(?:and|but),?\s+/i, ''));
+    };
+    return [...new Set([normalized, withoutAppositives].flatMap(split))];
   };
   const clauses = (candidate) => rule.clauseScoped ? splitClauses(candidate) : [candidate];
   const lineClauses = (candidate) => {
@@ -240,7 +252,7 @@ export function matchesRule(rule, current, next, nextExempt) {
     return splitClauses(candidate).map((clause) => {
       const normalized = normalize(clause).trim();
       const hasMeetup = /\b(?:Meetup sync|meetup\/sync)\b/i.test(normalized);
-      const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+also)?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
+      const inheritsMeetup = meetupSeen && /^(?:(?:is(?:\s+not|n['’]t)?)(?:\s+(?:also|still|currently))?|also(?:\s+not)?|not)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(normalized);
       if (hasMeetup) meetupSeen = true;
       return inheritsMeetup ? `Meetup sync ${clause}` : clause;
     });
