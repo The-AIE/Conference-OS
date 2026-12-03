@@ -455,9 +455,8 @@ earlier versions of this guide **do not exist** — do not build against them.
 4. Set up your custom domain
 5. Configure Stripe webhook for your production URL
 6. Vercel builds via `scripts/build.mjs`, which applies committed Prisma
-   migrations with `migrate deploy` before `next build`. Vercel Cron triggers
-   `/api/meetup/sync` and `/api/meetup/recordings-sync`; Inngest owns the other
-   scheduled jobs.
+   migrations with `migrate deploy` before `next build`. `vercel.json` is the
+   Vercel Cron inventory; Inngest owns the other scheduled jobs.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
 [docs/runbooks/production-setup.md](docs/runbooks/production-setup.md) for the

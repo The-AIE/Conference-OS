@@ -5,12 +5,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DOCUMENTATION_RULES, formatSuccessMessage, readOptionalText, scanText, isExempt, RULES } from './check-doc-facts.mjs';
+import { formatSuccessMessage, readOptionalText, scanText, isExempt, RULES } from './check-doc-facts.mjs';
 
-test('legacy documentation rules reject every retired claim shape', () => { const cases = [['Admin pages live under `src/app/(admin)/admin/`.', 'documentation-admin-tree'], ['Admin pages live under `(admin)/admin/`.', 'documentation-admin-tree'], ['Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'documentation-middleware-routes'], ['Middleware guards `/admin`, `/speaker`, and `/sponsor` routes.', 'documentation-middleware-routes'], ['`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'documentation-middleware-routes'], ['Middleware protects\nthe `/admin` page path.', 'documentation-middleware-routes'], ['Middleware protects the `/admin` page path; this note does not protect unrelated text.', 'documentation-middleware-routes'], ['The `/admin` page path is protected by middleware.', 'documentation-middleware-routes'], ['**Relations**: Event has many `NetworkingProfile` records.', 'documentation-networking-profile']]; for (const [claim, ruleId] of cases) assert.equal(scanText(claim, DOCUMENTATION_RULES, { honorExemptions: false })[0]?.ruleId, ruleId, claim); for (const truth of ['The organizer lives at `src/app/(admin)/organizer/`.', 'Middleware protects `/organizer`; the `/admin` page path redirects.', 'Middleware protects `/api/admin` and `/organizer`.', 'Middleware does not protect the `/admin` page path.']) assert.equal(scanText(truth, DOCUMENTATION_RULES, { honorExemptions: false }).length, 0, truth); });
-
-test('cron ownership rejects exclusive claims without matching not, now, or known', () => {
-  const claims = ['`vercel.json` has no `crons` key.', '`vercel.json` has no\n`crons` key.', 'There are no `vercel.json` crons.', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Set CRON_SECRET next.', 'Scheduled work runs on\nInngest. Set CRON_SECRET next.', '> Scheduled work runs on\n> Inngest. set domain.', 'Scheduled work runs through **Inngest.**', 'Scheduled work runs on Inngest.\nA following line.', 'Scheduled work runs on Inngest.\n\nA line after a blank.', '```\nScheduled work runs on Inngest.\n```', 'Scheduled work runs on\nInngest, not Vercel cron.', '> Scheduled work runs on\n> Inngest, not Vercel cron.', 'Scheduled work runs through **Inngest**, not Vercel cron.']; const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Scheduled work runs on Inngest for reminders.', 'Vercel Cron triggers the two Meetup sync endpoints,\nand Inngest owns the other scheduled jobs.'];
+test('cron ownership rejects exclusive claims while allowing complete mixed-scheduler facts', () => {
+  const claims = ['`vercel.json` has no `crons` key.', '`vercel.json` has no\n`crons` key.', 'There are no `vercel.json` crons.', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Set CRON_SECRET next.', 'Scheduled work runs on\nInngest. Set CRON_SECRET next.', '> Scheduled work runs on\n> Inngest. set domain.', 'Scheduled work runs through **Inngest.**', 'Scheduled work runs on Inngest.\nA following line.', 'Scheduled work runs on Inngest.\n\nA line after a blank.', '```\nScheduled work runs on Inngest.\n```', 'Scheduled work runs on\nInngest, not Vercel cron.', '> Scheduled work runs on\n> Inngest, not Vercel cron.', 'Scheduled work runs through **Inngest**, not Vercel cron.', 'Scheduled work runs on Inngest; not Vercel Cron.', 'Scheduled work runs on Inngest: rather than Vercel Cron.']; const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Scheduled work runs on Inngest for reminders.', 'Vercel Cron triggers the two Meetup sync endpoints,\nand Inngest owns the other scheduled jobs.', 'Scheduled work runs on Inngest. Vercel Cron triggers Meetup endpoints.'];
   for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
   assert.equal(scanText('Historical: Scheduled work runs on Inngest.', RULES, { honorExemptions: false })[0]?.ruleId, 'cron-ownership'); });
 
@@ -24,6 +22,10 @@ test('cron ownership scans every document line while honoring same-line exemptio
   }
 
   assert.equal(scanText('Checklist start\nHistorical: Scheduled work runs on Inngest.\nChecklist end').length, 0);
+  assert.equal(scanText('Checklist start\nScheduled work runs on Inngest. (historical)\nChecklist end').length, 0);
+  assert.equal(scanText('Scheduled work runs on\nInngest. Superseded').length, 0);
+  assert.equal(scanText('Historical context only.\nScheduled work runs on Inngest.')[0]?.line, 2);
+  assert.equal(scanText('Scheduled work runs on Inngest.\nHistorical context only.')[0]?.line, 1);
   assert.equal(
     scanText('Historical: Scheduled work runs on Inngest.\nScheduled work runs through **Inngest**.')[0]?.line,
     2
@@ -50,12 +52,38 @@ test('cron ownership scans every document line while honoring same-line exemptio
   );
 });
 
-test('scanner configuration preserves exemptions, read failures, and complete totals', () => { assert.equal(scanText('Deprecated middleware guards `/admin`.', DOCUMENTATION_RULES).length, 0); assert.equal(scanText('Deprecated middleware guards `/admin`.', DOCUMENTATION_RULES, { honorExemptions: false })[0]?.ruleId, 'documentation-middleware-routes');
-  const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
-  assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length + DOCUMENTATION_RULES.length} rules\\b`)); });
+test('cron ownership joins only claims that start on the current line', () => {
+  const standalone = scanText('Intro\nScheduled work runs on Inngest.');
+  assert.equal(standalone.length, 1);
+  assert.deepEqual(standalone.map(({ line, text }) => ({ line, text })), [
+    { line: 2, text: 'Scheduled work runs on Inngest.' },
+  ]);
 
-test('legacy schema subset identifies security scope, ownership, and deprecated fields', () => { const docs = readOptionalText(new URL('../DOCUMENTATION.md', import.meta.url));
-  assert.equal(docs, null, 'the legacy root reference must stay removed'); });
+  const continued = scanText('Scheduled work runs on\nInngest.');
+  assert.equal(continued.length, 1);
+  assert.equal(continued[0].line, 1);
+});
+
+test('scanner configuration preserves read failures and reports the live rule total', () => {
+  const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
+  assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length} rules\\b`)); });
+
+test('public schema facts reject stale values and allow current descriptions', () => {
+  const claims = [
+    ['`keyHash` uses SHA-256.', 'schema-key-hash-sha256'],
+    ['The `sold` counter is incremented on purchase.', 'schema-sold-counter'],
+    ['ESP `direction` is `push` or `pull`; `status` is `success` or `failed`.', 'schema-lowercase-esp-values'],
+    ['`reviewedBy` stores the Clerk user ID of the reviewer.', 'schema-reviewed-by-clerk'],
+  ];
+  for (const [claim, ruleId] of claims) assert.equal(scanText(claim)[0]?.ruleId, ruleId, claim);
+
+  for (const truth of [
+    '`keyHash` stores a bcrypt hash.',
+    'The `sold` field records Eventbrite occupancy.',
+    'ESP `direction` is `PUSH` or `PULL`; `status` is `SUCCESS` or `FAILED`.',
+    '`reviewedBy` stores the organizer database user ID.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
 
 test('flags the retired db push apply path', () => {
   const v = scanText('Schema ships via `prisma db push` inside the Vercel build.');

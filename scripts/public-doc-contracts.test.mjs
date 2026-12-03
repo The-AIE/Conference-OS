@@ -22,6 +22,10 @@ const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
+const cronEntryIsPresent = (text, { path, schedule }) => {
+  const pathIndex = text.indexOf(path);
+  return pathIndex >= 0 && text.indexOf(schedule, pathIndex + path.length) >= 0;
+};
 
 test("human documentation goals have unique, truthful destinations", () => {
   const index = read("docs/README.md");
@@ -119,8 +123,15 @@ test("durable job inventory names every configured Vercel cron", () => {
 
   assert.ok(cronRow, "durable job inventory is missing its Vercel Cron row");
   for (const { path, schedule } of configuredCrons) {
-    assert.match(cronRow, new RegExp(`\\${path}.*${schedule.replaceAll("*", "\\*")}`), `${path} and its schedule are absent from the inventory`);
+    assert.equal(cronEntryIsPresent(cronRow, { path, schedule }), true, `${path} and its schedule are absent from the inventory`);
   }
+});
+
+test("Vercel cron inventory compares configured paths and schedules literally", () => {
+  const fixture = "api/no-leading/slash => 1 2 * * *; /api/a.+(b) => 3 4 * * *";
+  assert.equal(cronEntryIsPresent(fixture, { path: "api/no-leading/slash", schedule: "1 2 * * *" }), true);
+  assert.equal(cronEntryIsPresent(fixture, { path: "/api/a.+(b)", schedule: "3 4 * * *" }), true);
+  assert.equal(cronEntryIsPresent("/api/axxxb => 3 4 * * *", { path: "/api/a.+(b)", schedule: "3 4 * * *" }), false);
 });
 
 test("the case-study map contains only anchors backed by surviving headings", () => {
