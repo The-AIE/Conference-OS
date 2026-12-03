@@ -558,15 +558,13 @@ export function checkOperationalDocContracts(root, options = {}) {
 // Preserve filename and abbreviation dots, but stop at actual sentence/paragraph ends.
 function sentences(text) {
   const rendered = text.replace(/(?<!\n)\n(?![ \t]*\n)/g, ' ');
-  const boundaries = rendered.replace(/\b(?:e\.g|i\.e)\./gi, (word) => word.replaceAll('.', '_'));
-  const result = [];
-  let start = 0;
+  const boundaries = rendered.replace(/\b(?:e\.g|i\.e|etc|cf|vs)\./gi, (word) => word.replaceAll('.', '_'));
+  const result = []; let start = 0;
   for (const match of boundaries.matchAll(/[.!?](?=\s|$)|\n/g)) {
     result.push(rendered.slice(start, match.index + 1));
     start = match.index + 1;
   }
-  result.push(rendered.slice(start));
-  return result;
+  result.push(rendered.slice(start)); return result;
 }
 
 function scanOperationalDocContracts(root, readRaw) {
@@ -597,14 +595,15 @@ function scanOperationalDocContracts(root, readRaw) {
   requireFacts('docs/DEPLOYMENT.md', [/Vercel Preview.{0,100}(?:refuses to start.{0,60}signing|requires signing material)/i, /VERCEL_ENV=development.{0,100}NEXT_PUBLIC_APP_ENV=production/, /Production.{0,60}SECRETS_ENCRYPTION_KEY/], 'missing-deployment-runtime-contract');
   requireFacts('docs/DEPLOYMENT.md', [/prisma migrate deploy.{0,100}nonproduction.{0,100}production-migrate/i], 'missing-deployment-migration-boundary');
   requireFacts('GETTING_STARTED.md', [/scripts\/build\.mjs.{0,100}nonproduction Vercel builds/i, /(?:Install-map production databases.{0,60}not migrated|Vercel builds never migrate install-map production databases)/i, /production migration workflow/i, /missing migration file.{0,60}does not fail/i], 'missing-build-migration-refusal');
+  const inaccurateMigrationPolicy = (sentence) => { const has = (...patterns) => patterns.every((pattern) => pattern.test(sentence)); return has(/scripts\/build\.mjs/i, /(?:production (?:schema )?apply|production applies migrations|the production build applies (?:pending )?migrations|deployed environments? apply)/i) || has(/scripts\/build\.mjs/i, /every deployed environment/i, /(?:migrate deploy|appl(?:y|ies)(?: pending)? migrations?)/i) || has(/npx prisma migrate deploy/i, /(?:during )?the build step|build command override/i) || /(?:protected )?production build[^\n]{0,160}fails?[^\n]{0,100}(?:database differs|missing (?:pending )?migration|schema\.prisma)/i.test(sentence) || /schema change without a committed migration file[^\n]{0,80}fails (?:the )?(?:protected production )?build/i.test(sentence); };
   const gettingStarted = readText('GETTING_STARTED.md') ?? '';
-  if (sentences(gettingStarted).some((sentence) => /scripts\/build\.mjs[^\n]{0,160}migrate deploy[^\n]{0,80}every deployed environment/i.test(sentence) || /schema change without a committed migration file[^\n]{0,80}fails (?:the )?(?:protected production )?build/i.test(sentence))) report('inaccurate-build-migration-policy', 'GETTING_STARTED.md', 'protected production builds do not apply migrations and do not fail solely because a migration file is absent');
+  if (sentences(gettingStarted).some(inaccurateMigrationPolicy)) report('inaccurate-build-migration-policy', 'GETTING_STARTED.md', 'protected production builds do not apply migrations and do not fail solely because a migration file is absent');
   const migrationPolicyFiles = ['docs/README.md', 'AGENTS.md', 'DOCUMENTATION.md', 'docs/runbooks/query-indexes.md', 'docs/release-architecture/staged-promotion-pipeline.md'];
   const migrationPolicy = [[/install-map/i, /canonical/i, /production databases/i, /never migrat|not migrated/i], [/nonproduction builds/i, /host is not protected|unprotected hosts/i], [/Missing pending migration/i, /does not fail|do not cause build failure/i], [/Non-additive drift/i, /destructive SQL/i, /fail/i], [/Preview/i, /Development/i, /protected host/i, /refuses/i], [/Production apply/i, /production-migrate/i]];
   for (const file of migrationPolicyFiles) {
     requireFacts(file, migrationPolicy, 'missing-build-migration-refusal');
-    const source = readText(file), parts = source == null ? [] : sentences(source), sentenceGap = '[^\\n]{0,140}';
-    if (parts.some((text) => new RegExp(`(?:production (?:schema )?apply|production applies migrations|deployed environments? apply)${sentenceGap}scripts/build\\.mjs|scripts/build\\.mjs${sentenceGap}(?:production (?:schema )?apply|deployed environments? apply)|scripts/build\\.mjs${sentenceGap}migrate deploy${sentenceGap}every deployed environment`, 'i').test(text) || /(?:protected )?production build[^\n]{0,160}fails?[^\n]{0,100}(?:database differs|missing (?:pending )?migration|schema\.prisma)/i.test(text) || /npx prisma migrate deploy[^\n]{0,100}(?:build command override|during the build step)/i.test(text))) report('inaccurate-build-migration-policy', file, 'production migration apply is workflow-only and protected builds do not fail solely for pending migration drift');
+    const source = readText(file), parts = source == null ? [] : sentences(source);
+    if (parts.some(inaccurateMigrationPolicy)) report('inaccurate-build-migration-policy', file, 'production migration apply is workflow-only and protected builds do not fail solely for pending migration drift');
   }
   requireFacts('DOCUMENTATION.md', [/Event workspaces.{0,100}global admins.{0,60}demo visitors.{0,60}active event members/i], 'inaccurate-organizer-access');
   requireFacts('DOCUMENTATION.md', [/MondayAdapter.{0,100}Monday\.com GraphQL API/i, /Historical per-event configuration/i, /mondayBoardId.{0,40}mondayApiKey.{0,80}not current/i], 'inaccurate-monday-documentation');
@@ -701,7 +700,8 @@ function checkSourceRunbookCitations(root, readMarkdown, sharedViolations, readF
         if (target == null) continue;
         if (citation.section) {
           const heading = new RegExp(`^##[ \\t]+${citation.section}(?:\\.|[ \\t])`);
-          if (!target.lines.some((line, i) => !target.states[i].fenced && !target.states[i].code && heading.test(line))) {
+          const visibleLines = target.lines.join('\n').replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ' ')).split('\n');
+          if (!visibleLines.some((line, i) => !target.states[i].fenced && !target.states[i].code && heading.test(line))) {
             violations.push(violation('missing-doc-section', file, index + 1, `${path} is missing heading §${citation.section}`));
           }
         } else if (citation.anchor) {
