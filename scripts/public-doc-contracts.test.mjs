@@ -171,6 +171,37 @@ test("same-file anchor validation handles duplicate headings per Markdown file",
   }
 });
 
+test("same-file anchor validation ignores Markdown code and HTML comments", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "conferenceos-public-doc-code-contracts-"));
+  const fixture = resolve(root, "fixture.md");
+  try {
+    writeFileSync(fixture, [
+      "# Present",
+      "`[Inline sample](#placeholder)`",
+      "<!-- [Commented sample](#comment-placeholder) -->",
+      "[Present](#present)",
+    ].join("\n"));
+    assert.doesNotThrow(() => assertSameFileAnchors(root));
+
+    for (const [code, missingAnchor] of [
+      ["```md\n# Fenced example\n```", "fenced-example"],
+      ["    # Indented example", "indented-example"],
+      ["<!--\n# Commented example\n-->", "commented-example"],
+    ]) {
+      writeFileSync(fixture, `${code}\n[Broken](#${missingAnchor})\n`);
+      assert.throws(
+        () => assertSameFileAnchors(root),
+        new RegExp(`fixture\\.md points to missing #${missingAnchor}`),
+      );
+    }
+
+    writeFileSync(fixture, "# Present\n[Actually missing](#missing)\n");
+    assert.throws(() => assertSameFileAnchors(root), /fixture\.md points to missing #missing/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("current documentation maps same-file anchors to surviving headings", () => {
   assertSameFileAnchors(resolve(repoRoot, "docs"));
 });
