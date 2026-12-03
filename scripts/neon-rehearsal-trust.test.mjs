@@ -52,6 +52,7 @@ import {
   expectedRehearsalBranchName,
   parseWorkflowRef,
 } from "./neon-rehearsal-cow-guard.mjs";
+import { isPrCheckoutRef } from "./lib/workflow-expressions.mjs";
 import { createRehearsalChild, deleteRehearsalChild } from "./neon-rehearsal-resources.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -83,7 +84,7 @@ function usesCowWorkflow(value) {
   const parts = value.split("/");
   if (!relative && `${parts[0]}/${parts[1]}`.toLowerCase() !== TRUSTED_REPOSITORY.toLowerCase()) return false;
   const path = relative ? value.slice(2) : parts.slice(2).join("/").split("@")[0];
-  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].some(
+  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].some(
     name => path === `.github/workflows/${name}`
   );
 }
@@ -738,9 +739,7 @@ export function assertCowTrustBoundary(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.equal(
     provisionPrCheckout,
@@ -757,9 +756,7 @@ export function assertCowTrustBoundary(doc) {
       String(/** @type {{ uses: string }} */ (step).uses).startsWith(
         "actions/checkout@"
       ) &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(prCheckout, "rehearse must check out the PR merge ref");
   const prWith = /** @type {{ with?: Record<string, unknown> }} */ (prCheckout)
@@ -777,9 +774,7 @@ export function assertCowTrustBoundary(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.equal(
     verifyPrCheckout,
@@ -961,9 +956,7 @@ export function assertKeyStepBeforePrCheckout(doc) {
       (step) =>
         step &&
         typeof step === "object" &&
-        String(
-          /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-        ).includes("refs/pull/")
+        isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
     );
     assert.equal(
       hasPrCheckout,
@@ -976,9 +969,7 @@ export function assertKeyStepBeforePrCheckout(doc) {
       (step) =>
         step &&
         typeof step === "object" &&
-        String(
-          /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-        ).includes("refs/pull/")
+        isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
     ),
     "rehearse must check out the PR merge ref"
   );
@@ -1030,9 +1021,7 @@ export function assertVerifiersFromRunnerTempBeforeNpmCi(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(npmCiIndex >= 0, "missing npm ci --ignore-scripts");
   assert.ok(
@@ -1763,9 +1752,7 @@ export function assertCleanupSeparateJobNoRehearseOutputs(doc) {
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.equal(
     cleanupPrCheckout,
@@ -2004,9 +1991,7 @@ export function assertForkRefusalIsFirst(doc) {
       String(/** @type {{ uses: string }} */ (step).uses).startsWith(
         "actions/checkout@"
       ) &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(
     prCheckoutIndex >= 0,
@@ -2262,7 +2247,7 @@ const INITIALIZER_STEP_ENV_KEYS = [
 /**
  * @param {unknown} step
  */
-function assertClosedInitializerLaunch(step) {
+function assertClosedInitializerLaunch(step, workflowName) {
   const run = stripShellComments(stepRun(step));
   const lines = run
     .replace(/\\\r?\n/g, " ")
@@ -2278,9 +2263,17 @@ function assertClosedInitializerLaunch(step) {
     "initializer must launch exactly once from the trusted checkout"
   );
   const launch = String(launches[0]).replace(/\s+/g, " ");
+  const env =
+    /** @type {{ env?: Record<string, unknown> }} */ (step)?.env ?? {};
+  const hasPrivateInventory = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"].includes(workflowName);
+  assert.equal(env.CONFERENCEOS_DATABASE_IDENTIFIERS, hasPrivateInventory ? "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}" : undefined);
+  const assignments = [...INITIALIZER_CLOSED_ENV_ASSIGNMENTS];
+  if (hasPrivateInventory) {
+    assignments.splice(5, 0, 'CONFERENCEOS_DATABASE_IDENTIFIERS="${CONFERENCEOS_DATABASE_IDENTIFIERS}"');
+  }
   assert.equal(
     launch,
-    `env -i ${INITIALIZER_CLOSED_ENV_ASSIGNMENTS.join(" ")} node scripts/neon-rehearsal-initialize.mjs`,
+    `env -i ${assignments.join(" ")} node scripts/neon-rehearsal-initialize.mjs`,
     "initializer must launch under env -i with the closed allowlist, not an inherited process environment"
   );
   assert.doesNotMatch(
@@ -2293,11 +2286,12 @@ function assertClosedInitializerLaunch(step) {
     /initializer process must be key-free/,
     "parent shell must still refuse NEON_API_KEY before the closed launch"
   );
-  const env =
-    /** @type {{ env?: Record<string, unknown> }} */ (step)?.env ?? {};
+  const expectedEnvKeys = hasPrivateInventory
+    ? [...INITIALIZER_STEP_ENV_KEYS, "CONFERENCEOS_DATABASE_IDENTIFIERS"].sort()
+    : INITIALIZER_STEP_ENV_KEYS;
   assert.deepEqual(
     Object.keys(env).sort(),
-    INITIALIZER_STEP_ENV_KEYS,
+    expectedEnvKeys,
     "initializer step env must be the seven context values plus manifest and receipt paths"
   );
 }
@@ -2307,7 +2301,7 @@ function assertClosedInitializerLaunch(step) {
  * the only key steps. Job env must not override the resources CLI origin.
  * @param {unknown} doc
  */
-export function assertKeyFreeInitAndLatePublish(doc) {
+export function assertKeyFreeInitAndLatePublish(doc, workflowName = "legacy") {
   const provision = jobById(doc, "provision");
   const cleanup = jobById(doc, "cleanup");
   assert.equal(
@@ -2385,7 +2379,7 @@ export function assertKeyFreeInitAndLatePublish(doc) {
     "provision must use Node 22 before the resources module"
   );
 
-  assertClosedInitializerLaunch(steps[initIndex]);
+  assertClosedInitializerLaunch(steps[initIndex], workflowName);
   assert.equal(
     stepHasEnvKey(steps[initIndex], "NEON_API_KEY"),
     false,
@@ -2603,17 +2597,17 @@ export const COW_PROPERTY_HELPERS = {
  * @param {unknown} doc
  * @param {keyof typeof COW_PROPERTY_HELPERS} failingName
  */
-export function assertOnlyHelperThrows(doc, failingName) {
+export function assertOnlyHelperThrows(doc, failingName, workflowName = "legacy") {
   assertSerializesAsYaml(doc);
   for (const [name, fn] of Object.entries(COW_PROPERTY_HELPERS)) {
     if (name === failingName) {
       assert.throws(
-        () => fn(doc),
+        () => fn(doc, workflowName),
         `${name} should throw after this mutation`
       );
     } else {
       assert.doesNotThrow(
-        () => fn(doc),
+        () => fn(doc, workflowName),
         `${name} should still pass after a mutation of ${failingName}`
       );
     }
@@ -2736,7 +2730,7 @@ export function loadWorkflowDocs(dir) {
   return docs;
 }
 
-const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].map(name =>
+const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].map(name =>
   [name, load(readFileSync(join(WORKFLOWS_DIR, name), "utf8"))]);
 const realGuard = load(readFileSync(GUARD_PATH, "utf8"));
 const realWorkflows = loadWorkflowDocs(WORKFLOWS_DIR);
@@ -3372,13 +3366,19 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
 test("v2 inventory entry admits only the exact reusable workflow path", () => {
   const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
   assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
-  for (const name of ["neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-v2.yaml"]) {
+});
+
+test("v3 inventory entry admits only the exact additive workflow path", () => {
+  const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
+  const v3 = realWorkflows["neon-rehearsal-cow-v3.yml"];
+  assertNeonWorkflowInventory({ "neon-rehearsal-cow-v3.yml": v3 });
+  for (const name of ["neon-rehearsal-cow-v4.yml", "neon-rehearsal-cow-v3.yaml"]) {
     assert.throws(() => assertNeonWorkflowInventory({ [name]: v2 }), /outside the allowlist/);
   }
 });
 
 test("inventory: unallowlisted v1 and v2 callers cannot bypass detection with inherited secrets", () => {
-  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"]) {
     for (const uses of [
       `./.github/workflows/${callee}`,
       `$/.github/workflows/${callee}`,
@@ -3436,9 +3436,34 @@ test("inventory: allowlisted neon-schema-rehearsal workflow remains valid with e
   }
 });
 
+function assertV3CallerRewrite(doc) {
+  for (const id of ["neon-schema-rehearsal", "neon-cow-delete"]) {
+    assert.equal(doc.jobs[id].uses.split("@")[0], `${TRUSTED_REPOSITORY}/.github/workflows/neon-rehearsal-cow-v3.yml`);
+    assertShaPinnedCowUses(doc.jobs[id].uses);
+  }
+  assertCallerTrustBoundary(doc);
+  assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+}
+test("inventory: additive v3 remains valid for the allowlisted schema caller", () => {
+  const doc = structuredClone(realWorkflows["neon-schema-rehearsal.yml"]);
+  for (const job of Object.values(doc.jobs)) {
+    if (typeof job.uses === "string") {
+      job.uses = job.uses.replace("neon-rehearsal-cow-v2.yml@", "neon-rehearsal-cow-v3.yml@");
+    }
+  }
+  assertV3CallerRewrite(doc);
+  for (const id of ["neon-schema-rehearsal", "neon-cow-delete"]) {
+    for (const path of ["neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yaml"]) {
+      const broken = structuredClone(doc);
+      broken.jobs[id].uses = broken.jobs[id].uses.replace("neon-rehearsal-cow-v3.yml", path);
+      assert.throws(() => assertV3CallerRewrite(broken));
+    }
+  }
+});
+
 test("inventory: caller matching is limited to the exact supported reusable workflow files", () => {
   for (const path of [
-    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v3.yml",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v4.yml",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yaml",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml.extra",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml.extra",
@@ -3457,7 +3482,7 @@ test("inventory: caller matching is limited to the exact supported reusable work
 
 test("inventory: relative caller paths are exact and cannot carry a ref", () => {
   for (const prefix of ["./", "$/"]) {
-    for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+    for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"]) {
       for (const suffix of ["@main", ".extra", ".yaml"]) {
         assertNeonWorkflowInventory({ "unrelated.yml": {
           jobs: { unrelated: { uses: `${prefix}.github/workflows/${callee}${suffix}` } },
@@ -4152,7 +4177,7 @@ test("real cow workflow: fork refusal first, fail-closed, no unsafe checkout, pi
   assertVerifiersFromRunnerTempBeforeNpmCi(realCow);
   assertCleanupSeparateJobNoRehearseOutputs(realCow);
   assertNamespacedNameShapeInWorkflow(realCow);
-  assertKeyFreeInitAndLatePublish(realCow);
+  assertKeyFreeInitAndLatePublish(realCow, workflowName);
   assertTrustedPostApplyGate(realCow);
   assertLedgerAttestation(realCow);
   assertSerializesAsYaml(realCow);
@@ -4169,7 +4194,7 @@ test("mutation: swapping the first step fails only forkRefusalIsFirst (YAML stil
   const originalFirst = steps[0];
   steps[0] = steps[1];
   steps[1] = originalFirst;
-  assertOnlyHelperThrows(doc, "forkRefusalIsFirst");
+  assertOnlyHelperThrows(doc, "forkRefusalIsFirst", workflowName);
 });
 
 test("mutation: exit 0 on fork refusal fails only forkRefusalFailsClosed (YAML still valid)", () => {
@@ -4180,7 +4205,7 @@ test("mutation: exit 0 on fork refusal fails only forkRefusalFailsClosed (YAML s
     /^\s*exit 1\s*$/m,
     "exit 0"
   );
-  assertOnlyHelperThrows(doc, "forkRefusalFailsClosed");
+  assertOnlyHelperThrows(doc, "forkRefusalFailsClosed", workflowName);
 });
 
 test("mutation: allow-unsafe-pr-checkout on merge-ref checkout fails only noUnsafePrCheckout (YAML still valid)", () => {
@@ -4189,16 +4214,14 @@ test("mutation: allow-unsafe-pr-checkout on merge-ref checkout fails only noUnsa
     (step) =>
       step &&
       typeof step === "object" &&
-      String(
-        /** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? ""
-      ).includes("refs/pull/")
+      isPrCheckoutRef(/** @type {{ with?: Record<string, unknown> }} */ (step).with?.ref ?? "")
   );
   assert.ok(prCheckout && typeof prCheckout === "object");
   const withBlock =
     /** @type {{ with?: Record<string, unknown> }} */ (prCheckout).with;
   assert.ok(withBlock);
   withBlock["allow-unsafe-pr-checkout"] = true;
-  assertOnlyHelperThrows(doc, "noUnsafePrCheckout");
+  assertOnlyHelperThrows(doc, "noUnsafePrCheckout", workflowName);
 });
 
 test("mutation: restoring job.workflow_file_path fails only guardPinnedToWorkflowRevision (YAML still valid)", () => {
@@ -4214,7 +4237,7 @@ test("mutation: restoring job.workflow_file_path fails only guardPinnedToWorkflo
     /** @type {{ env?: Record<string, unknown> }} */ (auth).env ?? {};
   env.JOB_WORKFLOW_FILE_PATH = "${{ job.workflow_file_path }}";
   /** @type {{ env: Record<string, unknown> }} */ (auth).env = env;
-  assertOnlyHelperThrows(doc, "guardPinnedToWorkflowRevision");
+  assertOnlyHelperThrows(doc, "guardPinnedToWorkflowRevision", workflowName);
 });
 
 test("mutation: guard checkout at github.sha fails only guardPinnedToWorkflowRevision (YAML still valid)", () => {
@@ -4231,7 +4254,7 @@ test("mutation: guard checkout at github.sha fails only guardPinnedToWorkflowRev
     /** @type {{ with?: Record<string, unknown> }} */ (trustedCheckout).with;
   assert.ok(withBlock);
   withBlock.ref = "${{ github.sha }}";
-  assertOnlyHelperThrows(doc, "guardPinnedToWorkflowRevision");
+  assertOnlyHelperThrows(doc, "guardPinnedToWorkflowRevision", workflowName);
 });
 
 test("mutation: dropping the baseline precondition fails only baselineScrubbedPrecondition (YAML still valid)", () => {
@@ -4248,7 +4271,7 @@ test("mutation: dropping the baseline precondition fails only baselineScrubbedPr
     .replace(/scrubbed\/schema-only/g, "whatever-the-baseline-is")
     .replace(/cloned data/g, "the child role")
     .replace(/parent password/g, "the API key");
-  assertOnlyHelperThrows(doc, "baselineScrubbedPrecondition");
+  assertOnlyHelperThrows(doc, "baselineScrubbedPrecondition", workflowName);
 });
 
 test("mutation: NEON_API_KEY on npm ci fails only secretOnlyOnProvisionAndCleanup (YAML still valid)", () => {
@@ -4261,7 +4284,7 @@ test("mutation: NEON_API_KEY on npm ci fails only secretOnlyOnProvisionAndCleanu
     .../** @type {{ env?: Record<string, unknown> }} */ (npmCi).env,
     NEON_API_KEY: "${{ secrets.NEON_API_KEY }}",
   };
-  assertOnlyHelperThrows(doc, "secretOnlyOnProvisionAndCleanup");
+  assertOnlyHelperThrows(doc, "secretOnlyOnProvisionAndCleanup", workflowName);
 });
 
 test("mutation: PR checkout on provision fails only keyStepBeforePrCheckout (YAML still valid)", () => {
@@ -4274,7 +4297,7 @@ test("mutation: PR checkout on provision fails only keyStepBeforePrCheckout (YAM
       "persist-credentials": false,
     },
   });
-  assertOnlyHelperThrows(doc, "keyStepBeforePrCheckout");
+  assertOnlyHelperThrows(doc, "keyStepBeforePrCheckout", workflowName);
 });
 
 test("mutation: PR-tree schema-diff-guard import fails only verifiersFromRunnerTempBeforeNpmCi (YAML still valid)", () => {
@@ -4293,14 +4316,14 @@ test("mutation: PR-tree schema-diff-guard import fails only verifiersFromRunnerT
   /** @type {{ env: Record<string, unknown> }} */ (destructive).env = env;
   /** @type {{ run: string }} */ (destructive).run =
     'import { inspectCommittedMigrations } from "./scripts/schema-diff-guard.mjs";\n';
-  assertOnlyHelperThrows(doc, "verifiersFromRunnerTempBeforeNpmCi");
+  assertOnlyHelperThrows(doc, "verifiersFromRunnerTempBeforeNpmCi", workflowName);
 });
 
 test("mutation: bare always() on cleanup fails only cleanupSeparateJobNoRehearseOutputs (YAML still valid)", () => {
   const doc = structuredClone(realCow);
   const cleanup = jobById(doc, "cleanup");
   /** @type {{ if: unknown }} */ (cleanup).if = "always()";
-  assertOnlyHelperThrows(doc, "cleanupSeparateJobNoRehearseOutputs");
+  assertOnlyHelperThrows(doc, "cleanupSeparateJobNoRehearseOutputs", workflowName);
 });
 
 test("mutation: dropping the live == post-apply check fails only trustedPostApplyGate (YAML still valid)", () => {
@@ -4314,7 +4337,7 @@ test("mutation: dropping the live == post-apply check fails only trustedPostAppl
   );
   assert.ok(liveMatchIndex >= 0, "fixture must include the live-match step so this mutation is real");
   steps.splice(liveMatchIndex, 1);
-  assertOnlyHelperThrows(doc, "trustedPostApplyGate");
+  assertOnlyHelperThrows(doc, "trustedPostApplyGate", workflowName);
 });
 
 test("mutation: pointing live-match at the pre-apply baseline fails only trustedPostApplyGate (YAML still valid)", () => {
@@ -4330,7 +4353,7 @@ test("mutation: pointing live-match at the pre-apply baseline fails only trusted
     /rehearsal-post-apply/g,
     "rehearsal-rollback"
   );
-  assertOnlyHelperThrows(doc, "trustedPostApplyGate");
+  assertOnlyHelperThrows(doc, "trustedPostApplyGate", workflowName);
 });
 
 test("mutation: dropping the ledger attestation fails only ledgerAttestation (YAML still valid)", () => {
@@ -4353,7 +4376,7 @@ test("mutation: dropping the ledger attestation fails only ledgerAttestation (YA
   dropByName(verifySteps, DOWNLOAD_LEDGER_STEP_NAME);
   dropByName(verifySteps, REASSERT_LEDGER_STEP_NAME);
   dropByName(verifySteps, RESTORE_LEDGER_STEP_NAME);
-  assertOnlyHelperThrows(doc, "ledgerAttestation");
+  assertOnlyHelperThrows(doc, "ledgerAttestation", workflowName);
 });
 
 test("mutation: reverting attest-pending-ledger to filesystem-minus-live is visible in source", () => {
@@ -4404,7 +4427,7 @@ test("mutation: dropping the trusted git raw diff fails only ledgerAttestation (
     ""
   );
   assert.notEqual(stepRun(attest), original, "mutation must remove the git-object diff");
-  assertOnlyHelperThrows(doc, "ledgerAttestation");
+  assertOnlyHelperThrows(doc, "ledgerAttestation", workflowName);
 });
 
 test("mutation: reverting trusted git raw diff to name-status fails only ledgerAttestation (YAML still valid)", () => {
@@ -4432,7 +4455,7 @@ test("mutation: reverting trusted git raw diff to name-status fails only ledgerA
     /git diff --name-status -z --no-renames HEAD\.\.refs\/pr-merge/,
     "mutated step must look like the round-8 command"
   );
-  assertOnlyHelperThrows(doc, "ledgerAttestation");
+  assertOnlyHelperThrows(doc, "ledgerAttestation", workflowName);
 });
 
 test("mutation: reverting trusted git raw diff to non--z fails only ledgerAttestation (YAML still valid)", () => {
@@ -4460,7 +4483,7 @@ test("mutation: reverting trusted git raw diff to non--z fails only ledgerAttest
     /git diff --raw HEAD\.\.refs\/pr-merge/,
     "mutated step must look like a non--z raw diff"
   );
-  assertOnlyHelperThrows(doc, "ledgerAttestation");
+  assertOnlyHelperThrows(doc, "ledgerAttestation", workflowName);
 });
 
 test("mutation: dropping overlay blob-OID binding fails only ledgerAttestation (YAML still valid)", () => {
@@ -4474,7 +4497,7 @@ test("mutation: dropping overlay blob-OID binding fails only ledgerAttestation (
   );
   assert.ok(index >= 0, "fixture must include overlay blob-OID binding so this mutation is real");
   applySteps.splice(index, 1);
-  assertOnlyHelperThrows(doc, "ledgerAttestation");
+  assertOnlyHelperThrows(doc, "ledgerAttestation", workflowName);
 });
 
 test("mutation: dropping the capture non-empty guard fails only ledgerAttestation (YAML still valid)", () => {
@@ -4517,7 +4540,7 @@ test("mutation: dropping the capture non-empty guard fails only ledgerAttestatio
   assert.ok(nonemptyIndex >= 0, "fixture must include the nonempty step so this mutation is real");
   verifySteps.splice(nonemptyIndex, 1);
   assert.ok(verifyNonempty, "fixture must include verify nonempty so this mutation is real");
-  assertOnlyHelperThrows(doc, "ledgerAttestation");
+  assertOnlyHelperThrows(doc, "ledgerAttestation", workflowName);
 });
 
 test("mutation: dropping namespaced-name shape check fails only namespacedNameShape (YAML still valid)", () => {
@@ -4541,7 +4564,7 @@ test("mutation: dropping namespaced-name shape check fails only namespacedNameSh
     "echo skip-delete"
   );
   assert.notEqual(stepRun(del), original, "mutation must remove the delete CLI");
-  assertOnlyHelperThrows(doc, "namespacedNameShape");
+  assertOnlyHelperThrows(doc, "namespacedNameShape", workflowName);
 });
 
 const keyFreeInitMutations = [
@@ -4665,7 +4688,7 @@ for (const item of keyFreeInitMutations) {
   test(item.name, () => {
     const doc = structuredClone(realCow);
     item.apply(doc);
-    assertOnlyHelperThrows(doc, "keyFreeInitAndLatePublish");
+    assertOnlyHelperThrows(doc, "keyFreeInitAndLatePublish", workflowName);
   });
 }
 
@@ -4850,14 +4873,29 @@ test("create step refuses any nonempty GITHUB_OUTPUT, including a heredoc databa
   assert.equal(missing.status, 0, missing.stderr);
 });
 
+test("version requires inventory even when binding and forwarding are removed together", () => {
+  if (workflowName === "neon-rehearsal-cow-v2.yml") return;
+  for (const remove of ["binding", "forwarding", "both"]) {
+    const doc = structuredClone(realCow);
+    const init = jobSteps(doc, "provision").find(step => stepNameOf(step) === INIT_STEP_NAME);
+    if (remove !== "forwarding") delete init.env.CONFERENCEOS_DATABASE_IDENTIFIERS;
+    if (remove !== "binding") init.run = init.run.replace(/^.*CONFERENCEOS_DATABASE_IDENTIFIERS=.*\n/m, "");
+    assert.throws(() => assertKeyFreeInitAndLatePublish(doc, workflowName), undefined, remove);
+  }
+});
+
 test("actual initializer shell is a closed environment; inherited launch passes PLANTED_UNRELATED_SECRET", () => {
-  assertKeyFreeInitAndLatePublish(realCow);
+  assertKeyFreeInitAndLatePublish(realCow, workflowName);
   const init = jobSteps(realCow, "provision").find(
     (step) => stepNameOf(step) === INIT_STEP_NAME
   );
   assert.ok(init && typeof init === "object");
   const run = stepRun(init);
-  const closed = spawnObservedNode(run, FIXTURE_INIT_PARENT);
+  const parent = { ...FIXTURE_INIT_PARENT };
+  if (["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"].includes(workflowName)) {
+    parent.CONFERENCEOS_DATABASE_IDENTIFIERS = '{"fictional":"inventory"}';
+  }
+  const closed = spawnObservedNode(run, parent);
   assert.equal(closed.result.status, 0, closed.result.stderr);
   const child = childEnvMap(closed.result.stdout);
   assert.equal(child.has("PLANTED_UNRELATED_SECRET"), false);
@@ -4877,6 +4915,10 @@ test("actual initializer shell is a closed environment; inherited launch passes 
     assert.equal(child.has(name), false, name);
   }
   assert.equal(child.get("PATH"), closed.path);
+  assert.equal(
+    child.get("CONFERENCEOS_DATABASE_IDENTIFIERS"),
+    parent.CONFERENCEOS_DATABASE_IDENTIFIERS,
+  );
   assert.equal(child.get("HOME"), FIXTURE_INIT_PARENT.HOME);
   assert.equal(child.get("TMPDIR"), FIXTURE_INIT_PARENT.TMPDIR);
   assert.equal(child.get("CI"), FIXTURE_INIT_PARENT.CI);
@@ -4902,7 +4944,9 @@ test("actual initializer shell is a closed environment; inherited launch passes 
     (name) =>
       !INITIALIZER_CLOSED_ENV_ASSIGNMENTS.some((assignment) =>
         assignment.startsWith(`${name}=`)
-      ) && !NODE_RUNTIME_INJECTED_ENV.has(name)
+      ) &&
+      !(name === "CONFERENCEOS_DATABASE_IDENTIFIERS" && parent.CONFERENCEOS_DATABASE_IDENTIFIERS !== undefined) &&
+      !NODE_RUNTIME_INJECTED_ENV.has(name)
   );
   assert.deepEqual(extras, []);
 
@@ -4993,5 +5037,103 @@ test("v2 pin accepts only the exact path and preserves main-reachable byte equal
   const currentCallee = readFileSync(join(repoRoot, ".github/workflows/neon-rehearsal-cow-v2.yml"));
   assert.equal(assertPinnedCalleeMatchesTree({ uses: `${prefix}@${sha}`, currentCallee, cwd: repoRoot }).mode, "pinned");
   assert.throws(() => assertPinnedCalleeMatchesTree({ uses: `${prefix}@${sha}`, currentCallee: Buffer.concat([currentCallee, Buffer.from("# changed\n")]), cwd: repoRoot }));
-  for (const uses of [`${prefix}@main`, `${prefix}@deadbeef`, `${prefix}x@${sha}`, `${prefix.replace("-v2", "-v3")}@${sha}`, `${prefix.replace("The-AIE", "other")}@${sha}`, `${prefix.replace("-v2", "-V2")}@${sha}`]) assert.throws(() => assertShaPinnedCowUses(uses));
+  for (const uses of [`${prefix}@main`, `${prefix}@deadbeef`, `${prefix}x@${sha}`, `${prefix.replace("-v2", "-v4")}@${sha}`, `${prefix.replace("The-AIE", "other")}@${sha}`, `${prefix.replace("-v2", "-V2")}@${sha}`]) assert.throws(() => assertShaPinnedCowUses(uses));
+});
+
+
+test("v3 evidence is attempt-specific and rehearse consumes the single applied merge SHA", () => {
+  const doc = realWorkflows["neon-rehearsal-cow-v3.yml"];
+  assert.match(readFileSync(join(WORKFLOWS_DIR, "neon-rehearsal-cow-v3.yml"), "utf8"), /# Additive v3: the active caller remains pinned to v2 until a separate rollout\./);
+  for (const [job, id, prefix] of [["provision", "pre_apply", "pre-apply"], ["apply", "post_apply", "post-apply"], ["apply", "ledger", "ledger"], ["verify", undefined, "rollback"]]) {
+    const upload = jobSteps(doc, job).find(step => String(step.with?.name).startsWith(`neon-rehearsal-${prefix}-`));
+    assert.equal(upload.with.name, `neon-rehearsal-${prefix}-\${{ github.event.pull_request.number }}-\${{ github.run_id }}-\${{ github.run_attempt }}`);
+    if (id) assert.equal(upload.id, id);
+  }
+  const overlay = jobSteps(doc, "apply").find(step => step.name === "Overlay PR migration SQL as data");
+  assert.equal(doc.jobs.apply.outputs.merge_sha, "${{ steps.overlay.outputs.merge_sha }}");
+  assert.equal(overlay.id, "overlay");
+  assert.match(overlay.run, /merge_sha=\$\(git rev-parse --verify 'refs\/pr-merge\^\{commit\}'\)/);
+  assert.match(overlay.run, /echo "merge_sha=\$merge_sha" >> "\$GITHUB_OUTPUT"/);
+  const rehearse = jobSteps(doc, "rehearse");
+  const checkout = rehearse.find(step => step.uses?.startsWith("actions/checkout@") && step.with?.path !== "trusted-verifiers");
+  assert.equal(checkout.with.ref, "${{ needs.apply.outputs.merge_sha }}");
+  assert.doesNotMatch(dump(rehearse), /refs\/pull\/|git fetch/);
+  const check = rehearse.find(step => step.name === "Require applied merge SHA");
+  assert.equal(check.env.PR_MERGE_SHA, "${{ needs.apply.outputs.merge_sha }}");
+  for (const sha of ["a".repeat(40), "b".repeat(40), ""]) {
+    const result = spawnSync("bash", ["-c", `git() { echo '${"a".repeat(40)}'; };\n${check.run}`], { encoding: "utf8", env: { PATH: process.env.PATH, PR_MERGE_SHA: sha } });
+    assert.equal(result.status, sha === "a".repeat(40) ? 0 : 1);
+  }
+});
+
+test("v3 deleted-child retry fails with a fresh full-run direction before consuming evidence", () => {
+  const steps = jobSteps(realWorkflows["neon-rehearsal-cow-v3.yml"], "verify");
+  const index = steps.findIndex(step => step.name === "Require live run-owned rehearsal child");
+  assert.ok(index > steps.findIndex(step => step.run === "npm ci --ignore-scripts"));
+  assert.ok(index < steps.findIndex(step => step.name === "Require trusted artifact IDs"));
+  const run = steps[index].run;
+  const code = run.match(/<<'NODE'\n([\s\S]*)\nNODE/)[1];
+  mkdirSync(join(repoRoot, "tmp"), { recursive: true });
+  const dir = mkdtempSync(join(repoRoot, "tmp/child-retry-"));
+  try {
+    mkdirSync(join(dir, "node_modules/pg"), { recursive: true });
+    writeFileSync(join(dir, "node_modules/pg/index.js"), `exports.Client = class { async connect() { if (process.env.CHILD_DELETED) throw Object.assign(new Error('private-connection-details'), {code:'3D000'}); } async query() { return { rows: [{ present: 1 }] }; } async end() {} };`);
+    mkdirSync(join(dir, "scripts/lib"), { recursive: true });
+    writeFileSync(join(dir, "scripts/lib/maintenance-database-policy.mjs"), readFileSync(join(repoRoot, "scripts/lib/maintenance-database-policy.mjs")));
+    writeFileSync(join(dir, "probe.mjs"), code);
+    for (const deleted of ["", "yes"]) {
+      const result = spawnSync(process.execPath, [join(dir, "probe.mjs")], { encoding: "utf8", env: { CHILD_DELETED: deleted, USER: "fixture", DATABASE_URL: "postgresql://localhost/fixture" } });
+      assert.equal(result.status, deleted ? 1 : 0, result.stderr);
+      if (deleted) assert.equal(result.stderr.trim(), "::error::Run-owned rehearsal child is unavailable; start a fresh full workflow run (all jobs).");
+      assert.doesNotMatch(result.stderr + result.stdout, /private-connection-details/);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("exact v1 v2 v3 pins keep all exported trust consumers closed to mutable refs", () => {
+  const sha = "a".repeat(40);
+  for (const suffix of ["", "-v2", "-v3"]) {
+    const path = `${TRUSTED_REPOSITORY}/.github/workflows/neon-rehearsal-cow${suffix}.yml`;
+    for (const wrong of [path + ".extra", path.replace(".yml", ".yaml"), path.replace("neon-rehearsal", "Neon-rehearsal"), path.replace("The-AIE", "other")]) {
+      assert.equal(TRUSTED_COW_USES_RE.test(`${wrong}@${sha}`), false);
+      assert.throws(() => assertShaPinnedCowUses(`${wrong}@${sha}`));
+    }
+    for (const ref of [sha, "main", "refs/heads/main", "HEAD", "v3", "deadbeef", "a".repeat(39), "a".repeat(41), "g".repeat(40), `${sha}extra`, `${sha}\n`]) {
+      const uses = `${path}@${ref}`;
+      const doc = loadRealCaller();
+      for (const id of ["neon-schema-rehearsal", "neon-cow-delete"]) doc.jobs[id].uses = uses;
+      assert.equal(TRUSTED_COW_USES_RE.test(uses), ref === sha);
+      for (const check of [() => assertShaPinnedCowUses(uses), () => assertCallerTrustBoundary(doc)]) {
+        if (ref === sha) assert.doesNotThrow(check); else assert.throws(check);
+      }
+      if (ref !== sha) assert.throws(() => assertPinnedCalleeMatchesTree({ uses, currentCallee: "", cwd: repoRoot }), /mutable ref|40-hex/);
+    }
+  }
+});
+
+test("PR merge SHA whitespace cannot bypass any key-holding trust assertion", () => {
+  for (const ref of ["${{needs.apply.outputs.merge_sha}}", "${{ needs.apply.outputs.merge_sha }}", "${{  needs . apply . outputs . merge_sha  }}", "${{\nneeds.apply.outputs.merge_sha\n}}"] ) {
+    for (const job of ["provision", "cleanup"]) {
+      const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+      doc.jobs[job].steps.push({ uses: "actions/checkout@v7", with: { ref } });
+      for (const check of [assertCowTrustBoundary, assertKeyStepBeforePrCheckout, ...(job === "cleanup" ? [assertCleanupSeparateJobNoRehearseOutputs] : [])]) assert.throws(() => check(doc), undefined, `${job}: ${ref}`);
+    }
+    const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+    const checkout = doc.jobs.rehearse.steps.find(step => step.with?.ref?.includes("needs.apply.outputs.merge_sha"));
+    checkout.with.ref = ref;
+    assert.doesNotThrow(() => assertCowTrustBoundary(doc));
+  }
+});
+
+test("PR checkout classifier leaves non-PR refs clean", () => {
+  for (const ref of [undefined, "refs/heads/main", "refs/heads/release", "${{ github.workflow_sha }}", "${{ needs.apply.outputs.other_sha }}", "0123456789abcdef0123456789abcdef01234567"]) assert.equal(isPrCheckoutRef(ref), false);
+  assert.equal(isPrCheckoutRef("refs/pull/17/merge"), true);
+});
+
+test("v3 preserves v2 security commentary beside the unchanged guards", () => {
+  const comments = source => source.split("\n").filter(line => /^\s*#/.test(line) && !line.includes("Additive v2:")).map(line => line.replace(/^\s*#\s*/, "").trim()).join(" ");
+  const source = readFileSync(join(WORKFLOWS_DIR, "neon-rehearsal-cow-v3.yml"), "utf8");
+  const retained = comments(source);
+  for (const line of comments(readFileSync(join(WORKFLOWS_DIR, "neon-rehearsal-cow-v2.yml"), "utf8")).split(/(?<=\.) /)) assert.ok(retained.includes(line), `missing safety commentary: ${line}`);
+  assertCowTrustBoundary(load(source));
 });

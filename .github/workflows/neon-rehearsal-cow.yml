@@ -140,6 +140,8 @@ on:
         required: true
         type: string
     secrets:
+      CONFERENCEOS_DATABASE_IDENTIFIERS:
+        required: true
       NEON_API_KEY:
         required: true
       NEON_PROJECT_ID:
@@ -211,6 +213,10 @@ jobs:
             "${DEST}/neon-rehearsal-resources.mjs" \
             "${DEST}/lib/is-main.mjs" \
             "${DEST}/config/install-database-map.json"
+          if [ -f scripts/lib/operator-identifiers.mjs ]; then
+            cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
+            chmod a-w "${DEST}/lib/operator-identifiers.mjs"
+          fi
 
       - name: Authenticate caller
         env:
@@ -229,6 +235,7 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           REPOSITORY: ${{ github.repository }}
@@ -277,6 +284,7 @@ jobs:
       - name: Initialize rehearsal child from the trusted commit
         if: inputs.operation == 'create'
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           REPOSITORY: ${{ github.repository }}
@@ -301,6 +309,7 @@ jobs:
             TMPDIR="${TMPDIR:-}" \
             CI="${CI:-}" \
             DATABASE_URL="${DATABASE_URL}" \
+            CONFERENCEOS_DATABASE_IDENTIFIERS="${CONFERENCEOS_DATABASE_IDENTIFIERS}" \
             EVENT_NAME="${EVENT_NAME}" \
             WORKFLOW_REF="${WORKFLOW_REF}" \
             REPOSITORY="${REPOSITORY}" \
@@ -344,6 +353,7 @@ jobs:
         id: publish
         if: inputs.operation == 'create'
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           PUBLISH_RECEIPT_PATH: ${{ runner.temp }}/rehearsal-publish-receipt.json
           INIT_RECEIPT_PATH: ${{ runner.temp }}/rehearsal-init-receipt.json
         run: |
@@ -987,6 +997,7 @@ jobs:
             scripts/neon-rehearsal-resources.mjs
             scripts/neon-rehearsal-cow-guard.mjs
             scripts/lib/is-main.mjs
+            scripts/lib/operator-identifiers.mjs
             config/install-database-map.json
           sparse-checkout-cone-mode: false
 
@@ -1008,6 +1019,10 @@ jobs:
             "${DEST}/neon-rehearsal-cow-guard.mjs" \
             "${DEST}/lib/is-main.mjs" \
             "${DEST}/config/install-database-map.json"
+          if [ -f scripts/lib/operator-identifiers.mjs ]; then
+            cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
+            chmod a-w "${DEST}/lib/operator-identifiers.mjs"
+          fi
 
       - name: Authenticate caller
         env:
@@ -1024,6 +1039,7 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           REPOSITORY: ${{ github.repository }}
