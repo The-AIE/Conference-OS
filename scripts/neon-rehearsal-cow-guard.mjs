@@ -66,7 +66,7 @@ export const TRUSTED_CALLER_REFS = Object.freeze([
 export const REHEARSAL_BRANCH_RE = /^cow\/pr-([0-9]+)-([0-9]+)$/;
 
 export const TRUSTED_COW_USES_RE =
-  /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow(?:-v2)?\.yml@[0-9a-f]{40}$/;
+  /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow(?:-v[23])?\.yml@[0-9a-f]{40}$/;
 
 /** Workflows that may interpolate secrets.NEON_API_KEY. */
 export const NEON_API_KEY_WORKFLOW_ALLOWLIST = Object.freeze([
