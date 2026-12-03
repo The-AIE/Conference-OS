@@ -14,6 +14,30 @@ test('cron ownership rejects exclusive claims without matching not, now, or know
   for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
   assert.equal(scanText('Historical: Scheduled work runs on Inngest.', RULES, { honorExemptions: false })[0]?.ruleId, 'cron-ownership'); });
 
+test('cron ownership scans every document line while honoring same-line exemptions', () => {
+  const middleLineClaims = [
+    'Checklist start\nScheduled work runs on Inngest.\nChecklist end',
+    'Checklist start\nScheduled work runs through **Inngest**.\nChecklist end',
+  ];
+  for (const claim of middleLineClaims) {
+    assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim);
+  }
+
+  assert.equal(scanText('Checklist start\nHistorical: Scheduled work runs on Inngest.\nChecklist end').length, 0);
+  assert.equal(
+    scanText('Historical: Scheduled work runs on Inngest.\nScheduled work runs through **Inngest**.')[0]?.line,
+    2
+  );
+  assert.equal(
+    scanText('Checklist start\nScheduled work runs on\nInngest, not Vercel cron.\nChecklist end')[0]?.ruleId,
+    'cron-ownership'
+  );
+  assert.equal(
+    scanText('Checklist start\nVercel Cron triggers the two Meetup sync endpoints; Inngest owns the other scheduled jobs.\nChecklist end').length,
+    0
+  );
+});
+
 test('scanner configuration preserves exemptions, read failures, and complete totals', () => { assert.equal(scanText('Deprecated middleware guards `/admin`.', DOCUMENTATION_RULES).length, 0); assert.equal(scanText('Deprecated middleware guards `/admin`.', DOCUMENTATION_RULES, { honorExemptions: false })[0]?.ruleId, 'documentation-middleware-routes');
   const failure = (code) => Object.assign(new Error(code), { code }); assert.equal(readOptionalText('missing', () => { throw failure('ENOENT'); }), null); assert.throws(() => readOptionalText('unreadable', () => { throw failure('EACCES'); }), /EACCES/);
   assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.length + DOCUMENTATION_RULES.length} rules\\b`)); });
