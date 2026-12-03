@@ -1,21 +1,18 @@
-# ConferenceOS — Legacy Schema Reference
+# Conference OS Reference Documentation
 
-> This noncanonical compatibility document retains a verified schema subset;
-> obsolete architecture and runtime sections have been removed.
->
-> Use [`docs/README.md`](./docs/README.md) for the documentation index, [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, and [`prisma/schema.prisma`](./prisma/schema.prisma) for the complete data model. Executable code and committed configuration take precedence.
+> This noncanonical compatibility document retains a schema subset; obsolete architecture and runtime sections have been removed. Use [`docs/README.md`](./docs/README.md) for the documentation index, [`GETTING_STARTED.md`](./GETTING_STARTED.md) for setup, and [`prisma/schema.prisma`](./prisma/schema.prisma) for the complete data model. Executable code and committed configuration take precedence.
 
 ---
 
 ## Table of Contents
 
-1. [Database Schema Reference](#1-database-schema-reference)
+2. [Database Schema Reference](#2-database-schema-reference)
    - [Enums](#enums)
    - [Models](#models)
 
 ---
 
-## 1. Database Schema Reference
+## 2. Database Schema Reference
 
 ### Enums
 
@@ -102,7 +99,6 @@ The central model. Everything revolves around events.
 | `eventFormat` | EventFormat | Default `IN_PERSON` |
 | `webinarProvider` | WebinarProvider? | For virtual/hybrid events |
 | `webinarAccountId` | String? | |
-| `webinarApiKey` | String? | Deprecated; use sealed `SiteIntegrationSettings.webinarApiKey` |
 | `agentEnabled` | Boolean | Default `true` |
 | `agentName` | String | Default `"Aiden"` |
 | `agentContext` | String? | Extra context for the AI agent |
@@ -142,13 +138,11 @@ Defines a class of ticket for an event.
 | `description` | String? | |
 | `price` | Int | In cents |
 | `quantity` | Int | Total available |
-| `sold` | Int | Default `0`; denormalized Eventbrite import counter. Authoritative occupancy uses registrations plus active holds |
 | `isScholarship` | Boolean | Scholarship ticket type |
 | `isComped` | Boolean | Complimentary ticket |
 | `isVirtual` | Boolean | Virtual-only ticket |
 | `saleStartsAt` | DateTime? | |
 | `saleEndsAt` | DateTime? | |
-| `espTagId` | String? | Optional stored setting; purchase and ESP sync do not read or apply it |
 
 #### Registration
 An individual attendee registration.
@@ -199,9 +193,7 @@ An individual attendee registration.
 | `linkedinUrl`, `xHandle` | String? | |
 | `referredBy` | String? | |
 | `status` | ScholarshipStatus | Default `PENDING` |
-| `reviewedBy` | String? | Optional stored string; approve and deny do not write it; not a Clerk user ID |
 | `reviewNotes` | String? | |
-| `discountCodeId` | String? | Optional FK to the denial consolation DiscountCode |
 
 #### CfpSubmission
 A Call for Papers submission.
@@ -262,7 +254,6 @@ A communication sent to a speaker or attendee.
 | `status` | CommStatus | Default `PENDING` |
 | `sentAt` | DateTime? | |
 | `openedAt` | DateTime? | |
-| `scheduledFor` | DateTime? | |
 | `triggeredBy` | String? | |
 
 #### Track
@@ -304,10 +295,8 @@ Defines sponsorship levels (e.g. Gold, Silver, Bronze).
 | Field | Type | Notes |
 |---|---|---|
 | `id` | String (CUID) | Primary key |
-| `eventId` | String? | Optional FK to Event; null means a global tier |
 | `name` | String | |
 | `price` | Int | In cents |
-| `benefits` | Json | Legacy free-form blob; structured benefits use `benefitItems` |
 | `maxSponsors` | Int? | |
 | `logoSize` | String | e.g. "large", "medium", "small" |
 | `boothIncluded` | Boolean | Default `false` |
@@ -352,11 +341,8 @@ Logs every ESP sync attempt.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String | FK to Event |
 | `provider` | EspProvider | |
-| `direction` | String | `OUTBOUND` or `INBOUND` |
-| `recordType` | String | `REGISTRATION` or `VIRTUAL_REGISTRATION` |
 | `recordId` | String | |
 | `espContactId` | String? | External ID in ESP |
-| `status` | String | `SUCCESS`, `FAILED`, or `SKIPPED` |
 | `errorMessage` | String? | |
 
 #### PromoterReport
@@ -420,10 +406,8 @@ API keys for REST endpoint access.
 | `id` | String (CUID) | Primary key |
 | `eventId` | String? | Null = access all events |
 | `name` | String | Human-readable label |
-| `keyHash` | String | bcrypt hash of the plaintext token (unique) |
 | `keyPrefix` | String | First 12 chars for identification |
 | `scopes` | String[] | List of granted scopes |
-| `mcpRole` | String? | Limits the MCP permissions granted to this key |
 | `lastUsedAt` | DateTime? | |
 | `expiresAt` | DateTime? | Null = never expires |
 | `isActive` | Boolean | Default `true` |
@@ -459,6 +443,3 @@ Tracks virtual attendees for a specific virtual session.
 | `watchTimeSeconds` | Int? | |
 | `externalId` | String? | ID in webinar platform |
 | `espSynced` | Boolean | Default `false` |
-
-The omitted schema areas remain documented by `prisma/schema.prisma`, the
-canonical source linked at the top of this file.

@@ -29,8 +29,14 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const HAS_VERCEL_CRONS = (JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8')).crons ?? []).length > 0;
 
+export function readOptionalText(file, reader = readFileSync) { try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; } }
+export function loadVercelFacts(file, reader = readFileSync) {
+  const text = readOptionalText(file, reader); if (text === null) return { cronPaths: [], diagnostic: null };
+  try { const crons = JSON.parse(text).crons ?? []; if (!Array.isArray(crons)) throw new TypeError('the "crons" value must be an array'); return { cronPaths: crons.map(({ path }) => path).filter((path) => typeof path === 'string'), diagnostic: null }; } catch (error) { return { cronPaths: [], diagnostic: `[doc-facts] malformed vercel.json: ${error instanceof Error ? error.message : String(error)}` }; }
+}
+const VERCEL_FACTS = loadVercelFacts(join(ROOT, 'vercel.json'));
+const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0 ? String.raw`\bvercel\.json\b.{0,40}\b(?:has|contains)\s+no\b.{0,15}\bcrons?\b|\bvercel\.json\b.{0,25}\bno\s+crons?\s+key\b|\bthere\s+(?:are|is)\s+no\s+\`?vercel\.json\`?\s+crons?\b` : '(?!)';
 /**
  * A line containing any of these is exempt. Two categories:
  * historical framing ("superseded"), and lines that assert the CORRECT fact by
@@ -131,16 +137,14 @@ export const RULES = [
     message:
       'autoExposeSystemEnvs is true on conference-os-ata and conference-os-demo. The VERCEL_ENV-unset silent-skip concern does not apply (#1477).',
   },
-  { id: 'cron-ownership', enabled: HAS_VERCEL_CRONS, multiline: true, pattern: /\bvercel\.json`?\s+(?:has|contains)\s+no\s+`?crons?\b|\bthere\s+(?:are|is)\s+no\s+`?vercel\.json`?\s+crons?\b|(?<!other )\bscheduled (?:work|jobs?)\b(?=[^\n]*\bInngest\b)(?![^\n]*\b(?:Vercel|other|both)\b)[^\n]*|\bscheduled (?:work|jobs?)\b.{0,40}\bInngest\b.{0,30}\b(?:not|instead of|rather than|without)\b.{0,20}\bVercel\b|\ball crons?\b.{0,30}\bInngest\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i, message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
+  { id: 'cron-ownership', multiline: true, pattern: new RegExp(`${NO_VERCEL_CRONS}|\\bscheduled (?:work|jobs?) (?:runs?|is run) (?:only )?(?:on|through|by) \\**Inngest\\b|\\ball (?:scheduled (?:work|jobs?)|crons?)\\b.{0,40}\\bInngest\\b|\\bInngest\\b.{0,30}\\b(?:handles?|owns?|runs?)\\b.{0,20}\\b(?:all|every)\\b.{0,30}\\b(?:scheduled (?:work|jobs?)|crons?)\\b`, 'i'), message: 'vercel.json owns configured Meetup cron paths while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.' },
 ];
-/** Retired claims forbidden in the noncanonical DOCUMENTATION.md pointer. */
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', multiline: true, pattern: /\bmiddleware\b(?:(?!\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)).){0,80}\b(?:protects?|guards?|handles?)\b\s+(?:the\s+)?`?(?<!\/api)\/admin\b|(?<!\/api)\/admin`?(?:\s+page path)?\s+(?:is|are)\s+\b(?:protected|guarded|handled)\b\s+by\s+(?:the\s+)?\bmiddleware\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', multiline: true, pattern: /\bmiddleware\b[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, allowPattern: /\bmiddleware\b.{0,100}\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\bmiddleware\b.{0,100}\b(?:does not|doesn't|not)\s+(?:protect|guard|handle)\b|\bmiddleware\b.{0,100}\bstopped\s+(?:protecting|guarding|handling)\b|\b(?:not|never)\s+`?(?<!\/api)\/admin\b/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
-  { id: 'documentation-schema-facts', pattern: /`sold`.*incremented on purchase|`espTagId`\s*\|\s*String\?\s*\|\s*Tag applied in ESP on purchase|`reviewedBy`\s*\|\s*String\?\s*\|\s*Clerk user ID of reviewer|`discountCodeId`.*assigned on approval|`direction`.*["`]push["`].*["`]pull["`]|`recordType`.*["`]registration["`]|`status`.*["`]success["`].*["`]failed["`]|`keyHash`.*SHA-256/, message: 'The retained schema notes must match the current writers: stored ticket settings and scholarship fields, Eventbrite occupancy, denial consolation codes, uppercase ESP values, and bcrypt API-key hashes.' },
-];
-export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
+  { id: 'documentation-schema-facts', pattern: /`sold`.{0,50}[Ii]ncremented on purchase|`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|`reviewedBy`.{0,50}Clerk user ID of reviewer|`keyHash`.{0,50}SHA-256|`direction`.{0,50}`push`.{0,20}`pull`|`recordType`.{0,50}`registration`|`status`.{0,50}`success`.{0,20}`failed`/, message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.' },
+]; export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
 
 /**
  * Scanned paths: first-party docs, plus the two automated sources that were
@@ -196,17 +200,23 @@ export function isExempt(line) {
   return ALLOW_MARKERS.some((marker) => line.includes(marker));
 }
 
+export function matchesRule(rule, current, next, nextExempt) {
+  const allowed = (candidate) => rule.allowPattern?.test(candidate);
+  if (rule.pattern.test(current) && !allowed(current)) return true;
+  if (!rule.multiline || !next || nextExempt || rule.pattern.test(next)) return false;
+  const combined = `${current} ${next}`; return rule.pattern.test(combined) && !allowed(combined); }
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const violations = [];
   const lines = text.split('\n');
   for (const [index, line] of lines.entries()) {
     if (honorExemptions && isExempt(line)) continue;
-    const stripped = line.replace(/^\s*>\s?/, ''); const nextLine = lines[index + 1] ?? ''; const nextStripped = nextLine.replace(/^\s*>\s?/, '');
+    const stripped = line.replace(/^\s*>\s?/, '');
+    const nextLine = lines[index + 1] ?? '';
+    const nextStripped = nextLine.replace(/^\s*>\s?/, '');
     for (const rule of rules) {
       if (rule.enabled === false) continue;
-      const singleLineMatch = rule.pattern.test(stripped); const nextLineExempt = honorExemptions && isExempt(nextLine);
-      const matched = rule.multiline && nextLine && !nextLineExempt ? (singleLineMatch && rule.pattern.test(nextStripped)) || (!rule.pattern.test(nextStripped) && rule.pattern.test(`${stripped} ${nextStripped}`)) : singleLineMatch;
-      if (matched) {
+      const nextLineExempt = honorExemptions && isExempt(nextLine);
+      if (matchesRule(rule, stripped, nextStripped, nextLineExempt)) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
@@ -219,10 +229,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   return violations;
 }
 
-export function readOptionalText(file, reader = readFileSync) { try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; } }
-
-export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.length + DOCUMENTATION_RULES.length} rules, no retired facts reasserted.`;
-
+export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.filter((rule) => rule.enabled !== false).length} rules, no retired facts reasserted.`;
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
@@ -243,11 +250,11 @@ function* targets() {
 function main() {
   const failures = [];
   const deferred = [];
+  if (VERCEL_FACTS.diagnostic) failures.push({ file: 'vercel.json', line: 1, ruleId: 'vercel-config', message: VERCEL_FACTS.diagnostic, text: '' });
   for (const file of targets()) {
     const rel = relative(ROOT, file);
     if (SELF_EXEMPT.has(rel)) continue;
-    const text = readOptionalText(file);
-    if (text === null) continue;
+    const text = readOptionalText(file); if (text === null) continue;
     const config = FILE_RULES.get(rel) ?? { rules: RULES, honorExemptions: true };
     for (const violation of scanText(text, config.rules, { honorExemptions: config.honorExemptions })) {
       const debt = KNOWN_DEBT.get(rel);

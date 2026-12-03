@@ -368,7 +368,6 @@ describe('BugReporter launcher (#2341)', () => {
     await waitFor(() => {
       expect(actions.submitBugReportAction).toHaveBeenCalledTimes(1);
     });
-    await waitFor(() => expect(screen.getByText('Thanks — your report was submitted.')).toBeTruthy());
     expect(fetch).not.toHaveBeenCalled();
     expect(
       screen.getByText('Thanks — your report was submitted.'),
