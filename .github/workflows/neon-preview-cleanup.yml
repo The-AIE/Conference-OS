@@ -45,20 +45,13 @@ env:
 jobs:
   cleanup:
     runs-on: ubuntu-24.04
-    # Every Neon project the integration creates preview/* branches in. The ATA
-    # project (conference-os-ata) was missing and had grown to 157 branches
-    # against a 25-branch plan allowance.
-    strategy:
-      fail-fast: false
-      matrix:
-        project: [late-bird-18331789, flat-wind-42132327]
     steps:
       - name: Delete Neon branches with no open PR
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NEON_PROJECT_ID: ${{ matrix.project }}
         run: |
           set -euo pipefail
           if [ -z "${NEON_API_KEY:-}" ]; then
@@ -66,40 +59,56 @@ jobs:
             exit 0
           fi
 
+          projects_file="${RUNNER_TEMP}/neon-preview-projects.txt"
+          if ! jq -er '
+            [(.canonicalPreviewProject // empty), (.pinnedProject // empty)]
+            | if length == 2 and all(.[]; type == "string" and length > 0)
+              then unique[]
+              else error("missing required private project identifiers")
+              end
+          ' <<< "${CONFERENCEOS_DATABASE_IDENTIFIERS:-}" > "$projects_file"; then
+            echo "::error::CONFERENCEOS_DATABASE_IDENTIFIERS is missing or invalid."
+            exit 1
+          fi
+
           # --fail-with-body so an HTTP 4xx/5xx is a non-zero exit, not a silent success.
           api() { curl -sS --fail-with-body -H "Authorization: Bearer $NEON_API_KEY" "$@"; }
-          base="https://console.neon.tech/api/v2/projects/$NEON_PROJECT_ID/branches"
 
           gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
             --jq '.[].head.ref' | sed 's#^#preview/#' | sort -u > /tmp/open-prs.txt
           printf '%s\n' "$PROTECTED_BRANCHES" | tr ',' '\n' > /tmp/protected.txt
 
           cutoff=$(date -u -d "$MAX_AGE_DAYS days ago" +%s)
-          api "$base" \
-            | jq -r '.branches[] | select(.default | not) | "\(.id)\t\(.name)\t\(.created_at)"' \
-            > /tmp/branches.tsv
-
           deleted=0
           failed=0
-          while IFS=$'\t' read -r id name created; do
-            [ -n "$name" ] || continue
-            case "$name" in preview/*) ;; *) continue ;; esac
-            grep -Fxq "$name" /tmp/protected.txt && continue
-            aged_out=false
-            if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then aged_out=true; fi
-            if grep -Fxq "$name" /tmp/open-prs.txt && [ "$aged_out" = false ]; then continue; fi
-            echo "deleting $name ($id, created $created, aged-out=$aged_out)"
-            if api -X DELETE "$base/$id" > /dev/null; then
-              deleted=$((deleted + 1))
-            else
-              echo "::error::failed to delete Neon branch $name ($id)"
-              failed=$((failed + 1))
-            fi
-            sleep 2
-          done < /tmp/branches.tsv
+          remaining=0
+          while IFS= read -r project_id; do
+            base="https://console.neon.tech/api/v2/projects/$project_id/branches"
+            api "$base" \
+              | jq -r '.branches[] | select(.default | not) | "\(.id)\t\(.name)\t\(.created_at)"' \
+              > /tmp/branches.tsv
 
-          remaining=$(api "$base" | jq '.branches | length')
-          echo "Project $NEON_PROJECT_ID: deleted $deleted stale preview branch(es); $remaining remain." >> "$GITHUB_STEP_SUMMARY"
+            while IFS=$'\t' read -r id name created; do
+              [ -n "$name" ] || continue
+              case "$name" in preview/*) ;; *) continue ;; esac
+              grep -Fxq "$name" /tmp/protected.txt && continue
+              aged_out=false
+              if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then aged_out=true; fi
+              if grep -Fxq "$name" /tmp/open-prs.txt && [ "$aged_out" = false ]; then continue; fi
+              echo "deleting $name ($id, created $created, aged-out=$aged_out)"
+              if api -X DELETE "$base/$id" > /dev/null; then
+                deleted=$((deleted + 1))
+              else
+                echo "::error::failed to delete Neon branch $name ($id)"
+                failed=$((failed + 1))
+              fi
+              sleep 2
+            done < /tmp/branches.tsv
+            count=$(api "$base" | jq '.branches | length')
+            remaining=$((remaining + count))
+          done < "$projects_file"
+
+          echo "Deleted $deleted stale preview branch(es); $remaining remain across managed projects." >> "$GITHUB_STEP_SUMMARY"
           if [ "$failed" -gt 0 ]; then
             echo "$failed deletion(s) failed — branches are still billing." >> "$GITHUB_STEP_SUMMARY"
             exit 1

@@ -83,7 +83,7 @@ function usesCowWorkflow(value) {
   const parts = value.split("/");
   if (!relative && `${parts[0]}/${parts[1]}`.toLowerCase() !== TRUSTED_REPOSITORY.toLowerCase()) return false;
   const path = relative ? value.slice(2) : parts.slice(2).join("/").split("@")[0];
-  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].some(
+  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].some(
     name => path === `.github/workflows/${name}`
   );
 }
@@ -2278,9 +2278,16 @@ function assertClosedInitializerLaunch(step) {
     "initializer must launch exactly once from the trusted checkout"
   );
   const launch = String(launches[0]).replace(/\s+/g, " ");
+  const env =
+    /** @type {{ env?: Record<string, unknown> }} */ (step)?.env ?? {};
+  const hasPrivateInventory = Object.hasOwn(env, "CONFERENCEOS_DATABASE_IDENTIFIERS");
+  const assignments = [...INITIALIZER_CLOSED_ENV_ASSIGNMENTS];
+  if (hasPrivateInventory) {
+    assignments.splice(5, 0, 'CONFERENCEOS_DATABASE_IDENTIFIERS="${CONFERENCEOS_DATABASE_IDENTIFIERS}"');
+  }
   assert.equal(
     launch,
-    `env -i ${INITIALIZER_CLOSED_ENV_ASSIGNMENTS.join(" ")} node scripts/neon-rehearsal-initialize.mjs`,
+    `env -i ${assignments.join(" ")} node scripts/neon-rehearsal-initialize.mjs`,
     "initializer must launch under env -i with the closed allowlist, not an inherited process environment"
   );
   assert.doesNotMatch(
@@ -2293,11 +2300,12 @@ function assertClosedInitializerLaunch(step) {
     /initializer process must be key-free/,
     "parent shell must still refuse NEON_API_KEY before the closed launch"
   );
-  const env =
-    /** @type {{ env?: Record<string, unknown> }} */ (step)?.env ?? {};
+  const expectedEnvKeys = hasPrivateInventory
+    ? [...INITIALIZER_STEP_ENV_KEYS, "CONFERENCEOS_DATABASE_IDENTIFIERS"].sort()
+    : INITIALIZER_STEP_ENV_KEYS;
   assert.deepEqual(
     Object.keys(env).sort(),
-    INITIALIZER_STEP_ENV_KEYS,
+    expectedEnvKeys,
     "initializer step env must be the seven context values plus manifest and receipt paths"
   );
 }
@@ -2736,7 +2744,7 @@ export function loadWorkflowDocs(dir) {
   return docs;
 }
 
-const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"].map(name =>
+const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].map(name =>
   [name, load(readFileSync(join(WORKFLOWS_DIR, name), "utf8"))]);
 const realGuard = load(readFileSync(GUARD_PATH, "utf8"));
 const realWorkflows = loadWorkflowDocs(WORKFLOWS_DIR);
@@ -3372,13 +3380,19 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
 test("v2 inventory entry admits only the exact reusable workflow path", () => {
   const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
   assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
-  for (const name of ["neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-v2.yaml"]) {
+});
+
+test("v3 inventory entry admits only the exact additive workflow path", () => {
+  const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
+  const v3 = realWorkflows["neon-rehearsal-cow-v3.yml"];
+  assertNeonWorkflowInventory({ "neon-rehearsal-cow-v3.yml": v3 });
+  for (const name of ["neon-rehearsal-cow-v4.yml", "neon-rehearsal-cow-v3.yaml"]) {
     assert.throws(() => assertNeonWorkflowInventory({ [name]: v2 }), /outside the allowlist/);
   }
 });
 
 test("inventory: unallowlisted v1 and v2 callers cannot bypass detection with inherited secrets", () => {
-  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+  for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"]) {
     for (const uses of [
       `./.github/workflows/${callee}`,
       `$/.github/workflows/${callee}`,
@@ -3436,9 +3450,19 @@ test("inventory: allowlisted neon-schema-rehearsal workflow remains valid with e
   }
 });
 
+test("inventory: additive v3 remains valid for the allowlisted schema caller", () => {
+  const doc = structuredClone(realWorkflows["neon-schema-rehearsal.yml"]);
+  for (const job of Object.values(doc.jobs)) {
+    if (typeof job.uses === "string") {
+      job.uses = job.uses.replace("neon-rehearsal-cow-v2.yml@", "neon-rehearsal-cow-v3.yml@");
+    }
+  }
+  assertNeonWorkflowInventory({ "neon-schema-rehearsal.yml": doc });
+});
+
 test("inventory: caller matching is limited to the exact supported reusable workflow files", () => {
   for (const path of [
-    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v3.yml",
+    "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v4.yml",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yaml",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow.yml.extra",
     "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-v2.yml.extra",
@@ -3457,7 +3481,7 @@ test("inventory: caller matching is limited to the exact supported reusable work
 
 test("inventory: relative caller paths are exact and cannot carry a ref", () => {
   for (const prefix of ["./", "$/"]) {
-    for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml"]) {
+    for (const callee of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"]) {
       for (const suffix of ["@main", ".extra", ".yaml"]) {
         assertNeonWorkflowInventory({ "unrelated.yml": {
           jobs: { unrelated: { uses: `${prefix}.github/workflows/${callee}${suffix}` } },
@@ -4857,7 +4881,11 @@ test("actual initializer shell is a closed environment; inherited launch passes 
   );
   assert.ok(init && typeof init === "object");
   const run = stepRun(init);
-  const closed = spawnObservedNode(run, FIXTURE_INIT_PARENT);
+  const parent = { ...FIXTURE_INIT_PARENT };
+  if (stepHasEnvKey(init, "CONFERENCEOS_DATABASE_IDENTIFIERS")) {
+    parent.CONFERENCEOS_DATABASE_IDENTIFIERS = '{"fictional":"inventory"}';
+  }
+  const closed = spawnObservedNode(run, parent);
   assert.equal(closed.result.status, 0, closed.result.stderr);
   const child = childEnvMap(closed.result.stdout);
   assert.equal(child.has("PLANTED_UNRELATED_SECRET"), false);
@@ -4877,6 +4905,10 @@ test("actual initializer shell is a closed environment; inherited launch passes 
     assert.equal(child.has(name), false, name);
   }
   assert.equal(child.get("PATH"), closed.path);
+  assert.equal(
+    child.get("CONFERENCEOS_DATABASE_IDENTIFIERS"),
+    parent.CONFERENCEOS_DATABASE_IDENTIFIERS,
+  );
   assert.equal(child.get("HOME"), FIXTURE_INIT_PARENT.HOME);
   assert.equal(child.get("TMPDIR"), FIXTURE_INIT_PARENT.TMPDIR);
   assert.equal(child.get("CI"), FIXTURE_INIT_PARENT.CI);
@@ -4902,7 +4934,9 @@ test("actual initializer shell is a closed environment; inherited launch passes 
     (name) =>
       !INITIALIZER_CLOSED_ENV_ASSIGNMENTS.some((assignment) =>
         assignment.startsWith(`${name}=`)
-      ) && !NODE_RUNTIME_INJECTED_ENV.has(name)
+      ) &&
+      !(name === "CONFERENCEOS_DATABASE_IDENTIFIERS" && parent.CONFERENCEOS_DATABASE_IDENTIFIERS !== undefined) &&
+      !NODE_RUNTIME_INJECTED_ENV.has(name)
   );
   assert.deepEqual(extras, []);
 

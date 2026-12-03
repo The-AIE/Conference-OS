@@ -33,7 +33,7 @@ name: production-migrate
 # well defined.
 #
 # Installs. Each key in config/install-database-map.json is a distinct
-# production surface (canonical Neon vs ATA's flat-wind-42132327). The
+# production surface (canonical Neon vs ATA's private project). The
 # `install` input is `type: choice` and a trusted-position check asserts
 # that choice list equals the map key set, so the two cannot drift.
 #
@@ -192,11 +192,14 @@ jobs:
         run: node scripts/assert-production-migrate-trusted-cli.mjs
 
       - name: Assert install choice list matches the trusted map
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
         run: node scripts/apply-production-migrations.mjs --assert-install-choices
 
       - name: Resolve the install's controlled apply branch
         id: apply_source
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
         run: node scripts/apply-production-migrations.mjs --resolve-install
 
@@ -239,6 +242,8 @@ jobs:
 
       - name: Assert pinned migrations are a trusted prefix
         id: prefix
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
         run: |
           set -euo pipefail
           node scripts/apply-production-migrations.mjs --assert-prefix \
@@ -246,6 +251,8 @@ jobs:
             prisma/migrations
 
       - name: Stage pinned migration.sql over the trusted lock file
+        env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
         run: |
           set -euo pipefail
           # migration_lock.toml is owned by the TRUSTED checkout (already in
@@ -288,6 +295,7 @@ jobs:
         id: ephemeral_prepare
         if: ${{ inputs.ephemeral_rehearsal }}
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
           PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
@@ -310,6 +318,7 @@ jobs:
       - name: Apply production migrations
         id: ephemeral_apply
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           # Never inject PRODUCTION_DATABASE_URL. In this workflow the
           # apply URL is always the trusted-map Neon URI for the named
@@ -406,6 +415,7 @@ jobs:
       - name: Stage keyless admission provenance
         id: ephemeral_outer_provenance
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           GH_TOKEN: ${{ github.token }}
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
           PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
@@ -427,6 +437,7 @@ jobs:
         id: ephemeral_outer_cleanup
         if: ${{ always() && steps.ephemeral_outer_ref.outcome == 'success' && steps.ephemeral_outer_head.outcome == 'success' }}
         env:
+          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           PRODUCTION_MIGRATE_INSTALL: ${{ inputs.install }}
           PRODUCTION_MIGRATE_REHEARSAL_TARGET: ${{ inputs.rehearsal_target }}
