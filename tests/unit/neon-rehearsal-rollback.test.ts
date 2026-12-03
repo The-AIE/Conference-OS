@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { sslForDatabaseUrl } from "../../scripts/lib/maintenance-database-policy.mjs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -34,6 +34,7 @@ import {
   classifyTrustedMigrationDiff,
   diffCatalogs,
   diffSchemaSql,
+  gitSupportsAttrSource,
   formatEvidence,
   GIT_MODE_EXECUTABLE,
   GIT_MODE_GITLINK,
@@ -3008,6 +3009,79 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         assertNoConversionAttrs({ attrSource: "HEAD", cwd: dir }),
       ).toThrow(/working-tree attribute set in HEAD/);
     }
+
+    const oldGitSpawn = ((
+      command: string,
+      args: readonly string[],
+      options: Parameters<typeof spawnSync>[2],
+    ): ReturnType<typeof spawnSync> => {
+      if (args.some((arg) => arg.startsWith("--attr-source="))) {
+        return {
+          status: 129,
+          stdout: "",
+          stderr: "unknown option: attr-source",
+          pid: 1,
+          output: [null, "", "unknown option: attr-source"],
+          signal: null,
+        } as ReturnType<typeof spawnSync>;
+      }
+      return spawnSync(command, [...args], options);
+    }) as typeof spawnSync;
+
+    it("detects supported --attr-source deterministically with one harmless probe", () => {
+      const calls: string[][] = [];
+      const supported = gitSupportsAttrSource("HEAD", {
+        spawnImpl: ((_command: string, args: readonly string[]) => {
+          calls.push([...args]);
+          return { status: 0, stdout: "", stderr: "" } as ReturnType<typeof spawnSync>;
+        }) as typeof spawnSync,
+      });
+      expect(supported).toBe(true);
+      expect(calls).toEqual([
+        ["--attr-source=HEAD", "check-attr", "ident", "--", ".gitattributes"],
+      ]);
+    });
+
+    it("detects unsupported --attr-source deterministically with one harmless probe", () => {
+      const calls: string[][] = [];
+      const supported = gitSupportsAttrSource("HEAD", {
+        spawnImpl: ((_command: string, args: readonly string[]) => {
+          calls.push([...args]);
+          return {
+            status: 129,
+            stdout: "",
+            stderr: "unknown option: attr-source",
+          } as ReturnType<typeof spawnSync>;
+        }) as typeof spawnSync,
+      });
+      expect(supported).toBe(false);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("older Git fallback refuses an active conversion attribute", () => {
+      const { dir } = commitAcceptedMigrationWithAttributes(
+        ".gitattributes",
+        "prisma/migrations/**/migration.sql ident\n",
+      );
+      expect(() =>
+        assertNoConversionAttrs({
+          attrSource: "HEAD",
+          cwd: dir,
+          spawnImpl: oldGitSpawn,
+        }),
+      ).toThrow(/working-tree attribute set in HEAD: ident/);
+    });
+
+    it("older Git fallback accepts a committed tree with no conversion attributes", () => {
+      const { dir } = commitAcceptedMigrationWithAttributes(null, "");
+      expect(() =>
+        assertNoConversionAttrs({
+          attrSource: "HEAD",
+          cwd: dir,
+          spawnImpl: oldGitSpawn,
+        }),
+      ).not.toThrow();
+    });
 
     it("root .gitattributes 'ident' on an accepted migration fails closed (dropping assert-no-conversion-attrs would false-green production smudge)", () => {
       expectRootAttrFailsClosed("ident");
