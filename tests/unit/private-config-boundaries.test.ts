@@ -32,4 +32,8 @@ it('loopback startup still refuses conflicting drivers and hidden remote selecto
   for (const query of ['host=127.0.0.1', 'options=endpoint%3Dep-example-prod']) {
     expect(() => assertDatabaseUrlSafety({ DATABASE_URL: `postgresql://localhost/example?${query}`, VERCEL_ENV: 'preview' })).toThrow();
   }
+  vi.stubEnv('PROTECTED_DATABASE_HOSTS', ' localhost ');
+  expect(() => assertDatabaseUrlSafety({ DATABASE_URL: 'postgresql://localhost/example', VERCEL_ENV: 'preview' })).toThrow();
+  vi.stubEnv('CONFERENCEOS_DATABASE_IDENTIFIERS', JSON.stringify(identifiers));
+  expect(() => assertDatabaseUrlSafety({ DATABASE_URL: 'postgresql://localhost/example', VERCEL_ENV: 'preview' })).toThrow(/Production/);
 });

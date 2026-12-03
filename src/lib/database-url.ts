@@ -561,8 +561,10 @@ export function assertDatabaseUrlSafety(
   );
   const targets = extractDatabaseConnectionTargets(databaseUrl);
   const hosts = targets && [targets.authorityHost, targets.driverHost, targets.hostaddr].filter(Boolean);
+  const additionalHosts = (process.env.PROTECTED_DATABASE_HOSTS ?? "").split(",").map(host => host.trim());
   // Ordinary loopback clients need no inventory; destructive callers still use the full guard.
   if (targets && !targets.parseError && !targets.neonEndpoints.length && hosts?.length && hosts.every(isLocalDatabaseHost)
+    && !hosts.some(host => matchesProtectedDatabaseHost(host, additionalHosts))
     && normalizeDatabaseHost(targets.authorityHost) === normalizeDatabaseHost(targets.driverHost)) return;
   assertNonProductionDatabaseIsolation(databaseUrl, {
     vercelEnv: env.VERCEL_ENV,
