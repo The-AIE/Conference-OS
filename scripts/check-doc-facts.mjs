@@ -168,7 +168,7 @@ export const RULES = [
   },
   {
     id: 'cron-ownership',
-    pattern: /\bvercel\.json\b|\bno\s+[`"']?crons?[`"']?\s+key\b|\bscheduled (?:work|jobs?) (?:runs?|(?:is|are) run)\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?daily Inngest function\b|\ball (?:scheduled (?:work|jobs?)|crons?)\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b/i,
+    pattern: /\bvercel\.json\b|\bno\s+[`"']?crons?[`"']?\s+key\b|\bscheduled (?:work|jobs?)(?:\s*,[^,\n]{1,40},)?\s+(?:runs?|(?:is|are) run)\b|\b(?:Meetup sync|meetup\/sync)\b.{0,100}\b(?:also )?daily Inngest function\b|\ball (?:scheduled (?:work|jobs?)|crons?)\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b/i,
     exempt: isCronExempt,
     continues: continuesCronClaim,
     violations: cronOwnershipViolations,
@@ -295,16 +295,49 @@ const SELF_EXEMPT = new Set([
 export const KNOWN_DEBT = new Map([
 ]);
 
+const TRANSPARENT_INLINE_TAGS = new Set([
+  'a', 'abbr', 'b', 'bdo', 'cite', 'code', 'del', 'dfn', 'em', 'i', 'ins',
+  'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong',
+  'sub', 'sup', 'time', 'tt', 'var',
+]);
+const BREAK_TAGS = new Set(['br', 'wbr']);
+const SPACING_ENTITIES = new Map([
+  ['nbsp', '\u00a0'],
+  ['ensp', '\u2002'],
+  ['emsp', '\u2003'],
+  ['thinsp', '\u2009'],
+  ['thinspace', '\u2009'],
+  ['hairsp', '\u200a'],
+]);
+const ZERO_WIDTH_CODE_POINTS = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff]);
+
+function decodeRenderedReference(reference, decimal, hexadecimal, named) {
+  let value;
+  if (decimal || hexadecimal) {
+    const codePoint = Number.parseInt(decimal ?? hexadecimal, decimal ? 10 : 16);
+    if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return reference;
+    if (ZERO_WIDTH_CODE_POINTS.has(codePoint)) return '';
+    value = String.fromCodePoint(codePoint);
+  } else {
+    value = SPACING_ENTITIES.get(named.toLowerCase());
+    if (value === undefined) return reference;
+  }
+  return /[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(value) ? ' ' : value;
+}
+
 function normalizeMarkdown(text) {
   let rendered = text.replace(/^\s*>\s?/, '');
   let previous;
   do {
     previous = rendered;
     rendered = rendered
-      .replace(/<br\b[^>]*>/gi, ' ')
-      .replace(/<\/?(?:a|b|i|s|span|ins|kbd|mark|strike)\b[^>]*>/gi, '')
-      .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, ' ')
-      .replace(/<(em|strong|del|code)\b[^>]*>(.*?)<\/\1>/gi, '$2')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<\/?([a-z][\w:-]*)(?:\s+(?:[^"'<>]|"[^"]*"|'[^']*')*)?\s*\/?>/gi, (tag, name) => {
+        const normalizedName = name.toLowerCase();
+        if (BREAK_TAGS.has(normalizedName)) return ' ';
+        return TRANSPARENT_INLINE_TAGS.has(normalizedName) ? '' : tag;
+      })
+      .replace(/&(?:#([0-9]+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, decodeRenderedReference)
       .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
       .replace(/(?<![\w.])\[([^\]\n]+)](?![([])/g, '$1')
@@ -336,6 +369,8 @@ const scheduledInngestClaim = /\bscheduled (?:work|jobs?) (?:runs?|(?:is|are) ru
 const schedulerSentences = (candidate) => candidate.split(/(?<=[.!?;])(?:\s+|$)/);
 const meetupInngestClaim = /\b(?:Meetup sync|meetup\/sync)\b[^.!?;|\n]{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i;
 const meetupInngestCorrection = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\bis(?:\s+(?:not(?:\s+also)?|also\s+not)|n['’]t(?:\s+also)?)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i;
+const inheritedInngestPredicate = /^(?:is(?:\s+(?:also|still|currently|now|already|only))*|also)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i;
+const negatedInheritedInngestPredicate = /^(?:is\s+(?:not|n['’]t)|isn['’]t|not)\b/i;
 
 function deniesVercelScheduler(clause) {
   return (
@@ -376,8 +411,8 @@ function hasMeetupInngestClaim(candidate) {
     if (meetupInngestClaim.test(clause) && !meetupInngestCorrection.test(clause)) return true;
     if (
       meetupSeen &&
-      /^(?:is\s+(?:(?:also|still|currently)\s+)?|also\s+)?(?:a\s+|the\s+)?daily\s+Inngest\s+function[.!?]?$/i.test(clause) &&
-      !/^(?:is\s+)?(?:not|never|n['’]t)\b/i.test(clause)
+      inheritedInngestPredicate.test(clause) &&
+      !negatedInheritedInngestPredicate.test(clause)
     ) return true;
   }
   return false;
@@ -473,12 +508,30 @@ function analyzeCronCandidate(candidate) {
   return { normalized, sentences: schedulerSentences(normalized) };
 }
 
+function appositiveVariants(normalized) {
+  const variants = [normalized];
+  let surrounding = normalized;
+  let previous;
+  do {
+    previous = surrounding;
+    surrounding = surrounding
+      .replace(/\(([^()]*)\)/g, (_parenthetical, content) => {
+        if (/^\s*(?:and|but)\b/i.test(content) || /\b(?:not|except|only|doesn['’]t|isn['’]t|aren['’]t)\b/i.test(content)) return ` ${content} `;
+        return ' ';
+      })
+      .replace(/,\s*([^,]+),\s*/g, ' ');
+    if (surrounding !== previous) variants.push(surrounding);
+  } while (surrounding !== previous);
+  return [...new Set(variants)];
+}
+
 function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(candidate)) {
   const { normalized: normalizedCandidate, sentences } = analysis;
   if (NO_VERCEL_CRONS.test(normalizedCandidate)) return true;
   if (hasMeetupInngestClaim(normalizedCandidate)) return true;
 
-  const scheduledClaimIsExclusive = sentences.some((sentence, index) => {
+  const scheduledSentences = appositiveVariants(normalizedCandidate).flatMap((variant) => schedulerSentences(variant));
+  const scheduledClaimIsExclusive = scheduledSentences.some((sentence, index) => {
     const clauses = sentence.split(/(?:,|—|\()\s*(?=(?:and\s+)?(?:scheduled\b|Inngest\b|all (?:scheduled\b|crons?\b)))/i);
     return clauses.some((clause) => {
       const claim = scheduledInngestClaim.exec(clause);
@@ -494,10 +547,10 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
       const suppliesVercelScheduler =
         (!normalizedCandidate.includes('|') && !/^\s*\(\s*on\b/i.test(remainder) && isMeetupVercelSentence(remainder)) ||
         (!normalizedCandidate.includes('|') && isGeneralVercelCoScheduling(remainder)) ||
-        isMeetupVercelSentence(sentences[index - 1] ?? '') ||
-        isGeneralVercelCoScheduling(sentences[index - 1] ?? '') ||
-        isMeetupVercelSentence(sentences[index + 1] ?? '') ||
-        isGeneralVercelCoScheduling(sentences[index + 1] ?? '');
+        isMeetupVercelSentence(scheduledSentences[index - 1] ?? '') ||
+        isGeneralVercelCoScheduling(scheduledSentences[index - 1] ?? '') ||
+        isMeetupVercelSentence(scheduledSentences[index + 1] ?? '') ||
+        isGeneralVercelCoScheduling(scheduledSentences[index + 1] ?? '');
       if (suppliesVercelScheduler) return false;
       if (/^[;:]/.test(proseAfterClaim)) return true;
 
@@ -512,6 +565,7 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
   if (scheduledClaimIsExclusive) return true;
 
   const ownershipCandidates = [
+    ...appositiveVariants(normalizedCandidate),
     normalizedCandidate.replace(/[()]/g, ',').replace(/[–—]/g, ','),
     normalizedCandidate.replace(/\((?![^()]*\b(?:handles?|owns?|runs?|scheduled|crons?)\b)[^()]*\)/gi, ' '),
     normalizedCandidate.replace(/,\s*(?:including|which|who)\b[^,]*,\s*/gi, ' '),
