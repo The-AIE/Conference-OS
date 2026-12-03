@@ -5,11 +5,10 @@
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { markdownLinkTargets, sameFileAnchorErrors } from "./markdown-anchor-contracts.mjs";
-import { publicMarkdownFiles } from "./check-front-door-docs.mjs";
+import { checkRepositoryMarkdownLinks, publicMarkdownFiles } from "./check-front-door-docs.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
@@ -115,11 +114,9 @@ test("case-study removal leaves truthful generated-directory comments and no dan
   for (const path of ["scripts/build-conferenceos-case-study-pdf.mjs", "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md", "docs/case-study-appendices", "docs/case-study-assets"]) assert.equal(existsSync(resolve(repoRoot, path)), false, `${path} must stay removed`);
   assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
 });
-test("current documentation maps same-file anchors to surviving headings", () => {
-  let checked = 0;
-  for (const path of publicMarkdownFiles(repoRoot).map((file) => resolve(repoRoot, file))) {
-    const markdown = readFileSync(path, "utf8"), errors = sameFileAnchorErrors(markdown);
-    assert.deepEqual(errors, [], `${relative(repoRoot, path)} points to missing #${errors[0]?.anchor}`);
-    checked += markdownLinkTargets(markdown).filter(({ target }) => target.startsWith("#")).length;
-  } assert.ok(checked >= 10, `expected at least 10 maintained same-file links, checked ${checked}`);
+test("current public documentation passes the production Markdown link gate", () => {
+  const files = publicMarkdownFiles(repoRoot);
+  assert.ok(files.length >= 250, `expected retained public inventory, found ${files.length}`);
+  const result = checkRepositoryMarkdownLinks(repoRoot);
+  assert.deepEqual(result.violations, []);
 });

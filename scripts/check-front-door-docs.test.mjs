@@ -152,7 +152,7 @@ test('an injected parseMarkdown-shaped reader remains a supported production-sca
 }));
 test('dedented block interruptions end open code spans while genuine lazy text remains inside', () => {
   const interrupting = [
-    '## Later', '```', '- item', '1. item', '---', '> quote', '<script>',
+    '## Later', '```\n```', '- item', '1. item', '---', '> quote', '<script>\n</script>',
     '| a |\n| --- |',
   ];
   for (const boundary of interrupting) inFixture({
@@ -163,14 +163,21 @@ test('dedented block interruptions end open code spans while genuine lazy text r
     '- outer\n  - see `start\n        ## Code heading\n    [Missing](#missing) `\n',
   ]) inFixture({ 'docs/lazy.md': markdown }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], markdown));
   for (const markdown of [
+    '> - see `start\n> ## Later\n> [Missing](#missing) `\n',
+    '- outer\n  - see `start\n- [Missing](#missing) `\n',
     '- see `start\n\n[Missing](#missing) `\n',
     '- see `start\n  ## Later\n  [Missing](#missing) `\n',
     '    ## Code heading\n[Missing](#code-heading)\n',
   ]) inFixture({ 'docs/control.md': markdown }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], markdown));
+  for (const markdown of [
+    '- outer\n  - see `start\n    2. item\n    [Missing](#missing) `\n',
+    '- outer\n  - see `start\n    | a |\n    | -- |\n    [Missing](#missing) `\n',
+    '- outer\n  - see `start\n    <div>\n    [Missing](#missing) `\n',
+  ]) inFixture({ 'docs/masked.md': markdown }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], markdown));
 });
 test('Setext candidates contain only open paragraph lines in the production scanner', () => {
   for (const [markdown, expected] of [
-    ['[id]: #here\nmore\n---\n[A](#more)\n[B](#id-here-more)\n', ['broken-relative-link']],
+    ['[id]: #here\nmore\n---\n[A](#more)\n[B](#id-here-more)\n', ['broken-relative-link', 'broken-relative-link']],
     ['- item\n  more\n---\n[A](#more)\n', ['broken-relative-link']],
     ['- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)\n', []],
     ['[Missing](#gone)\nmore\n---\n[Valid](#missing-more)\n', ['broken-relative-link']],
@@ -199,7 +206,14 @@ test('comment openers use backslash parity and retain established masking contro
     '\\\\<!-- <a id="fake"></a> -->\n[Go](#fake)\n',
     '```html\n<a id="fake"></a>\n```\n[Go](#fake)\n',
   ]) inFixture({ 'docs/comments.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], source));
+  inFixture({ 'docs/comments.md': '`<!-- <a id="fake"></a>`\n[Go](#fake)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
   inFixture({ 'docs/comments.md': 'unmatched ` tick\n[Go](#fake)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link']));
+});
+test('front matter and raw HTML blocks cannot invent rendered links or anchors', () => {
+  inFixture({ 'docs/metadata.md': '---\ntitle: "[Hidden](#missing)"\n---\n## Present\n[Present](#present)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
+  for (const tag of ['script', 'pre', 'style', 'textarea']) inFixture({
+    'docs/html-block.md': `<${tag}>\n<a id="fake"></a> [Hidden](#missing)\n</${tag}>\n[Go](#fake)\n`,
+  }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], tag));
 });
 test('fence masking and unclosed diagnostics come from the same container-aware parse', () => {
   for (const source of [
@@ -405,9 +419,9 @@ test('a same-file heading anchor must exist', () => {
   }
 });
 
-test('same-file anchors normalize case, punctuation, and percent encoding', () => inFixture({ 'docs/anchors.md': '## Install!\n[Case](#Install)\n[Decoded](#Install%21)\n[Missing](#Install-later)\n' }, (root) => {
+test('same-file anchors case-fold and decode fragments without slugifying them', () => inFixture({ 'docs/anchors.md': '## Install!\n[Case](#Install)\n[Decoded](#Install%21)\n[Missing](#Install-later)\n' }, (root) => {
   const violations = checkRepositoryMarkdownLinks(root).violations.filter(({ file }) => file === 'docs/anchors.md');
-  assert.deepEqual(violations.map(({ detail }) => detail), ['missing heading #Install-later']);
+  assert.deepEqual(violations.map(({ detail }) => detail), ['missing heading #Install!', 'missing heading #Install-later']);
 }));
 
 test('repository Markdown inventory covers root, plugins, and agent skills', () => {
