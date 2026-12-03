@@ -44,7 +44,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { headingSlugs, markdownLinkTargets } from './markdown-anchor-contracts.mjs';
+import { markdownAnalysis, normalizeAnchor } from './markdown-anchor-contracts.mjs';
 
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
 const CITED_PATH_FILES = new Set(['DOCUMENTATION.md', 'docs/DEPLOYMENT.md', 'docs/api/inventory.md', 'docs/runbooks/ata-upgrade.md']);
@@ -357,10 +357,10 @@ function checkLinks(root, file, text, markdown, readMarkdown) {
   const violations = [];
   const slugs = markdown.slugs;
   const fromDir = join(root, dirname(file));
-  const targets = markdownLinkTargets(text).map(({ target, index }) => ({ url: target, index }));
+  const targets = markdown.anchorAnalysis.links.map(({ target, index, line }) => ({ url: target, index, line }));
 
   for (const target of targets) {
-    const line = lineAt(text, target.index);
+    const line = target.line;
     const classified = classifyUrl(target.url);
     if (classified.kind === 'external' || classified.kind === 'site') continue;
     if (classified.kind === 'broken') {
@@ -368,7 +368,7 @@ function checkLinks(root, file, text, markdown, readMarkdown) {
       continue;
     }
     if (classified.kind === 'anchor') {
-      if (!classified.anchor || !slugs.has(classified.anchor)) {
+      if (!classified.anchor || !slugs.has(normalizeAnchor(classified.anchor))) {
         violations.push(
           violation(
             'broken-relative-link',
@@ -390,7 +390,7 @@ function checkLinks(root, file, text, markdown, readMarkdown) {
     }
     if (classified.anchor && classified.file.endsWith('.md')) { const targetFile = relative(root, resolve(fromDir, classified.file)).split('\\').join('/'), targetMarkdown = readMarkdown(targetFile);
       if (targetMarkdown == null) continue;
-      const slug = classified.anchor.toLowerCase(); if (!slug || !targetMarkdown.slugs.has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
+      const slug = normalizeAnchor(classified.anchor); if (!slug || !targetMarkdown.slugs.has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
     }
   }
   return violations;
@@ -439,8 +439,9 @@ export function markdownReader(readText) {
       const text = readText(file);
       const markdown = text == null ? null : parseMarkdown(text);
       if (markdown) {
-        let slugs;
-        Object.defineProperty(markdown, 'slugs', { get: () => slugs ??= headingSlugs(text) });
+        let analysis;
+        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(text) });
+        Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
       }
       cache.set(file, markdown);
     }
@@ -448,16 +449,23 @@ export function markdownReader(readText) {
   };
 }
 
+// Public source Markdown ships to repository consumers. Archives are historical
+// snapshots, while generated and vendor trees are derived or third-party inputs.
+const PUBLIC_MARKDOWN_EXCLUSIONS = new Set(['archive', 'generated', 'node_modules', 'vendor']);
+export function publicMarkdownFiles(root, violations = []) {
+  let rootEntries = [];
+  try { rootEntries = readdirSync(root, { withFileTypes: true }); }
+  catch (error) { violations.push(violation('cannot-resolve', '.', 1, `cannot list repository: ${error.code || error.message}`)); }
+  const files = rootEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.md')).map((entry) => entry.name);
+  for (const directory of ['docs', 'plugins', '.agents/skills']) if (existsSync(join(root, directory))) {
+    files.push(...filesUnder(root, directory, /\.md$/, violations).filter((file) => !file.split('/').some((segment) => PUBLIC_MARKDOWN_EXCLUSIONS.has(segment))));
+  }
+  return [...new Set(files)].sort();
+}
+
 export function checkRepositoryMarkdownLinks(root, options = {}) {
   const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile), readMarkdown = options.readMarkdown ?? markdownReader(readText);
-  let rootEntries = [];
-  try {
-    rootEntries = readdirSync(root, { withFileTypes: true });
-  } catch (error) {
-    violations.push(violation('cannot-resolve', '.', 1, `cannot list repository: ${error.code || error.message}`));
-  }
-  const rootFiles = rootEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.md') && !FRONT_DOOR_FILES.includes(entry.name)).map((entry) => entry.name), docsFiles = existsSync(join(root, 'docs')) ? filesUnder(root, 'docs', /\.md$/, violations) : [];
-  for (const file of [...rootFiles, ...docsFiles].sort()) {
+  for (const file of publicMarkdownFiles(root, violations).filter((file) => !FRONT_DOOR_FILES.includes(file))) {
     const text = readText(file), markdown = readMarkdown(file);
     if (text == null || markdown == null) continue;
     if (markdown.unclosedFence)

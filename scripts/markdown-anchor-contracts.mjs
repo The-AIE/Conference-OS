@@ -17,7 +17,8 @@ const listContext = (line, active, previousBlank = false) => { const quoted = qu
 const htmlBlock = (body) => {
   if (!/^ {0,3}</.test(body)) return null;
   const text = body.trimStart();
-  if (/^<(script|pre|style|textarea)(?:[ \t>]|$)/i.test(text)) return new RegExp(`</${RegExp.$1}>`, "i");
+  const raw = /^<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(text);
+  if (raw) return new RegExp(`</${raw[1]}>`, "i");
   if (text.startsWith("<?")) return /\?>/;
   if (/^<![A-Z]/.test(text)) return />/;
   return text.startsWith("<![CDATA[") ? /\]\]>/ : null; };
@@ -43,7 +44,7 @@ const maskInline = (markdown, maskCode = true) => {
   while (cursor < markdown.length) {
     if (markdown[cursor] === "`") {
       const end = codeEnd(markdown, cursor);
-      if (end !== undefined) { output += maskCode ? markdown.slice(cursor, end).replace(/[\[\]()#<!]/g, " ") : markdown.slice(cursor, end); cursor = end; continue; }
+      if (end !== undefined) { output += maskCode ? blank(markdown.slice(cursor, end)) : markdown.slice(cursor, end); cursor = end; continue; }
     }
     if (markdown.startsWith("<!--", cursor) && markdown[cursor - 1] !== "\\") {
       const end = markdown.indexOf("-->", cursor + 4), boundary = inlineBoundary(markdown, cursor);
@@ -51,13 +52,24 @@ const maskInline = (markdown, maskCode = true) => {
     }
     output += markdown[cursor]; cursor += 1;
   } return output; };
-export function renderedMarkdown(markdown, mask = true) {
+const frontMatterEnd = (lines) => {
+  if (lines[0]?.replace(/[\r\n]+$/, "") !== "---") return -1;
+  let metadata = false;
+  for (let index = 1; index < lines.length; index += 1) {
+    const body = lines[index].replace(/[\r\n]+$/, "");
+    if (body === "---") return metadata ? index : -1;
+    if (/^[A-Za-z0-9_-]+[ \t]*:/.test(body)) metadata = true;
+    if (!body.trim()) return -1;
+  }
+  return -1;
+};
+const renderBlocks = (markdown) => {
   const lines = markdown.match(/[^\n]*(?:\n|$)/g).filter(Boolean);
-  let output = "", fence, htmlEnd, comment = false, frontMatter = false, paragraph = false, previousBlank = true, listIndent, reference = false;
+  const frontMatter = frontMatterEnd(lines);
+  let output = "", fence, htmlEnd, comment = false, paragraph = false, previousBlank = true, listIndent, reference = false;
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index], content = raw.endsWith("\n") ? raw.slice(0, -1).replace(/\r$/, "") : raw.replace(/\r$/, ""), ending = raw.slice(content.length), nested = containers(content), body = nested.body, context = listContext(content, listIndent, previousBlank), continuedReference = reference; reference = false;
-    if (index === 0 && body === "---" && lines.slice(1).some((line) => line.replace(/[\r\n]+$/, "") === "---")) { frontMatter = true; output += blank(raw); continue; }
-    if (frontMatter) { output += blank(raw); if (body === "---" && index > 0) frontMatter = false; continue; }
+    if (index <= frontMatter) { output += blank(raw); continue; }
     if (fence) {
       const quotes = (nested.prefix.match(/>/g) ?? []).length, close = body.match(/^[ \t]*(`+|~+)[ \t]*$/);
       if (quotes >= fence.quotes) { output += blank(raw); if (quotes === fence.quotes && close && close[1][0] === fence.marker[0] && close[1].length >= fence.marker.length) fence = undefined; continue; }
@@ -82,41 +94,55 @@ export function renderedMarkdown(markdown, mask = true) {
     output += nested.prefix + body + ending;
     const structural = /^ {0,3}(?:#{1,6}(?:[ \t]+|$)|(?:=+|(?:-[ \t]*)+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$)/.test(body);
     paragraph = !structural; reference = /^\s*\[[^\]]+\]:\s*$/.test(context.quoted.body); previousBlank = false;
-  } return maskInline(output, mask); }
-const headingLabel = (text) => text.replace(/[ \t]+#+[ \t]*$/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1");
+  } return output; };
+export function renderedMarkdown(markdown, mask = true) { return maskInline(renderBlocks(markdown), mask); }
+const headingLabel = (text) => text.replace(/[ \t]+#+[ \t]*$/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1").replace(/<[^>]*>/g, "");
 export function githubSlug(raw) {
   const protectedCode = headingLabel(raw).replace(/(`+)([\s\S]*?)\1/g, (_, ticks, code) => code.replace(/_/g, "\uE000"));
   const emphasis = protectedCode.replace(/(^|[^\p{L}\p{N}])__([^\s][\s\S]*?[^\s]|\S)__(?=$|[^\p{L}\p{N}])/gu, "$1$2")
     .replace(/(^|[^\p{L}\p{N}])_([^\s][\s\S]*?[^\s]|\S)_(?=$|[^\p{L}\p{N}])/gu, "$1$2");
   return emphasis.trim().toLowerCase().replace(/[`*~]/g, "").replace(/[^\p{L}\p{N}_\uE000 \t-]/gu, "").replace(/\uE000/g, "_").replace(/[ \t]/g, "-"); }
-export function headingSlugs(markdown) {
-  const lines = renderedMarkdown(markdown, false).split(/\r?\n/), headings = [], seen = new Map(), slugs = new Set();
-  let candidate, listIndent, previousBlank = true;
+export const normalizeAnchor = (anchor) => anchor.trim().toLowerCase().replace(/[^\p{L}\p{N}_ \t-]/gu, "").replace(/[ \t]/g, "-");
+const headingSlugsFromRendered = (rendered) => {
+  const lines = rendered.split(/\r?\n/), headings = [], seen = new Map(), slugs = new Set();
+  let candidate = [], candidateLinkOnly = false, listIndent, previousBlank = true;
   for (const raw of lines) {
     const nested = containers(raw), context = listContext(raw, listIndent, previousBlank), indent = context.indent, list = context.marker; listIndent = context.active; previousBlank = !nested.body.trim();
     const relative = listIndent !== undefined && indent >= listIndent ? nested.body.slice(listIndent) : nested.body, body = nested.listed ? nested.body : relative;
     const atx = body.match(/^ {0,3}#{1,6}[ \t]+(.+)$/);
-    if (atx) { headings.push(headingLabel(atx[1])); candidate = undefined; continue; }
-    if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(body)) { if (candidate) headings.push(candidate); candidate = undefined; continue; }
+    if (atx) { headings.push(headingLabel(atx[1])); candidate = []; candidateLinkOnly = false; continue; }
+    if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(body)) { if (candidate.length) headings.push(candidate.join(" ")); candidate = []; candidateLinkOnly = false; continue; }
     const structural = !body.trim() || nested.listed || list || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/.test(body);
-    candidate = structural ? undefined : headingLabel(body.replace(/^ {0,3}/, ""));
+    if (structural || tableDelimiter(body)) { candidate = []; candidateLinkOnly = false; }
+    else { if (candidateLinkOnly) candidate = []; candidate.push(headingLabel(body.replace(/^ {0,3}/, ""))); candidateLinkOnly = /^ {0,3}!?\[[^\]]+\]\([^)]*\)[ \t]*$/.test(body); }
   }
   for (const heading of headings) {
     const base = githubSlug(heading); let count = seen.get(base) ?? 0, slug = count ? `${base}-${count}` : base;
     while (slugs.has(slug)) { count += 1; slug = `${base}-${count}`; }
     seen.set(base, count + 1); slugs.add(slug);
-  } return slugs; }
-export function markdownLinkTargets(markdown) {
-  const visible = renderedMarkdown(markdown), targets = [];
-  const add = (match, target) => targets.push({ target: target.replace(/^<|>$/g, ""), index: match.index, line: visible.slice(0, match.index).split("\n").length });
+  }
+  for (const match of rendered.matchAll(/<a\b[^>]*\b(?:id|name)[ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>/gi)) slugs.add(normalizeAnchor(match[1] ?? match[2] ?? match[3]));
+  return slugs;
+};
+export function headingSlugs(markdown) { return headingSlugsFromRendered(renderBlocks(markdown)); }
+const linkTargetsFromRendered = (visible, diagnostics) => {
+  const targets = [];
+  const add = (match, target) => targets.push({ target: target.replace(/^<|>$/g, ""), index: match.index });
+  for (const match of visible.matchAll(/\[!?\[[^\]]*\]\([^)]*\)\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g)) add(match, match[1]);
   for (const match of visible.matchAll(/!?\[[^\]]*\]\((<[^>]*>|[^)\s]*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g)) add(match, match[1]);
-  const lines = visible.match(/[^\n]*(?:\n|$)/g).filter(Boolean); let offset = 0, listIndent, previousBlank = true; for (let index = 0; index < lines.length; index += 1) { const raw = lines[index], content = raw.replace(/[\r\n]+$/, ""), context = listContext(content, listIndent, previousBlank), definition = context.quoted.body.match(/^([ \t]*)\[[^\]]+\]:[ \t]*(<[^>]*>|\S+)?/), indent = definition && width(definition[1]); listIndent = context.active; previousBlank = !context.quoted.body.trim(); if (definition && (indent <= 3 || listIndent !== undefined && indent >= listIndent && indent <= listIndent + 3)) { let target = definition[2], targetIndex = offset + context.quoted.prefix.length + definition.index; if (!target && lines[index + 1]) { const next = lines[index + 1].replace(/[\r\n]+$/, ""), quoted = quoteContainer(next, listIndent), first = quoted.body.search(/\S|$/), continued = /^(<[^>]*>|\S+)/.exec(quoted.body.slice(first)); target = continued?.[1]; targetIndex = offset + raw.length + quoted.prefix.length + first; } if (target) add({ index: targetIndex }, target); } offset += raw.length; }
+  const lines = visible.match(/[^\n]*(?:\n|$)/g).filter(Boolean); let offset = 0, listIndent, previousBlank = true; for (let index = 0; index < lines.length; index += 1) { const raw = lines[index], content = raw.replace(/[\r\n]+$/, ""), context = listContext(content, listIndent, previousBlank), markerWidth = context.marker?.[0].length ?? 0, definitionBody = context.marker ? context.quoted.body.slice(markerWidth) : context.quoted.body, definition = definitionBody.match(/^([ \t]*)\[[^\]]+\]:[ \t]*(<[^>]*>|\S+)?/), indent = definition && width(definition[1]); listIndent = context.active; previousBlank = !context.quoted.body.trim(); if (definition && (context.marker || indent <= 3 || listIndent !== undefined && indent >= listIndent && indent <= listIndent + 3)) { let target = definition[2], targetIndex = offset + context.quoted.prefix.length + markerWidth + definition.index; if (!target && lines[index + 1]) { const next = lines[index + 1].replace(/[\r\n]+$/, ""), quoted = quoteContainer(next, listIndent), first = quoted.body.search(/\S|$/), continued = /^(<[^>]*>|\S+)/.exec(quoted.body.slice(first)); target = continued?.[1]; targetIndex = offset + raw.length + quoted.prefix.length + first; } if (target) add({ index: targetIndex }, target); } offset += raw.length; }
   for (const match of visible.matchAll(/<([^>\s]+)>/g)) if (/^(?:\.\.?\/|#)|\//.test(match[1])) add(match, match[1]);
   for (const match of visible.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')/g)) add(match, match[1] ?? match[2]);
-  return targets; }
+  const starts = [0]; for (let index = 0; index < visible.length; index += 1) if (visible[index] === "\n") starts.push(index + 1);
+  let line = 0, lineLookupSteps = 0; for (const target of [...targets].sort((left, right) => left.index - right.index)) { while (line + 1 < starts.length && starts[line + 1] <= target.index) { line += 1; lineLookupSteps += 1; } target.line = line + 1; lineLookupSteps += 1; }
+  if (diagnostics) { diagnostics.lineStartBuildSteps = visible.length; diagnostics.lineLookupSteps = lineLookupSteps; }
+  return targets;
+};
+export function markdownLinkTargets(markdown, diagnostics) { return linkTargetsFromRendered(maskInline(renderBlocks(markdown)), diagnostics); }
+export function markdownAnalysis(markdown, diagnostics) { const rendered = renderBlocks(markdown); return { slugs: headingSlugsFromRendered(rendered), links: linkTargetsFromRendered(maskInline(rendered), diagnostics) }; }
 export function sameFileAnchorErrors(markdown) {
-  const anchors = headingSlugs(markdown), errors = [];
-  for (const link of markdownLinkTargets(markdown)) if (link.target.startsWith("#")) {
+  const analysis = markdownAnalysis(markdown), anchors = analysis.slugs, errors = [];
+  for (const link of analysis.links) if (link.target.startsWith("#")) {
     let anchor; try { anchor = decodeURIComponent(link.target.slice(1)); } catch { anchor = link.target.slice(1); }
-    if (!anchors.has(anchor)) errors.push({ ...link, anchor });
+    if (!anchors.has(normalizeAnchor(anchor))) errors.push({ ...link, anchor });
   } return errors; }

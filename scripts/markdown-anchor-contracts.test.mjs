@@ -67,13 +67,14 @@ test("nested-image links and list-context definitions are scanned", () => {
   passes("## Here\n- [id]: #here");
 });
 test("front matter requires metadata rather than two arbitrary thematic breaks", () => {
-  throwsMissing("---\n[Missing](#missing)\n---\n## Later", "missing");
-  passes("---\ntitle: Sample\n---\n[Hidden](#missing)\n## Present\n[Present](#present)");
+  throwsMissing("---\n[Missing](#gone)\n---\n## Later", "gone");
+  passes("---\ntitle: Sample\nexample: '[Hidden](#missing)'\n---\n## Present\n[Present](#present)");
 });
 test("link line lookup is linear and preserves CRLF diagnostics", () => {
   const diagnostics = {}, markdown = Array.from({ length: 600 }, (_, index) => `[${index}](#missing-${index})\r\n`).join("");
   const targets = markdownLinkTargets(markdown, diagnostics);
   assert.equal(targets.length, 600); assert.equal(targets[599].line, 600);
+  assert.equal(diagnostics.lineStartBuildSteps, markdown.length);
   assert.ok(diagnostics.lineLookupSteps <= markdown.length + targets.length, JSON.stringify(diagnostics));
 });
 test("HTML block closing tags do not depend on mutable legacy RegExp captures", () => {

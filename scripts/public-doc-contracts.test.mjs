@@ -9,6 +9,7 @@ import { basename, dirname, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { markdownLinkTargets, sameFileAnchorErrors } from "./markdown-anchor-contracts.mjs";
+import { publicMarkdownFiles } from "./check-front-door-docs.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
@@ -116,7 +117,7 @@ test("case-study removal leaves truthful generated-directory comments and no dan
 });
 test("current documentation maps same-file anchors to surviving headings", () => {
   let checked = 0;
-  for (const path of [...markdownFiles(repoRoot)].filter((path) => !path.includes("/node_modules/") && !path.includes("/.git/") && !path.includes("/.next/") && !path.includes("/archive/"))) {
+  for (const path of publicMarkdownFiles(repoRoot).map((file) => resolve(repoRoot, file))) {
     const markdown = readFileSync(path, "utf8"), errors = sameFileAnchorErrors(markdown);
     assert.deepEqual(errors, [], `${relative(repoRoot, path)} points to missing #${errors[0]?.anchor}`);
     checked += markdownLinkTargets(markdown).filter(({ target }) => target.startsWith("#")).length;
