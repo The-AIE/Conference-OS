@@ -30,6 +30,30 @@ import { join, relative } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
+export function readOptionalText(file, reader = readFileSync) {
+  try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; }
+}
+
+export function loadVercelFacts(file, reader = readFileSync) {
+  const text = readOptionalText(file, reader);
+  if (text === null) return { cronPaths: [], diagnostic: null };
+  try {
+    const crons = JSON.parse(text).crons ?? [];
+    if (!Array.isArray(crons)) throw new TypeError('the "crons" value must be an array');
+    return { cronPaths: crons.map(({ path }) => path).filter((path) => typeof path === 'string'), diagnostic: null };
+  } catch (error) {
+    return {
+      cronPaths: [],
+      diagnostic: `[doc-facts] malformed vercel.json: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+const VERCEL_FACTS = loadVercelFacts(join(ROOT, 'vercel.json'));
+const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0
+  ? /\bvercel\.json\b.{0,80}\b(?:does\s+not\s+have\s+(?:a\s+)?[`"']?crons?[`"']?\s+key|(?:has|contains)\s+no\b.{0,15}\bcrons?\b)|(?:\bvercel\.json\b.{0,80})?\bno\s+[`"']?crons?[`"']?\s+key\b|\bthere\s+(?:are|is)\s+no\s+`?vercel\.json`?\s+crons?\b/i
+  : /(?!)^/;
+
 /**
  * A line containing any of these is exempt. Two categories:
  * historical framing ("superseded"), and lines that assert the CORRECT fact by
@@ -134,7 +158,7 @@ export const RULES = [
   },
   {
     id: 'cron-ownership',
-    pattern: /\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bno\b.{0,20}\bvercel\.json\b.{0,20}\bcrons?\b|\bscheduled work runs\b/i,
+    pattern: /\bvercel\.json\b|\bno\s+[`"']?crons?[`"']?\s+key\b|\bscheduled (?:work|jobs?) (?:runs?|is run)\b|\ball (?:scheduled (?:work|jobs?)|crons?)\b|\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b/i,
     message: 'vercel.json owns Meetup cron entries while Inngest owns other scheduled jobs; neither exclusive ownership claim is accurate.',
   },
   {
@@ -156,6 +180,28 @@ export const RULES = [
     id: 'schema-reviewed-by-clerk',
     pattern: /\b(?:ScholarshipApplication|scholarship(?: application)?)\b.{0,100}`?reviewedBy`?.{0,100}\b(?:stores?|contains?|holds?|records?|is)\s+(?:(?:a|the)\s+)?Clerk\b.{0,40}\buser ID\b/i,
     message: 'ScholarshipApplication.reviewedBy is not written by approve or deny and is not a Clerk user ID.',
+  },
+  {
+    id: 'documentation-admin-tree',
+    pattern: /(?:src\/app\/)?\(admin\)\/admin\//,
+    message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.',
+  },
+  {
+    id: 'documentation-middleware-routes',
+    multiline: true,
+    pattern: /\bmiddleware\b[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i,
+    allowPattern: /\bmiddleware\b[^.;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^.;\n]{0,100}(?<!\/api)\/admin\b|\bnot\s+`?(?<!\/api)\/admin\b)/i,
+    message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.',
+  },
+  {
+    id: 'documentation-networking-profile',
+    pattern: /\bNetworkingProfile\b/,
+    message: 'NetworkingProfile is not a Prisma model, so maintained documentation must not claim schema relationships to it.',
+  },
+  {
+    id: 'documentation-schema-facts',
+    pattern: /`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|\brecordType\b.{0,50}[`"']?registration\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/,
+    message: 'These legacy ESP, record-type, and scholarship facts disagree with prisma/schema.prisma and current writers.',
   },
 ];
 
@@ -215,22 +261,34 @@ const CRON_ALLOW_MARKERS = ['historical', 'Historical', 'superseded', 'Supersede
 const isCronExempt = (line) => CRON_ALLOW_MARKERS.some((marker) => line.includes(marker));
 
 function isCronOwnershipViolation(candidate) {
-  if (/\bvercel\.json\b.{0,80}\b(?:has no|no)\b.{0,20}\bcrons?\b|\bno\b.{0,20}\bvercel\.json\b.{0,20}\bcrons?\b/i.test(candidate)) {
-    return true;
-  }
+  if (NO_VERCEL_CRONS.test(candidate)) return true;
 
   const claim = /\bscheduled work runs\s+(only\s+)?(?:on|through)\s+\*{0,2}Inngest\b(?:\*{0,2})?(\s+only\b)?/i.exec(candidate);
-  if (!claim) return false;
-  const remainder = candidate.slice(claim.index + claim[0].length);
-  if (claim[1] || claim[2]) return true;
-  if (
-    /\b(?:not|instead of|rather than|without)\b.{0,30}\bVercel\b/i.test(remainder) ||
-    /\b(?:do\s+not|don't|never)\b.{0,40}\bVercel\b/i.test(remainder)
-  ) return true;
-  if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
+  if (claim) {
+    const remainder = candidate.slice(claim.index + claim[0].length);
+    if (claim[1] || claim[2]) return true;
+    if (
+      /\b(?:not|instead of|rather than|without)\b.{0,30}\bVercel\b/i.test(remainder) ||
+      /\b(?:do\s+not|don't|never)\b.{0,40}\bVercel\b/i.test(remainder)
+    ) return true;
+    if (/\bVercel\s+(?:Cron\s+)?(?:triggers?|owns?|runs?|invokes?|schedules?|registers?)\b/i.test(remainder)) return false;
 
-  const proseAfterClaim = remainder.replace(/^\*{1,2}/, '').trimStart();
-  return proseAfterClaim === '' || /^[.!;:]/.test(proseAfterClaim);
+    const proseAfterClaim = remainder.replace(/^\*{1,2}/, '').trimStart();
+    if (proseAfterClaim === '' || /^[.!;:]/.test(proseAfterClaim)) return true;
+  }
+
+  return candidate.split(/(?<=[.!?;])(?:\s+|$)/).some((clause) => {
+    const exclusive = (
+      /\ball (?:scheduled (?:work|jobs?)|crons?)\b.{0,40}\bInngest\b/i.test(clause) ||
+      /\bInngest\b.{0,30}\b(?:handles?|owns?|runs?)\b.{0,20}\b(?:all|every)\b.{0,30}\b(?:scheduled (?:work|jobs?)|crons?)\b/i.test(clause)
+    );
+    const corrected = (
+      /\bnot all\b[^.;\n]{0,100}\bInngest\b/i.test(clause) ||
+      /\bInngest\b[^.;\n]{0,30}\bdoes not\b/i.test(clause) ||
+      /\ball (?:scheduled (?:work|jobs?)|crons?) (?:is|are) not\b[^.;\n]{0,30}\bInngest\b/i.test(clause)
+    );
+    return exclusive && !corrected;
+  });
 }
 
 const ESP_MODEL_PATTERN = /\b(?:CrmSync|EspSync|ESP(?:\s+sync)?)\b/gi;
@@ -274,11 +332,19 @@ function staleEspFields(candidate) {
 }
 
 function continuesOntoNextLine(rule, line) {
-  if (rule.id !== 'cron-ownership') return false;
-  return (
-    (/\bscheduled work runs\b/i.test(line) && !/\bInngest\b/i.test(line)) ||
-    (/\bvercel\.json\b/i.test(line) && !/\bcrons?\b/i.test(line))
-  );
+  if (rule.id === 'cron-ownership') {
+    return (
+      (/\bscheduled work runs\b/i.test(line) && !/\bInngest\b/i.test(line)) ||
+      (/\bvercel\.json\b/i.test(line) && !/\bcrons?\b/i.test(line))
+    );
+  }
+  return rule.multiline === true && rule.pattern.test(line) === false;
+}
+
+function matchesRuleInScope(rule, candidate) {
+  if (rule.id === 'cron-ownership') return rule.pattern.test(candidate) && isCronOwnershipViolation(candidate);
+  const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
+  return clauses.some((clause) => rule.pattern.test(clause) && !rule.allowPattern?.test(clause));
 }
 
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
@@ -314,9 +380,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
         }
         continue;
       }
-      const matches = patternMatches && (
-        rule.id !== 'cron-ownership' || isCronOwnershipViolation(candidate)
-      );
+      const matches = patternMatches && matchesRuleInScope(rule, candidate);
       if (matches) {
         violations.push({
           line: index + 1,
@@ -328,10 +392,6 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
     }
   }
   return violations;
-}
-
-export function readOptionalText(file, reader = readFileSync) {
-  try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; }
 }
 
 export const formatSuccessMessage = () => `[doc-facts] OK — ${RULES.length} rules, no retired facts reasserted.`;
@@ -356,6 +416,9 @@ function* targets() {
 function main() {
   const failures = [];
   const deferred = [];
+  if (VERCEL_FACTS.diagnostic) {
+    failures.push({ file: 'vercel.json', line: 1, ruleId: 'vercel-config', message: VERCEL_FACTS.diagnostic, text: '' });
+  }
   for (const file of targets()) {
     const rel = relative(ROOT, file);
     if (SELF_EXEMPT.has(rel)) continue;

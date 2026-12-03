@@ -5,10 +5,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatSuccessMessage, readOptionalText, scanText, isExempt, RULES } from './check-doc-facts.mjs';
+import { formatSuccessMessage, loadVercelFacts, readOptionalText, scanText, isExempt, RULES } from './check-doc-facts.mjs';
 
 test('cron ownership rejects exclusive claims while allowing complete mixed-scheduler facts', () => {
-  const claims = ['`vercel.json` has no `crons` key.', '`vercel.json` has no\n`crons` key.', 'There are no `vercel.json` crons.', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Set CRON_SECRET next.', 'Scheduled work runs on\nInngest. Set CRON_SECRET next.', '> Scheduled work runs on\n> Inngest. set domain.', 'Scheduled work runs through **Inngest.**', 'Scheduled work runs on Inngest.\nA following line.', 'Scheduled work runs on Inngest.\n\nA line after a blank.', '```\nScheduled work runs on Inngest.\n```', 'Scheduled work runs on\nInngest, not Vercel cron.', '> Scheduled work runs on\n> Inngest, not Vercel cron.', 'Scheduled work runs through **Inngest**, not Vercel cron.', 'Scheduled work runs on Inngest; not Vercel Cron.', 'Scheduled work runs on Inngest: rather than Vercel Cron.']; const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Scheduled work runs on Inngest for reminders.', 'Vercel Cron triggers the two Meetup sync endpoints,\nand Inngest owns the other scheduled jobs.', 'Scheduled work runs on Inngest. Vercel Cron triggers Meetup endpoints.'];
+  const claims = ['`vercel.json` has no `crons` key.', '`vercel.json` has no\n`crons` key.', 'There are no `vercel.json` crons.', '`vercel.json` has only `buildCommand` (no `crons` key).', 'See `vercel.json` (no `crons` key).', '(`vercel.json`: no `crons` key)', '(no `crons` key)', 'vercel.json # buildCommand only (no crons key — Inngest schedules work)', '`vercel.json` does not have a `crons` key.', 'vercel.json has no "crons" key.', 'Scheduled work runs on Inngest.', 'Scheduled work runs on Inngest. Set CRON_SECRET next.', 'Scheduled work runs on\nInngest. Set CRON_SECRET next.', '> Scheduled work runs on\n> Inngest. set domain.', 'Scheduled work runs through **Inngest.**', 'Scheduled work runs on Inngest.\nA following line.', 'Scheduled work runs on Inngest.\n\nA line after a blank.', '```\nScheduled work runs on Inngest.\n```', 'Scheduled work runs on\nInngest, not Vercel cron.', '> Scheduled work runs on\n> Inngest, not Vercel cron.', 'Scheduled work runs through **Inngest**, not Vercel cron.', 'Scheduled work runs on Inngest; not Vercel Cron.', 'Scheduled work runs on Inngest: rather than Vercel Cron.', 'All crons are Inngest functions.', 'Inngest handles every scheduled job.', 'Inngest does not handle Meetup sync. Inngest handles every scheduled job.', 'Not all email jobs are Inngest. All crons are Inngest functions.']; const truths = ['`vercel.json` does not own all crons.', '`vercel.json` now registers the Meetup crons.', '`vercel.json` registers the known Meetup crons.', 'Scheduled work runs on Inngest for reminders.', 'Vercel Cron triggers the two Meetup sync endpoints,\nand Inngest owns the other scheduled jobs.', 'Scheduled work runs on Inngest. Vercel Cron triggers Meetup endpoints.', 'Inngest does not handle every scheduled job.', 'Not all crons are Inngest functions.', 'Inngest does not own all scheduled work.', 'All crons are not Inngest functions.', 'All scheduled work is not Inngest.', 'Scheduled work runs on Inngest and on Vercel Cron for Meetup sync.', '`vercel.json` registers two Meetup syncs; no other crons are needed.', 'There is no need to edit `vercel.json` crons.'];
   for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); for (const truth of truths) assert.equal(scanText(truth).length, 0, truth);
   assert.equal(scanText('Historical: Scheduled work runs on Inngest.', RULES, { honorExemptions: false })[0]?.ruleId, 'cron-ownership'); });
 
@@ -50,6 +50,47 @@ test('cron ownership scans every document line while honoring same-line exemptio
     scanText('Checklist start\nVercel Cron triggers the two Meetup sync endpoints; Inngest owns the other scheduled jobs.\nChecklist end').length,
     0
   );
+});
+
+test('optional Vercel configuration is fail-safe and diagnostic', () => {
+  assert.deepEqual(
+    loadVercelFacts('missing', () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); }),
+    { cronPaths: [], diagnostic: null }
+  );
+  assert.match(loadVercelFacts('malformed', () => '{').diagnostic, /malformed.*vercel\.json/i);
+  assert.throws(
+    () => readOptionalText('unreadable', () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); }),
+    /denied/
+  );
+});
+
+test('parent documentation protections apply to maintained documents', () => {
+  for (const claim of [
+    'Admin pages live under `src/app/(admin)/admin/`.',
+    'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.',
+    'Middleware protects\nthe `/admin` page path.',
+    'The `/admin` page path is protected by middleware.',
+    'Middleware protects `/admin` routes. Public pages are not `/admin`.',
+    '**Relations**: Event has many `NetworkingProfile` records.',
+    '`espTagId` is applied in ESP on purchase.',
+    '`recordType` is `registration`.',
+    'Scholarship `discountCodeId` is assigned on approval.',
+  ]) assert.ok(scanText(claim).length, claim);
+
+  for (const truth of [
+    'The organizer lives at `src/app/(admin)/organizer/`.',
+    'Middleware protects `/organizer`, not `/admin`.',
+    'Middleware redirects `/admin` to `/organizer`.',
+    'Middleware does not protect the `/admin` page path.',
+    '`recordType` is `REGISTRATION` or `VIRTUAL_REGISTRATION`.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('durable queue documentation does not restore duplicate Meetup scheduling', () => {
+  const docs = readOptionalText(new URL('../docs/design/durable-job-queue.md', import.meta.url));
+  const stale = /Meetup sync.{0,30}also (?:a )?daily Inngest function/i;
+  assert.doesNotMatch(docs, stale);
+  assert.match(`${docs}\nThe Meetup sync is also a daily Inngest function.`, stale);
 });
 
 test('cron ownership joins only claims that start on the current line', () => {
