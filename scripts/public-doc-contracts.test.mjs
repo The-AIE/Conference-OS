@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -49,6 +49,24 @@ test("public documentation keeps historical identifiers honest and reachable", (
     "M3 — Later / nice-to-have",
   ]) {
     assert.match(milestones, new RegExp(title));
+  }
+});
+
+test("scale runbooks link to the maintained acceptance gate and every local target exists", () => {
+  for (const source of ["docs/runbooks/load-test.md", "docs/runbooks/query-indexes.md"]) {
+    const markdown = read(source);
+    assert.match(
+      markdown,
+      /\]\(\.\/scale-acceptance-gate\.md\)/,
+      `${source} must link to the surviving scale acceptance gate`,
+    );
+
+    for (const [, rawTarget] of markdown.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
+      const target = rawTarget.trim().replace(/^<|>$/g, "").split(/[?#]/, 1)[0];
+      if (!target || /^(?:https?:|mailto:|tel:|#|\/)/i.test(target)) continue;
+      const resolved = resolve(repoRoot, dirname(source), decodeURI(target));
+      assert.equal(existsSync(resolved), true, `${source} links to missing ${target}`);
+    }
   }
 });
 

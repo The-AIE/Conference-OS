@@ -75,6 +75,7 @@ async function createEvent(prisma: JourneyPrisma, label: string) {
       endDate: new Date('2027-06-03T22:00:00.000Z'),
       timezone: 'America/New_York',
       visibility: 'PUBLIC',
+      status: 'PUBLISHED',
       demoMode: false,
     },
     select: { id: true, slug: true, name: true },

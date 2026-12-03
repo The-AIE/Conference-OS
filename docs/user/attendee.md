@@ -40,6 +40,10 @@ does not necessarily mean the URL is broken.
 Payment availability depends on the event operator's Stripe configuration.
 Demo events never create a real checkout session.
 
+Long event names wrap within the registration page on phones. You can complete
+registration while leaving the optional marketing cookie choice undecided.
+From group seat management, **View Schedule** opens the complete event site.
+
 ![ConferenceOS registration unavailable state](../../public/help/images/1.0/attendee-registration.jpg)
 
 _Figure 2 — Before a sale window opens, or when no eligible inventory is
