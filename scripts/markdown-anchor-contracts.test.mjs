@@ -15,9 +15,9 @@ test("GitHub heading anchors preserve spaces and literal hyphens", () => {
   for (const [heading, anchor, wrong] of [["`parseBody()` usage", "parsebody-usage", "parsebody---usage"], ["`foo()bar` method", "foobar-method", "foo--bar-method"], ["`foo#bar` method", "foobar-method", "foo-bar-method"], ["`foo<bar` method", "foobar-method", "foo-bar-method"]]) { passes(`## ${heading}\n[Valid](#${anchor})`); throwsMissing(`## ${heading}\n[Invalid](#${wrong})`, wrong); }
 });
 test("GitHub heading extraction follows ATX and Setext structure", () => {
-  passes("   ## Setup ##\n[ATX](#setup)\n###\tTabbed heading ###\n[Tabbed](#tabbed-heading)\nSetext title\n============\n[Setext](#setext-title)\n## See [docs](./guide.md)\n[Link](#see-docs)\n## `SECRETS_ENCRYPTION_KEY` and ERR_AUTH_*\n[Under](#secrets_encryption_key-and-err_auth_)");
+  passes("   ## Setup ##\n[ATX](#setup)\n###\tTabbed heading ###\n[Tabbed](#tabbed-heading)\nSetext title\n============\n[Setext](#tabbed-setext-title)\n## See [docs](./guide.md)\n[Link](#see-docs)\n## `SECRETS_ENCRYPTION_KEY` and ERR_AUTH_*\n[Under](#secrets_encryption_key-and-err_auth_)");
   throwsMissing("#\nMissing\n[Bare](#missing)"); throwsMissing("## SECRETS_ENCRYPTION_KEY\n[Wrong](#secretsencryptionkey)", "secretsencryptionkey");
-  passes("> ## Quoted heading\n> [Valid](#quoted-heading)\n- ### Listed heading\n  [Valid](#listed-heading)\nParagraph heading\n---\n[Valid](#paragraph-heading)"); for (const markdown of ["- item\n    ## Nested\n[Valid](#nested)\n- outer\n  - inner\n    ## Deep\n[Valid](#deep)", "- outer\n    - inner\n      ## Deep\n[Valid](#deep)", "> - item\n>     ## Nested\n> [Valid](#nested)"]) passes(markdown);
+  passes("> ## Quoted heading\n> [Valid](#quoted-heading)\n- ### Listed heading\n  [Valid](#listed-heading)\n\nParagraph heading\n---\n[Valid](#paragraph-heading)"); for (const markdown of ["- item\n    ## Nested\n[Valid](#nested)\n- outer\n  - inner\n    ## Deep\n[Valid](#deep)", "- outer\n    - inner\n      ## Deep\n[Valid](#deep)", "> - item\n>     ## Nested\n> [Valid](#nested)"]) passes(markdown);
   throwsMissing("    ## Code heading\n[Missing](#code-heading)", "code-heading"); throwsMissing("- item\n        ## Code heading\n[Missing](#code-heading)", "code-heading");
   for (const markdown of ["---\ntitle: nope\n---\n[Missing](#title-nope)", "- List item\n---\n[Missing](#list-item)", "***\n---\n[Missing](#missing)", "## ATX\n---\n[Missing](#atx-setext)"]) throwsMissing(markdown, markdown.match(/#([\w-]+)\)$/)[1]);
 });
@@ -47,8 +47,8 @@ test("code spans stop at CommonMark block boundaries", () => {
   for (const markdown of ["Press the ` key.\n\n[Missing](#missing)", "Press the ` key.\n## Later\n`sample` and [Missing](#missing)", "see `start\n| a | b |\n| --- | --- |\n[Missing](#missing) `", ...["| --- |", "|---|", "| :--- |"].map((delimiter) => `see \`start\n| a |\n${delimiter}\n[Missing](#missing) \``), "see `start\n- [Missing](#missing) `", "see `start\n1. [Missing](#missing) `", "see `start\n> [Missing](#missing) `", "see `start\n> quote\n[Missing](#missing) `", "- outer\n    - inner\n      [Missing](#missing)"]) throwsMissing(markdown); for (const markdown of ["unmatched ` tick\n## Setup\n[Valid](#setup)", "Press the ` key.\n## `Setup`\n[Setup](#setup)", "see `start\n| a |\n| -- |\n[Missing](#missing) `", "see `start\n2. item\n[Missing](#missing) `", "see `start\n<div>\n[Missing](#missing) `"]) passes(markdown);
 });
 test("code spans honor active list margins", () => {
-  for (const markdown of ["- outer\n  - see `start\n    - [Missing](#missing) `", "- see `start\n    - [Missing](#missing) `", "- outer\n  - see `start\n    > [Missing](#missing) `", "- outer\n  - see `start\n    ---\n    [Missing](#missing) `", "- outer\n  - see `start\n    ## Later\n    [Missing](#missing) `", "- outer\n  - see `start\n    1. [Missing](#missing) `", "- outer\n  - see `start\n    | a |\n    | --- |\n    [Missing](#missing) `", "- outer\n  - see `start\n    ```\n    [Missing](#missing) `", "- outer\n  - see `start\n    <script>\n    </script>\n    [Missing](#missing) `", "> - see `start\n>   ## Later\n>   [Missing](#missing) `"]) throwsMissing(markdown);
-  throwsMissing("- outer\n  - see `start\n        ## Code heading\n        [Missing](#missing) `");
+  for (const markdown of ["- outer\n  - see `start\n    - [Missing](#missing) `", "- see `start\n    - [Missing](#missing) `", "- outer\n  - see `start\n    > [Missing](#missing) `", "- outer\n  - see `start\n    ---\n    [Missing](#missing) `", "- outer\n  - see `start\n    ## Later\n    [Missing](#missing) `", "- outer\n  - see `start\n    1. [Missing](#missing) `", "- outer\n  - see `start\n    | a |\n    | --- |\n    [Missing](#missing) `", "- outer\n  - see `start\n    ```\n    ```\n    [Missing](#missing) `", "- outer\n  - see `start\n    <script>\n    </script>\n    [Missing](#missing) `", "> - see `start\n>   ## Later\n>   [Missing](#missing) `"]) throwsMissing(markdown);
+  throwsMissing("- outer\n  - see `start\n        ## Code heading\n    [Missing](#missing) `");
   passes("- outer\n  - see `start\n    2. item\n    [Missing](#missing) `");
   passes("- outer\n  - see `start\n    <div>\n    [Missing](#missing) `");
 });
@@ -73,7 +73,7 @@ test("Setext headings join paragraph lines and do not grow from table delimiters
   assert.deepEqual(errors("[Missing](#gone)\nmore\n---\n[Wrong](#more)"), ["gone", "more"]);
   passes("[Text](./file.md)\n---\n[Valid](#text)");
   passes("![Image](./image.png)\nmore\n---\n[Valid](#image-more)");
-  for (const reset of ["", "- item", "> quote", "***", "___", "| --- |"]) throwsMissing(`first\n${reset}\nlast\n---\n[Missing](#first-last)`, "first-last");
+  for (const reset of ["", "- item", "> quote", "***", "___", "| --- |"]) { passes(`first\n${reset}\nlast\n---\n[Valid](#last)`); throwsMissing(`first\n${reset}\nlast\n---\n[Missing](#first-last)`, "first-last"); }
 });
 test("heading HTML is stripped while explicit id and name anchors are registered", () => {
   passes("## Use <kbd>Ctrl</kbd>\n[Keys](#use-ctrl)\n## <a id=\"x\"></a>Title\n[Title](#title)\n[Explicit](#x)\n<a name='legacy'></a>\n[Legacy](#legacy)");
