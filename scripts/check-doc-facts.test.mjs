@@ -91,6 +91,10 @@ test('durable queue documentation does not restore duplicate Meetup scheduling',
   const stale = /Meetup sync.{0,30}also (?:a )?daily Inngest function/i;
   assert.doesNotMatch(docs, stale);
   assert.match(`${docs}\nThe Meetup sync is also a daily Inngest function.`, stale);
+  assert.match(docs, /`POST\/GET \/api\/meetup\/sync` and `POST\/GET \/api\/meetup\/recordings-sync`/);
+  assert.doesNotMatch(docs, /Ticklers stub/);
+  assert.match(docs, /`\/api\/meetup\/sync` at `0 13 \* \* \*`/);
+  assert.match(docs, /`\/api\/meetup\/recordings-sync` at `15 13 \* \* \*`/);
 });
 
 test('cron ownership joins only claims that start on the current line', () => {
@@ -415,6 +419,146 @@ test('review follow-up accepts a wrapped Vercel Meetup clarification', () => {
     'Scheduled jobs run on Inngest.\nVercel Cron does not trigger Meetup endpoints.',
     'Scheduled jobs run on Inngest.\nVercel Cron triggers Meetup endpoints. All crons are Inngest functions.',
   ]) assert.equal(scanText(text)[0]?.ruleId, 'cron-ownership', text);
+});
+
+test('review round restores the maintained root reference to production scanning', () => {
+  const scanner = readOptionalText(new URL('./check-doc-facts.mjs', import.meta.url));
+  assert.match(scanner, /const SCAN_ROOT_FILES = \[[^\]]*'DOCUMENTATION\.md'/s);
+  assert.doesNotMatch(scanner, /SCAN_ROOT_FILES = \[[^\]]*'FEATURES\.md'/s);
+
+  const staleCells = [
+    ['| `sold` | Int | Default `0`, incremented on purchase |', 'schema-sold-counter'],
+    ['| `reviewedBy` | String? | Clerk user ID of reviewer |', 'schema-reviewed-by-clerk'],
+    ['### EspSync\n| `direction` | String | `"push"` or `"pull"` |', 'schema-lowercase-esp-values'],
+    ['### EspSync\n| `status` | String | `"success"` or `"failed"` |', 'schema-lowercase-esp-values'],
+    ['| `keyHash` | String | SHA-256 hash (unique) |', 'schema-key-hash-sha256'],
+  ];
+  for (const [text, ruleId] of staleCells) {
+    assert.equal(scanText(text)[0]?.ruleId, ruleId, text);
+  }
+
+  for (const truth of [
+    'Documents admin pages under “src/app/(admin)/admin/” — that directory does not exist.',
+    'Documents a `NetworkingProfile` model with zero matches in `prisma/schema.prisma`.',
+    'Other scheduled work uses Inngest, while `vercel.json` schedules authenticated Meetup jobs.',
+    '#### MondaySync\n| Field | Type | Notes |\n|---|---|---|\n| `direction` | String | `"push"`, `"pull"`, `"bidirectional"` |',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('review round attributes ESP table rows to the nearest real model heading', () => {
+  for (const truth of [
+    '#### CrmSync\nTracks CRM state.\n\n| Field | Type | Notes |\n|---|---|---|\n| `direction` | String | `"push"` / `"pull"` |\n| `status` | String | `"success"` / `"failed"` |',
+    '#### MondaySync\nTracks Monday state.\n\n| Field | Type | Notes |\n|---|---|---|\n| `direction` | String | `"push"`, `"pull"`, `"bidirectional"` |',
+    'Unlike ESP, CrmSync direction push or pull.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+
+  const stale = scanText('### EspSync\n\n| Field | Type | Notes |\n|---|---|---|\n| direction | "push" / "pull" |');
+  assert.equal(stale.length, 1);
+  assert.match(stale[0]?.message ?? '', /EspSync\.direction/);
+  assert.doesNotMatch(stale[0]?.message ?? '', /EspSync\.status/);
+});
+
+test('review round catches quoted typed recordType and scholarship cells', () => {
+  for (const stale of [
+    '| `recordType` | String | `registration` / `virtual` |',
+    '| `recordType` | String | "registration" / "virtual" |',
+    '| `recordType` | String | registration / virtual |',
+  ]) assert.equal(scanText(stale)[0]?.ruleId, 'documentation-schema-facts', stale);
+  assert.equal(scanText('| `recordType` | String | REGISTRATION / VIRTUAL_REGISTRATION |').length, 0);
+
+  for (const stale of [
+    "| `reviewedBy` | String? | the reviewer's Clerk user ID |",
+    "| `reviewedBy` | String? | stores the reviewer's Clerk user ID |",
+  ]) assert.equal(scanText(stale)[0]?.ruleId, 'schema-reviewed-by-clerk', stale);
+  for (const truth of [
+    'ScholarshipApplication `reviewedBy` not written by approve or deny and not Clerk user ID.',
+    'MediaRegistration `reviewedBy` stores acting organizer Clerk user ID.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('review round scopes ESP corrections at comma and conjunction boundaries', () => {
+  for (const text of [
+    'EspSync direction never push or pull, and status success or failed.',
+    'EspSync direction never push or pull and status success or failed.',
+  ]) {
+    const violations = scanText(text);
+    assert.equal(violations.length, 1, text);
+    assert.match(violations[0]?.message ?? '', /EspSync\.status/, text);
+  }
+  assert.equal(scanText('EspSync direction never push or pull; status is never success or failed.').length, 0);
+  const staleDirection = scanText('EspSync direction push or pull; status is never success or failed.');
+  assert.equal(staleDirection.length, 1);
+  assert.match(staleDirection[0]?.message ?? '', /EspSync\.direction/);
+});
+
+test('review round limits the reminder scheduler exemption to reminder work', () => {
+  for (const stale of [
+    'Scheduled work runs on Inngest reminders and everything else.',
+    'Scheduled work runs on Inngest reminders and Meetup sync.',
+    'Scheduled work runs on Inngest reminders, and all other jobs.',
+  ]) assert.equal(scanText(stale)[0]?.ruleId, 'cron-ownership', stale);
+  for (const truth of [
+    'Scheduled work runs on Inngest reminders.',
+    'Scheduled work runs on Inngest for reminders in production.',
+    'Scheduled work runs on Inngest for reminders via src/inngest/functions.ts.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+});
+
+test('review round keeps SHA-256 attribution inside the API-key clause', () => {
+  for (const truth of [
+    'API keys use bcrypt hashes, while transfer tokens use SHA-256 hashing.',
+    'API keys use bcrypt hashes and booth-staff tokens store SHA-256 hashes.',
+    'Transfer tokens use SHA-256 storage.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+  for (const stale of [
+    'Scoped API keys (read, write, admin, mcp) use SHA-256 hashing.',
+    'SHA-256 API Keys — Keys hashed before storage.',
+    '`keyHash` uses SHA-256.',
+  ]) assert.equal(scanText(stale)[0]?.ruleId, 'schema-key-hash-sha256', stale);
+});
+
+test('review round normalizes italic prohibitions without hiding db push instructions', () => {
+  for (const truth of [
+    'Do *not* apply `db push` here.',
+    'Do _not_ apply `db push` here.',
+    'Do **not** apply `db push` here.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+  assert.equal(scanText('Apply `db push` here.')[0]?.ruleId, 'db-push');
+});
+
+test('review round classifies plural passive Inngest ownership', () => {
+  for (const stale of [
+    'Scheduled jobs are run only by Inngest.',
+    'Scheduled jobs are run by Inngest.',
+    'Scheduled jobs are run on Inngest.',
+    'Scheduled work is run only by Inngest.',
+  ]) assert.equal(scanText(stale)[0]?.ruleId, 'cron-ownership', stale);
+  assert.equal(scanText('Scheduled jobs run on Inngest for reminders.').length, 0);
+});
+
+test('review round accepts truthful general Vercel Cron co-ownership', () => {
+  for (const truth of [
+    'Scheduled work runs on Inngest. Vercel Cron runs the other scheduled jobs.',
+    'Scheduled work runs on Inngest; Vercel Cron runs the other scheduled jobs.',
+    'Scheduled work runs on Inngest.\nVercel Cron runs the other scheduled jobs.',
+  ]) assert.equal(scanText(truth).length, 0, truth);
+  for (const stale of [
+    'Scheduled work runs on Inngest. Vercel Cron must not trigger Meetup endpoints.',
+    'Scheduled jobs run on Inngest.\nVercel Cron triggers Meetup endpoints. All crons are Inngest functions.',
+  ]) assert.equal(scanText(stale)[0]?.ruleId, 'cron-ownership', stale);
+});
+
+test('review round does not let next-line historical markers erase current claims', () => {
+  for (const stale of [
+    'Scheduled work runs on Inngest.\nHistorical: Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest.\nVercel Cron triggers Meetup endpoints. Superseded.',
+  ]) {
+    const violations = scanText(stale);
+    assert.equal(violations[0]?.ruleId, 'cron-ownership', stale);
+    assert.equal(violations[0]?.line, 1, stale);
+  }
+  assert.equal(scanText('Scheduled work runs on Inngest.\nVercel Cron triggers Meetup endpoints.').length, 0);
+  assert.equal(scanText('Historical: Scheduled work runs on Inngest.').length, 0);
 });
 
 test('custom violations are dispatched only after their pattern matches', () => {
