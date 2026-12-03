@@ -204,36 +204,95 @@ function resolveRepoPath(root, fromDir, relPath) {
   return locateExact(root, rel);
 }
 
-function stripColumns(line, columns) { let index = 0, used = 0; while (index < line.length && used < columns && /[ \t]/.test(line[index])) { used += line[index] === '\t' ? 4 - (used % 4) : 1; index += 1; } return used >= columns ? line.slice(index) : null; }
+function stripColumns(line, columns) {
+  let index = 0, used = 0;
+  while (index < line.length && used < columns && /[ \t]/.test(line[index])) {
+    used += line[index] === '\t' ? 4 - (used % 4) : 1;
+    index += 1;
+  }
+  return used >= columns ? line.slice(index) : null;
+}
 
-function fenceMarker(line, base = 0) { const relative = stripColumns(line.replace(/\r$/, ''), base); if (relative == null) return null; const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative); return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base }; }
+function fenceMarker(line, base = 0) {
+  const relative = stripColumns(line.replace(/\r$/, ''), base);
+  if (relative == null) return null;
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative);
+  return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base };
+}
 
-function closesFence(line, fence) { const relative = stripColumns(line.replace(/\r$/, ''), fence.base); if (relative == null) return false; const match = /^ {0,3}(`{3,}|~{3,})([ \t]*)$/.exec(relative); return Boolean(match && match[1][0] === fence.marker[0] && match[1].length >= fence.marker.length); }
+function closesFence(line, fence) {
+  const view = referenceLineView(line.replace(/\r$/, ''), fence.base, fence.quoteDepth);
+  const relative = stripColumns(view.content, fence.base);
+  if (relative == null) return false;
+  const match = /^ {0,3}(`{3,}|~{3,})([ \t]*)$/.exec(relative);
+  return Boolean(match && match[1][0] === fence.marker[0] && match[1].length >= fence.marker.length);
+}
 
-function markdownColumns(text) { let column = 0; for (const character of text) column += character === '\t' ? 4 - (column % 4) : 1; return column; }
+function markdownColumns(text) {
+  let column = 0;
+  for (const character of text)
+    column += character === '\t' ? 4 - (column % 4) : 1;
+  return column;
+}
 
-function indentationColumns(text) { return markdownColumns(text.match(/^[ \t]*/)?.[0] ?? ''); }
+function indentationColumns(text) {
+  return markdownColumns(text.match(/^[ \t]*/)?.[0] ?? '');
+}
 
-function listItemIndent(line) { const match = /^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)/.exec(line); return match ? { marker: indentationColumns(match[1]), content: markdownColumns(match[0]) } : null; }
+function listItemIndent(line) {
+  const match = /^([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)/.exec(line);
+  return match ? { marker: indentationColumns(match[1]), content: markdownColumns(match[0]) } : null;
+}
 
 function parseMarkdown(text) {
   const lines = text.split('\n'), states = [], stack = [];
   let previousBlank = true, previousCode = false, fence = null, openedAt = 0;
   for (const raw of lines) {
-    if (fence) { const fenceView = referenceLineView(raw.replace(/\r$/, ''), fence.base); if (fenceView.quoteDepth >= fence.quoteDepth) { states.push({ code: false, fenced: true, listContent: fence.base }); if (closesFence(fenceView.content, fence)) fence = null; previousBlank = false; previousCode = false; continue; } fence = null; }
+    if (fence) {
+      const fenceView = referenceLineView(raw.replace(/\r$/, ''), fence.base);
+      if (fenceView.quoteDepth >= fence.quoteDepth) {
+        states.push({ code: false, fenced: true, listContent: fence.base });
+        if (closesFence(raw, fence)) fence = null;
+        previousBlank = previousCode = false;
+        continue;
+      }
+      fence = null;
+    }
     let base = stack.at(-1)?.content ?? 0;
     let view = referenceLineView(raw.replace(/\r$/, ''), base), line = view.content;
-    if (line.trim() === '') { states.push({ code: false, fenced: false, listContent: base }); previousBlank = true; previousCode = false; continue; }
+    if (line.trim() === '') {
+      states.push({ code: false, fenced: false, listContent: base });
+      previousBlank = true; previousCode = false;
+      continue;
+    }
     let indent = indentationColumns(line);
+    // An indented sample cannot create a list or change its enclosing base.
+    if (indent >= base + 4 && (previousBlank || previousCode)) {
+      states.push({ code: true, fenced: false, listContent: base });
+      previousBlank = false; previousCode = true;
+      continue;
+    }
     const item = listItemIndent(line);
-    if (item) { while (stack.length && item.marker <= stack.at(-1).marker) stack.pop(); stack.push(item); }
-    else if (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content)) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; indent = indentationColumns(line); }
+    if (item) {
+      while (stack.length && item.marker <= stack.at(-1).marker) stack.pop();
+      stack.push(item);
+    } else if (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content)) {
+      while (stack.length && indent < stack.at(-1).content) stack.pop();
+      base = stack.at(-1)?.content ?? 0;
+      view = referenceLineView(raw.replace(/\r$/, ''), base);
+      line = view.content;
+      indent = indentationColumns(line);
+    }
     base = stack.at(-1)?.content ?? 0;
     const open = fenceMarker(line, base);
     const code = !open && indent >= base + 4 && (previousBlank || previousCode);
     states.push({ code, fenced: Boolean(open), listContent: base });
-    if (open) { fence = { ...open, quoteDepth: view.quoteDepth }; openedAt = states.length; }
-    previousBlank = false; previousCode = code;
+    if (open) {
+      fence = { ...open, quoteDepth: view.quoteDepth };
+      openedAt = states.length;
+    }
+    previousBlank = false;
+    previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].code || states[index].fenced ? ' '.repeat(line.length) : maskInlineCode(line)).join('\n');
   return { lines, states, unclosedFence: fence ? openedAt : 0, masked };
@@ -262,7 +321,17 @@ function maskInlineCode(line) {
   return out;
 }
 
-function referenceLineView(line, listContent = 0) { let content = line, prefixLength = 0, quoteDepth = 0, match; while ((match = /^([ \t]*)>[ \t]?/.exec(content))) { const indent = indentationColumns(match[1]); if (indent > 3 && !(listContent > 0 && indent >= listContent && indent <= listContent + 3)) break; content = match[1] + content.slice(match[0].length); prefixLength += match[0].length - match[1].length; quoteDepth += 1; } return { content, prefixLength, quoteDepth }; }
+function referenceLineView(line, listContent = 0, maxQuotes = Infinity) {
+  let content = line, prefixLength = 0, quoteDepth = 0, match;
+  while (quoteDepth < maxQuotes && (match = /^([ \t]*)>[ \t]?/.exec(content))) {
+    const indent = indentationColumns(match[1]);
+    if (indent > 3 && !(listContent > 0 && indent >= listContent && indent <= listContent + 3)) break;
+    content = match[1] + content.slice(match[0].length);
+    prefixLength += match[0].length - match[1].length;
+    quoteDepth += 1;
+  }
+  return { content, prefixLength, quoteDepth };
+}
 
 export function githubSlug(raw) {
   const text = raw
@@ -276,15 +345,23 @@ export function githubSlug(raw) {
 
 function headingSlugs(markdown) {
   const { lines, states } = markdown;
-  const slugs = new Set(), seen = new Map();
-  const add = (raw) => { const base = githubSlug(raw); if (!base) return; const n = seen.get(base) || 0; seen.set(base, n + 1); slugs.add(n === 0 ? base : `${base}-${n}`); };
+  const slugs = new Set();
+  const seen = new Map();
   for (let index = 0; index < lines.length; index += 1) {
     if (states[index].fenced || states[index].code) continue;
     const line = stripColumns(lines[index].replace(/\r$/, ''), states[index].listContent);
     if (line == null) continue;
-    const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) add(heading[2]);
-    else if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(line) && index > 0) { const candidate = stripColumns(lines[index - 1].replace(/\r$/, ''), states[index - 1].listContent) ?? ''; if (!states[index - 1].fenced && !states[index - 1].code && candidate.trim() && !/^(?: {4}|\t| {0,3}(?:#{1,6}(?:\s|$)|>|(?:[-+*]|\d+[.)])(?:[ \t]+|$)|(?:[*_-][ \t]*){3,}|<))/.test(candidate)) add(candidate.trim()); }
+    let heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!heading && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line) && index > 0) {
+      const candidate = stripColumns(lines[index - 1].replace(/\r$/, ''), states[index - 1].listContent) ?? '';
+      if (!states[index - 1].fenced && !states[index - 1].code && candidate.trim() && !/^(?: {4}|\t| {0,3}(?:#{1,6}(?:\s|$)|>|(?:[-+*]|\d+[.)])(?:[ \t]+|$)|(?:[*_-][ \t]*){3,}|<))/.test(candidate)) heading = ['', '', candidate.trim()];
+    }
+    if (!heading) continue;
+    const base = githubSlug(heading[2]);
+    if (!base) continue;
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    slugs.add(n === 0 ? base : `${base}-${n}`);
   }
   return slugs;
 }
@@ -317,7 +394,6 @@ function classifyUrl(raw) {
 function checkLinks(root, file, text, markdown, readMarkdown) {
   const violations = [];
   const masked = markdown.masked;
-  const slugs = headingSlugs(markdown);
   const fromDir = join(root, dirname(file));
   const targets = [];
 
@@ -371,7 +447,7 @@ function checkLinks(root, file, text, markdown, readMarkdown) {
     }
     if (classified.kind === 'anchor') {
       const slug = classified.anchor.toLowerCase();
-      if (!slug || !slugs.has(slug)) {
+      if (!slug || !markdown.slugs.has(slug)) {
         violations.push(
           violation(
             'broken-relative-link',
@@ -393,66 +469,251 @@ function checkLinks(root, file, text, markdown, readMarkdown) {
     }
     if (classified.anchor && classified.file.endsWith('.md')) { const targetFile = relative(root, resolve(fromDir, classified.file)).split('\\').join('/'), targetMarkdown = readMarkdown(targetFile);
       if (targetMarkdown == null) continue;
-      const slug = classified.anchor.toLowerCase(); if (!slug || !headingSlugs(targetMarkdown).has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
+      const slug = classified.anchor.toLowerCase(); if (!slug || !targetMarkdown.slugs.has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
     }
   }
   return violations;
 }
 
-function markdownFilesUnder(root, rel = '', pattern = /\.md$/, violations = []) { const files = []; let entries; try { entries = readdirSync(join(root, rel), { withFileTypes: true }); } catch (error) { violations.push(violation('cannot-resolve', rel || '.', 1, `cannot list ${rel || '.'}: ${error.code || error.message}`)); return files; } for (const entry of entries) { const child = rel ? `${rel}/${entry.name}` : entry.name; if (entry.isDirectory()) files.push(...markdownFilesUnder(root, child, pattern, violations)); else if (entry.isFile() && pattern.test(entry.name)) files.push(child); } return files; }
-
-function safeReader(root, violations, readFile = readFileSync) { const cache = new Map(); return (file) => { if (cache.has(file)) return cache.get(file); const abs = resolve(root, file); if (!insideRoot(root, abs)) { violations.push(violation('path-escapes-repo', file, 1, 'read target escapes repository')); cache.set(file, null); return null; } try { const text = readFile(abs, 'utf8'); cache.set(file, text); return text; } catch (error) { violations.push(violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`)); cache.set(file, null); return null; } }; }
-
-function markdownReader(readText) { const cache = new Map(); return (file) => { if (cache.has(file)) return cache.get(file); const text = readText(file), markdown = text == null ? null : parseMarkdown(text); cache.set(file, markdown); return markdown; }; }
-
-export function checkRepositoryMarkdownLinks(root, options = {}) { const violations = [], readText = safeReader(root, violations, options.readFile), readMarkdown = markdownReader(readText); let rootEntries = []; try { rootEntries = readdirSync(root, { withFileTypes: true }); } catch (error) { violations.push(violation('cannot-resolve', '.', 1, `cannot list repository: ${error.code || error.message}`)); } const rootFiles = rootEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.md') && !FRONT_DOOR_FILES.includes(entry.name)).map((entry) => entry.name), docsFiles = existsSync(join(root, 'docs')) ? markdownFilesUnder(root, 'docs', /\.md$/, violations) : [];
-  for (const file of [...rootFiles, ...docsFiles].sort()) {
-    const text = readText(file), markdown = readMarkdown(file); if (text == null || markdown == null) continue;
-    if (markdown.unclosedFence) violations.push(violation('unclosed-fence', file, markdown.unclosedFence, 'a code fence is still open at end of file; links after it were not evaluated'));
-    violations.push(...checkLinks(root, file, text, markdown, readMarkdown)); if (CITED_PATH_FILES.has(file)) violations.push(...checkExactRepoCitations(root, file, text, markdown));
+function filesUnder(root, rel = '', pattern = /\.md$/, violations = []) {
+  const files = [];
+  let entries;
+  try {
+    entries = readdirSync(join(root, rel), { withFileTypes: true });
+  } catch (error) {
+    violations.push(violation('cannot-resolve', rel || '.', 1, `cannot list ${rel || '.'}: ${error.code || error.message}`));
+    return files;
   }
-  violations.push(...checkSourceRunbookCitations(root, readMarkdown, violations, options.readFile)); return { ok: violations.length === 0, violations }; }
+  for (const entry of entries) {
+    const child = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory())
+      files.push(...filesUnder(root, child, pattern, violations));
+    else if (entry.isFile() && pattern.test(entry.name))
+      files.push(child);
+  }
+  return files;
+}
 
-export function checkOperationalDocContracts(root, options = {}) { const violations = [], readText = safeReader(root, violations, options.readFile); violations.push(...scanOperationalDocContracts(root, readText)); return { ok: violations.length === 0, violations }; }
+function safeReader(root, violations, readFile = readFileSync) {
+  const cache = new Map();
+  return (file) => {
+    if (cache.has(file)) return cache.get(file);
+    const abs = resolve(root, file);
+    let text = null;
+    if (!insideRoot(root, abs)) {
+      violations.push(violation('path-escapes-repo', file, 1, 'read target escapes repository'));
+    } else {
+      try { text = readFile(abs, 'utf8'); }
+      catch (error) { violations.push(violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`)); }
+    }
+    cache.set(file, text);
+    return text;
+  };
+}
 
-function scanOperationalDocContracts(root, readText) { const violations = [], normalize = (text) => text.replace(/^[ \t]*>[ \t]?/gm, '').replace(/\s+/g, ' '), normalizeSoftWraps = (text) => text.replace(/(?<!\n)\n(?![ \t]*\n)/g, ' '), sentenceAt = (text, index) => { const before = text.slice(0, index), start = Math.max(...['.', '?', '!', '\n'].map((boundary) => before.lastIndexOf(boundary))) + 1, after = text.slice(index), offsets = ['.', '?', '!', '\n'].map((boundary) => after.indexOf(boundary)).filter((offset) => offset >= 0), end = offsets.length === 0 ? text.length : index + Math.min(...offsets) + 1; return text.slice(start, end); }, contractFiles = ['docs/DEPLOYMENT.md', 'GETTING_STARTED.md', 'docs/README.md', 'AGENTS.md', 'DOCUMENTATION.md', 'docs/runbooks/query-indexes.md', 'docs/release-architecture/staged-promotion-pipeline.md', 'docs/runbooks/demo-refresh.md', 'scripts/seed-ai-space-jam.ts', 'docs/runbooks/ata-upgrade.md'];
+export function markdownReader(readText) {
+  const cache = new Map();
+  return (file) => {
+    if (!cache.has(file)) {
+      const text = readText(file);
+      const markdown = text == null ? null : parseMarkdown(text);
+      if (markdown) {
+        let slugs;
+        Object.defineProperty(markdown, 'slugs', { get: () => slugs ??= headingSlugs(markdown) });
+      }
+      cache.set(file, markdown);
+    }
+    return cache.get(file);
+  };
+}
+
+export function checkRepositoryMarkdownLinks(root, options = {}) {
+  const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile), readMarkdown = options.readMarkdown ?? markdownReader(readText);
+  let rootEntries = [];
+  try {
+    rootEntries = readdirSync(root, { withFileTypes: true });
+  } catch (error) {
+    violations.push(violation('cannot-resolve', '.', 1, `cannot list repository: ${error.code || error.message}`));
+  }
+  const rootFiles = rootEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.md') && !FRONT_DOOR_FILES.includes(entry.name)).map((entry) => entry.name), docsFiles = existsSync(join(root, 'docs')) ? filesUnder(root, 'docs', /\.md$/, violations) : [];
+  for (const file of [...rootFiles, ...docsFiles].sort()) {
+    const text = readText(file), markdown = readMarkdown(file);
+    if (text == null || markdown == null) continue;
+    if (markdown.unclosedFence)
+      violations.push(violation('unclosed-fence', file, markdown.unclosedFence, 'a code fence is still open at end of file; links after it were not evaluated'));
+    violations.push(...checkLinks(root, file, text, markdown, readMarkdown));
+    if (CITED_PATH_FILES.has(file))
+      violations.push(...checkExactRepoCitations(root, file, text, markdown));
+  }
+  violations.push(...checkSourceRunbookCitations(root, readMarkdown, violations, options.readFile));
+  return { ok: violations.length === 0, violations };
+}
+
+export function checkOperationalDocContracts(root, options = {}) {
+  const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile);
+  violations.push(...scanOperationalDocContracts(root, readText));
+  return { ok: violations.length === 0, violations };
+}
+
+// Preserve filename and abbreviation dots, but stop at actual sentence/paragraph ends.
+function sentences(text) {
+  const rendered = text.replace(/(?<!\n)\n(?![ \t]*\n)/g, ' ');
+  const boundaries = rendered.replace(/\b(?:e\.g|i\.e)\./gi, (word) => word.replaceAll('.', '_'));
+  const result = [];
+  let start = 0;
+  for (const match of boundaries.matchAll(/[.!?](?=\s|$)|\n/g)) {
+    result.push(rendered.slice(start, match.index + 1));
+    start = match.index + 1;
+  }
+  result.push(rendered.slice(start));
+  return result;
+}
+
+function scanOperationalDocContracts(root, readRaw) {
+  const violations = [], normalize = (text) => text.replace(/^[ \t]*>[ \t]?/gm, '').replace(/\s+/g, ' '), contractFiles = ['docs/DEPLOYMENT.md', 'GETTING_STARTED.md', 'docs/README.md', 'AGENTS.md', 'DOCUMENTATION.md', 'docs/runbooks/query-indexes.md', 'docs/release-architecture/staged-promotion-pipeline.md', 'docs/runbooks/demo-refresh.md', 'scripts/seed-ai-space-jam.ts', 'docs/runbooks/ata-upgrade.md'];
   if (!contractFiles.some((file) => existsSync(join(root, file)))) return violations;
-  const get = (file) => { const text = readText(file); return text == null ? null : normalize(text); };
-  const requireFacts = (file, facts, code) => { const text = get(file); if (text != null && facts.some((fact) => !fact.test(text))) violations.push(violation(code, file, 1, 'required operational facts are incomplete')); };
-  requireFacts('docs/DEPLOYMENT.md', [/Vercel Preview.{0,100}refuses to start.{0,60}signing/i, /VERCEL_ENV=development.{0,100}NEXT_PUBLIC_APP_ENV=production/, /Production.{0,60}SECRETS_ENCRYPTION_KEY/], 'missing-deployment-runtime-contract');
+  const report = (code, file, detail) => violations.push(violation(code, file, 1, detail));
+  const optional = new Set(['vercel.json', 'docs/runbooks/ata-upgrade.md', 'docs/runbooks/demo-refresh.md', 'scripts/seed-ai-space-jam.ts', 'scripts/bootstrap.ts', 'docs/runbooks/query-indexes.md', 'docs/release-architecture/staged-promotion-pipeline.md']);
+  const readText = (file) => {
+    if (optional.has(file) && !existsSync(join(root, file))) return null;
+    const text = readRaw(file);
+    return file.endsWith('.md') ? text?.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ' ')) : text;
+  };
+  const prose = new Map();
+  const readProse = (file) => {
+    if (prose.has(file)) return prose.get(file);
+    const text = readText(file);
+    if (text == null || !file.endsWith('.md')) return text;
+    const { lines, states } = parseMarkdown(text);
+    prose.set(file, lines.map((line, i) => states[i].code || states[i].fenced ? '' : line).join('\n'));
+    return prose.get(file);
+  };
+  const get = (file) => normalize(readProse(file) ?? '');
+  const requireFacts = (file, facts, code) => {
+    if (readProse(file) != null && facts.some((fact) => !sentences(get(file)).some((sentence) => [fact].flat().every((pattern) => pattern.test(sentence))))) {
+      violations.push(violation(code, file, 1, 'required operational facts are incomplete'));
+    }
+  };
+  requireFacts('docs/DEPLOYMENT.md', [/Vercel Preview.{0,100}(?:refuses to start.{0,60}signing|requires signing material)/i, /VERCEL_ENV=development.{0,100}NEXT_PUBLIC_APP_ENV=production/, /Production.{0,60}SECRETS_ENCRYPTION_KEY/], 'missing-deployment-runtime-contract');
   requireFacts('docs/DEPLOYMENT.md', [/prisma migrate deploy.{0,100}nonproduction.{0,100}production-migrate/i], 'missing-deployment-migration-boundary');
-  requireFacts('GETTING_STARTED.md', [/scripts\/build\.mjs.{0,100}nonproduction Vercel builds/i, /Install-map production databases.{0,60}not migrated/i, /production migration workflow/i, /missing migration file.{0,60}does not fail/i], 'missing-build-migration-refusal');
-  const gettingStarted = readText('GETTING_STARTED.md') ?? ''; if (/scripts\/build\.mjs[^\n.!?]{0,160}migrate deploy[^\n.!?]{0,80}every deployed environment/i.test(gettingStarted) || /schema change without a committed migration file[^\n.!?]{0,80}fails (?:the )?(?:protected production )?build/i.test(gettingStarted)) violations.push(violation('inaccurate-build-migration-policy', 'GETTING_STARTED.md', 1, 'protected production builds do not apply migrations and do not fail solely because a migration file is absent'));
+  requireFacts('GETTING_STARTED.md', [/scripts\/build\.mjs.{0,100}nonproduction Vercel builds/i, /(?:Install-map production databases.{0,60}not migrated|Vercel builds never migrate install-map production databases)/i, /production migration workflow/i, /missing migration file.{0,60}does not fail/i], 'missing-build-migration-refusal');
+  const gettingStarted = readText('GETTING_STARTED.md') ?? '';
+  if (sentences(gettingStarted).some((sentence) => /scripts\/build\.mjs[^\n]{0,160}migrate deploy[^\n]{0,80}every deployed environment/i.test(sentence) || /schema change without a committed migration file[^\n]{0,80}fails (?:the )?(?:protected production )?build/i.test(sentence))) report('inaccurate-build-migration-policy', 'GETTING_STARTED.md', 'protected production builds do not apply migrations and do not fail solely because a migration file is absent');
   const migrationPolicyFiles = ['docs/README.md', 'AGENTS.md', 'DOCUMENTATION.md', 'docs/runbooks/query-indexes.md', 'docs/release-architecture/staged-promotion-pipeline.md'];
-  const migrationPolicy = [/Install-map.{0,40}canonical production databases.{0,60}never migrated/i, /nonproduction builds.{0,100}host is not protected/i, /Missing pending migration.{0,80}does not fail/i, /Non-additive drift.{0,40}destructive SQL.{0,30}fail/i, /Preview.{0,30}Development.{0,80}protected host refuses/i, /Production apply.{0,80}production-migrate/i];
-  for (const file of migrationPolicyFiles) { requireFacts(file, migrationPolicy, 'missing-build-migration-refusal'); const source = readText(file), text = source == null ? null : normalizeSoftWraps(source), sentenceGap = '[^\\n.!?]{0,140}'; if (text != null && (new RegExp(`(?:production (?:schema )?apply|production applies migrations|deployed environments? apply)${sentenceGap}scripts/build\\.mjs|scripts/build\\.mjs${sentenceGap}(?:production (?:schema )?apply|deployed environments? apply)|scripts/build\\.mjs${sentenceGap}migrate deploy${sentenceGap}every deployed environment`, 'i').test(text) || /(?:protected )?production build[^\n.!?]{0,160}fails?[^\n.!?]{0,100}(?:database differs|missing (?:pending )?migration|schema\.prisma)/i.test(text) || /npx prisma migrate deploy[^\n.!?]{0,100}(?:build command override|during the build step)/i.test(text))) violations.push(violation('inaccurate-build-migration-policy', file, 1, 'production migration apply is workflow-only and protected builds do not fail solely for pending migration drift')); }
+  const migrationPolicy = [[/install-map/i, /canonical/i, /production databases/i, /never migrat|not migrated/i], [/nonproduction builds/i, /host is not protected|unprotected hosts/i], [/Missing pending migration/i, /does not fail|do not cause build failure/i], [/Non-additive drift/i, /destructive SQL/i, /fail/i], [/Preview/i, /Development/i, /protected host/i, /refuses/i], [/Production apply/i, /production-migrate/i]];
+  for (const file of migrationPolicyFiles) {
+    requireFacts(file, migrationPolicy, 'missing-build-migration-refusal');
+    const source = readText(file), parts = source == null ? [] : sentences(source), sentenceGap = '[^\\n]{0,140}';
+    if (parts.some((text) => new RegExp(`(?:production (?:schema )?apply|production applies migrations|deployed environments? apply)${sentenceGap}scripts/build\\.mjs|scripts/build\\.mjs${sentenceGap}(?:production (?:schema )?apply|deployed environments? apply)|scripts/build\\.mjs${sentenceGap}migrate deploy${sentenceGap}every deployed environment`, 'i').test(text) || /(?:protected )?production build[^\n]{0,160}fails?[^\n]{0,100}(?:database differs|missing (?:pending )?migration|schema\.prisma)/i.test(text) || /npx prisma migrate deploy[^\n]{0,100}(?:build command override|during the build step)/i.test(text))) report('inaccurate-build-migration-policy', file, 'production migration apply is workflow-only and protected builds do not fail solely for pending migration drift');
+  }
   requireFacts('DOCUMENTATION.md', [/Event workspaces.{0,100}global admins.{0,60}demo visitors.{0,60}active event members/i], 'inaccurate-organizer-access');
   requireFacts('DOCUMENTATION.md', [/MondayAdapter.{0,100}Monday\.com GraphQL API/i, /Historical per-event configuration/i, /mondayBoardId.{0,40}mondayApiKey.{0,80}not current/i], 'inaccurate-monday-documentation');
   requireFacts('DOCUMENTATION.md', [/subdomain rewrite.{0,80}historical example.{0,80}not current/i], 'inaccurate-historical-documentation');
-  { const text = readText('DOCUMENTATION.md'); if (text != null) { const section = text.match(/^## 5\. Public Pages\n([\s\S]*?)(?=^## 6\.)/m)?.[1] ?? '';
-    if (text.includes('Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event') || /Configured in `next\.config\.ts`:\s*```javascript\s*async rewrites\(\)/.test(text)) violations.push(violation('inaccurate-historical-documentation', 'DOCUMENTATION.md', 1, 'historical design is presented as current behavior'));
-    const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'], rendered = normalizeSoftWraps(text); if (retiredRoutes.some((route) => [...rendered.matchAll(new RegExp(route.replaceAll('/', '\\/'), 'g'))].some((match) => { const sentence = sentenceAt(rendered, match.index), prose = retiredRoutes.reduce((value, retired) => value.replaceAll(retired, ''), sentence); return !/(?:removed|retired|unavailable|historical)/i.test(sentence) || /\b(?:use|configure|hit|schedule)\b/i.test(prose); }))) violations.push(violation('inaccurate-current-route', 'DOCUMENTATION.md', 1, 'removed cron-style route is presented as current'));
-    for (const match of section.matchAll(/^\|[^|]+\|\s*`(\/[^`]+)`\s*\|/gm)) if (!existsSync(join(root, 'src/app/(public)', match[1], 'page.tsx'))) violations.push(violation('inaccurate-public-route', 'DOCUMENTATION.md', lineAt(text, text.indexOf(match[0])), `${match[1]} has no matching public page`));
-  } }
-  const markerFacts = [/neon\.production\.endpointFingerprint.{0,80}config\/install-database-map\.json/]; requireFacts('docs/DEPLOYMENT.md', markerFacts, 'inconsistent-demo-marker-source'); requireFacts('docs/runbooks/demo-refresh.md', markerFacts, 'inconsistent-demo-marker-source'); requireFacts('scripts/seed-ai-space-jam.ts', markerFacts, 'inconsistent-demo-marker-source');
-  for (const file of ['docs/DEPLOYMENT.md', 'docs/runbooks/demo-refresh.md', 'scripts/seed-ai-space-jam.ts']) { const text = get(file); if (text?.includes('operator-supplied private install map')) violations.push(violation('inconsistent-demo-marker-source', file, 1, 'unsupported install-map source wording')); }
-  const ataFile = 'docs/runbooks/ata-upgrade.md'; { const text = readText(ataFile); if (text != null) { const start = text.search(/^## 3\./m), tail = start < 0 ? '' : text.slice(start), end = tail.slice(1).search(/^## /m);
-    const section = end < 0 ? tail : tail.slice(0, end + 1), required = [/set -eu/, /git worktree add <worktree-path> <git-branch>/, /cd <worktree-path>/, /test "\$\(git rev-parse HEAD\)" = "\$\(git rev-parse <target-sha>\)"/, /expected_host="\$\(node scripts\/resolve-deployment-database-url\.mjs --project <vercel-project> --branch <git-branch> --target preview --host-only\)"/, /test -n "\$expected_host"/, /vercel link --yes --project <vercel-project> --scope <team-scope>/, /deployment_url="\$\(vercel deploy --yes --scope <team-scope>\)"/, /actual_host="\$\(node scripts\/resolve-deployment-database-url\.mjs "\$deployment_url" --host-only\)"/, /test -n "\$actual_host"/, /test "\$actual_host" = "\$expected_host"/];
-    if (required.some((pattern) => !pattern.test(section)) || /--target production|--allow-protected/.test(section)) violations.push(violation('incomplete-ata-fallback-procedure', ataFile, 1, 'section 3 lacks the branch-attached Preview verification flow or requests Production credentials'));
-    if (/vercel deploy[^\n]*(?:\s-p(?:[\s=]|$)|--public(?:[\s=]|$)|--project(?:[\s=]|$))/im.test(text)) violations.push(violation('unsafe-vercel-deploy-argv', ataFile, 1, 'deploy argv must omit project and public flags'));
-    if (/deploy\s+`-p`\s+means\s+`--public`|`vercel deploy`\s+(?:does not accept|lacks)\s+`--project`|deploy\s+lacks\s+`--project`/i.test(section)) violations.push(violation('inaccurate-vercel-cli-claim', ataFile, 1, 'unversioned CLI semantics are not a stable safety contract'));
-  } }
-  const docs = readText('DOCUMENTATION.md'), vercelText = readText('vercel.json');
-  if (docs != null && vercelText != null) { try { const config = JSON.parse(vercelText), cronPaths = Array.isArray(config.crons) ? config.crons.map((cron) => cron?.path).filter((path) => typeof path === 'string') : [], operatorFiles = ['GETTING_STARTED.md', 'docs/README.md', 'DOCUMENTATION.md'], absenceClaim = /(?:vercel\.json.{0,100}(?:no|without)\s+`?crons`?(?:\s+key)?|vercel\.json.{0,100}(?:has|contains)\s+only.{0,50}buildCommand|scheduled work.{0,80}(?:runs|uses).{0,40}not Vercel cron|Inngest owns scheduled job invocation|Scheduled work\s*(?:--|—).{0,40}Inngest invokes registered functions through the Inngest route|Configure Inngest for scheduled and background work)/i; for (const route of cronPaths) { const routeFile = `src/app${route}/route.ts`, source = readText(routeFile); if (!source?.includes('verifyCronSecret') || !source.includes('process.env.CRON_SECRET')) violations.push(violation('inaccurate-vercel-cron-documentation', routeFile, 1, `${route} must be authenticated with CRON_SECRET`)); for (const file of operatorFiles) { const text = readText(file); if (text != null && !text.includes(`\`${route}\``)) violations.push(violation('inaccurate-vercel-cron-documentation', file, 1, `${route} must be documented as a live Vercel cron route`)); } } if (cronPaths.length > 0) { for (const file of operatorFiles) { const text = get(file); if (text != null && absenceClaim.test(text)) violations.push(violation('inaccurate-vercel-cron-documentation', file, 1, 'vercel.json configures live cron routes; Vercel cron cannot be described as absent or owned only by Inngest')); } const sections = ['Authentication Flow', 'Vercel Deployment Steps', 'Security Model Summary'].map((heading) => docs.match(new RegExp(`^### ${heading}\\n([\\s\\S]*?)(?=^### |^---$)`, 'm'))?.[1] ?? ''); if (sections.some((section) => !cronPaths.every((route) => section.includes(`\`${route}\``)) || !section.includes('CRON_SECRET') || !/Inngest.{0,80}(?:remaining|other)/is.test(section))) violations.push(violation('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 1, 'authentication, deployment, and security sections must distinguish CRON_SECRET-authenticated Vercel jobs from remaining Inngest work')); } if (!docs.includes('Inngest') || !['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'].every((route) => docs.includes(route))) violations.push(violation('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 1, 'removed routes and Inngest ownership must remain documented')); } catch (error) { violations.push(violation('inaccurate-vercel-cron-documentation', 'vercel.json', 1, `cannot parse cron configuration: ${error.message}`)); } }
+  {
+    const text = readText('DOCUMENTATION.md');
+    if (text != null) {
+      const section = text.match(/^## 5\. Public Pages\n([\s\S]*?)(?=^## 6\.)/m)?.[1] ?? '';
+      if (text.includes('Monday.com credentials (`mondayBoardId`, `mondayApiKey`) are stored per-event') || /Configured in `next\.config\.ts`:\s*```javascript\s*async rewrites\(\)/.test(text)) report('inaccurate-historical-documentation', 'DOCUMENTATION.md', 'historical design is presented as current behavior');
+      const retiredRoutes = ['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'];
+      if (sentences(text).some((sentence) => retiredRoutes.some((route) => sentence.includes(route)) && (!/(?:removed|retired|unavailable|historical)/i.test(sentence) || /\b(?:use|configure|hit|schedule)\b/i.test(retiredRoutes.reduce((value, route) => value.replaceAll(route, ''), sentence))))) report('inaccurate-current-route', 'DOCUMENTATION.md', 'removed cron-style route is presented as current');
+      for (const match of section.matchAll(/^\|[^|]+\|\s*`(\/[^`]+)`\s*\|/gm))
+        if (!existsSync(join(root, 'src/app/(public)', match[1], 'page.tsx')))
+          violations.push(violation('inaccurate-public-route', 'DOCUMENTATION.md', lineAt(text, text.indexOf(match[0])), `${match[1]} has no matching public page`));
+    }
+  }
+  for (const file of ['docs/DEPLOYMENT.md', 'docs/runbooks/demo-refresh.md', 'scripts/seed-ai-space-jam.ts']) {
+    requireFacts(file, [[/neon\.production\.endpointFingerprint/, /config\/install-database-map\.json/]], 'inconsistent-demo-marker-source');
+    const text = get(file);
+    if (text?.includes('operator-supplied private install map')) report('inconsistent-demo-marker-source', file, 'unsupported install-map source wording');
+  }
+  const ataFile = 'docs/runbooks/ata-upgrade.md';
+  {
+    const text = readText(ataFile);
+    if (text != null) {
+      const start = text.search(/^## 3\./m), tail = start < 0 ? '' : text.slice(start), end = tail.slice(1).search(/^## /m);
+      const section = end < 0 ? tail : tail.slice(0, end + 1), required = [/set -eu/, /git worktree add <worktree-path> <git-branch>/, /cd <worktree-path>/, /test "\$\(git rev-parse HEAD\)" = "\$\(git rev-parse <target-sha>\)"/, /expected_host="\$\(node scripts\/resolve-deployment-database-url\.mjs --project <vercel-project> --branch <git-branch> --target preview --host-only\)"/, /test -n "\$expected_host"/, /vercel link --yes --project <vercel-project> --scope <team-scope>/, /deployment_url="\$\(vercel deploy --yes --scope <team-scope>\)"/, /actual_host="\$\(node scripts\/resolve-deployment-database-url\.mjs "\$deployment_url" --host-only\)"/, /test -n "\$actual_host"/, /test "\$actual_host" = "\$expected_host"/];
+      if (required.some((pattern) => !pattern.test(section)) || /--target production|--allow-protected/.test(section)) report('incomplete-ata-fallback-procedure', ataFile, 'section 3 lacks the branch-attached Preview verification flow or requests Production credentials');
+      if (/vercel deploy[^\n]*(?:\s-p(?:[\s=]|$)|--public(?:[\s=]|$)|--project(?:[\s=]|$))/im.test(text)) report('unsafe-vercel-deploy-argv', ataFile, 'deploy argv must omit project and public flags');
+      if (/deploy\s+`-p`\s+means\s+`--public`|`vercel deploy`\s+(?:does not accept|lacks)\s+`--project`|deploy\s+lacks\s+`--project`/i.test(section)) report('inaccurate-vercel-cli-claim', ataFile, 'unversioned CLI semantics are not a stable safety contract');
+    }
+  }
+  const docs = readProse('DOCUMENTATION.md'), vercelText = readText('vercel.json');
+  if (docs != null && vercelText != null) {
+    try {
+      const config = JSON.parse(vercelText), cronPaths = Array.isArray(config.crons) ? config.crons.map((cron) => cron?.path).filter((path) => typeof path === 'string') : [], operatorFiles = ['GETTING_STARTED.md', 'docs/README.md', 'DOCUMENTATION.md'], absenceClaim = /(?:vercel\.json.{0,100}(?:no|without)\s+`?crons`?(?:\s+key)?|vercel\.json.{0,100}(?:has|contains)\s+only.{0,50}buildCommand|scheduled work.{0,80}(?:runs|uses).{0,40}not Vercel cron|Inngest owns scheduled job invocation|Scheduled work\s*(?:--|—).{0,40}Inngest invokes registered functions through the Inngest route|Configure Inngest for scheduled and background work)/i;
+      for (const route of cronPaths) {
+        const routeFile = `src/app${route}/route.ts`, source = readText(routeFile);
+        if (!source?.includes('verifyCronSecret') || !source.includes('process.env.CRON_SECRET')) report('inaccurate-vercel-cron-documentation', routeFile, `${route} must be authenticated with CRON_SECRET`);
+        for (const file of operatorFiles) {
+          const text = readProse(file);
+          if (text != null && !text.includes(`\`${route}\``)) report('inaccurate-vercel-cron-documentation', file, `${route} must be documented as a live Vercel cron route`);
+        }
+      }
+      if (cronPaths.length > 0) {
+        for (const file of operatorFiles) {
+          const text = get(file);
+          if (text != null && absenceClaim.test(text)) report('inaccurate-vercel-cron-documentation', file, 'vercel.json configures live cron routes; Vercel cron cannot be described as absent or owned only by Inngest');
+        }
+        const sections = ['Authentication Flow', 'Vercel Deployment Steps', 'Security Model Summary'].map((heading) => docs.match(new RegExp(`^### ${heading}\\n([\\s\\S]*?)(?=^### |^---$)`, 'm'))?.[1] ?? '');
+        if (sections.some((section) => !cronPaths.every((route) => section.includes(`\`${route}\``)) || !section.includes('CRON_SECRET') || !/Inngest.{0,80}(?:remaining|other)/is.test(section))) report('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 'authentication, deployment, and security sections must distinguish CRON_SECRET-authenticated Vercel jobs from remaining Inngest work');
+      }
+      if (!docs.includes('Inngest') || !['/api/comms/schedule', '/api/reports/daily', '/api/comms/ticklers'].every((route) => docs.includes(route))) report('inaccurate-vercel-cron-documentation', 'DOCUMENTATION.md', 'removed routes and Inngest ownership must remain documented');
+    }
+    catch (error) {
+      report('inaccurate-vercel-cron-documentation', 'vercel.json', `cannot parse cron configuration: ${error.message}`);
+    }
+  }
   const ataText = get('docs/runbooks/ata-upgrade.md'), bootstrapText = readText('scripts/bootstrap.ts');
-  if (ataText != null && bootstrapText != null && (['operator-reviewed, install-specific bootstrap', 'private operator inventory', 'do not run demo seed commands', 'IMAGE_REMOTE_HOSTS'].some((fact) => !ataText.toLowerCase().includes(fact.toLowerCase())) || ataText.includes('npm run seed:org -- --apply') || !bootstrapText.includes("key: 'IMAGE_REMOTE_HOSTS'"))) violations.push(violation('incomplete-ata-promotion-prerequisites', ataFile, 1, 'promotion must use operator-controlled tenant bootstrap, reject demo seeding, and pin IMAGE_REMOTE_HOSTS'));
-  requireFacts('AGENTS.md', [/npm run docs:check/], 'missing-docs-gate'); return violations; }
+  requireFacts(ataFile, [[/operator-reviewed/i, /install-specific bootstrap/i], /private operator inventory/i, /do not run demo seed commands/i, /IMAGE_REMOTE_HOSTS/], 'incomplete-ata-promotion-prerequisites');
+  if (ataText.includes('npm run seed:org -- --apply') || (bootstrapText != null && !bootstrapText.includes("key: 'IMAGE_REMOTE_HOSTS'"))) report('incomplete-ata-promotion-prerequisites', ataFile, 'promotion must use operator-controlled tenant bootstrap, reject demo seeding, and pin IMAGE_REMOTE_HOSTS');
+  if (!readText('AGENTS.md')?.includes('npm run docs:check')) report('missing-docs-gate', 'AGENTS.md', 'required docs check is not documented');
+  return violations;
+}
 
-function checkExactRepoCitations(root, file, text, markdown) { const violations = [], topLevel = topLevelNames(root); if (topLevel.error) return violations; for (const span of inlineCodeSpans(markdown)) { const path = span.content.trim().replace(/:\d+(?::\d+)?$/, '').replace(/\/$/, ''), resolved = resolveRepoPath(root, root, path); if (path.includes('/') && topLevel.has(path.split('/')[0]) && !/[<>{}*?…]/.test(path) && !resolved.ok) violations.push(violation('missing-repo-path', file, lineAt(text, span.index), `${path} (${resolved.detail})`)); } return violations; }
+function checkExactRepoCitations(root, file, text, markdown) {
+  const violations = [], topLevel = topLevelNames(root);
+  if (topLevel.error) return violations;
+  for (const span of inlineCodeSpans(markdown)) {
+    const path = span.content.trim().replace(/:\d+(?::\d+)?$/, '').replace(/\/$/, ''), resolved = resolveRepoPath(root, root, path);
+    if (path.includes('/') && topLevel.has(path.split('/')[0]) && !/[<>{}*?…]/.test(path) && !resolved.ok)
+      violations.push(violation('missing-repo-path', file, lineAt(text, span.index), `${path} (${resolved.detail})`));
+  }
+  return violations;
+}
 
-function checkSourceRunbookCitations(root, readMarkdown, sharedViolations, readFile = readFileSync) { const violations = [], files = ['src', 'scripts'].flatMap((dir) => existsSync(join(root, dir)) ? markdownFilesUnder(root, dir, /^(?!.*\.test\.).*\.(?:ts|tsx|mjs|js)$/, sharedViolations) : []).filter((file) => !file.startsWith('src/generated/'));
-  for (const file of files) { let source; try { source = readFile(resolve(root, file), 'utf8'); } catch (error) { sharedViolations.push(violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`)); continue; } if (!source.includes('runbook') && !source.includes('§')) continue; for (const [index, line] of source.split('\n').entries()) { for (const match of line.matchAll(/\brunbook\s*:\s*["'](docs\/[^"'#]+\.md)(?:#([^"']+))?["']/g)) { const resolved = resolveRepoPath(root, root, match[1]); if (!resolved.ok) violations.push(violation('missing-repo-path', file, index + 1, match[1])); else { const target = readMarkdown(match[1]); let anchor = null; try { anchor = match[2] == null ? null : decodeURIComponent(match[2]).toLowerCase(); } catch (error) { violations.push(violation('missing-doc-section', file, index + 1, `invalid heading #${match[2]}: ${error.message}`)); } if (anchor && target != null && !headingSlugs(target).has(anchor)) violations.push(violation('missing-doc-section', file, index + 1, `${match[1]} is missing heading #${match[2]}`)); } } for (const match of line.matchAll(/((?:docs\/runbooks\/)?[\w-]+\.md)\s+§(\d+)/g)) { const candidates = match[1].startsWith('docs/') ? [match[1]] : [`docs/runbooks/${match[1]}`, `docs/${match[1]}`, match[1]], runbook = candidates.find((candidate) => resolveRepoPath(root, root, candidate).ok) ?? candidates[0], resolved = resolveRepoPath(root, root, runbook); if (!resolved.ok) { violations.push(violation('missing-repo-path', file, index + 1, runbook)); continue; } const target = readMarkdown(runbook); if (target != null && !new RegExp(`^##[ \\t]+${match[2]}(?:\\.|[ \\t])`, 'm').test(target.lines.join('\n'))) violations.push(violation('missing-doc-section', file, index + 1, `${runbook} is missing heading §${match[2]}`)); } } }
-  return violations; }
+function checkSourceRunbookCitations(root, readMarkdown, sharedViolations, readFile = readFileSync) {
+  const violations = [], readSource = safeReader(root, sharedViolations, readFile);
+  const files = ['src', 'scripts'].flatMap((dir) => existsSync(join(root, dir)) ? filesUnder(root, dir, /^(?!.*\.test\.).*\.(?:ts|tsx|mjs|js)$/, sharedViolations) : []);
+  for (const file of files.filter((file) => !file.startsWith('src/generated/'))) {
+    const source = readSource(file);
+    if (!source || (!source.includes('runbook') && !source.includes('§'))) continue;
+    for (const [index, line] of source.split('\n').entries()) {
+      const citations = [...line.matchAll(/\brunbook\s*:\s*["'](docs\/[^"'#]+\.md)(?:#([^"']+))?["']/g)].map((match) => ({ path: match[1], anchor: match[2] }));
+      citations.push(...[...line.matchAll(/((?:docs\/(?:[\w.-]+\/)*)?[\w-]+\.md)\s+§(\d+)/g)].map((match) => ({ path: match[1], section: match[2] })));
+      for (const citation of citations) {
+        const candidates = citation.path.startsWith('docs/') ? [citation.path] : [`docs/runbooks/${citation.path}`, `docs/${citation.path}`, citation.path];
+        const path = candidates.find((candidate) => resolveRepoPath(root, root, candidate).ok) ?? candidates[0];
+        if (!resolveRepoPath(root, root, path).ok) {
+          violations.push(violation('missing-repo-path', file, index + 1, path));
+          continue;
+        }
+        const target = readMarkdown(path);
+        if (target == null) continue;
+        if (citation.section) {
+          const heading = new RegExp(`^##[ \\t]+${citation.section}(?:\\.|[ \\t])`);
+          if (!target.lines.some((line, i) => !target.states[i].fenced && !target.states[i].code && heading.test(line))) {
+            violations.push(violation('missing-doc-section', file, index + 1, `${path} is missing heading §${citation.section}`));
+          }
+        } else if (citation.anchor) {
+          try {
+            if (!target.slugs.has(decodeURIComponent(citation.anchor).toLowerCase())) violations.push(violation('missing-doc-section', file, index + 1, `${path} is missing heading #${citation.anchor}`));
+          } catch (error) { violations.push(violation('missing-doc-section', file, index + 1, `invalid heading #${citation.anchor}: ${error.message}`)); }
+        }
+      }
+    }
+  }
+  return violations;
+}
 
 /**
  * A backticked token is a repository path only when it names a location.
@@ -707,19 +968,11 @@ function checkNodeScripts(root, file, text) {
   return violations;
 }
 
-export function checkFrontDoorDocs(root) {
+export function checkFrontDoorDocs(root, options = {}) {
   const violations = [];
-  const docs = new Map();
-  for (const name of FRONT_DOOR_FILES) {
-    try {
-      docs.set(name, readFileSync(join(root, name), 'utf8'));
-    } catch (error) {
-      violations.push(
-        violation('missing-doc', name, 1, `cannot read ${name}: ${error.code || error.message}`)
-      );
-    }
-  }
-  const readMarkdown = markdownReader(safeReader(root, violations));
+  const readText = options.readText ?? safeReader(root, violations, options.readFile);
+  const readMarkdown = options.readMarkdown ?? markdownReader(readText);
+  const docs = new Map(FRONT_DOOR_FILES.map((file) => [file, readText(file)]).filter(([, text]) => text != null));
 
   const scripts = loadScripts(root, violations);
   const readme = docs.get('README.md');
@@ -749,7 +1002,7 @@ export function checkFrontDoorDocs(root) {
 
   const listed = topLevelNames(root);
   for (const [name, text] of docs) {
-    const markdown = parseMarkdown(text);
+    const markdown = readMarkdown(name);
     if (markdown.unclosedFence !== 0) {
       violations.push(
         violation(
@@ -775,13 +1028,19 @@ function isDirectRun() {
   return import.meta.url === pathToFileURL(entry).href;
 }
 
+export function checkDocumentation(root, options = {}) {
+  const violations = [];
+  const readText = safeReader(root, violations, options.readFile);
+  const shared = { ...options, readText, readMarkdown: markdownReader(readText) };
+  for (const check of [checkFrontDoorDocs, checkRepositoryMarkdownLinks, checkOperationalDocContracts]) {
+    violations.push(...check(root, shared).violations);
+  }
+  return { ok: violations.length === 0, violations };
+}
+
 function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const frontDoor = checkFrontDoorDocs(root);
-  const repositoryLinks = checkRepositoryMarkdownLinks(root);
-  const operationalContracts = checkOperationalDocContracts(root);
-  const violations = [...frontDoor.violations, ...repositoryLinks.violations, ...operationalContracts.violations];
-  const result = { ok: violations.length === 0, violations };
+  const result = checkDocumentation(root);
   if (result.ok) {
     console.log('[front-door] OK');
     return;

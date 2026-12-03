@@ -359,3 +359,5 @@ test("quality job runs the guard as a named step so it cannot silently drop", as
   assert.match(ci, /node scripts\/vercel-auto-create-guard\.mjs/);
   assert.match(ci, /Vercel CLI stays project-bound/);
 });
+
+test("public flags preserve read-only subcommands in either order", () => {   for (const flag of ["--public", "-p", "--public=true", "-p=true"]) {     for (const command of ["ls", "whoami", "inspect", "env"]) {       for (const argv of [[flag, command], [command, flag], ["--scope", "team", flag, command]]) assert.equal(classifyVercelArgv(argv).creating, false, argv.join(" "));     }     for (const command of ["deploy", ".", "./build", "true", "project-name"]) {       for (const argv of [[flag, command], [command, flag]]) {         const result = classifyVercelArgv(argv, { linkedProject: true });         assert.equal(result.creating, true, argv.join(" "));         assert.equal(result.bound, false, argv.join(" "));       }     }   } });

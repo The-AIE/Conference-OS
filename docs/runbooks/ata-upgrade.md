@@ -2,6 +2,11 @@
 
 This runbook covers the repository's legacy `ata` install key because upgrade scripts still expose it. It does not identify a customer, production domain, hosting account, database endpoint, or record type. Use it only for an install in `config/install-database-map.json`; hosted-service access and Production promotion remain operator actions.
 
+- The shared resolver derives protected hosts from
+  `config/install-database-map.json`; `config/protected-database-hosts.json`
+  is a documentation snapshot and is not read at runtime. The environment
+  guard treats every install's production fingerprint as production, including
+  demo installs without a pin branch. `PROTECTED_DATABASE_HOSTS` can add hosts.
 - The seed and purge scripts use shared production-host checks. Those
   checks refuse a production fingerprint unless `SEED_FORCE` is exactly
   `"1"`. That override is a deliberate, owner-only authorization for a
@@ -41,7 +46,11 @@ When an operator has supplied the required provider access, create a named rehea
 node scripts/rehearse-install-upgrade.mjs ata <target-sha> --name <name>
 ```
 
-The command uses an `ata/*` branch, resolves the Preview deployment's database, and checks that the rehearsal is isolated from every protected production fingerprint. Stop if database identity cannot be proven.
+This pushes an `ata/<name>` branch, deploys Preview on `conference-os-ata`,
+and scans the build log for the `[database-env-isolation]` and `[schema]`
+signals below. It never touches `ata/release` or Production. Full pipeline
+context: [tenant-upgrade-pipeline.md](./tenant-upgrade-pipeline.md).
+Stop if database identity cannot be proven.
 
 During the rehearsal:
 
@@ -84,11 +93,37 @@ node scripts/promote-install.mjs --site ata --target <tag-or-sha> --dry-run
 
 Promotion must use the same commit that passed rehearsal. Follow [`pinned-install-promotion.md`](./pinned-install-promotion.md), including its freeze, migration, health, rollback, and evidence requirements.
 
+The
+public homepage (`src/app/(public)/page.tsx`) no longer hardcodes site
+identity — name, logo, socials, FAQ, stats, featured speakers — as string
+literals. All of that now comes from a single `Organization` database row
+(see `scripts/seed-organization.ts`). Absence of that row is handled
+gracefully (the page renders a generic "ConferenceOS" shell and still
+returns 200), but it means **any tenant whose database predates this
+refactor will lose its branding entirely on upgrade** until the identity
+row is (re)seeded.
+
+`scripts/seed-organization.ts` (`npm run seed:org`) is the demo seeder —
+it is hardcoded to the AI Space Jam demo identity (`FEATURED_EVENT_SLUG =
+"ai-space-jam"`, Space Jam branding literals) and used by
+`conference-os-demo`. Running it for another install would write the wrong brand.
+
 Before promotion, use an operator-reviewed, install-specific bootstrap for the
 Organization singleton. Supply tenant values from the private operator
 inventory; do not run demo seed commands. Set `IMAGE_REMOTE_HOSTS` to every
 approved legacy image origin still referenced by the install. This runbook
 intentionally embeds neither organization identifiers nor image hostnames.
+
+Upstream no longer hard-codes the operator image host in the
+Content-Security-Policy `img-src` directive. Without that variable, legacy
+sponsor logos and past-event images from that host stop rendering.
+
+`next.config.ts` reads `IMAGE_REMOTE_HOSTS` at build time
+(`images.remotePatterns`; see GETTING_STARTED.md). CSP `img-src` uses the
+same list. Set the variable before the build that ships this change. An
+env edit alone may not trigger a new build: the documented Ignored Build Step skips
+every branch that is not Production or named `ata/*`. Change the variable,
+then build or rebuild the deployment you promote.
 
 Do not promote when:
 
@@ -102,7 +137,31 @@ Do not promote when:
 
 Promote the previous known-good application commit. Database migrations are additive and are not rolled back automatically. A schema correction requires a new forward migration rehearsed through the same process.
 
-## 6. Compatibility notes
+## 6. Upgrade notes: generic replacements for removed special cases
 
-- Save-the-date follows status, not a special slug (#288); announcements require `COMING_SOON` or `PUBLISHED`.
-- Removed tenant social-kit assets and stored URLs are not migrated (#290); host and update them downstream.
+Each subsection below describes one upstream change that replaced a
+slug- or host-specific branch with a generic rule. Read the relevant notes
+before upgrading past the release that contains them.
+
+### Save-the-date link on the unpublished schedule (#288)
+
+While an event's schedule is unpublished, the schedule, tracks and track
+pages show a "Get program announcements" link to
+`/events/<slug>/save-the-date` only when the event status is `COMING_SOON`
+or `PUBLISHED`. A `PUBLISHED` event whose dates have passed keeps the link
+until its status is moved to `COMPLETED`. The link is hidden for `DRAFT`,
+`CANCELLED`, and `COMPLETED`. The same rule decides whether the save-the-date
+page shows its form and whether `POST /api/events/<slug>/notify` accepts
+`kind: save_the_date`. The link was previously shown for one hard-coded
+event slug only. No setting needs to be applied: after upgrading, a downstream
+event keeps the link when its status is `COMING_SOON` or `PUBLISHED`.
+
+### Legacy image host in CSP `img-src` (#289)
+
+Do this before promoting. The steps are in §4: set
+`IMAGE_REMOTE_HOSTS` (include the actual legacy image host) before the
+build that ships this change. `next.config.ts` reads that variable at
+build time, and §1's Ignored Build Step means an env edit alone may not
+produce a new build.
+
+Removed tenant social-kit assets and stored URLs are not migrated (#290); host and update them downstream.

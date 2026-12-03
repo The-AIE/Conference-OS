@@ -118,7 +118,7 @@ export function vercelPositionals(argv) {
       positionals.push(...argv.slice(i + 1).filter(Boolean));
       break;
     }
-    if (token.startsWith("--") && token.includes("=")) continue;
+    if (token.startsWith("-") && token.includes("=")) continue;
     if (token.startsWith("-")) {
       if (!BOOLEAN_FLAGS.has(token) && argv[i + 1] && !argv[i + 1].startsWith("-")) {
         i += 1;
@@ -171,12 +171,19 @@ function flagValue(argv, name) {
   }
   return null;
 }
-function startsWithForbiddenBooleanFlag(argv) { for (let i = 0; i < argv.length; i += 1) { const token = String(argv[i] ?? "");
-    if (token === "-p" || token === "--public" || token.startsWith("-p=") || token.startsWith("--public=")) return true;
-    if (token === "--") return false;
-    if (!token.startsWith("-")) return false;
-    if (!BOOLEAN_FLAGS.has(token) && !token.includes("=") && argv[i + 1] && !String(argv[i + 1]).startsWith("-")) i += 1;
-  } return false; }
+function hasPublicFlag(argv) {
+  return hasShortProjectFlag(argv) || argv.some(
+    (token) => token === "--public" || String(token).startsWith("--public="),
+  );
+}
+
+// Recognized commands that do not implicitly create an unbound project.
+const NON_CREATING_SUBCOMMANDS = new Set([
+  "alias", "bisect", "certs", "curl", "dns", "domains", "env", "help",
+  "inspect", "install", "integration", "integrations", "list", "ls", "login",
+  "logout", "logs", "open", "project", "projects", "promote", "redeploy",
+  "remove", "rm", "rollback", "teams", "telemetry", "whoami", "dev",
+]);
 
 /**
  * @param {string[]} argv tokens after the `vercel` binary
@@ -188,7 +195,7 @@ export function classifyVercelArgv(argv, context = {}) {
   const linkedProject = Boolean(context.linkedProject);
   const positionals = vercelPositionals(argv);
   const positional = positionals[0] ?? "";
-  const flagLedCreating = startsWithForbiddenBooleanFlag(argv) && positional !== "" && !CREATING_SUBCOMMANDS.has(positional);
+  const flagLedCreating = hasPublicFlag(argv) && positional !== "" && !CREATING_SUBCOMMANDS.has(positional) && !NON_CREATING_SUBCOMMANDS.has(positional);
   const first = flagLedCreating ? "" : positional;
   const pathDeploy = first !== "" && !CREATING_SUBCOMMANDS.has(first) && isPathToken(first);
   const subcommand = first;
@@ -198,14 +205,9 @@ export function classifyVercelArgv(argv, context = {}) {
   if (isLink) {
     bound = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || envHasProjectId(env);
   } else if (creating) {
-    const forbiddenFlag = hasLongProjectFlag(argv) || hasShortProjectFlag(argv) || argv.some((token) => token === "--public" || String(token).startsWith("--public="));
-    if (
-      !LINKED_ONLY_SUBCOMMANDS.has(first) && forbiddenFlag
-    ) {
-      bound = false;
-    } else {
-      bound = envHasProjectId(env) || linkedProject;
-    }
+    const forbiddenFlag = hasLongProjectFlag(argv) || hasPublicFlag(argv);
+    bound = (LINKED_ONLY_SUBCOMMANDS.has(first) || !forbiddenFlag) &&
+      (envHasProjectId(env) || linkedProject);
   }
   return { bound, creating, subcommand, pathDeploy };
 }

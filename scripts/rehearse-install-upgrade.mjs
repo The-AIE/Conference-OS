@@ -7,7 +7,8 @@
 /**
  * Rehearse an install upgrade on a Preview deployment (#1090 / #462).
  *
- * Wraps the manual steps from docs/runbooks/ata-upgrade.md §2:
+ * Automates Preview deployment and log checks; docs/runbooks/ata-upgrade.md §2
+ * also requires operator-run migration and application checks:
  *   1. Ensure a Preview branch exists for the install (e.g. ata/<name>)
  *   2. Trigger a Preview deploy on that install's Vercel project
  *   3. Wait for the build and scan logs for the safety signals already defined:
