@@ -231,6 +231,7 @@ describe("isGuardSensorFile", () => {
 
   it("matches the explicit enforcement-chain paths", () => {
     expect([...MUTATION_PROOF_ENFORCEMENT_PATHS]).toEqual([
+      "scripts/lib/operator-identifiers.mjs",
       "scripts/check-middleware-split.mjs",
       "src/lib/marketing-consent-contract.ts",
       "scripts/agent-mutation-proof.mjs",
@@ -265,5 +266,21 @@ describe("isGuardSensorFile", () => {
       isGuardSensorFile(".github/workflows/other-quality-sensors.yml")
     ).toBe(false);
     expect(isGuardSensorFile("scripts/other-mutation-proof.mjs")).toBe(false);
+  });
+
+  it("classifies only the exact operator identifier loader path", () => {
+    expect(isGuardSensorFile("scripts/lib/operator-identifiers.mjs")).toBe(true);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers.mjs.bak")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers.test.mjs")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers/loader.mjs")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("other/scripts/lib/operator-identifiers.mjs")
+    ).toBe(false);
   });
 });
