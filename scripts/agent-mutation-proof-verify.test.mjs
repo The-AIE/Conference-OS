@@ -19,6 +19,7 @@ import {
   gitShow,
   listChangedFiles,
   readUnifiedDiff,
+  runNamedTestFile,
 } from "./agent-mutation-proof-execute-lib.mjs";
 import {
   BOOLEAN_KILL,
@@ -187,6 +188,57 @@ function yamlOnlyFixture() {
     },
     headFiles: {
       ".github/workflows/agent-quality-sensors.yml": "name: sensors-changed\n",
+    },
+  });
+}
+
+const OPERATOR_IDENTIFIERS_PATH = "scripts/lib/operator-identifiers.mjs";
+const OPERATOR_IDENTIFIERS_SOURCE = `/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { readFileSync } from "node:fs";
+import { resolveOperatorIdentifiers } from "./operator-identifiers-guard.mjs";
+export { resolveOperatorIdentifiers, lazyOperatorIdentifiers } from "./operator-identifiers-guard.mjs";
+
+/** @param {string | URL} [mapPath] */
+export function loadInstallMap(mapPath = new URL("../../config/install-database-map.json", import.meta.url)) {
+  const raw = resolveOperatorIdentifiers(JSON.parse(readFileSync(mapPath, "utf8")));
+  if (!raw?.installs || typeof raw.installs !== "object" || Array.isArray(raw.installs)) throw new Error("Install map missing installs object");
+  return raw;
+}
+`;
+
+function operatorIdentifiersFixture() {
+  const namedTestPath = "scripts/operator-identifiers-loader.test.mjs";
+  return createMutationProofFixture({
+    namedTestPath,
+    baseFiles: {
+      "scripts/lib/operator-identifiers-guard.mjs": `export function resolveOperatorIdentifiers(value) {
+  return value;
+}
+export function lazyOperatorIdentifiers() {}
+`,
+      [namedTestPath]: `import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import test from "node:test";
+import { loadInstallMap } from "./lib/operator-identifiers.mjs";
+
+test("loads only a valid install map", () => {
+  writeFileSync("map.json", "{}");
+  assert.throws(
+    () => loadInstallMap("map.json"),
+    /Install map missing installs object/
+  );
+  const valid = { installs: { fictional: {} } };
+  writeFileSync("map.json", JSON.stringify(valid));
+  assert.deepEqual(loadInstallMap("map.json"), valid);
+});
+`,
+    },
+    headFiles: {
+      [OPERATOR_IDENTIFIERS_PATH]: OPERATOR_IDENTIFIERS_SOURCE,
     },
   });
 }
@@ -756,4 +808,55 @@ test("mutant identity key includes start", () => {
     start: 40,
   });
   assert.equal(key, "delete-throw|scripts/same-line-guard.mjs|1|40");
+});
+
+test("trusted verifier evaluates and accepts both killed operator loader mutants", () => {
+  const fixture = operatorIdentifiersFixture();
+  try {
+    const plan = planFor(fixture);
+    assert.equal(plan.kind, "ok");
+    assert.deepEqual((plan.runnable ?? []).map(mutantIdentityKey), [
+      "negate-condition|scripts/lib/operator-identifiers.mjs|13|557",
+      "delete-throw|scripts/lib/operator-identifiers.mjs|13|640",
+    ]);
+
+    assert.equal(
+      runNamedTestFile(fixture.namedTestPath, fixture.dir, process.env).kind,
+      "passed"
+    );
+    const evaluated = [];
+    for (const mutant of plan.runnable) {
+      writeFileSync(join(fixture.dir, mutant.path), mutant.source);
+      const status = runNamedTestFile(
+        fixture.namedTestPath,
+        fixture.dir,
+        process.env
+      ).kind;
+      assert.equal(status, "assertion-failure", mutantIdentityKey(mutant));
+      evaluated.push({
+        operator: mutant.operator,
+        path: mutant.path,
+        line: mutant.line,
+        start: mutant.start,
+        status: "killed",
+      });
+    }
+    writeFileSync(
+      join(fixture.dir, OPERATOR_IDENTIFIERS_PATH),
+      OPERATOR_IDENTIFIERS_SOURCE
+    );
+
+    const { result, posts } = runVerify(fixture, {
+      artifact: artifactFromPlan(fixture, plan, {
+        verdict: "KILLED",
+        mutants: evaluated,
+      }),
+    });
+    assert.equal(result.kind, "posted");
+    assert.equal(result.state, "success");
+    assert.match(posts[0].description, /2\/2 mutants match/);
+    assert.match(posts[0].description, /artifact verdict KILLED/);
+  } finally {
+    rmSync(fixture.dir, { recursive: true, force: true });
+  }
 });
