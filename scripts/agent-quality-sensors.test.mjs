@@ -1542,3 +1542,20 @@ test("privacy verification guard requires mutation evidence without widening ord
      assert.deepEqual(result.guardFiles, [], path);
    }
  });
+
+test("operator identifier mutation subject classification is exact", () => {
+  const subject = mutationProof("", ["scripts/lib/operator-identifiers.mjs"]);
+  assert.equal(subject.passed, false);
+  assert.deepEqual(subject.guardFiles, ["scripts/lib/operator-identifiers.mjs"]);
+
+  for (const path of [
+    "scripts/lib/operator-identifiers.mjs.bak",
+    "scripts/lib/operator-identifiers.test.mjs",
+    "scripts/lib/operator-identifiers/loader.mjs",
+    "other/scripts/lib/operator-identifiers.mjs",
+  ]) {
+    const lookalike = mutationProof("", [path]);
+    assert.equal(lookalike.passed, true, path);
+    assert.deepEqual(lookalike.guardFiles, [], path);
+  }
+});

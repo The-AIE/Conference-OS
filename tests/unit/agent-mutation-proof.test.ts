@@ -267,4 +267,20 @@ describe("isGuardSensorFile", () => {
     ).toBe(false);
     expect(isGuardSensorFile("scripts/other-mutation-proof.mjs")).toBe(false);
   });
+
+  it("classifies only the exact operator identifier loader path", () => {
+    expect(isGuardSensorFile("scripts/lib/operator-identifiers.mjs")).toBe(true);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers.mjs.bak")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers.test.mjs")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers/loader.mjs")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("other/scripts/lib/operator-identifiers.mjs")
+    ).toBe(false);
+  });
 });
