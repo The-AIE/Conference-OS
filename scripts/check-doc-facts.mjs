@@ -460,12 +460,10 @@ function sentenceStart(candidate, end) {
   return lastBoundary ? lastBoundary.index + lastBoundary[0].length : 0;
 }
 
+const sourcePathPattern = String.raw`(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]+`; const blankMatch = (match) => match.replace(/[^\n]/g, ' ');
+function maskSourcePaths(candidate) { return candidate.replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePathPattern}\\s*,`, 'gi'), blankMatch).replace(new RegExp(sourcePathPattern, 'g'), blankMatch); }
 function maskSourceCitations(candidate) {
-  const blank = (match) => match.replace(/[^\n]/g, ' ');
-  const sourcePath = String.raw`(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]+`;
-  return blankCompleteParenthesisPairs(candidate, new RegExp(`^[^()]*${sourcePath}[^()]*$`))
-    .replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePath}\\s*,`, 'gi'), blank)
-    .replace(new RegExp(sourcePath, 'g'), blank);
+  return maskSourcePaths(blankCompleteParenthesisPairs(candidate, new RegExp(`^[^()]*${sourcePathPattern}[^()]*$`)));
 }
 function isNegatedPredicate(prefix) { const masked = blankCompleteParenthesisPairs(maskSourceCitations(prefix)).replace(/,\s*(?:see\s+)?[^,(]{0,80},\s*$/i, ' '); const boundary = [...masked.matchAll(/,\s*|[:—–(]\s*|\s+--?\s+/g)].at(-1); const text = masked.slice(boundary ? boundary.index + boundary[0].length : 0).toLowerCase().replaceAll('’', "'").trim(); const tokens = text.match(/[a-z]+n't|[a-z]+/g) ?? []; const auxiliaries = new Set(['do', 'does', 'did', 'can', 'could', 'will', 'would', 'may', 'might', 'must', 'shall', 'should', 'need', 'is', 'are', 'was', 'were', 'has', 'have', 'had']); const modifiers = (start) => tokens.length - start <= 2 && tokens.slice(start).every((token) => !['and', 'but', 'while'].includes(token));
   for (let index = Math.max(0, tokens.length - 4); index < tokens.length; index += 1) { const token = tokens[index]; if ((token === 'cannot' || token.endsWith("n't")) && modifiers(index + 1)) return true; if (token === 'not' && auxiliaries.has(tokens[index - 1]) && modifiers(index + 1)) return true; if (token === 'never' && modifiers(index + 1)) return true; if (token === 'no' && tokens[index + 1] === 'longer' && modifiers(index + 2)) return true; } return /\bstopped\s*$/i.test(text); }
@@ -480,12 +478,12 @@ function middlewareRouteViolations(candidate, _context, rule) {
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
   const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passivePrefix = String.raw`(?:(?!\s+(?:and|but|while|--)\s+)[^.!?;:,—–\n])`; const passiveAfterPath = new RegExp(`${adminPath}(?:${passivePrefix}{0,100}|${passivePrefix}{0,100},\\s*\\((?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:—–\\n]){0,80})\\b(?:[\\w'’]+\\s+){0,6}(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
   const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b(?:(?!\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b)[^.!?;\\n]){0,160}${adminPath}`, 'gi');
-  for (const passive of maskSourceCitations(normalized).matchAll(passiveAfterPath)) {
+  for (const passive of maskSourcePaths(normalized).matchAll(passiveAfterPath)) {
     const predicate = passive[0].match(/\b(?:protected|guarded|handled)\b/i); const isNegated = isNegatedPassivePrefix(passive[0].slice(0, predicate.index));
     const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited) return [rule.message];
   }
-  for (const passive of normalized.matchAll(passiveBeforePath)) {
+  for (const passive of maskSourcePaths(normalized).matchAll(passiveBeforePath)) {
     const predicatePrefix = localSubjectPrefix(normalized, passive.index); const pathIndex = passive[0].search(new RegExp(adminPath, 'i')); const beforePath = passive[0].slice(0, pathIndex);
     const isNegated = isNegatedPassivePrefix(predicatePrefix) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited && !isRemovalClause(beforePath, normalized.slice(passive.index + pathIndex + '/admin'.length, sentenceEnd(normalized, passive.index)))) return [rule.message];
@@ -531,7 +529,7 @@ function soldCounterViolations(candidate, _context, rule) {
   for (const mutation of normalized.matchAll(/\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b/gi)) {
     const object = normalized.slice(mutation.index + mutation[0].length);
     if (!soldObject.test(object)) continue;
-    const subject = blankCompleteParenthesisPairs(normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, ''), /^\s*(?:unlike|which)\b/i).replace(/\s+(—|–|--|-)\s*(?:(?:unlike|which)\b.*?)\s+\1/gi, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b)[^,(]*(?:,(?!\s*(?:and|but|while)\b)\s*[^,(]*)*,\s*/gi, ' ');
+    const subject = blankCompleteParenthesisPairs(blankCompleteParenthesisPairs(normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, ''), /^\s*(?:unlike|which)\b/i)).replace(/\s+(—|–|--|-)\s*(?:(?:unlike|which)\b[^()]*?)\s+\1/gi, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b)[^,(]*(?:,(?!\s*(?:and|but|while)\b)\s*[^,(]*)*,\s*/gi, ' ');
     const isNegated = isNegatedPredicate(subject);
     const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?\s+(?:CSV\s+)?import(?:er)?\b(?:\s+(?:in|only|still|currently|also|now|already|just|always|even|automatically|simply|often|sometimes))*\s*$/i.test(maskSourceCitations(subject));
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
