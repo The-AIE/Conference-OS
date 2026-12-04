@@ -206,6 +206,7 @@ export const RULES = [
     pattern: /`?espTagId`?[^.!?\n]{0,50}(?:tag\s+)?applied in ESP on purchase|\brecordType\b(?:[^.!?\n]{0,30}\b(?:is|equals?|stores?|values?)\b\s*[`"']?registration(?:[`"']|\b)|[^|\n]*\|\s*(?:`?[A-Za-z][A-Za-z0-9_]*(?:\[\])?\??`?\s*\|\s*)?[`"']?registration(?:[`"']|\b))|\bdiscountCodeId\b[^.!?\n]{0,30}\b(?:is\s+)?assigned on approval\b/i,
     allowPattern: /\b(?:[Nn]ot|[Nn]ever|[Nn]o longer)\b[^.!?\n]{0,50}\b(?:applied in ESP on purchase|assigned on approval)\b|\brecordType\b[^.!?\n]{0,50}\b(?:REGISTRATION|VIRTUAL_REGISTRATION)\b/,
     exempt: neverExempt,
+    violations: documentationSchemaFactsViolations,
     message: 'These legacy ESP, record-type, and scholarship facts disagree with prisma/schema.prisma and current writers.',
   },
 ];
@@ -285,7 +286,7 @@ const TRANSPARENT_INLINE_TAGS = new Set([
 ]);
 const BREAK_TAGS = new Set(['br', 'wbr']);
 const RENDERED_ENTITIES = new Map([
-  ['amp', '&'], ['apos', "'"], ['quot', '"'], ['ldquo', '“'], ['rdquo', '”'], ['lsquo', '‘'], ['rsquo', '’'], ['mdash', '—'], ['ndash', '–'], ['colon', ':'], ['nbsp', '\u00a0'],
+  ['amp', '&'], ['apos', "'"], ['quot', '"'], ['ldquo', '“'], ['rdquo', '”'], ['lsquo', '‘'], ['rsquo', '’'], ['mdash', '—'], ['ndash', '–'], ['colon', ':'], ['equals', '='], ['vert', '|'], ['sol', '/'], ['plus', '+'], ['nbsp', '\u00a0'],
   ['ensp', '\u2002'],
   ['emsp', '\u2003'],
   ['thinsp', '\u2009'],
@@ -470,9 +471,10 @@ function maskSourceCitations(candidate) {
 function isNegatedPredicate(prefix) { const masked = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' '); const boundary = [...masked.matchAll(/,\s*|[:—–(]\s*|\s+--?\s+/g)].at(-1); const text = masked.slice(boundary ? boundary.index + boundary[0].length : 0).toLowerCase().replaceAll('’', "'").trim(); const tokens = text.match(/[a-z]+n't|[a-z]+/g) ?? []; const auxiliaries = new Set(['do', 'does', 'did', 'can', 'could', 'will', 'would', 'may', 'might', 'must', 'shall', 'should', 'need', 'is', 'are', 'was', 'were', 'has', 'have', 'had']); const modifiers = (start) => tokens.length - start <= 2 && tokens.slice(start).every((token) => !['and', 'but', 'while'].includes(token));
   for (let index = Math.max(0, tokens.length - 4); index < tokens.length; index += 1) { const token = tokens[index]; if ((token === 'cannot' || token.endsWith("n't")) && modifiers(index + 1)) return true; if (token === 'not' && auxiliaries.has(tokens[index - 1]) && modifiers(index + 1)) return true; if (token === 'never' && modifiers(index + 1)) return true; if (token === 'no' && tokens[index + 1] === 'longer' && modifiers(index + 2)) return true; } return /\bstopped\s*$/i.test(text); }
 function isNegatedPassivePrefix(prefix) { return /\bnot(?:\s+been)?\s*$/i.test(prefix) || isNegatedPredicate(prefix.replace(/\b(?:be|being|been)\s*$/i, '')); }
-function clauseStart(candidate, end) { const masked = candidate.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),(?:(?![.!?;\n]).)*?,(?=\s*(?:that\s+)?(?:middleware\b|(?:the\s+)?(?:`?\/(?:admin|speaker)|page\s+path|routes?)\b))/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')).slice(0, end); const boundaries = masked.matchAll(/[.!?;,:—–(]\s*|\s+--?\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
+function blankCompleteParenthesisPairs(candidate) { const starts = []; const changes = new Int32Array(candidate.length + 1); for (let index = 0; index < candidate.length; index += 1) { if (candidate[index] === '(') starts.push(index); else if (candidate[index] === ')' && starts.length > 0) { changes[starts.pop()] += 1; changes[index + 1] -= 1; } } let depth = 0; let masked = ''; for (let index = 0; index < candidate.length; index += 1) { depth += changes[index]; masked += depth > 0 && candidate[index] !== '\n' ? ' ' : candidate[index]; } return masked; }
+function clauseStart(candidate, end) { const prefix = candidate.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),(?:(?![.!?;\n]).)*?,(?=\s*(?:that\s+)?(?:middleware\b|(?:the\s+)?(?:`?\/(?:admin|speaker)|page\s+path|routes?)\b))/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')).slice(0, end); const masked = blankCompleteParenthesisPairs(prefix); const boundaries = masked.matchAll(/[.!?;,:—–(]\s*|\s+--?\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
 function hasClaimProhibition(prefix) { return /\b(?:do\s+not|don['’]t)\s+claim\b/i.test(prefix); }
-function hasGoverningClaimProhibition(candidate, end) { if (hasClaimProhibition(candidate.slice(clauseStart(candidate, end), end))) return true; return /\b(?:do\s+not|don['’]t)\s+claim\s+(?:the\s+)?following\s*(?::|,|—|–|--?)\s*[^!?;]*$/i.test(candidate.slice(sentenceStart(candidate, end), end)); }
+function hasGoverningClaimProhibition(candidate, end) { const clause = candidate.slice(clauseStart(candidate, end), end); if (hasClaimProhibition(blankCompleteParenthesisPairs(clause))) return true; return /\b(?:do\s+not|don['’]t)\s+claim\s+(?:the\s+)?following\s*(?::|,|—|–|--?)\s*[^!?;]*$/i.test(candidate.slice(sentenceStart(candidate, end), end)); }
 function isRemovalClause(prefix, suffix = '') { const boundary = [...prefix.matchAll(/(?:\s--?\s|[:—–])/g)].at(-1); const local = boundary ? prefix.slice(boundary.index + boundary[0].length) : prefix; return /\bnot\s+(?:the\s+)?$/i.test(local) || /\b(?:no\s+longer|never)\s+(?:lists?|mentions?|includes?|documents?|uses?)\s+(?:the\s+)?$/i.test(local) || /\bretired\s*$/i.test(local) && /^\s*(?:route|path|page|console)?\s*(?:is|was)?\s*removed\b/i.test(suffix); }
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
@@ -718,22 +720,19 @@ function staleEspViolations(candidate, context) {
     `EspSync.${field} values are uppercase in current writers; lowercase ESP ${field} inventories are stale.`
   );
 } function documentationSchemaCompatibilityViolations(candidate, context, rule) { const normalized = normalizeMarkdown(candidate); const soldRule = RULES.find(({ id }) => id === 'schema-sold-counter'); if (/`?sold`?.{0,50}\bincremented on purchase\b/i.test(normalized) && soldCounterViolations(normalized, context, soldRule).length > 0) return [rule.message]; const keyHashRule = RULES.find(({ id }) => id === 'schema-key-hash-sha256'); if (/`?keyHash`?.{0,50}\bSHA-256\b/i.test(normalized) && sha256ApiKeyViolations(normalized, context, keyHashRule).length > 0) return [rule.message]; for (const reviewedBy of normalized.matchAll(/`?reviewedBy`?([^.!?;\n]{0,50})\bClerk user ID\b/gi)) if (!isNegatedPredicate(reviewedBy[1])) return [rule.message]; if (/\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/i.test(normalized) && !isEspFactExempt(normalized)) return [rule.message]; return []; }
-
 function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}, rule) {
   if (/\bAttendee\s+1:1\s+NetworkingProfile\b/.test(candidate) || isLegacyRecordTypeInventory(candidate)) return [rule.message];
   const isInventory = /\bstatus\b\s*(?:--|[—–:|]|-\s+)/.test(candidate) && /\bsuccess\b[^.!?\n]{0,30}\bfailed\b|\bfailed\b[^.!?\n]{0,30}\bsuccess\b/.test(candidate);
   if (!isInventory) return []; const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? ''; return /\bWebhook\b/i.test(heading) ? [] : [rule.message];
 }
-
 function isLegacyRecordTypeInventory(candidate) { const text = normalizeMarkdown(candidate); const quote = String.raw`[\x60"'“”‘’]?`; const value = String.raw`${quote}(?:registration|virtual)${quote}`; const separator = String.raw`(?:\s*(?:[/&+]|,\s*(?:and|or)?)\s*|\s+(?:and|or)\s+)`; const match = text.match(new RegExp(String.raw`${quote}recordType${quote}\s*(?:(?:--|[—–:=]|-\s+)\s*|\|\s*)(${value})${separator}(${value})`, 'i')); if (!match) return false; const values = match.slice(1).map((entry) => entry.replace(/[\x60"'“”‘’]/g, '').toLowerCase()); return new Set(values).size === 2; }
-
+function documentationSchemaFactsViolations(candidate, context, rule) { return isLegacyRecordTypeInventory(candidate) ? [] : defaultViolations(rule, candidate, context); }
 function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
   return clauses.some((clause) =>
     rule.pattern.test(clause) && !rule.allowPattern?.test(clause)
   ) ? [rule.message] : [];
 }
-
 function matchesPattern(rule, candidate) {
   rule.pattern.lastIndex = 0;
   return rule.pattern.test(candidate);
