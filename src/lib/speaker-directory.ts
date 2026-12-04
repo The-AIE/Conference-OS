@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { prisma } from "@/lib/db";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
@@ -196,7 +198,7 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
       speakerName: { not: null },
       sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
       event: {
-        OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+        AND: [publicEventListingWhere(), { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }],
       },
     },
     select: {

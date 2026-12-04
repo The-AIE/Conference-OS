@@ -19,7 +19,13 @@ export type SecurityHeader = { key: string; value: string };
 /** Request header middleware sets so Server Components can read the nonce. */
 export const CSP_NONCE_HEADER = "x-nonce";
 
+/** Standalone consent has no scripts; form-action would also block its validated OAuth redirect. */
+export const MCP_OAUTH_CONSENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+
 export type ContentSecurityPolicyOptions = {
+  /** Only the exact OAuth consent endpoint uses the standalone, script-free policy. */
+  pathname?: string;
   /**
    * Per-request script nonce (base64). Required for HTML document responses.
    * When present, script-src uses `'nonce-…'` + `'strict-dynamic'` and never
@@ -41,8 +47,9 @@ function isIPv4Literal(host: string): boolean {
 
 /**
  * Hosts allowed to load scripts (fallback for browsers without strict-dynamic).
- * Tracker hosts are not in this list. They are added by effectiveScriptSrcHosts
- * only for vendors the install has configured.
+ * Vendor-configured tracker hosts are added by effectiveScriptSrcHosts.
+ * The base list also allows Vercel instrumentation; its custom-head scripts
+ * are held until consent by tracker-hosts.ts.
  */
 const SCRIPT_SRC_BEFORE_TRACKERS = [
   "https://*.clerk.accounts.dev",
@@ -84,7 +91,7 @@ const CLERK_FAPI_HOSTNAME_RE =
  * Decode the Clerk Frontend API hostname from a publishable key.
  *
  * Clerk keys are `pk_live_<base64>` / `pk_test_<base64>`; the decoded payload is
- * the FAPI host plus a trailing `$` (e.g. `clerk.allthingsai.org$`). Returns
+ * the FAPI host plus a trailing `$` (e.g. `clerk.example.invalid$`). Returns
  * null when the key is absent, empty, or malformed — never throws.
  *
  * Used so install-specific custom domains (not covered by `*.clerk.com` /
@@ -694,6 +701,8 @@ export function buildContentSecurityPolicy(
   if (!nonce) {
     throw new Error("buildContentSecurityPolicy requires a non-empty nonce");
   }
+
+  if (options.pathname === "/api/oauth/authorize") return MCP_OAUTH_CONSENT_CSP;
 
   // Derive the optional custom Clerk Frontend API host once at module load; malformed or missing
   // configuration adds no source.

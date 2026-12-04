@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,7 +57,7 @@ const dayRow = {
   key: 'opening-sunday',
   title: 'Day one',
   description: 'Move-in and the opening program.',
-  location: 'Raleigh Convention Center',
+  location: 'Orbital Assembly Hall',
   // Monday in the opposing process timezone, but Sunday in New York.
   date: '2027-04-19T02:30:00.000Z',
   precision: 'DAY' as const,
@@ -135,7 +137,7 @@ describe('PROGRAM_DAYS config and SSR renderer', () => {
     expect(html).toContain('Sun 18 Apr');
     expect(html).toContain('Day one');
     expect(html).toContain('Move-in and the opening program.');
-    expect(html).toContain('Raleigh Convention Center');
+    expect(html).toContain('Orbital Assembly Hall');
   });
 
   it('uses distinct heading labels when the registry renders the type more than once', () => {
@@ -344,7 +346,7 @@ describe('PROGRAM_DAYS loader and registry integration', () => {
 
     expect(mocks.eventFindUnique).toHaveBeenCalledTimes(1);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
-      where: { id: 'featured-event' },
+      where: { id: 'featured-event', AND: [publicEventListingWhere()] },
       select: {
         timezone: true,
         eventDays: {

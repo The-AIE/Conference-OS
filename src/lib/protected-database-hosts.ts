@@ -8,13 +8,16 @@
  * include the canonical install and installs with a production pinBranch, then union
  * operator-supplied hosts without allowing them to replace defaults. Build-apply policy separately
  * refuses every production fingerprint, including demo, while the runtime DATABASE_URL guard fails
- * closed unless a host is proven loopback or documented non-production; keep the TypeScript and
- * script implementations identical.
+ * closed unless the host is loopback; stamp-aware callers may separately authorize a matching
+ * disposable database. Keep host matching and refusal rules identical to the script implementation.
  */
 
+import { lazyOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { domainToASCII } from "node:url";
 
 import installDatabaseMap from "../../config/install-database-map.json";
+
+const resolvedInstallDatabaseMap = lazyOperatorIdentifiers(installDatabaseMap);
 
 type InstallEntry = {
   slug?: string;
@@ -129,9 +132,9 @@ export function deriveProtectedDatabaseHosts(map: InstallDatabaseMap): string[] 
   return out;
 }
 
-/** Default protected hosts derived from the committed install map. */
-export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze(
-  deriveProtectedDatabaseHosts(installDatabaseMap),
+/** Default protected hosts derived from committed topology and private operator identifiers. */
+export const DEFAULT_PROTECTED_DATABASE_HOSTS = (): readonly string[] => Object.freeze(
+  deriveProtectedDatabaseHosts(resolvedInstallDatabaseMap),
 );
 
 /**
@@ -139,8 +142,8 @@ export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze
  * — not from derived[0] — so appending a pinBranch install cannot reorder
  * the back-compat single-marker value.
  */
-export const PRODUCTION_DATABASE_HOST_MARKER: string =
-  canonicalProductionEndpointFingerprint(installDatabaseMap);
+export const PRODUCTION_DATABASE_HOST_MARKER = (): string =>
+  canonicalProductionEndpointFingerprint(resolvedInstallDatabaseMap);
 
 /**
  * Resolve protected hosts by trimming nonblank PROTECTED_DATABASE_HOSTS entries and unioning them
@@ -150,7 +153,7 @@ export const PRODUCTION_DATABASE_HOST_MARKER: string =
 export function resolveProtectedDatabaseHosts(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
 ): string[] {
-  const defaults = [...DEFAULT_PROTECTED_DATABASE_HOSTS];
+  const defaults = [...DEFAULT_PROTECTED_DATABASE_HOSTS()];
   const raw = env.PROTECTED_DATABASE_HOSTS;
   if (raw == null || !String(raw).trim()) {
     return defaults;
@@ -254,15 +257,6 @@ export function isLocalDatabaseHost(hostname: string): boolean {
 }
 
 /**
- * Allow only the documented preview and non-production Neon endpoint fingerprints as proven-safe.
- * These values come from docs/DEPLOYMENT.md and never include production hosts.
- */
-const DOCUMENTED_SAFE_NEON_FINGERPRINTS: readonly string[] = Object.freeze([
-  "ep-little-sound-avxpucoh",
-  "ep-autumn-pine-aw2vw5gd",
-]);
-
-/**
  * Derive every install's production endpoint fingerprint, including demo installs without a
  * pinBranch, for runtime production detection. This set is intentionally broader than the
  * build-isolation set used by deriveProtectedDatabaseHosts.
@@ -314,43 +308,23 @@ export function deriveAllProductionEndpointFingerprints(
 }
 
 /**
- * Proven-safe Neon fingerprints: documented preview/nonprod hosts, unioned
- * with any `neon.preview.endpointFingerprint` present in the install map.
+ * Install-map previews do not prove disposability. Kept for resolver compatibility;
+ * callers must use a matching database stamp for non-local destructive operations.
  */
 export function deriveSafeDatabaseHostFingerprints(
   map: InstallDatabaseMap,
 ): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (raw: unknown) => {
-    const marker = raw == null ? "" : String(raw).trim();
-    if (!marker) return;
-    const key = marker.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(marker);
-  };
-
-  for (const fingerprint of DOCUMENTED_SAFE_NEON_FINGERPRINTS) {
-    add(fingerprint);
-  }
-
-  const installs = map?.installs;
-  if (installs && typeof installs === "object") {
-    for (const entry of Object.values(installs)) {
-      add(entry?.neon?.preview?.endpointFingerprint);
-    }
-  }
-  return out;
+  void map;
+  return [];
 }
 
 /** Production fingerprints for the env guard, including pinBranch: null. */
-export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS: readonly string[] =
-  Object.freeze(deriveAllProductionEndpointFingerprints(installDatabaseMap));
+export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS = (): readonly string[] =>
+  Object.freeze(deriveAllProductionEndpointFingerprints(resolvedInstallDatabaseMap));
 
-/** Narrow allowlist of proven-non-production Neon fingerprints. */
+/** Empty default: only local hosts are proven safe without a database stamp. */
 export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
-  deriveSafeDatabaseHostFingerprints(installDatabaseMap),
+  deriveSafeDatabaseHostFingerprints(resolvedInstallDatabaseMap),
 );
 
 export type ProvenSafeDatabaseHostOptions = {
@@ -363,8 +337,8 @@ export type ProvenSafeDatabaseHostOptions = {
 };
 
 /**
- * Prove a database host safe only when it is loopback or exactly matches a documented
- * non-production Neon hostname shape, with the fingerprint directly beneath the expected compute,
+ * Prove a database host safe only when it is loopback or exactly matches an explicitly injected
+ * Neon hostname shape, with the fingerprint directly beneath the expected compute,
  * region, cloud, and neon.tech labels. Bare fingerprint equality requires selector provenance,
  * Unicode forms cannot gain safety through IDNA, and substring or arbitrary-depth matches are
  * forbidden; denylist matching may remain broader because false positives fail closed.

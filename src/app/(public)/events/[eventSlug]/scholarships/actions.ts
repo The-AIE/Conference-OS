@@ -18,6 +18,7 @@ import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-n
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
 import { SCHOLARSHIP_LOCATION_CODES } from '@/lib/scholarship-location';
+import { escapeHtml } from '@/lib/safe-html';
 import { scholarshipDecisionTiming } from '@/lib/scholarship-program-info';
 import {
   runInventoryTransaction,
@@ -132,6 +133,13 @@ export async function submitScholarshipApplication(
 
     const validatedData = scholarshipFormSchema.parse(data);
 
+    let decisionTiming: string;
+    try {
+      decisionTiming = scholarshipDecisionTiming(eventSlug);
+    } catch {
+      return { success: false, error: 'Scholarship program information is unavailable.' };
+    }
+
     const application = await prisma.scholarshipApplication.create({
       data: {
         eventId: event.id,
@@ -165,7 +173,7 @@ export async function submitScholarshipApplication(
     const confirmationHtml = `
       <h2>Thank You for Your Application!</h2>
       <p>Dear ${validatedData.firstName},</p>
-      <p>We've received your scholarship application for ${event.name}. Our team will review it carefully. ${scholarshipDecisionTiming(eventSlug)}</p>
+      <p>We've received your scholarship application for ${event.name}. Our team will review it carefully. ${escapeHtml(decisionTiming)}</p>
       <p>Here's what we received:</p>
       <ul>
         <li><strong>Name:</strong> ${validatedData.firstName} ${validatedData.lastName}</li>

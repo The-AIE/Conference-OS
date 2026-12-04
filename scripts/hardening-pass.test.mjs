@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
+
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -36,7 +38,7 @@ describe("hardening-pass.mjs build registry (#667)", () => {
     const checks = evaluateBuildHardeningChecks({
       VERCEL_ENV: "preview",
       DATABASE_URL:
-        "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
+        `postgresql://u:p@${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`,
     });
     const isolation = checks.find((c) => c.id === "database-env-isolation");
     assert.equal(isolation.status, "fail");
@@ -66,8 +68,8 @@ describe("hardening-pass.mjs build registry (#667)", () => {
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_x",
         CLERK_SECRET_KEY: "sk_live_x",
         DATABASE_URL:
-          "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
-        EXPECTED_DATABASE_HOST: "ep-noisy-wildflower-amb4t05z",
+          `postgresql://u:p@${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`,
+        EXPECTED_DATABASE_HOST: `${PROD_ENDPOINT}`,
       },
       { warn: () => {}, log: () => {} },
     );
@@ -81,4 +83,11 @@ describe("hardening-pass.mjs build registry (#667)", () => {
     );
     assert.equal(report.hasFailures, false);
   });
+});
+
+
+it('build hardening fails production with an obsolete missing-key override (#534)', () => {
+  const env = { NODE_ENV: 'production', ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: '1' };
+  assert.equal(evaluateBuildHardeningChecks(env).find(c => c.id === 'secrets-encryption-key').status, 'fail');
+  assert.throws(() => assertBuildHardeningPass(env, { warn: () => {}, log: () => {} }), /SECRETS_ENCRYPTION_KEY/);
 });

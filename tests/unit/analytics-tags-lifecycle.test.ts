@@ -11,11 +11,14 @@ import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnalyticsSnippets } from "@/components/analytics/site-analytics";
+import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
 import { writeMarketingConsent } from "@/lib/marketing-consent";
 import {
   buildPublicAnalyticsPlan,
   type PublicAnalyticsInput,
 } from "@/lib/analytics-tags";
+
+vi.mock("next/navigation", () => ({ useSelectedLayoutSegments: () => ["events", "demo"] }));
 
 const SITE = {
   siteGaMeasurementId: "G-SITE1111",
@@ -127,7 +130,7 @@ describe("public analytics lifecycle", () => {
 
   async function render(input: PublicAnalyticsInput) {
     await act(async () => {
-      root.render(Tree(input));
+      root.render(createElement(MarketingTrackersProvider, null, Tree(input)));
     });
   }
 

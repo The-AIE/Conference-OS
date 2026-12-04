@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
 process.env.RATE_LIMIT_DISABLED = 'false';
@@ -84,6 +84,8 @@ function validBody(overrides: Record<string, unknown> = {}) {
 
 describe('POST /api/public/contact (#1216)', () => {
   beforeEach(() => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
     mocks.findFirst.mockReset();
     mocks.assertNotBot.mockReset();
     mocks.sendEmail.mockReset();
@@ -357,3 +359,5 @@ describe('POST /api/public/contact (#1216)', () => {
     expect(mocks.sendEmail).toHaveBeenCalledTimes(5);
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

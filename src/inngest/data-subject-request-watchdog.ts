@@ -6,8 +6,8 @@
 /**
  * Stale DataSubjectRequest recovery.
  *
- * `eraseDataSubject` creates a PROCESSING row, then runs the erasure inside
- * an interactive transaction. A crash (or a thrown error whose FAILED
+ * `eraseDataSubject` creates a PROCESSING row, then commits catalog passes and
+ * verifies a fresh snapshot before a separate completion transaction. A crash (or a thrown error whose FAILED
  * catch-write itself fails) can leave that row PROCESSING forever — the
  * subject may be fully intact (rolled back) or the catch never ran. This
  * cron finds those rows and transitions them to FAILED so they surface in
@@ -30,9 +30,9 @@ const log = createLogger('inngest-data-subject-request-watchdog');
 export const DSAR_WATCHDOG_CRON_ID = 'data-subject-request-watchdog';
 
 /**
- * A PROCESSING request older than this is stuck: the interactive erasure
- * transaction times out at 30s, so 15 minutes is well past any live run
- * and well inside a 30-day DSAR SLA.
+ * Retire requests whose progress has been inactive for 15 minutes. Each
+ * Serializable erasure transaction has a 60-second timeout; a worker whose
+ * claim was retired must fail its next claim check.
  */
 export const DSAR_STALE_PROCESSING_MS = 15 * 60 * 1000;
 
@@ -104,11 +104,8 @@ export async function flagStaleProcessingDataSubjectRequests(
       (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
 
-    // The FAILED transition and its audit record must be
-    // one transaction. As separate autocommit writes, an audit-insert
-    // failure after the status flip left a FAILED row whose retry is
-    // filtered out by the PROCESSING predicate — the promised compliance
-    // record would never be created. Atomic: both persist or neither.
+    // Commit the FAILED transition and audit evidence atomically: an audit
+    // failure must leave the request eligible for a later watchdog attempt.
     const claimed = await deps.db.$transaction(async (tx) => {
       // Compare-and-swap: never overwrite a row that left PROCESSING (a
       // concurrent admin re-trigger completing, or an overlapping run),
@@ -117,6 +114,7 @@ export async function flagStaleProcessingDataSubjectRequests(
         where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
           subjectEmail: subjectLedgerKey(row.subjectEmail),
+          resultUrl: null,
           status: 'FAILED',
           activeErasureKey: null,
           completedAt: now,

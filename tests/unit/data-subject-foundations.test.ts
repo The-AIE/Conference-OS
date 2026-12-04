@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
@@ -14,6 +15,7 @@ import {
 } from '@/lib/data-subject-rights/alias';
 import { PHONE_COLUMNS, findIdsByPhone, phoneDigits, phoneDigitVariants, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
+import { redactString as mainRedact, valueMentionsSubject as mainMentions } from '../fixtures/data-subject-rights/main-redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { flagStaleProcessingDataSubjectRequests, type DsarWatchdogDb } from '@/inngest/data-subject-request-watchdog';
 import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
@@ -171,7 +173,7 @@ describe('unwired data-subject foundations', () => {
   it('rewrites only discovered plaintext ledger rows without advancing their progress clock', async () => {
     const updatedAt = new Date('2026-01-01');
     const rows = [
-      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'PROCESSING', type: 'EXPORT', updatedAt },
+      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'COMPLETED', type: 'EXPORT', updatedAt },
       { id: 'grace', subjectEmail: 'grace@example.com', status: 'COMPLETED', type: 'EXPORT', updatedAt },
     ];
     const db = { dataSubjectRequest: {
@@ -189,7 +191,7 @@ describe('unwired data-subject foundations', () => {
   it('retries a ledger rewrite after concurrent progress without restoring the stale timestamp', async () => {
     const old = new Date('2026-01-01');
     const current = new Date('2026-01-02');
-    const row = { id: 'ada', subjectEmail: EMAIL, status: 'PROCESSING', type: 'ERASURE', updatedAt: old };
+    const row = { id: 'ada', subjectEmail: EMAIL, status: 'COMPLETED', type: 'ERASURE', updatedAt: old };
     let raced = false;
     const db = { dataSubjectRequest: {
       findMany: async () => [{ ...row }],
@@ -229,8 +231,11 @@ type RequestRow = {
 function requestDb(rows: RequestRow[]) {
   const receipts: object[] = [];
   const dataSubjectRequest = {
-    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] } } }) =>
-      rows.filter((row) => !where.id || where.id.in.includes(row.id)).map((row) => ({ ...row }))),
+    findUnique: vi.fn(async ({ where }: { where: { activeErasureKey: string } }) => rows.find(row => row.activeErasureKey === where.activeErasureKey) ?? null),
+    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; type?: string; status?: string } }) =>
+      rows.filter((row) => (!where.id || where.id.in.includes(row.id)) &&
+        (!where.type || row.type === where.type) && (!where.status || row.status === where.status))
+        .map((row) => ({ ...row }))),
     updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
       const row = rows.find((row) => row.id === where.id);
       if (!row) return { count: 0 };
@@ -266,6 +271,7 @@ describe('unwired active erasure admission', () => {
     expect(row).toMatchObject({ status: 'FAILED', activeErasureKey: null });
     await createErasureRequest(state.db, input);
     expect(state.rows[1]).toMatchObject({ status: 'PROCESSING', activeErasureKey: key });
+    expect(state.receipts).toEqual([expect.objectContaining({ entityId: 'old', action: 'data_subject.watchdog_failed' })]);
   });
 
   it('stores a keyed processing claim and translates unique-claim conflicts', async () => {
@@ -556,8 +562,7 @@ it('shares the exact email identity functions across existing public entry point
   expect(publicApi.normalizeSubjectEmail).toBe(alias.normalizeSubjectEmail);
   expect(publicApi.isValidSubjectEmail).toBe(alias.isValidSubjectEmail);
 });
-// #493 round 4: literal outputs captured from main (4e493db2), including the
-// accepted spaced-plus over-redaction (#491 item 1 withdrawn).
+// Preserve #493 boundary regressions, with #491 spaced foreign prefixes now explicit.
 it.each([
   ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
   ["5551234567", "+\t44 555 123 4567", "+\t44 [redacted]"],
@@ -712,7 +717,7 @@ it.each([
   ["5551234567", "+ 1 555 123 4567", "+ [redacted]"],
   ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
   ["5551234567", "%2b 44 555 123 4567", "%2b 44 [redacted]"],
-])('preserves main plus-handling parity for subject %s in %s', (phone, text, expected) => {
+])('preserves phone boundary behavior for subject %s in %s', (phone, text, expected) => {
   const subject = { ...bag, emails: [], phones: new Set([phone]) };
   expect(redactString(text, subject)).toBe(expected);
   expect(valueMentionsSubject(text, [], subject.phones)).toBe(expected !== text);
@@ -839,4 +844,43 @@ it('keeps invoice retention separate from phone matching guidance', () => {
   expect(guide).toContain('still block a phone match');
   expect(guide).toContain('### Invoice links after erasure');
   expect(guide.indexOf('### Invoice links after erasure')).toBeGreaterThan(guide.indexOf('whole-column phone lookup compares canonical digits'));
+});
+
+// #491: retain the registration while requiring frozen-oracle recall across whitespace.
+it.each(['+ ', '+\t', '+\u00a0', '+\u2003', '%2B ', '%2b\t'])(
+  'keeps a spaced foreign prefix explicit: %s', prefix => {
+    const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
+    const foreign = `${prefix}44 555 123 4567`;
+    const expected = `${prefix}44 [redacted]`;
+    expect(mainRedact(foreign, subject)).toBe(expected);
+    expect(mainMentions(foreign, [], subject.phones)).toBe(true);
+    expect(valueMentionsSubject(foreign, [], subject.phones)).toBe(true);
+    expect(redactString(foreign, subject)).toBe(expected);
+    expect(redactString(`${foreign}; own: 555-123-4567; neighbour: 555-987-6543`, subject))
+      .toBe(`${expected}; own: [redacted]; neighbour: 555-987-6543`);
+  },
+);
+it('finishes pathological parenthesis redaction within two seconds', () => {
+  const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
+  const input = '(00 '.repeat(20000) + '5551234567' + ')'.repeat(20000) + '; neighbour: 555-987-6543';
+  const started = performance.now();
+  const output = redactString(input, subject);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(output).toBe('([redacted]' + ')'.repeat(20000) + '; neighbour: 555-987-6543');
+});
+it('merges both overlapping phone tails while preserving a neighbouring number', () => {
+  const subject = { ...bag, emails: [], phones: new Set(['4156283471', '6283471962']) };
+  expect(redactString('415 628 3471 962; neighbour: 415-628-3472', subject))
+    .toBe('[redacted]; neighbour: 415-628-3472');
+});
+it.each([
+  ['442079460958', '+ 44 (0) 20 7946 0958; + 44 (0) 20 7946 0959', '+ [redacted]; + 44 (0) 20 7946 0959'],
+  ['819012345678', '電話+ 81 90 1234 5678; 電話+ 81 90 1234 5679', '電話+ [redacted]; 電話+ 81 90 1234 5679'],
+  ['5551234567', '+ 1 555 987 6543 555-123-4567', '+ 1 555 987 6543 [redacted]'],
+  ['5551234567', '+\n44 555 123 4567', '+\n44 [redacted]'],
+  ['5551234567', '%2B\r\n44 555 123 4567', '%2B\r\n44 [redacted]'],
+])('redacts only subject spans around spaced prefixes: %s in %s', (phone, input, output) => {
+  const subject = { ...bag, emails: [], phones: new Set([phone]) };
+  expect(valueMentionsSubject(input, [], subject.phones)).toBe(true);
+  expect(redactString(input, subject)).toBe(output);
 });

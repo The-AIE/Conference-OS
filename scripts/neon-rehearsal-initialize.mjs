@@ -26,11 +26,13 @@
  * A passing unit test is not a live Neon proof.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
+import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { parse as parsePgConnectionString } from "pg-connection-string";
 
 import { isMainModule } from "./lib/is-main.mjs";
@@ -60,7 +62,6 @@ export const PRISMA_DRIFT_ARGS = Object.freeze([
 ]);
 
 const SCHEMA_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const TLS_QUERY_KEYS = new Set(["sslmode", "sslaccept", "uselibpqcompat"]);
 const ACCEPTED_SSLMODE = new Set(["require", "verify-ca", "verify-full"]);
 
 const FORBIDDEN_ENV = /^(NEON_API_KEY|PGPASSWORD|PRISMA_.*CONSENT.*|CHECKPOINT_DISABLE|PRISMA_HIDE_UPDATE_MESSAGE)$/i;
@@ -404,7 +405,7 @@ function rehearsalLedgerSchema(databaseUrl) {
  * `sslaccept`; without `uselibpqcompat`, `verify-full` is its certificate
  * and hostname check, and `require` is not that contract. The two clients
  * therefore get different query strings. Authority bytes and non-TLS query
- * pairs stay as given.
+ * pairs are validated by the shared policy before either consumer runs.
  * @param {string} databaseUrl
  * @returns {{ prisma: string, pg: string }}
  */
@@ -423,7 +424,7 @@ function sealChildDatabaseUrls(databaseUrl) {
     const name = key.toLowerCase();
     if (name === "sslmode") modes.push(value.toLowerCase());
     else if (name === "sslaccept") accepts.push(value.toLowerCase());
-    else if (name === "uselibpqcompat") libpq = true;
+    else if (name === "uselibpqcompat" && value !== "false") libpq = true;
   }
   if (modes.length === 0 || modes.some((mode) => !ACCEPTED_SSLMODE.has(mode))) {
     throw new Error("database URL does not require certificate validation");
@@ -431,29 +432,7 @@ function sealChildDatabaseUrls(databaseUrl) {
   if (accepts.some((value) => value !== "strict") || libpq) {
     throw new Error("database URL does not require certificate validation");
   }
-  const hashAt = original.indexOf("#");
-  const end = hashAt === -1 ? original.length : hashAt;
-  const queryAt = original.indexOf("?");
-  const base = queryAt === -1 || queryAt > end ? original.slice(0, end) : original.slice(0, queryAt);
-  const query = queryAt === -1 || queryAt > end ? "" : original.slice(queryAt + 1, end);
-  const kept = [];
-  for (const part of query.split("&")) {
-    if (part === "") continue;
-    const eq = part.indexOf("=");
-    const rawKey = eq === -1 ? part : part.slice(0, eq);
-    let key = rawKey;
-    try {
-      key = decodeURIComponent(rawKey.replace(/\+/g, "%20"));
-    } catch {
-      throw new Error("database URL does not require certificate validation");
-    }
-    if (TLS_QUERY_KEYS.has(key.toLowerCase())) continue;
-    kept.push(part);
-  }
-  return {
-    prisma: `${base}?${[...kept, "sslmode=require", "sslaccept=strict"].join("&")}`,
-    pg: `${base}?${[...kept, "sslmode=verify-full"].join("&")}`,
-  };
+  return { prisma: prismaDatabaseUrl(original), pg: original };
 }
 
 /**
@@ -933,13 +912,14 @@ export async function readPrismaMigrationLedger(databaseUrl, cwd) {
   const sql = ledgerSelect(rehearsalLedgerSchema(sealedUrl));
   const require = createRequire(join(absolute, "package.json"));
   const pg = require("pg");
-  const client = new pg.Client({ connectionString: sealedUrl });
-  await client.connect();
+  const client = new pg.Client(pgConfigForDatabaseUrl(sealedUrl, {}, { verifyFull: true }));
+  let failed = false;
   try {
+    try { await client.connect(); } catch (error) { throw safeDatabaseConnectionError(error); }
     const result = await client.query(sql);
     return result.rows;
-  } finally {
-    await client.end();
+  } catch (error) { failed = true; throw error; } finally {
+    try { await client.end(); } catch (error) { if (!failed) throw safeDatabaseConnectionError(error); }
   }
 }
 
@@ -1242,7 +1222,7 @@ export async function runInitializerCli(env, hooks = {}) {
   const cwd = typeof hooks.cwd === "string" ? hooks.cwd : process.cwd();
   const manifest = readJsonObject(requireInitializerEnv(env, "REHEARSAL_MANIFEST_PATH"), "manifest");
   const context = contextFromProcessEnv(env);
-  const installMap = readJsonObject(join(cwd, "config/install-database-map.json"), "trusted install map");
+  const installMap = resolveOperatorIdentifiers(readJsonObject(join(cwd, "config/install-database-map.json"), "trusted install map"), env);
   const databaseUrl = requireInitializerEnv(env, "DATABASE_URL");
   const initialize = hooks.initialize ?? initializeRehearsalChild;
   let result;

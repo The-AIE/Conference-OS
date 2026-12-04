@@ -2,16 +2,19 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import type * as DsarIndexValidity from "../../scripts/dsar-index-validity.mjs";
 
 const ephemeralHarness = vi.hoisted(() => ({
   impl: null as null | ((input: Record<string, unknown>) => Promise<unknown>),
   calls: [] as Record<string, unknown>[],
+  checkoutDir: "",
 }));
 
 vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) => {
@@ -20,6 +23,12 @@ vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) =
   >();
   return {
     ...actual,
+    readTrustedInstallMap(checkoutDir: string, install: string) {
+      expect(checkoutDir).toBe(process.cwd()); return actual.readTrustedInstallMap(ephemeralHarness.checkoutDir || checkoutDir, install);
+    },
+    contextFromProcessEnv(env: Record<string, string | undefined>, checkoutDir: string) {
+      expect(checkoutDir).toBe(process.cwd()); return actual.contextFromProcessEnv(env, ephemeralHarness.checkoutDir || checkoutDir);
+    },
     async runEphemeralLifecycle(input: Record<string, unknown>) {
       ephemeralHarness.calls.push(input);
       if (ephemeralHarness.impl) return ephemeralHarness.impl(input);
@@ -77,17 +86,116 @@ import {
   workflowRefFor,
 } from "../../scripts/production-rehearsal-guard.mjs";
 
+
 const PROD_URL = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
   "postgresql://u:p@ep-example-nonprod.us-east-1.aws.neon.tech/neondb?sslmode=require";
-const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_HOST = `ep-example-pinned`;
 const ATA_PROD_URL =
   `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const CANONICAL_INSTALL = DEFAULT_INSTALL;
 const CANONICAL_EXPECTED_HOST = PRODUCTION_DATABASE_HOST_MARKER;
-const SHADOW_OK_URL = "postgresql://shadow.example/db";
+const SHADOW_OK_URL = "postgresql://shadow:shadow@shadow.example/db";
+
+// Rehearsal jobs deliberately expose a live throwaway DATABASE_URL to the
+// complete unit suite. URL-policy tests must not inherit that target or any
+// libpq/Marketplace side channel that can complete or replace URL fields.
+const DATABASE_TARGET_ENV_KEYS = [
+  "DATABASE_URL",
+  "SHADOW_DATABASE_URL",
+  "SOURCE_DATABASE_URL",
+  "TARGET_DATABASE_URL",
+  "PRODUCTION_DATABASE_URL",
+  "conferenceos_DATABASE_URL",
+  "conferenceos_POSTGRES_URL",
+  "conferenceos_POSTGRES_PRISMA_URL",
+  "POSTGRES_URL",
+  "POSTGRES_PRISMA_URL",
+  "POSTGRES_URL_NON_POOLING",
+  "DATABASE_URL_UNPOOLED",
+  "PGHOST",
+  "PGHOSTADDR",
+  "PGPORT",
+  "PGDATABASE",
+  "PGUSER",
+  "PGPASSWORD",
+  "PGPASSFILE",
+  "PGSERVICE",
+  "PGSERVICEFILE",
+  "PGOPTIONS",
+  "PGAPPNAME",
+  "PGSSLMODE",
+  "PGREQUIRESSL",
+  "PGSSLNEGOTIATION",
+  "PGCHANNELBINDING",
+  "PGTARGETSESSIONATTRS",
+] as const;
+
+function isolateDatabaseTargetEnvironment(): () => void {
+  const saved = new Map<string, string | undefined>();
+  for (const key of DATABASE_TARGET_ENV_KEYS) {
+    saved.set(key, process.env[key]);
+    delete process.env[key];
+  }
+  return () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+}
+
+let restoreDatabaseTargetEnvironment: (() => void) | undefined;
+
+beforeEach(() => {
+  restoreDatabaseTargetEnvironment = isolateDatabaseTargetEnvironment();
+});
+
+afterEach(() => {
+  restoreDatabaseTargetEnvironment?.();
+  restoreDatabaseTargetEnvironment = undefined;
+});
 
 describe("apply-production-migrations (#1290)", () => {
+  it("isolates every ambient database target and restores it after URL selection", async () => {
+    const fixtureUrl =
+      "postgresql://fixture:fixture@database.example/fixture?sslmode=require";
+    for (const key of DATABASE_TARGET_ENV_KEYS) {
+      process.env[key] = key.startsWith("PG") ? "fixture" : fixtureUrl;
+    }
+
+    const restore = isolateDatabaseTargetEnvironment();
+    try {
+      expect(
+        DATABASE_TARGET_ENV_KEYS.every((key) => process.env[key] === undefined),
+      ).toBe(true);
+      const fetchImpl = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/branches") && !url.includes("connection_uri")) {
+          return {
+            ok: true,
+            json: async () => ({ branches: [{ id: "br-prod", name: "main" }] }),
+          };
+        }
+        return { ok: true, json: async () => ({ uri: PROD_URL }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        }),
+      ).resolves.toBe(PROD_URL);
+      expect(fetchImpl).toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+
+    for (const key of DATABASE_TARGET_ENV_KEYS) {
+      expect(process.env[key]).toBe(key.startsWith("PG") ? "fixture" : fixtureUrl);
+    }
+  });
+
   it("loads the canonical production Neon target from an injected install map", () => {
     const fsModule = {
       readFileSync: () =>
@@ -1495,21 +1603,34 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
       })
     );
 
-    await applyProductionMigrations({
-      databaseUrl: PROD_URL,
-      expectedHost: CANONICAL_EXPECTED_HOST,
-      runCommand,
-      driftTarget: "migrations",
-      env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
-      renameLedger: async () => [],
-    });
+    const savedUser = process.env.USER;
+    const savedUsername = process.env.USERNAME;
+    delete process.env.USER;
+    delete process.env.USERNAME;
+    try {
+      await applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        driftTarget: "migrations",
+        env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
+        renameLedger: async () => [],
+      });
 
-    expect(runCommand).toHaveBeenCalledTimes(3);
-    expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
-      migrateDiffArgs("migrations"),
-      ["migrate", "deploy"],
-      migrateDiffArgs("migrations"),
-    ]);
+      expect(process.env.USER).toBeUndefined();
+      expect(process.env.USERNAME).toBeUndefined();
+      expect(runCommand).toHaveBeenCalledTimes(3);
+      expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
+        migrateDiffArgs("migrations"),
+        ["migrate", "deploy"],
+        migrateDiffArgs("migrations"),
+      ]);
+    } finally {
+      if (savedUser === undefined) delete process.env.USER;
+      else process.env.USER = savedUser;
+      if (savedUsername === undefined) delete process.env.USERNAME;
+      else process.env.USERNAME = savedUsername;
+    }
   });
 
   it("prisma migrate diff help lists --to-migrations (real CLI help, no database)", () => {
@@ -1598,9 +1719,9 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
   });
 });
 
-const mappedInstalls = JSON.parse(
+const mappedInstalls = resolveOperatorIdentifiers(JSON.parse(
   readFileSync(join(process.cwd(), "config/install-database-map.json"), "utf8"),
-) as {
+)) as {
   installs: Record<string, { neon: { production: { projectId: string } } }>;
 };
 const ATA_PROJECT_ID = mappedInstalls.installs["conference-os-ata"].neon.production.projectId;
@@ -1650,6 +1771,7 @@ describe("ephemeral rehearsal main opt-in", () => {
     restoreEnv(saved);
     saved.clear();
     ephemeralHarness.impl = null;
+    ephemeralHarness.checkoutDir = "";
     ephemeralHarness.calls.length = 0;
     fetchCalls.length = 0;
     vi.unstubAllGlobals();
@@ -1679,8 +1801,11 @@ describe("ephemeral rehearsal main opt-in", () => {
 
   function armProducer(flag: string | undefined, install = "conference-os-ata") {
     snapshotEnv();
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
+    const checkoutDir = join(runnerTemp, "checkout"); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
+      readFileSync(join(process.cwd(), "config/install-database-map.json"))); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+      execFileSync("git", args, { cwd: checkoutDir, stdio: "pipe" });
+    } const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim(); ephemeralHarness.checkoutDir = checkoutDir;
     const runId = "424242";
     const attempt = "3";
     const admissionPath = resolveAdmissionPath(runnerTemp, attempt);
@@ -1723,7 +1848,7 @@ describe("ephemeral rehearsal main opt-in", () => {
         rehearsalTarget: "",
         databaseUrl: "",
       });
-      expect(String((input.context as { checkoutDir: string }).checkoutDir)).toBe(join(process.cwd()));
+      expect(String((input.context as { checkoutDir: string }).checkoutDir)).toBe(ephemeralHarness.checkoutDir);
       expect(Buffer.from(input.admissionBytes as Uint8Array).toString("utf8")).toBe(
         '{"admission":"unit-binding"}\n',
       );

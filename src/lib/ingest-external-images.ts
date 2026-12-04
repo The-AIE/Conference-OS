@@ -24,6 +24,7 @@ import { verifyKey } from '@uploadthing/shared';
 import * as Micro from 'effect/Micro';
 import { Agent } from 'undici';
 import { UTApi, UTFile } from 'uploadthing/server';
+import { overriddenByDisposableStamp } from '@/lib/disposable-database-stamp';
 import { isProductionDatabaseHost } from '@/lib/database-url';
 import {
   EVENT_IMAGE_BANNER_HERO_MAX_BYTES,
@@ -1372,8 +1373,8 @@ destination.
 --live / --apply       Download, upload to UploadThing, rewrite columns
                        with compare-and-swap after the new URL is durable.
 --json                 Print the report as JSON.
---allow-protected-db   Required with --live when DATABASE_URL points at a
-                       protected install/production host (owner-gated).
+--allow-protected-db   Single-run owner override required with --live for a
+                       protected or unstamped remote DATABASE_URL.
 
 Re-running is a no-op for already-migrated rows. The source object is never
 deleted. Per-row failures are logged and the rest of the batch continues.
@@ -1455,26 +1456,29 @@ export async function runIngestCli(
   }
 
   const databaseUrl = overrides?.databaseUrl ?? process.env.DATABASE_URL;
-  if (
-    !args.dryRun &&
-    isProductionDatabaseHost(databaseUrl) &&
-    !args.allowProtectedDb
-  ) {
-    writeErr(
-      'Refusing --live: DATABASE_URL points at a protected install/production host.\n' +
-        'This is an owner-gated operational step. Re-run with --allow-protected-db\n' +
-        'only after an explicit owner authorization.\n'
-    );
-    return 2;
-  }
-  if (!args.dryRun && !process.env.UPLOADTHING_TOKEN?.trim() && !overrides?.deps) {
-    writeErr('Refusing --live: UPLOADTHING_TOKEN is not set.\n');
-    return 2;
-  }
-
-  const prisma = overrides?.prisma ?? createPrismaClient(databaseUrl);
+  let client = overrides?.prisma;
+  const getPrisma = () => (client ??= createPrismaClient(databaseUrl));
   const ownsPrisma = !overrides?.prisma;
   try {
+    if (
+      !args.dryRun &&
+      isProductionDatabaseHost(databaseUrl) &&
+      !args.allowProtectedDb &&
+      !(await overriddenByDisposableStamp(databaseUrl, getPrisma, (line) => writeErr(line + '\n')))
+    ) {
+      writeErr(
+        'Refusing --live: DATABASE_URL is not proven disposable.\n' +
+          'This is an owner-gated operational step. Re-run with --allow-protected-db\n' +
+          'only after an explicit owner authorization.\n'
+      );
+      return 2;
+    }
+    if (!args.dryRun && !process.env.UPLOADTHING_TOKEN?.trim() && !overrides?.deps) {
+      writeErr('Refusing --live: UPLOADTHING_TOKEN is not set.\n');
+      return 2;
+    }
+
+    const prisma = getPrisma();
     const report = await ingestExternalImages({
       db: createPrismaAssetDb(prisma),
       dryRun: args.dryRun,
@@ -1489,7 +1493,7 @@ export async function runIngestCli(
     return 0;
   } finally {
     if (ownsPrisma) {
-      await prisma.$disconnect().catch(() => undefined);
+      await client?.$disconnect().catch(() => undefined);
     }
   }
 }

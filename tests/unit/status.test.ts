@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   aggregateOverallStatus,
   classifyHeartbeat,
@@ -22,6 +22,11 @@ import {
   type StatusEnv,
 } from "@/lib/status";
 
+import { isResendConfigured } from "@/lib/resend";
+import { resendConfigCases } from "../fixtures/resend-config";
+
+afterEach(() => vi.unstubAllEnvs());
+
 const fullyConfiguredEnv: StatusEnv = {
   DATABASE_URL: "postgres://local/test",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_x",
@@ -29,6 +34,7 @@ const fullyConfiguredEnv: StatusEnv = {
   STRIPE_SECRET_KEY: "sk_test_x",
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_x",
   RESEND_API_KEY: "re_test",
+  RESEND_FROM_EMAIL: "support@example-mail.org",
   TWILIO_ACCOUNT_SID: "ACtest",
   TWILIO_AUTH_TOKEN: "token",
   TWILIO_PHONE_NUMBER: "+15555550100",
@@ -49,6 +55,18 @@ function component(
 }
 
 describe("config helpers", () => {
+  it.each(resendConfigCases)("agrees with delivery for %s", (_label, key, sender, expected) => {
+    // Opposite ambient configuration must not override the explicit status bag.
+    vi.stubEnv("RESEND_API_KEY", expected ? undefined : "test-key");
+    vi.stubEnv("RESEND_FROM_EMAIL", expected ? undefined : "a@example-mail.org");
+    const configured = isResendEnvConfigured({ RESEND_API_KEY: key, RESEND_FROM_EMAIL: sender });
+    expect(configured).toBe(expected);
+    vi.stubEnv("RESEND_API_KEY", key);
+    vi.stubEnv("RESEND_FROM_EMAIL", sender);
+    expect(isResendConfigured()).toBe(expected);
+    expect(configured).toBe(isResendConfigured());
+  });
+
   it("detects Clerk / Stripe / Resend / Twilio / Inngest configuration", () => {
     expect(isClerkConfigured(fullyConfiguredEnv)).toBe(true);
     expect(isStripeConfigured(fullyConfiguredEnv)).toBe(true);

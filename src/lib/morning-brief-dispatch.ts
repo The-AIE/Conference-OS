@@ -30,7 +30,7 @@ import {
 import { prisma } from '@/lib/db';
 import { appError } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
-import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptions';
+import { sendPushToEmail, type PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import {
@@ -266,7 +266,7 @@ export async function sendMorningBriefPush(
   let result: Awaited<ReturnType<typeof sendPushToEmail>>;
   try {
     result = await sendPushToEmail(email, payload, {
-      pushDb: prisma as unknown as PushSubscriptionDb,
+      pushDb: prisma as unknown as PushSubscriptionSendDb,
       prefDb: prisma as unknown as CommPreferenceDb,
       category: 'event_updates',
     });

@@ -69,6 +69,9 @@ const mocks = vi.hoisted(() => ({
   onWebinar: vi.fn(),
 }));
 
+vi.mock('@/lib/auth', () => ({ resolveCurrentIdentity: async () => ({ status: 'ok', subject: 'user_owner', actor: { id: 'user_owner' } }) }));
+vi.mock('@/lib/registration-owner-proof', () => ({ readAnonymousOwnerProof: async () => false }));
+
 vi.mock('@/lib/bot-protection', () => ({
   assertNotBot: mocks.assertNotBot,
 }));
@@ -702,7 +705,7 @@ describe('claimGroupSeat allowlist', () => {
       },
     };
     mocks.groupSeatUpdateMany.mockResolvedValue({ count: 1 });
-    mocks.registrationUpdate.mockResolvedValue({});
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
     mocks.runInventoryTransaction.mockImplementation(
       async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
@@ -714,7 +717,7 @@ describe('claimGroupSeat allowlist', () => {
           registrationQuestion: { findMany: vi.fn(async () => []) },
           registrationAnswer: { createMany: vi.fn() },
           registration: {
-            update: mocks.registrationUpdate,
+            updateMany: mocks.registrationUpdateMany,
             findFirst: mocks.registrationFindFirst,
           },
         })
@@ -737,14 +740,14 @@ describe('claimGroupSeat allowlist', () => {
       'reg-other',
       'group_claim_',
     ]);
-    expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1);
-    expect(mocks.registrationUpdate).toHaveBeenCalledWith(
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'reg-seat-caller' },
+        where: { id: 'reg-seat-caller', status: 'GROUP_RESERVED' },
         data: expect.objectContaining({ email: 'grace@example.com' }),
       })
     );
-    expect(mocks.registrationUpdate.mock.calls[0][0].where.id).not.toBe('reg-other');
+    expect(mocks.registrationUpdateMany.mock.calls[0][0].where.id).not.toBe('reg-other');
     expect(mocks.groupSeatUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'seat-caller', claimedAt: null, revokedAt: null },
@@ -897,7 +900,7 @@ describe('transfer allowlist', () => {
   }
 
   it('requestTicketTransferLink returns only the generic message and updates the owned registration', async () => {
-    mocks.registrationFindFirst.mockResolvedValue(ownedRegistration());
+    mocks.registrationFindFirst.mockResolvedValue(ownedRegistration({ clerkUserId: 'user_owner' }));
     mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
 
     const result = await requestTicketTransferLink({

@@ -24,6 +24,7 @@ vi.mock('next/link', () => ({
     createElement('a', { href, ...props }, children),
 }));
 vi.mock('next/navigation', () => ({
+  useSelectedLayoutSegments: () => [],
   useParams: () => (nav.eventSlug ? { eventSlug: nav.eventSlug } : {}),
   usePathname: () => nav.pathname,
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),

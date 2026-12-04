@@ -13,7 +13,7 @@
     "gen:nav:check": "node scripts/gen-organizer-nav.mjs --check",
     "prebuild": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs && node --conditions=react-server --import tsx scripts/check-content-pack.ts",
     "build": "next build",
-    "docs:case-study-pdf": "node scripts/build-conferenceos-case-study-pdf.mjs",
+    "docs:check": "node scripts/check-front-door-docs.mjs",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "typecheck:ci": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit",
@@ -32,7 +32,7 @@
     "install:promote": "node scripts/promote-install.mjs",
     "harden": "tsx scripts/harden.ts",
     "import:past-events": "node scripts/import-past-events.mjs",
-    "import:eventbrite": "tsx scripts/import-eventbrite-attendees.ts",
+    "import:eventbrite": "node --conditions=react-server --import tsx scripts/import-eventbrite-attendees.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -141,6 +141,7 @@
     "vitest": "^5.0.0"
   },
   "overrides": {
+    "cross-spawn": "^7.1.0",
     "effect": "3.22.5",
     "tmp": "0.2.7",
     "postcss": "^8.5.18",

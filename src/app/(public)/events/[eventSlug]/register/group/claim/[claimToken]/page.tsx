@@ -5,14 +5,10 @@
 import { prisma } from "@/lib/db";
 import { TokenFlowState } from "@/components/token-flow-state";
 import { buildSignInUrl } from "@/lib/auth-redirect";
+import { groupSeatClaimUnavailable } from "@/lib/registrations/group-seat-claim-state";
 import ClaimSeatClient from "./claim-client";
 
 export const dynamic = "force-dynamic";
-
-/** Compare claim expiry outside the component body (react-hooks/purity). */
-function isClaimLinkExpired(expiresAt: Date): boolean {
-  return expiresAt.getTime() <= Date.now();
-}
 
 export default async function ClaimSeatPage({
   params,
@@ -47,6 +43,7 @@ export default async function ClaimSeatPage({
       claimToken: true,
       claimedAt: true,
       revokedAt: true,
+      registration: { select: { status: true } },
       groupOrder: {
         select: {
           status: true,
@@ -83,42 +80,14 @@ export default async function ClaimSeatPage({
     );
   }
 
-  if (seat.revokedAt) {
+  const unavailable = groupSeatClaimUnavailable(seat);
+  if (unavailable) {
     return (
       <TokenFlowState
-        tone="invalid"
-        title="This seat invitation was revoked"
-        message="Your group organizer cancelled this seat. Contact them if you still need a ticket."
+        {...unavailable}
         eventSlug={seat.groupOrder.event.slug}
         eventName={seat.groupOrder.event.name}
-      />
-    );
-  }
-
-  if (seat.claimedAt) {
-    return (
-      <TokenFlowState
-        tone="used"
-        title="This seat was already claimed"
-        message="This invitation link has already been used. Sign in to view your registration if you claimed it."
-        eventSlug={seat.groupOrder.event.slug}
-        eventName={seat.groupOrder.event.name}
-        signInHref={buildSignInUrl(`/events/${eventSlug}/me`)}
-      />
-    );
-  }
-
-  const expiresAt = seat.groupOrder.claimExpiresAt
-    ? new Date(seat.groupOrder.claimExpiresAt)
-    : null;
-  if (expiresAt && isClaimLinkExpired(expiresAt)) {
-    return (
-      <TokenFlowState
-        tone="expired"
-        title="This claim link has expired"
-        message="Ask your group organizer to resend a fresh invitation link."
-        eventSlug={seat.groupOrder.event.slug}
-        eventName={seat.groupOrder.event.name}
+        signInHref={unavailable.tone === "used" ? buildSignInUrl(`/events/${eventSlug}/me`) : undefined}
       />
     );
   }

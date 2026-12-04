@@ -8,6 +8,7 @@
  * failure must never fail the Stripe webhook.
  */
 
+import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { format } from 'date-fns';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
@@ -27,6 +28,7 @@ export type RegistrationConfirmationEmailInput = {
   eventTimezone?: string;
   eventSlug: string;
   registrationId: string;
+  transferCount?: number | null;
   ticketName: string;
   /** Optional absolute origin; falls back to NEXT_PUBLIC_APP_URL. */
   appOrigin?: string;
@@ -37,8 +39,7 @@ export type RegistrationConfirmationEmailInput = {
 function resolveOrigin(appOrigin?: string): string {
   const raw =
     appOrigin?.trim() ||
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    'https://conferenceos.app';
+    resolvePublicAppOrigin();
   return raw.replace(/\/$/, '');
 }
 
@@ -130,7 +131,7 @@ export async function sendRegistrationConfirmationEmail(
   const confirmationUrl = buildConfirmationUrl(
     input.eventSlug,
     input.registrationId,
-    { baseUrl: origin }
+    { baseUrl: origin, transferCount: input.transferCount }
   );
   const content = buildRegistrationConfirmationEmailContent({
     firstName: input.firstName,
@@ -197,6 +198,7 @@ export async function sendRegistrationRecoveryEmail(input: {
   eventName: string;
   eventSlug: string;
   registrationId: string;
+  transferCount?: number | null;
   /** Throttle window index; one delivery per registration per window. */
   windowStart: number;
   appOrigin?: string;
@@ -211,6 +213,7 @@ export async function sendRegistrationRecoveryEmail(input: {
     eventName: input.eventName,
     confirmationUrl: buildConfirmationUrl(input.eventSlug, input.registrationId, {
       baseUrl: origin,
+      transferCount: input.transferCount,
     }),
   });
   const delivery = await (input.send ?? sendEmail)({

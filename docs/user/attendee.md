@@ -40,6 +40,10 @@ does not necessarily mean the URL is broken.
 Payment availability depends on the event operator's Stripe configuration.
 Demo events never create a real checkout session.
 
+Long event names wrap within the registration page on phones. You can complete
+registration while leaving the optional marketing cookie choice undecided.
+From group seat management, **View Schedule** opens the complete event site.
+
 ![ConferenceOS registration unavailable state](../../public/help/images/1.0/attendee-registration.jpg)
 
 _Figure 2 — Before a sale window opens, or when no eligible inventory is
@@ -50,8 +54,32 @@ If ticket options are unavailable, check the published sale dates or contact
 the organizer. Repeated refreshes do not create inventory, and a registration
 is not confirmed until ConferenceOS shows a successful result.
 
+Unpaid invoice and group orders reserve seats for up to 60 minutes. The invoice payment deadline does not extend that reservation. After the hold expires, ticket confirmation depends on availability; contact the organizer before paying an old invoice. Paid group seats remain reserved for invitees, subject to the claim deadline.
+
+## Verify contact details
+
+Open your signed confirmation link to check verification status, resend an email
+or SMS, or submit a phone code. A registration ID alone does not authorize these
+actions. This works while signed out even if you registered with an account.
+The signed confirmation cookie works in the same browser. Signed-in attendees
+must match the registration account or its email using a verified account email.
+If your signed-in account does not match, the confirmation page asks you to sign
+out and reopen the link, or sign in with a matching account, before showing the
+verification and transfer controls. If your sign-in identity cannot be resolved,
+these actions stay unavailable until your identity can be checked.
+A ticket transfer invalidates the previous holder’s confirmation link and cookie.
+Verification status responses mask the email username and show only the last
+four phone digits. Resends are limited to five requests per minute per IP,
+shared between email and SMS. Each registration, current ticket holder, and channel also requires one
+minute between issuance attempts and allows five attempts in a 24-hour window
+starting with the first attempt. Initial verification issuance counts toward this
+cap; failed or unavailable delivery also consumes an attempt. Concurrent requests denied by the cooldown do not consume daily capacity.
+A ticket transfer gives the new holder fresh cooldown and daily windows.
+
 ## Transfer a ticket
 
+Request a transfer link from your signed confirmation page, or sign in as the
+registration owner. A registration ID alone cannot request a transfer email.
 When transfers are enabled and the ticket is eligible, use the transfer link sent
 to the current attendee email. Acceptance assigns the ticket to the recipient and
 replaces the QR credential. Checked-in tickets cannot be transferred.
@@ -129,3 +157,60 @@ Refund, transfer, accessibility, venue, code-of-conduct, and event-policy
 decisions belong to the organizer. Use contact information on the event site or
 in the confirmation message. Do not send payment details, passwords, or full
 identity documents through an unverified support channel.
+
+### Confirmation links after a ticket transfer
+
+Completing a ticket transfer invalidates confirmation links and confirmation cookies
+issued for earlier holders. Those links can no longer show the new holder's details
+or authorize contact verification. Confirmation links for tickets that have never
+been transferred keep their existing expiry. If you receive a transferred ticket,
+use a confirmation link issued for your current registration, rather than a link
+forwarded by the previous holder.
+
+After upgrading to this protection, older-format confirmation links for tickets
+that were already transferred also need replacement, even if held by the current
+attendee. Registration recovery emails provide a link for the current holder.
+
+### Joining virtual sessions
+
+To open a live virtual session, register for the event and sign in with the
+account linked to your confirmed registration. The session page loads your
+join link after checking that registration; event staff and site administrators
+can also join. An anonymous visit or a standalone webinar signup does not
+unlock the live room. Published recordings remain available after the session
+ends without requiring registration.
+
+
+### Attendee directory and messages
+
+When enabled, `/events/<event-slug>/directory` is available to signed-in attendees
+with a confirmed or checked-in registration for that event, event owners and administrators,
+and site administrators. Signing up for an account or another event is insufficient.
+Only visible profiles attached to confirmed or checked-in registrations appear.
+Checking in preserves directory, profile settings, QR connection, and messaging access.
+Pending, unclaimed group-reserved, cancelled (including fully refunded), and disputed
+registrations cannot appear or send or receive new peer messages.
+Ticket transfer removes the former holder's profile and messaging history; the
+former holder loses directory access unless they have another confirmed or checked-in registration
+or staff access.
+
+Hiding your directory profile stops new incoming peer messages. The **Existing
+two-way conversations only** policy requires an earlier message in each direction
+within that event; failed or blocked attempts do not count. A one-sided message or
+a directory/QR connection alone is insufficient. Both people must allow messages
+while establishing that exchange before switching to this policy.
+
+Profile links must use HTTPS. Directory photos must use an allowed UploadThing
+host (`utfs.io` and its subdomains, `uploadthing.com` and its subdomains, or an
+`ufs.sh` subdomain). Unsafe older links and photos are omitted from public cards;
+this can also hide an external account avatar. Replace them in directory settings
+with a permitted URL. These rules apply after upgrading without a data migration.
+
+
+### Payment after a seat hold expires
+
+A captured group card payment is settled as a whole order. If all seats and any discount uses are still available, the order is reinstated. Otherwise the order is cancelled and a full refund is requested. A cancelled order does not mean that the refund has succeeded: the organizer activity records whether it succeeded, is pending, or failed and needs manual reconciliation. Contact the organizer before paying again. Duplicate payment deliveries do not create duplicate refunds.
+
+Opening a new group card checkout requires at least 32 minutes left on the hold (Stripe requires 30 minutes, plus a transport margin). An existing open checkout can be reopened until the hold expires; refusing a new checkout does not release a valid hold.
+
+For invoices, the organizer's **Mark paid** action rechecks released seats and discount uses. If either is unavailable, it leaves the invoice outstanding and explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.

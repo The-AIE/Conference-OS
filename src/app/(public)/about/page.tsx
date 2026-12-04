@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /*
  * Public About page.
@@ -38,7 +40,9 @@ async function loadAboutData() {
         location: true,
         contactEmail: true,
         featuredEvent: {
+          where: publicEventListingWhere(),
           select: {
+            visibility: true,
             name: true,
             slug: true,
             startDate: true,

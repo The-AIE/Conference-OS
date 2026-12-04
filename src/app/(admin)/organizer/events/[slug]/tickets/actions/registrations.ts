@@ -4,12 +4,14 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
 import { prisma } from "@/lib/db";
+import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
 import { getStripe } from "@/lib/stripe";
-import { cleanupExpiredPendingRegistrations, occupyingInventoryWhere, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, occupyingInventoryWhere, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import { log, revalidateEventTickets } from "./_shared";
@@ -66,42 +68,30 @@ export async function cancelRegistration(registrationId: string) {
   try {
     const actorId = await requireSiteAdmin();
 
-    const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
-    });
-
-    if (!registration) {
-      return { error: 'Registration not found' };
-    }
-
-    const updated = await prisma.registration.update({
-      where: { id: registrationId },
-      data: {
-        status: 'CANCELLED',
-      },
-      include: {
-        ticketType: true,
-        discountCode: true,
-      },
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        actorType: 'HUMAN',
-        actorId,
-        action: 'registration.cancel',
-        entityType: 'Registration',
-        entityId: registrationId,
-        diff: {
-          previousStatus: registration.status,
-          status: 'CANCELLED',
-          eventId: registration.eventId,
-          ticketTypeId: registration.ticketTypeId,
+    const updated = await runInventoryTransaction(async (tx) => {
+      const registration = await tx.registration.findUnique({ where: { id: registrationId } });
+      if (!registration) return null;
+      const cancelled = await tx.registration.update({
+        where: { id: registrationId }, data: { status: 'CANCELLED' },
+        include: { ticketType: true, discountCode: true },
+      });
+      const groupEvidence = await syncGroupSeatStatus(tx, registrationId, 'CANCELLED');
+      await tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN', actorId, action: 'registration.cancel',
+          entityType: 'Registration', entityId: registrationId,
+          diff: {
+            previousStatus: registration.status, status: 'CANCELLED',
+            eventId: registration.eventId, ticketTypeId: registration.ticketTypeId,
+            ...groupEvidence,
+          } as Prisma.InputJsonValue,
         },
-      },
+      });
+      return cancelled;
     });
+    if (!updated) return { error: 'Registration not found' };
 
-    await revalidateEventTickets(registration.eventId);
+    await revalidateEventTickets(updated.eventId);
     invalidatePublicTicketRemainingCounts();
     return { data: updated };
   } catch (error) {
@@ -120,7 +110,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
           ticketOrder: {
             include: {
               event: { select: { slug: true, totalCapacity: true } },
-              registrations: { include: { ticketType: true } },
+              registrations: { include: { ticketType: true, groupSeat: { select: { revokedAt: true } } } },
             },
           },
         },
@@ -138,36 +128,25 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
       if (invoice.status === 'VOID') throw new Error('Voided invoices cannot be paid');
 
       const now = new Date();
-      for (const registration of invoice.ticketOrder.registrations) {
+      const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
+      for (const registration of registrations) {
+        if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
         const reservationExpired =
           registration.status === 'CANCELLED' ||
-          (registration.inventoryExpiresAt != null && registration.inventoryExpiresAt <= now);
+          (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));
         if (reservationExpired) {
-          const [ticketOccupied, eventOccupied] = await Promise.all([
-            tx.registration.count({
-              where: {
-                ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now),
-                id: { not: registration.id },
-              },
-            }),
-            invoice.ticketOrder.event.totalCapacity == null
-              ? Promise.resolve(0)
-              : tx.registration.count({
-                  where: {
-                    ...occupyingInventoryWhere({ eventId }, now),
-                    id: { not: registration.id },
-                  },
-                }),
-          ]);
-          if (ticketOccupied >= registration.ticketType.quantity) {
-            throw new TicketInventoryError('TICKET_SOLD_OUT', `"${registration.ticketType.name}" is sold out`);
-          }
-          if (
-            invoice.ticketOrder.event.totalCapacity != null &&
-            eventOccupied >= invoice.ticketOrder.event.totalCapacity
-          ) {
-            throw new TicketInventoryError('EVENT_SOLD_OUT', 'This event has reached its total capacity');
-          }
+          await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+        }
+        // Read occupancy even for active holds so expiry races cause serializable retries.
+        const [ticketOccupied, eventOccupied] = await Promise.all([
+          tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { notIn: orderIds } } }),
+          invoice.ticketOrder.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { notIn: orderIds } } }),
+        ]);
+        const ticketSoldOut = ticketOccupied + registrations.filter(row => row.ticketTypeId === registration.ticketTypeId).length > registration.ticketType.quantity;
+        if (ticketSoldOut || (invoice.ticketOrder.event.totalCapacity != null && eventOccupied + registrations.length > invoice.ticketOrder.event.totalCapacity)) {
+          await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED', inventoryExpiresAt: null } });
+          await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED' } });
+          return { alreadyPaid: false, error: ticketSoldOut ? `"${registration.ticketType.name}" is sold out` : 'This event has reached its total capacity' };
         }
         await tx.registration.update({
           where: { id: registration.id },
@@ -199,6 +178,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
       };
     });
     if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
+    if ('error' in result) return { error: result.error };
     if (!result.alreadyPaid && result.registrationCount > 0) {
       await notifySlackRegistrationConfirmed({
         eventId: result.eventId,
@@ -214,7 +194,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
     revalidatePath(`/organizer/events/${result.slug}/tickets`);
     return { data: result };
   } catch (error) {
-    if (error instanceof TicketInventoryError) return { error: error.message };
+    if (error instanceof TicketInventoryError || error instanceof DiscountNotUsableError) return { error: error.message };
     return { error: error instanceof Error ? error.message : 'Failed to mark invoice paid' };
   }
 }

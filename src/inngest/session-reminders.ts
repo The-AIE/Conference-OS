@@ -17,8 +17,7 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { prisma } from '@/lib/db';
-import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
-import { sendPushToEmail } from '@/lib/push-subscriptions';
+import { sendPushToEmail, type PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import {
   buildReminderEmailBodies,
@@ -362,7 +361,7 @@ export async function sendReminderPushLeg(
     // opt-out itself and never throws for missing VAPID config/
     // subscriptions — the outer try/catch here covers everything else.
     const result = await sendPushToEmail(email, payload, {
-      pushDb: prisma as unknown as PushSubscriptionDb,
+      pushDb: prisma as unknown as PushSubscriptionSendDb,
       prefDb: prisma as unknown as CommPreferenceDb,
       category: 'event_updates',
     });

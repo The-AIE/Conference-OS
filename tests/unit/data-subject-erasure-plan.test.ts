@@ -45,7 +45,7 @@ function oracles(): Oracle[] {
       careerSituation: "[redacted]", whyAttending: "[redacted]",
     } },
     { model: "VirtualRegistration", dirty: { firstName: "Ada", lastName: "Example", email, organization: "Example" },
-      terminal: { firstName: "Redacted", lastName: "Redacted", email: alias, organization: null } },
+      terminal: { firstName: "Redacted", lastName: "Redacted", email: volunteerErasedAlias(email, "row-1"), organization: null } },
     { model: "TicketOrder", dirty: {
       purchaserFirstName: "Ada", purchaserLastName: "Example", purchaserEmail: email, billingCompany: "Company",
       billingContactName: "Ada Example", billingEmail: email, billingAddress: "1 Example St", taxId: "Tax",
@@ -234,10 +234,10 @@ describe("exact generic operations", () => {
     const oracle = oracles().find((item) => item.model === model)!;
     expect(plan(primary(model), { id: "row-1", ...oracle.terminal, email: foreign })).toEqual({ email: anonymizeEmail(email) });
   });
-  it("never infers virtual or invitation mailbox ownership from the supplied row proof", () => {
+  it("erases an independently owned virtual identity and preserves an unrelated invitation", () => {
     expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: foreign, registrationId: "owned" })).toEqual({});
     const oracle = oracles().find((item) => item.model === "VirtualRegistration")!;
-    expect(plan(primary("VirtualRegistration"), { id: "row-1", ...oracle.dirty, email: foreign, registrationId: "owned" })).toEqual({});
+    expect(plan(primary("VirtualRegistration"), { id: "row-1", ...oracle.dirty, email: foreign, registrationId: "owned" })).toEqual(oracle.terminal);
   });
   it("upgrades matching legacy aliases and keeps alias-shaped foreign mailboxes out of side ownership", () => {
     expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: legacyAnonymizeEmail(email) })).toEqual({ inviteEmail: anonymizeEmail(email) });
@@ -309,7 +309,7 @@ describe("exact generic operations", () => {
       .toEqual({ purchaserLastName: "Redacted" });
     expect(plan(coverage("NewsletterSubscriber"), { id: "row-1", email: null })).toEqual({});
     expect(plan(coverage("NewsletterSubscriber"), { id: "row-1", email: "  ADA@EXAMPLE.TEST  " }))
-      .toEqual({ email: anonymizeEmail(email) });
+      .toEqual({ email: volunteerErasedAlias(email, "row-1") });
     expect(plan(coverage("EventMember"), { id: "row-1", email: legacyAnonymizeEmail(email).replace("@", ".0123456789abcdef@"), userId: null }))
       .toEqual({ email: volunteerErasedAlias(email, "row-1") });
   });

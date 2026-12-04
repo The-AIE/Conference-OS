@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   event: vi.fn(),
   org: vi.fn(),
+  headers: new Headers(),
 }));
 
 vi.mock("next/script", () => ({
@@ -28,11 +29,13 @@ vi.mock("next/script", () => ({
 
 vi.mock("next/headers", () => ({
   headers: async () => ({
-    get: (name: string) => (name === "x-nonce" ? "nonce-test" : null),
+    get: (name: string) => mocks.headers.get(name),
   }),
 }));
 
 vi.mock("next/navigation", () => ({
+  useSelectedLayoutSegments: () => ["events", "demo"],
+  usePathname: () => "/events/demo",
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
   },
@@ -76,7 +79,9 @@ vi.mock("@/components/space-background", () => ({
   SpaceBackground: () => null,
 }));
 
-import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
+import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
+import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
+import EventPublicLayout, { generateMetadata } from "@/app/(public)/events/[eventSlug]/layout";
 import {
   MARKETING_CONSENT_KEY,
   writeMarketingConsent,
@@ -134,13 +139,16 @@ async function renderEventLayout(overrides: Record<string, unknown> = {}) {
     children: "Page body",
     params: Promise.resolve({ eventSlug: "example-conf" }),
   });
-  return render(element);
+  // Compose the consent boundary supplied by the parent public layout.
+  return render(createElement(MarketingTrackersProvider, null, element, createElement(MarketingConsentBanner)));
 }
 
 beforeEach(() => {
+  mocks.headers = new Headers({ "x-nonce": "nonce-test" });
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+  document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
   stubTrackerEnv();
 });
 afterEach(() => {
@@ -154,7 +162,7 @@ describe("event layout consent when the only tracker is custom head", () => {
     const view = await renderEventLayout({
       customHeadScripts: `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}"></script>`,
     });
-    expect(view.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(view.getAllByTestId("marketing-consent-banner")).toHaveLength(1);
     expect(view.getByTestId("cookie-preferences-button")).toBeTruthy();
     expect(view.container.querySelector("script")).toBeNull();
     expect(view.container.innerHTML).not.toContain("googletagmanager");
@@ -165,23 +173,48 @@ describe("event layout consent when the only tracker is custom head", () => {
     );
   });
 
-  it("renders no banner when nothing is held", async () => {
+  it.each(["script.js", "speed-insights/script.js"])("holds Vercel %s custom-head instrumentation until consent (#529)", async (kind) => {
+    const src = `https://va.vercel-scripts.com/v1/${kind}`;
+    const view = await renderEventLayout({ customHeadScripts: `<script src="${src}"></script>` });
+    expect(view.container.querySelector("script")).toBeNull();
+    act(() => writeMarketingConsent("granted"));
+    expect(view.container.querySelector("script")?.src).toBe(src);
+    act(() => writeMarketingConsent("denied"));
+    expect(view.container.querySelector("script")).toBeNull();
+  });
+
+  it("offers first-party consent even when no third-party tracker is held", async () => {
     stubTrackerEnv({ TRACKER_VENDORS: "ga" });
     const empty = await renderEventLayout();
-    expect(empty.queryByTestId("marketing-consent-banner")).toBeNull();
-    expect(empty.queryByTestId("cookie-preferences-button")).toBeNull();
+    expect(empty.getAllByTestId("marketing-consent-banner")).toHaveLength(1);
+    expect(empty.getByTestId("cookie-preferences-button")).toBeTruthy();
     expect(empty.container.querySelector("script")).toBeNull();
     empty.unmount();
 
     const immediateOnly = await renderEventLayout({
       customHeadScripts: '<script src="https://js.stripe.com/v3"></script>',
     });
-    expect(immediateOnly.queryByTestId("marketing-consent-banner")).toBeNull();
+    expect(immediateOnly.getAllByTestId("marketing-consent-banner")).toHaveLength(1);
     expect(
-      immediateOnly.queryByTestId("cookie-preferences-button"),
-    ).toBeNull();
+      immediateOnly.getByTestId("cookie-preferences-button"),
+    ).toBeTruthy();
     expect(
       immediateOnly.container.querySelector("script")?.getAttribute("src"),
     ).toBe("https://js.stripe.com/v3");
   });
+});
+
+it('keeps theme and footer for ordinary public group registration (#528)', async () => {
+  mocks.headers.set('x-pathname', '/events/example-conf/register/group');
+  const view = await renderEventLayout();
+  expect(view.container.querySelector('[data-event-theme]')).not.toBeNull();
+  expect(view.getByRole('contentinfo')).toBeTruthy();
+});
+it('renders no event chrome or metadata for a verified limited capability (#528)', async () => {
+  mocks.headers.set('x-event-shell', 'minimal'); mocks.headers.set('x-pathname', '/events/example-conf/register/group');
+  mocks.event.mockClear();
+  const view = await renderEventLayout({ customHeadScripts: '<meta name="private-marker" content="secret">' });
+  expect(view.container.querySelector('[data-event-theme]')).toBeNull();
+  expect(view.queryByRole('contentinfo')).toBeNull(); expect(view.container.innerHTML).not.toContain('private-marker');
+  expect(await generateMetadata({ params: Promise.resolve({ eventSlug: 'example-conf' }) })).toEqual({ robots: { index: false, follow: false }, icons: {} }); expect(mocks.event).not.toHaveBeenCalled();
 });

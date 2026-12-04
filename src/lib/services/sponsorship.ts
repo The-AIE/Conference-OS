@@ -24,8 +24,12 @@ import {
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
 import {
+  setCompTicketAllotmentOverride as setCompTicketAllotmentOverrideShared,
+} from "@/lib/event-sponsor-custom-benefits";
+import {
   isPlaceholderEmail,
   isPlaceholderUrl,
+  type DemoContactEvent,
 } from "@/lib/placeholder-contact";
 import {
   buildCompClaimPath,
@@ -34,7 +38,6 @@ import {
   hashCompClaimToken,
   isCompClaimTokenShape,
   issueCompClaimToken,
-  mergeCompAllotmentOverride,
   resolveCompAllotment,
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
@@ -276,7 +279,9 @@ export const assetInputSchema = z.object({
   }
 });
 
-export const sponsorSignupSchema = z
+/** Use only server-read event provenance; the default schema stays strict. */
+export function sponsorSignupSchemaForEvent(event?: DemoContactEvent) {
+  return z
   .object({
     companyName: z.string().min(1).max(120),
     website: optionalHttpUrlSchema("Sponsor website"),
@@ -287,7 +292,7 @@ export const sponsorSignupSchema = z
     tierId: z.string().min(1),
   })
   .superRefine((data, ctx) => {
-    if (isPlaceholderEmail(data.contactEmail)) {
+    if (isPlaceholderEmail(data.contactEmail, event)) {
       ctx.addIssue({
         code: "custom",
         path: ["contactEmail"],
@@ -295,7 +300,7 @@ export const sponsorSignupSchema = z
           "Contact email looks like a placeholder (example.com / .example / demo@…). Use a real address.",
       });
     }
-    if (data.website && isPlaceholderUrl(data.website)) {
+    if (data.website && isPlaceholderUrl(data.website, event)) {
       ctx.addIssue({
         code: "custom",
         path: ["website"],
@@ -304,6 +309,9 @@ export const sponsorSignupSchema = z
       });
     }
   });
+
+}
+export const sponsorSignupSchema = sponsorSignupSchemaForEvent();
 
 const inventoryCommitmentInputSchema = z.object({
   itemKind: z.enum(["TIER", "ADDON"]),
@@ -1149,7 +1157,14 @@ export async function deleteAsset(eventId: string, assetId: string) {
  */
 export async function addSponsorToEvent(eventId: string, input: z.infer<typeof sponsorSignupSchema>) {
   requireEventId(eventId);
-  const data = sponsorSignupSchema.parse(input);
+  const parsed = sponsorSignupSchema.safeParse(input);
+  // Ordinary inputs keep the existing validation path and need no extra query.
+  const candidate = [input.contactEmail, input.website].some((value) =>
+    typeof value === "string" && value.toLowerCase().includes(".example.invalid"));
+  const event = !parsed.success && candidate
+    ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
+    : undefined;
+  const data = parsed.success ? parsed.data : sponsorSignupSchemaForEvent(event).parse(input);
   return prisma.$transaction(async (tx) => {
     const tier = await tx.sponsorTier.findUnique({ where: { id: data.tierId } });
     if (!tier) throw new Error("Sponsorship level not found.");
@@ -1359,41 +1374,13 @@ const allocateCompTicketsSchema = z.object({
 export async function setCompTicketAllotmentOverride(
   eventId: string,
   eventSponsorId: string,
-  allotment: number | null
+  allotment: number | null,
 ) {
-  requireEventId(eventId);
-  const es = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId, eventId },
-    select: { id: true, customBenefits: true },
-  });
-  if (!es) throw new Error("Sponsorship not found for this event.");
-
-  if (allotment != null && (!Number.isFinite(allotment) || allotment < 0)) {
-    throw new Error("Allotment must be a non-negative integer.");
-  }
-
-  // Refuse to drop allotment below seats already issued (non-revoked).
-  if (allotment != null) {
-    const usage = await getCompTicketUsage(eventSponsorId);
-    if (Math.floor(allotment) < usage.used) {
-      throw new Error(
-        `Cannot set allotment to ${Math.floor(allotment)}: ${usage.used} pass(es) already allocated.`
-      );
-    }
-  }
-
-  const next = mergeCompAllotmentOverride(es.customBenefits, allotment);
-  const updated = await prisma.eventSponsor.updateMany({
-    where: { id: eventSponsorId, eventId },
-    data: {
-      customBenefits:
-        next === null
-          ? Prisma.DbNull
-          : (next as Prisma.InputJsonValue),
-    },
-  });
-  if (updated.count !== 1) throw new Error("Sponsorship not found for this event.");
-  return prisma.eventSponsor.findFirstOrThrow({ where: { id: eventSponsorId, eventId } });
+  return setCompTicketAllotmentOverrideShared(
+    eventId,
+    eventSponsorId,
+    allotment,
+  );
 }
 
 export type AllocatedCompTicket = {

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import { revalidatePath } from 'next/cache';
 import { requireAuth } from '@/lib/auth';
 import {
@@ -63,7 +64,7 @@ export async function connectViaQrAction(input: {
     where: {
       eventId: event.id,
       clerkUserId: userId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     select: { id: true },
     orderBy: { createdAt: 'desc' },
@@ -71,7 +72,7 @@ export async function connectViaQrAction(input: {
   if (!viewerReg) {
     return {
       success: false,
-      error: 'You need a confirmed registration for this event to connect.',
+      error: 'You need a confirmed or checked-in registration for this event to connect.',
     };
   }
 

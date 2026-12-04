@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { publicAppUrl } from '@/lib/public-app-url';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug, assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
@@ -462,7 +463,7 @@ async function decideMediaPartnerApplication(
   const safeEvent = escapeHtml(application.event.name);
   const safeOrg = escapeHtml(application.orgName);
   const pageUrl = application.event.slug
-    ? `https://conferenceos.app/events/${application.event.slug}/sponsors/${eventSponsorId}`
+    ? publicAppUrl(`/events/${application.event.slug}/sponsors/${eventSponsorId}`)
     : '';
 
   const emailResult = await sendEmail({

@@ -4,15 +4,19 @@
  */
 import { Prisma, type Registration } from '@prisma/client';
 import {
+  inSaleWindow,
   isTicketTypePurchasableOnLadder,
   type LadderInventoryTicket,
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
+import { UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+
+export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
+
 const CHECKOUT_MINIMUM_LIFETIME_MS = 32 * 60 * 1000;
 const CHECKOUT_EXPIRY_BUCKET_MS = 5 * 60 * 1000;
 const WEBHOOK_GRACE_MS = 10 * 60 * 1000;
-const LEGACY_PENDING_HOLD_MS = 45 * 60 * 1000;
 const MAX_SERIALIZATION_ATTEMPTS = 4;
 
 export const INVENTORY_SOLD_STATUSES = [
@@ -60,16 +64,6 @@ export function checkoutExpiresAtFromReservation(
   return new Date(inventoryExpiresAt.getTime() - WEBHOOK_GRACE_MS);
 }
 
-export function effectiveInventoryExpiresAt(registration: {
-  createdAt: Date;
-  inventoryExpiresAt: Date | null;
-}): Date {
-  return (
-    registration.inventoryExpiresAt ??
-    new Date(registration.createdAt.getTime() + LEGACY_PENDING_HOLD_MS)
-  );
-}
-
 export function hasActiveInventoryReservation(
   registration: {
     status: string;
@@ -87,13 +81,10 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    OR: [
-      { inventoryExpiresAt: { gt: now } },
-      {
-        inventoryExpiresAt: null,
-        createdAt: { gt: new Date(now.getTime() - LEGACY_PENDING_HOLD_MS) },
-      },
-    ],
+    OR: pendingHoldWindows(now).map(window => ({
+      createdAt: { gt: window.createdAfter },
+      inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
+    })),
   };
 }
 
@@ -119,9 +110,10 @@ export function expiredPendingWhere(
     status: 'PENDING',
     OR: [
       { inventoryExpiresAt: { lte: now } },
+      { createdAt: { lte: inventoryHoldCutoffs(now).unpaidHoldCutoff } },
       {
         inventoryExpiresAt: null,
-        createdAt: { lte: new Date(now.getTime() - LEGACY_PENDING_HOLD_MS) },
+        createdAt: { lte: inventoryHoldCutoffs(now).legacyHoldCutoff },
       },
     ],
   };
@@ -138,7 +130,9 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   now: Date = new Date()
 ): Promise<number> {
   const result = await tx.registration.updateMany({
-    where: expiredPendingWhere(scope, now),
+    // Expired single-card PENDING rows are non-occupying but recoverable.
+    // CANCELLED remains reserved for explicit/demo cancellation.
+    where: { ...expiredPendingWhere(scope, now), NOT: { ticketOrderId: null, groupSeat: null } },
     data: { status: 'CANCELLED' },
   });
   return result.count;
@@ -249,6 +243,7 @@ export async function runInventoryTransactionWithClient<T>(
 export interface CreateRegistrationWithInventoryInput {
   data: Prisma.RegistrationUncheckedCreateInput;
   requireTicketSalesOpen?: boolean;
+  clock?: () => Date;
   now?: Date;
 }
 
@@ -256,7 +251,8 @@ export async function createRegistrationInInventoryTransaction(
   tx: Prisma.TransactionClient,
   input: CreateRegistrationWithInventoryInput
 ): Promise<Registration> {
-  const now = input.now ?? new Date();
+  const reservationAttemptNow = input.clock?.() ?? new Date();
+  const now = input.now ?? reservationAttemptNow;
   const eventId = input.data.eventId;
   const ticketTypeId = input.data.ticketTypeId;
 
@@ -306,6 +302,18 @@ export async function createRegistrationInInventoryTransaction(
     throw new TicketInventoryError(
       'SALES_CLOSED',
       'Ticket sales are not open for this event'
+    );
+  }
+  // Public purchases must recheck standalone dates at reservation time, including direct ticket IDs.
+  // Ladder tiers retain their progression rules below; administrative grants do not require sales open.
+  if (
+    input.requireTicketSalesOpen &&
+    !ticketType.tierGroup &&
+    !inSaleWindow(ticketType, reservationAttemptNow)
+  ) {
+    throw new TicketInventoryError(
+      'SALES_CLOSED',
+      'Ticket sales are not open for this ticket type'
     );
   }
 
@@ -390,8 +398,10 @@ export async function createRegistrationInInventoryTransaction(
       ...input.data,
       inventoryExpiresAt:
         status === 'PENDING'
-          ? (input.data.inventoryExpiresAt ??
-            inventoryReservationExpiresAt(now))
+          ? new Date(Math.min(
+              new Date(input.data.inventoryExpiresAt ?? inventoryReservationExpiresAt(now)).getTime(),
+              now.getTime() + UNPAID_ORDER_HOLD_MS,
+            ))
           : null,
     },
   });

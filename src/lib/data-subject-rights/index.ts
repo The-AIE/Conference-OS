@@ -7,8 +7,10 @@
  * GDPR/CCPA data-subject rights: export + erase/anonymize.
  *
  * Erasure anonymizes PII in place (no hard deletes) so financial/order
- * referential integrity is preserved. Export is scoped strictly to the
- * subject email and any clerkUserId values found on that subject's rows.
+ * referential integrity is preserved. Completion follows catalog verification. Export uses the requested
+ * email, provider-verified account IDs, and owned parent records. Independent
+ * identity copies also require a matching pre-erasure parent email; phone-only
+ * matches do not establish ownership.
  */
 
 export type {

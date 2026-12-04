@@ -11,6 +11,7 @@
  * Preview/Dev; see the Neon marketplace access-restriction and credential-rotation runbook.
  */
 
+import { isIP } from "node:net";
 import { parse as parsePgConnectionString } from "pg-connection-string";
 import {
   ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
@@ -170,7 +171,7 @@ export function extractDatabaseHostname(
  */
 function productionFingerprintsForGuard(marker?: string): string[] {
   const combined = [
-    ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
+    ...ALL_PRODUCTION_ENDPOINT_FINGERPRINTS(),
     ...resolveProtectedDatabaseHosts(),
   ];
   if (marker !== undefined) combined.push(marker);
@@ -211,8 +212,8 @@ function normalizeProductionHostGuardOptions(
 /**
  * Detect production or unproven database targets using driver-aware query and Neon selectors;
  * destructive tooling defaults to strict mode, while requireProvenSafe: false permits unknown
- * preview hosts but still rejects unknown hostaddr overrides. Unset or empty URLs return false,
- * while any present unparseable value, including whitespace-only text, fails closed.
+ * preview hosts but still rejects non-loopback numeric hostaddr overrides. Unset or empty URLs
+ * return false, while any present unparseable value, including whitespace-only text, fails closed.
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
@@ -305,7 +306,10 @@ export function isProductionDatabaseHost(
     const rawHostaddr = String(targets.hostaddr ?? "").trim();
     if (rawHostaddr) {
       const hostaddrNorm = normalizeDatabaseHost(rawHostaddr);
-      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(rawHostaddr)) {
+      if (
+        hostaddrNorm === null ||
+        (isIP(hostaddrNorm) !== 0 && !isLocalDatabaseHost(rawHostaddr))
+      ) {
         return true;
       }
     }
@@ -555,6 +559,13 @@ export function assertDatabaseUrlSafety(
     databaseUrl,
     env.ALLOW_INSECURE_DATABASE_URL === "1",
   );
+  const targets = extractDatabaseConnectionTargets(databaseUrl);
+  const hosts = targets && [targets.authorityHost, targets.driverHost, targets.hostaddr].filter(Boolean);
+  const additionalHosts = (process.env.PROTECTED_DATABASE_HOSTS ?? "").split(",").map(host => host.trim());
+  // Ordinary loopback clients need no inventory; destructive callers still use the full guard.
+  if (targets && !targets.parseError && !targets.neonEndpoints.length && hosts?.length && hosts.every(isLocalDatabaseHost)
+    && !hosts.some(host => matchesProtectedDatabaseHost(host, additionalHosts))
+    && normalizeDatabaseHost(targets.authorityHost) === normalizeDatabaseHost(targets.driverHost)) return;
   assertNonProductionDatabaseIsolation(databaseUrl, {
     vercelEnv: env.VERCEL_ENV,
     allowProductionDatabaseUrl: env.ALLOW_PRODUCTION_DATABASE_URL === "1",

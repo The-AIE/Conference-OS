@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { enforceEventAccess } from "@/lib/middleware/event-access";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
@@ -103,6 +104,11 @@ if (isClerkConfigured) {
             unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
           });
         }
+        // Clerk handles renewal redirects and cookies before invoking this callback.
+        const eventAccessResponse = await enforceEventAccess(request);
+        if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);
+        const domainRewrite = await rewriteCustomDomainHost(request);
+        if (domainRewrite) return domainRewrite;
         // Return nextWithCsp() with nonce-bearing request headers so App Router can stamp Next.js and
         // next/script tags. Returning void would let Clerk continue without that nonce.
         return nextWithCsp(request);
@@ -128,19 +134,16 @@ export default async function middleware(req: NextRequest) {
     return withCspHeader(NextResponse.redirect(normalizedUrl), req);
   }
 
-  // Handle embed framing before Clerk so unauthenticated embeds can work.
-  const embedResponse = await handleEmbedRoute(req);
-  if (embedResponse) {
-    return embedResponse;
-  }
-
-  // Rewrite custom-domain hosts to /events/{slug}/... before normal routing.
-  const domainRewrite = await rewriteCustomDomainHost(req);
-  if (domainRewrite) {
-    return applyPublicCacheHeaders(
-      req,
-      captureMarketingAttribution(req, domainRewrite),
-    );
+  // Public embeds/domains must precede Clerk handshakes.
+  if (!isProtectedRouteFallback(req.nextUrl.pathname)) {
+    if (req.nextUrl.pathname.startsWith("/embed/")) {
+      const eventAccessResponse = await enforceEventAccess(req);
+      if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
+      const embedResponse = await handleEmbedRoute(req);
+      if (embedResponse) return embedResponse;
+    }
+    const domainRewrite = await rewriteCustomDomainHost(req);
+    if (domainRewrite) return applyPublicCacheHeaders(req, captureMarketingAttribution(req, domainRewrite));
   }
 
   if (clerkMw) {
@@ -177,6 +180,9 @@ export default async function middleware(req: NextRequest) {
       req,
     );
   }
+  const eventAccessResponse = await enforceEventAccess(req);
+  if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
+
   return applyPublicCacheHeaders(
     req,
     captureMarketingAttribution(req, nextWithCsp(req)),
@@ -184,7 +190,9 @@ export default async function middleware(req: NextRequest) {
 }
 
 export const config = {
+  runtime: "nodejs",
   matcher: [
+    "/events/:path*",
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/(api|trpc)(.*)",
   ],

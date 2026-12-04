@@ -560,7 +560,7 @@ export function decideMerge({
     workflowMajorBumps.length > 0 ||
     classification.majorBump === true;
   const labels = labelNames(pullRequest);
-  // The owner is out of the review loop (Gibson D-014, 2026-10-08): no
+  // The owner is out of the review loop: no
   // recomputed risk class requires owner authorization. Schema heads merge on
   // provider evidence with the `schema` capability, Tier-C and major bumps on
   // `tier-c-delegated`; the former ownerRequired / tierCSensitive flags and
@@ -573,7 +573,7 @@ export function decideMerge({
       );
     }
   } else {
-    // D-014: schema heads need provider evidence with the `schema` capability;
+    // Current policy: schema heads need provider evidence with the `schema` capability;
     // Tier-C heads, the former sensitive carve-outs included, need
     // `tier-c-delegated`. The owner-gate-* labels still name the class.
     if (classification.schema === true) {

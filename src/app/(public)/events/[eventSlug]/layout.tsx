@@ -5,7 +5,6 @@
 import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { THEME_FONTS } from '@/lib/theme';
 import { getOrganization } from '@/lib/organization';
@@ -21,11 +20,8 @@ import {
 import {
   AnalyticsSnippets,
   publicAnalyticsInputForEvent,
-  siteHasTrackers,
 } from '@/components/analytics/site-analytics';
 import { ConsentGatedMarkup } from '@/components/analytics/consent-gated-snippets';
-import { MarketingConsentBanner } from '@/components/analytics/marketing-consent-banner';
-import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { getEventFooterOverride, getSiteFooterOverride } from '@/lib/nav-items-query';
@@ -39,11 +35,7 @@ import {
   CSP_NONCE_HEADER,
   sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
-import { isPrivateVisibility } from '@/lib/event-access';
-import {
-  isEventAccessPath,
-  resolveEventAccessGate,
-} from '@/lib/event-access-server';
+import { isPrivateVisibility, isPubliclyListedVisibility } from '@/lib/event-access';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { withLegacySiteIcon } from '@/lib/site-favicon';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
@@ -64,6 +56,7 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }): Promise<Metadata> {
   const { eventSlug } = await params;
+  if ((await headers()).get('x-event-shell') === 'minimal') return { robots: { index: false, follow: false }, icons: {} };
   // Validate the slug for every brand before any lookup.
   const eventIcons = buildEventSegmentIcons(eventSlug);
   const event = await prisma.event.findUnique({
@@ -87,6 +80,7 @@ export default async function EventPublicLayout({
   params,
 }: EventPublicLayoutProps) {
   const { eventSlug } = await params;
+  if ((await headers()).get('x-event-shell') === 'minimal') return <>{children}</>;
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
@@ -136,24 +130,13 @@ export default async function EventPublicLayout({
       ])
     : null;
 
-  // Require an unlock cookie for password-protected private events across all public event pages.
-  const onAccessPath = await isEventAccessPath(eventSlug);
-  const gate = await resolveEventAccessGate({
-    visibility: event.visibility,
-    accessPasswordHash: event.accessPasswordHash,
-    eventSlug,
-    isAccessPath: onAccessPath,
-  });
-  if (!gate.allowed) {
-    redirect(`/events/${eventSlug}/access`);
-  }
-
   // Show the full demo role bar only after explicit opt-in through the UI-only cookie. Ordinary
   // public visits retain the attendee view and a compact opt-in notice.
-  const demoSession = event.demoMode
+  const demoEnabled = event.demoMode === true && isPubliclyListedVisibility(event.visibility);
+  const demoSession = demoEnabled
     ? await readDemoSessionCookies()
     : { active: false, eventSlug: null as string | null };
-  const showFullDemoBar = event.demoMode === true && demoSession.active;
+  const showFullDemoBar = demoEnabled && demoSession.active;
 
   // Resolve event, organization, and fallback branding through resolveEventThemeCss so events inherit
   // unset values. Do not bypass that cascade with raw Event theme columns.
@@ -188,12 +171,6 @@ export default async function EventPublicLayout({
     customHeadHtml = safe.length > 0 ? safe : null;
   }
   const customHeadParts = splitCustomHeadByConsent(customHeadHtml ?? "");
-  // Banner and footer preferences must see every held source, including a
-  // tracker that exists only in customHeadScripts (no event-plan snippet).
-  const eventHoldsTrackers =
-    eventAnalytics.event.length > 0 || customHeadParts.gated.length > 0;
-  const eventNeedsConsentBanner = eventHoldsTrackers && !siteHasTrackers();
-
   // Use Lora for Broadside only when the resolved font is the product fallback, geist. An inherited
   // organization font takes precedence just as an event-specific font does.
   const broadsideNeedsLora =
@@ -202,8 +179,8 @@ export default async function EventPublicLayout({
     'https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap';
 
   return (
-    <MarketingTrackersProvider present={eventHoldsTrackers}>
     <div
+      className="min-w-0 wrap-anywhere"
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
     >
@@ -216,8 +193,6 @@ export default async function EventPublicLayout({
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}
 
       <AnalyticsSnippets snippets={eventAnalytics.event} nonce={nonce} />
-      {eventNeedsConsentBanner ? <MarketingConsentBanner /> : null}
-
       {/* Custom snippets for other platforms (admin-provided). Only
           allowlisted <script src> hosts are rendered and nonce-stamped.
           Inline bodies, on*= handlers, javascript: URLs, and unknown hosts
@@ -239,7 +214,7 @@ export default async function EventPublicLayout({
        */}
       {showFullDemoBar ? (
         <DemoRoleSelector eventSlug={eventSlug} />
-      ) : event.demoMode === true ? (
+      ) : demoEnabled ? (
         <DemoOptInBanner eventSlug={eventSlug} />
       ) : null}
 
@@ -279,6 +254,5 @@ export default async function EventPublicLayout({
         />
       )}
     </div>
-    </MarketingTrackersProvider>
   );
 }

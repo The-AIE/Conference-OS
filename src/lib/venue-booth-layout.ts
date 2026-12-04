@@ -133,7 +133,7 @@ export function normalizeOptionalFloorPlanUrl(
   const trimmed = value.trim();
   if (!trimmed) return null;
 
-  // Public asset path (e.g. /venues/raleigh-convention-center/ballroom-level.webp)
+  // Public asset path (e.g. /venues/orbital-assembly-hall/loft.svg)
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
       throw new HttpUrlValidationError(

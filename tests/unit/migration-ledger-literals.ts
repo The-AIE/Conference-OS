@@ -4,11 +4,11 @@
  *
  * Checked-in migration ledger literals for issue #380.
  *
- * ata-events-site source commit: 5c02f03ab107fa3ba3097669a09fcc5c030f8d93
+ * Pinned-install source commit: 5c02f03ab107fa3ba3097669a09fcc5c030f8d93
  * Generated from that commit, not from a working tree:
- *   git -C /home/fleet/Code/ata-events-site ls-tree -r --name-only \
+ *   git -C "$INSTALL_CHECKOUT" ls-tree -r --name-only \
  *     5c02f03ab107fa3ba3097669a09fcc5c030f8d93 prisma/migrations
- *   git -C /home/fleet/Code/ata-events-site cat-file blob \
+ *   git -C "$INSTALL_CHECKOUT" cat-file blob \
  *     5c02f03ab107fa3ba3097669a09fcc5c030f8d93:prisma/migrations/<name>/migration.sql
  * sha256 is the hash of those exact bytes.
  * This repository's directory list was read with readdir at generation
@@ -544,4 +544,10 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261127132350_dsar_coverage_indexes_6",
   "20261127191001_dsar_receipt_tokens_1",
   "20261127191002_dsar_receipt_tokens_2",
+  "20261201075139_dsar_copied_identity_parent_indexes_1",
+  "20261201075140_dsar_copied_identity_parent_indexes_2",
+  "20261201075141_dsar_copied_identity_parent_indexes_3",
+  "20261201144023_dsar_copied_identity_parent_indexes_4",
+  "20261201144024_dsar_copied_identity_parent_indexes_5",
+  "20261201144025_dsar_copied_identity_parent_indexes_6",
 ] as const;

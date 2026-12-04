@@ -363,7 +363,7 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
     const url = "postgresql://user:s3cret-token@ep-example.neon.tech/neondb?sslmode=require";
     class FakeClient {
       constructor(config) {
-        assert.deepEqual(config.ssl, { rejectUnauthorized: false });
+        assert.deepEqual(config.ssl, { rejectUnauthorized: true });
       }
       async connect() {
         throw new Error("connect failed for password=s3cret-token");
@@ -380,4 +380,91 @@ describe("migration ledger renames", { concurrency: 1 }, () => {
       }
     );
   });
+
+  for (const [code, safeCode] of [
+    ["CERT_REVOKED", "DATABASE_TLS"],
+    ["ERR_TLS_UNKNOWN", "DATABASE_TLS"],
+    ["ERR_SSL_TLSV1_ALERT_UNKNOWN_CA", "DATABASE_TLS"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "ERR_TLS_CERT_ALTNAME_INVALID"],
+  ]) {
+    it(`preserves the single sanitized connect failure for ${code}`, async () => {
+      const url = new URL("postgresql://database.example/app");
+      url.username = encodeURIComponent("reader@:/%25");
+      url.password = encodeURIComponent("fixture@:/%40");
+      let ended = false;
+      class RefusingClient {
+        async connect() {
+          throw Object.assign(new Error(`${url} private certificate identity`), {
+            code, cert: { raw: "private certificate bytes" },
+            host: url.hostname, detail: "private query value",
+          });
+        }
+        async query() { assert.fail("connect failure must prevent ledger work"); }
+        async end() { ended = true; }
+      }
+      await assert.rejects(
+        connectAndApplyLedgerRenames(url.toString(), { Client: RefusingClient }),
+        error => {
+          const message = `Database maintenance connection failed (tls; ${safeCode}).`;
+          assert.equal(error.message, `Migration ledger rename preflight failed: ${message}`);
+          assert.equal(error.cause.category, "tls");
+          assert.equal(error.cause.code, safeCode);
+          assert.equal(error.cause.message, message);
+          assert.equal(error.cause.cause.category, "tls");
+          assert.equal(error.cause.cause.code, safeCode);
+          assert.equal(error.cause.cause.message, "Database connection tls.");
+          assert.equal(error.cause.cause.cause, undefined);
+          for (const diagnostic of [error, error.cause, error.cause.cause]) {
+            for (const key of ["cert", "host", "detail"]) assert.equal(Object.hasOwn(diagnostic, key), false);
+          }
+          return true;
+        }
+      );
+      assert.equal(ended, true);
+    });
+  }
+
+  for (const failure of ["ledger refusal", "SQL failure", "undefined SQL failure"]) {
+    it(`redacts the outer ${failure} without a connection cause`, async () => {
+      const url = new URL("postgresql://database.example/app");
+      const username = "reader@:/%25", password = "fixture@:/%40";
+      url.username = encodeURIComponent(username); url.password = encodeURIComponent(password);
+      const original = [row("old", INTEREST.from, "one"), row("new", INTEREST.to, "one")];
+      const ledger = createLedgerClient({ rows: original });
+      let ended = false;
+      class FailingClient {
+        async connect() {}
+        async query(sql, params) {
+          if (failure === "undefined SQL failure" && sql.includes("FOR UPDATE")) return Promise.reject();
+          if (failure === "SQL failure" && sql.includes("FOR UPDATE")) {
+            throw Object.assign(new Error(`SQL failed for ${url}; ${username}; ${password}; ${url.username}; ${url.password}`), {
+              code: "23505", detail: "private query value",
+            });
+          }
+          return ledger.query(sql, params);
+        }
+        async end() { ended = true; }
+      }
+      await assert.rejects(
+        connectAndApplyLedgerRenames(url.toString(), { Client: FailingClient }),
+        error => {
+          assert.equal(Object.hasOwn(error, "cause"), false);
+          if (failure === "SQL failure") {
+            assert.equal(error.message, "Migration ledger rename preflight failed: SQL failed for [REDACTED_DATABASE_URL]; [REDACTED]; [REDACTED]; [REDACTED]; [REDACTED]");
+          } else if (failure === "undefined SQL failure") {
+            assert.equal(error.message, "Migration ledger rename preflight failed: undefined");
+          } else {
+            assert.match(error.message, /^Migration ledger rename preflight failed: Refusing to rename/);
+            assert.match(error.message, /both names are already recorded/);
+          }
+          assert.equal(Object.hasOwn(error, "detail"), false);
+          return true;
+        }
+      );
+      assert.equal(ended, true);
+      assert.equal(ledger.transactionOpen(), false);
+      assert.deepEqual(ledger.visibleRows(), original);
+      assert.equal(ledger.queries.at(-1).sql, "ROLLBACK");
+    });
+  }
 });

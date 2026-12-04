@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import type { Event, TicketType } from '@prisma/client';
+import type { EventStatus } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
@@ -64,10 +65,29 @@ export function buildPaidCheckoutHref(
   return `/api/checkout?${qs.toString()}`;
 }
 
+export interface RegisterEventDTO {
+  id: string;
+  slug: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+  timezone: string;
+  status: EventStatus;
+}
+
+interface RegisterTicketDTO {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  quantity: number;
+  publishRemainingCount: boolean;
+}
+
 interface RegisterClientProps {
-  event: Event;
+  event: RegisterEventDTO;
   ticketTypes: Array<
-    TicketType & {
+    RegisterTicketDTO & {
       sold: number;
       held: number;
       remaining: number;
@@ -287,7 +307,8 @@ export default function RegisterClient({
         setSuccessMessage('Registration confirmed! Redirecting...');
         const confirmed = result.data;
         setTimeout(() => {
-          router.push(
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- confirmation capabilities require a fresh document
+          window.location.assign(
             postRegistrationPath({
               eventSlug: event.slug,
               confirmationToken: confirmed.confirmationToken ?? null,
@@ -799,7 +820,7 @@ export default function RegisterClient({
             <div className="space-y-4 rounded-lg border border-gray-200 p-4">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Billing details</h2>
-                <p className="text-sm text-gray-600">Your ticket is held until the invoice due date (30 days).</p>
+                <p className="text-sm text-gray-600">{UNPAID_ORDER_HOLD_NOTICE}</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>

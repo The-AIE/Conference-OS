@@ -216,12 +216,10 @@ the checkout test to Stripe.
   trailing trivia. The shared normalizer parses once and compares each directive's
   verbatim text, token position and line attachment. Regression and mutation
   coverage lives in `scripts/source-comment-directive-guard.test.mjs`.
-  Four exact DSAR comments are temporarily listed in `DSAR_HISTORY_BASELINE`:
-  `src/inngest/data-subject-request-watchdog.ts:6,100`,
-  `src/lib/data-subject-rights/subject.ts:75`, and
-  `src/lib/data-subject-rights/index.ts:6`. The coordinator's follow-up belongs
-  to the #409 stack; #413 remains open. The exception matches file, line, and
-  complete comment text, so edits or additional history are not exempt.
+  `DSAR_HISTORY_BASELINE` is empty. Negative tests require all four retired
+  DSAR comment exceptions to remain ineligible for exemption by exact text,
+  path, and line. The CLI test rejects the retired watchdog review narration.
+  All comments undergo the normal history checks.
 
 ### Where CI runs each layer
 
@@ -483,3 +481,27 @@ once. That coverage landed in #1725.
 | `src/inngest/hotel-deadline-reminders.ts` | N/A | One calendar-day match plus per-recipient `sendEmail` idempotency key; naturally no double-send. |
 | `src/inngest/session-reminders.ts` | N/A | One signup per function run; Inngest memoizes completed channel steps. |
 | `src/inngest/project-task-reminders.ts` | partial — catch-path release yes; process-death-before-catch no | Catch-path (`notify` throw restores `lastRemindedAt` from the stateful row; a retry sends once) is `tests/unit/project-task-reminders-scan.test.ts`. A true process death between the claim commit (~197–213) and the try/catch (~223–255) is not released. Inngest memoizes `stamp-now` (~271), so a retry with the same `now` is skipped by `maySendProjectReminder` until the next classification window. Tracked as #1755. |
+
+## Subject-export PostgreSQL proof
+
+`COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts tests/integration/data-subject-export.test.ts --reporter=verbose`
+runs the public exporter against migrated PostgreSQL with a one-connection application pool and a separate control connection. The existing CI `integration` job discovers this suite; it is not a standalone script excluded from Vitest. The shared harness creates a disposable loopback server without reading ambient database URLs; the suite creates `dsar_coverage_proof` on that server and validates it with `proofTarget` before migration. The harness requires `pg_config` on `PATH` and resolves `initdb`, `pg_ctl`, and `postgres` from its reported binary directory; CI installs PostgreSQL 16, but the harness does not enforce a major version.
+
+The database proof covers direct email, verified account, owned-parent, outgoing-edge, ordinary actor and historical receipt paths with synthetic rows. It compares exact per-model counts, JSON/CSV output, stored source rows and new keyed receipts, repeats the export, and commits a transfer plus insertion between snapshot discovery and hydration. It also checks live DSAR index validity/definitions and both natural and forced index plans on an analyzed newsletter table. The unit parity suite exercises all 52 personal model policies; the PostgreSQL proof uses representative models and does not claim every model or database locale was tested. The identity provider is substituted with fixed verified account evidence; provider networking is outside this proof.
+
+Foreign rows and strict/shared fields must not contribute foreign identifiers. Subject-authored text and JSON follow the declared verbatim policy, so the tests do not establish universal absence of third-party details from authored content. The artifact and operator guide disclose this limit.
+
+### Local production servers (#534)
+
+`npm start` / `next start` and `node verification/cli.mjs launch` require valid `SECRETS_ENCRYPTION_KEY`
+and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` before build and start. Playwright has no `webServer`;
+start the server before `npm run test:e2e`. For a disposable local database only, in the same shell:
+```bash
+export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export NEXTAUTH_SECRET="$(openssl rand -base64 32)"
+npm run build
+npm start
+```
+
+Existing encrypted data requires its original key; the verification launcher inherits configured values.
+`scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.

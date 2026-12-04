@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { UNPAID_ORDER_HOLD_MS } from '@/lib/ticketing/inventory-policy';
 import { createLogger } from "@/lib/logger";
 import { applyDiscountCents } from '@/lib/ticket-price';
 import { prisma } from '@/lib/db';
@@ -527,8 +528,8 @@ export async function createRegistration(
       }
     }
 
-    // Store contact verification tokens even when delivery providers are unconfigured. Verification
-    // send failures must not invalidate completed registration.
+    // Attempt contact verification; the service records unavailable issuance without identifiers.
+    // Verification failures must not invalidate completed registration.
     try {
       await issueAndSendContactVerification({
         registrationId: registration.id,
@@ -571,7 +572,7 @@ export async function createRegistration(
     });
     const confirmationToken =
       eventSlugRow?.slug
-        ? issueConfirmationToken(registration.id, eventSlugRow.slug)
+        ? issueConfirmationToken(registration.id, eventSlugRow.slug, undefined, undefined, undefined, registration.transferCount)
         : null;
 
     if (confirmationToken) {
@@ -605,7 +606,7 @@ export async function createRegistration(
         confirmationToken,
         // Offer the account-scoped karma step only to signed-in registrants. For anonymous registrants,
         // postRegistrationPath goes straight to confirmation when a token was issued; without one it uses
-        // the karma route so the server can sign the confirmation URL.
+        // the karma route; confirmation still requires the owner when there is no capability.
         offerKarmaStep: currentUser !== null,
       },
     };
@@ -740,6 +741,7 @@ export async function requestInvoiceRegistration(
     const termsRequestMeta = await resolveTermsRequestMeta();
 
     const create = () => runInventoryTransaction(async (tx) => {
+      const now = new Date();
       // Recheck requestKey replay inside the transaction before duplicate-registration detection. A
       // concurrent retry may have committed since the earlier lookup.
       const replay = await findInvoiceReplay(tx, input.requestKey, input.eventId);
@@ -819,7 +821,7 @@ export async function requestInvoiceRegistration(
           ...identity,
           ...attribution,
           status: 'PENDING',
-          inventoryExpiresAt: dueAt,
+          inventoryExpiresAt: new Date(now.getTime() + UNPAID_ORDER_HOLD_MS),
         },
       });
       if (validation.values.length > 0) {

@@ -11,7 +11,7 @@ import {
   pathsFromDiffNameStatus,
 } from "../../scripts/agent-quality-sensors-lib.mjs";
 
-const REPOSITORY = "mrhinkle/conference-os";
+const REPOSITORY = "The-AIE/Conference-OS";
 const GUARD_FILE = "scripts/database-env-guard.mjs";
 const SRC_GUARD = "src/lib/demo-mode-guard.ts";
 const NAMED_TEST = "tests/unit/database-env-guard.test.ts";
@@ -132,7 +132,7 @@ describe("mutation-proof sensor (#1485)", () => {
 
   it("accepts a repository issue URL in place of #N", () => {
     const result = analyze(
-      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} https://github.com/mrhinkle/conference-os/issues/1485`,
+      `- Mutation-proof: inverted predicate never failed -> ${NAMED_TEST} https://github.com/The-AIE/Conference-OS/issues/1485`,
       [GUARD_FILE, NAMED_TEST]
     );
     expect(result.passed).toBe(true);
@@ -231,6 +231,9 @@ describe("isGuardSensorFile", () => {
 
   it("matches the explicit enforcement-chain paths", () => {
     expect([...MUTATION_PROOF_ENFORCEMENT_PATHS]).toEqual([
+      "scripts/lib/operator-identifiers.mjs",
+      "scripts/check-middleware-split.mjs",
+      "src/lib/marketing-consent-contract.ts",
       "scripts/agent-mutation-proof.mjs",
       "scripts/agent-quality-sensors-lib.mjs",
       ".github/workflows/agent-quality-sensors.yml",
@@ -263,5 +266,21 @@ describe("isGuardSensorFile", () => {
       isGuardSensorFile(".github/workflows/other-quality-sensors.yml")
     ).toBe(false);
     expect(isGuardSensorFile("scripts/other-mutation-proof.mjs")).toBe(false);
+  });
+
+  it("classifies only the exact operator identifier loader path", () => {
+    expect(isGuardSensorFile("scripts/lib/operator-identifiers.mjs")).toBe(true);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers.mjs.bak")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers.test.mjs")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("scripts/lib/operator-identifiers/loader.mjs")
+    ).toBe(false);
+    expect(
+      isGuardSensorFile("other/scripts/lib/operator-identifiers.mjs")
+    ).toBe(false);
   });
 });

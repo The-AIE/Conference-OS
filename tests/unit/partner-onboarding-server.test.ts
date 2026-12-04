@@ -59,7 +59,7 @@ function memoryPorts(opts?: {
   const ports: PartnerOnboardingPorts = {
     now: () => now,
     isEnabled: () => true,
-    origin: () => "https://demo.conferenceos.io",
+    origin: () => "https://app.example.invalid",
     clerk: {
       async findUserByEmail(email) {
         return opts?.existingClerkUser?.email === email

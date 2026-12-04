@@ -12,13 +12,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type React from "react";
-import { createElement, type ReactNode } from "react";
+/** @vitest-environment jsdom */
+import { act, createElement, useState, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { ClerkContextProvider, useUser } from "@clerk/shared/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   headersGet: vi.fn(),
   clerkWrapperProps: [] as Array<Record<string, unknown>>,
+  profile: null as { id: string } | null,
 }));
 
 vi.mock("next/font/google", () => {
@@ -61,7 +65,7 @@ vi.mock("@/components/clerk-provider-wrapper", () => ({
   }) => {
     const { children, ...rest } = props;
     mocks.clerkWrapperProps.push(rest);
-    return createElement("div", { "data-clerk-wrapper": "1" }, children);
+    return createElement(ClerkContextProvider, { initialState: { user: mocks.profile }, clerk: { loaded: true, user: mocks.profile, addListener: () => () => {} } } as never, children);
   },
 }));
 vi.mock("@/components/demo-discovery", () => ({
@@ -79,7 +83,7 @@ vi.mock("@/components/sticky-countdown-bar", () => ({
 vi.mock("@/components/qa-walkthrough-panel", () => ({
   QaWalkthroughPanel: () => null,
 }));
-vi.mock("sonner", () => ({ Toaster: () => null }));
+vi.mock("sonner", () => ({ Toaster: () => createElement("div", { "data-toasts": "1" }) }));
 // Suspense needs a real child; keep it simple for static markup.
 vi.mock("react", async () => {
   const actual = (await vi.importActual("react")) as typeof React;
@@ -90,6 +94,8 @@ vi.mock("react", async () => {
   };
 });
 vi.mock("../../src/app/globals.css", () => ({}));
+vi.mock("@/lib/demo-mode-session-server", () => ({ readDemoSessionCookies: vi.fn(async () => ({ active: false, eventSlug: null })) }));
+import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
 
 import RootLayout from "../../src/app/layout";
 import { CSP_NONCE_HEADER } from "../../src/lib/security-headers";
@@ -103,9 +109,23 @@ async function renderRootLayout(children: ReactNode = "page") {
 }
 
 describe("root layout Clerk nonce plumbing (#1166)", () => {
+  it.each(['/events/gated/confirmation', '/events/gated/access', '/reports/issued'])('keeps Clerk context on client navigation from %s without loading private chrome (#528)', async (pathname) => {
+    mocks.headersGet.mockImplementation((name: string) => name === 'x-event-shell' ? 'minimal' : name === 'x-pathname' ? pathname : name === CSP_NONCE_HEADER ? 'navigation-nonce' : null);
+    function Schedule() { const { isSignedIn } = useUser(); return createElement('p', null, `Schedule: ${isSignedIn ? 'signed in' : 'signed out'}`); }
+    function Navigation() {
+      const [schedule, navigate] = useState(false); return schedule ? createElement(Schedule) : createElement('a', { href: '/events/gated/schedule', onClick: (event: React.MouseEvent) => { event.preventDefault(); navigate(true); } }, 'View Schedule');
+    }
+    const tree = await RootLayout({ children: createElement(Navigation) }); const container = document.createElement('div'); const mounted = createRoot(container); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    try { await act(async () => mounted.render(tree.props.children.props.children));
+      expect(container.innerHTML).toBe('<a href="/events/gated/schedule">View Schedule</a>');
+      await act(async () => container.querySelector('a')!.click());
+      expect(container.textContent).toBe('Schedule: signed out'); expect(mocks.clerkWrapperProps).toEqual([{ nonce: 'navigation-nonce' }]); expect(readDemoSessionCookies).not.toHaveBeenCalled();
+    } finally { await act(async () => mounted.unmount()); }
+  });
   beforeEach(() => {
-    mocks.headersGet.mockReset();
+    mocks.headersGet.mockReset(); vi.mocked(readDemoSessionCookies).mockClear();
     mocks.clerkWrapperProps.length = 0;
+    mocks.profile = null;
   });
 
   it("source reads CSP_NONCE_HEADER and passes nonce to ClerkProviderWrapper", () => {
@@ -154,4 +174,20 @@ describe("root layout Clerk nonce plumbing (#1166)", () => {
     expect(mocks.clerkWrapperProps[0].nonce).toBeUndefined();
     expect(mocks.clerkWrapperProps[0]).not.toHaveProperty("nonce");
   });
+});
+
+it('ordinary group registration retains the root error boundary and toasts (#528)', async () => {
+  mocks.headersGet.mockImplementation((name: string) => name === 'x-pathname' ? '/events/gated/register/group' : null);
+  const html = await renderRootLayout();
+  expect(html).toContain('data-error-boundary="1"'); expect(html).toContain('data-toasts="1"');
+});
+
+it.each(['full', 'minimal'])('retains the same signed-in profile in the %s registration shell (#528)', async (shell) => {
+  mocks.profile = { id: 'same-profile' };
+  mocks.headersGet.mockImplementation((name: string) => name === 'x-event-shell' ? shell : name === 'x-pathname' ? '/events/gated/register/group' : null);
+  function Profile() {
+    const { user } = useUser();
+    return createElement('p', null, user?.id ?? 'anonymous');
+  }
+  expect(await renderRootLayout(createElement(Profile))).toContain('same-profile');
 });

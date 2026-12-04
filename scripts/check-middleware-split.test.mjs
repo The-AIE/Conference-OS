@@ -4,13 +4,69 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { isGuardSensorFile } from "./agent-quality-sensors-lib.mjs";
 import { evaluateSources } from "./check-middleware-split.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+test("only the exact OAuth pathname additions to both CSP declarations are accepted (#518)", () => {
+  // Literal pre-change declarations keep the test valid after #518 merges.
+  const before = `
+const REQUEST_ID_HEADER = "x-request-id";
+function nextWithCsp(req: NextRequest): NextResponse {
+  const nonce = createCspNonce();
+  const csp = buildContentSecurityPolicy({ nonce });
+  const requestId = resolveRequestId(req);
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set(CSP_NONCE_HEADER, nonce);
+  // Next reads CSP from the request during render to attach nonces.
+  requestHeaders.set("Content-Security-Policy", csp);
+  requestHeaders.set(REQUEST_ID_HEADER, requestId);
+  // Expose the pathname to server layouts that enforce route-aware access gates.
+  requestHeaders.set("x-pathname", req.nextUrl.pathname);
+
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
+  response.headers.set("Content-Security-Policy", csp);
+  return withRequestId(response, requestId);
+}
+
+/** Attach the same CSP policy to redirects / non-next responses. */
+function withCspHeader(response: NextResponse, req: NextRequest): NextResponse {
+  // Prefer reusing a nonce already minted on this request if present.
+  const existing = req.headers.get(CSP_NONCE_HEADER);
+  const nonce = existing && existing.length > 0 ? existing : createCspNonce();
+  response.headers.set(
+    "Content-Security-Policy",
+    buildContentSecurityPolicy({ nonce }),
+  );
+  return withRequestId(response, resolveRequestId(req));
+}
+`;
+  const after = before.replaceAll(
+    "buildContentSecurityPolicy({ nonce })",
+    "buildContentSecurityPolicy({ nonce, pathname: req.nextUrl.pathname })",
+  );
+  assert.notEqual(before, after);
+  const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/request-id.ts", source }]);
+  assert.equal(evaluate(after).status, "ok");
+  for (const changed of [
+    after.replaceAll("pathname: req.nextUrl.pathname", "pathname: req.nextUrl.pathname + '/extra'"),
+    after.replaceAll("{ nonce, pathname:", "{ pathname:"),
+    after.replace('requestHeaders.set("x-pathname", req.nextUrl.pathname);', ""),
+    after.replace("return withRequestId(response, resolveRequestId(req));", "return response;"),
+    after.replace('const REQUEST_ID_HEADER = "x-request-id";', 'const REQUEST_ID_HEADER = "x-other-id";'),
+    after + "\nfunction extra() {}\n",
+  ]) assert.equal(evaluate(changed).status, "mismatch", changed);
+  // An exception is a specific before/after pair, never a waiver by declaration name.
+  assert.equal(evaluate(after, before.replace("const nonce = createCspNonce();", 'const nonce = "fixed";')).status, "mismatch");
+});
 
 test("identical declarations pass, including trailing whitespace and CRLF", () => {
   const base = "export function alpha() {\n  return 1;  \r\n}\r\n";
@@ -144,12 +200,11 @@ if (isClerkConfigured) {
   assert.ok(edited.problems.some((problem) => problem.includes("if:isClerkConfigured")));
 });
 
-// The commit the middleware split (#373 / PR #376) was cut from. Pinned: after
-// the split merged, a later merge-base holds the split file itself.
-const SPLIT_BASE_SHA = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
+// The review base includes the middleware's already-split modules.
+const BASE_SHA = execFileSync("git", ["rev-parse", "origin/main"], { cwd: root, encoding: "utf8" }).trim();
 
-test("the repo tree matches the pre-split middleware declarations", () => {
-  const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs", "--base", SPLIT_BASE_SHA], {
+test("the repo tree matches origin/main middleware declarations plus exact approved edits", () => {
+  const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs", "--base", BASE_SHA], {
     cwd: root,
     encoding: "utf8",
   });
@@ -169,6 +224,51 @@ test("the repo tree matches the pre-split middleware declarations", () => {
   assert.equal(new Set(names).size, count);
 });
 
+test("event access accepts only the exact declaration changes and required addition (#528)", () => {
+  const basePaths = ["src/middleware.ts", ...execFileSync("git", ["ls-tree", "-r", "--name-only", "origin/main", "src/lib/middleware"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter((name) => name.endsWith(".ts"))];
+  const base = basePaths.map((name) => execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" })).join("\n");
+  const files = ["src/middleware.ts", ...readdirSync(path.join(root, "src/lib/middleware")).filter((name) => name.endsWith(".ts")).map((name) => `src/lib/middleware/${name}`)]
+    .map((name) => ({ name, source: readFileSync(path.join(root, name), "utf8") }));
+  assert.equal(evaluateSources(base, files).status, "ok");
+  assert.equal(evaluateSources(files.map((file) => file.source).join("\n"), files).status, "ok", "post-merge baseline");
+  for (const [name, before, after] of [
+    ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);", "if (false) return withCspHeader(eventAccessResponse, req);"],
+    ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);", "if (false) return withCspHeader(eventAccessResponse, request);"],
+    ["src/middleware.ts", "await auth.protect({", "await auth({"],
+    ["src/middleware.ts", "if (!isProtectedRouteFallback(req.nextUrl.pathname))", "if (true)"],
+    ["src/middleware.ts", "await handleEmbedRoute(req)", "null"],
+    ["src/middleware.ts", "await rewriteCustomDomainHost(req)", "null"],
+    ["src/middleware.ts", 'if (clerkMw) {', 'if (clerkMw) { await handleEmbedRoute(req);'],
+    ["src/middleware.ts", 'runtime: "nodejs"', 'runtime: "edge"'],
+    ["src/middleware.ts", '"/events/:path*",', ''],
+    ["src/lib/middleware/custom-domain.ts", "if (accessResponse) return withCspHeader(accessResponse, req);", "if (false) return withCspHeader(accessResponse, req);"],
+    ...[["if (!slug) return withCspHeader(new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } }), req);", "if (!slug) return null;"], ["status: 404", "status: 200"], ["'private, no-store'", "'public, max-age=60'"]].map(([before, after]) => ["src/lib/middleware/custom-domain.ts", before, after]),
+    ["src/lib/middleware/event-access.ts", "req.headers.set('x-event-shell', 'full')", "req.headers.set('x-event-shell', 'minimal')"],
+    ["src/lib/middleware/event-access.ts", "const capability = await hasEventTicketAccess(req, slug, pathname)", "const capability = true"],
+    ["src/lib/middleware/event-access.ts", "if (access.ok ||", "if (true ||"],
+    ["src/lib/middleware/event-access.ts", "['next-router-state-tree', 'next-router-prefetch', 'next-router-segment-prefetch']", "['next-router-state-tree']"],
+    ["src/lib/middleware/event-access.ts", " || eventTicketPath(pathname, match?.[1] ?? slug) || eventCapabilityRoute(pathname)", ""],
+    ["src/lib/middleware/event-access.ts", "req.headers.get('sec-fetch-dest') === 'empty'", "false"],
+    ["src/lib/middleware/event-access.ts", "req.headers.get('sec-fetch-mode') !== 'navigate'", "true"],
+    ["src/lib/middleware/event-access.ts", "req.method === 'GET'", "req.method === 'POST'"],
+    ["src/lib/middleware/event-access.ts", "'Content-Type': 'text/html'", "'Content-Type': 'text/x-component'"],
+    ["src/lib/middleware/event-access.ts", "export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {", "export const enforceEventAccess = async (req: NextRequest, pathname = req.nextUrl.pathname) => {"],
+  ]) {
+    const file = files.find((file) => file.name === name);
+    assert.ok(file.source.includes(before), before);
+    const changed = files.map((file) => file.name === name ? { ...file, source: file.source.replace(before, after) } : file);
+    assert.equal(evaluateSources(base, changed).status, "mismatch", before);
+  }
+  assert.equal(evaluateSources(base, files.filter((file) => !file.name.endsWith("/event-access.ts"))).status, "mismatch");
+  const addition = files.find((file) => file.name.endsWith("/event-access.ts"));
+  assert.equal(evaluateSources(base, files.map((file) => file === addition ? { ...file, name: "moved.ts" } : file)).status, "mismatch");
+  assert.equal(evaluateSources(base, [...files, addition]).status, "mismatch");
+  assert.equal(evaluateSources(base, files.map((file) => file === addition ? { ...file, source: file.source.replace("function enforceEventAccess", "function renamedEventAccess") } : file)).status, "mismatch");
+  assert.equal(evaluateSources(base, [...files, { name: "extra.ts", source: "function extra() {}" }]).status, "mismatch");
+  assert.ok(base.includes("await handleEmbedRoute(req)"));
+  assert.equal(evaluateSources(base.replace("await handleEmbedRoute(req)", "await handleEmbedRoute(other)"), files).status, "mismatch");
+});
+
 
 test("moved declarations preserve every eslint and TypeScript directive verbatim", () => {
   for (const directive of ["// eslint-disable-next-line no-console -- reason", "/* eslint-disable no-console */", "// eslint-disable-line no-console", "/* eslint-enable no-console */", "// @ts-ignore -- reason", "// @ts-expect-error -- reason", "// @ts-check", "// @ts-nocheck"]) {
@@ -178,5 +278,89 @@ test("moved declarations preserve every eslint and TypeScript directive verbatim
     assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: plain }]).status, "mismatch", `removed ${directive}`);
     assert.equal(evaluateSources(plain, [{ name: "part.ts", source: guarded }]).status, "mismatch", `added ${directive}`);
     if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
+  }
+});
+
+// Literal declarations keep this exact-pair proof stable after #529 merges.
+test("only the exact consent-gated attribution declaration is accepted (#529)", () => {
+  const before = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
+  // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
+  // event visits would force private/no-store responses and prevent public HTML cache hits.
+  if (!hasUtmTouch(currentTouch) && !refCode) return response;
+
+  const cookieOptions = {
+    httpOnly: true,
+    maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
+    path: "/",
+    sameSite: "lax" as const,
+    secure: req.nextUrl.protocol === "https:",
+  };
+  const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+  if (!visitorId) {
+    response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {
+      ...cookieOptions,
+      maxAge: 365 * 24 * 60 * 60,
+    });
+  }
+
+  if (hasUtmTouch(currentTouch)) {
+    const firstTouch =
+      decodeUtmTouch(req.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+      currentTouch;
+    response.cookies.set(
+      ATTRIBUTION_FIRST_COOKIE,
+      encodeUtmTouch(firstTouch),
+      cookieOptions,
+    );
+    response.cookies.set(
+      ATTRIBUTION_LAST_COOKIE,
+      encodeUtmTouch(currentTouch),
+      cookieOptions,
+    );
+  }
+
+  // Persist inbound referral codes for conversion attribution. Count clicks in page/server helpers
+  // because middleware does not access the database.
+  if (refCode) {
+    response.cookies.set(REFERRAL_COOKIE, refCode, {
+      ...cookieOptions,
+      maxAge: REFERRAL_COOKIE_MAX_AGE,
+    });
+  }
+
+  return response;
+}`;
+  const after = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  if (parseMarketingConsent(req.headers.get("cookie")) === "denied") {
+    expireTrackingCookies(req, response);
+  }
+  // /api/track owns attribution writes, including acceptance on the landing page.
+  return response;
+}`;
+  const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/attribution.ts", source }]);
+  assert.equal(evaluate(after).status, "ok");
+  for (const changed of [
+    after.replace('parseMarketingConsent(req.headers.get("cookie"))', '"granted"'),
+    after.replace('req.headers.get("cookie")', '(name) => req.cookies.get(name)?.value'),
+    after.replace("expireTrackingCookies(req, response)", "void 0"),
+    after.replace('=== "denied"', '!== "granted"'),
+    after + "\nfunction extra() {}\n",
+    after + "\n" + after,
+  ]) {
+    assert.notEqual(changed, after);
+    assert.equal(evaluate(changed).status, "mismatch", changed);
+  }
+  const wrongBase = before.replace('crypto.randomUUID()', '"fixed"');
+  assert.notEqual(wrongBase, before);
+  assert.equal(evaluate(after, wrongBase).status, "mismatch");
+});
+
+test("mutation proof recognizes only the exact middleware declaration guard path (#529)", () => {
+  assert.equal(isGuardSensorFile("scripts/check-middleware-split.mjs"), true);
+  assert.equal(isGuardSensorFile("src/lib/marketing-consent-contract.ts"), true);
+  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs", "src/lib/marketing-attribution.ts", "src/lib/marketing-consent.ts", "src/lib/marketing-consent-contract-extra.ts", "src/lib/marketing-consent-contract.test.ts", "src/lib/marketing-attribution-extra.ts", "src/lib/marketing-attribution.test.ts"]) {
+    assert.equal(isGuardSensorFile(path), false, path);
   }
 });

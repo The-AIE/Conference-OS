@@ -15,16 +15,16 @@ export type ExportIdentity = {
   readonly phones: readonly string[];
   readonly clerkUserIds: readonly string[];
 };
-/** Caller-verified ownership; parent ownership must trace to email or Clerk id. */
+/** Caller-verified ownership; actor, receipt and unverified-parent proofs cannot grant authored text. */
 export type ExportProvenance = {
   readonly rowCreatedAt?: Date | null;
 } & (
   | { readonly by: "parent"; readonly parentTransferredAt: Date | null }
-  | { readonly by: "email" | "clerk" | "phone-only"; readonly parentTransferredAt?: Date | null }
+  | { readonly by: "email" | "clerk" | "phone-only" | "actor" | "receipt" | "unverified-parent"; readonly parentTransferredAt?: Date | null }
 );
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
-  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. TicketOrder requires a matching purchaser or billing email regardless of provenance. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
+  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Rows with a createdAt field are rejected if provenance omits its creation time or supplies a different time. Phone-only matches and rows created at or before a parent transfer use the strict allowlist for those fields. Rows without a createdAt field and without provenance creation time also use that strict allowlist after a parent transfer. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. TicketOrder requires a matching purchaser or billing email regardless of provenance. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
 ]);
 const REDACTED = "[redacted]";
 function invalid(): never { throw new Error("EXPORT_PROJECTION_INVALID"); }
@@ -93,7 +93,7 @@ function restrictOwnership(provenance: ExportProvenance): boolean {
   if (!provenance || typeof provenance !== "object") invalid();
   const props = descriptors(provenance);
   const by = props.by?.value;
-  if (!["email", "clerk", "parent", "phone-only"].includes(by) ||
+  if (!["email", "clerk", "parent", "phone-only", "actor", "receipt", "unverified-parent"].includes(by) ||
       Object.keys(props).some(key => !["by", "parentTransferredAt", "rowCreatedAt"].includes(key))) invalid();
   const transferred = props.parentTransferredAt?.value;
   const created = props.rowCreatedAt?.value;
@@ -102,7 +102,8 @@ function restrictOwnership(provenance: ExportProvenance): boolean {
     if (date != null && (!(date instanceof Date) || Object.getPrototypeOf(date) !== Date.prototype ||
         Reflect.ownKeys(date).length || !Number.isFinite(date.getTime()))) invalid();
   }
-  return by === "phone-only" || (transferred != null && (created == null || created <= transferred));
+  return ["phone-only", "actor", "receipt", "unverified-parent"].includes(by) ||
+    (transferred != null && (created == null || created <= transferred));
 }
 function contextValue(key: string | undefined, value: string): string | undefined {
   // No arbitrary string is accepted as an enum solely because of its key. The
@@ -160,10 +161,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
   if (value === null && nullable) return kind === "json" && !emitVerbatim ? REDACTED : null;
   if (kind === "answer") {
     if (value === undefined) invalid();
-    let opened: unknown;
-    try { opened = isSealedJsonField(value) ? openRegistrationAnswerValue(value) : value; }
-    catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
-    return jsonValue(opened, identity, limits, 0, undefined, emitVerbatim);
+    return jsonValue(value, identity, limits, 0, undefined, emitVerbatim);
   }
   if (kind === "json" || kind === "strings") {
     if (kind === "strings") {
@@ -227,6 +225,9 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   const fixed = identitySnapshot(identity);
   const props = descriptors(row);
   if (policy.exportFields.some(field => !Object.hasOwn(props, field))) invalid();
+  if (Object.hasOwn(props, "createdAt") &&
+      (provenance.rowCreatedAt == null || !(props.createdAt.value instanceof Date) ||
+       props.createdAt.value.getTime() !== provenance.rowCreatedAt.getTime())) invalid();
   const partyMatches = (field: string) => typeof props[field]?.value === "string" &&
     emailValueMatches(normalizeSubjectEmail(props[field]!.value), fixed.emails);
   if (model === "TicketOrder" && !partyMatches("purchaserEmail") && !partyMatches("billingEmail")) invalid();
@@ -237,6 +238,11 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
     const authored = typeof declared === "object" && "authored" in declared;
     const treatment = authored && (restricted || (declared.ownerEmailField !== undefined && !partyMatches(declared.ownerEmailField)))
       ? { ...declared, authored: "other" as const } : declared;
-    return [field, fieldValue(props[field]!.value, treatment, fixed, rowNumber, limits)];
+    let value = props[field]!.value;
+    if (model === 'RegistrationAnswer' && field === 'value') {
+      try { value = openRegistrationAnswerValue(value, { registrationId: String(row.registrationId ?? ''), questionId: String(row.questionId ?? '') }); }
+      catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
+    }
+    return [field, fieldValue(value, treatment, fixed, rowNumber, limits)];
   }));
 }

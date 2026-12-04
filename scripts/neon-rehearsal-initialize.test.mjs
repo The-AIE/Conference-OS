@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import "../tests/fixtures/operator-identifiers.mjs";
+
 /**
  * Initializer identity, replay ordering, and ledger checks.
  * Git HEAD and extractDatabaseConnectionTargets are the real ones.
@@ -340,7 +342,7 @@ test("reset, bidirectional ledger, and drift run in order and failures do not su
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       migrationsDir,
     };
 
@@ -557,7 +559,7 @@ test("default drift subprocess accepts Prisma 7.10.1 empty-migration stdout and 
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       migrationsDir,
       trustedMigrations: trusted,
       runReset() {
@@ -657,7 +659,11 @@ class Client {
       constructed: 1,
       sawChildHost: url.includes(${JSON.stringify(ENDPOINT_HOST)}),
       ambientMatches: ambientDir !== "" && process.cwd() === ambientDir,
-      sealedTls: /(?:^|[?&])sslmode=verify-full(?:&|$)/.test(url)
+      sealedTls: config.ssl?.rejectUnauthorized === true
+        && typeof config.ssl.checkServerIdentity === "function"
+        && config.ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:" + new URL(url).hostname }) === undefined
+        && config.ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:wrong.example" })?.code === "ERR_TLS_CERT_ALTNAME_INVALID"
+        && !/(?:^|[?&])sslmode=/.test(url)
         && !/(?:^|[?&])sslmode=(?:require|verify-ca|no-verify|prefer|disable|allow)(?:&|$)/.test(url)
         && !/(?:^|[?&])sslaccept=/.test(url)
         && !/(?:^|[?&])uselibpqcompat=/.test(url),
@@ -720,7 +726,7 @@ test("default ledger loads pg from the trusted checkout while cwd is untrusted",
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       migrationsDir,
       runReset() {
         return { ok: true };
@@ -777,7 +783,7 @@ async function rejectInjected(dir, pattern, readLedger = null) {
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       trustedMigrations: [{ name: "decoy-name", checksum: "ab".repeat(32) }],
       migrationsDir: dir,
       runReset() {
@@ -819,7 +825,7 @@ async function rejectDefault(dir, pattern, prismaSentinel, pgSentinel) {
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
     }),
     (err) => {
       const message = String(/** @type {Error} */ (err).message);
@@ -888,7 +894,7 @@ test("clean HEAD with no migration history fails before callbacks", async () => 
         manifest,
         context: contextFor(manifest),
         installMap,
-        env: { PATH: process.env.PATH ?? "" },
+        env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       }),
       /trusted migration set is empty/
     );
@@ -1050,7 +1056,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       trustedMigrations: decoyTrusted,
       migrationsDir: decoy,
       runReset() {
@@ -1087,7 +1093,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
         manifest: manifestNow(repo.dir),
         context: contextFor(manifestNow(repo.dir)),
         installMap,
-        env: { PATH: process.env.PATH ?? "" },
+        env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
         trustedMigrations: decoyTrusted,
         migrationsDir: decoy,
         runReset() {
@@ -1115,7 +1121,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
         manifest: manifestNow(repo.dir),
         context: contextFor(manifestNow(repo.dir)),
         installMap,
-        env: { PATH: process.env.PATH ?? "" },
+        env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
         runReset() {
           rolledCalls.push("reset");
           return { ok: true };
@@ -1144,7 +1150,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
         manifest: manifestNow(repo.dir),
         context: contextFor(manifestNow(repo.dir)),
         installMap,
-        env: { PATH: process.env.PATH ?? "" },
+        env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
         runReset() {
           openCalls.push("reset");
           return { ok: true };
@@ -1170,7 +1176,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
         manifest: manifestNow(repo.dir),
         context: contextFor(manifestNow(repo.dir)),
         installMap,
-        env: { PATH: process.env.PATH ?? "" },
+        env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
         runReset() {
           driftCalls.push("reset");
           return { ok: true };
@@ -1194,7 +1200,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
       manifest: manifestNow(repo.dir),
       context: contextFor(manifestNow(repo.dir)),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
     });
     assert.equal(bound.ok, true);
     assert.deepEqual(bound.steps, ["identity", "reset", "ledger", "drift"]);
@@ -1234,6 +1240,7 @@ const CLI_SHA = "a".repeat(40);
  */
 function initializerCliEnv(extra = {}) {
   return {
+    CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS,
     PATH: process.env.PATH ?? "",
     EVENT_NAME: "pull_request_target",
     REPOSITORY: "The-AIE/conference-os",
@@ -1512,7 +1519,7 @@ test("ledger SQL names the schema Prisma reset and TLS is sealed for both client
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       migrationsDir,
       runReset(invocation) {
         prismaUrl = invocation.env.DATABASE_URL;
@@ -1543,7 +1550,7 @@ test("ledger SQL names the schema Prisma reset and TLS is sealed for both client
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
       migrationsDir,
       runReset(invocation) {
         publicUrl = invocation.env.DATABASE_URL;
@@ -1592,7 +1599,7 @@ test("relative checkout cwd is resolved once for prisma and the ledger loader", 
       manifest,
       context: contextFor(manifest),
       installMap,
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
     });
     assert.equal(result.ok, true);
     assert.equal(existsSync(prismaSentinel), true);

@@ -1044,3 +1044,13 @@ describe("general upsert/softRemove EventMember (#970 Production Hub team page)"
     ).resolves.toEqual({ removed: false });
   });
 });
+
+it("private demos never grant member-layout, action-page, or read-action preview access (#528)", async () => {
+  mocks.auth.mockResolvedValue({ userId: null });
+  mocks.eventFindUnique.mockResolvedValue({ id: "private", demoMode: true, visibility: "PRIVATE" });
+  mocks.readDemoSessionCookies.mockResolvedValue({ active: true, eventSlug: "public-demo" });
+  const member = await freshMember();
+  expect(await member.hasDemoPreviewViewAccess("private")).toBe(false);
+  await expect(member.requireEventWorkspaceAccess("private-demo")).rejects.toThrow();
+  await expect(member.requireEventScopedPageAccess("private-demo", "private", "tasks:view", "tasks:manage")).rejects.toThrow();
+});
