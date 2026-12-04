@@ -24,12 +24,10 @@ vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) =
   return {
     ...actual,
     readTrustedInstallMap(checkoutDir: string, install: string) {
-      expect(checkoutDir).toBe(process.cwd());
-      return actual.readTrustedInstallMap(ephemeralHarness.checkoutDir || checkoutDir, install);
+      expect(checkoutDir).toBe(process.cwd()); return actual.readTrustedInstallMap(ephemeralHarness.checkoutDir || checkoutDir, install);
     },
     contextFromProcessEnv(env: Record<string, string | undefined>, checkoutDir: string) {
-      expect(checkoutDir).toBe(process.cwd());
-      return actual.contextFromProcessEnv(env, ephemeralHarness.checkoutDir || checkoutDir);
+      expect(checkoutDir).toBe(process.cwd()); return actual.contextFromProcessEnv(env, ephemeralHarness.checkoutDir || checkoutDir);
     },
     async runEphemeralLifecycle(input: Record<string, unknown>) {
       ephemeralHarness.calls.push(input);
@@ -1804,15 +1802,10 @@ describe("ephemeral rehearsal main opt-in", () => {
   function armProducer(flag: string | undefined, install = "conference-os-ata") {
     snapshotEnv();
     runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
-    const checkoutDir = join(runnerTemp, "checkout");
-    mkdirSync(join(checkoutDir, "config"), { recursive: true });
-    writeFileSync(join(checkoutDir, "config/install-database-map.json"),
-      readFileSync(join(process.cwd(), "config/install-database-map.json")));
-    for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+    const checkoutDir = join(runnerTemp, "checkout"); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
+      readFileSync(join(process.cwd(), "config/install-database-map.json"))); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
       execFileSync("git", args, { cwd: checkoutDir, stdio: "pipe" });
-    }
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim();
-    ephemeralHarness.checkoutDir = checkoutDir;
+    } const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim(); ephemeralHarness.checkoutDir = checkoutDir;
     const runId = "424242";
     const attempt = "3";
     const admissionPath = resolveAdmissionPath(runnerTemp, attempt);

@@ -79,15 +79,9 @@ const gitEnv = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
 };
-const SOURCE_ROOT = mkdtempSync(join(tmpdir(), "rehearsal-source-"));
-mkdirSync(join(SOURCE_ROOT, "config"));
-const mapTemplate = readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8");
-writeFileSync(join(SOURCE_ROOT, "config/install-database-map.json"), mapTemplate);
-for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+const SOURCE_ROOT = mkdtempSync(join(tmpdir(), "rehearsal-source-")); mkdirSync(join(SOURCE_ROOT, "config")); const mapTemplate = readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8"); writeFileSync(join(SOURCE_ROOT, "config/install-database-map.json"), mapTemplate); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
   execFileSync("git", args, { cwd: SOURCE_ROOT, stdio: "pipe", env: gitEnv });
-}
-
-const installMap = resolveOperatorIdentifiers(JSON.parse(mapTemplate));
+} const installMap = resolveOperatorIdentifiers(JSON.parse(mapTemplate));
 const ataProduction = installMap.installs["conference-os-ata"].neon.production;
 const canonicalProduction = installMap.installs["conference-os-vercel"].neon.production;
 const PROJECT_ID = ataProduction.projectId;
@@ -1180,8 +1174,7 @@ test("isolated checkout imports the guard and runs never-admitted cleanup with n
   const helper = join(scriptDir, "lib", "is-main.mjs");
   copyFileSync(sourceModule, script);
   copyFileSync(sourceHelper, helper);
-  copyFileSync(new URL("./lib/operator-identifiers.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers.mjs"));
-  copyFileSync(new URL("./lib/operator-identifiers-guard.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers-guard.mjs"));
+  copyFileSync(new URL("./lib/operator-identifiers.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers.mjs")); copyFileSync(new URL("./lib/operator-identifiers-guard.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers-guard.mjs"));
   assert.equal(readFileSync(script, "utf8"), readFileSync(sourceModule, "utf8"));
   assert.equal(readFileSync(helper, "utf8"), readFileSync(sourceHelper, "utf8"));
   assert.equal(existsSync(join(isolated, "node_modules")), false);
@@ -5023,10 +5016,8 @@ test("production-migrate step names match the provenance constants", () => {
 });
 
 test("missing private identifiers name the required configuration at the sealed-map boundary", () => {
-  const previous = process.env.CONFERENCEOS_DATABASE_IDENTIFIERS;
-  try {
-    delete process.env.CONFERENCEOS_DATABASE_IDENTIFIERS;
-    assert.throws(() => readTrustedInstallMap(repo.dir, "conference-os-ata"), /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+  const previous = process.env.CONFERENCEOS_DATABASE_IDENTIFIERS; try {
+    delete process.env.CONFERENCEOS_DATABASE_IDENTIFIERS; assert.throws(() => readTrustedInstallMap(repo.dir, "conference-os-ata"), /CONFERENCEOS_DATABASE_IDENTIFIERS/);
   } finally {
     process.env.CONFERENCEOS_DATABASE_IDENTIFIERS = previous;
   }

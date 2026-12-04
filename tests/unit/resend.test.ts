@@ -18,8 +18,7 @@ vi.mock('@/lib/db', () => ({ prisma: {
   supportCase: { findFirst: mocks.findCase }, supportCaseParticipant: { findMany: vi.fn().mockResolvedValue([]) },
   supportQueue: { findMany: vi.fn().mockResolvedValue([]) }, event: { findUnique: vi.fn().mockResolvedValue(null) },
   $transaction: mocks.transaction,
-} }));
-vi.mock('node:crypto', async (original) => ({ ...await original<typeof import('node:crypto')>(), randomBytes: () => Buffer.alloc(8, 1) }));
+} })); vi.mock('node:crypto', async (original) => ({ ...await original<typeof import('node:crypto')>(), randomBytes: () => Buffer.alloc(8, 1) }));
 
 vi.mock('resend', () => ({
   Resend: class {
@@ -31,9 +30,7 @@ vi.mock('@/lib/resend-rate-limit', () => ({
   waitForResendSendSlot: mocks.waitForResendSendSlot,
 }));
 
-import { isResendConfigured, resolveBroadcastFrom, sendEmail } from '@/lib/resend';
-
-const ackInput = {
+import { isResendConfigured, resolveBroadcastFrom, sendEmail } from '@/lib/resend'; const ackInput = {
   caseId: 'case-1', caseNumber: 1, eventId: 'event-1', eventName: 'Example', queueName: 'Help',
   eventSupportEmail: null, toEmail: 'attendee@example.com', subject: 'Help', inReplyToMessageId: 'inbound-1',
   autoAckEnabled: true, autoAckTemplate: 'Thank you.', isNewCase: true,
@@ -43,8 +40,7 @@ const originalApiKey = process.env.RESEND_API_KEY;
 const originalFromEmail = process.env.RESEND_FROM_EMAIL;
 
 beforeEach(() => {
-  process.env.RESEND_FROM_EMAIL = "Conference OS <support@example-mail.org>";
-  mocks.create.mockClear();
+  process.env.RESEND_FROM_EMAIL = "Conference OS <support@example-mail.org>"; mocks.create.mockClear();
   mocks.send.mockReset();
   mocks.waitForResendSendSlot.mockReset();
   mocks.waitForResendSendSlot.mockResolvedValue(undefined);
@@ -167,66 +163,36 @@ describe('Resend email adapter', () => {
     process.env.RESEND_API_KEY = 'test-key';
     for (const sender of [undefined, '', '  ', 'Conference OS <noreply@example.invalid>', 'bad-address']) {
       if (sender === undefined) delete process.env.RESEND_FROM_EMAIL;
-      else process.env.RESEND_FROM_EMAIL = sender;
-      expect(isResendConfigured()).toBe(false);
-      await expect(sendEmail({ to: 'attendee@example.com', subject: 'Update', html: '<p>Update</p>' }))
+      else process.env.RESEND_FROM_EMAIL = sender; expect(isResendConfigured()).toBe(false); await expect(sendEmail({ to: 'attendee@example.com', subject: 'Update', html: '<p>Update</p>' }))
         .resolves.toEqual({ success: false, skipped: true, error: 'Email is not configured', code: 'ERR_EMAIL_001' });
-    }
-    expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.waitForResendSendSlot).not.toHaveBeenCalled();
+    } expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.waitForResendSendSlot).not.toHaveBeenCalled();
   });
 
   it('records the exact auto-ack sender for empty queue and event addresses', async () => {
-    process.env.RESEND_API_KEY = 'test-key';
-    mocks.send.mockResolvedValue({ data: { id: 'email-ack' }, error: null });
-    const { sendSupportAutoAck } = await import('@/lib/support/auto-ack');
-    for (const address of [null, '', '  ']) {
+    process.env.RESEND_API_KEY = 'test-key'; mocks.send.mockResolvedValue({ data: { id: 'email-ack' }, error: null }); const { sendSupportAutoAck } = await import('@/lib/support/auto-ack'); for (const address of [null, '', '  ']) {
       const result = await sendSupportAutoAck({
         ...ackInput,
         queueInboundAddress: address, eventSupportEmail: address, toEmail: 'attendee@example.com',
-      });
-      expect(result.sent).toBe(true);
-      expect(mocks.send.mock.lastCall?.[0].from).toBe('Conference OS <support@example-mail.org>');
-      expect(mocks.create.mock.lastCall?.[0].data.fromEmail).toBe("support@example-mail.org");
+      }); expect(result.sent).toBe(true); expect(mocks.send.mock.lastCall?.[0].from).toBe('Conference OS <support@example-mail.org>'); expect(mocks.create.mock.lastCall?.[0].data.fromEmail).toBe("support@example-mail.org");
     }
   });
 
 
   it.each(["queue", "event", "default"] as const)("stores only the normalized mailbox for %s senders", async (source) => {
-    process.env.RESEND_API_KEY = "test-key";
-    mocks.send.mockResolvedValue({ data: { id: "email-ack" }, error: null });
-    const { sendSupportAutoAck } = await import("@/lib/support/auto-ack");
-    for (const address of ["support@example-mail.org", "  SuPPort@EXAMPLE-MAIL.ORG  ", "  Example Support < SuPPort@EXAMPLE-MAIL.ORG >  "]) {
-      mocks.send.mockClear();
-      mocks.create.mockClear();
-      process.env.RESEND_FROM_EMAIL = source === "default" ? address : "fallback@example-mail.org";
-      const result = await sendSupportAutoAck({
+    process.env.RESEND_API_KEY = "test-key"; mocks.send.mockResolvedValue({ data: { id: "email-ack" }, error: null }); const { sendSupportAutoAck } = await import("@/lib/support/auto-ack"); for (const address of ["support@example-mail.org", "  SuPPort@EXAMPLE-MAIL.ORG  ", "  Example Support < SuPPort@EXAMPLE-MAIL.ORG >  "]) {
+      mocks.send.mockClear(); mocks.create.mockClear(); process.env.RESEND_FROM_EMAIL = source === "default" ? address : "fallback@example-mail.org"; const result = await sendSupportAutoAck({
         ...ackInput,
         queueInboundAddress: source === "queue" ? address : null,
         eventSupportEmail: source === "event" ? address : source === "queue" ? "other@example-mail.org" : null,
-      });
-      expect(result).toEqual({ sent: true, messageId: "support-auto-ack/case-1" });
-      expect(mocks.send).toHaveBeenCalledTimes(1);
-      expect(mocks.send.mock.lastCall?.[0].from).toBe(source === "default" || address.includes("<") ? address.trim() : `Example Support <${address.trim()}>`);
-      expect(mocks.create).toHaveBeenCalledTimes(1);
-      expect(mocks.create.mock.lastCall?.[0].data.fromEmail).toBe("support@example-mail.org");
+      }); expect(result).toEqual({ sent: true, messageId: "support-auto-ack/case-1" }); expect(mocks.send).toHaveBeenCalledTimes(1); expect(mocks.send.mock.lastCall?.[0].from).toBe(source === "default" || address.includes("<") ? address.trim() : `Example Support <${address.trim()}>`); expect(mocks.create).toHaveBeenCalledTimes(1); expect(mocks.create.mock.lastCall?.[0].data.fromEmail).toBe("support@example-mail.org");
     }
-  });
-
-  it.each(["queue", "event", "default"] as const)("refuses invalid %s auto-ack senders without sending or storing", async (source) => {
-    process.env.RESEND_API_KEY = "test-key";
-    mocks.send.mockResolvedValue({ data: { id: "email-ack" }, error: null });
-    const { sendSupportAutoAck } = await import("@/lib/support/auto-ack");
-    for (const address of ["bad-address", "a..b@example-mail.org", "Support <a@example.invalid>"]) {
-      process.env.RESEND_FROM_EMAIL = source === "default" ? address : "fallback@example-mail.org";
-      const result = await sendSupportAutoAck({
+  }); it.each(["queue", "event", "default"] as const)("refuses invalid %s auto-ack senders without sending or storing", async (source) => {
+    process.env.RESEND_API_KEY = "test-key"; mocks.send.mockResolvedValue({ data: { id: "email-ack" }, error: null }); const { sendSupportAutoAck } = await import("@/lib/support/auto-ack"); for (const address of ["bad-address", "a..b@example-mail.org", "Support <a@example.invalid>"]) {
+      process.env.RESEND_FROM_EMAIL = source === "default" ? address : "fallback@example-mail.org"; const result = await sendSupportAutoAck({
         ...ackInput,
         queueInboundAddress: source === "queue" ? address : null,
         eventSupportEmail: source === "event" ? address : null,
-      });
-      expect(result).toEqual({ sent: false, reason: "resend_unconfigured" });
-      expect(mocks.send).not.toHaveBeenCalled();
-      expect(mocks.create).not.toHaveBeenCalled();
+      }); expect(result).toEqual({ sent: false, reason: "resend_unconfigured" }); expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.create).not.toHaveBeenCalled();
     }
   });
 
@@ -271,27 +237,9 @@ describe('Resend email adapter', () => {
 });
 
 it('sends event integration and inbound auto-ack senders without a default', async () => {
-  process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL;
-  mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
-  const from = resolveBroadcastFrom('Example', { fromEmail: 'events@example-mail.org' });
-  expect((await sendEmail({ to: 'a@example.com', subject: 'Update', html: 'Update', from })).success).toBe(true);
-  expect(mocks.send.mock.lastCall?.[0].from).toBe('"Example" <events@example-mail.org>');
-  const { sendSupportAutoAck } = await import('@/lib/support/auto-ack');
-  expect(await sendSupportAutoAck({ ...ackInput, queueInboundAddress: 'help@example-mail.org' })).toEqual({ sent: true, messageId: 'support-auto-ack/case-1' });
-  expect(mocks.send.mock.lastCall?.[0].from).toBe('Example Support <help@example-mail.org>');
-});
-
-it.each(['help@EXAMPLE-MAIL.ORG', 'Support <help@EXAMPLE-MAIL.ORG>', '', 'bad-address', 'help@example.org'])('support reply validates sender and derives Message-ID (%s)', async (sender) => {
-  process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL;
-  vi.stubEnv('SUPPORT_FROM_EMAIL', '');
-  mocks.findCase.mockResolvedValue({ id: 'case-1', number: 1, subject: 'Help', fromEmail: 'a@example.com', messages: [],
-    queue: { name: 'Support', inboundAddress: sender }, event: { name: 'Example' } });
-  mocks.transaction.mockClear(); mocks.transaction.mockResolvedValue({ id: 'msg-1', messageId: 'outbound-1' });
-  mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null });
-  const { sendSupportCaseReply } = await import('@/lib/support/outbound');
-  const result = await sendSupportCaseReply({ caseId: 'case-1', eventId: 'event-1', body: 'Reply', actorClerkId: 'actor-1' });
-  expect(result.ok).toBe(sender.includes('EXAMPLE-MAIL'));
-  if (result.ok) expect(mocks.send.mock.lastCall?.[0].headers['Message-ID']).toBe('<support-case-1-0101010101010101@example-mail.org>');
-  else { expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.transaction).not.toHaveBeenCalled(); }
-  vi.unstubAllEnvs();
+  process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL; mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null }); const from = resolveBroadcastFrom('Example', { fromEmail: 'events@example-mail.org' }); expect((await sendEmail({ to: 'a@example.com', subject: 'Update', html: 'Update', from })).success).toBe(true); expect(mocks.send.mock.lastCall?.[0].from).toBe('"Example" <events@example-mail.org>'); const { sendSupportAutoAck } = await import('@/lib/support/auto-ack'); expect(await sendSupportAutoAck({ ...ackInput, queueInboundAddress: 'help@example-mail.org' })).toEqual({ sent: true, messageId: 'support-auto-ack/case-1' }); expect(mocks.send.mock.lastCall?.[0].from).toBe('Example Support <help@example-mail.org>');
+}); it.each(['help@EXAMPLE-MAIL.ORG', 'Support <help@EXAMPLE-MAIL.ORG>', '', 'bad-address', 'help@example.org'])('support reply validates sender and derives Message-ID (%s)', async (sender) => {
+  process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL; vi.stubEnv('SUPPORT_FROM_EMAIL', ''); mocks.findCase.mockResolvedValue({ id: 'case-1', number: 1, subject: 'Help', fromEmail: 'a@example.com', messages: [],
+    queue: { name: 'Support', inboundAddress: sender }, event: { name: 'Example' } }); mocks.transaction.mockClear(); mocks.transaction.mockResolvedValue({ id: 'msg-1', messageId: 'outbound-1' }); mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null }); const { sendSupportCaseReply } = await import('@/lib/support/outbound'); const result = await sendSupportCaseReply({ caseId: 'case-1', eventId: 'event-1', body: 'Reply', actorClerkId: 'actor-1' }); expect(result.ok).toBe(sender.includes('EXAMPLE-MAIL')); if (result.ok) expect(mocks.send.mock.lastCall?.[0].headers['Message-ID']).toBe('<support-case-1-0101010101010101@example-mail.org>');
+  else { expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.transaction).not.toHaveBeenCalled(); } vi.unstubAllEnvs();
 });

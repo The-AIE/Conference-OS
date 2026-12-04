@@ -4,17 +4,7 @@
  */
 import childProcess from 'node:child_process';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import template from '../../config/install-database-map.json';
-import { identifiers as example } from '../fixtures/operator-identifiers.mjs';
-import { resendConfigCases } from '../fixtures/resend-config';
-import { resolveOperatorIdentifiers } from '../../scripts/lib/operator-identifiers.mjs';
-import { isResendConfigured, sendEmail } from '@/lib/resend';
-
-const delivery = vi.hoisted(() => ({ send: vi.fn() }));
-vi.mock('resend', () => ({ Resend: class { emails = { send: delivery.send }; } }));
-vi.mock('@/lib/resend-rate-limit', () => ({ waitForResendSendSlot: vi.fn() }));
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+import { afterEach, describe, expect, it, vi } from 'vitest'; import template from '../../config/install-database-map.json'; import { identifiers as example } from '../fixtures/operator-identifiers.mjs'; import { resendConfigCases } from '../fixtures/resend-config'; import { resolveOperatorIdentifiers } from '../../scripts/lib/operator-identifiers.mjs'; import { isResendConfigured, sendEmail } from '@/lib/resend'; const delivery = vi.hoisted(() => ({ send: vi.fn() })); vi.mock('resend', () => ({ Resend: class { emails = { send: delivery.send }; } })); vi.mock('@/lib/resend-rate-limit', () => ({ waitForResendSendSlot: vi.fn() })); afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const repoRoot = path.resolve(__dirname, '../..');
 
@@ -117,21 +107,9 @@ describe('bootstrap production key validation', () => {
   });
 
   it('rejects a short data-subject erasure key and accepts a 32-byte or 64-hex key', async () => {
-    const launches = vi.spyOn(childProcess, 'spawnSync');
-    for (const key of Object.keys(process.env)) vi.stubEnv(key, undefined);
-    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production');
-    const { main } = await import('../../scripts/bootstrap');
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const doctor = async (key?: string) => {
-      vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
-      log.mockClear(); expect(await main()).toBe(1);
-      const output = log.mock.calls.flat().join('\n');
-      expect(output).toContain('mode: PRODUCTION');
-      expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
-      for (const value of ['abc', 'ab'.repeat(32), 'k'.repeat(32)]) expect(output).not.toContain(value);
-      return output;
-    };
-    const short = await doctor('abc');
+    const launches = vi.spyOn(childProcess, 'spawnSync'); for (const key of Object.keys(process.env)) vi.stubEnv(key, undefined); vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'production'); const { main } = await import('../../scripts/bootstrap'); const log = vi.spyOn(console, 'log').mockImplementation(() => {}); const doctor = async (key?: string) => {
+      vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key); log.mockClear(); expect(await main()).toBe(1); const output = log.mock.calls.flat().join('\n'); expect(output).toContain('mode: PRODUCTION'); expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING'); for (const value of ['abc', 'ab'.repeat(32), 'k'.repeat(32)]) expect(output).not.toContain(value); return output;
+    }; const short = await doctor('abc');
     expectStatus(short, 'DATA_SUBJECT_ERASURE_KEY', '✗ INVALID');
     expect(short).toContain('shorter than 32 bytes');
 
@@ -370,32 +348,14 @@ it('does not report optional signing overrides as disabled features with Clerk f
 it.each(['development', 'preview'])('rejects configured malformed keys in %s doctor (#534)', VERCEL_ENV => {
   expectStatus(runDoctor([], { VERCEL_ENV, SECRETS_ENCRYPTION_KEY: 'short' }), 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
 });
-describe('bootstrap runtime configuration parity (#539)', () => {
+const inventoryKey = "CONFERENCEOS_DATABASE_IDENTIFIERS"; describe('bootstrap runtime configuration parity (#539)', () => {
   it.each(resendConfigCases.filter(([, key]) => Boolean(key?.trim()))
     .map(([label, , value, valid]) => [label, value, valid] as const))('sender %s agrees with delivery', async (_label, value, valid) => {
-    vi.stubEnv('RESEND_API_KEY', 're_unit_value');
-    vi.stubEnv('RESEND_FROM_EMAIL', value);
-    delivery.send.mockReset().mockResolvedValue({ data: { id: 'email-unit' }, error: null });
-    const output = runDoctor([], { RESEND_FROM_EMAIL: value });
-    expectStatus(output, 'RESEND_FROM_EMAIL', valid ? '✓' : value?.trim() ? '△ check' : '○ unset');
-    expect(isResendConfigured()).toBe(valid);
-    const result = await sendEmail({ to: 'recipient@example.org', subject: 'Unit', html: '<p>Unit</p>' });
-    expect(result.success).toBe(valid);
-    expect(delivery.send).toHaveBeenCalledTimes(valid ? 1 : 0);
-    if (!valid && value?.trim()) expect(output).toContain('must be a usable sender on a non-reserved domain');
-  });
-
-  it('refuses a database probe when inventory prevents guard loading', () => {
-    const result = runDoctorResult([], { CONFERENCEOS_DATABASE_IDENTIFIERS: 'not-json',
-      DATABASE_URL: 'postgresql://app:local@127.0.0.1:1/conference', NEXT_PUBLIC_APP_URL: 'https://example.org' });
-    expect(result.status).toBe(1);
-    expectStatus(result.stdout, 'DATABASE_URL', '✗ INVALID');
-    expect(result.stdout).toContain('Database safety inventory is unavailable; database operations refused');
-    expect(result.stdout).not.toContain('Database unreachable');
-  });
-
-  const minimal = Object.fromEntries(Object.keys(example).map(key => [key, key.endsWith('Endpoint') ? 'ep-a' : 'a']));
-  it.each<[string, string | undefined, boolean]>([
+    vi.stubEnv('RESEND_API_KEY', 're_unit_value'); vi.stubEnv('RESEND_FROM_EMAIL', value); delivery.send.mockReset().mockResolvedValue({ data: { id: 'email-unit' }, error: null }); const output = runDoctor([], { RESEND_FROM_EMAIL: value }); expectStatus(output, 'RESEND_FROM_EMAIL', valid ? '✓' : value?.trim() ? '△ check' : '○ unset'); expect(isResendConfigured()).toBe(valid); const result = await sendEmail({ to: 'recipient@example.org', subject: 'Unit', html: '<p>Unit</p>' }); expect(result.success).toBe(valid); expect(delivery.send).toHaveBeenCalledTimes(valid ? 1 : 0); if (!valid && value?.trim()) expect(output).toContain('must be a usable sender on a non-reserved domain');
+  }); it('refuses a database probe when inventory prevents guard loading', () => {
+    const result = runDoctorResult([], { [inventoryKey]: 'not-json',
+      DATABASE_URL: 'postgresql://app:local@127.0.0.1:1/conference', NEXT_PUBLIC_APP_URL: 'https://example.org' }); expect(result.status).toBe(1); expectStatus(result.stdout, 'DATABASE_URL', '✗ INVALID'); expect(result.stdout).toContain('Database safety inventory is unavailable; database operations refused'); expect(result.stdout).not.toContain('Database unreachable');
+  }); const minimal = Object.fromEntries(Object.keys(example).map(key => [key, key.endsWith('Endpoint') ? 'ep-a' : 'a'])); it.each<[string, string | undefined, boolean]>([
     ['absent', undefined, false], ['empty', '', false], ['whitespace', '  \t  ', false],
     ['malformed JSON', 'not-json', false], ['null', 'null', false], ['array', '[]', false],
     ['string', '"value"', false], ['number', '42', false], ['boolean', 'true', false],
@@ -406,15 +366,9 @@ describe('bootstrap runtime configuration parity (#539)', () => {
     ['minimal slots', JSON.stringify(minimal), true],
     ['complete with extra metadata', JSON.stringify({ ...example, note: 'fixture' }), true],
   ])('inventory %s agrees with runtime', (_label, value, valid) => {
-    const env = { CONFERENCEOS_DATABASE_IDENTIFIERS: value };
-    const output = runDoctor([], env);
-    expectStatus(output, 'CONFERENCEOS_DATABASE_IDENTIFIERS', valid ? '✓' : value?.trim() ? '△ check' : '○ unset');
-    const resolve = () => resolveOperatorIdentifiers(template, env);
-    if (valid) expect(resolve().installs).toHaveProperty('conference-os-vercel');
-    else expect(resolve).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    const env = { [inventoryKey]: value }; const output = runDoctor([], env); expectStatus(output, inventoryKey, valid ? '✓' : value?.trim() ? '△ check' : '○ unset'); const resolve = () => resolveOperatorIdentifiers(template, env); if (valid) expect(resolve().installs).toHaveProperty('conference-os-vercel');
+    else expect(resolve).toThrow(new RegExp(inventoryKey));
     // Feature catalog gaps do not add required failures; operations still refuse them.
-    expect(output).toContain('NOT READY — 2 required item(s) missing. See docs/runbooks/production-setup.md');
-    if (!valid && value?.trim()) expect(output).toContain('must be a JSON object with every valid install identifier slot');
-    if (!value?.trim()) expect(output).toContain('Database safety inventory: CONFERENCEOS_DATABASE_IDENTIFIERS');
+    expect(output).toContain('NOT READY — 2 required item(s) missing. See docs/runbooks/production-setup.md'); if (!valid && value?.trim()) expect(output).toContain('must be a JSON object with every valid install identifier slot'); if (!value?.trim()) expect(output).toContain('Database safety inventory: CONFERENCEOS_DATABASE_IDENTIFIERS');
   });
 });
