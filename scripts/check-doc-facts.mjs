@@ -219,7 +219,7 @@ export const DOCUMENTATION_RULES = [
   },
   {
     id: 'documentation-legacy-schema-forms',
-    pattern: /\bstatus\b[^.!?\n]{0,60}\b(?:success\b[^.!?\n]{0,30}\bfailed|failed\b[^.!?\n]{0,30}\bsuccess)\b|\bAttendee\s+1:1\s+NetworkingProfile\b|`?recordType`?[^.!?\n]{0,80}\bregistration\b[^.!?\n]{0,30}\bvirtual\b/,
+    pattern: /\bstatus\b[^.!?\n]{0,60}\b(?:success\b[^.!?\n]{0,30}\bfailed|failed\b[^.!?\n]{0,30}\bsuccess)\b|\bAttendee\s+1:1\s+NetworkingProfile\b|`?recordType`?[^.!?\n]{0,80}\b(?:registration\b[^.!?\n]{0,30}\bvirtual|virtual\b[^.!?\n]{0,30}\bregistration)\b/,
     violations: legacyDocumentationViolations,
     message: 'DOCUMENTATION.md must not restore its retired lowercase status, NetworkingProfile, or recordType forms.',
   },
@@ -466,11 +466,11 @@ function maskSourceCitations(candidate) {
     .replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePath}\\s*,`, 'gi'), blank)
     .replace(new RegExp(sourcePath, 'g'), blank);
 }
-
 function isNegatedPredicate(prefix) {
   const withoutSourceCitations = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ');
-  return /\b(?:does\s+not|doesn['’]t|can\s+not|cannot|can['’]t|will\s+not|never\s+will|won['’]t|is\s+not|isn['’]t|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
+  return /\b(?:do(?:es)?\s+not|d(?:oes|id)n['’]t|did\s+not|don['’]t|can\s+not(?:\s+ever)?|cannot(?:\s+ever)?|can['’]t(?:\s+ever)?|never\s+can|will\s+not(?:\s+ever)?|never\s+will|won['’]t(?:\s+ever)?|must\s+not|is\s+not|isn['’]t|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
 }
+function isNegatedPassivePrefix(prefix) { return /\b(?:(?:is|are|was|were)(?:\s+(?:not|never|no\s+longer)|n['’]t)\s+(?:being\s+)?|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been\s+|never\s+(?:has|have|had)\s+been\s+|(?:will\s+(?:not|never)(?:\s+ever)?|won['’]t(?:\s+ever)?|never\s+will|(?:must|should)\s+not)\s+be\s+|not\s+been\s*)$/i.test(prefix); }
 function clauseStart(candidate, end) { const masked = candidate.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),(?:(?![.!?;\n]).)*?,(?=\s*(?:that\s+)?(?:middleware\b|(?:the\s+)?(?:`?\/(?:admin|speaker)|page\s+path|routes?)\b))/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')).slice(0, end); const boundaries = masked.matchAll(/[.!?;,:—–]\s*|\s+--\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
 function hasClaimProhibition(prefix) { return /\b(?:do\s+not|don['’]t)\s+claim\b/i.test(prefix); }
 function hasGoverningClaimProhibition(candidate, end) { if (hasClaimProhibition(candidate.slice(clauseStart(candidate, end), end))) return true; return /\b(?:do\s+not|don['’]t)\s+claim\s+(?:the\s+)?following\s*(?::|,|—|–|--)\s*[^!?;]*$/i.test(candidate.slice(sentenceStart(candidate, end), end)); }
@@ -478,16 +478,16 @@ function isRemovalClause(prefix, suffix = '') { const boundary = [...prefix.matc
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
-  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}(?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:,—–\\n]){0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)(?:\\s+(?:not|never)|n['’]t)\\s+been\\s+)|(?:never\\s+(?:has|have|had)\\s+been\\s+)|(?:(?:will\\s+(?:not|never)|won['’]t|never\\s+will)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
+  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}(?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:,—–\\n]){0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)(?:\\s+(?:not|never)|n['’]t)\\s+been\\s+)|(?:never\\s+(?:has|have|had)\\s+been\\s+)|(?:(?:will\\s+(?:not|never)(?:\\s+ever)?|won['’]t(?:\\s+ever)?|never\\s+will|(?:must|should)\\s+not)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
   const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b(?:(?!\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b)[^.!?;\\n]){0,160}${adminPath}`, 'gi');
   for (const passive of normalized.matchAll(passiveAfterPath)) {
-    const isNegated = /\b(?:(?:is|are|was|were)\s+(?:not|never|no\s+longer)|(?:is|are|was|were)n['’]t|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been|never\s+(?:has|have|had)\s+been|won['’]t\s+be|will\s+(?:not|never)\s+be|never\s+will\s+be)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
+    const predicate = passive[0].match(/\b(?:protected|guarded|handled)\b/i); const isNegated = isNegatedPassivePrefix(passive[0].slice(0, predicate.index));
     const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited) return [rule.message];
   }
   for (const passive of normalized.matchAll(passiveBeforePath)) {
     const predicatePrefix = localSubjectPrefix(normalized, passive.index); const pathIndex = passive[0].search(new RegExp(adminPath, 'i')); const beforePath = passive[0].slice(0, pathIndex);
-    const isNegated = /\b(?:(?:is|are|was|were)(?:\s+(?:not|never|no\s+longer)|n['’]t)|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been|never\s+(?:has|have|had)\s+been|(?:will\s+(?:not|never)|won['’]t|never\s+will)\s+be|not\s+been)\s*$/i.test(predicatePrefix) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
+    const isNegated = isNegatedPassivePrefix(predicatePrefix) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited && !isRemovalClause(beforePath, normalized.slice(passive.index + pathIndex + '/admin'.length, sentenceEnd(normalized, passive.index)))) return [rule.message];
   }
 
@@ -511,7 +511,6 @@ function middlewareRouteViolations(candidate, _context, rule) {
   }
   return [];
 }
-
 function localSubjectPrefix(candidate, verbIndex) {
   const beforeVerb = candidate.slice(0, verbIndex);
   const boundaryCandidate = maskSourceCitations(beforeVerb);
@@ -522,7 +521,6 @@ function localSubjectPrefix(candidate, verbIndex) {
   const boundary = boundaries.sort((left, right) => left.index - right.index).at(-1);
   return beforeVerb.slice(boundary ? boundary.index + boundary[0].length : 0);
 }
-
 function soldCounterViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const passiveClaims = [...normalized.matchAll(/\bsold\b([^.!?;\n]{0,50}?)\bincremented\s+on\s+purchase\b/gi)];
@@ -533,14 +531,13 @@ function soldCounterViolations(candidate, _context, rule) {
   for (const mutation of normalized.matchAll(/\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b/gi)) {
     const object = normalized.slice(mutation.index + mutation[0].length);
     if (!soldObject.test(object)) continue;
-    const subject = normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, '').replace(/\(\s*(?:(?:unlike|which)\b)[^)]*\)/gi, ' ').replace(/\s+(—|–|--|-)\s*(?:(?:unlike|which)\b.*?)\s+\1/gi, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b).*,\s*(?=(?:(?:in|only|still|currently|also|now|already|just|always)\s+)*$)/gi, ' ');
-    const isNegated = /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|never|no\s+longer)\s*$/i.test(maskSourceCitations(subject));
-    const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?(?:\s+[\w.-]+)*\s+import(?:er)?\b(?:\s+(?:in|only|still|currently|also|now|already|just|always))*\s*$/i.test(maskSourceCitations(subject));
+    const subject = normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, '').replace(/\(\s*(?:(?:unlike|which)\b)[^)]*\)/gi, ' ').replace(/\s+(—|–|--|-)\s*(?:(?:unlike|which)\b.*?)\s+\1/gi, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b)[^,]*(?:,(?!\s*(?:and|but|while)\b)\s*[^,]*)*,\s*/gi, ' ');
+    const isNegated = /\b(?:do(?:es)?\s+not|d(?:oes|id)n['’]t|did\s+not|don['’]t|can\s+not|cannot|can['’]t|will\s+not|won['’]t|never|no\s+longer)\s*$/i.test(maskSourceCitations(subject));
+    const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?(?:\s+[\w.-]+)*\s+import(?:er)?\b(?:\s+(?:in|only|still|currently|also|now|already|just|always|even|[a-z]+ly))*\s*$/i.test(maskSourceCitations(subject));
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
   }
   return [];
 }
-
 function sha256ApiKeyViolations(candidate, _context, rule) {
   const stale = splitTopLevelClauses(candidate).some((clause) => {
     const namesKeyHash = /`?keyHash`?/i.test(clause);
@@ -553,7 +550,6 @@ function sha256ApiKeyViolations(candidate, _context, rule) {
   });
   return stale ? [rule.message] : [];
 }
-
 function analyzeCronCandidate(candidate) {
   const normalized = normalizeMarkdown(candidate).replace(/\((only|exclusively)\)/gi, '$1');
   return { normalized, sentences: schedulerSentences(normalized) };
@@ -730,7 +726,7 @@ function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}
   if (!isInventory) return []; const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? ''; return /\bWebhook\b/i.test(heading) ? [] : [rule.message];
 }
 
-function isLegacyRecordTypeInventory(candidate) { return /`?recordType`?\s*(?:--|[—–:-])\s*`?registration`?(?:\s+(?:or|and)\s+|\s*\/\s*)`?virtual`?/.test(candidate); }
+function isLegacyRecordTypeInventory(candidate) { return /`?recordType`?\s*(?:--|[—–:=]|-\s+)\s*`?(?:registration`?(?:\s+(?:or|and)\s+|\s*[/,&+]\s*)`?virtual|virtual`?(?:\s+(?:or|and)\s+|\s*[/,&+]\s*)`?registration)`?/.test(candidate); }
 
 function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
