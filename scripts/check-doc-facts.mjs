@@ -39,7 +39,6 @@ const VERCEL_FACTS = loadVercelFacts(join(ROOT, 'vercel.json'));
 const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0
   ? /\bvercel\.json\b.{0,80}\b(?:does\s+not\s+have\s+(?:a\s+)?[`"']?crons?[`"']?\s+key|(?:has|contains)\s+no\b.{0,15}\bcrons?\b)|(?:\bvercel\.json\b.{0,80})?\bno\s+[`"']?crons?[`"']?\s+key\b|\bthere\s+(?:are|is)\s+no\s+`?vercel\.json`?\s+crons?\b/i
   : /(?!)^/;
-
 /**
  * A line containing any of these is exempt. Two categories:
  * historical framing ("superseded"), and lines that assert the CORRECT fact by
@@ -293,7 +292,6 @@ const SPACING_ENTITIES = new Map([
   ['hairsp', '\u200a'],
 ]);
 const ZERO_WIDTH_CODE_POINTS = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff]);
-
 function decodeRenderedReference(reference, decimal, hexadecimal, named) {
   let value;
   if (decimal || hexadecimal) {
@@ -307,7 +305,6 @@ function decodeRenderedReference(reference, decimal, hexadecimal, named) {
   }
   return /[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(value) ? ' ' : value;
 }
-
 function renderMarkdownLinkDestinations(text) {
   let rendered = '';
   let cursor = 0;
@@ -316,7 +313,6 @@ function renderMarkdownLinkDestinations(text) {
     if (labelStart < 0) return rendered + text.slice(cursor);
     const labelEnd = text.indexOf('](', labelStart + 1);
     if (labelEnd < 0) return rendered + text.slice(cursor);
-
     let depth = 1;
     let linkEnd = labelEnd + 2;
     for (; linkEnd < text.length && depth > 0; linkEnd += 1) {
@@ -325,7 +321,6 @@ function renderMarkdownLinkDestinations(text) {
       else if (text[linkEnd] === ')') depth -= 1;
     }
     if (depth !== 0) return rendered + text.slice(cursor);
-
     const linkBody = text.slice(labelEnd + 2, linkEnd - 1).trim();
     const destination = linkBody.startsWith('<')
       ? linkBody.slice(1, linkBody.indexOf('>') >= 0 ? linkBody.indexOf('>') : undefined)
@@ -335,7 +330,6 @@ function renderMarkdownLinkDestinations(text) {
   }
   return rendered;
 }
-
 function normalizeMarkdown(text) {
   let rendered = renderMarkdownLinkDestinations(text.replace(/^\s*>\s?/, ''));
   let previous;
@@ -345,13 +339,13 @@ function normalizeMarkdown(text) {
       .replace(/<!--[\s\S]*?-->/g, '')
       .replace(/<\/?([a-z][\w:-]*)(?:\s+(?:[^"'<>]|"[^"]*"|'[^']*')*)?\s*\/?>/gi, (tag, name) => {
         const normalizedName = name.toLowerCase();
-        if (BREAK_TAGS.has(normalizedName)) return ' ';
+        const title = !/^<\//.test(tag) && tag.match(/\btitle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i); const titleText = title ? title[1] ?? title[2] ?? title[3] : '';
+        if (BREAK_TAGS.has(normalizedName)) return ` ${titleText} `;
         if (normalizedName === 'a' && !/^<\//.test(tag)) {
           const href = tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
-          const title = tag.match(/\btitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
-          return ` ${href ? href[1] ?? href[2] ?? href[3] : ''} ${title ? title[1] ?? title[2] : ''} `;
+          return ` ${href ? href[1] ?? href[2] ?? href[3] : ''} ${titleText} `;
         }
-        return TRANSPARENT_INLINE_TAGS.has(normalizedName) ? '' : tag;
+        return TRANSPARENT_INLINE_TAGS.has(normalizedName) ? ` ${titleText} ` : tag;
       })
       .replace(/&(?:#([0-9]+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, decodeRenderedReference)
       .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
@@ -361,31 +355,25 @@ function normalizeMarkdown(text) {
   } while (rendered !== previous);
   return rendered;
 }
-
 const normalizedAllowMarkers = ALLOW_MARKERS.map(normalizeMarkdown);
 function isNormalizedExempt(line) { return normalizedAllowMarkers.some((marker) => line.includes(marker)); }
 export function isExempt(line) { return isNormalizedExempt(normalizeMarkdown(line)); }
-
 function neverExempt() {
   return false;
 }
-
 function isEspFactExempt(clause) {
   return /\b(?:direction|status)\b[^.!?;\n]{0,40}\b(?:not|never)\b[^.!?;\n]{0,40}\b(?:push|pull|success|failed)\b/i.test(clause);
 }
-
 const CRON_ALLOW_MARKERS = ['historical', 'Historical', 'superseded', 'Superseded'];
 function isCronExempt(line) {
   return CRON_ALLOW_MARKERS.some((marker) => line.includes(marker));
 }
-
 const scheduledInngestClaim = /\bscheduled (?:work|jobs?) (?:runs?|(?:is|are) run)\s+(?:(only|exclusively)\s+)?(?:on|through|by)\s+[*`]{0,2}Inngest(?:[*`]{0,2})/i;
 const schedulerSentences = (candidate) => candidate.split(/(?<=[.!?;])(?:\s+|$)/);
 const meetupInngestClaim = /\b(?:Meetup sync|meetup\/sync)\b[^.!?;|\n]{0,100}\b(?:also )?(?:a )?daily Inngest function\b/i;
 const meetupInngestCorrection = /\b(?:Meetup sync|meetup\/sync)\b.{0,100}\bis(?:\s+(?:not(?:\s+also)?|also\s+not)|n['’]t(?:\s+also)?)\s+(?:(?:a|the)\s+)?daily Inngest function\b|\bdo not describe\b.{0,60}\b(?:Meetup sync|meetup\/sync)\b.{0,30}\bas\s+(?:a\s+)?daily Inngest function\b/i;
 const inheritedInngestPredicate = /^(?:is(?:\s+(?:also|still|currently|now|already|only))*|also)?\s*(?:(?:a|the)\s+)?daily\s+Inngest\s+function[.!?]?$/i;
 const negatedInheritedInngestPredicate = /^(?:is\s+(?:not|n['’]t)|isn['’]t|not)\b/i;
-
 function deniesVercelScheduler(clause) {
   return (
     /\b(?:not(?:\s+on)?|instead of|rather than|without|except)\s+(?:the\s+)?(?:use of\s+)?Vercel\b/i.test(clause) ||
@@ -481,25 +469,25 @@ function maskSourceCitations(candidate) {
 
 function isNegatedPredicate(prefix) {
   const withoutSourceCitations = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ');
-  return /\b(?:does\s+not|doesn['’]t|will\s+not|never\s+will|won['’]t|is\s+not|isn['’]t|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
+  return /\b(?:does\s+not|doesn['’]t|can\s+not|cannot|can['’]t|will\s+not|never\s+will|won['’]t|is\s+not|isn['’]t|never|no\s+longer|stopped)\s*$/i.test(withoutSourceCitations);
 }
-function clauseStart(candidate, end) { const prefix = candidate.slice(0, end); const masked = prefix.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),([^.!?;\n]*),/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')); const boundaries = masked.matchAll(/[.!?;,:—–]\s*|\s+--\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
+function clauseStart(candidate, end) { const masked = candidate.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),(?:(?![.!?;\n]).)*?,(?=\s*(?:that\s+)?(?:middleware\b|(?:the\s+)?(?:`?\/(?:admin|speaker)|page\s+path|routes?)\b))/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')).slice(0, end); const boundaries = masked.matchAll(/[.!?;,:—–]\s*|\s+--\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
 function hasClaimProhibition(prefix) { return /\b(?:do\s+not|don['’]t)\s+claim\b/i.test(prefix); }
-function hasGoverningClaimProhibition(candidate, end) { if (hasClaimProhibition(candidate.slice(clauseStart(candidate, end), end))) return true; return /\b(?:do\s+not|don['’]t)\s+claim\s+(?:the\s+)?following\s*(?::|,|—|–|--)\s*[^.!?;]*$/i.test(candidate.slice(sentenceStart(candidate, end), end)); }
+function hasGoverningClaimProhibition(candidate, end) { if (hasClaimProhibition(candidate.slice(clauseStart(candidate, end), end))) return true; return /\b(?:do\s+not|don['’]t)\s+claim\s+(?:the\s+)?following\s*(?::|,|—|–|--)\s*[^!?;]*$/i.test(candidate.slice(sentenceStart(candidate, end), end)); }
 function isRemovalClause(prefix, suffix = '') { const boundary = [...prefix.matchAll(/(?:\s--?\s|[:—–])/g)].at(-1); const local = boundary ? prefix.slice(boundary.index + boundary[0].length) : prefix; return /\bnot\s+(?:the\s+)?$/i.test(local) || /\b(?:no\s+longer|never)\s+(?:lists?|mentions?|includes?|documents?|uses?)\s+(?:the\s+)?$/i.test(local) || /\bretired\s*$/i.test(local) && /^\s*(?:route|path|page|console)?\s*(?:is|was)?\s*removed\b/i.test(suffix); }
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
-  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}(?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:,—–\\n]){0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)(?:\\s+(?:not|never)|n['’]t)\\s+been\\s+)|(?:never\\s+(?:has|have|had)\\s+been\\s+)|(?:(?:will\\s+(?:not|never)|won['’]t)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
+  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}(?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:,—–\\n]){0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)(?:\\s+(?:not|never)|n['’]t)\\s+been\\s+)|(?:never\\s+(?:has|have|had)\\s+been\\s+)|(?:(?:will\\s+(?:not|never)|won['’]t|never\\s+will)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
   const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b(?:(?!\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b)[^.!?;\\n]){0,160}${adminPath}`, 'gi');
   for (const passive of normalized.matchAll(passiveAfterPath)) {
-    const isNegated = /\b(?:(?:is|are|was|were)\s+(?:not|never|no\s+longer)|(?:is|are|was|were)n['’]t|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been|never\s+(?:has|have|had)\s+been|won['’]t\s+be|will\s+(?:not|never)\s+be)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
+    const isNegated = /\b(?:(?:is|are|was|were)\s+(?:not|never|no\s+longer)|(?:is|are|was|were)n['’]t|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been|never\s+(?:has|have|had)\s+been|won['’]t\s+be|will\s+(?:not|never)\s+be|never\s+will\s+be)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
     const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited) return [rule.message];
   }
   for (const passive of normalized.matchAll(passiveBeforePath)) {
     const predicatePrefix = localSubjectPrefix(normalized, passive.index); const pathIndex = passive[0].search(new RegExp(adminPath, 'i')); const beforePath = passive[0].slice(0, pathIndex);
-    const isNegated = /\b(?:(?:is|are|was|were)(?:\s+(?:not|never|no\s+longer)|n['’]t)|(?:never\s+(?:has|have|had)|(?:has|have|had)\s+never)\s+been)\s*$/i.test(predicatePrefix) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
+    const isNegated = /\b(?:(?:is|are|was|were)(?:\s+(?:not|never|no\s+longer)|n['’]t)|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been|never\s+(?:has|have|had)\s+been|(?:will\s+(?:not|never)|won['’]t|never\s+will)\s+be|not\s+been)\s*$/i.test(predicatePrefix) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited && !isRemovalClause(beforePath, normalized.slice(passive.index + pathIndex + '/admin'.length, sentenceEnd(normalized, passive.index)))) return [rule.message];
   }
 
@@ -545,9 +533,9 @@ function soldCounterViolations(candidate, _context, rule) {
   for (const mutation of normalized.matchAll(/\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b/gi)) {
     const object = normalized.slice(mutation.index + mutation[0].length);
     if (!soldObject.test(object)) continue;
-    const subject = normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, '').replace(/\(\s*(?:(?:unlike|which)\b)[^)]*\)/gi, ' ').replace(/\s+(—|–|--|-)\s*(?:(?:unlike|which)\b.*?)\s+\1/gi, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b)[^,]*,\s*/gi, ' ');
+    const subject = normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, '').replace(/\(\s*(?:(?:unlike|which)\b)[^)]*\)/gi, ' ').replace(/\s+(—|–|--|-)\s*(?:(?:unlike|which)\b.*?)\s+\1/gi, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b).*,\s*(?=(?:(?:in|only|still|currently|also|now|already|just|always)\s+)*$)/gi, ' ');
     const isNegated = /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|never|no\s+longer)\s*$/i.test(maskSourceCitations(subject));
-    const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?(?:\s+[\w.-]+)*\s+import(?:er)?\b(?:\s+(?:in|only|still|currently))*\s*$/i.test(maskSourceCitations(subject));
+    const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?(?:\s+[\w.-]+)*\s+import(?:er)?\b(?:\s+(?:in|only|still|currently|also|now|already|just|always))*\s*$/i.test(maskSourceCitations(subject));
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
   }
   return [];
@@ -742,7 +730,7 @@ function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}
   if (!isInventory) return []; const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? ''; return /\bWebhook\b/i.test(heading) ? [] : [rule.message];
 }
 
-function isLegacyRecordTypeInventory(candidate) { return /`?recordType`?\s*(?:--|[—–:-])\s*`?registration`?\s+(?:or|\/)\s+`?virtual`?/.test(candidate); }
+function isLegacyRecordTypeInventory(candidate) { return /`?recordType`?\s*(?:--|[—–:-])\s*`?registration`?(?:\s+(?:or|and)\s+|\s*\/\s*)`?virtual`?/.test(candidate); }
 
 function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
