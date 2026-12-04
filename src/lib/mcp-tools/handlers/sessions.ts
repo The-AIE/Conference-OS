@@ -157,8 +157,8 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
     rethrowSchedulePlacement(error);
   }
 
-  // #2001 round 2: a different speaker clears the account link, atomically.
-  // #159: when speaker fields change, the primary's lineup row follows.
+  // Clear the account link atomically when the primary speaker changes, and synchronize the primary
+  // lineup row when speaker fields change.
   const updated = await writeSessionPrimaryWithLineupSync(
     sessionId,
     patch.speakerName as string | undefined,

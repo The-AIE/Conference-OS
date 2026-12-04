@@ -4,8 +4,8 @@
  */
 
 /**
- * Edge-safe custom domain helpers (#3). No node:crypto / node:dns.
- * Used by middleware host routing and shared by the Node verification module.
+ * Share edge-safe custom-domain helpers between middleware routing and Node verification without
+ * node:crypto or node:dns dependencies.
  */
 
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";

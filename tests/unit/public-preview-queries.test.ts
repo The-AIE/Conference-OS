@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -78,10 +79,10 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.upcomingEvents.fetched,
         orderBy: upcomingEventsOrderBy(),
-        where: expect.objectContaining({
+        where: { AND: [publicEventListingWhere(), {
           status: 'PUBLISHED',
           endDate: { gte: new Date('2026-08-29T00:00:00.000Z') },
-        }),
+        }] },
       })
     );
     expect(PUBLIC_PREVIEW_BUDGETS.upcomingEvents).toEqual({
@@ -96,7 +97,7 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.pastEvents.fetched,
         orderBy: pastEventsOrderBy(),
-        where: { status: 'COMPLETED' },
+        where: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
       })
     );
   });
@@ -110,7 +111,7 @@ describe('public preview query shapes (#1698)', () => {
         select: {
           id: true, companyName: true, logoUrl: true, website: true,
           events: {
-            where: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] } },
+            where: { event: { AND: [publicEventListingWhere(), { status: { in: ['PUBLISHED', 'COMPLETED'] } }] } },
             orderBy: [{ event: { startDate: 'desc' } }, { id: 'asc' }],
             take: 1,
             select: { event: { select: { startDate: true } } },
@@ -623,7 +624,7 @@ describe('public preview query shapes (#1698)', () => {
           isPublished: true,
           speakerName: { not: null },
           speakerPhoto: { not: null },
-          event: { status: 'COMPLETED' },
+          event: { AND: [publicEventListingWhere(), { status: 'COMPLETED' }] },
         },
         select: {
           id: true,

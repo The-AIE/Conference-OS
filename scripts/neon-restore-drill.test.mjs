@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import "../tests/fixtures/operator-identifiers.mjs";
+
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -20,7 +22,7 @@ import {
 
 test("parseArgs defaults to nonprod", () => {
   const opts = parseArgs([]);
-  assert.equal(opts.projectId, NONPROD_PROJECT_ID);
+  assert.equal(opts.projectId, NONPROD_PROJECT_ID());
   assert.equal(opts.parent, "main");
   assert.equal(opts.minutesAgo, 5);
   assert.equal(opts.keep, false);
@@ -44,14 +46,14 @@ test("safeErrorText redacts connection strings and password fragments", () => {
 
 test("assertSafeTarget blocks production without flag", () => {
   assert.throws(
-    () => assertSafeTarget({ projectId: PROD_PROJECT_ID, allowProdBranch: false }),
+    () => assertSafeTarget({ projectId: PROD_PROJECT_ID(), allowProdBranch: false }),
     /refusing project/,
   );
   assert.doesNotThrow(() =>
-    assertSafeTarget({ projectId: PROD_PROJECT_ID, allowProdBranch: true }),
+    assertSafeTarget({ projectId: PROD_PROJECT_ID(), allowProdBranch: true }),
   );
   assert.doesNotThrow(() =>
-    assertSafeTarget({ projectId: NONPROD_PROJECT_ID, allowProdBranch: false }),
+    assertSafeTarget({ projectId: NONPROD_PROJECT_ID(), allowProdBranch: false }),
   );
 });
 
@@ -100,7 +102,7 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
 
   const receipt = await runDrill(
     {
-      projectId: NONPROD_PROJECT_ID,
+      projectId: NONPROD_PROJECT_ID(),
       parent: "main",
       minutesAgo: 5,
       keep: false,
@@ -115,7 +117,7 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
   );
 
   assert.equal(receipt.ok, true);
-  assert.equal(receipt.projectId, NONPROD_PROJECT_ID);
+  assert.equal(receipt.projectId, NONPROD_PROJECT_ID());
   assert.ok(receipt.steps.some((s) => s.step === "created"));
   assert.ok(receipt.steps.some((s) => s.step === "ready"));
   assert.ok(receipt.steps.some((s) => s.step === "connect" && s.ok));
@@ -128,7 +130,7 @@ test("runDrill refuses prod without flag", async () => {
   await assert.rejects(
     () =>
       runDrill({
-        projectId: PROD_PROJECT_ID,
+        projectId: PROD_PROJECT_ID(),
         parent: "main",
         minutesAgo: 5,
         keep: false,
@@ -143,7 +145,7 @@ test("runDrill dry-run plans without calling neonctl", async () => {
   let called = false;
   const receipt = await runDrill(
     {
-      projectId: NONPROD_PROJECT_ID,
+      projectId: NONPROD_PROJECT_ID(),
       parent: "main",
       minutesAgo: 5,
       keep: false,
@@ -190,7 +192,7 @@ test("runDrill deletes orphan branch when wait fails", async () => {
     () =>
       runDrill(
         {
-          projectId: NONPROD_PROJECT_ID,
+          projectId: NONPROD_PROJECT_ID(),
           parent: "main",
           minutesAgo: 5,
           keep: false,

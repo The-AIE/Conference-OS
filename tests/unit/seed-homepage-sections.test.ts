@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { DEV_ENDPOINT, OTHER_DEV_ENDPOINT } from "../fixtures/operator-identifiers.mjs";
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -846,16 +847,16 @@ describe('seed-homepage-sections operator (#1867)', () => {
  * at the pre-stamp database-target refusal.
  */
 const STAMP_DEV_URL =
-  'postgresql://u:p@ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require';
+  `postgresql://u:p@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 const STAMP_OTHER_DEV_URL =
-  'postgresql://u:p@ep-calm-lake-e5f6a7b8-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require';
+  `postgresql://u:p@${OTHER_DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
 const STAMP_PROTECTED_URL =
   'postgresql://u:p@db.acme-events.example:5432/conferenceos?sslmode=require';
 const STAMP_AMBIGUOUS_URL =
-  'postgresql://u:p@ep-quiet-river-a1b2c3d4.us-east-2.aws.neon.tech/db?host=ep-calm-lake-e5f6a7b8.us-east-2.aws.neon.tech';
+  `postgresql://u:p@${DEV_ENDPOINT}.us-east-2.aws.neon.tech/db?host=${OTHER_DEV_ENDPOINT}.us-east-2.aws.neon.tech`;
 const STAMP_HOSTADDR_URL = `${STAMP_DEV_URL}&hostaddr=203.0.113.42`;
 const STAMP_NULL_TARGET_URL =
-  'postgresql://u:p@ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech';
+  `postgresql://u:p@${DEV_ENDPOINT}-pooler.us-east-2.aws.neon.tech`;
 const STAMP_PROTECTED_LOOKALIKE = JSON.stringify([
   'db.acme-events.example',
   5432,

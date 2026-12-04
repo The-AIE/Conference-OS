@@ -4,12 +4,9 @@
  */
 
 /**
- * Dual auth for POST /api/mcp (issue #59 / B17):
- *   1. API key Bearer (cos_…) — machine/automation; role from ApiKey.mcpRole
- *   2. Clerk session cookie or Clerk JWT Bearer — human; requires
- *      publicMetadata.mcpAdmin === true; role capped at event_admin
- *
- * Keep both paths. Humans get accountability in AuditLog; keys stay for CI.
+ * Authenticate POST /api/mcp with cos_ API keys using ApiKey.mcpRole for automation, or Clerk
+ * cookies/JWTs requiring publicMetadata.mcpAdmin and capped at event_admin for humans. Keep human
+ * actions attributable in AuditLog while retaining keys for CI.
  */
 
 import type { NextRequest } from "next/server";
@@ -34,7 +31,7 @@ import {
 
 const API_KEY_PREFIX = "cos_";
 
-/** Why a connector sign-in was refused on a call (#24). */
+/** Explain why a connector sign-in cannot authorize this call. */
 const CONNECTOR_DENIED = {
   mcp_off:
     "MCP access for this account was turned off. Ask a site admin to turn it back on, then sign in again.",
@@ -102,9 +99,8 @@ export async function resolveMcpAuth(
       return jsonRpcAuthError(result.status, message, requestUrl);
     }
 
-    // #24: a connector sign-in re-checks its person's current access on every
-    // call (cached briefly), so losing MCP access or the site admin role takes
-    // effect within a minute rather than at token expiry. Fails closed.
+    // Recheck current account access on connector calls with a short cache so revoking MCP or
+    // site-admin access takes effect within a minute. Fail closed when access cannot be confirmed.
     let scopes = result.scopes;
     if (result.name?.startsWith(MCP_OAUTH_KEY_NAME_PREFIX)) {
       if (!result.createdBy) {
@@ -222,10 +218,9 @@ async function resolveClerkViaAuthHelper(): Promise<
     return {
       keyId: userId,
       eventId: null,
-      // Clerk MCP admins (publicMetadata.mcpAdmin=true) deliberately hold
-      // event_admin plus expenses:write and legal:write, and homepage:write
-      // when their site role is admin (#21). API keys still must mint those
-      // scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
+      // Grant Clerk MCP admins event_admin with expenses:write and legal:write, adding homepage:write
+      // only for site admins. Ordinary API keys must request these scopes explicitly because
+      // DEFAULT_SCOPES_FOR_ROLE omits them.
       scopes: clerkMcpAdminScopes(meta.role),
       role: CLERK_MCP_ADMIN_ROLE,
       principalType: "CLERK",
@@ -262,10 +257,9 @@ async function buildClerkMcpContext(
   return {
     keyId: userId,
     eventId: null,
-    // Clerk MCP admins (publicMetadata.mcpAdmin=true) deliberately hold
-    // event_admin plus expenses:write and legal:write, and homepage:write
-    // when their site role is admin (#21). API keys still must mint those
-    // scopes explicitly — not granted via DEFAULT_SCOPES_FOR_ROLE.
+    // Grant Clerk MCP admins event_admin with expenses:write and legal:write, adding homepage:write
+    // only for site admins. Ordinary API keys must request these scopes explicitly because
+    // DEFAULT_SCOPES_FOR_ROLE omits them.
     scopes: clerkMcpAdminScopes(meta.role),
     role: CLERK_MCP_ADMIN_ROLE,
     principalType: "CLERK",

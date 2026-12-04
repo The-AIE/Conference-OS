@@ -3,9 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { createHash } from 'node:crypto';
+import type { RetentionReason } from "./retention";
+import { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias, parseErasedAlias, subjectErasureHash } from './alias';
+export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
+import { normalizeSubjectEmail } from './email-identity';
+export { normalizeSubjectEmail, isValidSubjectEmail } from './email-identity';
 
 export const REDACTED_NAME = 'Redacted';
 
@@ -19,7 +23,6 @@ export const REDACTED_VOLUNTEER_GRANT_TEXT = '[redacted]';
 export const VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR =
   'Volunteer waiver acceptance requires manual review before erasure';
 
-const ERASED_EMAIL_DOMAIN = 'erased.invalid';
 
 /** Same attempt budget as `withSerializableRetry` (one try plus two retries). */
 const ERASE_SERIALIZABLE_ATTEMPTS = 3;
@@ -63,6 +66,50 @@ export type DataSubjectDb = Pick<
   | 'volunteerWaiverAcceptance'
   | 'dataSubjectRequest'
   | 'auditLog'
+  | 'event'
+  | 'organization'
+  | 'groupOrder'
+  | 'speakerApplicant'
+  | 'supportChat'
+  | 'newsletterSubscriber'
+  | 'broadcastRecipient'
+  | 'volunteerSignup'
+  | 'sessionSignup'
+  | 'sponsorCompTicket'
+  | 'cfpReviewer'
+  | 'eulaAcceptance'
+  | 'bugReport'
+  | 'attendeeConsent'
+  | 'commPreference'
+  | 'invitee'
+  | 'crmContact'
+  | 'crmContactEnrichment'
+  | 'crmContactLink'
+  | 'pushSubscription'
+  | 'eventMember'
+  | 'ceProgramRole'
+  | 'supportCase'
+  | 'supportCaseParticipant'
+  | 'mediaRegistration'
+  | 'lead'
+  | 'orgPartnerContact'
+  | 'partnerOnboardingInvite'
+  | 'queueRoutingRule'
+  | 'directoryProfile'
+  | 'directoryConnectToken'
+  | 'userProfile'
+  | 'ceParticipantProfile'
+  | 'termsAcceptance'
+  | 'sessionReview'
+  | 'eventReview'
+  | 'directoryConnection'
+  | 'messageBlock'
+  | 'session'
+  | 'sessionSpeaker'
+  | 'userBadge'
+  | 'karmaLedgerEntry'
+  | 'mcpOAuthAuthorizationCode'
+  | 'domainEvent'
 >;
 
 /**
@@ -72,51 +119,10 @@ export type DataSubjectDb = Pick<
 export type DataSubjectTransactionalDb = DataSubjectDb &
   Pick<PrismaClient, '$transaction'>;
 
-/**
- * Interactive-transaction budget for one subject's erasure.
- *
- * Prisma's default interactive-transaction `timeout` is 5s. Erasure used to
- * issue one write per row for registrations, registration answers,
- * scholarship applications, virtual registrations, ticket orders, group
- * seats, CFP submissions, speaker comms, volunteer profiles, and volunteer
- * benefit grants. An earlier comment called that "seven" loops; that count
- * left out volunteer profiles and grants. Those writes are now one
- * `updateMany` per distinct erasure payload, except volunteer profiles,
- * which stay one `update` per profile because `volunteerProfileErasureUpdate`
- * derives the alias from `profile.id` (known limit: profile writes still
- * grow with the number of live profiles). Serializable isolation, this 30s
- * timeout, and the 10s maxWait are unchanged. Revisit (and escalate to the
- * #1608 1b step-machine) if distinct payload groups, or the volunteer
- * profile count, still exceed the budget.
- */
-export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000;
+/** Serializable subject transactions have a finite execution and acquisition budget. */
+export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000;
 
 export const ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS = 10_000;
-
-export function normalizeSubjectEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-export function isValidSubjectEmail(email: string): boolean {
-  const normalized = normalizeSubjectEmail(email);
-  // Practical DSAR gate — not a full RFC parser.
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
-}
-
-/** Non-reversible anonymized mailbox for an erased subject. */
-export function anonymizeEmail(email: string): string {
-  const normalized = normalizeSubjectEmail(email);
-  const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 12);
-  return `erased+${digest}@${ERASED_EMAIL_DOMAIN}`;
-}
-
-export function isAnonymizedEmail(email: string): boolean {
-  const normalized = normalizeSubjectEmail(email);
-  return (
-    normalized.startsWith('erased+') &&
-    normalized.endsWith(`@${ERASED_EMAIL_DOMAIN}`)
-  );
-}
 
 export type RegistrationPiiSnapshot = {
   firstName: string;
@@ -165,13 +171,6 @@ export function registrationErasureUpdate(
   };
 }
 
-/** Emails to match when looking up a subject (original + deterministic erased). */
-export function subjectEmailLookupValues(subjectEmail: string): string[] {
-  const email = normalizeSubjectEmail(subjectEmail);
-  const erased = anonymizeEmail(email);
-  return email === erased ? [email] : [email, erased];
-}
-
 export type VolunteerProfilePiiSnapshot = {
   name: string;
   email: string;
@@ -218,52 +217,6 @@ export function isVolunteerGrantTextRedacted(grant: {
   );
 }
 
-const VOLUNTEER_ALIAS_SUFFIX_LENGTH = 16;
-
-const LEGACY_ERASED_ALIAS = /^erased\+([0-9a-f]{12})@erased\.invalid$/;
-
-const DERIVED_ERASED_ALIAS =
-  /^erased\+([0-9a-f]{12})\.([0-9a-f]{16})@erased\.invalid$/;
-
-/**
- * The 12-hex subject prefix embedded in `anonymizeEmail`. Reading it back
- * from that function keeps the volunteer alias on the same digest.
- */
-function subjectErasureHash(email: string): string {
-  const canonical = anonymizeEmail(email);
-  const match = LEGACY_ERASED_ALIAS.exec(canonical);
-  if (!match?.[1]) {
-    throw new Error('anonymizeEmail did not return the canonical erased mailbox');
-  }
-  return match[1];
-}
-
-function parseErasedAlias(
-  email: string
-): { kind: 'legacy' | 'derived'; hash: string } | null {
-  const normalized = normalizeSubjectEmail(email);
-  const derived = DERIVED_ERASED_ALIAS.exec(normalized);
-  if (derived?.[1]) return { kind: 'derived', hash: derived[1] };
-  const legacy = LEGACY_ERASED_ALIAS.exec(normalized);
-  if (legacy?.[1]) return { kind: 'legacy', hash: legacy[1] };
-  return null;
-}
-
-/**
- * Volunteer-only erased mailbox. The subject prefix matches the canonical
- * `anonymizeEmail` digest; the suffix is a hash of this profile id so two
- * profiles for one person at one event do not share `(eventId, emailNormalized)`.
- * `anonymizeEmail` itself is unchanged.
- */
-export function volunteerErasedAlias(subjectEmail: string, profileId: string): string {
-  const hash = subjectErasureHash(subjectEmail);
-  const suffix = createHash('sha256')
-    .update(`volunteer-profile:${profileId}`)
-    .digest('hex')
-    .slice(0, VOLUNTEER_ALIAS_SUFFIX_LENGTH);
-  return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
-}
-
 /**
  * Both email columns become one deterministic erased mailbox. A live row
  * gets a per-profile alias. A row that is already anonymized keeps that
@@ -302,6 +255,7 @@ function isSerializationConflict(error: unknown): boolean {
 export type EraseDataSubjectResult = {
   requestId: string;
   status: 'COMPLETED';
+  reason?: RetentionReason;
   alreadyErased: boolean;
   registrationsUpdated: number;
   scholarshipApplicationsUpdated: number;
@@ -349,7 +303,8 @@ function registrationInclude() {
 
 async function findSubjectRegistrations(
   db: DataSubjectDb,
-  subjectEmail: string
+  subjectEmail: string,
+  verifiedClerkIds?: readonly string[],
 ) {
   const emails = subjectEmailLookupValues(subjectEmail);
   const byEmail = await db.registration.findMany({
@@ -361,7 +316,9 @@ async function findSubjectRegistrations(
     include: registrationInclude(),
   });
 
-  const clerkUserIds = [
+  // The historical inventory guard retains this helper; public erasure uses the
+  // catalog orchestrator, and public export uses the collector.
+  const clerkUserIds = verifiedClerkIds ? [...verifiedClerkIds] : [
     ...new Set(
       byEmail
         .map((r) => r.clerkUserId)
@@ -459,3 +416,22 @@ export {
   subjectErasureHash,
   writeErasureGroups,
 };
+
+/** Serializable retries preserve the caller's fixed discovery snapshot. */
+export async function runErasureTransaction<T>(
+  db: DataSubjectTransactionalDb, write: (tx: DataSubjectDb) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
+    try {
+      return await db.$transaction(write, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
+        maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+      });
+    } catch (error) {
+      if (!isSerializationConflict(error) || attempt === ERASE_SERIALIZABLE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 20 : 40));
+    }
+  }
+  throw new Error('Erasure serialization conflict');
+}

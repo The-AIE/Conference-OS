@@ -4,10 +4,8 @@
  */
 
 /**
- * Email bodies for the existing-user sign-in-token path (#1222).
- * New users get Clerk's own invitation email (notify: true).
- *
- * The sign-in URL contains Clerk's ticket — callers must not log it.
+ * Build email for the existing-user sign-in-token path while Clerk sends new-user invitations. The
+ * sign-in URL contains a credential and must never be logged.
  */
 
 function escapeHtml(value: string): string {

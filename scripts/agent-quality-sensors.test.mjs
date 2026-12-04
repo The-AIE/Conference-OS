@@ -20,7 +20,7 @@ import {
   resolveComparisonCommits,
 } from "./agent-quality-sensors-lib.mjs";
 
-const REPOSITORY = "mrhinkle/conference-os";
+const REPOSITORY = "The-AIE/Conference-OS";
 const metadata = (body = "") => parseQualityMetadata(body, REPOSITORY);
 const files = (source, path = "tests/spec/example.spec.ts") => ({
   [path]: source,
@@ -41,7 +41,7 @@ test("spec todo delta blocks an increase without issue-linked new-spec metadata"
 test("spec todo delta accepts an increase with a shorthand or repository issue link", () => {
   for (const marker of [
     "- New-spec: #695",
-    "- New-spec: https://github.com/mrhinkle/conference-os/issues/695",
+    "- New-spec: https://github.com/The-AIE/Conference-OS/issues/695",
   ]) {
     const result = analyzeSpecTodoDelta({
       baseFiles: files(""),
@@ -198,7 +198,7 @@ test("test-integrity marker rejects negated or non-exact intentional declaration
 
 test("test-integrity marker accepts an exact repository issue URL", () => {
   const parsed = metadata(
-    "- Test-integrity: intentional https://github.com/mrhinkle/conference-os/issues/695"
+    "- Test-integrity: intentional https://github.com/The-AIE/Conference-OS/issues/695"
   );
   assert.equal(parsed.testIntegrity.valid, true);
   assert.equal(parsed.testIntegrity.issue, "#695");
@@ -743,6 +743,15 @@ function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
     );
   }
 }
+
+test("history sensor job can read both issues and pull requests", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assert.deepEqual(integrityJob(workflowDoc).permissions, {
+    contents: "read",
+    issues: "read",
+    "pull-requests": "read",
+  });
+});
 
 test("sensor workflow executes trusted base code and treats the PR head as data", () => {
   const workflow = readSensorWorkflowYaml();
@@ -1390,6 +1399,9 @@ test("enforcement-chain lists the analyzer, workflow, and tests that police the 
   assert.deepEqual(
     [...MUTATION_PROOF_ENFORCEMENT_PATHS],
     [
+      "scripts/lib/operator-identifiers.mjs",
+      "scripts/check-middleware-split.mjs",
+      "src/lib/marketing-consent-contract.ts",
       "scripts/agent-mutation-proof.mjs",
       "scripts/agent-quality-sensors-lib.mjs",
       ".github/workflows/agent-quality-sensors.yml",
@@ -1512,4 +1524,38 @@ test("mutation-proof accepted notice is a stated claim not a proof", () => {
     /stated, reviewable claim that a mutation proof exists/
   );
   assert.match(result.notices.join("\n"), /not a mutation proof \(#1487\)/);
+});
+
+test("privacy verification guard requires mutation evidence without widening ordinary tests", () => {
+  const guard = analyzeMutationProof({ changedFiles: ["tests/unit/data-subject-erasure-verification-closure.test.ts"], metadata: metadata() });
+  assert.deepEqual(guard.guardFiles, ["tests/unit/data-subject-erasure-verification-closure.test.ts"]);
+  assert.equal(guard.passed, false);
+  const ordinary = analyzeMutationProof({ changedFiles: ["tests/unit/data-subject-copied-identity.test.ts"], metadata: metadata() });
+  assert.deepEqual(ordinary.guardFiles, []);
+  assert.equal(ordinary.passed, true);
+});
+
+ test("operator identifier mutation scope is exact", () => {
+   for (const path of ["scripts/lib/operator-identifiers.mjs.bak", "scripts/lib/operator-identifiers.test.mjs", "other/operator-identifiers.mjs"]) {
+     const result = mutationProof("", [path]);
+     assert.equal(result.passed, true, path);
+     assert.deepEqual(result.guardFiles, [], path);
+   }
+ });
+
+test("operator identifier mutation subject classification is exact", () => {
+  const subject = mutationProof("", ["scripts/lib/operator-identifiers.mjs"]);
+  assert.equal(subject.passed, false);
+  assert.deepEqual(subject.guardFiles, ["scripts/lib/operator-identifiers.mjs"]);
+
+  for (const path of [
+    "scripts/lib/operator-identifiers.mjs.bak",
+    "scripts/lib/operator-identifiers.test.mjs",
+    "scripts/lib/operator-identifiers/loader.mjs",
+    "other/scripts/lib/operator-identifiers.mjs",
+  ]) {
+    const lookalike = mutationProof("", [path]);
+    assert.equal(lookalike.passed, true, path);
+    assert.deepEqual(lookalike.guardFiles, [], path);
+  }
 });

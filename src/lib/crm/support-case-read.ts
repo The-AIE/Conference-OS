@@ -8,8 +8,8 @@ import "server-only";
 import { prisma } from "@/lib/db";
 
 /**
- * Support desk cases by queue/status. Degrades gracefully when SupportCase
- * models are not present (Phase 2 / #877 not yet deployed).
+ * List support cases by queue and status, returning an unavailable result when the SupportCase
+ * models are absent.
  */
 export async function listSupportCases(input?: {
   /** Required for event-scoped MCP/API callers — never omit in multi-tenant paths. */

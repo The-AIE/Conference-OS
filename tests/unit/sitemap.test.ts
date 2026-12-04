@@ -44,7 +44,7 @@ describe("sitemap", () => {
     const routes = await sitemap();
 
     // Past events (COMPLETED) are public archives and must stay listed.
-    expect(mocks.eventFindMany.mock.calls[0][0].where.status).toEqual({
+    expect(mocks.eventFindMany.mock.calls[0][0].where.AND[1].status).toEqual({
       in: ["PUBLISHED", "COMPLETED"],
     });
 

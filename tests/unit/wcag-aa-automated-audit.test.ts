@@ -124,6 +124,7 @@ describe('WCAG AA automated audit — source contracts (#103)', () => {
 // ─── DOM contracts (jsdom render) ─────────────────────────────────────
 
 vi.mock('next/navigation', () => ({
+  useSelectedLayoutSegments: () => [],
   usePathname: () => '/organizer/events',
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));

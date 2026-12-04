@@ -5,19 +5,10 @@
  */
 
 /**
- * #1232 / #2282: footer link-column editor. Columns are top-level NavItem
- * groups (href `#`); links nest under them — the same parent/child shape
- * the header editor uses for dropdown groups. Drag-and-drop reorders both
- * columns and links-within-a-column via `@dnd-kit/core` (already a project
- * dependency; no new package).
- *
- * `scope="EVENT"` edits one event (requires `eventId`). `scope="SITE"`
- * edits the site-wide footer and takes no event id.
- *
- * Empty DB state is seeded by the page with synthetic `seed:…` ids
- * (Default badge). The first mutation materializes the full working set
- * so a single edit cannot flip the public null→rows contract to a
- * one-item override (#1223 pattern).
+ * Edit SITE or EVENT footer columns as top-level href=# groups with nested links, reordering
+ * columns and their children through the shared drag-and-drop library. Materialize the entire
+ * synthetic default working set on the first write so an empty database cannot become a one-link
+ * public override.
  */
 
 import {
@@ -63,7 +54,7 @@ import {
 } from '@/lib/nav-items';
 
 export interface EventFooterEditorProps {
-  /** SITE = the site-wide footer (#2282). EVENT = one event's columns. */
+  /** Use SITE for the deployment footer or EVENT for one event's columns. */
   scope?: 'SITE' | 'EVENT';
   /** Required when scope is EVENT. */
   eventId?: string;

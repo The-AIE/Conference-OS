@@ -4,11 +4,8 @@
  */
 
 /**
- * #1222 partner onboarding — issue / redeem / wizard persistence.
- *
- * Clerk application invitations (new users) and sign-in tokens (existing
- * users) are the credentials. This module never generates tokens, never
- * stores them, and never logs them.
+ * Issue and redeem partner onboarding through Clerk credentials without generating, storing, or
+ * logging invitation or sign-in tokens. Persist only the wizard and partner-binding state.
  */
 
 import "server-only";

@@ -5,8 +5,8 @@
  */
 
 /**
- * Production Hub plan-of-record writes (#1363).
- * Every path goes through requireEventMemberAction — no default-allow.
+ * Require event membership authorization for every production-plan write, with no default-allow
+ * path.
  */
 
 import { createLogger } from '@/lib/logger';
@@ -122,12 +122,9 @@ export async function acknowledgePlanFigureAction(
       };
     }
 
-    // Round-2 review: event_capacity resolves to null when
-    // Event.totalCapacity is unset WITHOUT being "unavailable". Storing a
-    // null acknowledgement can never stick (figureStaleState(null, null)
-    // stays 'unacked' forever), so a null live value is unacknowledgeable
-    // -- checked BEFORE the moved comparison so null === null cannot
-    // slip through as a match.
+    // Reject null live values before comparing for movement because unset capacity is unacknowledgeable
+    // even when it is available. Accepting null equal to null would create an acknowledgment that
+    // remains permanently unacked.
     if (resolved.value === null) {
       return {
         success: false,

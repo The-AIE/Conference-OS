@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import { getPublicBrand } from '@/lib/public-brand';
+import { requirePublicEventAccess } from '@/lib/public-event-access';
 
 const brandQuerySchema = z.object({
   slug: z.string().optional(),
@@ -16,12 +17,10 @@ export async function GET(request: NextRequest) {
   try {
     const parsed = parseQuery(brandQuerySchema, request);
     if (parsed instanceof Response) return parsed;
-    const slug = parsed.slug;
+    const slug = parsed.slug?.trim();
 
-    // No slug → site-level brand from the Organization singleton (#834). The
-    // public header used to fall back to a generic rocket + the literal
-    // "Conference" on every non-event page, ignoring the logo an organizer
-    // had already set at /organizer/organization.
+    // With no slug, use the Organization singleton brand so non-event pages reflect the logo configured
+    // at /organizer/organization.
     if (!slug) {
       const brand = await getPublicBrand('');
       // Strip the layout-only eventSlug key from the JSON body so external
@@ -40,6 +39,9 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    const access = await requirePublicEventAccess(request, slug);
+    if (!access.ok) return errorResponse(access.response.status === 404 ? 'ERR_API_002' : 'ERR_AUTH_001');
+
     const brand = await getPublicBrand(slug);
     if (!brand) {
       return errorResponse('ERR_API_002', { message: 'Not found' });
@@ -49,19 +51,8 @@ export async function GET(request: NextRequest) {
     void _eventSlug;
 
     return NextResponse.json(body, {
-      // A 60s cache here (matching the site-level branch above) let an
-      // organizer flip externalTicketUrl/ticketSaleOpen/cfpOpen and have the
-      // nav-fetched header keep showing the pre-change CTA for up to a full
-      // minute after a page revalidation already reflected the new value
-      // server-side elsewhere (hero, register page) — a real, observed
-      // staleness gap (#784 follow-up). This payload carries organizer
-      // decisions that must read as live, not branding that rarely changes.
-      // Deliberately no `stale-while-revalidate`: that directive lets a
-      // client keep serving an already-stale response while refetching in
-      // the background, which would push the real worst case past
-      // max-age — for organizer-decision state, the worst case must be
-      // bounded exactly at max-age.
-      headers: { 'Cache-Control': 'public, max-age=5' },
+      // Visibility and password changes must take effect on the next request.
+      headers: { 'Cache-Control': 'private, no-store' },
     });
   } catch (err) {
     if (isNextControlFlowError(err)) throw err;

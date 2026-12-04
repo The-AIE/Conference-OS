@@ -4,11 +4,9 @@
  */
 
 /**
- * Pure #1222 partner-onboarding decisions. No Prisma, no Clerk SDK, no I/O.
- *
- * Clerk owns the credential (application invitation or sign-in token).
- * This module owns the partner-record binding, expiry/replay policy,
- * issuance throttle, least-privilege route checks, and token redaction.
+ * Make partner-onboarding decisions without Prisma or Clerk I/O. Clerk owns credentials; this
+ * module enforces partner binding, expiry, replay prevention, issuance throttling, least-privilege
+ * routes, and token redaction.
  */
 
 import { normalizeContactEmail } from "@/lib/org-partner-contacts-core";
@@ -138,9 +136,8 @@ export type KnownContact = {
 };
 
 /**
- * M3 — the invitee email must already live on the sponsor record
- * (embedded contact or #1221 OrgPartnerContact). The link never invents
- * a partner record and never authenticates an unbound address.
+ * Require the invitee email to exist on the sponsor or an OrgPartnerContact. Onboarding must never
+ * create a partner record or authenticate an unbound address.
  */
 export function emailIsOnSponsorRecord(
   email: string,

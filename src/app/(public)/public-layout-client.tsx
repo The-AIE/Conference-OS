@@ -18,8 +18,10 @@ import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { SearchToggle } from '@/components/search-toggle';
 import { ParentSiteBar } from '@/components/parent-site-header';
+import { ParentSiteBrandShell } from '@/components/parent-site-brand-bar';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { parentSiteChrome } from '@/lib/parent-site-chrome';
+import { fontFaceCss, neutralSiteChrome, siteChromeFontStyle, type SiteChromeConfig } from '@/lib/site-chrome-config';
 import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
 import type { SiteAnnouncementView } from '@/lib/site-announcement';
 import { Menu, X, ChevronDown, Mail, BellPlus } from 'lucide-react';
@@ -61,11 +63,9 @@ interface PublicLayoutClientProps {
    */
   children?: ReactNode;
   /**
-   * Server-resolved brand for the request pathname. Seeded on first paint so
-   * the header never flashes the product mark while waiting for a client
-   * `/api/public/brand` fetch (#1127). Soft navigations re-run the server
-   * layout and pass an updated payload; until that matches `useParams`, the
-   * logo slot stays a same-size placeholder instead of the wrong mark.
+   * Seed branding on the server so first paint does not wait for /api/public/brand. During soft
+   * navigation, keep a same-size placeholder until the seed matches useParams rather than showing the
+   * previous route's mark.
    */
   initialBrand: PublicBrandPayload;
   /** Request-scoped root-homepage phase resolved by the server layout. */
@@ -80,30 +80,19 @@ interface PublicLayoutClientProps {
   footerBlurb?: string | null;
   /** Organization.location for the footer region line; blank renders nothing. */
   footerRegionLine?: string | null;
-  /**
-   * True when the site-level analytics plan has a tracker configured.
-   * Event pages OR their own provider when only the event has trackers.
-   */
-  marketingTrackersPresent?: boolean;
+  /** Install chrome. Omitted uses the neutral product palette. */
+  siteChrome?: SiteChromeConfig | null;
 }
 
 /**
- * Header links for site-level pages (no event in context). The homepage
- * moved into this route group (#657) and gave up its own HomeNav header,
- * so the layout carries the site nav now. Deliberately short: Events IS
- * the root page, and Contact lives in the homepage's site directory.
- *
- * #832: this used to be a hardcoded literal here. It is now
- * `DEFAULT_SITE_HEADER_LINKS` (imported from `@/lib/nav-items`), the
- * fallback the `items` computation above uses whenever the organizer
- * hasn't configured any rows at `/organizer/admin/navigation` — same
- * shipped content, now data instead of a code literal.
+ * Use DEFAULT_SITE_HEADER_LINKS from @/lib/nav-items when no site navigation is configured at
+ * /organizer/admin/navigation. Keep the default concise because Events is the root page and Contact
+ * appears in the homepage directory.
  */
 
 /**
- * #1983: parent-site links sit on white, above the event's themed navigation.
- * Keep their colors independent of the event template, including dropdowns,
- * so the parent brand has the same treatment across events.
+ * Keep parent-site links and dropdowns on their own white background above the themed event
+ * navigation. Their colors must remain independent of the event template.
  */
 const parentBarFocusClass =
   'focus-visible:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-700';
@@ -119,10 +108,9 @@ const parentBarPanelClass =
   'fixed z-50 w-max min-w-[13rem] max-w-[calc(100vw-1rem)] rounded-md border border-slate-200 bg-white p-1 wrap-anywhere shadow-lg';
 
 /**
- * #1983: the nearest ancestor that is the containing block for `position:
- * fixed` descendants (a transform, filter or backdrop-filter makes one). The
- * sticky header's backdrop blur is one: with a parent bar above it, raw
- * viewport coordinates would drop its menus a bar's height too low.
+ * Find the nearest ancestor whose transform, filter, or backdrop-filter contains fixed descendants.
+ * Account for the sticky header's blur so viewport coordinates do not place menus a parent-bar
+ * height too low.
  */
 function fixedContainingBlock(el: HTMLElement | null): HTMLElement | null {
   for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
@@ -156,9 +144,9 @@ function NavDropdown({
   group: NavGroup;
   pathname: string;
   template: VisualTemplateId;
-  /** #1983: the parent bar and the events bar can both hold a same-named menu. */
+  /** Prefix IDs so identically named menus in the parent and events bars remain distinct. */
   idPrefix?: string;
-  /** #1983: the parent-site bar has its own white background and dark text. */
+  /** Give the parent-site bar its own white background and dark text. */
   tone?: 'default' | 'parent';
 }) {
   const isParent = tone === 'parent';
@@ -231,7 +219,7 @@ function NavDropdown({
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onReflow);
-    // #1983: the parent-site bar is not sticky, so page scroll moves its button.
+    // Reposition on page scroll because the non-sticky parent bar's button moves with the page.
     window.addEventListener('scroll', onReflow, { passive: true });
     // The nav strip scrolls horizontally on narrow desktops; if it moves under
     // an open panel, the panel has to follow.
@@ -362,18 +350,16 @@ function NavAnchor({
 }
 
 /**
- * #2039: every hamburger panel scrolls itself within the viewport without
- * visible scrollbar chrome. Only the chrome is hidden: overflow-y stays auto,
- * so touch, wheel and keyboard (focus scrolls into view) still reach the last
- * link on a short screen, and long labels wrap rather than scroll sideways.
+ * Keep mobile menus vertically scrollable within the viewport while hiding scrollbar chrome. Touch,
+ * wheel, and keyboard users must still reach the last link, and long labels should wrap instead of
+ * scrolling sideways.
  */
 const mobileMenuScrollClass =
   'overflow-x-hidden overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
 
 /**
- * #2039: a hamburger-menu group as a disclosure. The child links are
- * server-rendered but `hidden` until opened, so they stay in the HTML without
- * being tabbable or announced while collapsed.
+ * Render group links on the server but keep them hidden until their disclosure opens. Collapsed
+ * links must be neither tabbable nor announced.
  */
 function MobileNavGroup({
   group,
@@ -429,11 +415,8 @@ function MobileNavGroup({
 }
 
 /**
- * #2039: one hamburger-menu section, in configured order. Plain entries stay
- * links; groups are disclosures, at most one open per section. Callers key it
- * by route and menu session, so a new route or a reopened menu remounts it with
- * every group collapsed. A remount discards the old state: returning to an
- * earlier route cannot bring back a group opened there.
+ * Render configured entries in order with at most one open disclosure per section. Key by route and
+ * menu session so reopening or revisiting a route resets all groups to collapsed.
  */
 function MobileNavEntries({
   entries,
@@ -500,10 +483,12 @@ export default function PublicLayoutClient({
   siteFooterLegal = null,
   footerBlurb = null,
   footerRegionLine = null,
-  marketingTrackersPresent = false,
+  siteChrome = null,
 }: PublicLayoutClientProps) {
+  const installChrome = siteChrome ?? neutralSiteChrome();
+  const fontFaces = fontFaceCss(installChrome);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
+  // Increment the session on every open so a reopened menu starts with collapsed groups.
   const [menuSession, setMenuSession] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMenuRef = useRef<HTMLElement | null>(null);
@@ -514,13 +499,9 @@ export default function PublicLayoutClient({
   const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
   /**
-   * #1983: the expanded phone menu scrolls inside the viewport. The parent bar
-   * above the sticky events bar is not sticky, so the panel's top moves with
-   * page scroll. Measure it on open, resize and scroll, as NavDropdown does,
-   * into a CSS variable the panel's max-height reads (no re-render). +1px is
-   * the header's bottom border, which sits below the panel.
-   * #2039: the single header's panels are measured the same way. Site and
-   * event pages render different panels, hence eventSlug.
+   * Measure the panel when it opens, when the event slug changes while open, and on window resize or
+   * scroll because the non-sticky parent bar changes its viewport position. Store that top position
+   * plus the one-pixel border in a CSS variable for max-height without triggering React renders.
    */
   useLayoutEffect(() => {
     if (!sidebarOpen || !mobileMenuRef.current) return;
@@ -548,22 +529,20 @@ export default function PublicLayoutClient({
     setSidebarOpen(!sidebarOpen);
   };
   const closeMenu = () => setSidebarOpen(false);
-  // #2039: an Escape no open group handled closes the menu, back on its button.
+  // If no open group handles Escape, close the whole menu and return focus to its trigger.
   const onMenuKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== 'Escape' || !sidebarOpen) return;
     setSidebarOpen(false);
     menuButtonRef.current?.focus();
   };
 
-  // Brand is server-seeded (#1127). Match against live params so a soft-nav
-  // that has not yet received the next RSC payload does not paint the prior
-  // route's mark (or the product fallback). No client /api/public/brand fetch.
+  // Use the server-seeded brand only when its event slug matches live route params. Until the next
+  // payload arrives, avoid showing the previous mark or fetching /api/public/brand on the client.
   const brandReady = initialBrand.eventSlug === eventSlug;
   const currentBrand = brandReady ? initialBrand : null;
-  // #834: event mark on event surfaces, org mark on site pages. The
-  // ConferenceOS product mark is backend-only: with neither configured the
-  // header shows the event/org name as text. Only resolve once brandReady so first paint never flashes the
-  // product mark while waiting for a client fetch that no longer runs.
+  // Show the event mark on event pages and organization mark on site pages, with the corresponding
+  // name as fallback text. Resolve only a ready brand so public pages never flash the backend product
+  // mark.
   const brandLogoUrl = currentBrand
     ? resolvePublicHeaderLogo({
         eventLogo: eventSlug ? currentBrand.logoUrl : null,
@@ -571,9 +550,8 @@ export default function PublicLayoutClient({
       })
     : null;
   const brandName = currentBrand?.name?.trim() || '';
-  // Default: show native Register until brand payload arrives (matches prior
-  // always-on CTA). Brand then hides for closed/past/sold-out/already-
-  // registered, rewrites to external, or labels native "Buy Tickets" (#1231).
+  // Default to a native Register action while event branding loads. The resolved payload can hide it
+  // for unavailable or already-held tickets, use an external link, or label native sales Buy Tickets.
   const showRegisterCta = currentBrand
     ? currentBrand.showRegisterCta !== false && currentBrand.registerCta != null
     : Boolean(eventSlug);
@@ -581,10 +559,8 @@ export default function PublicLayoutClient({
     currentBrand?.registerCta?.href ??
     (eventSlug ? `/events/${eventSlug}/register` : '/');
   const registerExternal = Boolean(currentBrand?.registerCta?.external);
-  // Native open sales → "Buy Tickets"; external keeps "Register"; fallback
-  // while brand is in flight still says "Register" (prior always-on label) —
-  // showRegisterCta's brand-less default of Boolean(eventSlug) says nothing
-  // about sale state, so it must not drive the label here (CodeRabbit, #1233).
+  // Use the resolved CTA label, defaulting to Register while branding loads. The brand-less
+  // visibility default does not establish whether native sales are open.
   const registerCtaLabel = currentBrand?.registerCta?.label ?? 'Register';
   const registerCtaAriaLabel =
     registerCtaLabel === 'Buy Tickets'
@@ -601,12 +577,10 @@ export default function PublicLayoutClient({
   const headerCtaExternal = homepageCampaignCta?.external ?? registerExternal;
   const headerCtaLabel = homepageCampaignCta?.text ?? registerCtaLabel;
   const headerCtaAriaLabel = homepageCampaignCta?.text ?? registerCtaAriaLabel;
-  // #851: fail-closed — omit Submit a Talk until brand payload confirms CFP open.
+  // Omit Submit a Talk until the brand payload explicitly confirms that CFP is open.
   const cfpOpen = currentBrand?.cfpOpen === true;
-  // #832: an organizer-configured override takes over the header nav for
-  // its scope entirely (site or this one event) — falls back to the
-  // computed/default set whenever the brand payload has none, including
-  // while it's still in flight, so there is never a blank header.
+  // A configured navigation override replaces its entire site or event scope. Fall back to computed
+  // defaults when no override is available, including while branding loads.
   const items = eventSlug
     ? currentBrand?.eventNavOverride ??
       publicEventNav(eventSlug, {
@@ -622,8 +596,8 @@ export default function PublicLayoutClient({
       ? 'Event home'
       : 'Home';
 
-  // #661: template-aware shell. Default Orbit until brand payload arrives so
-  // existing events keep the dark sticky nav without a flash of Broadside.
+  // Use the default Orbit shell until a valid template arrives with the brand payload, avoiding a
+  // flash of Broadside styling.
   const visualTemplate: VisualTemplateId =
     currentBrand?.visualTemplate && isVisualTemplateId(currentBrand.visualTemplate)
       ? currentBrand.visualTemplate
@@ -671,15 +645,9 @@ export default function PublicLayoutClient({
       ? ('page' as const)
       : undefined;
 
-  // #1983 "Two bars, one family": a tenant with a parent site gets a thin
-  // parent bar above an events bar. Whether the bars exist comes from the SSR
-  // seed, not brandReady, so they never appear or vanish mid-navigation. A
-  // tenant without a parent site renders the single header below, unchanged.
-  // Next keeps this layout's seed across soft navigations, so the events bar
-  // comes from the route-independent family payload (the featured event's bar
-  // ships on every route); the route brand is used only while it matches.
-  // One parent bar, for every tenant whose parent URL resolves. A missing or
-  // rejected URL is the single header below, not a second bar.
+  // Use the stable SSR family seed to decide whether parent and events bars exist, so soft navigation
+  // cannot make them appear or disappear. Resolve the events bar from route-independent family data
+  // until route branding matches; an absent or invalid parent URL uses the single header.
   const chrome = parentSiteChrome(initialBrand.family);
   const family = chrome && initialBrand.family ? { ...initialBrand.family, ...chrome } : null;
   const eventsBar = family
@@ -705,6 +673,12 @@ export default function PublicLayoutClient({
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
+  const registerBarCta = {
+    href: registerHref,
+    external: registerExternal,
+    label: registerCtaLabel,
+    ariaLabel: registerCtaAriaLabel,
+  };
   const barCta =
     !eventSlug && homepageCampaignCta
       ? {
@@ -713,7 +687,11 @@ export default function PublicLayoutClient({
           label: homepageCampaignCta.text,
           ariaLabel: homepageCampaignCta.text,
         }
-      : eventsBar?.cta ?? null;
+      : family
+        ? eventsBar?.cta ?? null
+        : eventSlug && showRegisterCta
+          ? registerBarCta
+          : null;
   const barCtaCurrent =
     eventSlug && barCta && !barCta.external && isNavItemActive(pathname, { href: barCta.href })
       ? ('page' as const)
@@ -755,14 +733,17 @@ export default function PublicLayoutClient({
 
   const familyHeader = family ? (
     <>
-      {/* #1983 parent-site bar: thin, not sticky, with optional parent branding. Its fixed h-11
-          is in the server-rendered markup, so no layout shift on hydration. */}
+      {/*
+       * Reserve the non-sticky parent bar's h-11 height in server markup to avoid a hydration layout
+       * shift.
+       */}
       <ParentSiteBar
         parentSiteUrl={family.parentSiteUrl}
         parentSiteName={family.parentSiteName}
         parentLogoUrl={family.parentLogoUrl}
-        eventsLinkCurrent={pathname === '/'}
+        eventsLinkCurrent={installChrome.header.directoryLink ? pathname === installChrome.header.directoryLink.href : false}
         eventsLinkActive={pathname === '/' || pathname === '/past-events' || Boolean(eventSlug)}
+        directoryLink={installChrome.header.directoryLink}
         linkClassName={parentBarLinkClass}
         focusClassName={parentBarFocusClass}
         desktopEntries={parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
@@ -806,7 +787,7 @@ export default function PublicLayoutClient({
         }
       />
 
-      {/* #1983 events bar: the sticky header, led by the event identity. */}
+      {/* Keep the event identity in the sticky events header. */}
       <header
         className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
           isBroadside ? 'border-stone-200/80 bg-[#faf9f7]/96' : 'border-white/10 bg-space-900/95'
@@ -948,16 +929,136 @@ export default function PublicLayoutClient({
     </>
   ) : null;
 
+  const showUpdatesCta = Boolean(
+    installChrome.header.updatesCta && announcement?.linkHref !== installChrome.header.updatesCta.href,
+  );
+  const brandEventEntries = eventSlug ? (family ? barEntries : items) : [];
+  const brandMobileLinkClass = () =>
+    'flex min-h-11 w-full items-center py-2.5 text-base font-medium';
+  const brandEventNav = brandEventEntries.map((entry) => renderBarEntry(entry, 'event'));
+  const brandHeader = installChrome.presentation === 'brand' ? (
+    <ParentSiteBrandShell
+      chrome={installChrome}
+      homeHref={family?.parentSiteUrl ?? '/'}
+      pathname={pathname}
+      menuOpen={sidebarOpen}
+      menuControls="site-chrome-mobile-navigation"
+      menuButtonRef={menuButtonRef}
+      onToggleMenu={toggleMenu}
+      onMenuKeyDown={onMenuKeyDown}
+      onNavigate={closeMenu}
+      showUpdatesCta={showUpdatesCta}
+      menuPanelRef={setMobileMenu}
+      menuScrollClass={mobileMenuScrollClass}
+      searchSlot={
+        <SearchToggle
+          action="/search"
+          placeholder={installChrome.header.search.placeholder}
+          variant="public"
+          label={installChrome.header.search.label}
+          labelClassName="hidden lg:inline"
+          className="site-chrome-search ml-auto shrink-0 lg:ml-3"
+          buttonClassName="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full transition-colors duration-150 lg:w-auto lg:justify-start lg:border lg:px-4 lg:text-[15px] 2xl:min-w-[13rem]"
+        />
+      }
+      userSlot={
+        <ConditionalUserButton signInClassName="inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap" />
+      }
+      helpSlot={<ContextualHelpPanel headerTone="light" iconOnly />}
+      desktopCta={
+        !eventSlug && homepageCampaignCta ? (
+          <NavAnchor
+            href={homepageCampaignCta.href}
+            external={homepageCampaignCta.external}
+            className={`${barCtaClass} shrink-0`}
+            aria-label={homepageCampaignCta.text}
+          >
+            {homepageCampaignCta.text}
+          </NavAnchor>
+        ) : null
+      }
+      eventBar={eventSlug ? (
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 sm:gap-x-4">
+            {barEvent ? (
+              <Link
+                href={`/events/${barEvent.slug}`}
+                aria-current={pathname === `/events/${barEvent.slug}` ? 'page' : undefined}
+                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm lg:max-w-[14rem] lg:flex-none xl:max-w-sm"
+                data-testid="events-bar-identity"
+              >
+                <span className="max-w-full truncate font-medium">{barEvent.name}</span>
+                {eventBarDetails(barEvent) ? (
+                  <span className="hidden max-w-full truncate text-xs xl:inline">{eventBarDetails(barEvent)}</span>
+                ) : null}
+              </Link>
+            ) : (
+              <Link href={`/events/${eventSlug}`} className="vt-events-identity min-w-0 flex-1 truncate font-medium">
+                {brandName || 'Event overview'}
+              </Link>
+            )}
+            <nav aria-label={barEvent?.name ?? 'Events'} className="hidden min-w-0 lg:block lg:flex-1">
+              <div className="flex flex-wrap items-center justify-end gap-0.5">
+                {brandEventNav}
+              </div>
+            </nav>
+            {barCta ? (
+              <NavAnchor
+                href={barCta.href}
+                external={barCta.external}
+                className={`${barCtaClass} shrink-0`}
+                aria-label={barCta.ariaLabel}
+                aria-current={barCtaCurrent}
+              >
+                {barCta.label}
+              </NavAnchor>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      eventMobile={eventSlug ? (
+        <nav aria-label={barEvent?.name ?? 'Events'} className="border-b py-3">
+          <h2 className="mb-1 block text-[11px] tracking-widest uppercase">{barEvent?.name ?? 'Events'}</h2>
+          <Link href={`/events/${eventSlug}`} onClick={closeMenu} className="flex min-h-11 items-center py-2.5 text-base font-medium">
+            Event overview
+          </Link>
+          <MobileNavEntries
+            entries={brandEventEntries}
+            idPrefix="event-mobile-group"
+            key={menuResetKey}
+            pathname={pathname}
+            linkClassName={brandMobileLinkClass}
+            onNavigate={closeMenu}
+          />
+        </nav>
+      ) : null}
+      eventCta={barCta ? (
+        <NavAnchor
+          href={barCta.href}
+          external={barCta.external}
+          aria-label={barCta.ariaLabel}
+          onClick={closeMenu}
+          className="flex min-h-11 w-full items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold"
+        >
+          {barCta.label}
+        </NavAnchor>
+      ) : null}
+    />
+  ) : null;
+
+
   return (
-    <MarketingTrackersProvider present={marketingTrackersPresent}>
+    <MarketingTrackersProvider>
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
       <div
         className={`public-theme vt-public-shell flex min-h-screen flex-col ${
           isBroadside ? 'bg-[#faf9f7]' : 'bg-white'
         }`}
+        style={siteChromeFontStyle(installChrome)}
         data-visual-template={visualTemplate}
         data-testid="public-shell"
       >
+      {fontFaces ? <style dangerouslySetInnerHTML={{ __html: fontFaces }} /> : null}
       {/* Skip link — first focusable control for keyboard users (WCAG 2.4.1) */}
       <a
         href="#main-content"
@@ -968,14 +1069,12 @@ export default function PublicLayoutClient({
 
       {announcement ? <SiteAnnouncementBanner announcement={announcement} /> : null}
 
-      {/* Header — flex children use min-w-0 + overflow-x-auto so the 9-item
-          event nav never expands document width (a11y overflow contract).
-          Template-aware (#661): Orbit = compact dark sticky; Broadside =
-          editorial light ink-on-paper.
-          #1231: event pages use two rows — utility cluster (CTA/Search/Help/
-          Avatar) above the primary nav links. Site pages stay single-row.
-          #1983: tenants with a parent site render familyHeader instead. */}
-      {familyHeader ?? (
+      {/*
+       * Use min-w-0 and overflow-x-auto so navigation cannot widen the document. Orbit uses dark styling
+       * and Broadside light styling, with event utilities above navigation, site utilities inline, and
+       * familyHeader taking over for parent-site tenants.
+       */}
+      {brandHeader ?? familyHeader ?? (
       <header
         className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
           isBroadside
@@ -993,25 +1092,19 @@ export default function PublicLayoutClient({
               isBroadside ? 'h-[5.25rem]' : 'h-20'
             }`}
           >
-            {/* Logo/Title — stays left; utilities right-justified (#719 / #1231) */}
-            {/* Site-level pages link the brand to `/` — the directory lives
-                there now, and `/events` is a 308 back to it (#657). */}
+            {/* Keep the logo and title on the left with utilities aligned to the right. */}
+            {/* Link site branding directly to `/`, the directory's canonical route; /events redirects there. */}
             <Link
               href={eventSlug ? `/events/${eventSlug}` : '/'}
               className="vt-nav-brand flex min-h-11 min-w-0 max-w-[35vw] shrink-0 items-center gap-2 sm:max-w-[22rem]"
               aria-label={logoLabel}
             >
-              {/* #837: 56px tall. max-w rises with it — at the old 8rem a
-                  horizontal lockup hit the width cap first and never actually
-                  got the extra height. #834: always an <img> once brand is
-                  ready; the event/org name as text when no logo is set
-                  (never the ConferenceOS product mark on public pages).
-                  #1127: while soft-nav brand is not yet ready, keep a same-
-                  size invisible placeholder — never flash the product mark.
-                  WCAG 1.4.10: below sm the cap is 35vw. Measured 2026-09-10:
-                  a 240px logo pushed the page to 457px at 360–414px wide and
-                  hid the menu button; 35vw fits brand + Sign in + help + menu
-                  at 360, 375, 390 and 414px. */}
+              {/*
+               * Allow wide logos enough width to reach their intended height while capping mobile width at 35vw
+               * so sign-in, help, and menu controls remain visible. Show only the configured image or
+               * event/organization name, using a same-size placeholder during unresolved soft navigation rather
+               * than flashing the product mark.
+               */}
               {brandLogoUrl ? (
                 <>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1060,9 +1153,7 @@ export default function PublicLayoutClient({
                       />
                     );
                   }
-                  // #832: same NavAnchor-not-Link fix as the event nav
-                  // block below — a top-level site nav item can now be
-                  // organizer-configured as external.
+                  // Use NavAnchor for site navigation because top-level entries may be configured as external links.
                   const active = !item.external && isNavItemActive(pathname, item);
                   return (
                     <NavAnchor
@@ -1083,9 +1174,10 @@ export default function PublicLayoutClient({
                 right above the primary nav row. */}
             {eventSlug ? <div className="min-w-0 flex-1" aria-hidden="true" /> : null}
 
-            {/* Utility cluster — Register/Buy Tickets + Search + Help + Avatar
-                (#1231). On event pages this is its own logical row above the
-                primary nav; on site pages it still trails the Primary nav. */}
+            {/*
+             * Place ticket, search, help, and account utilities above event navigation. On site pages they
+             * remain inline after primary navigation.
+             */}
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               {eventSlug && <Link href="/" className={navLinkClass(false)}>Events</Link>}
               {showHeaderCta ? (
@@ -1144,9 +1236,10 @@ export default function PublicLayoutClient({
             </div>
           </div>
 
-          {/* Row 2 — event primary nav only (desktop). Separated from the
-              utility cluster so Participate / Schedule / … never share a
-              row with Register/Buy Tickets + Search + Help + Avatar (#1231). */}
+          {/*
+           * Give desktop event navigation its own row below utilities so section links do not compete with
+           * ticket and account controls.
+           */}
           {eventSlug ? (
             <nav
               aria-label="Event navigation"
@@ -1165,12 +1258,8 @@ export default function PublicLayoutClient({
                     />
                   );
                 }
-                // #832: a top-level item can now be organizer-configured
-                // as external (previously only a NESTED child ever was,
-                // e.g. Participate's externalTicketUrl rewrite) — must
-                // render via NavAnchor, not a plain next/link Link, or an
-                // external top-level link silently opens same-tab with no
-                // rel=noopener (#832 PR #990 round 1 finding).
+                // Render external top-level items through NavAnchor so they open in a new tab with rel=noopener,
+                // just like nested links.
                 const active = !item.external && isNavItemActive(pathname, item);
                 return (
                   <NavAnchor
@@ -1192,12 +1281,12 @@ export default function PublicLayoutClient({
             </nav>
           ) : null}
 
-          {/* Mobile site navigation — non-event pages. Same open/close state
-              as the event menu; #home-mobile-navigation and "Primary mobile"
-              are contract names for the responsive e2e gate. Always in DOM
-              so the button's aria-controls target exists. #2039: it scrolls
-              itself below the header; the fallback top (5.3125rem = Broadside's
-              84px row + border) is the unscrolled worst case. */}
+          {/*
+           * Keep #home-mobile-navigation and its Primary mobile name stable for accessibility and responsive
+           * checks, and retain the panel in the DOM as the trigger's aria-controls target. Scroll within the
+           * viewport below the header, using 5.3125rem as the fallback top for Broadside's 84px row plus
+           * border.
+           */}
           {!eventSlug && (
             <div
               ref={setMobileMenu}
@@ -1216,8 +1305,7 @@ export default function PublicLayoutClient({
                 />
               </div>
               <nav aria-label="Primary mobile" className="space-y-1">
-                {/* #2039: groups are disclosures, as in the event menu below. #832:
-                    entries render via NavAnchor, so external items open safely. */}
+                {/* Use disclosures for groups and NavAnchor for entries so external links open safely. */}
                 <MobileNavEntries
                   entries={items}
                   idPrefix="site-mobile-group"
@@ -1260,8 +1348,7 @@ export default function PublicLayoutClient({
                   variant={isBroadside ? 'public' : 'public-dark'}
                 />
               </div>
-              {/* #2039: top-level links first; each group is a collapsed
-                  disclosure. #832: every entry renders via NavAnchor. */}
+              {/* Place plain links before collapsed group disclosures, rendering every entry through NavAnchor. */}
               <MobileNavEntries
                 entries={items}
                 idPrefix="event-mobile-group"
@@ -1288,14 +1375,10 @@ export default function PublicLayoutClient({
       </header>
       )}
 
-      {/* Main content.
-          #322 round-1 fix (Codex MEDIUM): event routes must NOT be wrapped
-          in this <main> — the nested event layout
-          (events/[eventSlug]/layout.tsx) renders its own <main> around just
-          the page content and puts EventPublicFooter as a sibling after it,
-          so the footer keeps its implicit `contentinfo` landmark instead of
-          being buried inside <main>. Site-level pages (no eventSlug) still
-          get their single <main> wrap here, same as before. */}
+      {/*
+       * Wrap only site pages in this main landmark. The event layout owns its main so EventPublicFooter
+       * can remain a sibling with its implicit contentinfo role.
+       */}
       <AnalyticsTracker />
       {eventSlug ? (
         children
@@ -1305,10 +1388,11 @@ export default function PublicLayoutClient({
         </main>
       )}
 
-      {/* Footer — site-level pages only. Event routes render EventPublicFooter
-          from the event layout (#322) so socials/branding/links are event-
-          scoped and we do not double-foot. */}
-      {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} /> : null}
+      {/*
+       * Render this footer only on site pages. Event layouts provide their own scoped social, branding,
+       * and navigation footer.
+       */}
+      {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} chrome={installChrome} /> : null}
       </div>
     </HomepageCampaignPhaseProvider>
     </MarketingTrackersProvider>

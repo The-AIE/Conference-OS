@@ -235,6 +235,7 @@ describe('updateAddOnAction', () => {
 
     expect(result).toEqual({ success: true });
     expect(mocks.updateAddOn).toHaveBeenCalledWith(
+      'event_1',
       'addon_1',
       {
         name: 'Charging Sponsor',
@@ -242,10 +243,9 @@ describe('updateAddOnAction', () => {
         price: 750_000,
         inventory: 1,
       },
-      { eventId: 'event_1' }
     );
     // Must not pass displayOrder/isActive when the client omitted them.
-    const payload = mocks.updateAddOn.mock.calls[0]![1] as Record<string, unknown>;
+    const payload = mocks.updateAddOn.mock.calls[0]![2] as Record<string, unknown>;
     expect(payload).not.toHaveProperty('displayOrder');
     expect(payload).not.toHaveProperty('isActive');
   });
@@ -262,7 +262,7 @@ describe('deleteAddOnAction', () => {
   it('deletes with event scope', async () => {
     const result = await deleteAddOnAction('ai-space-jam', 'addon_1');
     expect(result).toEqual({ success: true });
-    expect(mocks.deleteAddOn).toHaveBeenCalledWith('addon_1', { eventId: 'event_1' });
+    expect(mocks.deleteAddOn).toHaveBeenCalledWith('event_1', 'addon_1');
   });
 
   it('surfaces in-use delete errors from the service', async () => {
@@ -287,7 +287,7 @@ describe('assignAddOnAction / removeAddOnAssignmentAction', () => {
       where: { id: 'addon_1', eventId: 'event_1' },
       select: { id: true },
     });
-    expect(mocks.purchaseAddOn).toHaveBeenCalledWith('es_1', 'addon_1');
+    expect(mocks.purchaseAddOn).toHaveBeenCalledWith('event_1', 'es_1', 'addon_1');
   });
 
   it('rejects assign when add-on is not on the event', async () => {
@@ -303,6 +303,6 @@ describe('assignAddOnAction / removeAddOnAssignmentAction', () => {
   it('removes assignment after event-sponsor ownership check', async () => {
     const result = await removeAddOnAssignmentAction('ai-space-jam', 'es_1', 'addon_1');
     expect(result).toEqual({ success: true });
-    expect(mocks.removeAddOnPurchase).toHaveBeenCalledWith('es_1', 'addon_1');
+    expect(mocks.removeAddOnPurchase).toHaveBeenCalledWith('event_1', 'es_1', 'addon_1');
   });
 });

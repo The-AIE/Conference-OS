@@ -5,7 +5,7 @@
 
 // sensor-health.mjs — daily CI sensor-health audit.
 //
-// Doctrine (The-AIE/the-gibson #210): a required lane that has never been
+// A required lane that has never been
 // green is BLIND, not passing — its failures carry no information because
 // nobody is reacting to them. This loop makes blindness visible within a day
 // instead of after weeks (see conference-os#1336, where the authz matrix was
@@ -335,7 +335,7 @@ function renderReport({
   const lines = [
     `Daily sensor-health audit for \`${repo}\` — window ${windowDays}d, sample ${RUN_SAMPLE} runs/workflow.`,
     "",
-    "A **BLIND** sensor has never been green: its failures carry no information and whatever it guards is unverified. Doctrine: The-AIE/the-gibson#210.",
+    "A **BLIND** sensor has never been green: its failures carry no information and whatever it guards is unverified.",
     "",
     "| Sensor | State | Detail |",
     "| --- | --- | --- |",
@@ -381,7 +381,7 @@ async function ensureLabels(gh, repo) {
     {
       name: "sensor-health",
       color: "d93f0b",
-      description: "Daily CI sensor-health audit (gibson#210)",
+      description: "Daily CI sensor-health audit",
     },
     {
       name: "bug",

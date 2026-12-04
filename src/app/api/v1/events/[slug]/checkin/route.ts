@@ -76,8 +76,8 @@ async function authorizePost(request: NextRequest): Promise<CheckInAuthorization
     );
   }
 
-  // Admin organizers and onsite CHECKIN staff (#5) may post scans.
-  // CHECKIN still cannot open /organizer — only this surface + kiosk.
+  // Allow admin organizers and onsite CHECKIN staff to post scans. CHECKIN access remains limited to
+  // this endpoint and the kiosk, excluding /organizer.
   const authError = await requireCheckinOrAdminApi();
   return authError ?? { kind: 'organizer' };
 }

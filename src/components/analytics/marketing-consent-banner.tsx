@@ -4,6 +4,8 @@
  */
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import { useMarketingTrackersPresent } from "./marketing-trackers-context";
 import {
   useHydrated,
   useMarketingConsent,
@@ -16,32 +18,41 @@ import {
   type MarketingConsent,
 } from "@/lib/marketing-consent";
 
-function choose(value: MarketingConsent): void {
+function choose(value: MarketingConsent): boolean {
   const previous = readMarketingConsent();
   writeMarketingConsent(value);
   const now = readMarketingConsent();
+  if (value === "denied" && previous === null && now === null) return true;
   // Storage kept the previous value. Leave the prompt open on that value
   // instead of reloading back into the trackers.
   if (now !== value) {
     reopenMarketingConsentPrompt();
-    return;
   }
-  // A tracker that already ran cannot be unloaded by unmounting its node.
-  // Reload so the next document is built without it.
-  if (previous === "granted" && value === "denied") window.location.reload();
+  return false;
 }
 
 /**
  * Asks once whether optional analytics and marketing cookies may run, and
  * again when the visitor opens "Cookie preferences". Fixed-position, so it
- * does not shift the page. It renders only after hydration, and only when a
- * parent decided this install has trackers configured.
+ * does not shift the page. Public pages include it with the first-party tracker;
+ * it renders only after hydration.
  */
 export function MarketingConsentBanner() {
+  // A blocked cookie must not trap an undecided visitor behind the prompt.
+  // This dismisses only the UI; the tracker and server still require the cookie.
+  const [dismissedWithoutCookie, setDismissedWithoutCookie] = useState(false);
   const hydrated = useHydrated();
   const consent = useMarketingConsent();
   const reopened = useMarketingPromptReopened();
-  if (!hydrated || (consent !== null && !reopened)) return null;
+  const trackingAllowed = useMarketingTrackersPresent();
+  const previous = useRef(consent);
+  useEffect(() => {
+    // Includes notifications from other tabs: removing a node cannot stop a running tag.
+    if (previous.current === "granted" && consent === "denied") window.location.reload();
+    previous.current = consent;
+  }, [consent]);
+  if (!trackingAllowed) return null;
+  if (!hydrated || ((consent !== null || dismissedWithoutCookie) && !reopened)) return null;
 
   return (
     <section
@@ -66,14 +77,14 @@ export function MarketingConsentBanner() {
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => choose("granted")}
+          onClick={() => setDismissedWithoutCookie(choose("granted"))}
           className="min-h-11 rounded-full bg-white px-5 font-medium text-space-900 hover:bg-white/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Accept
         </button>
         <button
           type="button"
-          onClick={() => choose("denied")}
+          onClick={() => setDismissedWithoutCookie(choose("denied"))}
           className="min-h-11 rounded-full border border-white/40 px-5 font-medium text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Decline

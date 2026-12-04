@@ -24,13 +24,14 @@ const { PrismaClient } = loadTypeScript(
  * the database is, since the datasource block no longer carries a url.
  *
  * @param {string | undefined} url Connection string; defaults to DATABASE_URL.
+ * @param {Omit<import("pg").PoolConfig, "connectionString">} [connectionOptions] Driver limits for bounded script preflights.
  * @returns {PrismaClient}
  */
-export function createPrismaClient(url = process.env.DATABASE_URL) {
+export function createPrismaClient(url = process.env.DATABASE_URL, connectionOptions = {}) {
   if (!url) {
     throw new Error(
       "DATABASE_URL is not set. Prisma 7 needs a connection string to build a driver adapter."
     );
   }
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+  return new PrismaClient({ adapter: new PrismaPg({ ...connectionOptions, connectionString: url }) });
 }

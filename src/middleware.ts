@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { enforceEventAccess } from "@/lib/middleware/event-access";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
@@ -49,8 +50,9 @@ export {
 // conditional load and is intentionally CJS (see comment on it).
 type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
 
-// Production hard-assert: refuse Clerk development keys (issue #120).
-// No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
+// Refuse Clerk development keys in Production while leaving local, preview, and staging
+// environments unaffected. Configuration guidance:
+// docs/runbooks/issue-120-clerk-production-keys.md.
 assertClerkProductionKeys();
 
 // Check if Clerk is properly configured (not placeholder keys)
@@ -78,14 +80,9 @@ if (isClerkConfigured) {
           !isCronBearerRequest(request) &&
           !isInngestServeRequest(request)
         ) {
-          // Explicit demo-preview session may view event-scoped organizer
-          // pages without a Clerk session; page-level requireAdminOrDemoEvent
-          // still requires Event.demoMode === true (#387).
-          //
-          // Cold visitors on event-scoped organizer deep links land on the
-          // public /demo-preview interstitial instead of Clerk (#1068). The
-          // interstitial re-checks Event.demoMode and only grants the cookie
-          // after an explicit click — never auto-grant (#387).
+          // Explicit demo-preview sessions can reach event organizer pages only while
+          // requireAdminOrDemoEvent still checks Event.demoMode. Send signed-out deep-link visitors through
+          // /demo-preview, which rechecks demo eligibility and grants a cookie only after an explicit click.
           const returnPath =
             request.nextUrl.pathname + request.nextUrl.search;
           const eventSlug = extractOrganizerEventSlug(request.nextUrl.pathname);
@@ -107,9 +104,13 @@ if (isClerkConfigured) {
             unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
           });
         }
-        // Always return next() with nonce request headers so App Router
-        // can stamp Next.js / next/script tags (#505). Returning void would
-        // let Clerk call next() without the nonce.
+        // Clerk handles renewal redirects and cookies before invoking this callback.
+        const eventAccessResponse = await enforceEventAccess(request);
+        if (eventAccessResponse) return withCspHeader(eventAccessResponse, request);
+        const domainRewrite = await rewriteCustomDomainHost(request);
+        if (domainRewrite) return domainRewrite;
+        // Return nextWithCsp() with nonce-bearing request headers so App Router can stamp Next.js and
+        // next/script tags. Returning void would let Clerk continue without that nonce.
         return nextWithCsp(request);
       }
     );
@@ -133,19 +134,16 @@ export default async function middleware(req: NextRequest) {
     return withCspHeader(NextResponse.redirect(normalizedUrl), req);
   }
 
-  // #137 embed framing headers (before Clerk so unauthenticated embeds work).
-  const embedResponse = await handleEmbedRoute(req);
-  if (embedResponse) {
-    return embedResponse;
-  }
-
-  // #3 custom domain host → /events/{slug}/... rewrite.
-  const domainRewrite = await rewriteCustomDomainHost(req);
-  if (domainRewrite) {
-    return applyPublicCacheHeaders(
-      req,
-      captureMarketingAttribution(req, domainRewrite),
-    );
+  // Public embeds/domains must precede Clerk handshakes.
+  if (!isProtectedRouteFallback(req.nextUrl.pathname)) {
+    if (req.nextUrl.pathname.startsWith("/embed/")) {
+      const eventAccessResponse = await enforceEventAccess(req);
+      if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
+      const embedResponse = await handleEmbedRoute(req);
+      if (embedResponse) return embedResponse;
+    }
+    const domainRewrite = await rewriteCustomDomainHost(req);
+    if (domainRewrite) return applyPublicCacheHeaders(req, captureMarketingAttribution(req, domainRewrite));
   }
 
   if (clerkMw) {
@@ -155,12 +153,9 @@ export default async function middleware(req: NextRequest) {
     );
   }
 
-  // Fail closed: Clerk isn't configured (or failed to init). Only
-  // non-protected routes are reachable; protected surfaces redirect to
-  // setup-required. Unknown paths fall through (Next 404) — not setup (#385).
-  // Event-scoped organizer deep links still go to the demo interstitial so
-  // demoMode events can be previewed without Clerk (#1068); the interstitial
-  // page fails non-demo events closed itself.
+  // Fail closed when Clerk is absent or cannot initialize: known protected surfaces require setup,
+  // while unknown paths reach Next.js for 404 handling. Event organizer deep links may reach the demo
+  // interstitial, whose own checks reject non-demo events.
   if (
     isProtectedRouteFallback(req.nextUrl.pathname) &&
     !isDemoOrganizerPreviewBypass(req) &&
@@ -185,6 +180,9 @@ export default async function middleware(req: NextRequest) {
       req,
     );
   }
+  const eventAccessResponse = await enforceEventAccess(req);
+  if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
+
   return applyPublicCacheHeaders(
     req,
     captureMarketingAttribution(req, nextWithCsp(req)),
@@ -192,7 +190,9 @@ export default async function middleware(req: NextRequest) {
 }
 
 export const config = {
+  runtime: "nodejs",
   matcher: [
+    "/events/:path*",
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/(api|trpc)(.*)",
   ],

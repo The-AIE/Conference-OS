@@ -480,15 +480,9 @@ export const EXPIRED_SITE_ACCESS_LIST_WARNING =
   "Use Rescan accounts to check again.";
 
 /**
- * The last freshness check, run at render time (#2015 review, round 3).
- *
- * The snapshot decides freshness when it is read, but the loader and the page
- * still await other reads after that. So, after the last await, a `complete`
- * summary whose scan STARTED more than `maxAgeMs` before `now` is downgraded
- * to stale (`expired-before-render`) and is never shown as complete. A scan
- * start in the future (the clock moved back) counts as expired, as in the
- * snapshot store. Summaries that are already stale, incomplete, or an error
- * come back unchanged (the same object). This never rescans.
+ * After the final await, downgrade complete results whose scan start is older than maxAgeMs or in
+ * the future so render-time delays and clock changes cannot hide staleness. Return already stale,
+ * incomplete, or failed summaries unchanged without rescanning.
  */
 export function finalizeFreshness(
   summary: SiteAccessScanSummary,

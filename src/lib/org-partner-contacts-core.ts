@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure helpers for #1221 multi-contact sponsors / community partners.
- * No Prisma, no I/O — backfill planning and primary-enforcement live here
- * so the focused suite can run without a database.
+ * Plan sponsor and community-partner contact backfills and primary-contact enforcement without
+ * Prisma.
  */
 
 export const ORG_PARTNER_CONTACT_ROLES = [

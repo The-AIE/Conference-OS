@@ -4,10 +4,8 @@
  */
 
 /**
- * #2001: when anyone tries to register an email that already holds an active
- * registration, the page says so and this email goes to the address stored on
- * that registration, never to the address typed into the form. Sent after the
- * response, at most once per (event, email) per 10 minutes.
+ * When an email already has an active registration, notify the address stored on that registration
+ * at most once per event and email every ten minutes.
  */
 
 import { createHash } from 'node:crypto';
@@ -30,6 +28,7 @@ export async function deliverRegistrationRecoveryEmail(
     where: { id: registrationId },
     select: {
       id: true,
+      transferCount: true,
       email: true,
       firstName: true,
       eventId: true,
@@ -56,6 +55,7 @@ export async function deliverRegistrationRecoveryEmail(
     eventName: registration.event.name,
     eventSlug: registration.event.slug,
     registrationId: registration.id,
+    transferCount: registration.transferCount,
     windowStart: Math.floor(now / REGISTRATION_RECOVERY_WINDOW_MS),
   });
   return delivery.sent ? 'sent' : 'failed';

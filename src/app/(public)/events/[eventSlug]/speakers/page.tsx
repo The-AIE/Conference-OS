@@ -82,7 +82,7 @@ type GroupedSpeaker = {
   linkedAccounts: Array<string | null>;
 };
 
-/** #2001: a linked speaker's own profile fields win, field by field. */
+/** Prefer each available field from the linked speaker profile over its stored snapshot. */
 function withLinkedProfile(
   speaker: GroupedSpeaker,
   profiles: LinkedSpeakerProfiles,
@@ -150,7 +150,8 @@ function groupSpeakers(
     }
   }
 
-  // #2001: a same-name group linked to two different accounts shows snapshots.
+  // Use snapshots when a same-name group links to multiple accounts, avoiding an ambiguous profile
+  // attribution.
   return Array.from(byName.values(), (speaker) =>
     withLinkedProfile(
       { ...speaker, clerkUserId: soleLinkedAccount(speaker.linkedAccounts) },

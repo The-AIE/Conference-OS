@@ -4,27 +4,10 @@
  */
 
 /**
- * Inngest function: session agenda reminder email + SMS + web push
- * (#422 / #74 B33 / #1047).
- *
- * Triggered by `session-signup/reminder.requested`. Sleeps until
- * sessionStart − minutesBefore, re-checks the signup is still SIGNED_UP,
- * then runs three independent parallel legs at the same offset:
- *   - email (Resend + CommPreference email × event_updates) — primary;
- *     throws on provider failure so Inngest retries that step only
- *   - SMS (Twilio + Registration.smsConsent + CommPreference sms ×
- *     event_updates) — parallel channel, never throws
- *   - push (web push + CommPreference push × event_updates) — parallel
- *     bonus channel, never throws
- *
- * Semantic (#1047): SMS is a *parallel* channel, not a sequential fallback
- * when email fails. All three legs fire at the same reminder offset; a
- * failure in any one leg cannot suppress the other two. SMS is optional
- * (bonus) relative to email: missing consent, phone, Twilio config, or a
- * Twilio error only skip/log the SMS leg. Session signup never implies SMS
- * consent — that requires Registration.smsConsent === true (TCPA).
- *
- * Cancelled by `session-signup/reminder.cancelled` matching data.signupId.
+ * Sleep until the requested offset, recheck SIGNED_UP status, and deliver email, SMS, and push in
+ * independent parallel steps, with cancellation keyed by signupId. Email failures retry its step;
+ * optional SMS and push never suppress other channels, and SMS requires both explicit
+ * Registration.smsConsent and the channel's event_updates preference.
  */
 
 import { createLogger, redactEmail } from "@/lib/logger";
@@ -34,8 +17,7 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { prisma } from '@/lib/db';
-import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
-import { sendPushToEmail } from '@/lib/push-subscriptions';
+import { sendPushToEmail, type PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import {
   buildReminderEmailBodies,
@@ -212,19 +194,10 @@ export async function sendReminderEmailLeg(
 }
 
 /**
- * SMS leg of the session reminder (#1047).
- *
- * Semantic: *parallel channel*, not a sequential fallback when email fails.
- * Runs at the same offset as the email/push legs; never throws out of this
- * function so a Twilio/DB blip cannot suppress email or push, and a healthy
- * email send is never turned into a retriable function failure by SMS.
- *
- * Consent (TCPA — matches attendee-messages / morning-brief / registration-
- * verify): Registration.smsConsent must be === true AND CommPreference
- * sms × event_updates must allow. Session signup alone never implies SMS
- * consent. Phone comes from Registration (via signup.registrationId, or
- * email+eventId fallback). Sends through the shared `sendSms` helper in
- * `@/lib/twilio` — same pipeline as peer messages and morning briefs.
+ * Run SMS alongside email and push, swallowing its failures so an optional channel cannot make a
+ * healthy email delivery retry. Resolve the phone from the registration and send through the shared
+ * Twilio helper only when smsConsent is explicitly true and the sms/event_updates preference
+ * permits it.
  */
 export async function sendReminderSmsLeg(
   data: SessionReminderRequestData,
@@ -303,7 +276,8 @@ export async function sendReminderSmsLeg(
         return { sent: false, reason: 'twilio_unconfigured' };
       }
       log.error('[session-reminders] SMS send failed', JSON.stringify({ signupId: signup.id, error: delivery.error }));
-      // Do not throw — SMS is a parallel bonus channel (#1047).
+      // Return a failed result instead of throwing because SMS must not interrupt the parallel primary
+      // channel.
       return { sent: false, reason: 'sms_failed' };
     }
 
@@ -387,7 +361,7 @@ export async function sendReminderPushLeg(
     // opt-out itself and never throws for missing VAPID config/
     // subscriptions — the outer try/catch here covers everything else.
     const result = await sendPushToEmail(email, payload, {
-      pushDb: prisma as unknown as PushSubscriptionDb,
+      pushDb: prisma as unknown as PushSubscriptionSendDb,
       prefDb: prisma as unknown as CommPreferenceDb,
       category: 'event_updates',
     });

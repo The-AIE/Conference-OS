@@ -8,18 +8,10 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 /**
- * Canonical user-guide corpus for the in-app ConferenceOS manual (`/help`).
- *
- * Website sync (issue #275 / F-25): **out of scope as a pipeline in this
- * change.** When a future website publish step is built, use this export path:
- *
- * - **Source of truth:** `docs/user/*.md` files registered in `HELP_GUIDES`
- * - **Machine-readable index:** `GET /api/docs` (JSON guide list; `?guide=`
- *   for full markdown; `?feature=` for a contextual section)
- * - **Human manual:** `/help` (index + TOC) and `/help/[slug]` (rendered guide)
- *
- * Sync direction when implemented: **repo docs → ConferenceOS website**
- * (not the reverse). Do not invent a second copy of these guides on the site.
+ * Keep docs/user/*.md registered in HELP_GUIDES as the source for /help and /help/[slug], with GET
+ * /api/docs exposing the index, ?guide= markdown, and ?feature= contextual sections. Any future
+ * website publication must flow from these repository docs to the website instead of maintaining a
+ * second guide copy.
  */
 
 export interface HelpGuideMetadata {

@@ -5,14 +5,19 @@
  */
 
 /**
- * Verbatim check for the middleware split (The-AIE/Conference-OS#373).
+ * Parser-based check for the middleware split.
  *
- * Compares top-level declarations in the merge-base `src/middleware.ts`
+ * Compares top-level declarations in the base `src/middleware.ts` and its split modules
  * with the declarations now living in `src/middleware.ts` and
  * `src/lib/middleware/*.ts`. Each base declaration must appear exactly
- * once, with the same text aside from trailing whitespace and line
- * endings. Imports and `export { ... }` re-exports are not declarations.
- * A declaration that is new, missing, duplicated, or edited is a failure.
+ * once, with identical executable printer output and control comments whose
+ * text and token attachment are unchanged, including leading and trailing trivia.
+ * Imports and `export { ... }` re-exports are not declarations.
+ * A declaration that is new, missing, duplicated, or edited is a failure,
+ * except for exact before/after pairs and required exact additions below.
+ * To record an intentional behavior change, hash normalizeDeclarationText
+ * of the complete old and new declaration with SHA-256, add only that pair,
+ * and add negative tests proving further edits still fail. Never waive a name.
  *
  * Also locks the top-level `if` and call statements (the Clerk init block
  * and `assertClerkProductionKeys()`). Those are not declarations, and a
@@ -24,11 +29,42 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
+import { declarationSourceText, normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
+export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
+
+// #518: pass req.nextUrl.pathname alongside nonce to select the standalone
+// consent CSP. These pairs cover the entire declaration, including directives.
+const APPROVED_DECLARATION_EDITS = new Map([
+  ["if:isClerkConfigured", { before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95", after: "453d2606d4ea7a5378afb0dcb0c3ae987894cff33d05fcb4c574172e58bb6582", }],
+  // #529: require consent before tracking cookies and expire them after withdrawal.
+  ["captureMarketingAttribution", {
+    before: "7ec8af60410c9dd8782c1ccef77e776645c07ee30ce49def211c163da0228499",
+    after: "f575962b11f26260477d2bd81a71377846568b13df157623010df17b49e24939",
+  }],
+  ["nextWithCsp", {
+    before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
+    after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
+  }],
+  ["withCspHeader", {
+    before: "b6f292575de737aa92ae6a285fc609afaf6062c3ebe09a99079418888e41d44c",
+    after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
+  }],
+  // #528: gate event requests and mapped domains before rendering; keep static-file exclusions.
+  ["middleware", { before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1", after: "8aee8a6682c3bde6615c75077856327cecbf9c9d1a045636b73bc6dc756bcc20", }],
+  ["config", { before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b", after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19", }],
+  ["rewriteCustomDomainHost", { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", }],
+]);
+
+const APPROVED_DECLARATION_ADDITIONS = new Map([
+  ["enforceEventAccess", { file: "src/lib/middleware/event-access.ts", kind: "function", after: "9b32d4c0a468dd6c251798250931449c5257d1216cd3a4f80d7d2952df5920ff",
+  }],
+]);
 
 const DECLARATION_KINDS = new Set([
   "function",
@@ -40,18 +76,6 @@ const DECLARATION_KINDS = new Set([
   "class",
   "enum",
 ]);
-
-/**
- * @param {string} text
- */
-export function normalizeDeclarationText(text) {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n");
-}
 
 /**
  * @param {string} fileName
@@ -97,7 +121,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "function",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -125,7 +149,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: decl.name.text,
         kind,
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -133,7 +157,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "type",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -141,7 +165,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "interface",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -152,7 +176,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "class",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -160,7 +184,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "enum",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -173,12 +197,12 @@ export function parseTopLevel(fileName, source) {
           error: `${fileName}: expression statement is not a plain call (${text.slice(0, 40)})`,
         };
       }
-      anchored.push({ name: `call:${call[1]}`, text });
+      anchored.push({ name: `call:${call[1]}`, text: declarationSourceText(sf, stmt) });
       continue;
     }
     if (ts.isIfStatement(stmt)) {
       const condition = stmt.expression.getText(sf).replace(/\s+/g, " ").trim();
-      anchored.push({ name: `if:${condition}`, text: stmt.getText(sf) });
+      anchored.push({ name: `if:${condition}`, text: declarationSourceText(sf, stmt) });
       continue;
     }
     return {
@@ -212,7 +236,7 @@ export function evaluateSources(baseSource, afterFiles) {
     };
   }
 
-  /** @type {{ name: string, kind: string, text: string }[]} */
+  /** @type {{ name: string, kind: string, text: string, file: string }[]} */
   const afterDecls = [];
   /** @type {{ name: string, text: string }[]} */
   const afterAnchored = [];
@@ -225,7 +249,7 @@ export function evaluateSources(baseSource, afterFiles) {
         baseCount: base.declarations.length,
       };
     }
-    afterDecls.push(...parsed.declarations);
+    afterDecls.push(...parsed.declarations.map((decl) => ({ ...decl, file: file.name })));
     afterAnchored.push(...parsed.anchored);
   }
   if (afterDecls.length === 0) {
@@ -238,7 +262,7 @@ export function evaluateSources(baseSource, afterFiles) {
 
   /** @type {string[]} */
   const problems = [];
-  /** @type {Map<string, { kind: string, text: string, count: number }>} */
+  /** @type {Map<string, { kind: string, text: string, file: string, count: number }>} */
   const afterByName = new Map();
   for (const decl of afterDecls) {
     const prev = afterByName.get(decl.name);
@@ -246,6 +270,7 @@ export function evaluateSources(baseSource, afterFiles) {
       afterByName.set(decl.name, {
         kind: decl.kind,
         text: decl.text,
+        file: decl.file,
         count: 1,
       });
       continue;
@@ -282,12 +307,32 @@ export function evaluateSources(baseSource, afterFiles) {
     const left = normalizeDeclarationText(decl.text);
     const right = normalizeDeclarationText(found.text);
     if (left !== right) {
-      problems.push(`mismatch: ${decl.name} text differs`);
+      const approved = APPROVED_DECLARATION_EDITS.get(decl.name);
+      if (!approved ||
+          createHash("sha256").update(left).digest("hex") !== approved.before ||
+          createHash("sha256").update(right).digest("hex") !== approved.after) {
+        problems.push(`mismatch: ${decl.name} text differs`);
+      }
     }
   }
   for (const name of afterByName.keys()) {
-    if (!baseNames.has(name)) {
+    if (!baseNames.has(name) && !APPROVED_DECLARATION_ADDITIONS.has(name)) {
       problems.push(`mismatch: ${name} is new`);
+    }
+  }
+  // Require additions for the real middleware baseline, including after merge.
+  // Small synthetic fixtures remain useful for exercising the general sensor.
+  if (baseNames.has("middleware")) {
+    for (const [name, approved] of APPROVED_DECLARATION_ADDITIONS) {
+      const found = afterByName.get(name);
+      if (!found || found.file !== approved.file || found.kind !== approved.kind ||
+          createHash("sha256").update(normalizeDeclarationText(found.text)).digest("hex") !== approved.after) {
+        problems.push(`mismatch: ${name} required exact addition differs`);
+      }
+    }
+  } else {
+    for (const name of APPROVED_DECLARATION_ADDITIONS.keys()) {
+      if (afterByName.has(name) && !baseNames.has(name)) problems.push(`mismatch: ${name} is new`);
     }
   }
 
@@ -344,8 +389,14 @@ function diffAnchored(baseAnchored, afterAnchored) {
       problems.push(`mismatch: ${name} missing after split`);
       continue;
     }
-    if (normalizeDeclarationText(text) !== normalizeDeclarationText(found)) {
-      problems.push(`mismatch: ${name} text differs`);
+    const left = normalizeDeclarationText(text);
+    const right = normalizeDeclarationText(found);
+    if (left !== right) {
+      const approved = APPROVED_DECLARATION_EDITS.get(name);
+      if (!approved || createHash("sha256").update(left).digest("hex") !== approved.before ||
+          createHash("sha256").update(right).digest("hex") !== approved.after) {
+        problems.push(`mismatch: ${name} text differs`);
+      }
     }
   }
   for (const name of afterMap.keys()) {
@@ -399,9 +450,7 @@ function loadAfterFiles() {
 function main() {
   let result;
   try {
-    // --base <sha> pins the comparison (the committed repository test pins the
-    // commit the split was cut from); without it, use the merge-base, which is
-    // right only while a split PR is open.
+    // --base <sha> pins the comparison; repository tests resolve origin/main.
     const baseFlag = process.argv.indexOf("--base");
     const baseSha =
       baseFlag !== -1
@@ -410,7 +459,8 @@ function main() {
     if (!/^[0-9a-f]{40}$/.test(baseSha)) {
       throw new Error(`base sha is not a full sha: ${JSON.stringify(baseSha)}`);
     }
-    const baseSource = git(["show", `${baseSha}:src/middleware.ts`]);
+    const baseModules = git(["ls-tree", "-r", "--name-only", baseSha, "src/lib/middleware"]).trim().split("\n").filter((name) => name.endsWith(".ts"));
+    const baseSource = ["src/middleware.ts", ...baseModules].map((name) => git(["show", `${baseSha}:${name}`])).join("\n");
     if (!baseSource.trim()) {
       throw new Error("base src/middleware.ts blob is empty");
     }

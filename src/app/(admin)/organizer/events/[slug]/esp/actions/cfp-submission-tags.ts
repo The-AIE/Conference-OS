@@ -34,15 +34,9 @@ interface SaveBeehiivCfpSubmissionTagsResult {
 }
 
 /**
- * Save the Beehiiv tags applied to a new CFP submitter (#2309).
- *
- * `tagsText` is comma-separated. Blank, or a list that parses to nothing,
- * deletes `cfpSubmissionTags` so runtime uses the year default. Sibling
- * keys (`signupRouting`, `fieldMappings`, scalar notes) are preserved
- * from a fresh read inside the serializable transaction.
- *
- * Lives next to `esp/actions.ts` because that barrel is at the 800-line
- * domain split. Callers still import it from `esp/actions.ts`.
+ * Parse comma-separated CFP tags, removing an empty override so runtime falls back to the year
+ * default. Preserve sibling integration keys from a fresh read inside the serializable transaction,
+ * with the public wrapper remaining in esp/actions.ts.
  */
 export async function saveBeehiivCfpSubmissionTagsAction(
   eventSlug: string,

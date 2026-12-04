@@ -4,15 +4,9 @@
  */
 
 /**
- * Inngest jobs for Beehiiv webinar attendance + recording pull (#470).
- *
- * 1. Cron (every 15 min): LIVE / recently windowed BEEHIIV sessions with
- *    externalId — fills metrics and optional SCHEDULED→LIVE.
- * 2. Event `virtual-session/attendance.sync`: on-demand or post-end fan-in
- *    for a single virtual session (or all when id omitted).
- *
- * When Beehiiv public API still marks get_attendance unsupported, the job
- * records skips and exits without failing the function (degrade cleanly).
+ * Poll live or recently ended Beehiiv sessions every 15 minutes and allow on-demand
+ * attendance/recording sync. Record unsupported attendance API operations as skips rather than
+ * failing the job.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -63,9 +57,9 @@ export const beehiivAttendanceCron = inngest.createFunction(
 );
 
 /**
- * On-demand / post-session attendance sync.
- * Send `{ name: "virtual-session/attendance.sync", data: { virtualSessionId } }`
- * after a session ends (or from organizer tooling once #468 links externalId).
+ * Trigger virtual-session/attendance.sync after a session ends or from organizer tooling with a
+ * linked externalId. Supplying virtualSessionId targets one session; omitting it requests all
+ * eligible sessions.
  */
 export const beehiivAttendanceOnDemand = inngest.createFunction(
   {

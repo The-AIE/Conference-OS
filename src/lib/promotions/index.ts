@@ -4,11 +4,10 @@
  */
 
 /**
- * Promotions module foundation (#436) — AI ad-asset generation with UTM
- * discipline. Channel adapters (#438 Meta, #439 Google, #440 LinkedIn) and
- * the skills library (#437) should import from here rather than re-implementing
- * UTM/copy rules. Paid-promo attribution (#441) is also exported from here
- * (pure helpers only — server DB helpers import attribution-server directly).
+ * Export the promotions foundation so channel adapters and promotion skills share UTM, copy,
+ * package, and attribution rules instead of reimplementing them.
+ * Export pure helpers only: import server DB helpers from ./attribution-server directly,
+ * never through this client-reachable barrel.
  */
 
 export * from './types';
@@ -20,7 +19,7 @@ export * from './creative';
 export * from './package';
 export * from './skills';
 export * from './attribution';
-// Channel adapter interface + Meta (#438) / LinkedIn (#440) / Google Ads (#439).
+// Export the shared channel interface and the Meta, LinkedIn, and Google Ads adapters.
 export {
   assertLandingUrlsKeepUtms,
   type AdChannelAdapter,

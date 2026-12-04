@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import programExample from "../../config/examples/scholarship-programs.example.json";
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const log = vi.hoisted(() => ({ error: vi.fn() })); vi.mock('@/lib/logger', () => ({ createLogger: () => log }));
 const prisma = vi.hoisted(() => ({ event: { findUnique: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma }));
 vi.mock('next/navigation', () => ({
@@ -32,7 +34,7 @@ import ScholarshipPage, {
 import { scholarshipProgramInfo } from '@/lib/scholarship-program-info';
 
 const LOVELACE_URL =
-  'https://allthingsai.org/ai-scholarships#ada-lovelace-scholarship';
+  'https://organizer.example.invalid/scholarships';
 
 async function render(slug: string, name: string) {
   prisma.event.findUnique.mockResolvedValue({
@@ -45,25 +47,28 @@ async function render(slug: string, name: string) {
   );
 }
 
+beforeEach(() => { vi.stubEnv('NODE_ENV', 'test'); vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'test'); vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify(programExample)); }); afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
 describe('public scholarships page description', () => {
   beforeEach(() => prisma.event.findUnique.mockReset());
 
-  it('links All Things AI 2027 to the Ada Lovelace page and states the rules', async () => {
-    const html = await render('all-things-ai-2027', 'All Things AI 2027');
+  it('links Example Conf 2027 to the Example page and states the rules', async () => {
+    vi.stubEnv('NODE_ENV', 'production'); const html = await render('example-conf-2027', 'Example Conf 2027'); expect(html).toContain(programExample['example-conf-2027'].terms);
     expect(html).toContain(`href="${LOVELACE_URL}"`);
-    expect(html).toContain('How the Ada Lovelace Scholarship works');
+    expect(html).toContain('How the Example Scholarship works');
     expect(html).toContain(
       'full-price conference ticket with the same access as a paid attendee',
     );
     expect(html).toContain('do not include travel, lodging or transportation');
-    expect(html).toContain('North Carolina applicants are awarded first');
+    expect(html).toContain('Example Region applicants are awarded first');
     expect(html).not.toContain('We believe in making tech events accessible');
+    expect(html).toContain(programExample['example-conf-2027'].workshopAccess);
   });
 
-  it('puts the rules in the meta description for All Things AI 2027', async () => {
-    prisma.event.findUnique.mockResolvedValue({ name: 'All Things AI 2027' });
+  it('puts the rules in the meta description for Example Conf 2027', async () => {
+    prisma.event.findUnique.mockResolvedValue({ name: 'Example Conf 2027' });
     const meta = await generateMetadata({
-      params: Promise.resolve({ eventSlug: 'all-things-ai-2027' }),
+      params: Promise.resolve({ eventSlug: 'example-conf-2027' }),
     });
     expect(meta.description).toContain('same access as a paid attendee');
   });
@@ -75,4 +80,20 @@ describe('public scholarships page description', () => {
     expect(scholarshipProgramInfo('other-conf')).toBeNull();
     expect(scholarshipProgramInfo('constructor')).toBeNull();
   });
+});
+
+const slug = "example-conf-2027", configKey = "SCHOLARSHIP_PROGRAMS_JSON"; const unavailable = "Scholarship program information is unavailable."; it('missing and invalid operator configuration keep the generic description', async () => {
+   for (const raw of ['', '{', '{"example-conf-2027":{"url":"javascript:alert(1)"}}']) {
+     vi.stubEnv(configKey, raw); const html = await render(slug, 'Example Conf'); expect(html).toContain('We believe in making tech events accessible'); expect(html).not.toContain('organizer.example.invalid'); expect(scholarshipProgramInfo(slug)).toBeNull();
+   }
+ }); it('invalid workshop access uses generic copy instead of rendering unvalidated configuration', async () => {
+   vi.stubEnv(configKey, JSON.stringify({
+     [slug]: { ...programExample[slug], workshopAccess: 123 },
+   })); const html = await render(slug, 'Example Conf'); expect(html).toContain('Access to all sessions and workshops'); expect(html).not.toContain('training workshop access depends');
+ }); it("scholarship configuration validates once per raw value and production refuses missing copy", async () => {
+  const { scholarshipDecisionTiming } = await import("@/lib/scholarship-program-info"); vi.stubEnv("NODE_ENV", "production"); for (const raw of [undefined, "{", '{}', '{"example-conf-2027":{}}', JSON.stringify({ [slug]: { ...programExample[slug], workshopAccess: undefined } })]) {
+    vi.stubEnv(configKey, raw); expect(() => scholarshipProgramInfo(slug)).toThrow(unavailable); expect(() => scholarshipDecisionTiming(slug)).toThrow(unavailable); await expect(render(slug, "Example Conf")).rejects.toThrow(unavailable);
+  }
+}); it("scholarship validation and sanitized logging are memoized by raw configuration", () => {
+  vi.stubEnv("NODE_ENV", "test"); vi.stubEnv(configKey, "invalid-json"); log.error.mockClear(); const parse = vi.spyOn(JSON, "parse"); expect(scholarshipProgramInfo(slug)).toBeNull(); expect(scholarshipProgramInfo(slug)).toBeNull(); expect(parse).toHaveBeenCalledTimes(1); expect(log.error).toHaveBeenCalledTimes(1); vi.stubEnv(configKey, JSON.stringify(programExample)); vi.stubEnv("NODE_ENV", "production"); expect(scholarshipProgramInfo(slug)).toEqual(programExample[slug]); scholarshipProgramInfo(slug); expect(parse).toHaveBeenCalledTimes(2); expect(log.error).toHaveBeenCalledTimes(1);
 });

@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { eventAccessCookieName } from '@/lib/event-access';
 import { ImageResponse } from 'next/og';
 import type { NextRequest } from 'next/server';
 import {
@@ -13,7 +14,8 @@ import {
   speakerInitials,
 } from '@/lib/speaker-share';
 
-export const runtime = 'edge';
+// The canonical event-cookie helper uses Node cryptography.
+export const runtime = 'nodejs';
 
 /** Launchpad / product defaults when event theme is unset. */
 const DEFAULT_PRIMARY = '#307fe2';
@@ -27,10 +29,8 @@ function safeHex(value: string | null | undefined, fallback: string): string {
 }
 
 /**
- * GET /api/og/quote-card?eventSlug=<slug>&quoteId=<id>
- *
- * Branded 1200×630 pull-quote card. Reuses the speaker-card ImageResponse
- * pattern (#58) — no new image-generation dependency.
+ * Serve a branded 1200×630 pull-quote card at GET /api/og/quote-card?eventSlug=<slug>&quoteId=<id>,
+ * reusing the speaker-card ImageResponse pattern without another image-generation dependency.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -49,7 +49,10 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/quote-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('quoteId', quoteId);
-  const apiRes = await fetch(dataUrl, { cache: 'no-store' });
+  const cookie = dataUrl.protocol !== 'https:' ? '' : [eventAccessCookieName(eventSlug), '__session']
+    .map((name) => req.cookies.get(name)).filter((value) => value !== undefined)
+    .map(({ name, value }) => `${name}=${value}`).join('; ');
+  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie } });
 
   interface QuoteCardData {
     quoteText: string;
@@ -66,7 +69,8 @@ export async function GET(req: NextRequest) {
 
   if (!apiRes.ok) {
     return new Response('Quote card data unavailable', {
-      status: apiRes.status === 404 ? 404 : 502,
+      status: [401, 404].includes(apiRes.status) ? apiRes.status : 502,
+      headers: { 'Cache-Control': 'private, no-store' },
     });
   }
 
@@ -262,6 +266,7 @@ export async function GET(req: NextRequest) {
     {
       width: 1200,
       height: 630,
+      headers: { 'Cache-Control': 'private, no-store' },
     },
   );
 }

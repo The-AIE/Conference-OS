@@ -58,7 +58,7 @@ type EventWithRelations = Event & {
   faqItems: FaqItem[];
   pageConfig: EventPageConfig | null;
   justificationConfig: EventJustificationConfig | null;
-  /** #116: whether a password hash is stored (never the hash itself). */
+  /** Expose only whether a password hash is stored, never the hash itself. */
   hasAccessPassword: boolean;
 };
 
@@ -73,14 +73,14 @@ interface SettingsPageClientProps {
   emailNotificationsReadOnly?: boolean;
   testimonials: EventTestimonial[];
   embedConfigs: EmbedConfigDto[];
-  /** #322: curated attendee orgs for the public hero marquee. */
+  /** Provide curated attendee organizations for the public hero marquee. */
   attendeeOrganizations?: AttendeeOrganizationDto[];
-  /** #1213: public landing section order + visibility rows. */
+  /** Provide public landing-section order and visibility. */
   pageSections?: EventPageSectionDto[];
   initialTab?: string;
-  /** #1131: warn on Published when required legal docs are not go-live ready. */
+  /** Warn before publication when required legal documents are not ready. */
   legalGoLive?: LegalGoLiveWarning;
-  /** #1425: seeded rows for this event (same query as the publish gate). */
+  /** Use the same seeded-event rows as the publication gate. */
   seededRows?: SeededEventRow[];
 }
 
@@ -119,7 +119,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'tickets', label: 'Tickets' },
   { id: 'cfp', label: 'CFP Config' },
   { id: 'policies', label: 'Policies' },
-  // ESP moved to Site Admin (#728) — not an organizer settings tab.
+  // Keep ESP controls in Site Admin rather than event settings.
   { id: 'slack', label: 'Slack' },
   { id: 'embeds', label: 'Embeds' },
   { id: 'discord', label: 'Discord' },
@@ -127,7 +127,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'reviews', label: 'Reviews' },
-  // Demo Mode moved to Site Admin (#741) — not an organizer settings tab.
+  // Keep Demo Mode controls in Site Admin rather than event settings.
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 

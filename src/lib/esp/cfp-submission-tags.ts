@@ -4,14 +4,9 @@
  */
 
 /**
- * Beehiiv tags applied when a new CFP submission is created (#2309).
- *
- * One definition of a valid tag list, shared by the subscribe path and by
- * `KNOWN_FOREIGN_CONFIG_KEYS` so a later save of signup routing or field
- * mappings cannot drop or rewrite the list into a shape this code does
- * not recognize.
- *
- * Deliberately NOT `server-only`: pure data transform, no DB or env access.
+ * Share one valid tag-list definition between CFP subscriptions and KNOWN_FOREIGN_CONFIG_KEYS so
+ * unrelated integration saves cannot discard or reshape it. Keep this pure transform usable on the
+ * client without database or environment access.
  */
 
 /**

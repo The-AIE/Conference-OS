@@ -10,15 +10,20 @@ import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
 
-export function isResendConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim());
+/** Side-effect-free default-sender readiness probe for bootstrap and public status. */
+export function isResendConfigured(env: {
+  [key: string]: string | undefined;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+} = process.env): boolean {
+  return Boolean(env.RESEND_API_KEY?.trim()) && isUsableSender(env.RESEND_FROM_EMAIL ?? "");
 }
 
 /** Default From, resolved at call time so tests and serverless env mutation apply. */
 export function resolveDefaultFrom(): string {
   return (
     process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS <noreply@conferenceos.app>'
+    'Conference OS <noreply@example.invalid>'
   );
 }
 
@@ -52,10 +57,22 @@ function cleanAddress(value: unknown): string | undefined {
 /** Split `Name <addr>` or a bare address into its parts. */
 function parseFrom(value: string): { name?: string; address?: string } {
   const trimmed = value.trim();
-  const angled = /^(.*)<([^<>]*)>\s*$/.exec(trimmed);
+  const angled = /^([^<>]*)<([^<>]*)>\s*$/.exec(trimmed);
   if (!angled) return { address: cleanAddress(trimmed) };
   const name = safeEmailFromName(angled[1] ?? '');
   return { name: name || undefined, address: cleanAddress(angled[2]) };
+}
+
+/** Syntax and reserved-domain check; operators must verify ownership with Resend. */
+export function isUsableSender(value: string): boolean {
+  const address = parseFrom(value).address;
+  return Boolean(address && !/[\r\n]/.test(value) &&
+    !/(?:\.(invalid|test|example|localhost)|(?:@|\.)example\.(com|net|org))$/i.test(address));
+}
+
+/** Lowercase validated sender domain for customer-facing Message-ID headers. */
+export function senderDomain(value: string): string | null {
+  return isUsableSender(value) ? parseFrom(value).address!.split('@').pop()!.toLowerCase() : null;
 }
 
 /**
@@ -104,19 +121,17 @@ export async function sendEmail({
   html: string;
   text?: string;
   from?: string;
-  /** Optional Reply-To (#48 audience routing). Omitted when unset. */
+  /** Add the configured role-based Reply-To address when present. */
   replyTo?: string | string[];
-  /** #892 optional Cc list for support reply-all. */
+  /** Add optional Cc recipients for support reply-all messages. */
   cc?: string | string[];
-  /**
-   * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
-   * support-desk threading #878). Passed through to Resend as-is.
-   */
+  /** Pass custom RFC 5322 threading headers through to Resend unchanged. */
   headers?: Record<string, string>;
   idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) {
+  const sender = from ?? resolveDefaultFrom();
+  if (!apiKey || !isUsableSender(sender)) {
     return {
       success: false as const,
       skipped: true as const,
@@ -146,12 +161,11 @@ export async function sendEmail({
     );
 
   try {
-    // Shared team-wide pacer (#1607). After the !apiKey no-op so we do not
-    // spend a slot on a send that will not go out.
+    // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
     await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(
       {
-        from: from || resolveDefaultFrom(),
+        from: sender,
         to,
         subject,
         html,

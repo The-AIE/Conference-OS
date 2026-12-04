@@ -28,9 +28,8 @@ function snippet(abstract: string, max = ABSTRACT_SNIPPET_LEN): string {
 }
 
 /**
- * Load inspiration examples for the public CFP form (#24).
- * Prefers ACCEPTED/CONFIRMED submissions for other events (or this one),
- * newest first, de-duplicated by talk title.
+ * Offer recent ACCEPTED or CONFIRMED submissions as CFP inspiration, preferring other events and
+ * deduplicating by talk title.
  */
 export async function loadPastTalkExamples(options: {
   eventId: string;

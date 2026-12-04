@@ -609,7 +609,7 @@ describe('sendPeerMessage integrates safety when db has safety surface', () => {
         }),
       },
       directoryProfile: {
-        findUnique: vi.fn(async () => ({ contactPolicy: 'EVERYONE' as const })),
+        findUnique: vi.fn(async () => ({ contactPolicy: 'EVERYONE' as const, visible: true })),
       },
       attendeeMessage: {
         create: vi.fn(),
@@ -665,7 +665,7 @@ describe('sendPeerMessage integrates safety when db has safety surface', () => {
         }),
       },
       directoryProfile: {
-        findUnique: vi.fn(async () => ({ contactPolicy: 'EVERYONE' as const })),
+        findUnique: vi.fn(async () => ({ contactPolicy: 'EVERYONE' as const, visible: true })),
       },
       attendeeMessage: {
         create: vi.fn(),

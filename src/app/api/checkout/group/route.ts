@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { effectiveInventoryExpiresAt, runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest) {
         seats: {
           select: {
             registration: {
-              select: { inventoryExpiresAt: true, status: true },
+              select: { inventoryExpiresAt: true, createdAt: true, status: true },
             },
           },
         },
@@ -73,10 +74,8 @@ export async function GET(request: NextRequest) {
     )
       return fail("Group order not found");
 
-    // #1425: demoMode events must never open a Stripe Checkout Session.
-    // Read the persisted Event.demoMode flag (already loaded with the order),
-    // not a client-supplied parameter. Already-paid orders can still land on
-    // the group order page; pending paid demo tickets are refused here.
+    // Use the persisted Event.demoMode flag to prevent demo orders from opening Stripe Checkout
+    // Sessions. Already-paid orders may still return to the group order page.
     if (order.event.demoMode === true) {
       if (order.paymentStatus === "PAID") {
         return NextResponse.redirect(
@@ -86,7 +85,7 @@ export async function GET(request: NextRequest) {
       return fail("Mutations are not permitted in Demo Mode.");
     }
 
-    // #784: refuse native group Stripe checkout when third-party ticketing is on.
+    // Refuse native group checkout when the event uses external ticketing.
     if (hasExternalTicketConfigured(order.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(order.event.externalTicketUrl);
       if (external) {
@@ -101,11 +100,15 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(
         `${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`,
       );
-    if (order.status !== "PENDING")
+    if (order.status !== "PENDING" && order.status !== "EXPIRED")
       return fail("This group order can no longer be paid");
+    // Provider lookup may cross the deadline; check the clock after it returns.
+    const existing = order.stripeCheckoutSessionId
+      ? await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId)
+      : null;
     const reservationDeadline = order.seats.reduce<Date | null>(
       (earliest, seat) => {
-        const deadline = seat.registration?.inventoryExpiresAt ?? null;
+        const deadline = seat.registration ? effectiveInventoryExpiresAt(seat.registration) : null;
         return !deadline || (earliest && earliest <= deadline)
           ? earliest
           : deadline;
@@ -113,31 +116,58 @@ export async function GET(request: NextRequest) {
       null,
     );
     if (
+      order.status === "EXPIRED" ||
       !reservationDeadline ||
-      reservationDeadline.getTime() < Date.now() + 30 * 60 * 1000 ||
+      reservationDeadline.getTime() <= Date.now() ||
       order.seats.some(
         (seat) =>
           seat.registration?.status !== "PENDING" ||
           !seat.registration.inventoryExpiresAt,
       )
     ) {
-      await prisma.$transaction([
-        prisma.registration.updateMany({
+      // Provider completion must not override a locally rejected/refunded order.
+      const recoverPaidOrder = async (session: typeof existing) => {
+        const current = await prisma.groupOrder.findUnique({ where: { id: order.id },
+          select: { status: true, paymentStatus: true, stripeCheckoutSessionId: true } });
+        if (current && ((current.status === "ACTIVE" && current.paymentStatus === "PAID") ||
+          ((current.status === "PENDING" || current.status === "EXPIRED") &&
+            (current.paymentStatus === "PENDING" || current.paymentStatus === "EXPIRED") &&
+            current.stripeCheckoutSessionId === order.stripeCheckoutSessionId &&
+            session?.status === "complete" && session.payment_status === "paid"))) {
+          return NextResponse.redirect(`${appUrl}/events/${eventSlug}/register/group?order=${accessToken}`);
+        }
+        return fail("Could not start group checkout");
+      };
+      if (order.stripeCheckoutSessionId) {
+        if (existing?.status === "complete" && existing.payment_status === "paid") {
+          return await recoverPaidOrder(existing);
+        }
+        if (existing?.status === "open") {
+          try { await stripe.checkout.sessions.expire(order.stripeCheckoutSessionId); }
+          catch {
+            // Capture may have won. Keep inventory unchanged unless expiry succeeds.
+            const currentSession = await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId)
+              .catch(() => null); // Fail closed on provider uncertainty; still check local settlement.
+            return await recoverPaidOrder(currentSession);
+          }
+        }
+      }
+      await runInventoryTransactionWithClient(prisma, async tx => {
+        const expired = await tx.groupOrder.updateMany({
+          // A session linked after our read has not been closed. Leave that
+          // order pending so a retry can close it before expiring inventory.
+          where: { id: order.id, status: "PENDING", paymentStatus: { not: "PAID" }, stripeCheckoutSessionId: order.stripeCheckoutSessionId },
+          data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
+        });
+        if (expired.count === 1) await tx.registration.updateMany({
           where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" },
           data: { status: "CANCELLED" },
-        }),
-        prisma.groupOrder.update({
-          where: { id: order.id },
-          data: { status: "EXPIRED", paymentStatus: "EXPIRED" },
-        }),
-      ]);
+        });
+      });
       invalidatePublicTicketRemainingCounts();
       return fail("The group seat hold expired; create a new order");
     }
-    if (order.stripeCheckoutSessionId) {
-      const existing = await stripe.checkout.sessions.retrieve(
-        order.stripeCheckoutSessionId,
-      );
+    if (existing) {
       if (existing.status === "open" && existing.url)
         return NextResponse.redirect(existing.url);
       // Stripe paid but webhook may not have flipped paymentStatus yet —
@@ -153,14 +183,19 @@ export async function GET(request: NextRequest) {
         );
       }
     }
+    // Stripe needs at least 30 minutes at receipt. Leave a transport margin;
+    // refusing a new session must not destroy a still-valid inventory hold.
+    if (reservationDeadline.getTime() < Date.now() + 32 * 60 * 1000) {
+      return fail("Too little time remains to open a new card checkout. Your seats remain held until the hold expires.");
+    }
     const expiresAt = Math.floor(reservationDeadline.getTime() / 1000);
     const stableIdempotencyKey = `conference-os-group-${order.id}`;
     const sessionParams = {
       mode: "payment",
       payment_method_types: ["card"],
       customer_email: order.purchaserEmail,
-      // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
-      // go-live action (same pattern as #92), not configured in application code.
+      // Enable Stripe Tax calculation; each organizer must register the applicable jurisdictions before
+      // going live.
       automatic_tax: { enabled: true },
       line_items: [
         {
@@ -178,7 +213,8 @@ export async function GET(request: NextRequest) {
       ],
       metadata: { groupOrderId: order.id, eventId: order.eventId },
       payment_intent_data: {
-        // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
+        // TODO: Supply a custom statement descriptor from Organization.statementDescriptor, which
+        // exists but is not yet wired into payment_intent_data.
         metadata: { groupOrderId: order.id, eventId: order.eventId },
       },
       expires_at: expiresAt,

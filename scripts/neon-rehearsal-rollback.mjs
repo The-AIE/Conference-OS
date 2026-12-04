@@ -97,8 +97,10 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { pgConfigForDatabaseUrl, prismaDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import {
   redactDatabaseCredentials,
@@ -106,36 +108,21 @@ import {
 } from "./schema-diff-guard.mjs";
 
 /**
- * Load `pg` from the rehearsal workspace (cwd after npm ci), not from
- * this file's directory. The workflow copies this helper into
- * $RUNNER_TEMP so a PR cannot edit the verifier; $RUNNER_TEMP has no
- * node_modules. Fail closed if neither cwd nor the script location can
- * resolve the package.
+ * In scripts/, load only this checkout's installed pg. A runner-temp copy loads
+ * only the current rehearsal workspace's node_modules/pg, never an ancestor.
+ * Absolute package loading prevents Node's upward dependency search.
  */
 function loadPg() {
-  const errors = [];
-  const froms = [];
-  const cwdPkg = path.join(process.cwd(), "package.json");
-  if (fs.existsSync(cwdPkg)) {
-    froms.push(cwdPkg);
+  const directory = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.basename(directory) === "scripts" ? path.dirname(directory) : process.cwd();
+  try {
+    return createRequire(path.join(root, "package.json"))(path.join(root, "node_modules/pg"));
+  } catch {
+    throw new Error("Unable to load the workspace database driver (fail closed).");
   }
-  froms.push(fileURLToPath(import.meta.url));
-  for (const from of froms) {
-    try {
-      return createRequire(from)("pg");
-    } catch (err) {
-      errors.push(
-        `${from}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
-  throw new Error(
-    `unable to load pg (fail closed): ${errors.join("; ") || "no resolve candidates"}`
-  );
 }
 
 const pg = loadPg();
-
 // PR tree as input: cwd is the rehearsal workspace after PR checkout.
 const repositoryRoot = process.cwd();
 
@@ -1555,23 +1542,6 @@ export function safeErrorText(value, databaseUrl = "") {
 }
 
 /**
- * @param {string} databaseUrl
- * @returns {false | { rejectUnauthorized: boolean }}
- */
-export function sslForUrl(databaseUrl) {
-  try {
-    const parsed = new URL(databaseUrl);
-    const host = parsed.hostname;
-    if (host === "localhost" || host === "127.0.0.1") return false;
-    const sslMode = parsed.searchParams.get("sslmode");
-    if (sslMode === "disable") return false;
-    return { rejectUnauthorized: false };
-  } catch {
-    return false;
-  }
-}
-
-/**
  * @param {string} text
  */
 export function assertPrismaSchema(text) {
@@ -1580,6 +1550,71 @@ export function assertPrismaSchema(text) {
       "prisma db pull --print did not emit a Prisma schema (stdout was empty or not a datamodel)"
     );
   }
+}
+
+/**
+ * Prisma can introspect a composite FK as 1:1 because a strict subset of its
+ * columns is unique, then reject that same PSL: its parser requires an EXACT
+ * unique key on the defining side of a 1:1 relation (#600).
+ *
+ * Change only the inverse optional field to a list, as in the authored schema.
+ * Do not invent an index, remove an FK, or change any scalar field. This handles
+ * named, single-line relations and bare unique keys emitted by db pull --force;
+ * unrecognized shapes are left for Prisma to reject. The caller must verify an
+ * empty diff against the live database before trusting the normalized schema.
+ *
+ * @param {string} schema
+ * @returns {string}
+ */
+export function normalizeIntrospectedRelations(schema) {
+  const models = [...schema.matchAll(/^model (\w+) \{\r?\n([\s\S]*?)^\}/gm)].map(
+    (match) => {
+      const bodyStart = match.index + match[0].indexOf("\n") + 1;
+      const fields = [...match[2].matchAll(/^([ \t]+\w+[ \t]+)(\w+)(\?|\[\])?([^\r\n]*)/gm)].map(
+        (field) => ({
+          name: field[1].trim(),
+          type: field[2],
+          arity: field[3] ?? "",
+          attributes: field[4],
+          arityOffset: bodyStart + field.index + field[1].length + field[2].length,
+        })
+      );
+      const uniqueKeys = fields
+        .filter((field) => /@(id|unique)\b/.test(field.attributes))
+        .map((field) => [field.name]);
+      for (const key of match[2].matchAll(/^[ \t]+@@(?:id|unique)\(\[([\w, \t]+)\]/gm)) {
+        uniqueKeys.push(key[1].split(",").map((name) => name.trim()));
+      }
+      return { name: match[1], fields, uniqueKeys };
+    }
+  );
+  const relationName = (field) => field.attributes.match(/@relation\("([^"\r\n]+)"(?:,|\))/)?.[1];
+  const offsets = new Set();
+  for (const model of models) {
+    for (const field of model.fields) {
+      const relation = relationName(field);
+      const defining = field.attributes.match(/\bfields:\s*\[([\w, \t]+)\]/);
+      if (!relation || !defining || field.arity === "[]") continue;
+      const columns = defining[1].split(",").map((name) => name.trim());
+      if (columns.length < 2) continue;
+      const containedKeys = model.uniqueKeys.filter((key) => key.every((name) => columns.includes(name)));
+      if (!containedKeys.length || containedKeys.some((key) => key.length === columns.length)) continue;
+      const target = models.find((candidate) => candidate.name === field.type);
+      const inverses = target?.fields.filter((candidate) =>
+        candidate.type === model.name &&
+        relationName(candidate) === relation &&
+        !/\bfields:/.test(candidate.attributes)
+      ) ?? [];
+      if (inverses.length === 1 && inverses[0].arity === "?") {
+        offsets.add(inverses[0].arityOffset);
+      }
+    }
+  }
+  // Work backwards so earlier offsets remain valid. All other bytes survive.
+  for (const offset of [...offsets].sort((a, b) => b - a)) {
+    schema = `${schema.slice(0, offset)}[]${schema.slice(offset + 1)}`;
+  }
+  return schema;
 }
 
 /**
@@ -1655,7 +1690,8 @@ export function stableStringify(value) {
 export function createPrismaRunner(opts = {}) {
   const prismaBin = opts.prismaBin ?? PRISMA_BIN;
   const cwd = opts.cwd ?? repositoryRoot;
-  const env = opts.env ?? process.env;
+  const sourceEnv = opts.env ?? process.env;
+  const env = { ...sourceEnv, DATABASE_URL: prismaDatabaseUrl(requireDatabaseUrl(sourceEnv)) };
   const spawnImpl = opts.spawnImpl ?? spawnSync;
   return function runPrisma(args, { allowFailure = false } = {}) {
     const result = spawnImpl(prismaBin, args, {
@@ -1684,10 +1720,7 @@ export function createPrismaRunner(opts = {}) {
  */
 export function createPgClient(databaseUrl, opts = {}) {
   const ClientImpl = opts.ClientImpl ?? pg.Client;
-  return new ClientImpl({
-    connectionString: databaseUrl,
-    ssl: sslForUrl(databaseUrl),
-  });
+  return new ClientImpl(pgConfigForDatabaseUrl(databaseUrl));
 }
 
 function requireDatabaseUrl(env) {
@@ -1972,11 +2005,24 @@ export async function runCapture(input) {
 
   const pull = runPrisma(["db", "pull", "--print", "--force"]);
   assertPrismaSchema(pull.stdout);
+  const schema = normalizeIntrospectedRelations(pull.stdout);
   fsModule.writeFileSync(
     path.join(dir, "pre-apply.prisma"),
-    pull.stdout,
+    schema,
     "utf8"
   );
+  if (schema !== pull.stdout) {
+    // A cardinality repair is acceptable only if it describes the same live
+    // database. In particular, never synthesize the composite unique index
+    // suggested by P1012. --exit-code makes real Prisma fail on any SQL drift.
+    const check = runPrisma([
+      "migrate", "diff", "--from-config-datasource", "--to-schema",
+      path.join(dir, "pre-apply.prisma"), "--script", "--exit-code",
+    ]);
+    if (check.status !== 0 || !isEmptyRollbackScript(check.stdout)) {
+      throw new Error("normalized introspection does not match the live database");
+    }
+  }
 
   const dump = runPrisma([
     "migrate",
@@ -2187,6 +2233,32 @@ export const CONVERSION_ATTRS = Object.freeze([
 ]);
 
 /**
+ * Probe the runner once for the tree-scoped check-attr option. The probe only
+ * asks for an attribute on a fixed path; it neither checks out nor executes
+ * content from the named tree.
+ *
+ * @param {string} attrSource tree-ish (e.g. refs/pr-merge)
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {boolean}
+ */
+export function gitSupportsAttrSource(attrSource, opts = {}) {
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const result = spawnImpl(
+    "git",
+    [
+      `--attr-source=${attrSource}`,
+      "check-attr",
+      "ident",
+      "--",
+      ".gitattributes",
+    ],
+    { cwd, encoding: "utf8" }
+  );
+  return result.status === 0;
+}
+
+/**
  * Resolve one attribute for one path as git resolves it ON the merge-ref tree
  * (the tree production checks out), not the apply runner's working tree. Fail
  * closed if the runner git cannot read attributes from a tree source.
@@ -2222,6 +2294,85 @@ export function checkAttrFromTree(attrSource, attr, file, opts = {}) {
       `git check-attr returned an unparseable line for ${JSON.stringify(
         file
       )} (${attr}): ${JSON.stringify(line)} — fail closed`
+    );
+  }
+  return line.slice(idx + marker.length).trim();
+}
+
+/**
+ * Older Git can resolve attributes from an index but not directly from a
+ * named tree. Populate an isolated index from the intended committed tree,
+ * then use --cached so no attribute file comes from the apply worktree.
+ *
+ * @param {string} attrSource tree-ish (e.g. refs/pr-merge)
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {{ indexFile: string, cleanup: () => void }}
+ */
+function indexForAttrSource(attrSource, opts = {}) {
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "conference-os-attrs-"));
+  const indexFile = path.join(tempDir, "index");
+  let result;
+  try {
+    result = spawnImpl("git", ["read-tree", attrSource], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_INDEX_FILE: indexFile },
+    });
+  } catch (error) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    throw error;
+  }
+  if (result.status !== 0) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    const err = String(result.stderr ?? result.stdout ?? "").trim();
+    throw new Error(
+      `git read-tree failed for ${attrSource}${err ? `: ${err}` : ""} — fail closed (cannot build the committed-tree attribute index)`
+    );
+  }
+  return {
+    indexFile,
+    cleanup: () => fs.rmSync(tempDir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * @param {string} attrSource
+ * @param {string} attr
+ * @param {string} file
+ * @param {string} indexFile
+ * @param {{ cwd?: string, spawnImpl?: typeof spawnSync }} [opts]
+ * @returns {string}
+ */
+function checkAttrFromIndex(attrSource, attr, file, indexFile, opts = {}) {
+  const cwd = opts.cwd ?? process.cwd();
+  const spawnImpl = opts.spawnImpl ?? spawnSync;
+  const result = spawnImpl(
+    "git",
+    ["check-attr", "--cached", attr, "--", file],
+    {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_INDEX_FILE: indexFile },
+    }
+  );
+  if (result.status !== 0) {
+    const err = String(result.stderr ?? result.stdout ?? "").trim();
+    throw new Error(
+      `git check-attr --cached failed for ${JSON.stringify(
+        file
+      )} (${attr}) in ${attrSource}${err ? `: ${err}` : ""} — fail closed (cannot read committed-tree attributes)`
+    );
+  }
+  const line = String(result.stdout ?? "").trim();
+  const marker = `: ${attr}: `;
+  const idx = line.lastIndexOf(marker);
+  if (idx < 0) {
+    throw new Error(
+      `git check-attr --cached returned an unparseable line for ${JSON.stringify(
+        file
+      )} (${attr}) in ${attrSource}: ${JSON.stringify(line)} — fail closed`
     );
   }
   return line.slice(idx + marker.length).trim();
@@ -2283,22 +2434,38 @@ export function assertNoConversionAttrs(opts = {}) {
   const cwd = opts.cwd ?? process.cwd();
   const spawnImpl = opts.spawnImpl ?? spawnSync;
   const files = listConsumedMigrationFiles(attrSource, { cwd, spawnImpl });
-  for (const file of files) {
-    for (const attr of CONVERSION_ATTRS) {
-      const value = checkAttrFromTree(attrSource, attr, file, {
-        cwd,
-        spawnImpl,
-      });
-      if (value !== "unspecified") {
-        throw new Error(
-          `consumed migration file ${JSON.stringify(
-            file
-          )} has a working-tree attribute set in ${attrSource}: ${attr}=${JSON.stringify(
-            value
-          )} — fail closed (production checkout would materialize different bytes than the gate tested)`
-        );
+  const supportsAttrSource = gitSupportsAttrSource(attrSource, {
+    cwd,
+    spawnImpl,
+  });
+  const fallback = supportsAttrSource
+    ? null
+    : indexForAttrSource(attrSource, { cwd, spawnImpl });
+  try {
+    for (const file of files) {
+      for (const attr of CONVERSION_ATTRS) {
+        const value = supportsAttrSource
+          ? checkAttrFromTree(attrSource, attr, file, { cwd, spawnImpl })
+          : checkAttrFromIndex(
+              attrSource,
+              attr,
+              file,
+              fallback.indexFile,
+              { cwd, spawnImpl }
+            );
+        if (value !== "unspecified") {
+          throw new Error(
+            `consumed migration file ${JSON.stringify(
+              file
+            )} has a working-tree attribute set in ${attrSource}: ${attr}=${JSON.stringify(
+              value
+            )} — fail closed (production checkout would materialize different bytes than the gate tested)`
+          );
+        }
       }
     }
+  } finally {
+    fallback?.cleanup();
   }
 }
 
@@ -2831,6 +2998,7 @@ and BEFORE the always() branch delete.
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
  *   fsModule?: typeof fs,
  *   runPrisma?: PrismaRunner,
+ *   ClientImpl?: typeof pg.Client,
  *   connect?: (url: string) => Promise<{ query: Function, end: () => Promise<void> }>,
  *   log?: (msg: string) => void,
  * }} [deps]
@@ -2874,6 +3042,8 @@ export async function main(argv, deps = {}) {
   }
 
   const databaseUrl = requireDatabaseUrl(env);
+  // Both consumers must accept the target before any injected or real connection.
+  prismaDatabaseUrl(databaseUrl);
   let query;
   let end = async () => {};
   if (deps.connect) {
@@ -2881,8 +3051,13 @@ export async function main(argv, deps = {}) {
     query = (sql) => client.query(sql);
     end = () => client.end();
   } else {
-    const client = createPgClient(databaseUrl);
-    await client.connect();
+    const client = createPgClient(databaseUrl, { ClientImpl: deps.ClientImpl });
+    try {
+      await client.connect();
+    } catch (error) {
+      try { await client.end(); } catch { /* Preserve the connection failure. */ }
+      throw safeDatabaseConnectionError(error);
+    }
     query = (sql) => client.query(sql);
     end = () => client.end();
   }

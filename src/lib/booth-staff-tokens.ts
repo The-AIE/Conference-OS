@@ -4,12 +4,9 @@
  */
 
 /**
- * Pure helpers for #1249 F-39 booth staff lead-capture tokens.
- *
- * Storage is one-way SHA-256 of the raw base64url secret — never sealField /
- * FIELD_AAD.BOOTH_STAFF_TOKEN reversible encryption. A leaked
- * SECRETS_ENCRYPTION_KEY must not recover live scanning credentials.
- * Free of Prisma so unit tests need no database.
+ * Hash raw base64url booth secrets with SHA-256 rather than reversible field encryption so a leaked
+ * encryption key cannot recover scanning credentials. Keep token helpers independent of Prisma for
+ * database-free tests.
  */
 
 import { createHash, randomBytes } from "node:crypto";

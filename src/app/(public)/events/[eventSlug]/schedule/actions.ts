@@ -171,8 +171,8 @@ export async function signUpForSession(
       };
     }
 
-    // #726: fail closed when the effective product flag is off (hidden UI is
-    // not enough — reject direct action calls too).
+    // Reject direct action calls when the effective signup flag is disabled; hiding the UI alone cannot
+    // enforce that setting.
     if (
       !isSessionSignupsEnabled(
         event.sessionSignupsEnabled,
@@ -338,7 +338,7 @@ export async function signUpForSession(
       roles: user.role ? [user.role] : [],
     });
 
-    // #422: schedule agenda reminder for confirmed seats only.
+    // Schedule agenda reminders only for confirmed seats.
     if (result.signup.status === 'SIGNED_UP') {
       await scheduleReminderForSignupId(result.signup.id);
     }
@@ -488,8 +488,8 @@ export async function cancelSessionSignup(
       return { success: false, error: result.error };
     }
 
-    // #422: drop the cancelled attendee's pending reminder; schedule one for
-    // whoever was promoted off the waitlist (if anyone).
+    // Cancel the departing attendee's pending reminder and schedule one for any attendee promoted from
+    // the waitlist.
     await cancelSessionReminder(signupId);
     if (result.promotedId) {
       notifyWaitlistPromotion({

@@ -4,26 +4,11 @@
  */
 
 /**
- * Field-level encrypt-at-rest for sensitive PII and credentials (#95 / I-14).
- *
- * Builds on the AES-256-GCM primitives in `secrets-encryption` (same
- * `SECRETS_ENCRYPTION_KEY`, same `enc:v1:` wire format). Integration webhooks
- * stay on the secrets helpers; this module owns the broader sensitive-field
- * catalog and JSON-capable seal/open helpers.
- *
- * "Minimal-access": a database dump or Neon backup alone is not enough to read
- * sealed values — the deployment key is required to unlock them. Access control
- * (who may call open) remains the authz layer.
- *
- * Dual-read: values without the `enc:v1:` prefix are treated as legacy
- * plaintext so existing rows keep working until rewritten. When the key is
- * configured, writers always seal non-empty values.
- *
- * Empty string and null are stored as-is (never sealed) so disconnect paths
- * and truthiness checks on `accessToken` stay correct.
- *
- * Key material: `SECRETS_ENCRYPTION_KEY` only — never hardcode or commit keys.
- * Generate with: `openssl rand -base64 32`.
+ * Seal sensitive fields with secrets-encryption's AES-256-GCM primitives, enc:v1: format, and
+ * SECRETS_ENCRYPTION_KEY so database dumps or backups alone cannot reveal sealed plaintext;
+ * authorization still controls who may open values. Read legacy plaintext for compatibility and
+ * seal non-empty writes when configured, preserving null and empty strings for disconnect
+ * semantics without hardcoding key material.
  */
 
 import {
@@ -53,7 +38,7 @@ export {
  * only for fields listed as "wired" in docs/runbooks/field-encryption.md.
  */
 export const FIELD_AAD = {
-  // ── OAuth / marketing connection tokens (schema comments → #95) ──
+  // Bind OAuth and marketing credentials to their field-specific authenticated-data values.
   LINKEDIN_ACCESS_TOKEN: 'LinkedInMarketingConnection.accessToken',
   LINKEDIN_REFRESH_TOKEN: 'LinkedInMarketingConnection.refreshToken',
   META_ACCESS_TOKEN: 'MetaMarketingConnection.accessToken',
@@ -63,35 +48,26 @@ export const FIELD_AAD = {
   // ── Contracts (I-14) ──
   EVENT_SPONSOR_CONTRACT_URL: 'EventSponsor.contractUrl',
 
-  // ── Site-level integration settings (#658) ──
+  // Bind site-level integration secrets to their settings fields.
   SITE_WEBINAR_API_KEY: 'SiteIntegrationSettings.webinarApiKey',
 
-  // ── CE / professional PII (schema comment → #95) ──
+  // Bind continuing-education license identifiers to their professional-profile field.
   CE_LICENSE_IDS_JSON: 'CeParticipantProfile.licenseIdsJson',
 
   // ── Registration dietary / special-needs answers (I-14) ──
   // Stored in RegistrationAnswer.value (Json). Seal the JSON-serialized
-  // answer string under this AAD when the question is classified sensitive.
+  // answer under this legacy AAD; new answers extend it with registration/question IDs.
   REGISTRATION_ANSWER_SENSITIVE: 'RegistrationAnswer.value.sensitive',
 
-  // ── Lead-capture / booth staff (I-14) ──
-  // #1249 stores BoothStaffToken credentials as one-way SHA-256 (tokenHash),
-  // not sealField. Keep these AAD reservations for a future reversible secret
-  // in this area (e.g. admin-readable webhook/API material) — do not repurpose
-  // or delete; do not use for the bearer scanning token itself.
+  // Booth scanning credentials use one-way SHA-256 tokenHash storage rather than reversible sealing.
+  // Reserve these authenticated-data names for future reversible secrets without deleting,
+  // repurposing, or using them for bearer scanning tokens.
   BOOTH_STAFF_TOKEN: 'BoothStaffToken.token',
   LEAD_CAPTURE_TOKEN: 'LeadCapture.token',
 
-  // ── Lead contact PII (#1120 / F-39) ──
-  // Captured attendee contact fields. Not lookup keys: Lead is never queried
-  // by these columns (dedup is capturedByTokenId+idempotencyKey; listing
-  // orders by capturedAt). CrmContact.email stays plaintext and out of scope.
-  //
-  // Seal/open bind these to EventSponsor.id via bindLeadFieldAad so a
-  // blob cannot be copied across sponsors (authorization is
-  // eventSponsorId-scoped). Field-only AAD was never used in production —
-  // Lead encryption shipped on this branch and the operator backfill has
-  // not run. No decrypt fallback to field-only AAD.
+  // Encrypt captured lead contact fields that are not lookup keys, leaving CrmContact.email outside
+  // this scope. Bind each ciphertext to EventSponsor.id through bindLeadFieldAad so it cannot be
+  // copied across sponsors, with no fallback to field-only authenticated data.
   LEAD_FIRST_NAME: 'Lead.firstName',
   LEAD_LAST_NAME: 'Lead.lastName',
   LEAD_EMAIL: 'Lead.email',
@@ -132,7 +108,7 @@ export function bindLeadFieldAad(fieldAad: string, tenantId: string): string {
  * Seal a UTF-8 field for persistence.
  * - null/undefined → null
  * - '' → '' (never sealed; keeps disconnect/truthiness semantics)
- * - already sealed → re-sealed under the given AAD when key is set
+ * - ciphertext-shaped input → encrypted as literal text; never decrypted on write
  * - plaintext → enc:v1:… when key is set; plaintext when not (local/dev)
  */
 export function sealField(

@@ -4,13 +4,8 @@
  */
 
 /**
- * First-run admin claim (#506).
- *
- * The Clerk-only check-then-act path is racy: two concurrent first-run users
- * can both observe "no admin" and both write `role: admin`. This module owns a
- * DB-backed unique claim marker (`AdminClaim.claimKey = "admin"`) so the insert
- * is the atomic compare-and-set. Only the winner proceeds to the Clerk metadata
- * write.
+ * Use the unique AdminClaim marker as the atomic first-run compare-and-set so only one concurrent
+ * user can become the initial admin.
  */
 
 import { prisma } from "@/lib/db";
@@ -178,11 +173,7 @@ export function createInMemoryAdminClaimStore(): AdminClaimStore & {
   };
 }
 
-/**
- * Simulate N concurrent claim attempts against a shared store. Returns how
- * many got `claimed` / `already_owned` / `taken`. Exactly one `claimed` is the
- * success criterion for the #506 race fix.
- */
+/** Simulate concurrent first-run claims; success requires exactly one claimed result. */
 export async function simulateConcurrentAdminClaims(input: {
   clerkUserIds: string[];
   store?: AdminClaimStore;

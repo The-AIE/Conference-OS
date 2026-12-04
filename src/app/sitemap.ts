@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
@@ -22,21 +24,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 1.0,
     },
-    // `/events` is deliberately absent: it now 308s to `/` (#657), and listing
-    // a redirect in a sitemap tells crawlers to index a URL that immediately
-    // sends them elsewhere. The root entry above is the canonical listing.
+    // Omit /events because its 308 redirect points to the canonical root listing. Sitemaps should
+    // advertise the destination directly.
   ];
 
   try {
     // Published and past events and their public subpages
     const events = await prisma.event.findMany({
-      where: {
-        // COMPLETED events are the public past-event archives (talks, speakers,
-        // sponsors); they stay indexable.
-        status: { in: ["PUBLISHED", "COMPLETED"] },
-        // #116: private events are excluded from the sitemap (noindex + unlisted).
-        OR: [{ visibility: null }, { visibility: "PUBLIC" }],
-      },
+      where: { AND: [publicEventListingWhere(), { status: { in: ["PUBLISHED", "COMPLETED"] } }] },
       select: {
         slug: true,
         updatedAt: true,
@@ -47,8 +42,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         status: true,
         scheduleStatus: true,
         justificationConfig: { select: { enabled: true } },
-        // #662: only surface /faq when at least one published FaqItem exists,
-        // matching the public page's isPublished filter (drafts stay private).
+        // Include /faq only when published FAQ items exist, matching the public page's filter and keeping
+        // drafts private.
         _count: {
           select: {
             faqItems: { where: { isPublished: true } },
@@ -59,8 +54,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     const eventPages: MetadataRoute.Sitemap = events.flatMap((event) => {
       const custom = normalizeCustomDomain(event.customDomain);
-      // Prefer custom-domain URLs when active (#3); keep platform path as well
-      // so existing /events/{slug} links stay indexed until redirects harden.
+      // Prefer an active custom domain while retaining platform paths so existing /events/{slug} links
+      // remain indexed until redirects replace them.
       const origins = custom
         ? [eventPublicOrigin(custom), baseUrl]
         : [baseUrl];
@@ -164,7 +159,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     return [...staticPages, ...eventPages];
   } catch {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
     console.error(
       "[sitemap] Database query failed; returning static routes only."
     );

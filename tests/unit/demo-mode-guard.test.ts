@@ -533,6 +533,7 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
     const result = await toggleBenefitAction('es-1', 'ben-1', true);
     expect(result).toEqual({ success: true });
     expect(mocks.setBenefitStatus).toHaveBeenCalledWith({
+      eventId: DEMO_EVENT_ID,
       eventSponsorId: 'es-1',
       benefitId: 'ben-1',
       completed: true,

@@ -4,18 +4,9 @@
  */
 
 /**
- * EventBrite API explorer (Phase 1 of #1142).
- *
- * Thin REST client for:
- * - organization events list
- * - event attendees list (paginated)
- * - order details
- *
- * Rate guidance (documented by EventBrite): ~40 req/sec per key, 20k/day.
- * This client paces sequential page fetches; no parallel fan-out.
- *
- * Built for operator use with a real token. Unit tests inject a `fetch`
- * implementation or load fixtures — never call the live API from CI.
+ * Use a thin Eventbrite REST client for organization events, paginated attendees, and orders,
+ * pacing sequential requests rather than parallel fan-out. Operators supply a real token, while
+ * tests inject fetch or fixtures and must never call the live API.
  */
 
 import type {
@@ -144,16 +135,9 @@ export class EventbriteClient {
   }
 
   /**
-   * On a 429, retries with exponential backoff (2s, 4s, 8s, ...) up to
-   * `maxRateLimitRetries` times — this only helps a short, transient burst.
-   * If EventBrite's quota is genuinely exhausted (observed: a reset window
-   * of ~33 minutes against a 2000-request budget), retrying within a
-   * single run cannot bridge it; after retries are exhausted this throws
-   * EventbriteRateLimitError with the parsed reset window so the caller
-   * can report something actionable instead of a bare stack trace.
-   * Non-429 errors (401, 404, 400, ...) throw immediately — retrying those
-   * would never succeed and previously-correct fail-fast behavior for
-   * genuine errors (e.g. #1142's page_size 400) must not change.
+   * Retry 429 responses with bounded exponential backoff, then expose the parsed reset window through
+   * EventbriteRateLimitError because long quota exhaustion cannot be solved by immediate retries.
+   * Fail immediately for other errors such as invalid arguments or credentials.
    */
   private async request<T>(path: string, query?: Record<string, string>): Promise<T> {
     const url = new URL(`${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`);
@@ -226,12 +210,8 @@ export class EventbriteClient {
       `/events/${encodeURIComponent(eventId)}/attendees/`,
       {
         page: String(page),
-        // `page_size` is not a valid parameter on this endpoint — EventBrite
-        // returns 400 ARGUMENTS_ERROR ("Unknown parameter") if it's sent.
-        // The API paginates at a fixed 50/page regardless; confirmed live
-        // against a real event on 2026-08-08 while running #1142's import
-        // for the first time (fixture-only tests never caught this).
-        // Expand profile + answers when the token permits.
+        // Omit page_size because this endpoint rejects it and uses fixed 50-row pages. Request expanded
+        // answers when permitted by the token.
         expand: "answers",
       },
     );

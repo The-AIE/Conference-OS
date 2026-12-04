@@ -53,7 +53,13 @@ jobs:
 
   quality:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Unchanged hosted jobs took 16m15s, 19m44s, and 17m43s on 2026-12-02:
+    # https://github.com/The-AIE/Conference-OS/actions/runs/46864547701
+    # https://github.com/The-AIE/Conference-OS/actions/runs/46904552825
+    # https://github.com/The-AIE/Conference-OS/actions/runs/46919145016
+    # The 20m cap cancelled attempt 1 of run 46962381453 at 20m17s; 30m leaves
+    # about 10m of bounded total headroom above the recent 19m44s high-water mark.
+    timeout-minutes: 30
     # check-active-work.mjs (#775) reads the live open-PR list via the GitHub
     # REST API to find claim state, which needs pull-requests: read. The repo's
     # default GITHUB_TOKEN permission level does not include it, so it must be
@@ -149,6 +155,9 @@ jobs:
       - name: Typecheck
         # Named script + raised heap: full-repo tsc has OOM'd on default runner
         # memory during large schema/PR waves (see fleet notes / #889 CI).
+        # 10m leaves conservative headroom above the reviewed 6m case while
+        # retaining a finite hung-step bound.
+        timeout-minutes: 10
         run: npm run typecheck:ci
       # Fast lane (#1686): docs/markdown/non-quality-workflow diffs skip only
       # this vitest step (~12 min of the job); tests/**-only diffs run the
@@ -168,6 +177,9 @@ jobs:
         run: node scripts/quality-fast-lane.mjs
       - name: Unit + spec tests
         if: steps.fast_lane.outputs.lane == 'full' || steps.fast_lane.outputs.lane == ''
+        # 25m admits the reviewed 21m growth case while the 30m aggregate cap
+        # remains the final backstop for this job.
+        timeout-minutes: 25
         run: npx vitest run --reporter=verbose
       - name: Unit + spec tests (tests-only lane)
         if: steps.fast_lane.outputs.lane == 'tests-only'
@@ -242,6 +254,31 @@ jobs:
       - run: npx prisma generate
       - name: Integration tests
         run: COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
+      - name: DSAR coverage planner proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof_dir="$(mktemp -d "${RUNNER_TEMP}/dsar-proof.XXXXXX")"
+          cleanup() {
+            proof_status=$?
+            trap - EXIT
+            if [ -f "${proof_dir}/data/postmaster.pid" ]; then
+              if ! pg_ctl -D "${proof_dir}/data" -m immediate -w stop; then
+                exit 1
+              fi
+            fi
+            rm -rf -- "${proof_dir}" || proof_status=1
+            exit "${proof_status}"
+          }
+          trap cleanup EXIT
+          proof_port="$(node -e 'const s=require("node:net").createServer(); s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()});')"
+          initdb -D "${proof_dir}/data" --username=dsar_proof --auth=trust --no-locale --encoding=UTF8
+          pg_ctl -D "${proof_dir}/data" -l "${proof_dir}/postgres.log" -o "-h 127.0.0.1 -p ${proof_port} -k ${proof_dir}" -w start
+          createdb -h 127.0.0.1 -p "${proof_port}" -U dsar_proof dsar_coverage_proof
+          DATABASE_URL="$(node -e 'const u=new URL("postgresql://127.0.0.1/dsar_coverage_proof");u.username="dsar_proof";u.port=process.argv[1];console.log(u.href)' "${proof_port}")"
+          export DATABASE_URL
+          npx prisma migrate deploy
+          npx tsx tests/integration/data-subject-coverage.integration.ts
 
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
@@ -356,10 +393,16 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx prisma generate
+      - name: Generate ephemeral app keys
+        run: scripts/ci-ephemeral-app-keys.sh SECRETS_ENCRYPTION_KEY NEXTAUTH_SECRET
       - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
       - name: Verify migration replay matches Prisma schema
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
-      - run: npm run seed
+      - name: Load fictional database inventory
+        run: bash scripts/ci-fictional-inventory.sh
+      - name: Seed fictional CI database
+        run: |
+          npm run seed
       # Owner-authorized CI-speed change (2026-08-21): persist Next.js's
       # incremental compiler cache between runs — warm builds skip recompiling
       # unchanged modules. github.sha makes each run save; restore-keys
@@ -375,7 +418,9 @@ jobs:
           key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
-      - run: npm run build
+      - name: Build with fictional database identifiers
+        run: |
+          npm run build
       - name: Boot app
         run: |
           npm run start > /tmp/server.log 2>&1 &

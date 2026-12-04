@@ -16,9 +16,9 @@ const embedAccessQuerySchema = z.object({
 export const dynamic = "force-dynamic";
 
 /**
- * Allowlist snapshot for middleware embed gating (#137).
- * Does not authorize by itself — the page re-checks with Origin/Referer/IP.
- * Token is unguessable; response omits event details.
+ * Provide a middleware allowlist snapshot keyed by an unguessable embed token without event
+ * details. The page must still authorize against Origin, Referer, and IP because the snapshot alone
+ * grants no access.
  */
 export async function GET(request: Request) {
   try {

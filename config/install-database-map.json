@@ -1,6 +1,6 @@
 {
-  "_comment": "Maps each Vercel install to its Neon project(s) for scripts/resolve-deployment-database-url.mjs (#1090). controlledApplyBranch names the reviewed git branch governing production migration payloads and is deliberately independent of customer pinBranch. Neon project IDs are not secrets. Per-deployment Preview clones (when Neon Preview-branching is enabled) are named preview/<git-branch>.",
-  "neonOrgId": "org-purple-math-31407388",
+  "_comment": "Trusted install topology. Infrastructure slots are resolved from CONFERENCEOS_DATABASE_IDENTIFIERS by scripts/lib/operator-identifiers.mjs. Missing or malformed values refuse operations. Never commit live identifiers. See config/database-identifiers.example.json.",
+  "neonOrgId": "@operator/orgId",
   "defaultDatabaseName": "neondb",
   "installs": {
     "conference-os-vercel": {
@@ -11,13 +11,13 @@
       "branchPrefix": null,
       "neon": {
         "production": {
-          "projectId": "quiet-dust-32833531",
-          "projectName": "neon-aquamarine-mountain",
+          "projectId": "@operator/canonicalProductionProject",
+          "projectName": "@operator/canonicalProductionName",
           "branch": "main",
-          "endpointFingerprint": "ep-noisy-wildflower-amb4t05z"
+          "endpointFingerprint": "@operator/canonicalProductionEndpoint"
         },
         "preview": {
-          "projectId": "late-bird-18331789",
+          "projectId": "@operator/canonicalPreviewProject",
           "projectName": "conference-os-nonprod",
           "branch": "main",
           "previewBranchPrefix": "preview/"
@@ -32,13 +32,13 @@
       "branchPrefix": "ata/",
       "neon": {
         "production": {
-          "projectId": "flat-wind-42132327",
+          "projectId": "@operator/pinnedProject",
           "projectName": "conference-os-ata",
           "branch": "main",
-          "endpointFingerprint": "ep-misty-poetry-awxezivj"
+          "endpointFingerprint": "@operator/pinnedProductionEndpoint"
         },
         "preview": {
-          "projectId": "flat-wind-42132327",
+          "projectId": "@operator/pinnedProject",
           "projectName": "conference-os-ata",
           "branch": "main",
           "previewBranchPrefix": "preview/"
@@ -53,13 +53,13 @@
       "branchPrefix": null,
       "neon": {
         "production": {
-          "projectId": "spring-meadow-12232651",
+          "projectId": "@operator/demoProductionProject",
           "projectName": "conference-os-demo",
           "branch": "main",
-          "endpointFingerprint": "ep-divine-mud-aub01pjx"
+          "endpointFingerprint": "@operator/demoProductionEndpoint"
         },
         "preview": {
-          "projectId": "soft-sunset-92466014",
+          "projectId": "@operator/demoPreviewProject",
           "projectName": "conference-os-demo-staging",
           "branch": "main",
           "previewBranchPrefix": "preview/"

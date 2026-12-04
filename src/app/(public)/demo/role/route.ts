@@ -21,11 +21,9 @@ import {
 } from '@/lib/demo-mode-server';
 
 /**
- * GET /demo/role?role=sponsor&event=ai-space-jam
- *
- * Resolves Demo Mode persona homes that need a DB lookup (#1116), stamps the
- * UI-only demo session cookie, and redirects to the real role home. Never
- * grants access on non-demo events.
+ * Resolve GET /demo/role?role=sponsor&event=ai-space-jam through the database when the persona home
+ * requires it. Set the UI-only demo cookie and redirect only for demo events; this must not grant
+ * access to non-demo events.
  */
 export async function GET(request: NextRequest) {
   const url = request.nextUrl;

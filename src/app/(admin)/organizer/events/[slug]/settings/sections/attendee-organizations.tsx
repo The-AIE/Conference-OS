@@ -16,13 +16,8 @@ import {
   updateAttendeeOrganization,
   type AttendeeOrganizationDto,
 } from '../actions';
-// Reused destructive-action confirmation pattern (#322 round-1 fix, Codex
-// MEDIUM): Remove was a one-click hard delete with no confirmation or undo.
-// ConfirmDialog is the only existing structured confirm dialog component in
-// this codebase (schedule-builder.tsx and the Production Hub's
-// task-collab-panel.tsx, see #972, both already reuse it for attachment/
-// task deletion) — importing it here across the settings/schedule feature
-// boundary is reuse, not inventing a new pattern.
+// Reuse ConfirmDialog before permanently removing an attendee organization because the delete has
+// no undo.
 import ConfirmDialog from '../../schedule/components/confirm-dialog';
 
 interface AttendeeOrganizationsSectionProps {
@@ -31,13 +26,9 @@ interface AttendeeOrganizationsSectionProps {
 }
 
 /**
- * #322: organizer CRUD for the public event hero logo marquee.
- * Empty list → marquee omitted on the public page (no placeholders).
- *
- * #2280: the logo uses the shared HostedImageField (#1220) — upload a file
- * through the existing UploadThing `eventImage` route (kind `logo`) or paste
- * an https URL. Either way it lands in the same `logoUrl String?` column, so
- * no schema change; the URL guard below still runs before the server action.
+ * Manage public hero logos through the shared hosted-image upload or HTTPS URL field, validating
+ * before the server action and storing either result in logoUrl. Omit the marquee when the list is
+ * empty.
  */
 export default function AttendeeOrganizationsSection({
   eventId,
@@ -84,7 +75,7 @@ export default function AttendeeOrganizationsSection({
       toast.error('Organization name is required');
       return;
     }
-    // #1209: shared client-safe URL guard before the server action.
+    // Validate the organization logo URL before invoking the server action.
     const logoError = urlFieldError(newLogoUrl, {
       label: 'Organization logo URL',
       allowSiteRelativePath: false,

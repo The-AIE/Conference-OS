@@ -4,12 +4,9 @@
  */
 
 /**
- * MCP CRM tool handlers (#880). Thin wrappers over focused CRM services — no
- * parallel query logic. ACL (role tier + event scope) is enforced by
- * handleMcpRequest before these run.
- *
- * Write tools default to dryRun=true (F-25). Pass dryRun=false (or confirm=true)
- * to apply.
+ * Keep MCP CRM handlers as thin wrappers over shared services, with role and event authorization
+ * enforced by handleMcpRequest. Writes default to dryRun=true; dryRun=false or confirm=true applies
+ * them.
  */
 
 import type { Prisma } from "@prisma/client";

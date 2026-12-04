@@ -10,8 +10,9 @@
 >   registry in `scripts/bootstrap.ts` — not older prose tables in this file.
 > - The organizer surface is `/organizer` (`src/app/(admin)/organizer/`); paths
 >   under `/admin` 308-redirect (`next.config.ts`) and are not the live tree.
-> - Scheduled work runs on **Inngest** (`src/app/api/inngest/route.ts`);
->   `vercel.json` has only `buildCommand` (no `crons` key).
+> - `vercel.json` schedules the authenticated `/api/meetup/sync` and
+>   `/api/meetup/recordings-sync` routes; other scheduled and background work
+>   runs through **Inngest** (`src/app/api/inngest/route.ts`).
 > - Optional integration env names and provider readiness change over time —
 >   stubbed ESP/webinar providers and renamed tokens have appeared here before.
 >
@@ -39,13 +40,16 @@ Conference OS integrates with several services. Here's every account organized b
 |---------|---------|---------|------------|------|
 | **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
 
-Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are level `required` to boot
-(`.env.example` lines 20–32; `scripts/bootstrap.ts` CHECKS for those keys at
-level `required`). The services below are account-backed `required-prod` items —
+Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Production builds and runtime also require `SECRETS_ENCRYPTION_KEY` (base64 of 32 random bytes) and `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`.
+The encryption requirement applies to `VERCEL_ENV=production`, `NEXT_PUBLIC_APP_ENV=production`, and `NODE_ENV=production` except exact Vercel `preview`/`development` unless the app marker is production. Unknown/empty markers do not exempt production Node; no missing-key bypass exists. Preserve existing encryption keys.
+Doctor retains deployment-based provider key checks and database isolation; Node production adds only encryption/signing requirements.
+
+The services below are account-backed `required-prod` items —
 the app process can start without them locally, but authenticated work, payments,
 and transactional email will not function until configured. Full `required-prod`
-also includes self-generated secrets (`CRON_SECRET`, `SECRETS_ENCRYPTION_KEY`)
-listed later (`scripts/bootstrap.ts` levels `required-prod`).
+also includes the self-generated `CRON_SECRET`. `SECRETS_ENCRYPTION_KEY` is
+listed later at bootstrap level `required-secrets`, which is enforced whenever
+the production-secrets predicate holds.
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
 |---------|---------|---------|------------|------|
@@ -198,7 +202,10 @@ any authenticated surface. In practice you want these locally.
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk | Dashboard > API Keys > Publishable key (`pk_test_` outside production) |
 | `CLERK_SECRET_KEY` | Clerk | Dashboard > API Keys > Secret keys (`sk_test_` outside production) |
 
-### Required in production only (level `required-prod`)
+### Production requirements (including level `required-prod`)
+
+Production and preview boot require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. Generate a separate random signing value with `openssl rand -base64 32` when Clerk is absent. Disposable CI jobs must retain generated encryption/signing material across build and start; #567 supplies them to `ci.yml` and `clerk-authz-matrix.yml`.
+The registry marks `NEXTAUTH_SECRET`, `CONFIRMATION_TOKEN_SECRET`, and `EVENT_ACCESS_SECRET` optional. The latter two override NEXTAUTH_SECRET, then CLERK_SECRET_KEY. `COMM_PREFERENCE_TOKEN_SECRET` is an unregistered optional override falling back only to CLERK_SECRET_KEY; without either, preference-token issuance is disabled.
 
 Not needed for local development. `npm run bootstrap -- --prod` enforces all of
 these, including live-mode key prefixes.
@@ -251,9 +258,11 @@ npx prisma migrate deploy
 ```
 
 > **Do not use `prisma db push` on this project.** `prisma/migrations/` is the
-> source of schema history, and `scripts/build.mjs` applies it with
-> `migrate deploy` in every deployed environment — a schema change without a
-> committed migration file fails the build. When you *change* the schema, use
+> source of schema history. `scripts/build.mjs` applies pending committed
+> migrations during eligible nonproduction Vercel builds. Install-map production
+> databases are not migrated during Vercel builds; use the reviewed production
+> migration workflow. A missing migration file alone does not fail that protected
+> production build. When you *change* the schema, use
 > `npx prisma migrate dev --name <change>` on a local or Neon branch database to
 > generate the migration, then commit it. See
 > [docs/runbooks/query-indexes.md](docs/runbooks/query-indexes.md) and the
@@ -386,7 +395,7 @@ conference-os/
 │   └── lib/                   # Shared utilities (auth, db, stripe, esp/, …)
 ├── .env.example               # Environment contract (backed by scripts/bootstrap.ts)
 ├── next.config.ts             # Images allowlist, /admin → /organizer redirect, …
-└── vercel.json                # buildCommand only (no crons key — Inngest schedules work)
+└── vercel.json                # build command + two authenticated Meetup cron routes
 ```
 
 ## Custom domains
@@ -431,13 +440,14 @@ workflows — see `docs/MCP-RBAC.md` and `/organizer/docs`.
 
 ## Scheduled Work
 
-Scheduled work runs through **Inngest**, not Vercel cron. `vercel.json` contains
-only a `buildCommand` and has no `crons` key; the handler is
-`src/app/api/inngest/route.ts`.
+Vercel cron calls `GET /api/meetup/sync` at `0 13 * * *` and
+`GET /api/meetup/recordings-sync` at `15 13 * * *`, as declared in
+`vercel.json`. Both routes verify `CRON_SECRET`. Other scheduled and background
+work runs through **Inngest** via `src/app/api/inngest/route.ts`.
 
-The `/api/comms/schedule` and `/api/reports/daily` endpoints documented in
-earlier versions of this guide **do not exist** — do not build against them.
-`/api/comms/ticklers` is the one route under `/api/comms/`.
+The `/api/comms/schedule`, `/api/comms/ticklers`, and `/api/reports/daily`
+endpoints documented in earlier versions of this guide **do not exist** — do
+not build against them. Scheduled work has no route under `/api/comms/`.
 
 `CRON_SECRET` still guards the endpoints that accept externally-triggered work.
 
@@ -448,9 +458,10 @@ earlier versions of this guide **do not exist** — do not build against them.
 3. Add all environment variables from `.env` to Vercel project settings
 4. Set up your custom domain
 5. Configure Stripe webhook for your production URL
-6. Vercel builds via `scripts/build.mjs`, which applies committed Prisma
-   migrations with `migrate deploy` before `next build`. Scheduled work runs on
-   Inngest, not Vercel cron.
+6. Vercel builds via `scripts/build.mjs`. Install-map production databases are
+   not migrated during Vercel builds; use the reviewed production migration
+   workflow in [docs/RELEASING.md](docs/RELEASING.md). Keep the two authenticated
+   Meetup Vercel cron routes configured; Inngest handles other scheduled work.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
 [docs/runbooks/production-setup.md](docs/runbooks/production-setup.md) for the

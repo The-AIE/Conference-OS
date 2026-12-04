@@ -4,10 +4,8 @@
  */
 
 /**
- * Community Partner persistence (#320).
- *
- * Composite of free SponsorTier EventSponsor (logo) + AffiliateOrganization
- * (scholarship free-pass quota). No schema changes.
+ * Persist community partners through EventSponsor on a free tier plus AffiliateOrganization for
+ * scholarship quotas.
  */
 
 import { prisma } from '@/lib/db';
@@ -30,6 +28,7 @@ import {
   type OrgPartnerContactView,
 } from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
+import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -46,6 +45,7 @@ export type CommunityPartnerRow = {
   used: number;
   remaining: number;
   notes: string | null;
+  discountCodeId: string | null;
 };
 
 async function ensureCommunityPartnerTier(eventId: string) {
@@ -156,6 +156,7 @@ export async function listCommunityPartners(
       used: usage.used,
       remaining: usage.remaining,
       notes: meta.freeText || null,
+      discountCodeId: readPartnerDiscountCodeId(es?.customBenefits),
     });
   }
   return rows;
@@ -181,7 +182,7 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
     where: {
       eventId,
       tierId: { in: cpTierIds },
-      // #735: public partners page hides unpaid PROSPECT deals.
+      // Exclude unpaid PROSPECT deals from public partner listings.
       ...publicEventSponsorWhere(),
     },
     include: { sponsor: true },
@@ -197,11 +198,8 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
 }
 
 /**
- * Every partner kind for an event, grouped (#836).
- *
- * One tier query and one sponsor query regardless of how many kinds are
- * registered — the previous shape (a function per kind) would have meant a
- * round trip per kind on a page that renders all of them.
+ * Load all partner kinds with one tier query and one sponsor query. Group afterward so adding kinds
+ * does not add database round trips.
  */
 export async function listPublicPartnersByKind(eventId: string): Promise<
   Record<
@@ -234,7 +232,7 @@ export async function listPublicPartnersByKind(eventId: string): Promise<
     where: {
       eventId,
       tierId: { in: [...kindByTierId.keys()] },
-      // #735: public partners page hides unpaid PROSPECT deals.
+      // Exclude unpaid PROSPECT deals from public partner listings.
       ...publicEventSponsorWhere(),
     },
     include: { sponsor: true },

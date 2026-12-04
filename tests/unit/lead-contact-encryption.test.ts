@@ -15,6 +15,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return { ...actual, randomBytes: vi.fn(actual.randomBytes) };
+});
+
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
   boothStaffTokenCreate: vi.fn(),
@@ -114,8 +119,8 @@ const SPONSOR_ID = "sponsor_1";
 const OTHER_SPONSOR_ID = "sponsor_other";
 
 const CONTACT = {
-  firstName: "Ada",
-  lastName: "Lovelace",
+  firstName: "SyntheticAttendeeGivenName",
+  lastName: "SyntheticAttendeeFamilyName",
   email: "ada@example.com",
   companyName: "Analytical Engines",
   jobTitle: "Engineer",
@@ -233,6 +238,15 @@ describe("lead contact field encryption (#1120)", () => {
   });
 
   describe("module (mirrors event-sponsor-contract-encryption)", () => {
+    it("uses fresh encryption randomness for repeated contact values (#528)", () => {
+      setTestKey();
+      const first = sealLeadFirstName(CONTACT.firstName, SPONSOR_ID);
+      const second = sealLeadFirstName(CONTACT.firstName, SPONSOR_ID);
+      expect(first).not.toBe(second);
+      expect(openLeadFirstName(first, SPONSOR_ID)).toBe(CONTACT.firstName);
+      expect(openLeadFirstName(second, SPONSOR_ID)).toBe(CONTACT.firstName);
+    });
+
     it("seals each field under its own AAD and dual-reads them open", () => {
       setTestKey();
       const sealed = sealLeadContactFields({ ...CONTACT }, SPONSOR_ID);
@@ -242,7 +256,7 @@ describe("lead contact field encryption (#1120)", () => {
       expect(isEncryptedSecret(sealed.companyName!)).toBe(true);
       expect(isEncryptedSecret(sealed.jobTitle!)).toBe(true);
       expect(sealed.email).not.toContain("ada@example.com");
-      expect(sealed.firstName).not.toContain("Ada");
+      expect(sealed.firstName).not.toContain("SyntheticAttendeeGivenName");
 
       const opened = withOpenedLeadContactFields(sealed, SPONSOR_ID);
       expect(opened).toEqual(CONTACT);
@@ -359,7 +373,14 @@ describe("lead contact field encryption (#1120)", () => {
 
   describe("a. sealed at rest through the real capture write path", () => {
     it("stores enc:v1: for all five contact columns on prisma.lead.create", async () => {
-      setTestKey();
+      setTestKey(Buffer.alloc(32, 7));
+      // Fixed test-only key/IVs keep random base64 from spelling a short name.
+      // The real AES-GCM write path and every at-rest assertion remain active.
+      for (let byte = 1; byte <= 5; byte++) {
+        vi.mocked(randomBytes).mockImplementationOnce(
+          ((size: number) => Buffer.alloc(size, byte)) as typeof randomBytes,
+        );
+      }
       armCaptureAuth();
       const { stored } = bindStoredLeadEcho();
 
@@ -389,8 +410,8 @@ describe("lead contact field encryption (#1120)", () => {
         expect(isEncryptedSecret(value), column).toBe(true);
       }
       expect(row.email).not.toContain("ada@example.com");
-      expect(row.firstName).not.toContain("Ada");
-      expect(row.lastName).not.toContain("Lovelace");
+      expect(row.firstName).not.toContain("SyntheticAttendeeGivenName");
+      expect(row.lastName).not.toContain("SyntheticAttendeeFamilyName");
       expect(row.companyName).not.toContain("Analytical");
       expect(row.jobTitle).not.toContain("Engineer");
     });
@@ -490,8 +511,8 @@ describe("lead contact field encryption (#1120)", () => {
       mocks.crmContactFindUnique.mockResolvedValueOnce({
         id: "contact_1",
         email: "mixed.case@example.com",
-        firstName: "Ada",
-        lastName: "Lovelace",
+        firstName: "SyntheticAttendeeGivenName",
+        lastName: "SyntheticAttendeeFamilyName",
         companyName: "Analytical Engines Inc",
         jobTitle: "Engineer",
         phone: null,

@@ -35,9 +35,8 @@ const TONE_STYLES: Record<
 };
 
 /**
- * Shared empty state for tokenized email flows (claim, transfer, verify,
- * sponsor-claim) when the token is missing, invalid, expired, or already used.
- * Always HTTP 200 — never a hard site 404 (#384).
+ * Show a shared recovery state for missing, invalid, expired, or used claim, transfer, verify, and
+ * sponsor-claim email tokens. These pages return HTTP 200 instead of a hard site 404.
  */
 export function TokenFlowState({
   title,

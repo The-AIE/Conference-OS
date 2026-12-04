@@ -75,13 +75,9 @@ export async function createProjectAction(
   input: ProjectFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    // Event-scoped authorization (#972 round 3 review, HIGH finding): the
-    // page already grants edit controls to event OWNER/ADMIN via
-    // requireEventScopedPageAccess; every mutation action must accept the
-    // same authority, not just site-global admins. requireEventMemberAction
-    // treats a site-global admin as an implicit OWNER-equivalent allow (see
-    // eventMemberAllows in src/lib/event-member.ts), so this is not a
-    // narrowing of who could act before. It runs before the slug lookup.
+    // Authorize tasks:manage membership before resolving the slug, matching the event OWNER/ADMIN
+    // controls shown by the page. Site-global admins remain allowed through the membership helper's
+    // owner-equivalent authority.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -133,9 +129,8 @@ export async function updateProjectAction(
   input: ProjectFormInput
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale. Membership is checked
-    // before the slug lookup.
+    // Check event-scoped tasks:manage authority before resolving the slug, matching createProjectAction
+    // and the page's edit controls.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -182,9 +177,8 @@ export async function setProjectStatusAction(
   status: 'ACTIVE' | 'ARCHIVED'
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale. Membership is checked
-    // before the slug lookup.
+    // Check event-scoped tasks:manage authority before resolving the slug, matching createProjectAction
+    // and the page's edit controls.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -221,10 +215,8 @@ export async function createTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale. The membership check
-    // uses the caller-supplied event id so it is the first await; the slug
-    // lookup below only confirms that id.
+    // Make membership authorization the first await using the supplied event ID. Resolve the slug
+    // afterward to confirm that it identifies the authorized event.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -329,10 +321,8 @@ export async function updateTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale. The membership check
-    // uses the caller-supplied event id so it is the first await; the slug
-    // lookup below only confirms that id.
+    // Make membership authorization the first await using the supplied event ID. Resolve the slug
+    // afterward to confirm that it identifies the authorized event.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -380,10 +370,8 @@ export async function updateTaskAction(
     );
     const blockedReason = deriveBlockedReason(parsed.value.status, parsed.value.blockedReason);
 
-    // `updatedAt` from this exact write is captured (round 10 review, MEDIUM
-    // finding) as the stable idempotency-key anchor for the notifications
-    // below — NOT `Date.now()`, which made two calls for the identical
-    // transition produce different keys.
+    // Capture updatedAt from this write as the notification idempotency anchor. Wall-clock time would
+    // give identical transitions different delivery keys.
     const updatedTask = await prisma.projectTask.update({
       where: { id: taskId },
       data: {
@@ -483,10 +471,8 @@ export async function deleteTaskAction(
   taskId: string
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale. The membership check
-    // uses the caller-supplied event id so it is the first await; the slug
-    // lookup below only confirms that id.
+    // Make membership authorization the first await using the supplied event ID. Resolve the slug
+    // afterward to confirm that it identifies the authorized event.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -494,16 +480,9 @@ export async function deleteTaskAction(
       return { success: false, error: 'Event not found' };
     }
 
-    // Read-then-delete inside ONE SERIALIZABLE transaction (round 2 review,
-    // BLOCKER 1b): a plain pre-read + separate delete left a window where an
-    // in-flight UploadThing callback (also SERIALIZABLE — see
-    // src/app/api/uploadthing/core.ts) could insert a new attachment row
-    // AFTER the read but BEFORE the task delete's cascade removed it,
-    // orphaning that file's provider copy forever with no record of its
-    // key. Postgres SSI detects the resulting read-write conflict between
-    // "read attachments for this task" (here) and "insert an attachment
-    // for this task" (the callback) and aborts one side for retry, so the
-    // key list this transaction commits with is always the true, final set.
+    // Read attachment keys and delete the task in one SERIALIZABLE transaction so a concurrent upload
+    // cannot insert between the read and cascade deletion. Serialization conflicts force a retry,
+    // preserving the final key set needed to clean up provider objects.
     const outcome = await withSerializableRetry(async (tx) => {
       const existing = await tx.projectTask.findFirst({
         where: { id: taskId, eventId: event.id },
@@ -528,9 +507,8 @@ export async function deleteTaskAction(
       return { success: false, error: outcome.error };
     }
 
-    // Attachment rows were cascade-deleted with the task; delete the
-    // provider copies too (#972 review finding 2). Best-effort with logged
-    // failure (finding 1 in round 2 makes that failure real, not assumed).
+    // Clean up provider files after cascading attachment-row deletion. Provider failures are
+    // best-effort and logged by the shared helper.
     await deleteUploadThingFiles(outcome.fileKeys).catch(() => undefined);
 
     refreshProjectBoard(slug, outcome.projectId);
@@ -551,20 +529,10 @@ export async function deleteTaskAction(
 }
 
 /**
- * Board drag-and-drop persistence. Takes the caller's proposed ordering of
- * the destination column (including the moved task) but does NOT trust it
- * as complete — a filtered view (e.g. "My tasks") only ever sees a SUBSET of
- * a column, and blindly rebalancing just that subset would silently strand
- * every hidden sibling's `sortOrder`, corrupting the column (caught in
- * cross-vendor review). Everything (the re-read of `moved`'s prior state,
- * the ground-truth column-membership check, and the writes) happens inside
- * one {@link withSerializableRetry} transaction — a plain READ COMMITTED
- * transaction (the Postgres default) still let two concurrent moves into
- * the SAME destination column both pass the membership check before either
- * wrote, corrupting `sortOrder` (a second cross-vendor review round caught
- * this); Postgres's SERIALIZABLE isolation detects that write-write
- * conflict and aborts one side with a retryable error instead, which
- * {@link withSerializableRetry} retries up to 2 more times before giving up.
+ * Validate the proposed destination ordering against the full column because filtered boards expose
+ * only a subset and must not strand hidden siblings. Read prior state, verify membership, and
+ * reorder inside withSerializableRetry so concurrent moves cannot both validate stale membership
+ * and corrupt sortOrder.
  */
 export async function moveTaskAction(
   slug: string,
@@ -578,10 +546,8 @@ export async function moveTaskAction(
     if (!isProjectTaskStatus(destinationStatus)) {
       return { success: false, error: 'Invalid status' };
     }
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale. The membership check
-    // uses the caller-supplied event id so it is the first await; the slug
-    // lookup below only confirms that id.
+    // Make membership authorization the first await using the supplied event ID. Resolve the slug
+    // afterward to confirm that it identifies the authorized event.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -641,11 +607,8 @@ export async function moveTaskAction(
       );
       const clearBlockedReason = destinationStatus !== 'BLOCKED';
 
-      // Capture the moved task's own update result (round 10 review, MEDIUM
-      // finding) — its `updatedAt` is the stable idempotency-key anchor the
-      // BLOCKED-transition notification below needs, in place of the
-      // previous `Date.now()` (which made every call's key unique even for
-      // the identical transition).
+      // Capture the moved task's updatedAt for a stable BLOCKED-notification idempotency key. Using
+      // Date.now would create a new key for every retry of the same transition.
       let movedUpdatedAt: Date | null = null;
       await Promise.all(
         orderedTaskIdsInDestinationColumn.map(async (id) => {
@@ -706,12 +669,8 @@ export async function moveTaskAction(
       });
     }
 
-    // Board drag-and-drop is the primary way tasks reach BLOCKED, but only
-    // updateTaskAction's dedicated form fired the blocked-transition
-    // notification — a task dragged straight into the BLOCKED column here
-    // never notified its assignee (round 2 review, HIGH finding). Fire the
-    // same best-effort path the dedicated action uses whenever this move IS
-    // the transition into BLOCKED.
+    // Send the same best-effort assignee notification as the form action when a drag enters BLOCKED.
+    // Board moves must not bypass transition notifications.
     if (
       outcome.fromStatus !== 'BLOCKED' &&
       destinationStatus === 'BLOCKED' &&
@@ -749,28 +708,10 @@ export async function moveTaskAction(
   }
 }
 
-// ─── Team members ───────────────────────────────────────────────────────────
-//
-// #972 round 3 review, HIGH finding (judgment call): every task/project
-// mutation action above was converted to event-scoped `tasks:manage`
-// authorization so an event OWNER/ADMIN without site-global admin can use
-// the controls requireEventScopedPageAccess already shows them. These two
-// actions call requireEventPermission('event:manage', { eventId }). That
-// helper still returns the site-admin gate, so they are not event-scoped
-// to `tasks:manage` (or any EventMember permission): they grant and revoke
-// EventMember ROLE membership itself — i.e. they decide who counts as an
-// event OWNER/ADMIN in the first place. Event-scoping "who can add/remove
-// team members" to the very role it grants would let an event OWNER
-// promote themselves or others, or remove another OWNER, which is a
-// materially bigger authorization-model change than this round's scope
-// (closing a page/action authority mismatch for task and project
-// mutations). No existing EventMemberRole/AuthzAction in src/lib/authz.ts
-// or src/lib/event-member.ts models "who may change membership" as
-// anything other than site-admin, so leaving this site-admin-only
-// preserves the current (narrower, safer) authority rather than guessing
-// at a new permission boundary. Revisit only as a deliberate, reviewed
-// decision about the team-management authorization model. #370 names the
-// event on the call. Access is unchanged.
+// Keep team membership changes behind requireEventPermission's site-admin gate, while task
+// mutations use event-scoped tasks:manage. Granting membership-management authority to the same
+// roles it can assign would expand the authorization model and requires an explicit permission
+// design.
 
 export async function addTeamMemberAction(
   slug: string,

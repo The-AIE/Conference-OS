@@ -122,8 +122,8 @@ export default function TicketTypesManagerClient({
       isVirtual: ticket.isVirtual,
       publishRemainingCount: ticket.publishRemainingCount,
       roleKind: roleFields.roleKind,
-      // RSC props serialize Prisma Date fields as ISO strings — normalize
-      // before formatting so edit does not throw (#301).
+      // Normalize Prisma dates serialized as ISO strings in RSC props before formatting to prevent edit
+      // failures.
       saleStartsAt: toDateInputValue(ticket.saleStartsAt),
       saleEndsAt: toDateInputValue(ticket.saleEndsAt),
       tierGroup: ticket.tierGroup ?? '',

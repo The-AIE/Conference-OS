@@ -4,12 +4,14 @@
  */
 
 /**
- * #453: attendee directory browse + search (read surface).
- *
- * Builds on DirectoryProfile (#442): only `visible === true` profiles, and
- * search/filter runs against **projected** public fields so hidden name /
- * company / interests never match or leak into HTML/JSON/search.
+ * Browse only visible directory profiles and search only their projected public fields. Hidden
+ * names, companies, and interests must neither match searches nor leak into HTML or JSON.
  */
+
+import {
+  findActiveAttendeeRegistration,
+} from '@/lib/registrations/active-attendee';
+import { eventMemberAllows, getEventMemberAccess } from '@/lib/event-member';
 
 import {
   directoryListingWhere,
@@ -98,8 +100,8 @@ export function filterDirectoryCards(
 }
 
 /**
- * Signed-in viewer required to browse. A missing subject must never
- * return cards (cannot-evaluate is not a listing).
+ * Confirmed event registrant or event management staff required to browse.
+ * A missing subject must never return cards (cannot-evaluate is not a listing).
  */
 export type DirectoryBrowseViewer = {
   subjectId: string;
@@ -107,15 +109,14 @@ export type DirectoryBrowseViewer = {
 
 /**
  * Server-side browse: load visible profiles, project fields, then filter
- * by query on projected values only. Requires a signed-in viewer subject;
- * without one this returns no cards (defense in depth).
+ * by query on projected values only. Recheck event registration or staff access
+ * before loading any cards; a signed-in subject alone grants no access.
  */
 export async function browseDirectory(
   eventId: string,
   db: DirectoryProfileDb,
   options: DirectoryBrowseQuery & {
     viewer: DirectoryBrowseViewer | null;
-    viewerMutualRegistrationIds?: Set<string>;
   }
 ): Promise<DirectoryBrowseResult> {
   const query = normalizeDirectoryQuery(options.q);
@@ -128,9 +129,24 @@ export async function browseDirectory(
     return { cards: [], totalVisible: 0, query };
   }
 
+  const registration = await findActiveAttendeeRegistration(
+    db,
+    eventId,
+    options.viewer.subjectId
+  );
+  if (!registration) {
+    const access = await getEventMemberAccess(eventId);
+    if (
+      access?.clerkUserId !== options.viewer.subjectId ||
+      !eventMemberAllows(access, 'event:manage')
+    ) {
+      return { cards: [], totalVisible: 0, query };
+    }
+  }
+
   const cards = await listPublicDirectoryCards(eventId, db, {
     take,
-    viewerMutualRegistrationIds: options.viewerMutualRegistrationIds,
+    viewerRegistrationId: registration?.id,
   });
 
   return {
