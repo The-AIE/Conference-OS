@@ -30,35 +30,11 @@ import { join, relative } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 
-export function readOptionalText(file, reader = readFileSync) {
-  try {
-    return reader(file, 'utf8');
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
-    return null;
-  }
-}
-
+export function readOptionalText(file, reader = readFileSync) { try { return reader(file, 'utf8'); } catch (error) { if (error?.code !== 'ENOENT') throw error; return null; } }
 export function loadVercelFacts(file, reader = readFileSync) {
-  const text = readOptionalText(file, reader);
-  if (text === null) return { cronPaths: [], diagnostic: null };
-  try {
-    const crons = JSON.parse(text).crons ?? [];
-    if (!Array.isArray(crons)) throw new TypeError('the "crons" value must be an array');
-    return {
-      cronPaths: crons
-        .map(({ path }) => path)
-        .filter((path) => typeof path === 'string'),
-      diagnostic: null,
-    };
-  } catch (error) {
-    return {
-      cronPaths: [],
-      diagnostic: `[doc-facts] malformed vercel.json: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+  const text = readOptionalText(file, reader); if (text === null) return { cronPaths: [], diagnostic: null };
+  try { const crons = JSON.parse(text).crons ?? []; if (!Array.isArray(crons)) throw new TypeError('the "crons" value must be an array'); return { cronPaths: crons.map(({ path }) => path).filter((path) => typeof path === 'string'), diagnostic: null }; } catch (error) { return { cronPaths: [], diagnostic: `[doc-facts] malformed vercel.json: ${error instanceof Error ? error.message : String(error)}` }; }
 }
-
 const VERCEL_FACTS = loadVercelFacts(join(ROOT, 'vercel.json'));
 const NO_VERCEL_CRONS = VERCEL_FACTS.cronPaths.length > 0
   ? /\bvercel\.json\b.{0,80}\b(?:does\s+not\s+have\s+(?:a\s+)?[`"']?crons?[`"']?\s+key|(?:has|contains)\s+no\b.{0,15}\bcrons?\b)|(?:\bvercel\.json\b.{0,80})?\bno\s+[`"']?crons?[`"']?\s+key\b|\bthere\s+(?:are|is)\s+no\s+`?vercel\.json`?\s+crons?\b/i
@@ -242,6 +218,12 @@ export const DOCUMENTATION_RULES = [
     pattern: /`?sold`?.{0,50}\bincremented on purchase\b|`?keyHash`?.{0,50}\bSHA-256\b|`?reviewedBy`?.{0,50}\bClerk user ID\b|\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/,
     message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.',
   },
+  {
+    id: 'documentation-legacy-schema-forms',
+    pattern: /\bstatus\b[^.!?\n]{0,60}\b(?:success\b[^.!?\n]{0,30}\bfailed|failed\b[^.!?\n]{0,30}\bsuccess)\b|\bAttendee\s+1:1\s+NetworkingProfile\b|`?recordType`?\s*[—–-]\s*`?registration`?\s+or\s+`?virtual`?/,
+    violations: legacyDocumentationViolations,
+    message: 'DOCUMENTATION.md must not restore its retired lowercase status, NetworkingProfile, or recordType forms.',
+  },
 ];
 export const FILE_RULES = new Map([
   ['DOCUMENTATION.md', { rules: DOCUMENTATION_RULES, honorExemptions: false }],
@@ -326,8 +308,36 @@ function decodeRenderedReference(reference, decimal, hexadecimal, named) {
   return /[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(value) ? ' ' : value;
 }
 
+function renderMarkdownLinkDestinations(text) {
+  let rendered = '';
+  let cursor = 0;
+  while (cursor < text.length) {
+    const labelStart = text.indexOf('[', cursor);
+    if (labelStart < 0) return rendered + text.slice(cursor);
+    const labelEnd = text.indexOf('](', labelStart + 1);
+    if (labelEnd < 0) return rendered + text.slice(cursor);
+
+    let depth = 1;
+    let linkEnd = labelEnd + 2;
+    for (; linkEnd < text.length && depth > 0; linkEnd += 1) {
+      if (text[linkEnd] === '\\') linkEnd += 1;
+      else if (text[linkEnd] === '(') depth += 1;
+      else if (text[linkEnd] === ')') depth -= 1;
+    }
+    if (depth !== 0) return rendered + text.slice(cursor);
+
+    const linkBody = text.slice(labelEnd + 2, linkEnd - 1).trim();
+    const destination = linkBody.startsWith('<')
+      ? linkBody.slice(1, linkBody.indexOf('>') >= 0 ? linkBody.indexOf('>') : undefined)
+      : linkBody.match(/^(?:\\.|[^\s])+/)?.[0] ?? '';
+    rendered += `${text.slice(cursor, labelStart)}${text.slice(labelStart + 1, labelEnd)} ${destination}`;
+    cursor = linkEnd;
+  }
+  return rendered;
+}
+
 function normalizeMarkdown(text) {
-  let rendered = text.replace(/^\s*>\s?/, '');
+  let rendered = renderMarkdownLinkDestinations(text.replace(/^\s*>\s?/, ''));
   let previous;
   do {
     previous = rendered;
@@ -339,7 +349,6 @@ function normalizeMarkdown(text) {
         return TRANSPARENT_INLINE_TAGS.has(normalizedName) ? '' : tag;
       })
       .replace(/&(?:#([0-9]+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, decodeRenderedReference)
-      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
       .replace(/(?<![\w.])\[([^\]\n]+)](?![([])/g, '$1')
       .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
@@ -723,6 +732,14 @@ function staleEspViolations(candidate, context) {
   );
 }
 
+function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}, rule) {
+  if (/\bstatus\b/.test(candidate)) {
+    const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? '';
+    if (!/\b[A-Za-z]*Sync\b/.test(heading) || /\bWebhook\b/i.test(heading)) return [];
+  }
+  return [rule.message];
+}
+
 function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
   return clauses.some((clause) =>
@@ -758,16 +775,32 @@ export function scanText(text, rules = RULES, { honorExemptions = true, instrume
   if (instrumentation) instrumentation.normalizedLines = normalizedLines.length;
   const cronCache = new Map();
   const cronAnalysis = (candidate) => { if (!cronCache.has(candidate)) { cronCache.set(candidate, analyzeCronCandidate(candidate)); if (instrumentation) instrumentation.cronAnalyses = (instrumentation.cronAnalyses ?? 0) + 1; } return cronCache.get(candidate); };
+  const continuationCache = new Map();
+  const continuationAt = (index, ruleIndex, rule, sharedContext) => {
+    if (!rule.continues || index < 0 || index >= lines.length) return false;
+    const key = `${ruleIndex}:${index}`;
+    if (continuationCache.has(key)) {
+      if (instrumentation) instrumentation.continuationCacheHits = (instrumentation.continuationCacheHits ?? 0) + 1;
+      return continuationCache.get(key);
+    }
+    const line = normalizedLines[index];
+    const nextLine = normalizedLines[index + 1] ?? '';
+    const matches = matchesPattern(rule, `${line} ${nextLine}`);
+    const hookVerdict = matches && Boolean(rule.continues(line, nextLine, rule, sharedContext));
+    const verdict = isSoftWrap(lines[index], lines[index + 1] ?? '') && hookVerdict;
+    continuationCache.set(key, verdict);
+    if (instrumentation) instrumentation.continuationEvaluations = (instrumentation.continuationEvaluations ?? 0) + 1;
+    return verdict;
+  };
   for (const [index, line] of lines.entries()) {
     const normalizedLine = normalizedLines[index];
     const nextLine = normalizedLines[index + 1] ?? '';
-    for (const rule of rules) {
+    for (const [ruleIndex, rule] of rules.entries()) {
       if (rule.enabled === false) continue;
       const exempt = rule.exempt ?? isExempt;
       if (honorExemptions && (exempt === isExempt ? isNormalizedExempt(normalizedLine) : exempt(normalizedLine))) continue;
-      const previousLine = normalizedLines[index - 1] ?? '';
       const sharedContext = { cronAnalysis };
-      if (index > 0 && isSoftWrap(lines[index - 1], line) && matchesPattern(rule, `${previousLine} ${normalizedLine}`) && rule.continues?.(previousLine, normalizedLine, rule, sharedContext)) continue;
+      const previousContinues = continuationAt(index - 1, ruleIndex, rule, sharedContext);
 
       const combined = `${normalizedLine} ${nextLine}`;
       const lineMatches = matchesPattern(rule, normalizedLine);
@@ -776,8 +809,9 @@ export function scanText(text, rules = RULES, { honorExemptions = true, instrume
 
       let candidate = normalizedLine;
       let usesNextLine = false;
-      const continues = rule.continues?.(normalizedLine, nextLine, rule, sharedContext);
-      if (isSoftWrap(line, lines[index + 1] ?? '') && continues) {
+      const continues = continuationAt(index, ruleIndex, rule, sharedContext);
+      if (previousContinues && !continues) continue;
+      if (continues) {
         if (!honorExemptions || !(exempt === isExempt ? isNormalizedExempt(nextLine) : exempt(nextLine))) {
           candidate = combined;
           usesNextLine = true;
