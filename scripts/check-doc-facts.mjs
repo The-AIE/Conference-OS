@@ -239,7 +239,7 @@ export const DOCUMENTATION_RULES = [
   ...RULES,
   {
     id: 'documentation-schema-compatibility',
-    pattern: /`?sold`?.{0,50}\bincremented on purchase\b|`?keyHash`?.{0,50}\bSHA-256\b|`?reviewedBy`?.{0,50}\bClerk user ID\b|\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b|\bstatus\b.{0,50}\b(?:success\b.{0,20}\bfailed|failed\b.{0,20}\bsuccess)\b/,
+    pattern: /`?sold`?.{0,50}\bincremented on purchase\b|`?keyHash`?.{0,50}\bSHA-256\b|`?reviewedBy`?.{0,50}\bClerk user ID\b|\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/,
     message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.',
   },
 ];
@@ -471,16 +471,17 @@ function isNegatedPredicate(prefix) {
 }
 function clauseStart(candidate, end) { const boundary = [...candidate.slice(0, end).matchAll(/[.!?;,]\s*|\s+(?:but|while|and)\s+/gi)].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
 function hasClaimProhibition(prefix) { return /\b(?:do\s+not|don['’]t)\s+claim\b/i.test(prefix); }
-function isRemovalClause(prefix, suffix = '') { const boundary = [...prefix.matchAll(/(?:\s--?\s|[:—–])/g)].at(-1); const local = boundary ? prefix.slice(boundary.index + boundary[0].length) : prefix; return /\b(?:no\s+longer|never)\b|\bnot\s+(?:the\s+)?$/i.test(local) || /\bretired\b[^.!?;]{0,50}\bremoved\b|\b(?:is|are|was|were)\s+(?:removed|retired)\b/i.test(`${local} /admin ${suffix}`); }
+function hasGoverningClaimProhibition(candidate, end) { if (hasClaimProhibition(candidate.slice(clauseStart(candidate, end), end))) return true; const sentencePrefix = candidate.slice(sentenceStart(candidate, end), end); const parenthetical = sentencePrefix.match(/\b(?:do\s+not|don['’]t)\s+claim\s*,[^,]{1,40},\s*(.*)$/i); return Boolean(parenthetical && !/[,;]|\b(?:and|but|while)\b/i.test(parenthetical[1])); }
+function isRemovalClause(prefix, suffix = '') { const boundary = [...prefix.matchAll(/(?:\s--?\s|[:—–])/g)].at(-1); const local = boundary ? prefix.slice(boundary.index + boundary[0].length) : prefix; return /\bnot\s+(?:the\s+)?$/i.test(local) || /\b(?:no\s+longer|never)\s+(?:lists?|mentions?|includes?|documents?|uses?)\s+(?:the\s+)?$/i.test(local) || /\bretired\s*$/i.test(local) && /^\s*(?:route|path|page|console)?\s*(?:is|was)?\s*removed\b/i.test(suffix); }
 function middlewareRouteViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   if (/\bprotected\s+(?:[\w.'’-]+\s+)*middleware\s*:\s*(?<![\w/])\/admin(?!\w)/i.test(normalized)) return [rule.message];
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
-  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}[^.!?;,\\n]{0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)n['’]t\\s+been\\s+)|(?:(?:will\\s+not|won['’]t)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
+  const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}(?:(?!\\s+(?:and|but|while)\\s+)[^.!?;,\\n]){0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)(?:\\s+not|n['’]t)\\s+been\\s+)|(?:(?:will\\s+(?:not|never)|won['’]t)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
   const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b[^.!?;,\\n]{0,100}${adminPath}`, 'gi');
   for (const passive of normalized.matchAll(passiveAfterPath)) {
-    const prefix = normalized.slice(clauseStart(normalized, passive.index), passive.index); const isNegated = /\b(?:(?:is|are|was|were)\s+(?:not|never|no\s+longer)|(?:is|are|was|were|has|have|had)n['’]t(?:\s+(?:been|be))?|won['’]t\s+be|will\s+not\s+be)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
-    const sentencePrefix = normalized.slice(sentenceStart(normalized, passive.index), passive.index); const isProhibited = hasClaimProhibition(prefix) || /\b(?:do\s+not|don['’]t)\s+claim\s*,\s*[^,]{1,40},\s*$/i.test(sentencePrefix);
+    const isNegated = /\b(?:(?:is|are|was|were)\s+(?:not|never|no\s+longer)|(?:is|are|was|were)n['’]t|(?:has|have|had)(?:\s+not|n['’]t)\s+been|won['’]t\s+be|will\s+(?:not|never)\s+be)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
+    const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     if (!isNegated && !isProhibited) return [rule.message];
   }
   for (const passive of normalized.matchAll(passiveBeforePath)) {
@@ -494,7 +495,7 @@ function middlewareRouteViolations(candidate, _context, rule) {
     const priorPredicateEnd = predicateIndex > 0
       ? predicates[predicateIndex - 1].index + predicates[predicateIndex - 1][0].length
       : sentenceStart(normalized, predicate.index);
-    if (isNegatedPredicate(normalized.slice(priorPredicateEnd, predicate.index)) || hasClaimProhibition(normalized.slice(clauseStart(normalized, predicate.index), predicate.index))) continue;
+    if (isNegatedPredicate(normalized.slice(priorPredicateEnd, predicate.index)) || hasGoverningClaimProhibition(normalized, predicate.index)) continue;
     const start = predicate.index + predicate[0].length;
     const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, sentenceEnd(normalized, start));
     const objectSpan = normalized.slice(start, end);
@@ -531,7 +532,7 @@ function soldCounterViolations(candidate, _context, rule) {
   for (const mutation of normalized.matchAll(/\b(?:increment(?:s|ed)?|decrement(?:s|ed)?)\b/gi)) {
     const object = normalized.slice(mutation.index + mutation[0].length);
     if (!soldObject.test(object)) continue;
-    const subject = normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:unlike|like|except|rather than)\b[^,]*,?\s*$/i, ' ');
+    const subject = normalized.slice(sentenceStart(normalized, mutation.index), mutation.index).replace(/^\s*Unlike\b[^,]*,\s*/i, '').replace(/\([^)]*\)/g, ' ').replace(/\s+([—-])\s*unlike\b.*?\s+\1\s*$/i, ' ').replace(/,\s*(?:(?:unlike|like|except|rather than)\b|which\b)[^,]*,?\s*$/i, ' ');
     const isNegated = /\b(?:does\s+not|doesn['’]t|will\s+not|won['’]t|never|no\s+longer)\s*$/i.test(maskSourceCitations(subject));
     const isEventbriteOccupancy = /^\s*(?:the\s+)?Eventbrite(?:['’]s)?(?:\s+[\w.-]+)*\s+import(?:er)?\b(?:\s+in)?\s*$/i.test(maskSourceCitations(subject));
     if (!isNegated && !isEventbriteOccupancy) return [rule.message];
@@ -749,7 +750,7 @@ function continuesWrappedClaim(line, nextLine, rule) {
   );
 }
 
-function isSoftWrap(line, nextLine) { if (!line.trim() || !nextLine.trim()) return false; const startsBlock = /^\s*(?:#{1,6}\s|(?:[-+*]|\d+[.)])\s|\|)/; return !startsBlock.test(nextLine) && !/^\s*(?:#{1,6}\s|\|)/.test(line); }
+function isSoftWrap(line, nextLine) { if (!line.trim() || !nextLine.trim()) return false; const listItem = line.match(/^(\s*)(?:[-+*]|\d+[.)])\s/); if (listItem) return new RegExp(`^\\s{${listItem[1].length + 2},}\\S`).test(nextLine) && !/^\s*(?:[-+*]|\d+[.)])\s/.test(nextLine); if (/^\s*>/.test(line)) return /^\s*>/.test(nextLine); const startsBlock = /^\s*(?:>|#{1,6}\s|(?:[-+*]|\d+[.)])\s|\|)/; return !startsBlock.test(nextLine) && !/^\s*(?:#{1,6}\s|\|)/.test(line); }
 export function scanText(text, rules = RULES, { honorExemptions = true, instrumentation } = {}) {
   const violations = [];
   const lines = text.split('\n');
