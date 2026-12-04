@@ -491,7 +491,7 @@ function middlewareRouteViolations(candidate, _context, rule) {
   if (/\bprotected\s+(?:[\w.'’-]+\s+)*middleware\s*:\s*(?<![\w/])\/admin(?!\w)/i.test(normalized)) return [rule.message];
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
   const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passiveAfterPath = new RegExp(`${adminPath}(?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:,—–\\n]){0,100}\\b(?:(?:(?:is|are|was|were)(?:(?:\\s+(?:not|never|no\\s+longer))|n['’]t)?\\s+)|(?:(?:has|have|had)(?:\\s+(?:not|never)|n['’]t)\\s+been\\s+)|(?:never\\s+(?:has|have|had)\\s+been\\s+)|(?:(?:will\\s+(?:not|never)|won['’]t)\\s+be\\s+))?(?:being\\s+)?(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi');
-  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b(?:(?!\\b(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b)[^.!?;\\n]){0,160}${adminPath}`, 'gi');
+  const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b(?:(?!\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b)[^.!?;\\n]){0,160}${adminPath}`, 'gi');
   for (const passive of normalized.matchAll(passiveAfterPath)) {
     const isNegated = /\b(?:(?:is|are|was|were)\s+(?:not|never|no\s+longer)|(?:is|are|was|were)n['’]t|(?:has|have|had)(?:\s+(?:not|never)|n['’]t)\s+been|never\s+(?:has|have|had)\s+been|won['’]t\s+be|will\s+(?:not|never)\s+be)\s+(?:being\s+)?(?:protected|guarded|handled)\b/i.test(passive[0]);
     const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
