@@ -739,14 +739,10 @@ function staleEspViolations(candidate, context) {
 function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}, rule) {
   if (/\bAttendee\s+1:1\s+NetworkingProfile\b/.test(candidate) || isLegacyRecordTypeInventory(candidate)) return [rule.message];
   const isInventory = /\bstatus\b\s*(?:--|[—–:|]|-\s+)/.test(candidate) && /\bsuccess\b[^.!?\n]{0,30}\bfailed\b|\bfailed\b[^.!?\n]{0,30}\bsuccess\b/.test(candidate);
-  if (!isInventory) return [];
-  const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? '';
-  return /\bWebhook\b/i.test(heading) ? [] : [rule.message];
+  if (!isInventory) return []; const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? ''; return /\bWebhook\b/i.test(heading) ? [] : [rule.message];
 }
 
-function isLegacyRecordTypeInventory(candidate) {
-  return /`?recordType`?\s*(?:--|[—–:-])\s*`?registration`?\s+or\s+`?virtual`?/.test(candidate);
-}
+function isLegacyRecordTypeInventory(candidate) { return /`?recordType`?\s*(?:--|[—–:-])\s*`?registration`?\s+or\s+`?virtual`?/.test(candidate); }
 
 function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
