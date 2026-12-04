@@ -22,14 +22,10 @@ import { isMainModule } from './lib/is-main.mjs';
 import { vercelSuppliesPublicAppUrl } from './build-app-url.mjs';
 
 export { vercelSuppliesPublicAppUrl };
-import {
-  databaseAuthFailureHint,
-  isProductionDatabaseHost,
-  listPresentLegacyDatabaseUrlKeys,
-  validateCanonicalDatabaseUrlSource,
-  validateDatabaseUrlTls,
-  validateNonProductionDatabaseIsolation,
-} from '../src/lib/database-url';
+import template from '../config/install-database-map.json';
+import { resolveOperatorIdentifiers } from './lib/operator-identifiers.mjs';
+import { isUsableSender } from '../src/lib/resend';
+let databaseChecks: typeof import('../src/lib/database-url') | undefined;
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
 import { requiresSigningSecret } from '../src/lib/hmac-signing-secret';
@@ -62,6 +58,12 @@ const isStaging = !isProd && (
  * Isolation soft-check for Production host outside Vercel production (#229).
  */
 function validateDatabaseUrl(value: string): string | null {
+  try { return validateDatabaseUrlWithInventory(value); }
+  catch { return 'Database safety inventory is unavailable; database operations refused'; }
+}
+function validateDatabaseUrlWithInventory(value: string): string | null {
+  if (!databaseChecks) return 'Database safety inventory is unavailable; database operations refused';
+  const { validateDatabaseUrlTls, validateNonProductionDatabaseIsolation } = databaseChecks;
   if (!value.startsWith('postgres')) return 'not a postgres:// URL';
   const tlsError = validateDatabaseUrlTls(value, {
     allowInsecure: process.env.ALLOW_INSECURE_DATABASE_URL === '1',
@@ -170,6 +172,9 @@ const CHECKS: Check[] = [
     validate: v => v.startsWith('whsec_') ? null : 'should start with whsec_' },
   { key: 'RESEND_API_KEY', level: 'required-prod', hint: 'resend.com → API Keys; verify sending domain first (see docs/runbooks/email-deliverability.md).',
     validate: v => v.startsWith('re_') ? null : 'should start with re_' },
+  { key: 'RESEND_FROM_EMAIL', level: 'feature', feature: 'Transactional email',
+    hint: 'Required for default-sender email with RESEND_API_KEY; explicit event/support senders can send without it. Use a verified non-reserved domain.',
+    validate: v => isUsableSender(v) ? null : 'must be a usable sender on a non-reserved domain' },
   { key: 'RESEND_WEBHOOK_SECRET', level: 'feature', feature: 'Email bounce/complaint + support inbound',
     hint: 'resend.com → Webhooks → endpoints /api/webhooks/resend and /api/inbound-email; copy signing secret (#97 / #877).' },
   { key: 'SUPPORT_INBOUND_DOMAIN', level: 'feature', feature: 'Support desk inbound email',
@@ -199,6 +204,18 @@ const CHECKS: Check[] = [
     validate: v => /^\+\d{8,15}$/.test(v) ? null : 'must be E.164 (+12345678900)' },
   { key: 'ANTHROPIC_API_KEY', level: 'feature', feature: 'AI support chatbot', hint: 'console.anthropic.com.' },
   { key: 'UPLOADTHING_TOKEN', level: 'feature', feature: 'Uploads (maps/photos/assets)', hint: 'uploadthing.com dashboard.' },
+  { key: 'SCHOLARSHIP_PROGRAMS_JSON', level: 'feature', feature: 'Scholarship program copy', hint: 'Required per-event copy for production scholarship pages; missing/invalid entries fail closed. Local/test may use generic copy. See config/examples/scholarship-programs.example.json.' },
+  { key: 'VERCEL_TEAM_ID', level: 'feature', feature: 'Hosting inventory', hint: 'Required by ata-preview-rule --live.' },
+  { key: 'CONFERENCEOS_DATABASE_IDENTIFIERS', level: 'feature', feature: 'Database safety inventory',
+    hint: 'Required before protected database operations and nonlocal Preview/Development connections; ordinary production imports and local loopback connections need no inventory. See config/database-identifiers.example.json.',
+    validate: v => {
+      try {
+        resolveOperatorIdentifiers(template, { CONFERENCEOS_DATABASE_IDENTIFIERS: v });
+        return null;
+      } catch {
+        return 'must be a JSON object with every valid install identifier slot';
+      }
+    } },
   { key: 'IMAGE_REMOTE_HOSTS', level: 'feature', feature: 'Remote image hosts',
     hint: 'Optional comma-separated hostnames (no scheme) for CSP img-src and next/image remotePatterns. Read at build time by next.config.ts. Example: cdn.example.org' },
   { key: 'TRACKER_VENDORS', level: 'feature', feature: 'Site-wide analytics',
@@ -230,7 +247,12 @@ const CHECKS: Check[] = [
 
 const pad = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s.padEnd(n));
 
-function main() {
+export async function main() {
+// Keep the catalog available when inventory prevents loading database guards.
+// No probe or database warning helper runs unless those guards loaded successfully.
+try {
+  databaseChecks = await import('../src/lib/database-url');
+} catch { /* fail closed: DATABASE_URL validation refuses operations below */ }
 let missingRequired = 0;
 const rows: string[] = [];
 const featureGaps = new Map<string, string[]>();
@@ -292,8 +314,8 @@ console.log('─'.repeat(110));
 rows.forEach(r => console.log(r));
 
 // ── Database connectivity + migration status ────────────────────────────────
-(async () => {
-  if (process.env.DATABASE_URL?.startsWith('postgres')) {
+return (async () => {
+  if (databaseChecks && process.env.DATABASE_URL?.startsWith('postgres') && !validateDatabaseUrl(process.env.DATABASE_URL)) {
     try {
       // Imported lazily on purpose: this doctor script runs in environments
       // with no database configured, and pulling in the client (and its
@@ -315,7 +337,7 @@ rows.forEach(r => console.log(r));
     } catch (e) {
       const firstLine = (e as Error).message.split('\n')[0];
       console.log(`\n✗ Database unreachable: ${firstLine}`);
-      const rotationHint = databaseAuthFailureHint((e as Error).message);
+      const rotationHint = databaseChecks.databaseAuthFailureHint((e as Error).message);
       if (rotationHint) {
         console.log(`  → ${rotationHint}`);
       }
@@ -330,6 +352,8 @@ rows.forEach(r => console.log(r));
 
   // ── Safety warnings ─────────────────────────────────────────────────────
   console.log('\nWarnings:');
+  if (databaseChecks && (!process.env.DATABASE_URL || !validateDatabaseUrl(process.env.DATABASE_URL))) {
+  const { validateCanonicalDatabaseUrlSource, listPresentLegacyDatabaseUrlKeys, isProductionDatabaseHost } = databaseChecks;
   const legacySourceError = validateCanonicalDatabaseUrlSource(process.env);
   if (legacySourceError) {
     console.log(`⚠ DATABASE_URL ${legacySourceError}`);
@@ -356,6 +380,7 @@ rows.forEach(r => console.log(r));
   if (isProd && process.env.STRIPE_SECRET_KEY?.startsWith('sk_test')) console.log('⚠ PRODUCTION is using a TEST Stripe key.');
   if (!isProd && process.env.DATABASE_URL?.includes('prod') && !isProductionDatabaseHost(process.env.DATABASE_URL)) {
     console.log('⚠ DATABASE_URL looks like production while running in dev mode. NEVER run `npm run seed` against production — it deletes everything.');
+  }
   }
   const dbUrl = process.env.DATABASE_URL ?? '';
   if (
@@ -387,10 +412,10 @@ rows.forEach(r => console.log(r));
   console.log('\n' + (missingRequired
     ? `✗ NOT READY — ${missingRequired} required item(s) missing. See docs/runbooks/production-setup.md`
     : '✓ READY — all required configuration present.'));
-  process.exit(missingRequired ? 1 : 0);
+  return missingRequired ? 1 : 0;
 })();
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  void main().then(code => process.exit(code));
 }

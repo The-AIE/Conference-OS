@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import programExample from "../../config/examples/scholarship-programs.example.json";
 import type { EventStatus } from "@prisma/client";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,6 +76,7 @@ describe("public sponsorship prospectus", () => {
     delete process.env.CONTENT_PACK_DIR;
   });
   afterEach(() => {
+    vi.unstubAllEnvs();
     if (previousPackDir === undefined) delete process.env.CONTENT_PACK_DIR;
     else process.env.CONTENT_PACK_DIR = previousPackDir;
     for (const dir of publishedDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -189,6 +191,7 @@ describe("schedule and scholarship pages", () => {
     delete process.env.CONTENT_PACK_DIR;
   });
   afterEach(() => {
+    vi.unstubAllEnvs();
     if (previousPackDir === undefined) delete process.env.CONTENT_PACK_DIR;
     else process.env.CONTENT_PACK_DIR = previousPackDir;
   });
@@ -361,11 +364,12 @@ describe("schedule and scholarship pages", () => {
       expect(html).not.toContain("guaranteed");
     }
 
-    const atai = renderToStaticMarkup(
+    vi.stubEnv("SCHOLARSHIP_PROGRAMS_JSON", JSON.stringify(programExample));
+    const configured = renderToStaticMarkup(
       await ScholarshipPage({
-        params: Promise.resolve({ eventSlug: "all-things-ai-2027" }),
+        params: Promise.resolve({ eventSlug: "example-conf-2027" }),
       }),
     );
-    expect(atai).toContain("training workshop access depends on the scholarship awarded");
+    expect(configured).toContain("training workshop access depends on the scholarship awarded");
   });
 });

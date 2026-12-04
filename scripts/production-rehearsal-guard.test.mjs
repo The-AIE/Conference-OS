@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import "../tests/fixtures/operator-identifiers.mjs";
+
 /**
  * Mocked Stage 1 proofs for production-rehearsal-guard.mjs.
  * Fixture ids are independent oracles. No live Neon, SQL, or network.
@@ -25,6 +27,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { load as loadYaml } from "js-yaml";
 import { createHash } from "node:crypto";
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -66,17 +69,19 @@ globalThis.fetch = async () => {
   throw new Error("real fetch called");
 };
 
-const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+// Self-contained git fixture: never borrow the lane HEAD or private repository objects.
 const gitEnv = {
   ...process.env,
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "commit.gpgSign",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_PARAMETERS: undefined,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
 };
-const installMap = JSON.parse(execFileSync("git", ["show", "HEAD:config/install-database-map.json"], {
-  cwd: SOURCE_ROOT,
-  encoding: "utf8",
-  env: gitEnv,
-}));
+const SOURCE_ROOT = mkdtempSync(join(tmpdir(), "rehearsal-source-")); mkdirSync(join(SOURCE_ROOT, "config")); const mapTemplate = readFileSync(new URL("../config/install-database-map.json", import.meta.url), "utf8"); writeFileSync(join(SOURCE_ROOT, "config/install-database-map.json"), mapTemplate); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+  execFileSync("git", args, { cwd: SOURCE_ROOT, stdio: "pipe", env: gitEnv });
+} const installMap = resolveOperatorIdentifiers(JSON.parse(mapTemplate));
 const ataProduction = installMap.installs["conference-os-ata"].neon.production;
 const canonicalProduction = installMap.installs["conference-os-vercel"].neon.production;
 const PROJECT_ID = ataProduction.projectId;
@@ -165,7 +170,7 @@ const sourceHead = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
   env: gitEnv,
 }).trim();
 const repo = makeRepo(sourceHead);
-const repos = [repo];
+const repos = [repo, { dir: SOURCE_ROOT }];
 
 function trackTemp(prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -447,10 +452,10 @@ test("exported capabilities replace the temporary pending-absence assertion", as
     "connectionUri",
     "applyProductionMigrations",
     "prisma",
-    "flat-wind-",
-    "ep-misty-",
-    "ata-events-site",
-    "ata-prod-rehearsal",
+    installMap.installs["conference-os-ata"].neon.production.projectId,
+    FINGERPRINT,
+    "example-private-install",
+    "example-production-rehearsal",
     "allthingsai",
     "export const TARGET",
   ]) {
@@ -1169,6 +1174,7 @@ test("isolated checkout imports the guard and runs never-admitted cleanup with n
   const helper = join(scriptDir, "lib", "is-main.mjs");
   copyFileSync(sourceModule, script);
   copyFileSync(sourceHelper, helper);
+  copyFileSync(new URL("./lib/operator-identifiers.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers.mjs")); copyFileSync(new URL("./lib/operator-identifiers-guard.mjs", import.meta.url), join(scriptDir, "lib/operator-identifiers-guard.mjs"));
   assert.equal(readFileSync(script, "utf8"), readFileSync(sourceModule, "utf8"));
   assert.equal(readFileSync(helper, "utf8"), readFileSync(sourceHelper, "utf8"));
   assert.equal(existsSync(join(isolated, "node_modules")), false);
@@ -1182,6 +1188,7 @@ test("isolated checkout imports the guard and runs never-admitted cleanup with n
   assert.equal(repo.head, sourceHead);
 
   const cleanEnv = {
+    CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS,
     PATH: process.env.PATH ?? "",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_SYSTEM: "/dev/null",
@@ -1425,13 +1432,13 @@ function childEndpoint(id, branchId) {
 }
 
 test("trusted map is read from the git object and refuses a drifted checkout before any request", async () => {
-  const raw = JSON.parse(
+  const raw = resolveOperatorIdentifiers(JSON.parse(
     execFileSync("git", ["show", "HEAD:config/install-database-map.json"], {
       cwd: repo.dir,
       encoding: "utf8",
       env: gitEnv,
     }),
-  );
+  ));
   const drifted = structuredClone(raw);
   drifted.installs["conference-os-ata"].neon.production.endpointFingerprint = "";
   assert.throws(() => assertSealedInstallMap(drifted, "conference-os-ata"), /trusted install map does not match the sealed target/);
@@ -5006,4 +5013,12 @@ test("production-migrate step names match the provenance constants", () => {
   assert.match(description, /a valid named target applies to that branch/);
   assert.match(workflow, /ephemeral_rehearsal:[\s\S]*default: false/);
   assert.equal(workflow.includes("secrets.NEON_PROJECT_ID"), false);
+});
+
+test("missing private identifiers name the required configuration at the sealed-map boundary", () => {
+  const previous = process.env.CONFERENCEOS_DATABASE_IDENTIFIERS; try {
+    delete process.env.CONFERENCEOS_DATABASE_IDENTIFIERS; assert.throws(() => readTrustedInstallMap(repo.dir, "conference-os-ata"), /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+  } finally {
+    process.env.CONFERENCEOS_DATABASE_IDENTIFIERS = previous;
+  }
 });

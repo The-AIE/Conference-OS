@@ -35,7 +35,7 @@
  * - No unscoped deleteMany.
  * - Production-host guard (same spirit as scripts/seed-demo.ts): refuses
  *   DATABASE_URL hosts matching the canonical protected list in
- *   config/protected-database-hosts.json (via isProductionDatabaseHost)
+ *   the install map and private operator identifiers (via isProductionDatabaseHost)
  *   unless SEED_FORCE=1.
  *
  * Usage (operator-run only — agents must NOT execute this against a DB):
@@ -64,7 +64,7 @@ import { seedOrbitalSummitSponsorsInbox } from "./lib/seed-sponsors-inbox";
 
 // ─── Prod host guard (B-5 — same pattern as scripts/seed-orbital-booths.ts) ─
 // This script is destructive for its event's children. Refuse every host in
-// the canonical protected list (config/protected-database-hosts.json) unless
+// the canonical protected list (the install map and private operator identifiers) unless
 // the operator explicitly opts in with SEED_FORCE=1.
 
 /**

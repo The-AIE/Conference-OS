@@ -810,6 +810,30 @@ test("mutant identity key includes start", () => {
   assert.equal(key, "delete-throw|scripts/same-line-guard.mjs|1|40");
 });
 
+test("trusted loader mutants", () => {
+  const path = "scripts/lib/operator-identifiers.mjs", dep = path.replace(".mjs", "-guard.mjs");
+  const src = readFileSync(path, "utf8"), named = "scripts/loader.test.mjs";
+  const fx = createMutationProofFixture({ namedTestPath: named, headFiles: {[path]: src}, baseFiles: {
+    [dep]: readFileSync(dep, "utf8"),
+    [named]: `import assert from "node:assert/strict"; import test from "node:test";
+import { writeFileSync } from "node:fs"; import { loadInstallMap } from "./lib/operator-identifiers.mjs";
+test("loader", () => {
+  writeFileSync("map.json", "{}"); assert.throws(() => loadInstallMap("map.json"), /Install map missing installs object/);
+  const valid = {installs: {fictional: {}}}; writeFileSync("map.json", JSON.stringify(valid)); assert.deepEqual(loadInstallMap("map.json"), valid);
+});`,
+  } });
+  try {
+    const plan = planFor(fx), run = () => runNamedTestFile(named, fx.dir, {}).kind;
+    assert.deepEqual(plan.runnable?.map(mutantIdentityKey), ["negate-condition", "delete-throw"].map((op, i) => `${op}|${path}|13|${i ? 640 : 557}`));
+    assert.equal(run(), "passed");
+    for (const mutant of plan.runnable) {
+      writeFileSync(join(fx.dir, path), mutant.source); assert.equal(run(), "assertion-failure");
+    }
+    writeFileSync(join(fx.dir, path), src);
+    assert.equal(runVerify(fx, { artifact: artifactFromPlan(fx, plan) }).result.state, "success");
+  } finally { rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
 test("trusted verifier evaluates and accepts both killed operator loader mutants", () => {
   const fixture = operatorIdentifiersFixture();
   try {

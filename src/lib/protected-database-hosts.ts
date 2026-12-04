@@ -9,12 +9,15 @@
  * operator-supplied hosts without allowing them to replace defaults. Build-apply policy separately
  * refuses every production fingerprint, including demo, while the runtime DATABASE_URL guard fails
  * closed unless the host is loopback; stamp-aware callers may separately authorize a matching
- * disposable database. Keep the TypeScript and script implementations identical.
+ * disposable database. Keep host matching and refusal rules identical to the script implementation.
  */
 
+import { lazyOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { domainToASCII } from "node:url";
 
 import installDatabaseMap from "../../config/install-database-map.json";
+
+const resolvedInstallDatabaseMap = lazyOperatorIdentifiers(installDatabaseMap);
 
 type InstallEntry = {
   slug?: string;
@@ -129,9 +132,9 @@ export function deriveProtectedDatabaseHosts(map: InstallDatabaseMap): string[] 
   return out;
 }
 
-/** Default protected hosts derived from the committed install map. */
-export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze(
-  deriveProtectedDatabaseHosts(installDatabaseMap),
+/** Default protected hosts derived from committed topology and private operator identifiers. */
+export const DEFAULT_PROTECTED_DATABASE_HOSTS = (): readonly string[] => Object.freeze(
+  deriveProtectedDatabaseHosts(resolvedInstallDatabaseMap),
 );
 
 /**
@@ -139,8 +142,8 @@ export const DEFAULT_PROTECTED_DATABASE_HOSTS: readonly string[] = Object.freeze
  * — not from derived[0] — so appending a pinBranch install cannot reorder
  * the back-compat single-marker value.
  */
-export const PRODUCTION_DATABASE_HOST_MARKER: string =
-  canonicalProductionEndpointFingerprint(installDatabaseMap);
+export const PRODUCTION_DATABASE_HOST_MARKER = (): string =>
+  canonicalProductionEndpointFingerprint(resolvedInstallDatabaseMap);
 
 /**
  * Resolve protected hosts by trimming nonblank PROTECTED_DATABASE_HOSTS entries and unioning them
@@ -150,7 +153,7 @@ export const PRODUCTION_DATABASE_HOST_MARKER: string =
 export function resolveProtectedDatabaseHosts(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
 ): string[] {
-  const defaults = [...DEFAULT_PROTECTED_DATABASE_HOSTS];
+  const defaults = [...DEFAULT_PROTECTED_DATABASE_HOSTS()];
   const raw = env.PROTECTED_DATABASE_HOSTS;
   if (raw == null || !String(raw).trim()) {
     return defaults;
@@ -316,12 +319,12 @@ export function deriveSafeDatabaseHostFingerprints(
 }
 
 /** Production fingerprints for the env guard, including pinBranch: null. */
-export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS: readonly string[] =
-  Object.freeze(deriveAllProductionEndpointFingerprints(installDatabaseMap));
+export const ALL_PRODUCTION_ENDPOINT_FINGERPRINTS = (): readonly string[] =>
+  Object.freeze(deriveAllProductionEndpointFingerprints(resolvedInstallDatabaseMap));
 
 /** Empty default: only local hosts are proven safe without a database stamp. */
 export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
-  deriveSafeDatabaseHostFingerprints(installDatabaseMap),
+  deriveSafeDatabaseHostFingerprints(resolvedInstallDatabaseMap),
 );
 
 export type ProvenSafeDatabaseHostOptions = {

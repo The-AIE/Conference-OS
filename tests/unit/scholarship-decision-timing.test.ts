@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import programExample from "../../config/examples/scholarship-programs.example.json";
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prisma = vi.hoisted(() => ({
   event: { findUnique: vi.fn() },
@@ -37,7 +38,7 @@ import {
   scholarshipDecisionTiming,
 } from '@/lib/scholarship-program-info';
 
-const CONFIGURED_SLUG = 'all-things-ai-2027';
+const CONFIGURED_SLUG = 'example-conf-2027';
 const CONFIGURED_TIMING =
   "We'll make the awards in 2027, most likely in early March, and we'll email you with our decision.";
 const EARLY_MARCH = 'most likely in early March';
@@ -62,6 +63,9 @@ async function renderConfirm(slug: string) {
     }),
   );
 }
+
+beforeEach(() => vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify(programExample)));
+afterEach(() => vi.unstubAllEnvs());
 
 describe('scholarship decision timing', () => {
   beforeEach(() => {

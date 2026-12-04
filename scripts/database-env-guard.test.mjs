@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
+
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -21,7 +23,7 @@ const NONPROD =
 
 describe("database-env-guard (#229)", () => {
   it("exports the documented Production host marker", () => {
-    assert.equal(PRODUCTION_DATABASE_HOST_MARKER, "ep-noisy-wildflower-amb4t05z");
+    assert.equal(PRODUCTION_DATABASE_HOST_MARKER, `${PROD_ENDPOINT}`);
   });
 
   it("detects Production hosts", () => {
@@ -58,15 +60,15 @@ describe("database-env-guard (#229)", () => {
 });
 
 const ISSUE_BYPASS =
-  "postgresql://u:p@safe.example/db?host=ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech";
+  `postgresql://u:p@safe.example/db?host=${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech`;
 const LOCALHOST_HOST_BYPASS = `postgresql://u:p@localhost/db?host=${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech`;
 const HOSTADDR_BYPASS = "postgresql://u:p@safe.example/db?hostaddr=203.0.113.10";
 const OPTIONS_ENDPOINT_BYPASS =
-  "postgresql://u:p@safe.example/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
+  `postgresql://u:p@safe.example/db?options=endpoint%3D${PROD_ENDPOINT}`;
 const UNKNOWN_HOST =
   "postgresql://u:p@ep-brand-new-unlisted-zzzzzzzz.us-east-1.aws.neon.tech/db?sslmode=require";
 const DEMO_PROD =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+  `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-1.aws.neon.tech/db?sslmode=require`;
 const DISAGREE_UNKNOWN =
   "postgresql://u:p@safe.example/db?host=other.example";
 const LOCAL = "postgresql://u:p@localhost:5432/conference_os";
@@ -77,7 +79,7 @@ describe("database-env-guard fail-closed (#1470)", () => {
     assert.equal(isProductionDatabaseHost(ISSUE_BYPASS), true);
     assert.equal(
       extractDatabaseHostname(ISSUE_BYPASS),
-      "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+      `${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech`,
     );
   });
 
@@ -153,9 +155,9 @@ describe("database-env-guard build-isolation mode (#1470 round 2)", () => {
 });
 
 const EMPTY_AUTHORITY_PROD_FINGERPRINTS = [
-  "ep-noisy-wildflower-amb4t05z",
-  "ep-misty-poetry-awxezivj",
-  "ep-divine-mud-aub01pjx",
+  `${PROD_ENDPOINT}`,
+  `${PINNED_ENDPOINT}`,
+  `${DEMO_ENDPOINT}`,
 ];
 const EMPTY_AUTHORITY_SAFE =
   "postgresql://u:p@/db?host=ep-example-nonprod.us-east-2.aws.neon.tech";
@@ -166,11 +168,11 @@ const TRAILING_DOT_SAFE =
 const IPV6_LOOPBACK_QUERY = "postgresql://u:p@[::1]:5432/db?host=::1";
 const IPV6_LOOPBACK_AUTHORITY = "postgresql://u:p@[::1]:5432/db";
 const OPTIONS_PROJECT_BYPASS =
-  "postgresql:///neondb?host=ep-example-nonprod-pooler.us-east-2.aws.neon.tech&options=project%3Dep-divine-mud-aub01pjx&sslmode=require";
+  `postgresql:///neondb?host=ep-example-nonprod-pooler.us-east-2.aws.neon.tech&options=project%3D${DEMO_ENDPOINT}&sslmode=require`;
 const HOSTADDR_OVERRIDE_SAFE_AUTHORITY =
   "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/db?hostaddr=203.0.113.42&sslmode=disable";
 const PERCENT_ENCODED_DISAGREE =
-  "postgresql://u:p@ep%2Dexample%2Dnonprod-pooler.us-east-2.aws.neon.tech/db?host=ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+  `postgresql://u:p@ep%2Dexample%2Dnonprod-pooler.us-east-2.aws.neon.tech/db?host=${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
 
 describe("database-env-guard fail-closed (#1470 round 3)", () => {
   it("refuses empty-authority userinfo ?host= production (WHATWG/pg parse divergence) (#1470 round 3)", () => {
@@ -267,7 +269,7 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
   it("refuses options=project= production selector (#1470 round 3)", () => {
     assert.equal(isProductionDatabaseHost(OPTIONS_PROJECT_BYPASS), true);
     const targets = extractDatabaseConnectionTargets(OPTIONS_PROJECT_BYPASS);
-    assert.deepEqual(targets?.neonEndpoints, ["ep-divine-mud-aub01pjx"]);
+    assert.deepEqual(targets?.neonEndpoints, [`${DEMO_ENDPOINT}`]);
   });
 
   it("relaxed mode refuses an unknown hostaddr (#1470 round 3)", () => {
@@ -313,9 +315,9 @@ const SELECTOR_SAFE_ON_LOCALHOST = `postgresql://u:p@localhost/db?options=endpoi
 const SELECTOR_SAFE_ON_PROJECT = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=project%3D${BARE_SAFE_ID}`;
 const SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${FULLWIDTH_BARE_SAFE_ID}`;
 const ASCII_PROD_HOST =
-  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+  `${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
 const FULLWIDTH_PROD_HOST =
-  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+  `${[...PROD_ENDPOINT].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
 const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
 const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
 const FULLWIDTH_NONPROD_URL =

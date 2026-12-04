@@ -2,6 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
+import "../tests/fixtures/operator-identifiers.mjs";
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanupOptions, cleanupTransferredRegistrationData, runCleanup } from './cleanup-transferred-registration-data.mjs';

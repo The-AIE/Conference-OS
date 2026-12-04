@@ -3,8 +3,8 @@
 This runbook covers the repository's legacy `ata` install key because upgrade scripts still expose it. It does not identify a customer, production domain, hosting account, database endpoint, or record type. Use it only for an install in `config/install-database-map.json`; hosted-service access and Production promotion remain operator actions.
 
 - The shared resolver derives protected hosts from
-  `config/install-database-map.json`; `config/protected-database-hosts.json`
-  is a documentation snapshot and is not read at runtime. The environment
+  `config/install-database-map.json`, resolved with the required private
+  `CONFERENCEOS_DATABASE_IDENTIFIERS` inventory. The environment
   guard treats every install's production fingerprint as production, including
   demo installs without a pin branch. `PROTECTED_DATABASE_HOSTS` can add hosts.
 - The seed and purge scripts use shared production-host checks. Those

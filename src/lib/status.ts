@@ -5,11 +5,12 @@
 
 /**
  * Report public readiness from the database and the hourly health heartbeat, while exposing
- * third-party integrations only as configured or not configured from environment presence. Never
+ * third-party integrations only as configured or not configured from environment configuration. Never
  * call vendor APIs or reveal secrets from the status endpoint.
  */
 
-import { prisma } from "@/lib/db";
+
+import { isResendConfigured } from "@/lib/resend";
 
 /** DomainEvent.name written by src/inngest/functions.ts `heartbeat`. */
 const HEARTBEAT_EVENT_NAME = "app.health.heartbeat";
@@ -59,6 +60,7 @@ export type StatusEnv = {
   STRIPE_SECRET_KEY?: string;
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?: string;
   RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_MESSAGING_SERVICE_SID?: string;
@@ -106,9 +108,9 @@ export function isInngestConfigured(env: StatusEnv = process.env): boolean {
   );
 }
 
-/** Mirrors src/lib/resend.ts without binding to process.env. */
+/** Use delivery's configuration contract with the supplied environment. */
 export function isResendEnvConfigured(env: StatusEnv = process.env): boolean {
-  return hasNonEmpty(env.RESEND_API_KEY);
+  return isResendConfigured(env);
 }
 
 /** Mirrors src/lib/twilio.ts isTwilioConfigured without binding to process.env. */
@@ -240,10 +242,12 @@ export function aggregateOverallStatus(
 }
 
 async function defaultPingDatabase(): Promise<void> {
+  const { prisma } = await import("@/lib/db");
   await prisma.$queryRaw`SELECT 1`;
 }
 
 async function defaultLoadLatestHeartbeat(): Promise<{ createdAt: Date } | null> {
+  const { prisma } = await import("@/lib/db");
   const row = await prisma.domainEvent.findFirst({
     where: { name: HEARTBEAT_EVENT_NAME },
     orderBy: { createdAt: "desc" },
@@ -363,8 +367,8 @@ export async function collectSystemStatus(
     name: "Email",
     status: emailConfigured ? "operational" : "not_configured",
     description: emailConfigured
-      ? "Resend is configured for transactional email."
-      : "Resend is not configured.",
+      ? "Resend is configured for transactional email with a default sender."
+      : "Resend default-sender email is not configured; explicit event/support senders require an API key and a valid sender.",
   });
 
   const smsConfigured = isTwilioEnvConfigured(env);

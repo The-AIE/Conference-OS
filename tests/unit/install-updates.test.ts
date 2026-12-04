@@ -1210,3 +1210,23 @@ describe("createGithubPort().getMigrationFiles (#1096 follow-up: fail closed on 
     ]);
   });
 });
+
+it("loads explicit maps and GitHub helpers but refuses unconfigured database fallback", async () => {
+  const inventory = process.env.CONFERENCEOS_DATABASE_IDENTIFIERS;
+  try {
+    for (const value of [undefined, "{", "null", "{}"] as const) {
+      vi.stubEnv("CONFERENCEOS_DATABASE_IDENTIFIERS", value);
+      vi.resetModules();
+      const target = await import("../../src/lib/install-updates/install-target");
+      const helpers = await import("../../src/lib/install-updates");
+      expect(helpers.githubTokenFromEnv({})).toBeNull();
+      expect(target.isGitHubConfigured({})).toBe(false);
+      expect(target.loadInstallMap(MAP)).toBe(MAP);
+      const privateMap = (await import("@/lib/operator-install-map")).default;
+      expect(() => privateMap.installs["conference-os-vercel"].neon.production.projectId).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
+      expect(() => privateMap.installs["conference-os-vercel"].neon.preview.projectId).toThrow(/CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    }
+    vi.stubEnv("CONFERENCEOS_DATABASE_IDENTIFIERS", inventory);
+    expect((await import("../../src/lib/install-updates/install-target")).loadInstallMap().installs).toHaveProperty("conference-os-ata");
+  } finally { vi.unstubAllEnvs(); }
+});
