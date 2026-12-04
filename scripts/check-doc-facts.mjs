@@ -285,7 +285,7 @@ const TRANSPARENT_INLINE_TAGS = new Set([
 ]);
 const BREAK_TAGS = new Set(['br', 'wbr']);
 const RENDERED_ENTITIES = new Map([
-  ['amp', '&'], ['apos', "'"], ['quot', '"'], ['nbsp', '\u00a0'],
+  ['amp', '&'], ['apos', "'"], ['quot', '"'], ['ldquo', '“'], ['rdquo', '”'], ['lsquo', '‘'], ['rsquo', '’'], ['nbsp', '\u00a0'],
   ['ensp', '\u2002'],
   ['emsp', '\u2003'],
   ['thinsp', '\u2009'],
@@ -467,7 +467,7 @@ function maskSourceCitations(candidate) {
     .replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePath}\\s*,`, 'gi'), blank)
     .replace(new RegExp(sourcePath, 'g'), blank);
 }
-function isNegatedPredicate(prefix) { const masked = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' '); const boundary = [...masked.matchAll(/[:—–]\s*|\s+--\s+/g)].at(-1); const text = masked.slice(boundary ? boundary.index + boundary[0].length : 0).toLowerCase().replaceAll('’', "'").trim(); const tokens = text.match(/[a-z]+n't|[a-z]+/g) ?? []; const auxiliaries = new Set(['do', 'does', 'did', 'can', 'could', 'will', 'would', 'may', 'might', 'must', 'shall', 'should', 'need', 'is', 'are', 'was', 'were', 'has', 'have', 'had']); const modifiers = (start) => tokens.length - start <= 2 && tokens.slice(start).every((token) => !['and', 'but', 'while'].includes(token));
+function isNegatedPredicate(prefix) { const masked = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' '); const boundary = [...masked.matchAll(/,\s*|[:—–]\s*|\s+--?\s+/g)].at(-1); const text = masked.slice(boundary ? boundary.index + boundary[0].length : 0).toLowerCase().replaceAll('’', "'").trim(); const tokens = text.match(/[a-z]+n't|[a-z]+/g) ?? []; const auxiliaries = new Set(['do', 'does', 'did', 'can', 'could', 'will', 'would', 'may', 'might', 'must', 'shall', 'should', 'need', 'is', 'are', 'was', 'were', 'has', 'have', 'had']); const modifiers = (start) => tokens.length - start <= 2 && tokens.slice(start).every((token) => !['and', 'but', 'while'].includes(token));
   for (let index = Math.max(0, tokens.length - 4); index < tokens.length; index += 1) { const token = tokens[index]; if ((token === 'cannot' || token.endsWith("n't")) && modifiers(index + 1)) return true; if (token === 'not' && auxiliaries.has(tokens[index - 1]) && modifiers(index + 1)) return true; if (token === 'never' && modifiers(index + 1)) return true; if (token === 'no' && tokens[index + 1] === 'longer' && modifiers(index + 2)) return true; } return /\bstopped\s*$/i.test(text); }
 function isNegatedPassivePrefix(prefix) { return /\bnot\s+been\s*$/i.test(prefix) || isNegatedPredicate(prefix.replace(/\b(?:be|being|been)\s*$/i, '')); }
 function clauseStart(candidate, end) { const masked = candidate.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),(?:(?![.!?;\n]).)*?,(?=\s*(?:that\s+)?(?:middleware\b|(?:the\s+)?(?:`?\/(?:admin|speaker)|page\s+path|routes?)\b))/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')).slice(0, end); const boundaries = masked.matchAll(/[.!?;,:—–]\s*|\s+--\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
