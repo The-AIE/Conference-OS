@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, PINNED_ENDPOINT, identifiers } from "../fixtures/operator-identifiers.mjs";
+
 /**
  * Unit tests for scripts/purge-demo-data.ts.
  *
@@ -41,11 +43,11 @@ import { isForbiddenProductionHost } from "../../scripts/purge-demo-data";
 
 // ─── Fixtures ──────────────────────────────────────────────
 
-const MARKER_NOISY = "ep-noisy-wildflower-amb4t05z";
+const MARKER_NOISY = `${PROD_ENDPOINT}`;
 /** ATA production (events.example.invalid) — the host the #1268 bug missed. */
-const MARKER_ATA = "ep-misty-poetry-awxezivj";
+const MARKER_ATA = `${PINNED_ENDPOINT}`;
 /** Retired misleading project-id marker — never a hostname, must not protect. */
-const MARKER_QUIET_PROJECT_ID = "quiet-dust-32833531";
+const MARKER_QUIET_PROJECT_ID = identifiers.canonicalProductionProject;
 
 /** Pooled Neon hostname form for the primary production marker. */
 const PROD_NOISY_POOLED = `postgresql://user:pass@${MARKER_NOISY}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
@@ -55,7 +57,7 @@ const PROD_NOISY_UNPOOLED = `postgresql://user:pass@${MARKER_NOISY}.us-east-1.aw
 const ATA_URL = `postgresql://user:pass@${MARKER_ATA}-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 /** ATA production unpooled form. */
 const ATA_UNPOOLED = `postgresql://user:pass@${MARKER_ATA}.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
-/** Host that merely embeds quiet-dust project id — not a protected endpoint. */
+/** Host that merely embeds canonical project id — not a protected endpoint. */
 const QUIET_PROJECT_ID_URL = `postgresql://user:pass@ep-${MARKER_QUIET_PROJECT_ID}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 const NONPROD_URL =
@@ -67,17 +69,17 @@ const SUBSTRING_MARKER_URL = `postgresql://user:pass@prefix-${MARKER_NOISY}-suff
 // ─── isForbiddenProductionHost ─────────────────────────────
 
 describe("isForbiddenProductionHost — production markers", () => {
-  it("detects the noisy-wildflower marker in pooled hostname form", () => {
+  it("detects the canonical production marker in pooled hostname form", () => {
     expect(isForbiddenProductionHost(PROD_NOISY_POOLED, undefined)).toBe(true);
   });
 
-  it("detects the noisy-wildflower marker in unpooled hostname form", () => {
+  it("detects the canonical production marker in unpooled hostname form", () => {
     expect(isForbiddenProductionHost(PROD_NOISY_UNPOOLED, undefined)).toBe(
       true
     );
   });
 
-  it("refuses ATA production ep-misty-poetry-awxezivj without SEED_FORCE (#1268)", () => {
+  it("refuses ATA production without SEED_FORCE (#1268)", () => {
     // This is the actual bug: legacy markers omitted ATA production, so a
     // seed/purge pointed at events.example.invalid did not refuse.
     expect(isForbiddenProductionHost(ATA_URL, undefined)).toBe(true);
@@ -86,8 +88,8 @@ describe("isForbiddenProductionHost — production markers", () => {
     expect(isForbiddenProductionHost(ATA_URL, "0")).toBe(true);
   });
 
-  it("does not treat the retired quiet-dust project id as a host match", () => {
-    // quiet-dust-32833531 is a Neon project id, not an endpoint hostname.
+  it("does not treat the retired canonical project id as a host match", () => {
+    // The canonical production project id, not an endpoint hostname.
     // Matching it as a production *fingerprint* was misleading (#1268).
     // #1470 fail-closed still REFUSES this URL because the host is not on
     // the proven-safe allowlist — unknown Neon hosts are production.
@@ -161,7 +163,7 @@ describe("isForbiddenProductionHost — missing / malformed URL", () => {
       "://missing-protocol-host",
       "%%%",
       "http://[invalid",
-      "just some text with ep-noisy-wildflower-amb4t05z but no scheme",
+      `just some text with ${PROD_ENDPOINT} but no scheme`,
     ];
     for (const url of malformed) {
       expect(() => isForbiddenProductionHost(url, undefined)).not.toThrow();
@@ -485,7 +487,7 @@ describe("purge main() — deletion selection (mock Prisma)", () => {
     expect(mocks.disconnect).not.toHaveBeenCalled();
   });
 
-  it("refuses --apply against ATA production ep-misty-poetry-awxezivj (#1268)", async () => {
+  it("refuses --apply against ATA production (#1268)", async () => {
     await loadPurgeModuleAndAwaitMain({
       apply: true,
       databaseUrl: ATA_URL,

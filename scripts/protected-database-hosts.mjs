@@ -39,16 +39,17 @@
  * read the same map and must produce the identical default set.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { readFileSync } from "node:fs";
 import { domainToASCII } from "node:url";
 
 /** @type {InstallDatabaseMap} */
-const installMap = JSON.parse(
+const installMap = resolveOperatorIdentifiers(JSON.parse(
   readFileSync(
     new URL("../config/install-database-map.json", import.meta.url),
     "utf8",
   ),
-);
+));
 
 /**
  * @typedef {{
@@ -66,7 +67,7 @@ const installMap = JSON.parse(
 /**
  * True when this install has a controlled production-migrate path.
  * `pinBranch: null` / missing / blank is the demo case: build-time apply
- * remains enabled (#1365).
+ * is refused separately by the all-production set.
  *
  * @param {InstallEntry | undefined} entry
  * @returns {boolean}
@@ -169,7 +170,7 @@ export function deriveProtectedDatabaseHosts(map) {
 }
 
 /**
- * Default protected hosts derived from the committed install map.
+ * Default protected hosts derived from committed topology and private operator identifiers.
  * @type {readonly string[]}
  */
 export const DEFAULT_PROTECTED_DATABASE_HOSTS = Object.freeze(
@@ -324,8 +325,7 @@ export function isLocalDatabaseHost(hostname) {
 /**
  * Every install's production endpoint fingerprint, including
  * `pinBranch: null` demo production (#1470). Distinct from
- * {@link deriveProtectedDatabaseHosts}, which still omits demo so
- * migrate-deploy can apply there (#1365).
+ * {@link deriveProtectedDatabaseHosts}, which omits demo; migrate-deploy separately unions all production hosts.
  *
  * @param {InstallDatabaseMap} map
  * @returns {string[]}

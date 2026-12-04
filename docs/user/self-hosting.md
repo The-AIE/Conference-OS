@@ -344,6 +344,14 @@ the full validation suite, and rehearse applicable migrations before updating a
 production branch. After deployment, verify the live SHA, migrations, public
 routes, protected access, and required providers before announcing success.
 
+## Private infrastructure inventory
+
+Keep `CONFERENCEOS_DATABASE_IDENTIFIERS` outside git; follow the [fictional example](../../config/database-identifiers.example.json). Valid slots are required for protected operations and nonlocal Preview/Development, not production imports or loopback. Bare Node scripts do not load `.env`. Committed topology, branch policy and production protection cannot be bypassed by examples or stamps; extra protected hosts only restrict.
+
+Set `VERCEL_TEAM_ID` for hosting checks and `NEXT_PUBLIC_APP_URL` for public links. [Email setup](../runbooks/email-deliverability.md) requires a verified sender: `RESEND_FROM_EMAIL` for defaults, or explicit event/support senders with `RESEND_API_KEY`. Invalid/reserved senders refuse delivery; the unconfigured default is `example.invalid`.
+
+Set event-keyed `SCHOLARSHIP_PROGRAMS_JSON` per the [example](../../config/examples/scholarship-programs.example.json). Missing/invalid production entries, including `workshopAccess`, fail closed with "Scholarship program information is unavailable." Local/test may use generic copy.
+
 ### Outbound bot contact
 
 The link checker and Meetup GraphQL/iCal clients include a contact URL in their

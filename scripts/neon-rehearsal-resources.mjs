@@ -18,6 +18,7 @@
  * A passing fake-fetch test is not a live Neon proof.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,11 +146,13 @@ export function readTrustedInstallMap(moduleUrl) {
   } catch {
     throw new Error("trusted install map is missing");
   }
+  let parsed;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new Error("trusted install map is malformed");
   }
+  return resolveOperatorIdentifiers(parsed);
 }
 
 /**

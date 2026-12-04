@@ -26,6 +26,7 @@
  * A passing unit test is not a live Neon proof.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -1221,7 +1222,7 @@ export async function runInitializerCli(env, hooks = {}) {
   const cwd = typeof hooks.cwd === "string" ? hooks.cwd : process.cwd();
   const manifest = readJsonObject(requireInitializerEnv(env, "REHEARSAL_MANIFEST_PATH"), "manifest");
   const context = contextFromProcessEnv(env);
-  const installMap = readJsonObject(join(cwd, "config/install-database-map.json"), "trusted install map");
+  const installMap = resolveOperatorIdentifiers(readJsonObject(join(cwd, "config/install-database-map.json"), "trusted install map"), env);
   const databaseUrl = requireInitializerEnv(env, "DATABASE_URL");
   const initialize = hooks.initialize ?? initializeRehearsalChild;
   let result;

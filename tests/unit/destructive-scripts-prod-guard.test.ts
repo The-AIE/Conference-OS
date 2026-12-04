@@ -8,7 +8,7 @@
  * production-DB guard. Pins both defects per script:
  *
  *   A. the `?host=` redirect that `new URL().hostname` misreads as nonprod
- *   B. honest demo production (`ep-divine-mud-aub01pjx`), omitted from the
+ *   B. honest demo production (`ep-example-demo`), omitted from the
  *      migrate-deploy protected set
  *
  * Also pins fail-closed on present-but-unparseable DATABASE_URL, and
@@ -36,9 +36,9 @@ import { isForbiddenProductionHost as slackWebhookIsForbidden } from "../../scri
 import { isForbiddenProductionHost as purgeSeededEventsIsForbidden } from "../../scripts/purge-seeded-events";
 
 const DEMO_PROD_URL =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
+  `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`;
 const HOST_REDIRECT_URL =
-  "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
+  `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`;
 const NONPROD_URL =
   "postgresql://u:p@localhost/conferenceos?sslmode=require";
 

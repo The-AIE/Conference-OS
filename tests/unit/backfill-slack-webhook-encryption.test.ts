@@ -37,7 +37,7 @@ describe('backfill-slack-webhook-encryption', () => {
   });
 
   it('uses the same production host marker as seed guards', () => {
-    expect(PRODUCTION_HOST_MARKER).toBe('ep-noisy-wildflower-amb4t05z');
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it('refuses production host without BACKFILL_FORCE', () => {
@@ -64,13 +64,13 @@ describe('backfill-slack-webhook-encryption', () => {
   it('refuses demo production without BACKFILL_FORCE (#1481)', () => {
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db',
+        `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`,
         undefined
       )
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db',
+        `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`,
         '1'
       )
     ).toBe(false);
@@ -79,13 +79,13 @@ describe('backfill-slack-webhook-encryption', () => {
   it('refuses the ?host= production redirect without BACKFILL_FORCE (#1481)', () => {
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech',
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`,
         undefined
       )
     ).toBe(true);
     expect(
       isForbiddenProductionHost(
-        'postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech',
+        `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`,
         '1'
       )
     ).toBe(false);

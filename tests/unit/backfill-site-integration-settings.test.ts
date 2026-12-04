@@ -29,13 +29,13 @@ const PROD_URL = `postgresql://u:p@${PRODUCTION_HOST_MARKER}-pooler.us-east-2.aw
 const NONPROD_URL =
   "postgresql://u:p@localhost/db";
 const DEMO_PROD_URL =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
+  `postgresql://u:p@ep-example-demo-pooler.us-east-2.aws.neon.tech/db`;
 const HOST_REDIRECT_URL =
-  "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
+  `postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-example-prod-pooler.us-east-2.aws.neon.tech`;
 
 describe("backfill-site-integration-settings prod-host guard (#1481)", () => {
   it("uses the same production host marker as seed guards", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it("refuses production host without BACKFILL_FORCE", () => {

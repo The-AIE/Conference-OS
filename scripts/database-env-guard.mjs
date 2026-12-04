@@ -34,7 +34,7 @@
  * hosts. Strict mode remains strictly more refusing than pre-#1478.
  *
  * The protected host list is no longer written here. It lives in
- * config/protected-database-hosts.json and is overridable per install via the
+ * the install map and private operator identifiers; extra hosts may be added via the
  * PROTECTED_DATABASE_HOSTS env var — see scripts/protected-database-hosts.mjs
  * and src/lib/protected-database-hosts.ts.
  *

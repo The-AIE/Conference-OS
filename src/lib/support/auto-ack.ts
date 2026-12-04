@@ -13,7 +13,7 @@ import 'server-only';
  */
 
 import { prisma } from '@/lib/db';
-import { isResendConfigured, sendEmail } from '@/lib/resend';
+import { resolveDefaultFrom, sendEmail } from '@/lib/resend';
 import {
   autoAckMessageId,
   evaluateAutoAckEligibility,
@@ -21,6 +21,7 @@ import {
 } from '@/lib/support/rules';
 import { formatCaseSubjectToken } from '@/lib/support/thread';
 import { renderAutoAckTemplate } from '@/lib/support/workflow-config';
+import { parseFromHeader } from '@/lib/support/parse';
 
 export type SendAutoAckInput = {
   caseId: string;
@@ -66,10 +67,6 @@ export async function sendSupportAutoAck(
     return { sent: false, reason: eligibility.reason };
   }
 
-  if (!isResendConfigured()) {
-    return { sent: false, reason: 'resend_unconfigured' };
-  }
-
   const caseToken = formatCaseSubjectToken(input.caseNumber);
   const bodyText = renderAutoAckTemplate(input.autoAckTemplate, {
     caseNumber: input.caseNumber,
@@ -87,8 +84,12 @@ export async function sendSupportAutoAck(
     input.eventSupportEmail?.trim() ||
     null;
   const from = fromAddress
-    ? `${input.eventName} Support <${fromAddress}>`
-    : undefined;
+    ? fromAddress.includes('<')
+      ? fromAddress
+      : `${input.eventName} Support <${fromAddress}>`
+    : resolveDefaultFrom();
+  const fromEmail = parseFromHeader(from).email;
+  if (!fromEmail) return { sent: false, reason: 'resend_unconfigured' };
 
   const replySubject = input.subject
     .toLowerCase()
@@ -120,7 +121,7 @@ export async function sendSupportAutoAck(
         direction: 'OUTBOUND',
         messageId,
         inReplyTo: input.inReplyToMessageId || null,
-        fromEmail: fromAddress?.toLowerCase() || 'noreply@conferenceos.app',
+        fromEmail,
         toEmails: [input.toEmail.toLowerCase()],
         subject: replySubject,
         bodyText,

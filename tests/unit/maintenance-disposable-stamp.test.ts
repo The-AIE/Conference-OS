@@ -15,7 +15,7 @@ import { runIngestCli } from "@/lib/ingest-external-images";
 const mocks = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("@/lib/prisma-factory", () => ({ createPrismaClient: mocks.create }));
 const REMOTE = "postgresql://localhost/db".replace("localhost", "ep-example-nonprod.us-east-1.aws.neon.tech");
-const PROTECTED = `postgresql://${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/db`;
+const PROTECTED = `postgresql://${PRODUCTION_DATABASE_HOST_MARKER()}.us-east-1.aws.neon.tech/db`;
 const PROCEED = "Proceeding: this database is stamped disposable (check with `npm run db:stamp-disposable -- --status`).";
 
 const REFUSALS: Record<string, string> = {

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import "../tests/fixtures/operator-identifiers.mjs";
+
 /**
  * Focused node:test proofs for the production rehearsal guard behaviours
  * that #405 changes: ready readback, expiry mismatch, an unknown child id
@@ -53,13 +55,24 @@ const NOW = 1_700_000_000_000;
 const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const CLEANUP_UNRESOLVED = "cleanup admission is unresolved";
 
-const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCRIPT = join(SOURCE_ROOT, "scripts", "production-rehearsal-guard.mjs");
+const SCRIPT = fileURLToPath(new URL("./production-rehearsal-guard.mjs", import.meta.url));
+// Synthetic committed topology; no lane or private git objects enter this suite.
 const gitEnv = {
   ...process.env,
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "commit.gpgSign",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_PARAMETERS: undefined,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
 };
+const SOURCE_ROOT = mkdtempSync(join(tmpdir(), "core-source-"));
+mkdirSync(join(SOURCE_ROOT, "config"));
+writeFileSync(join(SOURCE_ROOT, "config/install-database-map.json"), JSON.stringify(installMap));
+for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+  execFileSync("git", args, { cwd: SOURCE_ROOT, stdio: "pipe", env: gitEnv });
+}
+
 
 function git(cwd, args) {
   execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv });
@@ -95,7 +108,7 @@ const sourceHead = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
   encoding: "utf8",
 }).trim();
 const repo = makeRepo(sourceHead);
-const temps = [repo.dir];
+const temps = [repo.dir, SOURCE_ROOT];
 
 test.after(() => {
   for (const dir of temps) rmSync(dir, { recursive: true, force: true });
@@ -732,4 +745,14 @@ test("a child endpoint that appears after absence proof blocks the outer receipt
   assert.equal(childLists >= 2, true);
   const receiptPath = join(resolveReceiptDir(fixture.runnerTemp), `outer-absence-${ATTEMPT}.json`);
   assert.equal(existsSync(receiptPath), false);
+});
+
+test("fixture initialization ignores inherited commit signing configuration", () => {
+  for (const file of ["production-rehearsal-guard.core.test.mjs", "production-rehearsal-guard.test.mjs"]) {
+    const child = spawnSync(process.execPath, ["--test", "--test-name-pattern=^initialization-only-no-tests$", fileURLToPath(new URL(file, import.meta.url))], {
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "commit.gpgSign", GIT_CONFIG_VALUE_0: "true",
+        GIT_CONFIG_KEY_1: "gpg.program", GIT_CONFIG_VALUE_1: "/bin/false" }, encoding: "utf8",
+    });
+    assert.equal(child.status, 0, child.stderr + child.stdout);
+  }
 });

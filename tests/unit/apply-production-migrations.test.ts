@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +14,7 @@ import type * as DsarIndexValidity from "../../scripts/dsar-index-validity.mjs";
 const ephemeralHarness = vi.hoisted(() => ({
   impl: null as null | ((input: Record<string, unknown>) => Promise<unknown>),
   calls: [] as Record<string, unknown>[],
+  checkoutDir: "",
 }));
 
 vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) => {
@@ -20,6 +23,12 @@ vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) =
   >();
   return {
     ...actual,
+    readTrustedInstallMap(checkoutDir: string, install: string) {
+      expect(checkoutDir).toBe(process.cwd()); return actual.readTrustedInstallMap(ephemeralHarness.checkoutDir || checkoutDir, install);
+    },
+    contextFromProcessEnv(env: Record<string, string | undefined>, checkoutDir: string) {
+      expect(checkoutDir).toBe(process.cwd()); return actual.contextFromProcessEnv(env, ephemeralHarness.checkoutDir || checkoutDir);
+    },
     async runEphemeralLifecycle(input: Record<string, unknown>) {
       ephemeralHarness.calls.push(input);
       if (ephemeralHarness.impl) return ephemeralHarness.impl(input);
@@ -77,10 +86,11 @@ import {
   workflowRefFor,
 } from "../../scripts/production-rehearsal-guard.mjs";
 
+
 const PROD_URL = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
   "postgresql://u:p@ep-example-nonprod.us-east-1.aws.neon.tech/neondb?sslmode=require";
-const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_HOST = `ep-example-pinned`;
 const ATA_PROD_URL =
   `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const CANONICAL_INSTALL = DEFAULT_INSTALL;
@@ -1709,9 +1719,9 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
   });
 });
 
-const mappedInstalls = JSON.parse(
+const mappedInstalls = resolveOperatorIdentifiers(JSON.parse(
   readFileSync(join(process.cwd(), "config/install-database-map.json"), "utf8"),
-) as {
+)) as {
   installs: Record<string, { neon: { production: { projectId: string } } }>;
 };
 const ATA_PROJECT_ID = mappedInstalls.installs["conference-os-ata"].neon.production.projectId;
@@ -1761,6 +1771,7 @@ describe("ephemeral rehearsal main opt-in", () => {
     restoreEnv(saved);
     saved.clear();
     ephemeralHarness.impl = null;
+    ephemeralHarness.checkoutDir = "";
     ephemeralHarness.calls.length = 0;
     fetchCalls.length = 0;
     vi.unstubAllGlobals();
@@ -1790,8 +1801,11 @@ describe("ephemeral rehearsal main opt-in", () => {
 
   function armProducer(flag: string | undefined, install = "conference-os-ata") {
     snapshotEnv();
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
+    const checkoutDir = join(runnerTemp, "checkout"); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
+      readFileSync(join(process.cwd(), "config/install-database-map.json"))); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+      execFileSync("git", args, { cwd: checkoutDir, stdio: "pipe" });
+    } const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim(); ephemeralHarness.checkoutDir = checkoutDir;
     const runId = "424242";
     const attempt = "3";
     const admissionPath = resolveAdmissionPath(runnerTemp, attempt);
@@ -1834,7 +1848,7 @@ describe("ephemeral rehearsal main opt-in", () => {
         rehearsalTarget: "",
         databaseUrl: "",
       });
-      expect(String((input.context as { checkoutDir: string }).checkoutDir)).toBe(join(process.cwd()));
+      expect(String((input.context as { checkoutDir: string }).checkoutDir)).toBe(ephemeralHarness.checkoutDir);
       expect(Buffer.from(input.admissionBytes as Uint8Array).toString("utf8")).toBe(
         '{"admission":"unit-binding"}\n',
       );

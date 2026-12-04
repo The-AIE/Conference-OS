@@ -45,7 +45,7 @@ loadEnv({ path: ".env" });
 
 /**
  * True when DATABASE_URL points at a protected production host (canonical list
- * in config/protected-database-hosts.json via isProductionDatabaseHost) and
+ * in the install map and private operator identifiers via isProductionDatabaseHost) and
  * SEED_FORCE is not exactly "1". Pure — no side effects, so it is unit-testable.
  */
 export function isForbiddenProductionHost(

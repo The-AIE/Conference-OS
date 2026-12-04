@@ -52,8 +52,7 @@ export const INSTALL_MAP = "config/install-database-map.json";
 export const ATA_PROJECT = "conference-os-ata";
 export const DEMO_PROJECT = "conference-os-demo";
 
-/** Legacy binding retained for live-check compatibility; #590 replaces it with required VERCEL_TEAM_ID. */
-export const VERCEL_TEAM_ID = "team_uY30O2yqZCvo3E2BptyJQmXi";
+// The live check resolves its team from the operator environment.
 
 const MARKER = "ata-preview-rule";
 
@@ -539,9 +538,13 @@ export async function fetchVercelProject(project, token, fetchImpl = globalThis.
   if (!token) {
     throw new Error("VERCEL_TOKEN is required for --live (do not hard-code it)");
   }
+  const teamId = process.env.VERCEL_TEAM_ID?.trim();
+  if (!teamId || !/^team_[A-Za-z0-9]+$/.test(teamId)) {
+    throw new Error("VERCEL_TEAM_ID is required for --live; refusing an unscoped hosting request");
+  }
   const url =
     `https://api.vercel.com/v9/projects/${encodeURIComponent(project)}` +
-    `?teamId=${encodeURIComponent(VERCEL_TEAM_ID)}`;
+    `?teamId=${encodeURIComponent(teamId)}`;
   const response = await fetchImpl(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
