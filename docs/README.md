@@ -39,7 +39,6 @@ repository's public tracker; use a full URL when the prose intends a clickable l
 | Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
 | How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
-| How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md), retained as project history; future disposition is tracked in [issue #540](https://github.com/The-AIE/Conference-OS/issues/540) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
 | Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |

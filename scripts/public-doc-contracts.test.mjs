@@ -4,21 +4,17 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { checkRepositoryMarkdownLinks, publicMarkdownFiles } from "./check-front-door-docs.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
-const githubHeadingAnchor = (heading) => heading
-  .trim()
-  .toLowerCase()
-  .replace(/[`*_~]/g, "")
-  .replace(/[^\p{L}\p{N}\s-]/gu, "")
-  .replace(/ /g, "-");
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-  entry.name === "archive" ? [] : entry.isDirectory()
+  entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
@@ -70,7 +66,7 @@ test("scale runbooks link to the maintained acceptance gate and every local targ
   }
 });
 
-test("planning, status, authorship, and case-study pages name their maintained records", () => {
+test("planning, status, and authorship pages name their maintained records", () => {
   const readme = read("docs/README.md");
   const status = read("docs/STATUS.md");
   const authorship = read("AUTHORSHIP.md");
@@ -79,7 +75,6 @@ test("planning, status, authorship, and case-study pages name their maintained r
   const platformReviews = read("docs/research/platform-reviews.md");
   const stagedPromotion = read("docs/release-architecture/staged-promotion-pipeline.md");
 
-  assert.match(readme, /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
   assert.match(readme, /November 12, 2026/);
   assert.match(stagedPromotion, /#585/);
   assert.doesNotMatch(readme, /pull\/(?:586|587)/);
@@ -112,27 +107,21 @@ test("planning, status, authorship, and case-study pages name their maintained r
   }
 });
 
-test("the case-study map contains only anchors backed by surviving headings", () => {
-  const markdown = read("docs/BUILDING-CONFERENCEOS-CASE-STUDY.md");
-  const headingAnchors = new Set(
-    [...markdown.matchAll(/^#{1,6}\s+(.+)$/gm)].map(([, heading]) => githubHeadingAnchor(heading)),
-  );
-  const sameFileAnchors = [...markdown.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1]);
-
-  assert.ok(sameFileAnchors.length > 0, "case-study map must retain useful navigation");
-  for (const anchor of sameFileAnchors) {
-    assert.equal(headingAnchors.has(anchor), true, `case-study map points to missing #${anchor}`);
-  }
+test("case-study removal leaves truthful generated-directory comments and no dangling command", () => {
+  const gitignore = read(".gitignore"), packageJson = JSON.parse(read("package.json"));
+  assert.match(gitignore, /^\/tmp\/$/m); assert.match(gitignore, /^\/output\/$/m);
+  assert.doesNotMatch(gitignore, /build-conferenceos-case-study-pdf|private appendices|(?:private|evidence)[ -]edition/i);
+  assert.equal(packageJson.scripts["docs:case-study-pdf"], undefined);
+  for (const path of ["scripts/build-conferenceos-case-study-pdf.mjs", "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md", "docs/case-study-appendices", "docs/case-study-assets"]) assert.equal(existsSync(resolve(repoRoot, path)), false, `${path} must stay removed`);
+  assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
 });
-
-test("GitHub heading anchors preserve space-created and literal hyphen runs", () => {
-  const positiveFixtures = [
-    { name: "punctuation-created adjacent spaces", heading: "Audio & Video", anchor: "audio--video" },
-    { name: "repeated spaces", heading: "Audio  Video", anchor: "audio--video" },
-    { name: "literal hyphen plus space", heading: "Audio- Video", anchor: "audio--video" },
-  ];
-  const negativeFixtures = positiveFixtures.map((fixture) => ({ ...fixture, anchor: "audio-video" }));
-
-  for (const fixture of positiveFixtures) assert.equal(githubHeadingAnchor(fixture.heading), fixture.anchor, `positive: ${fixture.name}`);
-  for (const fixture of negativeFixtures) assert.notEqual(githubHeadingAnchor(fixture.heading), fixture.anchor, `negative: ${fixture.name}`);
+test("current public documentation retains the expected public inventory", () => {
+  const files = publicMarkdownFiles(repoRoot);
+  const expected = ["AGENTS.md", "CONTRIBUTING.md", "docs/README.md", "docs/testing-strategy.md", "plugins/conference-os-admin/README.md", ".agents/skills/principle-prove-it-works/SKILL.md"];
+  assert.deepEqual(expected.filter((file) => !files.includes(file)), []);
+});
+test("production inventory includes archive, plugins, and agent skills", () => {
+  const root = mkdtempSync(join(tmpdir(), "public-doc-inventory-")), fixture = { "docs/archive/history.md": "[Missing](./gone.md)\n", "plugins/example/README.md": "# Plugin\n", ".agents/skills/example/SKILL.md": "# Skill\n" };
+  try { for (const [file, text] of Object.entries(fixture)) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); } assert.deepEqual(publicMarkdownFiles(root), Object.keys(fixture).sort()); assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.map(({ file, code }) => ({ file, code })), [{ file: "docs/archive/history.md", code: "broken-relative-link" }]); }
+  finally { rmSync(root, { recursive: true, force: true }); }
 });

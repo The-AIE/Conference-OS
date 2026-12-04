@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { sslForDatabaseUrl } from "../../scripts/lib/maintenance-database-policy.mjs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -34,6 +34,7 @@ import {
   classifyTrustedMigrationDiff,
   diffCatalogs,
   diffSchemaSql,
+  gitSupportsAttrSource,
   formatEvidence,
   GIT_MODE_EXECUTABLE,
   GIT_MODE_GITLINK,
@@ -51,6 +52,7 @@ import {
   migrationPathKind,
   newlyAppliedMigrationNames,
   normalizeSchemaSql,
+  normalizeIntrospectedRelations,
   parseArgs,
   parseGitRawDiff,
   parsePendingMigrations,
@@ -133,6 +135,33 @@ model rehearsal_proof {
   keepMe  String? @map("keep_me")
 }
 `;
+
+// Introspection treats unique eventId as a 1:1 composite FK; Prisma's parser
+// requires an exact unique key for that cardinality (#600).
+const COMPOSITE_FK_PRISMA = `datasource db {
+  provider = "postgresql"
+}
+model VolunteerProgram {
+  id String @id
+  eventId String @unique
+  currentWaiverVersionId String?
+  currentWaiver VolunteerWaiverVersion? @relation("single", fields: [currentWaiverVersionId], references: [id], onDelete: Restrict)
+  currentWaiverSameEvent VolunteerWaiverVersion? @relation("composite", fields: [currentWaiverVersionId, eventId], references: [id, eventId], onDelete: Restrict)
+}
+model VolunteerWaiverVersion {
+  id String @id
+  eventId String
+  programs VolunteerProgram[] @relation("single")
+  programSameEvent VolunteerProgram? @relation("composite")
+  @@unique([id, eventId])
+}
+`;
+
+function validateCapturedSchema(schemaPath: string): string {
+  return execFileSync(resolve("node_modules/.bin/prisma"), [
+    "validate", "--schema", schemaPath,
+  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "cos-1417-"));
@@ -591,6 +620,76 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     const env: Record<string, string> = {
       DATABASE_URL: "postgresql://u:p@localhost:5432/proof",
     };
+
+    describe("composite FK introspection normalization (#600)", () => {
+      it("changes only the inverse field, preserves both FK definitions, and is idempotent", () => {
+        const expected = COMPOSITE_FK_PRISMA.replace("programSameEvent VolunteerProgram?", "programSameEvent VolunteerProgram[]");
+        expect(normalizeIntrospectedRelations(COMPOSITE_FK_PRISMA)).toBe(expected);
+        expect(normalizeIntrospectedRelations(expected)).toBe(expected);
+        expect(normalizeIntrospectedRelations(COMPOSITE_FK_PRISMA.replaceAll("\n", "\r\n"))).toBe(expected.replaceAll("\n", "\r\n"));
+      });
+
+      it.each([
+        COMPOSITE_FK_PRISMA.replace("  eventId String @unique", "  eventId String @unique\n  @@unique([currentWaiverVersionId, eventId])"),
+        COMPOSITE_FK_PRISMA.replace("  eventId String @unique", "  eventId String @unique\n  @@unique([eventId, currentWaiverVersionId])"),
+        COMPOSITE_FK_PRISMA.replace("  eventId String @unique", "  eventId String"),
+        COMPOSITE_FK_PRISMA.replace("programSameEvent VolunteerProgram?", "programSameEvent VolunteerProgram[]"),
+        COMPOSITE_FK_PRISMA.replace('programSameEvent VolunteerProgram? @relation("composite")', 'programSameEvent VolunteerProgram? @relation("other")'),
+      ])("leaves valid cardinalities and unrecognized shapes unchanged (%#)", (schema) => {
+        expect(normalizeIntrospectedRelations(schema)).toBe(schema);
+      });
+
+      it("recognizes a compound unique subset and mapped fields without changing their attributes", () => {
+        const schema = COMPOSITE_FK_PRISMA
+          .replace("eventId String @unique", 'eventId String @map("event_id")\n  tenantId String\n  @@unique([eventId, tenantId], map: "scope_key")')
+          .replace("fields: [currentWaiverVersionId, eventId]", "fields: [currentWaiverVersionId, eventId, tenantId]");
+        expect(normalizeIntrospectedRelations(schema)).toBe(
+          schema.replace("programSameEvent VolunteerProgram?", "programSameEvent VolunteerProgram[]"),
+        );
+      });
+    });
+
+    it("captures an introspected composite FK that Prisma can parse without adding an index", async () => {
+      const dir = tempDir();
+      const calls: string[][] = [];
+      await runCapture({
+        dir, env, log: () => {},
+        migrationsDir: writeMigrationFixture(join(dir, "migrations"), []),
+        query: rehearsalQuery({ exists: true, catalog: NONEMPTY_CATALOG }),
+        runPrisma: (args: string[]) => {
+          calls.push(args);
+          const stdout = args[1] === "pull" ? COMPOSITE_FK_PRISMA
+            : args.includes("--to-schema") ? "-- This is an empty migration."
+            : PRE_APPLY_SQL;
+          return { stdout, stderr: "", status: 0 };
+        },
+      });
+      expect(validateCapturedSchema(join(dir, "pre-apply.prisma"))).toContain("is valid");
+      expect(readFileSync(join(dir, "pre-apply.prisma"), "utf8")).toBe(
+        COMPOSITE_FK_PRISMA.replace('programSameEvent VolunteerProgram?', 'programSameEvent VolunteerProgram[]'),
+      );
+      expect(calls).toContainEqual([
+        "migrate", "diff", "--from-config-datasource", "--to-schema",
+        join(dir, "pre-apply.prisma"), "--script", "--exit-code",
+      ]);
+    }, 30_000);
+
+    it.each([
+      { status: 2, stdout: 'CREATE UNIQUE INDEX "unexpected" ON "VolunteerProgram"("currentWaiverVersionId", "eventId");' },
+      { status: 0, stdout: 'ALTER TABLE "VolunteerProgram" DROP CONSTRAINT "foreign_key";' },
+      { status: 1, stdout: "" },
+    ])("refuses a normalized capture when its live diff is not empty: $status", async (diff) => {
+      const dir = tempDir();
+      await expect(runCapture({
+        dir, env, log: () => {},
+        migrationsDir: writeMigrationFixture(join(dir, "migrations"), []),
+        query: rehearsalQuery({ exists: true, catalog: NONEMPTY_CATALOG }),
+        runPrisma: (args: string[]) => args.includes("--to-schema")
+          ? { ...diff, stderr: "" }
+          : { stdout: args[1] === "pull" ? COMPOSITE_FK_PRISMA : PRE_APPLY_SQL, stderr: "", status: 0 },
+      })).rejects.toThrow("normalized introspection does not match the live database");
+      expect(existsSync(join(dir, "pre-apply-catalog.json"))).toBe(false);
+    });
 
     it("capture writes the pre-apply schema, catalog, and pending list", async () => {
       const dir = tempDir();
@@ -2910,6 +3009,79 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
         assertNoConversionAttrs({ attrSource: "HEAD", cwd: dir }),
       ).toThrow(/working-tree attribute set in HEAD/);
     }
+
+    const oldGitSpawn = ((
+      command: string,
+      args: readonly string[],
+      options: Parameters<typeof spawnSync>[2],
+    ): ReturnType<typeof spawnSync> => {
+      if (args.some((arg) => arg.startsWith("--attr-source="))) {
+        return {
+          status: 129,
+          stdout: "",
+          stderr: "unknown option: attr-source",
+          pid: 1,
+          output: [null, "", "unknown option: attr-source"],
+          signal: null,
+        } as ReturnType<typeof spawnSync>;
+      }
+      return spawnSync(command, [...args], options);
+    }) as typeof spawnSync;
+
+    it("detects supported --attr-source deterministically with one harmless probe", () => {
+      const calls: string[][] = [];
+      const supported = gitSupportsAttrSource("HEAD", {
+        spawnImpl: ((_command: string, args: readonly string[]) => {
+          calls.push([...args]);
+          return { status: 0, stdout: "", stderr: "" } as ReturnType<typeof spawnSync>;
+        }) as typeof spawnSync,
+      });
+      expect(supported).toBe(true);
+      expect(calls).toEqual([
+        ["--attr-source=HEAD", "check-attr", "ident", "--", ".gitattributes"],
+      ]);
+    });
+
+    it("detects unsupported --attr-source deterministically with one harmless probe", () => {
+      const calls: string[][] = [];
+      const supported = gitSupportsAttrSource("HEAD", {
+        spawnImpl: ((_command: string, args: readonly string[]) => {
+          calls.push([...args]);
+          return {
+            status: 129,
+            stdout: "",
+            stderr: "unknown option: attr-source",
+          } as ReturnType<typeof spawnSync>;
+        }) as typeof spawnSync,
+      });
+      expect(supported).toBe(false);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("older Git fallback refuses an active conversion attribute", () => {
+      const { dir } = commitAcceptedMigrationWithAttributes(
+        ".gitattributes",
+        "prisma/migrations/**/migration.sql ident\n",
+      );
+      expect(() =>
+        assertNoConversionAttrs({
+          attrSource: "HEAD",
+          cwd: dir,
+          spawnImpl: oldGitSpawn,
+        }),
+      ).toThrow(/working-tree attribute set in HEAD: ident/);
+    });
+
+    it("older Git fallback accepts a committed tree with no conversion attributes", () => {
+      const { dir } = commitAcceptedMigrationWithAttributes(null, "");
+      expect(() =>
+        assertNoConversionAttrs({
+          attrSource: "HEAD",
+          cwd: dir,
+          spawnImpl: oldGitSpawn,
+        }),
+      ).not.toThrow();
+    });
 
     it("root .gitattributes 'ident' on an accepted migration fails closed (dropping assert-no-conversion-attrs would false-green production smudge)", () => {
       expectRootAttrFailsClosed("ident");
