@@ -214,7 +214,7 @@ export const DOCUMENTATION_RULES = [
   ...RULES,
   {
     id: 'documentation-schema-compatibility',
-    pattern: /`?sold`?.{0,50}\bincremented on purchase\b|`?keyHash`?.{0,50}\bSHA-256\b|`?reviewedBy`?.{0,50}\bClerk user ID\b|\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/,
+    pattern: /`?sold`?.{0,50}\bincremented on purchase\b|`?keyHash`?.{0,50}\bSHA-256\b|`?reviewedBy`?.{0,50}\bClerk user ID\b|\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/, violations: documentationSchemaCompatibilityViolations,
     message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.',
   },
   {
@@ -284,8 +284,8 @@ const TRANSPARENT_INLINE_TAGS = new Set([
   'sub', 'sup', 'time', 'tt', 'var',
 ]);
 const BREAK_TAGS = new Set(['br', 'wbr']);
-const SPACING_ENTITIES = new Map([
-  ['nbsp', '\u00a0'],
+const RENDERED_ENTITIES = new Map([
+  ['amp', '&'], ['apos', "'"], ['quot', '"'], ['nbsp', '\u00a0'],
   ['ensp', '\u2002'],
   ['emsp', '\u2003'],
   ['thinsp', '\u2009'],
@@ -301,7 +301,7 @@ function decodeRenderedReference(reference, decimal, hexadecimal, named) {
     if (ZERO_WIDTH_CODE_POINTS.has(codePoint)) return '';
     value = String.fromCodePoint(codePoint);
   } else {
-    value = SPACING_ENTITIES.get(named.toLowerCase());
+    value = RENDERED_ENTITIES.get(named.toLowerCase());
     if (value === undefined) return reference;
   }
   return /[\s\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(value) ? ' ' : value;
@@ -467,8 +467,8 @@ function maskSourceCitations(candidate) {
     .replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePath}\\s*,`, 'gi'), blank)
     .replace(new RegExp(sourcePath, 'g'), blank);
 }
-function isNegatedPredicate(prefix) { const text = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' ').toLowerCase().replaceAll('’', "'").trim(); const tokens = text.match(/[a-z]+n't|[a-z]+/g) ?? []; const auxiliaries = new Set(['do', 'does', 'did', 'can', 'could', 'will', 'must', 'should', 'is', 'are', 'was', 'were', 'has', 'have', 'had']); const modifiers = (start) => tokens.length - start <= 2 && tokens.slice(start).every((token) => !['and', 'but', 'while'].includes(token));
-  for (let index = Math.max(0, tokens.length - 4); index < tokens.length; index += 1) { const token = tokens[index]; if ((token === 'cannot' || token.endsWith("n't")) && modifiers(index + 1)) return true; if (token === 'not' && auxiliaries.has(tokens[index - 1]) && modifiers(index + 1)) return true; if (token === 'never' && (auxiliaries.has(tokens[index - 1]) || auxiliaries.has(tokens[index + 1]) || index === tokens.length - 1) && modifiers(index + (auxiliaries.has(tokens[index + 1]) ? 2 : 1))) return true; } return /\b(?:no\s+longer|stopped)\s*$/i.test(text); }
+function isNegatedPredicate(prefix) { const masked = maskSourceCitations(prefix).replace(/\([^)]*\)/g, ' ').replace(/,\s*(?:see\s+)?[^,]{0,80},\s*$/i, ' '); const boundary = [...masked.matchAll(/[:—–]\s*|\s+--\s+/g)].at(-1); const text = masked.slice(boundary ? boundary.index + boundary[0].length : 0).toLowerCase().replaceAll('’', "'").trim(); const tokens = text.match(/[a-z]+n't|[a-z]+/g) ?? []; const auxiliaries = new Set(['do', 'does', 'did', 'can', 'could', 'will', 'would', 'may', 'might', 'must', 'shall', 'should', 'need', 'is', 'are', 'was', 'were', 'has', 'have', 'had']); const modifiers = (start) => tokens.length - start <= 2 && tokens.slice(start).every((token) => !['and', 'but', 'while'].includes(token));
+  for (let index = Math.max(0, tokens.length - 4); index < tokens.length; index += 1) { const token = tokens[index]; if ((token === 'cannot' || token.endsWith("n't")) && modifiers(index + 1)) return true; if (token === 'not' && auxiliaries.has(tokens[index - 1]) && modifiers(index + 1)) return true; if (token === 'never' && modifiers(index + 1)) return true; if (token === 'no' && tokens[index + 1] === 'longer' && modifiers(index + 2)) return true; } return /\bstopped\s*$/i.test(text); }
 function isNegatedPassivePrefix(prefix) { return /\bnot\s+been\s*$/i.test(prefix) || isNegatedPredicate(prefix.replace(/\b(?:be|being|been)\s*$/i, '')); }
 function clauseStart(candidate, end) { const masked = candidate.replace(/(\b(?:do\s+not|don['’]t)\s+claim\s*),(?:(?![.!?;\n]).)*?,(?=\s*(?:that\s+)?(?:middleware\b|(?:the\s+)?(?:`?\/(?:admin|speaker)|page\s+path|routes?)\b))/gi, (parenthetical, claim) => claim.padEnd(parenthetical.length, ' ')).slice(0, end); const boundaries = masked.matchAll(/[.!?;,:—–]\s*|\s+--\s+|\s+(?:but|while|and)\s+/gi); const boundary = [...boundaries].at(-1); return boundary ? boundary.index + boundary[0].length : 0; }
 function hasClaimProhibition(prefix) { return /\b(?:do\s+not|don['’]t)\s+claim\b/i.test(prefix); }
@@ -523,7 +523,7 @@ function localSubjectPrefix(candidate, verbIndex) {
 function soldCounterViolations(candidate, _context, rule) {
   const normalized = normalizeMarkdown(candidate);
   const passiveClaims = [...normalized.matchAll(/\bsold\b([^.!?;\n]{0,50}?)\bincremented\s+on\s+purchase\b/gi)];
-  if (passiveClaims.some((claim) => !/\b(?:(?:is|was)\s+(?:not|never)|(?:is|was)n['’]t)\s+$/i.test(claim[1]))) return [rule.message];
+  if (passiveClaims.some((claim) => !isNegatedPassivePrefix(claim[1]))) return [rule.message];
 
   const determinerAndDescriptor = String.raw`(?:(?:a|the|our|each|that|corresponding)\s+)?(?:[\w-]+\s+)?`;
   const soldObject = new RegExp(`^(?:\\s+${determinerAndDescriptor}TicketType\\s*(?:\\?\\s*)?(?:\\.\\s*(?:sold\\b|\\[\\s*["']?sold["']?\\s*\\])|\\[\\s*["']?sold["']?\\s*\\])(?:\\s+(?:field|value)\\b)?|\\s+${determinerAndDescriptor}ticket(?:['’]s)?\\s+\\(?sold\\)?\\s+(?:counts?|counters?)\\b|\\s+(?:the\\s+)?sold\\s+(?:counts?|counters?)\\s+on\\s+(?:the\\s+)?ticket\\b)`, 'i');
@@ -717,7 +717,7 @@ function staleEspViolations(candidate, context) {
   return staleEspFields(candidate, context).map((field) =>
     `EspSync.${field} values are uppercase in current writers; lowercase ESP ${field} inventories are stale.`
   );
-}
+} function documentationSchemaCompatibilityViolations(candidate, context, rule) { const normalized = normalizeMarkdown(candidate); const soldRule = RULES.find(({ id }) => id === 'schema-sold-counter'); if (/`?sold`?.{0,50}\bincremented on purchase\b/i.test(normalized) && soldCounterViolations(normalized, context, soldRule).length > 0) return [rule.message]; const keyHashRule = RULES.find(({ id }) => id === 'schema-key-hash-sha256'); if (/`?keyHash`?.{0,50}\bSHA-256\b/i.test(normalized) && sha256ApiKeyViolations(normalized, context, keyHashRule).length > 0) return [rule.message]; for (const reviewedBy of normalized.matchAll(/`?reviewedBy`?([^.!?;\n]{0,50})\bClerk user ID\b/gi)) if (!isNegatedPredicate(reviewedBy[1])) return [rule.message]; if (/\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/i.test(normalized) && !isEspFactExempt(normalized)) return [rule.message]; return []; }
 
 function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}, rule) {
   if (/\bAttendee\s+1:1\s+NetworkingProfile\b/.test(candidate) || isLegacyRecordTypeInventory(candidate)) return [rule.message];
@@ -725,7 +725,7 @@ function legacyDocumentationViolations(candidate, { lines = [], index = 0 } = {}
   if (!isInventory) return []; const heading = lines.slice(0, index).reverse().find((line) => /^\s*#{1,6}\s+/.test(line)) ?? ''; return /\bWebhook\b/i.test(heading) ? [] : [rule.message];
 }
 
-function isLegacyRecordTypeInventory(candidate) { const text = candidate.replace(/&amp;/gi, '&'); const value = String.raw`[\x60"']?(?:registration|virtual)[\x60"']?`; const separator = String.raw`(?:\s*(?:[/&+]|,\s*(?:and|or)?)\s*|\s+(?:and|or)\s+)`; const match = text.match(new RegExp(String.raw`[\x60"']?recordType[\x60"']?\s*(?:(?:--|[—–:=]|-\s+)\s*|\|\s*)(${value})${separator}(${value})`, 'i')); if (!match) return false; const values = match.slice(1).map((entry) => entry.replace(/[\x60"']/g, '').toLowerCase()); return new Set(values).size === 2; }
+function isLegacyRecordTypeInventory(candidate) { const text = normalizeMarkdown(candidate); const quote = String.raw`[\x60"'“”‘’]?`; const value = String.raw`${quote}(?:registration|virtual)${quote}`; const separator = String.raw`(?:\s*(?:[/&+]|,\s*(?:and|or)?)\s*|\s+(?:and|or)\s+)`; const match = text.match(new RegExp(String.raw`${quote}recordType${quote}\s*(?:(?:--|[—–:=]|-\s+)\s*|\|\s*)(${value})${separator}(${value})`, 'i')); if (!match) return false; const values = match.slice(1).map((entry) => entry.replace(/[\x60"'“”‘’]/g, '').toLowerCase()); return new Set(values).size === 2; }
 
 function defaultViolations(rule, candidate) {
   const clauses = rule.allowPattern ? candidate.split(/(?<=[.;!?])(?:\s+|$)/) : [candidate];
