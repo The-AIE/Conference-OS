@@ -1129,6 +1129,19 @@ describe("badgeScanReferenceAtSubmit (r4690143370)", () => {
     expect(mocks.consentFindMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a malformed email", { eventId: "evt_1", attendeeEmail: "not-an-email" }],
+    ["an empty email", { eventId: "evt_1", attendeeEmail: "" }],
+    ["no event", { eventId: undefined, attendeeEmail: "ada@example.com" }],
+    ["a blank event id", { eventId: "  ", attendeeEmail: "ada@example.com" }],
+  ])("opens no transaction and takes no lock for %s", async (_label, input) => {
+    await expect(badgeScanReferenceAtSubmit({ ...input, badgeScanOptOut: true })).resolves.toBeUndefined();
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.consentFindMany).not.toHaveBeenCalled();
+  });
+
   it("returns null stamps with no rows, and undefined when the read fails", async () => {
     mocks.consentFindMany.mockResolvedValue([]);
     await expect(

@@ -382,6 +382,9 @@ function choiceBound(choicesBefore: Date | null | undefined): Date | null {
   return choicesBefore ?? new Date(0);
 }
 
+/** The registration actions' email check, so a submit they would refuse never takes a lock. */
+const SUBMIT_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /** The attendee's latest consent stamps at the submit; see badgeScanReferenceAtSubmit. */
 export type SubmitConsentReference = {
   /** Latest badge-scan stamp, or null when they had none. */
@@ -404,8 +407,10 @@ export type SubmitConsentReference = {
  * badge-scan choice is stamped and written under that key exclusive, so a
  * privacy-page "share" still in flight commits before the read and counts as
  * earlier than this opt-out, and one that starts later waits for this brief
- * read and is stamped after it (#329 r4691120966). Shared, not exclusive:
- * this runs before the bot check, and an exclusive hold would let a script
+ * read and is stamped after it (#329 r4691120966). The actions call it only
+ * after their bot check, and it refuses a missing event or a malformed email
+ * before opening a transaction. Shared, not exclusive: it still runs before
+ * the registration is validated, and an exclusive hold would let a script
  * posting someone's email stall that attendee's booth scans; shared holds
  * never block a scan, and PostgreSQL queues them behind a waiting writer so
  * they can't starve one (r4695586045). Short waits: a lock that can't be had
@@ -416,8 +421,11 @@ export async function badgeScanReferenceAtSubmit(input: {
   attendeeEmail: string;
   badgeScanOptOut?: boolean;
 }): Promise<SubmitConsentReference | undefined> {
-  if (input.badgeScanOptOut !== true || !input.eventId) return undefined;
-  const eventId = input.eventId;
+  if (input.badgeScanOptOut !== true) return undefined;
+  const eventId = typeof input.eventId === 'string' ? input.eventId : '';
+  const email = typeof input.attendeeEmail === 'string' ? normalizeConsentEmail(input.attendeeEmail) : '';
+  // A submit the action will refuse opens no transaction and takes no lock.
+  if (!eventId.trim() || !SUBMIT_EMAIL.test(email)) return undefined;
   try {
     return await prisma.$transaction(
       async (tx) => {

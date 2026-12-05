@@ -482,9 +482,13 @@ export async function claimGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Take the submit time and the badge-scan reference before the bot check and before the claim
-  // commits, as createRegistration does. The seat lookup stays behind the rate limit, so claim tokens
-  // can't be probed unthrottled.
+  // Classify bots before database writes, the seat lookup and any consent lock.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before the claim commits, as
+  // createRegistration does. The seat lookup stays behind the rate limit and the bot check, so claim
+  // tokens can't be probed unthrottled.
   const submittedAt = new Date();
   const email =
     typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
@@ -504,10 +508,6 @@ export async function claimGroupSeat(
       choicesBefore = undefined;
     }
   }
-
-  // Classify bots before database writes.
-  const bot = await assertNotBot();
-  if (!bot.ok) return { error: bot.error };
 
   try {
     const firstName = input.firstName.trim();

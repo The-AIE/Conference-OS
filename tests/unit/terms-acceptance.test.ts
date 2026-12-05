@@ -763,35 +763,53 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
   });
 
-  it('takes the submit together with the reference read, after the rate limit and before the bot check (#329 r4690457882)', async () => {
+  it('takes the submit together with the reference read, right after the bot check (#329 r4690457882)', async () => {
     // The submit and the reference read are one point: nothing awaited between
     // them, so no choice can be saved after the submit yet before the read.
+    // Both come after the bot check, so a bot takes no consent lock.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const submitted = new Date('2026-11-24T18:00:01.000Z');
       vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
-      vi.mocked(assertPublicActionRateLimit).mockImplementationOnce(async () => {
+      actionMocks.assertNotBot.mockImplementationOnce(async () => {
         vi.setSystemTime(submitted);
         return { ok: true };
       });
-      actionMocks.assertNotBot.mockImplementationOnce(async () => {
+      vi.mocked(badgeScanReferenceAtSubmit).mockImplementationOnce(async () => {
         vi.setSystemTime(new Date(submitted.getTime() + 5_000));
-        return { ok: true };
+        return undefined;
       });
 
       const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
 
       expect(result.error).toBeUndefined();
-      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeGreaterThan(
+      expect(actionMocks.assertNotBot.mock.invocationCallOrder[0]).toBeGreaterThan(
         vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder[0]
       );
-      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeGreaterThan(
         actionMocks.assertNotBot.mock.invocationCallOrder[0]
       );
       expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].submittedAt).toEqual(submitted);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reads no badge-scan reference for a submit the bot check refuses, even with an opt-out and a bad email', async () => {
+    actionMocks.assertNotBot.mockResolvedValueOnce({ ok: false, error: 'Request blocked' });
+
+    const result = await createRegistration({
+      ...BASE_INPUT,
+      email: 'not-an-email',
+      termsAccepted: true,
+      badgeScanOptOut: true,
+    });
+
+    expect(result.error).toBe('Request blocked');
+    // The reference read is the only consent transaction before a write.
+    expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+    expect(actionMocks.runInventoryTransaction).not.toHaveBeenCalled();
+    expect(captureSponsorConsentAfterRegistration).not.toHaveBeenCalled();
   });
 
   it('offers the karma step only when the registrant resolved to an account', async () => {

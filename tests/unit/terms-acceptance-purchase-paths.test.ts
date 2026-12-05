@@ -394,31 +394,46 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
       }
     });
 
-    it('takes the submit together with the reference read, after the rate limit and before the bot check (#329 r4690457882)', async () => {
+    it('takes the submit together with the reference read, right after the bot check (#329 r4690457882)', async () => {
       storedRegistration('PENDING');
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
         const submitted = new Date('2026-11-24T18:00:01.000Z');
         vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
-        vi.mocked(assertPublicActionRateLimit).mockImplementationOnce(async () => {
+        mocks.assertNotBot.mockImplementationOnce(async () => {
           vi.setSystemTime(submitted);
           return { ok: true };
         });
-        mocks.assertNotBot.mockImplementationOnce(async () => {
+        vi.mocked(badgeScanReferenceAtSubmit).mockImplementationOnce(async () => {
           vi.setSystemTime(new Date(submitted.getTime() + 5_000));
-          return { ok: true };
+          return undefined;
         });
 
         const result = await requestInvoiceRegistration({ ...INVOICE_INPUT, badgeScanOptOut: true });
 
         expect(result.data?.registrationId).toBe('reg-invoice-1');
-        const reference = vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder.at(-1)!;
-        expect(reference).toBeGreaterThan(vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder.at(-1)!);
-        expect(reference).toBeLessThan(mocks.assertNotBot.mock.invocationCallOrder.at(-1)!);
+        const bot = mocks.assertNotBot.mock.invocationCallOrder.at(-1)!;
+        expect(bot).toBeGreaterThan(vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder.at(-1)!);
+        expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder.at(-1)!).toBeGreaterThan(bot);
         expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls.at(-1)![0].submittedAt).toEqual(submitted);
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('reads no badge-scan reference for a submit the bot check refuses, even with an opt-out and a bad email', async () => {
+      mocks.assertNotBot.mockResolvedValueOnce({ ok: false, error: 'Request blocked' });
+
+      const result = await requestInvoiceRegistration({
+        ...INVOICE_INPUT,
+        email: 'not-an-email',
+        badgeScanOptOut: true,
+      });
+
+      expect(result.error).toBe('Request blocked');
+      expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+      expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+      expect(captureSponsorConsentAfterRegistration).not.toHaveBeenCalled();
     });
 
     it('a CONFIRMED registration for the email still blocks the invoice request', async () => {

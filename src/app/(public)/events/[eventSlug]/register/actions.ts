@@ -292,19 +292,19 @@ export async function createRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Take the submit time and the badge-scan reference before the bot check and before any write. A
-  // badge-scan choice stamped after the reference was made after this submit, and consent capture
-  // dates a lost opt-out's retry from submittedAt.
+  // Classify bots before database writes and before any consent lock.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before any write. A badge-scan choice stamped
+  // after the reference was made after this submit, and consent capture dates a lost opt-out's retry
+  // from submittedAt.
   const submittedAt = new Date();
   const choicesBefore = await badgeScanReferenceAtSubmit({
     eventId: input.eventId,
     attendeeEmail: input.email,
     badgeScanOptOut: input.badgeScanOptOut,
   });
-
-  // Classify bots before database writes.
-  const bot = await assertNotBot();
-  if (!bot.ok) return { error: bot.error };
 
   // Reject demo-event mutations before writes using the server-side demoMode flag rather than client
   // input. Return the normal action-result shape so Next.js does not mask the reason as a generic
@@ -651,19 +651,18 @@ export async function requestInvoiceRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Take the submit time and the badge-scan reference before the bot check and before any write, as
-  // createRegistration does.
+  // Classify bots before creating invoice orders, reserving inventory or taking a consent lock. The
+  // client challenge for /register also requires this server-side enforcement.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before any write, as createRegistration does.
   const submittedAt = new Date();
   const choicesBefore = await badgeScanReferenceAtSubmit({
     eventId: input.eventId,
     attendeeEmail: input.email,
     badgeScanOptOut: input.badgeScanOptOut,
   });
-
-  // Classify bots before creating invoice orders or reserving inventory. The client challenge for
-  // /register also requires this server-side enforcement.
-  const bot = await assertNotBot();
-  if (!bot.ok) return { error: bot.error };
 
   // Reject demo-event mutations and return their reason through the normal action-result shape.
   // Uncaught Server Action errors would be masked as generic server failures.
