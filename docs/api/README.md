@@ -121,8 +121,8 @@ From `parsePagination()` in `src/lib/api-validation.ts`:
 
 ## What does **not** exist
 
-Stale docs (including older sections of `DOCUMENTATION.md` / `GETTING_STARTED.md`)
-claimed routes that were never shipped. The catalog refuses them:
+Older documentation claimed routes that were never shipped. The catalog
+refuses them:
 
 - `/api/v1/events/{slug}/sessions` (only `…/sessions/{id}/reviews` exists)
 - `/api/v1/events/{slug}/cfp`
