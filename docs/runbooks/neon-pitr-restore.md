@@ -73,7 +73,8 @@ node scripts/neon-restore-drill.mjs
 
 What it does:
 
-1. Creates branch `pitr-drill-<UTC>` on **nonprod** from `main@<now−5m>`.
+1. Resolves nonprod `main` to its immutable branch id, creates
+   `pitr-drill-<UTC>` from that parent, then restores the child to `<now−5m>`.
 2. Waits until `current_state=ready`.
 3. Fetches a connection string; runs `SELECT 1` if `psql` is installed.
 4. Deletes the drill branch (pass `--keep` to inspect).
@@ -137,12 +138,20 @@ inspection** before rewriting production.
 # Disposable child of production at a point in time (does NOT change main)
 # NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
 # Do not pass an example- sentinel. The drill and these commands refuse it.
+RECOVERY_BRANCH="recover-inspect-$(date -u +%Y%m%dT%H%MZ)"
+PARENT_BRANCH_ID="$(neonctl branches get main \
+  --project-id "$NEON_PROJECT_ID" --output json | jq -er '.branch.id // .id')"
+
 neonctl branches create \
   --project-id "$NEON_PROJECT_ID" \
-  --name recover-inspect-$(date -u +%Y%m%dT%H%MZ) \
-  --parent "main@2026-07-20T18:00:00Z"
+  --name "$RECOVERY_BRANCH" \
+  --parent "$PARENT_BRANCH_ID"
 
-neonctl connection-string recover-inspect-… \
+neonctl branches restore "$RECOVERY_BRANCH" \
+  "$PARENT_BRANCH_ID@2026-07-20T18:00:00Z" \
+  --project-id "$NEON_PROJECT_ID"
+
+neonctl connection-string "$RECOVERY_BRANCH" \
   --project-id "$NEON_PROJECT_ID" \
   --database-name neondb --pooled
 ```

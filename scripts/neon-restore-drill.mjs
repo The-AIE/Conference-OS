@@ -126,11 +126,24 @@ function neonctl(args, execFn = execFileSync) {
   });
 }
 
+export function resolveParentBranch({ projectId, parent }, execFn = execFileSync) {
+  const raw = neonctl(
+    ["branches", "get", parent, "--project-id", projectId, "--output", "json"],
+    execFn,
+  );
+  const data = JSON.parse(raw);
+  const branch = data.branch ?? data;
+  const id = branch.id ?? branch.branch_id;
+  if (!id) {
+    throw new Error(`Neon returned no branch id for parent ${parent}`);
+  }
+  return { id, name: branch.name ?? parent, raw: branch };
+}
+
 export function createPitrBranch(
-  { projectId, name, parent, timestampIso },
+  { projectId, name, parentId, timestampIso },
   execFn = execFileSync,
 ) {
-  const parentArg = parentSpec(parent, timestampIso);
   const raw = neonctl(
     [
       "branches",
@@ -140,7 +153,7 @@ export function createPitrBranch(
       "--name",
       name,
       "--parent",
-      parentArg,
+      parentId,
       "--output",
       "json",
     ],
@@ -155,6 +168,27 @@ export function createPitrBranch(
     parentTimestamp: branch.parent_timestamp ?? timestampIso,
     raw: branch,
   };
+}
+
+export function restorePitrBranch(
+  { projectId, nameOrId, parentId, timestampIso },
+  execFn = execFileSync,
+) {
+  const raw = neonctl(
+    [
+      "branches",
+      "restore",
+      nameOrId,
+      parentSpec(parentId, timestampIso),
+      "--project-id",
+      projectId,
+      "--output",
+      "json",
+    ],
+    execFn,
+  );
+  const data = JSON.parse(raw);
+  return data.branch ?? data;
 }
 
 export function waitBranchReady(
@@ -271,11 +305,20 @@ export async function runDrill(opts, deps = {}) {
   }
 
   receipt.steps.push({ step: "create", parent: plannedParent });
+  const resolvedParent = resolveParentBranch(
+    { projectId: opts.projectId, parent: opts.parent },
+    execFn,
+  );
+  receipt.steps.push({
+    step: "resolved-parent",
+    id: resolvedParent.id,
+    name: resolvedParent.name,
+  });
   const created = createPitrBranch(
     {
       projectId: opts.projectId,
       name,
-      parent: opts.parent,
+      parentId: resolvedParent.id,
       timestampIso,
     },
     execFn,
@@ -283,11 +326,26 @@ export async function runDrill(opts, deps = {}) {
   receipt.branchId = created.id;
   receipt.steps.push({ step: "created", id: created.id, name: created.name });
 
-  const branchRef = created.name ?? name;
-  let shouldDelete = !opts.keep;
+  const branchRef = created.id ?? created.name ?? name;
+  const shouldDelete = !opts.keep;
   let failure = null;
 
   try {
+    restorePitrBranch(
+      {
+        projectId: opts.projectId,
+        nameOrId: branchRef,
+        parentId: resolvedParent.id,
+        timestampIso,
+      },
+      execFn,
+    );
+    receipt.steps.push({
+      step: "restored",
+      parentId: resolvedParent.id,
+      restorePoint: timestampIso,
+    });
+
     const ready = waitBranchReady(
       { projectId: opts.projectId, nameOrId: branchRef },
       execFn,
