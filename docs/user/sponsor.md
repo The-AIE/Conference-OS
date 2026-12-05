@@ -36,8 +36,9 @@ The portal can include:
 - physical booth selection when inventory is published;
 - complimentary-pass claim links, remaining allotment, and venue check-in status;
 - a community discount code when the organizer links or creates one for the
-  partner, plus your partner page link, which applies the code automatically
-  for anyone who registers from it;
+  partner, plus a link to share that applies it: your partner page if the
+  organizer has its Register button apply the code, otherwise a registration
+  link;
 - captured leads and consented attendee-list access when enabled.
 
 Availability varies by sponsorship level and event configuration.

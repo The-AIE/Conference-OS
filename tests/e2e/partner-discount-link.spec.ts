@@ -14,8 +14,9 @@ const prisma = createPrismaClient();
 
 test.afterAll(async () => prisma.$disconnect());
 
-// #27: a community partner's page links to registration with their code, and
-// the price shown there is the price checkout charges for the saved order.
+// #27: a community partner's page whose organizer opted it in links to
+// registration with their code, and the price shown there is the price
+// checkout charges for the saved order.
 test('partner page Register link applies the partner code at the checkout price', async ({
   page,
 }, testInfo) => {
@@ -70,6 +71,7 @@ test('partner page Register link applies the partner code at the checkout price'
         tierId: tier.id,
         paid: true,
         customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: discount.id },
+        publishCodeOnPartnerPage: true,
       },
     });
 

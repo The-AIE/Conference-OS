@@ -85,6 +85,8 @@ export default function CommunityPartnersManager({
   codes = {},
   passes = {},
   pagePaths = {},
+  publishCode = {},
+  publishWarnings = {},
 }: {
   eventId: string;
   slug: string;
@@ -97,6 +99,10 @@ export default function CommunityPartnersManager({
   passes?: Record<string, PartnerPassesView>;
   /** Public partner page path per EventSponsor id. */
   pagePaths?: Record<string, string>;
+  /** Whether the code goes in the partner page's Register link, per EventSponsor id. */
+  publishCode?: Record<string, boolean>;
+  /** Organizer warnings for publishing each partner's code, per EventSponsor id. */
+  publishWarnings?: Record<string, string[]>;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -538,6 +544,8 @@ export default function CommunityPartnersManager({
                         linked={Boolean(p.discountCodeId)}
                         passes={passes[p.eventSponsorId] ?? null}
                         pagePath={pagePaths[p.eventSponsorId] ?? null}
+                        publishCode={publishCode[p.eventSponsorId] ?? false}
+                        publishWarnings={publishWarnings[p.eventSponsorId] ?? []}
                       />
                     </td>
                   </tr>

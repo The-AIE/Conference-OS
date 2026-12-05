@@ -15,11 +15,15 @@ import type { PartnerDiscountCodeView } from "@/lib/partner-discount-code";
 export default function PartnerDiscountCodePanel({
   discount,
   partnerPagePath = null,
+  registerLinkPath = null,
 }: {
   discount: PartnerDiscountCodeView;
-  /** Public partner page that applies this code at registration. */
+  /** Public partner page, set only when its Register button applies this code. */
   partnerPagePath?: string | null;
+  /** Registration link carrying the code, shared when the partner page does not apply it. */
+  registerLinkPath?: string | null;
 }) {
+  const sharePath = partnerPagePath ?? registerLinkPath;
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
@@ -38,8 +42,8 @@ export default function PartnerDiscountCodePanel({
   };
 
   const copyLink = async () => {
-    if (!partnerPagePath) return;
-    const url = `${window.location.origin}${partnerPagePath}`;
+    if (!sharePath) return;
+    const url = `${window.location.origin}${sharePath}`;
     setLinkText(url);
     try {
       await navigator.clipboard.writeText(url);
@@ -48,7 +52,7 @@ export default function PartnerDiscountCodePanel({
       setLinkStatus("failed");
     }
   };
-  const showPageLink = Boolean(partnerPagePath) && discount.isActive && !discount.isMasked;
+  const showPageLink = Boolean(sharePath) && discount.isActive && !discount.isMasked;
 
   const badge = discount.isExpired
     ? { label: "Expired", className: "bg-red-100 text-red-800" }
@@ -118,20 +122,21 @@ export default function PartnerDiscountCodePanel({
       {showPageLink ? (
         <div className="mt-4">
           <p className="text-sm text-gray-600">
-            Anyone who registers from your partner page gets the discount
-            automatically.
+            {partnerPagePath
+              ? "Anyone who registers from your partner page gets the discount automatically."
+              : "Share this link with your members. It opens registration with your code applied."}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <code
               className="min-w-0 break-all rounded-md border border-gray-300 bg-gray-50 px-3 py-2 font-mono text-sm text-gray-900"
               data-testid="partner-page-path"
             >
-              {partnerPagePath}
+              {sharePath}
             </code>
             <button
               type="button"
               onClick={copyLink}
-              aria-label="Copy partner page link"
+              aria-label={partnerPagePath ? "Copy partner page link" : "Copy registration link"}
               className="rounded-md border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50"
             >
               {linkStatus === "copied" ? "Copied" : "Copy link"}

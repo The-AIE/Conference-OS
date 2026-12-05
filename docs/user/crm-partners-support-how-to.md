@@ -170,8 +170,8 @@ another merely to obtain a portal or public placement.
 ### Community partner codes, passes, and portal
 
 Each community partner can have its own discount code for their members
-(`ORGNAME25` by default), a public partner page that applies it, staff passes,
-and the same partner portal sponsors use.
+(`ORGNAME25` by default), a public partner page, staff passes, and the same
+partner portal sponsors use.
 
 1. Open **Community Partners** and choose **Code, passes & portal** on a row.
 2. **Community code:** accept or edit the suggested code, then choose
@@ -180,16 +180,25 @@ and the same partner portal sponsors use.
    doesn't have one, choose **Create 25% codes for N partners**. A name that is
    already taken is skipped and reported, never reused. To use a code that
    already exists instead, pick it in the row's **Discount code** column.
-3. **Partner page:** `/events/<event>/partners/<partner-name>`. While ticket
-   sales are open and the code is usable, its **Register with 25% off** button
-   opens registration with the code already applied; otherwise it is a plain
-   **Register** button. A code in a link, like
-   `/events/<event>/register?code=CED25`, is applied the same way.
+3. **Partner page:** `/events/<event>/partners/<partner-name>`. By default its
+   **Register** button is plain and the code stays private: the partner
+   shares it with their members from the portal, or as a link like
+   `/events/<event>/register?code=CED25`, which opens registration with the
+   code applied. To put the code in the partner page's button instead, check
+   **Apply the code from the partner page's Register button**. Anyone who
+   opens the page can then see and use the code, so the panel warns you, and
+   warns again for capped codes and discounts of 50% or more. While the box is
+   checked and the code is usable, the button reads **Register with 25% off**
+   and the page asks search engines not to index it. Demo events never show
+   the code. Partner pages have no Register button once the event is closed or
+   when the event sells tickets on an external site.
 4. **Staff passes:** set the number here, or leave it blank to use the
    Community Partner level's default. The partner makes claim links for them
    in their portal.
 5. **Partner portal:** choose **Invite to portal** to email the primary
-   contact. The portal shows the partner's code and partner page link.
+   contact. The portal shows the partner's code and a link to share: the
+   partner page when its button applies the code, otherwise the registration
+   link.
 
 The benefit checklist and booth details stay on the partner's card in
 **Sponsorship → Sponsors**.

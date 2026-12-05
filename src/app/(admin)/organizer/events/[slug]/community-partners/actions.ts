@@ -28,6 +28,8 @@ import {
   PartnerDiscountLinkError,
   createMissingPartnerDiscountCodes,
   createPartnerDiscountCode,
+  eventSponsorCompanyName,
+  setPartnerCodePublished,
   setPartnerDiscountCode,
 } from '@/lib/partner-discount-code-server';
 import { slugify } from '@/lib/slug';
@@ -324,9 +326,10 @@ export async function setPartnerDiscountCodeAction(
       return { success: false, error: 'Community partner not found for this event.' };
     }
     await setPartnerDiscountCode(event.id, eventSponsorId, discountCodeId?.trim() || null);
+    const name = (await eventSponsorCompanyName(event.id, eventSponsorId)) ?? '';
     refresh(slug);
     revalidatePath(`/sponsor/${eventSponsorId}`);
-    refreshPartnerPages(slug, [{ eventSponsorId, name: '' }]);
+    refreshPartnerPages(slug, [{ eventSponsorId, name }]);
     return { success: true, id: eventSponsorId };
   } catch (error) {
     if (error instanceof PartnerDiscountLinkError) {
@@ -334,5 +337,35 @@ export async function setPartnerDiscountCodeAction(
     }
     log.error('setPartnerDiscountCodeAction failed:', error);
     return { success: false, error: 'Failed to update the partner discount code' };
+  }
+}
+
+/** Opt a partner in or out of putting its code in the partner page's Register link. */
+export async function setPartnerCodePublishedAction(
+  slug: string,
+  eventSponsorId: string,
+  publish: boolean
+): Promise<ActionResult> {
+  try {
+    await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!eventSponsorId) {
+      return { success: false, error: 'Community partner not found for this event.' };
+    }
+    const { companyName } = await setPartnerCodePublished(
+      event.id,
+      eventSponsorId,
+      publish === true
+    );
+    refresh(slug);
+    refreshPartnerPages(slug, [{ eventSponsorId, name: companyName }]);
+    return { success: true, id: eventSponsorId };
+  } catch (error) {
+    if (error instanceof PartnerDiscountLinkError) {
+      return { success: false, error: error.message };
+    }
+    log.error('setPartnerCodePublishedAction failed:', error);
+    return { success: false, error: 'Failed to update the partner page setting' };
   }
 }

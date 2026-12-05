@@ -11,9 +11,13 @@ import { listCommunityPartners } from '@/lib/community-partners';
 import {
   getPartnerPagePaths,
   listLinkableDiscountCodes,
-  loadPartnerDiscountCodeViews,
+  loadPartnerDiscountCodeDetails,
+  type PartnerDiscountCodeDetail,
 } from '@/lib/partner-discount-code-server';
-import { MASKED_DISCOUNT_CODE } from '@/lib/partner-discount-code';
+import {
+  MASKED_DISCOUNT_CODE,
+  type PartnerDiscountCodeView,
+} from '@/lib/partner-discount-code';
 import { getCompTicketUsageByEvent } from '@/lib/services/sponsorship-read';
 import CommunityPartnersManager from './community-partners-manager';
 import type { PartnerPassesView } from './partner-manage-panel';
@@ -53,36 +57,57 @@ export default async function CommunityPartnersPage({
       }))
     : await listLinkableDiscountCodes(event.id);
 
-  // Sponsor-style data for each partner's listing record.
+  // Sponsor-style data for each partner's listing record. Demo viewers get no
+  // customBenefits read, no code strings or usage, and pass counts at the
+  // level default only, matching the portal's demo preview.
+  const demo = access.mode === 'demo';
   const eventSponsorIds = partners
     .map((p) => p.eventSponsorId)
     .filter((id): id is string => Boolean(id));
   const [listingRows, usageBySponsor, pathMap] = await Promise.all([
-    prisma.eventSponsor.findMany({
-      where: { eventId: event.id, id: { in: eventSponsorIds } },
-      select: { id: true, customBenefits: true },
-    }),
+    demo
+      ? Promise.resolve([])
+      : prisma.eventSponsor.findMany({
+          where: { eventId: event.id, id: { in: eventSponsorIds } },
+          select: { id: true, customBenefits: true, publishCodeOnPartnerPage: true },
+        }),
     getCompTicketUsageByEvent(event.id),
     getPartnerPagePaths(event.id, event.slug),
   ]);
   const pagePaths = Object.fromEntries(pathMap);
-  // Demo viewers never get real code strings or usage, same as discountCodes above.
-  const codes =
-    access.mode === 'demo'
-      ? {}
-      : Object.fromEntries(await loadPartnerDiscountCodeViews(event.id, listingRows));
+  const details = demo
+    ? new Map<string, PartnerDiscountCodeDetail>()
+    : await loadPartnerDiscountCodeDetails(event.id, listingRows);
+  const codes: Record<string, PartnerDiscountCodeView> = {};
+  const publishWarnings: Record<string, string[]> = {};
+  for (const [id, detail] of details) {
+    codes[id] = detail.view;
+    publishWarnings[id] = detail.publishWarnings;
+  }
+  const publishCode: Record<string, boolean> = Object.fromEntries(
+    listingRows.map((row) => [row.id, row.publishCodeOnPartnerPage])
+  );
   const passes: Record<string, PartnerPassesView> = {};
   for (const id of eventSponsorIds) {
     const usage = usageBySponsor.get(id);
     if (!usage) continue;
-    passes[id] = {
-      allotment: usage.allotment,
-      claimed: usage.claimed,
-      used: usage.used,
-      remaining: usage.remaining,
-      tierTicketsIncluded: usage.tierTicketsIncluded,
-      overrideAllotment: usage.overrideAllotment,
-    };
+    passes[id] = demo
+      ? {
+          allotment: usage.tierTicketsIncluded,
+          claimed: 0,
+          used: 0,
+          remaining: usage.tierTicketsIncluded,
+          tierTicketsIncluded: usage.tierTicketsIncluded,
+          overrideAllotment: null,
+        }
+      : {
+          allotment: usage.allotment,
+          claimed: usage.claimed,
+          used: usage.used,
+          remaining: usage.remaining,
+          tierTicketsIncluded: usage.tierTicketsIncluded,
+          overrideAllotment: usage.overrideAllotment,
+        };
   }
 
   return (
@@ -95,6 +120,8 @@ export default async function CommunityPartnersPage({
       codes={codes}
       passes={passes}
       pagePaths={pagePaths}
+      publishCode={publishCode}
+      publishWarnings={publishWarnings}
     />
   );
 }

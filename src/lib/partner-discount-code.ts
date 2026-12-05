@@ -225,3 +225,63 @@ export function discountCodeParamError(
   if (normalizeDiscountCodeParam(value)) return null;
   return "The discount code in your link didn't work. Type your code below and apply it.";
 }
+
+export type PartnerRegisterCta = {
+  href: string;
+  label: string;
+  /** True when `href` carries the code, so the page must not be indexed. */
+  carriesCode: boolean;
+};
+
+/**
+ * The public partner page's Register button. Null when the page should not
+ * offer registration here (event closed, or tickets sold elsewhere). The code
+ * goes into the link only when the organizer opted this partner in and the
+ * code would be accepted right now; otherwise partners share it from the
+ * portal and the button is a plain Register link.
+ */
+export function partnerRegisterCta(input: {
+  eventSlug: string;
+  registrationOpen: boolean;
+  publishCode: boolean;
+  code: PartnerDiscountCodeView | null;
+}): PartnerRegisterCta | null {
+  if (!input.registrationOpen) return null;
+  const registerPath = `/events/${input.eventSlug}/register`;
+  const { code } = input;
+  if (input.publishCode && code?.isActive && !code.isMasked) {
+    return {
+      href: `${registerPath}?code=${encodeURIComponent(code.code)}`,
+      label: `Register with ${code.discountLabel}`,
+      carriesCode: true,
+    };
+  }
+  return { href: registerPath, label: "Register", carriesCode: false };
+}
+
+/** Percent at or above which a published code is called out as high-value. */
+export const HIGH_DISCOUNT_PERCENT = 50;
+
+/**
+ * What an organizer should know before putting a code on a public page. The
+ * first line always applies; capped and high-discount codes add a line each.
+ */
+export function partnerCodePublishWarnings(code: {
+  discountPercent: number | null;
+  maxUses: number | null;
+}): string[] {
+  const warnings = [
+    "Anyone who opens the partner page can see and use this code, not just the partner's members. Search engines are asked not to index the page, but links get shared.",
+  ];
+  if (code.maxUses != null) {
+    warnings.push(
+      `This code is capped at ${code.maxUses} use${code.maxUses === 1 ? "" : "s"}. People outside the partner's community can use them up first.`,
+    );
+  }
+  if (code.discountPercent != null && code.discountPercent >= HIGH_DISCOUNT_PERCENT) {
+    warnings.push(
+      `At ${code.discountPercent}% off, every registration through a leaked link costs real revenue.`,
+    );
+  }
+  return warnings;
+}

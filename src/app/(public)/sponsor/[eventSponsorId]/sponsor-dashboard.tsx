@@ -173,8 +173,10 @@ interface Props {
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
   partnerDiscount?: PartnerDiscountCodeView | null;
-  /** Public partner page that applies the code; null in demo preview. */
+  /** Public partner page, set only when it applies the code; null in demo preview. */
   partnerPagePath?: string | null;
+  /** Registration link carrying the code when the partner page does not apply it. */
+  registerLinkPath?: string | null;
 }
 
 const dollars = (cents: number) =>
@@ -192,6 +194,7 @@ export default function SponsorDashboard({
   ticketTypes,
   partnerDiscount = null,
   partnerPagePath = null,
+  registerLinkPath = null,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -287,7 +290,7 @@ export default function SponsorDashboard({
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
 
-      {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} partnerPagePath={partnerPagePath} /> : null}
+      {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} partnerPagePath={partnerPagePath} registerLinkPath={registerLinkPath} /> : null}
 
       {successChecklist ? (
         <div className="mt-8">

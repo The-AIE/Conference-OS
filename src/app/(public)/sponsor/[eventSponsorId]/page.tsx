@@ -69,6 +69,7 @@ export default async function SponsorshipDetailPage({
       eventId: true,
       sponsorId: true,
       customBenefits: true,
+      publishCodeOnPartnerPage: true,
       logoUrl: true,
       paid: true,
       event: {
@@ -363,12 +364,18 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
-  // The partner page applies the code for anyone who registers from it.
-  // Demo preview shows a masked code, so it gets no shareable link either.
+  // Share the partner page only when the organizer has it apply the code;
+  // otherwise share a registration link carrying it. Demo preview shows a
+  // masked code, so it gets neither.
+  const shareCode = partnerDiscount && !demoPreview;
   const partnerPagePath =
-    partnerDiscount && !demoPreview
+    shareCode && es.publishCodeOnPartnerPage
       ? ((await getPartnerPagePaths(es.event.id, es.event.slug)).get(es.id) ??
         `/events/${es.event.slug}/partners/${es.id}`)
+      : null;
+  const registerLinkPath =
+    shareCode && !partnerPagePath
+      ? `/events/${es.event.slug}/register?code=${encodeURIComponent(partnerDiscount.code)}`
       : null;
 
   // Client boundary: project only fields SponsorDashboard renders. Demo
@@ -469,6 +476,7 @@ export default async function SponsorshipDetailPage({
         successChecklist={successChecklist}
         partnerDiscount={partnerDiscount}
         partnerPagePath={partnerPagePath}
+        registerLinkPath={registerLinkPath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel

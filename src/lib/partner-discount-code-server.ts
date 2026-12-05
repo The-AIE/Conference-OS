@@ -29,6 +29,7 @@ import {
   PARTNER_DISCOUNT_CODE_KEY,
   mergePartnerDiscountCodeId,
   normalizeDiscountCodeParam,
+  partnerCodePublishWarnings,
   readPartnerDiscountCodeId,
   shapePartnerDiscountCode,
   suggestPartnerDiscountCode,
@@ -204,12 +205,28 @@ export async function loadPartnerDiscountCodeViews(
   eventSponsors: Array<{ id: string; customBenefits: unknown }>,
   opts: { now?: Date; maskCode?: boolean } = {},
 ): Promise<Map<string, PartnerDiscountCodeView>> {
+  const details = await loadPartnerDiscountCodeDetails(eventId, eventSponsors, opts);
+  return new Map([...details].map(([id, detail]) => [id, detail.view]));
+}
+
+export type PartnerDiscountCodeDetail = {
+  view: PartnerDiscountCodeView;
+  /** Shown to organizers before the code goes on the public partner page. */
+  publishWarnings: string[];
+};
+
+/** {@link loadPartnerDiscountCodeViews} plus the organizer's publish warnings. */
+export async function loadPartnerDiscountCodeDetails(
+  eventId: string,
+  eventSponsors: Array<{ id: string; customBenefits: unknown }>,
+  opts: { now?: Date; maskCode?: boolean } = {},
+): Promise<Map<string, PartnerDiscountCodeDetail>> {
   const codeIdBySponsor = new Map<string, string>();
   for (const es of eventSponsors) {
     const codeId = readPartnerDiscountCodeId(es.customBenefits);
     if (codeId) codeIdBySponsor.set(es.id, codeId);
   }
-  const views = new Map<string, PartnerDiscountCodeView>();
+  const views = new Map<string, PartnerDiscountCodeDetail>();
   if (codeIdBySponsor.size === 0) return views;
   const now = opts.now ?? new Date();
 
@@ -253,7 +270,9 @@ export async function loadPartnerDiscountCodeViews(
         timeZone: event?.timezone || "UTC",
       },
     );
-    if (view) views.set(eventSponsorId, view);
+    if (view) {
+      views.set(eventSponsorId, { view, publishWarnings: partnerCodePublishWarnings(code) });
+    }
   }
   return views;
 }
@@ -440,4 +459,44 @@ export async function createMissingPartnerDiscountCodes(input: {
     out.push({ name: partner.name, result });
   }
   return out;
+}
+
+/**
+ * Opt a community partner in or out of putting its code in the public partner
+ * page's Register link. Scoped to `eventId`; refuses non-community partners.
+ * Returns the partner's company name so callers can revalidate its page.
+ */
+export async function setPartnerCodePublished(
+  eventId: string,
+  eventSponsorId: string,
+  publish: boolean,
+): Promise<{ companyName: string }> {
+  const es = await prisma.eventSponsor.findFirst({
+    where: { id: eventSponsorId, eventId },
+    select: {
+      id: true,
+      tier: { select: { name: true, price: true, kind: true } },
+      sponsor: { select: { companyName: true } },
+    },
+  });
+  if (!es || !isCommunityPartnerTier(es.tier)) {
+    throw new PartnerDiscountLinkError("Community partner not found for this event.");
+  }
+  await prisma.eventSponsor.update({
+    where: { id: es.id },
+    data: { publishCodeOnPartnerPage: publish },
+  });
+  return { companyName: es.sponsor.companyName };
+}
+
+/** Company name of one EventSponsor in `eventId`, or null. */
+export async function eventSponsorCompanyName(
+  eventId: string,
+  eventSponsorId: string,
+): Promise<string | null> {
+  const es = await prisma.eventSponsor.findFirst({
+    where: { id: eventSponsorId, eventId },
+    select: { sponsor: { select: { companyName: true } } },
+  });
+  return es?.sponsor.companyName ?? null;
 }

@@ -20,7 +20,7 @@ import {
 } from '@/lib/partner-discount-code';
 import { setCompAllotmentOverrideAction } from '../sponsorship/actions';
 import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
-import { createPartnerCodeAction } from './actions';
+import { createPartnerCodeAction, setPartnerCodePublishedAction } from './actions';
 
 export type PartnerPassesView = {
   allotment: number;
@@ -45,6 +45,8 @@ export default function PartnerManagePanel({
   linked,
   passes,
   pagePath,
+  publishCode = false,
+  publishWarnings = [],
 }: {
   slug: string;
   partnerId: string;
@@ -55,6 +57,10 @@ export default function PartnerManagePanel({
   linked: boolean;
   passes: PartnerPassesView | null;
   pagePath: string | null;
+  /** The code goes in the public partner page's Register link. */
+  publishCode?: boolean;
+  /** Risks of publishing this code; the first always applies. */
+  publishWarnings?: string[];
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -106,6 +112,23 @@ export default function PartnerManagePanel({
     );
   };
 
+  const togglePublish = (next: boolean) => {
+    // Capped and high-discount codes get an explicit confirmation.
+    if (
+      next &&
+      publishWarnings.length > 1 &&
+      !window.confirm(`${publishWarnings.join('\n\n')}\n\nPut the code on the public page anyway?`)
+    ) {
+      return;
+    }
+    run(
+      () => setPartnerCodePublishedAction(slug, eventSponsorId, next),
+      next
+        ? 'The partner page now applies the code.'
+        : 'The partner page no longer shows the code.'
+    );
+  };
+
   return (
     <div className="grid gap-5 md:grid-cols-3">
       <section aria-label="Community code" className="space-y-2">
@@ -154,6 +177,35 @@ export default function PartnerManagePanel({
             >
               Create code
             </button>
+          </div>
+        )}
+        {code && (
+          <div className="space-y-1">
+            <label className="flex items-start gap-2 text-sm text-gray-200">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={publishCode}
+                disabled={isPending}
+                onChange={(e) => togglePublish(e.target.checked)}
+              />
+              <span>Apply the code from the partner page&apos;s Register button</span>
+            </label>
+            {publishCode ? (
+              <div
+                role="alert"
+                className="space-y-1 rounded-md border border-amber-700 bg-amber-950/40 px-2 py-1.5 text-xs text-amber-200"
+              >
+                {publishWarnings.map((warning) => (
+                  <p key={warning}>{warning}</p>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500">
+                Off: the page has a plain Register button and the partner shares the code
+                from their portal.
+              </p>
+            )}
           </div>
         )}
         {pagePath && (
