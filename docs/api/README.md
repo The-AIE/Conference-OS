@@ -31,6 +31,41 @@ doc and a handler disagree, **the handler wins** — fix the catalog.
 
 Full path list: [inventory.md](./inventory.md).
 
+## Verify the running commit on a self-hosted install
+
+Supply `SOURCE_COMMIT` with the full 40-character hexadecimal Git commit of the
+checkout used to build the app. Pass the same value to the server after restarting:
+
+```bash
+expected_commit="$(git rev-parse --verify 'HEAD^{commit}')"
+SOURCE_COMMIT="$expected_commit" npm run build
+SOURCE_COMMIT="$expected_commit" npm start
+```
+
+For a service manager or container, supply that fixed value in the restarted
+server's environment. `SOURCE_COMMIT` is read at runtime; setting it only for the
+build does not embed it in the artifact. Build from the intended clean checkout:
+this value is operator-supplied metadata, not an attestation of the running files.
+Do not use a branch name, abbreviated SHA, path, or `-dirty` suffix.
+
+After restarting, in another terminal set `expected_commit` to the exact value
+used for that build and verify the running server (replace the URL as needed):
+
+```bash
+curl -sS https://conference.example.org/api/status |
+  jq -e --arg expected "$expected_commit" '.commitSha == $expected'
+```
+
+`GET /api/status` returns the full commit in `commitSha` and its first seven
+characters in `version`, with `Cache-Control: no-store`. Site Admin → System
+shows the same commit and short version. No branch, path, or dirty-state metadata
+is added to the public payload. `VERCEL_GIT_COMMIT_SHA` takes precedence whenever
+set; `SOURCE_COMMIT` is used only when it is unset. Both accept exactly 40 hex
+characters (case preserved, no surrounding whitespace). If the selected value is
+empty or invalid, `commitSha` is `null` and `version` falls back to
+`npm_package_version`, or `null` if unavailable. An invalid Vercel value does not
+fall through to `SOURCE_COMMIT`. Package version alone cannot verify an upgrade.
+
 ## Quick start (v1 REST)
 
 1. Mint an API key in the organizer UI (or MCP `create_api_key`). Keys look like

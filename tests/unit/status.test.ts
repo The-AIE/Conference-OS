@@ -24,6 +24,7 @@ import {
 
 import { isResendConfigured } from "@/lib/resend";
 import { resendConfigCases } from "../fixtures/resend-config";
+import { statusCommitCases, vercelCommit } from "../fixtures/status-commit";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -40,7 +41,7 @@ const fullyConfiguredEnv: StatusEnv = {
   TWILIO_PHONE_NUMBER: "+15555550100",
   INNGEST_EVENT_KEY: "event_key",
   INNGEST_SIGNING_KEY: "sign_key",
-  VERCEL_GIT_COMMIT_SHA: "abcdef0123456789",
+  VERCEL_GIT_COMMIT_SHA: vercelCommit,
 };
 
 function component(
@@ -96,14 +97,14 @@ describe("config helpers", () => {
 describe("resolveDeploymentSnapshot (#1125)", () => {
   it("prefers short SHA version and surfaces full SHA, env, and ref", () => {
     const env: StatusEnv = {
-      VERCEL_GIT_COMMIT_SHA: "abcdef0123456789deadbeef",
+      VERCEL_GIT_COMMIT_SHA: vercelCommit,
       VERCEL_ENV: "production",
       VERCEL_GIT_COMMIT_REF: "release",
       npm_package_version: "0.1.19",
     };
     expect(resolveDeploymentSnapshot(env)).toEqual({
       version: "abcdef0",
-      commitSha: "abcdef0123456789deadbeef",
+      commitSha: vercelCommit,
       environment: "production",
       gitRef: "release",
     });
@@ -127,6 +128,21 @@ describe("resolveDeploymentSnapshot (#1125)", () => {
       environment: "local",
       gitRef: null,
     });
+  });
+});
+
+describe("shared status commit identity (#612)", () => {
+  it.each(statusCommitCases)("resolves $label consistently", async ({ env, commitSha, version }) => {
+    expect(resolveStatusVersion(env)).toBe(version);
+    expect(resolveDeploymentSnapshot(env)).toEqual({
+      version, commitSha, environment: "local", gitRef: null,
+    });
+    const report = await collectSystemStatus({
+      env,
+      pingDatabase: async () => {},
+      loadLatestHeartbeat: async () => null,
+    });
+    expect(report).toMatchObject({ version, commitSha });
   });
 });
 
