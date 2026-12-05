@@ -34,8 +34,7 @@ type SponsorSharingResult = {
 /**
  * The confirmation after a change, from the badge-scan state the server read
  * with the write, never from what this page showed when it loaded: the
- * attendee may have changed their badge-scan choice in another tab
- * (CodeRabbit r4685772576).
+ * attendee may have changed their badge-scan choice in another tab.
  */
 function withdrawnMessage(follows: boolean | undefined): string {
   const base = 'Consent withdrawn. Sponsors no longer receive your details without a badge scan.';

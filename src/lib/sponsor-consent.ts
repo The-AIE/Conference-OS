@@ -115,7 +115,7 @@ export function isActiveSponsorConsent(
  * rows when that is later. These writes hold the attendee's exclusive consent
  * lock, so grants and withdrawals are stamped in the order they happened even
  * when app instances' clocks differ, and a later grant always reads as later
- * than the withdrawal before it (CodeRabbit r4689993570).
+ * than the withdrawal before it.
  */
 export async function nextSponsorSharingTime(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
@@ -177,8 +177,8 @@ export function sponsorSharingAnswerSince(
  * (pickLatestConsentRow), so it is taken when the row is written, which in
  * every locked path is after the attendee's lock is held: the column default
  * would be the transaction's start, and a write that waited on the lock
- * would then look older than one written while it waited (Codex
- * r4686000825). Writers on different app instances still rely on their
+ * would then look older than one written while it waited. Writers on
+ * different app instances still rely on their
  * clocks agreeing to within the time between two of one attendee's choices.
  */
 async function sponsorSharingRowTime(
@@ -395,8 +395,7 @@ export async function latestBadgeScanChoiceTime(
  * badge-scan row when that is later. Every badge-scan write holds the
  * attendee's exclusive consent lock, so these stamps strictly increase per
  * attendee even when app instances' clocks differ or two writes land in the
- * same millisecond, and the newest row is always the latest choice
- * (CodeRabbit r4689764374).
+ * same millisecond, and the newest row is always the latest choice.
  */
 async function nextBadgeScanChoiceTime(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,

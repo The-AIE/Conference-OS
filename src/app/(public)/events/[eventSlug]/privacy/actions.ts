@@ -107,8 +107,7 @@ export async function grantSponsorDataSharingAction(
 
     // Holding the attendee's exclusive consent key until the grant commits,
     // so a registration refusal's locked re-read either sees this grant (and
-    // escalates to the event key) or this grant waits for the refusal
-    // (CodeRabbit r4685772593).
+    // escalates to the event key) or this grant waits for the refusal.
     const subject = { eventId: event.id, attendeeEmail: registration.email };
     await prisma.$transaction(
       async (tx) => {
@@ -132,7 +131,7 @@ export async function grantSponsorDataSharingAction(
     );
     // Read after the commit, never inside the write's transaction: a failed
     // read there would abort the transaction while the action reported
-    // success (CodeRabbit r4689764363).
+    // success.
     const badgeScansFollowSponsorSharing = await badgeScansFollow(prisma, subject);
 
     revalidatePath(`/events/${event.slug}/privacy`);
@@ -198,7 +197,7 @@ export async function withdrawSponsorDataSharingAction(
       { maxWait: 10_000, timeout: 45_000 }
     );
     // After the commit, so a failed read can't abort the withdrawal and still
-    // report success (CodeRabbit r4689764363).
+    // report success.
     const badgeScansFollowSponsorSharing = await badgeScansFollow(prisma, subject);
 
     revalidatePath(`/events/${event.slug}/privacy`);
@@ -251,7 +250,7 @@ export async function setBadgeScanSharingAction(
     // Both directions hold this attendee's exclusive consent lock: turning
     // off so no scan can disclose their details after it commits (see
     // lockBadgeScanChoice), and turning on so the two choices are written in
-    // lock order and the later one is stamped later (Codex r4686000825). The
+    // lock order and the later one is stamped later. The
     // export doesn't read this choice, so it never waits behind one.
     await prisma.$transaction(
       async (tx) => {

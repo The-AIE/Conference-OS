@@ -11,9 +11,8 @@ const log = createLogger('consent-event-name');
 /**
  * The event name consent evidence quotes. The registration or seat claim has
  * already committed when this runs, so a failed lookup falls back to generic
- * wording rather than skipping consent capture (#329, CodeRabbit review
- * 6051129517). Shared by the registration and group-claim actions (#329
- * r4691121297).
+ * wording rather than skipping consent capture (#329). Shared by the
+ * registration and group-claim actions.
  */
 export async function eventNameForConsent(eventId: string): Promise<string> {
   try {

@@ -183,8 +183,8 @@ async function captureBadgeScanChoiceAfterRegistration(
   if (typeof input.badgeScanOptOut !== 'boolean') return 'done';
   // A choice made after the submit stands over this opt-out. "After" is
   // judged against the attendee's latest badge-scan stamp read at the submit,
-  // never against any instance's clock (CodeRabbit r4689992633,
-  // r4690143370). With no reference, the opt-out is always recorded.
+  // never against any instance's clock. With no reference, the opt-out is
+  // always recorded.
   const choicesBefore = input.choicesBefore;
   const after = choiceBound(choicesBefore?.badgeScan);
   const choice = {
@@ -230,7 +230,7 @@ async function captureBadgeScanChoiceAfterRegistration(
       input,
       async (db) => {
         // Under the lock, the same rule as the retry: a privacy-page choice
-        // saved after the submit stands (CodeRabbit r4689764380).
+        // saved after the submit stands.
         if (after && badgeScanChoiceSince(await readSponsorConsentRows(db, input), after)) return;
         await recordBadgeScanSharingChoice(db, { ...choice, via: 'registration' });
       },
@@ -256,10 +256,10 @@ async function captureBadgeScanChoiceAfterRegistration(
               ? {}
               : { choicesBefore: choicesBefore.badgeScan ? choicesBefore.badgeScan.toISOString() : null }),
             // A grant made beside this opt-out waits for it: the retry
-            // records the grant once the opt-out lands (r4691119680), unless
+            // records the grant once the opt-out lands, unless
             // a sponsor-sharing answer stamped after the submit is on record
             // by then. The reference is the one read at the submit, before
-            // any write was tried (Codex r4696104292).
+            // any write was tried.
             ...(input.sponsorDataSharingConsent === true
               ? {
                   grantSponsorSharing: {
@@ -352,7 +352,7 @@ async function withAttendeeConsentLock<T>(
 /**
  * Whether a privacy-page withdrawal still stands: a grant was withdrawn, and
  * no grant was recorded after that. Later refusals (boxes left unchecked)
- * don't lift it (CodeRabbit r4685772583). A grant recorded after the
+ * don't lift it. A grant recorded after the
  * withdrawal could only come from the privacy page or a matched sign-in,
  * because this check blocks every other one, so it does lift it.
  */
@@ -366,8 +366,7 @@ export function sponsorWithdrawalInForce(
   );
   if (lastWithdrawal === 0) return false;
   // Only a grant that is still standing lifts it. A withdrawn grant never
-  // does, even when skewed clocks stamped it after its own withdrawal
-  // (CodeRabbit r4689764408).
+  // does, even when skewed clocks stamped it after its own withdrawal.
   return !sharing.some(
     (row) => row.granted && !row.withdrawnAt && row.createdAt.getTime() > lastWithdrawal
   );
@@ -401,8 +400,8 @@ export type SubmitConsentReference = {
  * registration that opts out: read when the form is submitted, before
  * anything is written, and passed to consent capture as choicesBefore. A
  * deferred sponsor-sharing grant is judged against the second, so an answer
- * on another form made while this one's writes were failing still stands
- * (Codex r4696104292). Undefined when there's no opt-out, no event yet, or
+ * on another form made while this one's writes were failing still stands.
+ * Undefined when there's no opt-out, no event yet, or
  * the read fails (capture then always records the opt-out, and a deferred
  * grant yields to any sponsor-sharing answer).
  *
@@ -410,13 +409,13 @@ export type SubmitConsentReference = {
  * badge-scan choice is stamped and written under that key exclusive, so a
  * privacy-page "share" still in flight commits before the read and counts as
  * earlier than this opt-out, and one that starts later waits for this brief
- * read and is stamped after it (#329 r4691120966). The actions call it only
+ * read and is stamped after it (#329). The actions call it only
  * after their bot check, and it refuses a missing event or a malformed email
  * before opening a transaction. Shared, not exclusive: it still runs before
  * the registration is validated, and an exclusive hold would let a script
  * posting someone's email stall that attendee's booth scans; shared holds
  * never block a scan, and PostgreSQL queues them behind a waiting writer so
- * they can't starve one (r4695586045). Short waits: a lock that can't be had
+ * they can't starve one. Short waits: a lock that can't be had
  * in time means no reference, which records the opt-out regardless.
  */
 export async function badgeScanReferenceAtSubmit(input: {
@@ -452,7 +451,7 @@ export async function badgeScanReferenceAtSubmit(input: {
  * Whether a badge-scan choice recorded after `since` stands over an opt-out
  * made at `since`. A "share" a registration form recorded (its box left
  * unchecked, the default) doesn't: a second registration must not cancel an
- * opt-out that is still waiting to be saved (CodeRabbit r4689764424). A
+ * opt-out that is still waiting to be saved. A
  * privacy-page choice does, and so does any later "Don't share".
  */
 export function badgeScanChoiceSince(
@@ -797,8 +796,8 @@ async function loadRetryHolder(job: LostBadgeScanOptOut) {
 /**
  * The retry's holder, re-read under the attendee's lock FOR SHARE, as a badge
  * scan does: a transfer that committed after loadRetryHolder's read is seen,
- * and one that starts now waits until this commits (CodeRabbit r4689764415,
- * r4697804109). Null while the badge still has the holder the job was queued
+ * and one that starts now waits until this commits. Null while the badge
+ * still has the holder the job was queued
  * for. With `requireActive` (the deferred grant), also 'registration-inactive'
  * once the registration no longer holds a ticket; the FOR SHARE row lock
  * keeps a cancellation or expiry sweep from committing until this does. An
@@ -966,8 +965,7 @@ export async function findOwnRegistrationForConsent(input: {
   // commits in between leaves an id whose row now holds someone else's
   // address. Take the newest eligible row still under one of the account's
   // verified emails, skipping any that moved, so a transferred newer row
-  // doesn't hide an older one that is still the attendee's (CodeRabbit
-  // r4689764435).
+  // doesn't hide an older one that is still the attendee's.
   const ownEmails = new Set(verified.map(normalizeConsentEmail));
   let remaining = ids;
   while (remaining.length > 0) {

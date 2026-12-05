@@ -267,8 +267,8 @@ export const BOOTH_AUTH_FAILURE = {
  * A badge QR carries only the registration's opaque `qrCode`; it never holds
  * a name or email. Shapes in use: cuid, `transfer_<nanoid>`, `eb:<barcode>`.
  * The Eventbrite importer stores any nonempty barcode after `eb:`, so a short
- * barcode makes a code under eight characters; the `eb:` form accepts those
- * (CodeRabbit r4684772440). The character class still refuses a vCard, an
+ * barcode makes a code under eight characters; the `eb:` form accepts those.
+ * The character class still refuses a vCard, an
  * email address or JSON.
  */
 const BADGE_CODE_SHAPE = /^(?:[A-Za-z0-9_:-]{8,128}|eb:[A-Za-z0-9_:-]{1,125})$/;
