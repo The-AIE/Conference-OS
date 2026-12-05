@@ -14,17 +14,22 @@ import { checkRepositoryMarkdownLinks, publicMarkdownFiles } from "./check-front
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
+const repositoryGit = (root, args, environment = process.env) => {
+  const env = { ...environment };
+  for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", env });
+};
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
-const trackedMarkdownFiles = (root) => execFileSync(
-  "git",
+const trackedMarkdownFiles = (root, env = process.env) => repositoryGit(
+  root,
   ["ls-files", "-z", "--", "*.md"],
-  { cwd: root, encoding: "utf8" },
+  env,
 ).split("\0").filter(Boolean).sort().map((path) => resolve(root, path));
-const retiredDocReferences = (root) => trackedMarkdownFiles(root).flatMap((path) =>
+const retiredDocReferences = (root, env = process.env) => trackedMarkdownFiles(root, env).flatMap((path) =>
   readFileSync(path, "utf8")
     .split("\n")
     .map((text, index) => ({ path: relative(root, path), line: index + 1, text }))
@@ -57,21 +62,35 @@ test("human documentation goals have unique, truthful destinations", () => {
 
 test("tracked Markdown inventory detects retired-document references outside docs", () => {
   const root = mkdtempSync(join(tmpdir(), "retired-doc-contract-"));
+  const victim = mkdtempSync(join(tmpdir(), "retired-doc-victim-"));
+  const victimGit = (...args) => repositoryGit(victim, args);
   try {
-    execFileSync("git", ["init", "--quiet"], { cwd: root });
+    victimGit("init", "--quiet");
+    mkdirSync(join(victim, "plugins", "example"), { recursive: true });
+    writeFileSync(join(victim, "plugins", "example", "README.md"), "victim repository\n");
+    const victimStatusBefore = victimGit("status", "--porcelain");
+
     mkdirSync(join(root, "plugins", "example"), { recursive: true });
     mkdirSync(join(root, "scratch"), { recursive: true });
     writeFileSync(join(root, "plugins", "example", "README.md"), "See FEATURES.md.\n");
     writeFileSync(join(root, "scratch", "untracked.md"), "See FEATURES.md.\n");
-    execFileSync("git", ["add", "--", "plugins/example/README.md"], { cwd: root });
+    const adversarialEnv = {
+      ...process.env,
+      GIT_DIR: join(victim, ".git"),
+      GIT_WORK_TREE: victim,
+    };
+    repositoryGit(root, ["init", "--quiet"], adversarialEnv);
+    repositoryGit(root, ["add", "--", "plugins/example/README.md"], adversarialEnv);
 
-    assert.deepEqual(retiredDocReferences(root), [{
+    assert.deepEqual(retiredDocReferences(root, adversarialEnv), [{
       path: "plugins/example/README.md",
       line: 1,
       text: "See FEATURES.md.",
     }]);
+    assert.equal(victimGit("status", "--porcelain"), victimStatusBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(victim, { recursive: true, force: true });
   }
 });
 
