@@ -37,10 +37,11 @@ export function parseStaffPassInput(
 ): { ok: true; value: number | null } | { ok: false; error: string } {
   const trimmed = text.trim();
   if (trimmed === '') return { ok: true, value: null };
-  if (!/^\d+$/.test(trimmed)) {
+  const value = Number(trimmed);
+  if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(value)) {
     return { ok: false, error: 'Staff passes must be a whole number, 0 or more.' };
   }
-  return { ok: true, value: Number(trimmed) };
+  return { ok: true, value };
 }
 
 const inputClass =

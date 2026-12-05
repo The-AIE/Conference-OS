@@ -33,9 +33,10 @@ describe('parseStaffPassInput', () => {
   it('accepts whole numbers, including 0', () => {
     expect(parseStaffPassInput('0')).toEqual({ ok: true, value: 0 });
     expect(parseStaffPassInput(' 12 ')).toEqual({ ok: true, value: 12 });
+    expect(parseStaffPassInput('9007199254740991')).toEqual({ ok: true, value: Number.MAX_SAFE_INTEGER });
   });
 
-  it.each(['2.5', '3.0', '1e2', '-1', '4 passes', 'abc', '0x10'])(
+  it.each(['2.5', '3.0', '1e2', '-1', '4 passes', 'abc', '0x10', '9007199254740992', '1'.repeat(400)])(
     'rejects %j instead of truncating it',
     (text) => {
       expect(parseStaffPassInput(text)).toEqual({
