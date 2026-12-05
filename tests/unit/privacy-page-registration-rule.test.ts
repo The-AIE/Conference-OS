@@ -63,11 +63,14 @@ describe("privacy page registration lookup", () => {
   it("applies the same status rule as the actions, and matches by the signed-in email only", async () => {
     await EventPrivacyPage({ params: Promise.resolve({ eventSlug: "example" }) });
 
-    // A registration the actions would refuse (say, cancelled) is never shown.
+    // A registration the actions would refuse (say, cancelled) is never shown,
+    // and neither is an unclaimed group seat, which carries the buyer's email
+    // until someone claims it.
     expect(mocks.registrationFindFirst).toHaveBeenCalledTimes(1);
     expect(mocks.registrationFindFirst.mock.calls[0][0].where).toEqual({
       id: { in: ["reg_1"] },
       status: { in: STATUSES },
+      NOT: { groupSeat: { is: { claimedAt: null } } },
     });
     // No account match: a registration linked to the account under another
     // email (a colleague's ticket) is never shown (#329 r4685401770).

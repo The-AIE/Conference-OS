@@ -303,8 +303,9 @@ async function captureBadgeScanChoiceAfterRegistration(
  * Whether another registration for this event, one a holder can manage
  * consent for, already carries this email: a holder this form's disclosure
  * never reached. An active one would have blocked the registration
- * (assertNoActiveRegistration), so this is mostly an unpaid or reserved seat,
- * or a holder from a transfer or an import.
+ * (assertNoActiveRegistration), so this is mostly an unpaid seat, or a holder
+ * from a transfer or an import. An unclaimed group seat is not a holder: it
+ * carries the buyer's email only until someone claims it.
  */
 async function otherConsentHolder(
   db: Prisma.TransactionClient | typeof prisma,
@@ -314,7 +315,7 @@ async function otherConsentHolder(
   const others = ids.filter((id) => id !== input.registrationId);
   if (others.length === 0) return false;
   const count = await db.registration.count({
-    where: { id: { in: others }, status: { in: [...CONSENT_SUBJECT_STATUSES] } },
+    where: { id: { in: others }, status: { in: [...CONSENT_SUBJECT_STATUSES] }, ...NOT_UNCLAIMED_GROUP_SEAT },
   });
   return count > 0;
 }
@@ -919,6 +920,16 @@ export async function loadEventSponsorTierScope(
  */
 const CONSENT_SUBJECT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED', 'CHECKED_IN'] as const;
 
+/**
+ * Leaves out unclaimed group-seat placeholders. One is created under the
+ * buyer's email as "Unclaimed Seat N" and takes the claimant's email only when
+ * claimed, so until then it is nobody's badge: not a holder the disclosure
+ * missed, and not the buyer's own registration to manage.
+ */
+const NOT_UNCLAIMED_GROUP_SEAT = {
+  NOT: { groupSeat: { is: { claimedAt: null } } },
+} satisfies Prisma.RegistrationWhereInput;
+
 /** The fields the privacy page and its actions need from a registration. */
 const CONSENT_REGISTRATION_SELECT = {
   id: true,
@@ -948,7 +959,7 @@ export async function findOwnRegistrationForConsent(input: {
 }) {
   // One status rule for the page and its actions, so the page never shows a
   // registration the actions would refuse, or the reverse.
-  const statusFilter = { status: { in: [...CONSENT_SUBJECT_STATUSES] } };
+  const statusFilter = { status: { in: [...CONSENT_SUBJECT_STATUSES] }, ...NOT_UNCLAIMED_GROUP_SEAT };
   const verified = actorVerifiedEmails(input.user);
   const ids = verified.length > 0 ? await findIdsByEmail('Registration', input.eventId, verified) : [];
   // The ids were matched by email in a separate read, so a transfer that

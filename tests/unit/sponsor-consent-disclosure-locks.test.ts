@@ -541,6 +541,22 @@ describe("consent recorded at registration", () => {
 
       expect(scanRows()).toEqual([expect.objectContaining({ granted: true })]);
     });
+
+    it("doesn't count an unclaimed group seat as another holder", async () => {
+      withOtherHolder();
+
+      await captureWithScanChoice(false, "reg_1");
+
+      const count = (client as unknown as { registration: { count: ReturnType<typeof vi.fn> } }).registration.count;
+      expect(count).toHaveBeenCalled();
+      for (const [args] of count.mock.calls) {
+        expect(args.where).toMatchObject({
+          id: { in: ["reg_other"] },
+          NOT: { groupSeat: { is: { claimedAt: null } } },
+        });
+      }
+    });
+
     it("doesn't turn another holder's sponsor-sharing grant into a badge-scan choice from an unverified form", async () => {
       // The grant on record under this email is the other holder's. Without a
       // matched sign-in, this form's default "share" must not become an

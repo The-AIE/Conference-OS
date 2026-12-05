@@ -141,7 +141,11 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(result).toMatchObject({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: { in: ["reg_1"] }, status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] } },
+        where: {
+          id: { in: ["reg_1"] },
+          status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] },
+          NOT: { groupSeat: { is: { claimedAt: null } } },
+        },
       })
     );
   });
@@ -155,7 +159,11 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(result).toMatchObject({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: { in: ["reg_1"] }, status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] } },
+        where: {
+          id: { in: ["reg_1"] },
+          status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] },
+          NOT: { groupSeat: { is: { claimedAt: null } } },
+        },
       })
     );
     expect(mocks.txConsentCreate).toHaveBeenCalledTimes(1);
