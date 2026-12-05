@@ -107,10 +107,11 @@ returns 200), but it means **any tenant whose database predates this
 refactor will lose its branding entirely on upgrade** until the identity
 row is (re)seeded.
 
-`scripts/seed-organization.ts` (`npm run seed:org`) is the demo seeder —
+`scripts/seed-organization.ts` (`npm run seed:org`) is a demo seeder —
 it is hardcoded to the AI Space Jam demo identity (`FEATURED_EVENT_SLUG =
-"ai-space-jam"`, Space Jam branding literals) and used by
-`conference-os-demo`. Running it for another install would write the wrong brand.
+"ai-space-jam"`, Space Jam branding literals) and was used by the historical
+`conference-os-demo` fixture. That map key is not the current served demo
+project. Running the seeder for another install would write the wrong brand.
 
 Before promotion, use an operator-reviewed, install-specific bootstrap for the
 Organization singleton. Supply tenant values from the private operator

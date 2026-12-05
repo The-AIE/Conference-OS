@@ -566,9 +566,11 @@ button and does not authorize production promotion.
 
 This panel is only for a configured install-map Vercel deployment with the
 required GitHub promotion token. It refuses downgrades, live-event freezes,
-and every update containing a `prisma/migrations` delta. Self-hosters and
-schema-changing releases must use the
+and every update containing a `prisma/migrations` delta. Self-hosters use the
 [self-hosted upgrade procedure](./self-hosting.md#upgrade-an-instance-you-run-yourself).
+Install-map or pinned-install operators handling a schema-changing release use
+the [operator git and migration path](../runbooks/pinned-install-promotion.md#promotion-runbook-operators--git)
+so pin promotion and production schema apply remain coordinated.
 
 1. Open **Site Admin → Updates** and read the installed and available revision.
 2. Review the release notes, database compatibility, rollback path, and current

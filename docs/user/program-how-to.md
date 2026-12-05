@@ -101,8 +101,9 @@ prepared.
 1. Open **Program → Schedule**.
 2. Confirm the event timezone, venue, rooms, and event dates.
 3. Create or import the schedulable sessions from accepted content. To create
-   one without a CFP proposal, choose **Add Session** and enter its title,
-   type, date, start/end time, room, and optional track and speakers.
+   one without a CFP proposal, choose **Add Session**. Title and start/end
+   date-times are required; session type has a default, while room, track, and
+   speakers are optional.
 4. Assign each session a start time, duration, room, track, and speakers.
 5. Use board and list views to find gaps, overlaps, unassigned rooms, and
    speaker conflicts.

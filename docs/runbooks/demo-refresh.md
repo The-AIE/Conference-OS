@@ -1,10 +1,16 @@
-# Runbook: isolated ConferenceOS demo refresh (#1061)
+# Historical runbook: isolated demo fixture maintenance (#1061)
 
-Use this runbook to provision or deliberately refresh the persistent demo
-shop window. The demo is a separate Vercel project (`conference-os-demo`)
-with its own Neon database. It must never use the canonical production
-endpoint or the canonical install's nonproduction preview pool. The public
-origin is the alias that project serves. It is not stored in this file.
+This runbook preserves the historical/operator-only maintenance procedure for
+the `conference-os-demo` install-map fixture. It is not the current served demo
+deployment. Under the owner-approved #325 topology, `dev.conferenceos.io` is
+served by `conference-os-vercel` from `release`, while
+`events.allthingsai.org` is an independent production install on
+`conference-os-ata`.
+
+Do not use these historical commands to deploy or rebind the served demo. The
+fixture's Neon identifiers remain documented because database-safety guards,
+seed/purge controls, and maintenance compatibility must continue to protect
+them.
 
 ## Safety boundaries
 
@@ -44,7 +50,7 @@ origin is the alias that project serves. It is not stored in this file.
   SEED_FORCE=1 npm run purge:demo -- --apply
   ```
 
-## One-time owner provisioning (completed 2026-08-05)
+## Historical provisioning record (completed 2026-08-05)
 
 This is an Owner control-plane step because it creates credentials and may
 affect Neon billing.
@@ -81,7 +87,10 @@ affect Neon billing.
 Stop if the demo endpoint equals Production or the default Preview endpoint.
 Do not deploy, migrate, or seed an ambiguous target.
 
-## Choose and deploy an exact revision
+## Historical fixture revision procedure
+
+Use this section only for explicitly authorized maintenance of the historical
+fixture, never to operate `dev.conferenceos.io`.
 
 1. Choose a commit that is already known good on ConferenceOS `main` after the
    intended Mercury merges **and that matches the migration set already applied

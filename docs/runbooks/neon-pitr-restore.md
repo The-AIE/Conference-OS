@@ -79,7 +79,8 @@ node scripts/neon-restore-drill.mjs
 
 What it does:
 
-1. Creates branch `pitr-drill-<UTC>` on **nonprod** from `main@<now−5m>`.
+1. Attempts to create branch `pitr-drill-<UTC>` on **nonprod** at
+   `<now−5m>` from the requested named parent.
 2. Waits until `current_state=ready`.
 3. Fetches a connection string; runs `SELECT 1` if `psql` is installed.
 4. Deletes the drill branch (pass `--keep` to inspect).
@@ -90,9 +91,14 @@ instance as described in the
 [self-hosting restore procedure](../user/self-hosting.md#restore-into-a-new-empty-database)
 to validate restored application data.
 
+The current script still passes the named parent and timestamp together to
+`neonctl branches create`. That CLI form is not a reliable PITR proof. PR #615
+tracks the script correction; until that change is merged, use the explicit
+parent-id sequence in Option 1 for a timestamped restore drill.
+
 What it **never** does:
 
-- Restore or rewrite production `main`.
+- Restore or rewrite the production parent branch.
 - Touch Vercel env vars.
 - Run against the production project id without `--allow-prod-branch` (and that flag
   still only creates a disposable **child** branch). An `example-` project id is refused.
@@ -135,7 +141,8 @@ required for the #90 gate.
 
 ### C. (Optional) Protect the production branch
 
-In Neon: mark production `main` as **protected** so casual resets are harder.
+In Neon: mark the configured production branch as **protected** so casual
+resets are harder.
 Does not replace the history window.
 
 ## Emergency restore (production) — human only
@@ -145,24 +152,49 @@ inspection** before rewriting production.
 
 ### Option 1 — Inspect history without rewriting prod (preferred first step)
 
-Record the intended recovery point in UTC with
-`date -u +%Y-%m-%dT%H:%M:%SZ` and complete the rehearsal within the project's
-history window (six hours on the documented Free plan). Install `neonctl`, run
-`neonctl auth`, and obtain the project id, parent branch, and database name from
-your own Neon project. The npm drill above still requires the maintainers'
-private inventory.
+Choose a UTC recovery point immediately before the damaging event. Use
+`date -u` only to display the current UTC time and the chosen earlier instant,
+then confirm their difference is within the project's configured history
+window (six hours on the documented Free plan). Install `neonctl` and `jq`, run
+`neonctl auth`, and obtain the explicit project id, selected named parent, and
+database name from your own Neon project. The npm drill above still requires
+the maintainers' private inventory.
 
 ```bash
-# Disposable child of production at a point in time (does NOT change main)
-# Set these from the intended Neon project; do not use example values.
+set -euo pipefail
+
+# Disposable child of the selected parent at a point in time.
+# Set every value from the intended Neon project; do not use example values.
 export NEON_PROJECT_ID='<project-id>'
+export PARENT_BRANCH_NAME='<selected-parent-branch-name>'
 export RECOVERY_POINT_UTC='<YYYY-MM-DDTHH:MM:SSZ>'
-export RECOVERY_BRANCH="recover-inspect-$(date -u +%Y%m%dT%H%MZ)"
+export RECOVERY_BRANCH='<new-disposable-child-branch-name>'
 export DATABASE_NAME='<database-name>'
+
+: "${NEON_PROJECT_ID:?set the explicit Neon project id}"
+: "${PARENT_BRANCH_NAME:?set the selected parent branch name}"
+: "${RECOVERY_POINT_UTC:?set a UTC instant before the damaging event}"
+: "${RECOVERY_BRANCH:?set the disposable child branch name}"
+: "${DATABASE_NAME:?set the database name}"
+
+date -u +%Y-%m-%dT%H:%M:%SZ
+date -u --date="$RECOVERY_POINT_UTC" +%Y-%m-%dT%H:%M:%SZ
+
+PARENT_BRANCH_JSON="$(neonctl branches get "$PARENT_BRANCH_NAME" \
+  --project-id "$NEON_PROJECT_ID" --output json)"
+PARENT_BRANCH_ID="$(printf '%s' "$PARENT_BRANCH_JSON" | jq -er \
+  --arg expected "$PARENT_BRANCH_NAME" \
+  '(.branch // .) | select(.name == $expected) | .id | select(type == "string" and length > 0)')"
+: "${PARENT_BRANCH_ID:?selected parent did not resolve to a non-empty id}"
+
 neonctl branches create \
   --project-id "$NEON_PROJECT_ID" \
   --name "$RECOVERY_BRANCH" \
-  --parent "main@$RECOVERY_POINT_UTC"
+  --parent "$PARENT_BRANCH_ID"
+
+neonctl branches restore "$RECOVERY_BRANCH" \
+  "$PARENT_BRANCH_ID@$RECOVERY_POINT_UTC" \
+  --project-id "$NEON_PROJECT_ID"
 
 neonctl connection-string "$RECOVERY_BRANCH" \
   --project-id "$NEON_PROJECT_ID" \
@@ -177,15 +209,18 @@ Query the inspect branch, confirm the data looks right, then either:
 
 Delete the inspect branch when done.
 
-### Option 2 — Restore production `main` in place (last resort)
+### Option 2 — Restore the selected production parent in place (last resort)
 
 This rewrites the production branch timeline. Preserve the bad head under a
 name first:
 
 ```bash
-neonctl branches restore main ^self@2026-07-20T18:00:00Z \
+export PRESERVE_BRANCH='<preserved-post-incident-branch-name>'
+: "${PRESERVE_BRANCH:?set a new branch name for the post-incident head}"
+neonctl branches restore "$PARENT_BRANCH_ID" \
+  "$PARENT_BRANCH_ID@$RECOVERY_POINT_UTC" \
   --project-id "$NEON_PROJECT_ID" \
-  --preserve-under-name "main_pre_restore_$(date -u +%Y%m%dT%H%MZ)"
+  --preserve-under-name "$PRESERVE_BRANCH"
 ```
 
 Then:
@@ -193,7 +228,7 @@ Then:
 1. Confirm app health on production URL.
 2. Confirm Vercel `DATABASE_URL` still targets the same endpoint (restore keeps
    the branch identity; connection strings usually stay valid — still re-check).
-3. Keep `main_pre_restore_*` until you are sure you do not need the post-incident
+3. Keep `$PRESERVE_BRANCH` until you are sure you do not need the post-incident
    head; then delete it.
 4. File an incident note: time of failure, restore point, who ran the command.
 
@@ -211,7 +246,7 @@ Rollback. That does **not** undo bad SQL or data deletes.
 - [ ] `npm run neon:restore-drill` exits 0 within the last 14 days; receipt saved.
 - [ ] Operator who will be on-call has run the drill once themselves.
 - [ ] This runbook bookmarked; Neon org access confirmed for on-call.
-- [ ] Know the difference between Option 1 (inspect branch) and Option 2 (restore main).
+- [ ] Know the difference between Option 1 (inspect branch) and Option 2 (restore the selected parent).
 
 ## Auth notes for agents / CI
 

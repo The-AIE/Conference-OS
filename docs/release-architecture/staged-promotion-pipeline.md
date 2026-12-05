@@ -42,13 +42,16 @@ upgrades.”
 | **Local** | Developer machine | Local or verified nonprod URL only | `npm run build` does **not** apply schema |
 | **Preview / PR** | Vercel Preview deployment per branch | `the nonproduction resource named in the committed install map` | Schema may apply via `scripts/build.mjs` + `migrate deploy` against **nonprod** |
 | **Staging (F-44)** | Named Preview / staging behavior (`NEXT_PUBLIC_APP_ENV`) | Same nonprod resource family | Isolated from Production credentials; remaining F-44 gaps: staging-safe payments/SMS, fuller journey coverage |
-| **Production** | `conference-os-vercel` production | Shared Production Neon (all events) | **One pin for all live events** |
+| **Canonical Production** | `conference-os-vercel` from `release`; serves the demo at `dev.conferenceos.io` | Canonical Production Neon | Canonical release pin |
+| **ATA Production** | Independent `conference-os-ata`; serves `events.allthingsai.org` | Independent install database | Uses its own pin/promotion path |
 
 ### Current infrastructure facts operators must remember
 
-1. **Production Branch = `release`** (verified 2026-07-27). Merging to `main` deploys an integration Preview; Production changes only when `release` advances.
+1. The canonical project's **Production Branch = `release`** (verified 2026-07-27). Merging to `main` deploys an integration Preview; canonical Production changes only when `release` advances.
 2. Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
-3. **Single shared prod DB** → “promote to site A only” is **impossible** until Phase B (separate deploy target + separate DB per ADR-001).
+3. An event sharing the canonical database cannot be promoted independently.
+   `conference-os-ata` is already a separate production install with its own
+   deployment and pin path.
 
 ---
 

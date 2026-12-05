@@ -182,13 +182,14 @@ when they disagree with `.env.example`, `.env.example` wins. Validate whatever
 you set with:
 
 ```bash
-set -a; . ./.env; set +a
-npm run bootstrap            # dev/preview rules
-npm run bootstrap -- --prod  # adds production rules (live key prefixes)
+node --env-file=.env --import tsx scripts/bootstrap.ts        # dev/preview rules
+node --env-file=.env --import tsx scripts/bootstrap.ts --prod # production rules
 ```
 
-`npm run bootstrap` reads the current process environment; unlike Next.js and
-the Prisma CLI, this bare script does not load `.env` itself.
+Do not source `.env` as shell code. At this head, `npm run bootstrap` validates
+the current process environment and does not load `.env` itself. The direct
+Node form above uses Node 22's dotenv parser and runs the same TypeScript entry
+point; it does not depend on a concurrent loader change being merged.
 
 ### Required to boot (level `required`)
 

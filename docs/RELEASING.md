@@ -6,7 +6,15 @@ and `release` branch. Self-hosters should use the
 
 Lightweight release process (the near-term / Phase A scope of #293). This
 document remains the authoritative runbook for cutting releases, hotfixes,
-freeze windows, and rollback on the single production deployment.
+freeze windows, and rollback on the canonical production deployment.
+
+For the owner-approved #325 topology, `release` serves the ConferenceOS demo at
+`dev.conferenceos.io` through Vercel project `conference-os-vercel`.
+`events.allthingsai.org` is an independent production installation on
+`conference-os-ata`; its pin and promotion procedure is separate. The
+install-map key `conference-os-demo` is retained only for historical/operator
+maintenance and database-safety compatibility, not as the current served demo
+Vercel project.
 
 **Release Manager (delivery control + promote/hotfix automation):**  
 [runbooks/release-manager-protocol.md](./runbooks/release-manager-protocol.md)  
