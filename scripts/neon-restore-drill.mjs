@@ -127,15 +127,39 @@ function neonctl(args, execFn = execFileSync) {
 }
 
 export function resolveParentBranch({ projectId, parent }, execFn = execFileSync) {
-  const raw = neonctl(
-    ["branches", "get", parent, "--project-id", projectId, "--output", "json"],
-    execFn,
-  );
-  const data = JSON.parse(raw);
-  const branch = data.branch ?? data;
+  let raw;
+  try {
+    raw = neonctl(
+      ["branches", "get", parent, "--project-id", projectId, "--output", "json"],
+      execFn,
+    );
+  } catch {
+    throw new Error("Neon parent branch lookup failed");
+  }
+
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error("Neon returned invalid JSON for parent branch lookup");
+  }
+  const branch =
+    data && typeof data === "object" && !Array.isArray(data)
+      ? (data.branch ?? data)
+      : null;
+  if (!branch || typeof branch !== "object" || Array.isArray(branch)) {
+    throw new Error("Neon returned no branch id for parent lookup");
+  }
   const id = branch.id ?? branch.branch_id;
-  if (!id) {
-    throw new Error(`Neon returned no branch id for parent ${parent}`);
+  if (typeof id !== "string" || id.trim() === "") {
+    throw new Error("Neon returned no branch id for parent lookup");
+  }
+  const returnedProjectId = branch.project_id ?? data.project_id;
+  if (returnedProjectId != null && returnedProjectId !== projectId) {
+    throw new Error("Neon parent lookup returned a branch from a different project");
+  }
+  if (parent !== id && branch.name !== parent) {
+    throw new Error("Neon parent lookup returned a different branch name");
   }
   return { id, name: branch.name ?? parent, raw: branch };
 }
@@ -327,8 +351,8 @@ export async function runDrill(opts, deps = {}) {
   receipt.steps.push({ step: "created", id: created.id, name: created.name });
 
   const branchRef = created.id ?? created.name ?? name;
-  const shouldDelete = !opts.keep;
   let failure = null;
+  let restoreSucceeded = false;
 
   try {
     restorePitrBranch(
@@ -340,6 +364,7 @@ export async function runDrill(opts, deps = {}) {
       },
       execFn,
     );
+    restoreSucceeded = true;
     receipt.steps.push({
       step: "restored",
       parentId: resolvedParent.id,
@@ -382,8 +407,9 @@ export async function runDrill(opts, deps = {}) {
     });
   }
 
-  // Always clean up the disposable branch unless --keep (including after
-  // wait/connect failures so failed drills do not orphan pitr-drill-* branches).
+  // --keep applies only after the timestamp restore succeeds. A failed restore
+  // leaves the newly created child at parent head, so it must always be deleted.
+  const shouldDelete = !opts.keep || !restoreSucceeded;
   if (shouldDelete) {
     try {
       deleteBranch(

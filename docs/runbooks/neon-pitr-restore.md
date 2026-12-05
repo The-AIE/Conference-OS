@@ -135,12 +135,19 @@ inspection** before rewriting production.
 ### Option 1 — Inspect history without rewriting prod (preferred first step)
 
 ```bash
+set -euo pipefail
+
 # Disposable child of production at a point in time (does NOT change main)
 # NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
 # Do not pass an example- sentinel. The drill and these commands refuse it.
+: "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the canonical production project id}"
 RECOVERY_BRANCH="recover-inspect-$(date -u +%Y%m%dT%H%MZ)"
 PARENT_BRANCH_ID="$(neonctl branches get main \
   --project-id "$NEON_PROJECT_ID" --output json | jq -er '.branch.id // .id')"
+if [[ -z "$PARENT_BRANCH_ID" ]]; then
+  echo "Parent branch lookup returned an empty id; refusing recovery branch creation." >&2
+  exit 1
+fi
 
 neonctl branches create \
   --project-id "$NEON_PROJECT_ID" \
@@ -155,6 +162,13 @@ neonctl connection-string "$RECOVERY_BRANCH" \
   --project-id "$NEON_PROJECT_ID" \
   --database-name neondb --pooled
 ```
+
+The fail-fast shell mode prevents the connection-string command from running
+unless the restore succeeds. If `branches create` succeeds but `branches
+restore` fails, the child remains at the parent branch head. Because this
+manual sequence has no automatic cleanup, delete that child with `neonctl
+branches delete "$RECOVERY_BRANCH" --project-id "$NEON_PROJECT_ID"` before
+retrying.
 
 Query the inspect branch, confirm the data looks right, then either:
 

@@ -367,3 +367,182 @@ test("runDrill deletes the created branch when timestamp restore fails", async (
   const deleteCall = calls.find((call) => call[1] === "branches" && call[2] === "delete");
   assert.deepEqual(deleteCall?.slice(0, 4), ["neonctl", "branches", "delete", "br-partial"]);
 });
+
+test("runDrill deletes the created branch when restore fails despite --keep", async () => {
+  const calls = [];
+  const execFn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "branches" && args[1] === "get") {
+      return JSON.stringify({
+        branch: {
+          id: "br-parent-release",
+          name: "release-candidate",
+          project_id: NONPROD_PROJECT_ID(),
+        },
+      });
+    }
+    if (args[0] === "branches" && args[1] === "create") {
+      return JSON.stringify({ branch: { id: "br-partial-keep", name: "pitr-drill-partial" } });
+    }
+    if (args[0] === "branches" && args[1] === "restore") {
+      throw new Error("timestamp is outside history window");
+    }
+    if (args[0] === "branches" && args[1] === "delete") {
+      return JSON.stringify({ branch: { id: "br-partial-keep" } });
+    }
+    throw new Error(`unexpected: ${cmd} ${args.join(" ")}`);
+  };
+
+  await assert.rejects(
+    () =>
+      runDrill(
+        {
+          projectId: NONPROD_PROJECT_ID(),
+          parent: "release-candidate",
+          minutesAgo: 15,
+          keep: true,
+          allowProdBranch: false,
+          skipConnect: true,
+        },
+        {
+          execFn,
+          sleepFn: () => {},
+          now: new Date("2026-07-23T12:00:00.000Z"),
+        },
+      ),
+    /timestamp is outside history window/,
+  );
+
+  const deleteCall = calls.find((call) => call[1] === "branches" && call[2] === "delete");
+  assert.deepEqual(deleteCall?.slice(0, 4), ["neonctl", "branches", "delete", "br-partial-keep"]);
+  assert.equal(calls.some((call) => call.includes("connection-string")), false);
+});
+
+test("runDrill keeps a verified child after successful restore with --keep", async () => {
+  const calls = [];
+  const execFn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "branches" && args[1] === "get" && args[2] === "main") {
+      return JSON.stringify({
+        branch: { id: "br-parent-main", name: "main", project_id: NONPROD_PROJECT_ID() },
+      });
+    }
+    if (args[0] === "branches" && args[1] === "create") {
+      return JSON.stringify({ branch: { id: "br-kept", name: "pitr-drill-kept" } });
+    }
+    if (args[0] === "branches" && args[1] === "restore") {
+      return JSON.stringify({ branch: { id: "br-kept", name: "pitr-drill-kept" } });
+    }
+    if (args[0] === "branches" && args[1] === "get") {
+      return JSON.stringify({
+        branch: { id: "br-kept", name: "pitr-drill-kept", current_state: "ready" },
+      });
+    }
+    throw new Error(`unexpected: ${cmd} ${args.join(" ")}`);
+  };
+
+  const receipt = await runDrill(
+    {
+      projectId: NONPROD_PROJECT_ID(),
+      parent: "main",
+      minutesAgo: 5,
+      keep: true,
+      allowProdBranch: false,
+      skipConnect: true,
+    },
+    {
+      execFn,
+      sleepFn: () => {},
+      now: new Date("2026-07-23T12:00:00.000Z"),
+    },
+  );
+
+  assert.equal(receipt.ok, true);
+  assert.ok(receipt.steps.some((step) => step.step === "restored"));
+  assert.ok(receipt.steps.some((step) => step.step === "ready"));
+  assert.deepEqual(receipt.steps.find((step) => step.step === "kept"), {
+    step: "kept",
+    branch: "br-kept",
+  });
+  assert.equal(calls.some((call) => call.includes("delete")), false);
+});
+
+for (const lookupCase of [
+  {
+    name: "lookup failure",
+    response: () => {
+      throw new Error("sensitive lookup payload");
+    },
+    error: /parent branch lookup failed/,
+    absent: "sensitive lookup payload",
+  },
+  {
+    name: "malformed JSON",
+    response: () => "not-json-sensitive-payload",
+    error: /invalid JSON/,
+    absent: "sensitive-payload",
+  },
+  {
+    name: "missing id",
+    response: () => JSON.stringify({
+      branch: { name: "release-candidate", project_id: NONPROD_PROJECT_ID() },
+    }),
+    error: /no branch id/,
+  },
+  {
+    name: "project mismatch",
+    response: () => JSON.stringify({
+      branch: { id: "br-wrong-project", name: "release-candidate", project_id: "project-other" },
+    }),
+    error: /different project/,
+    absent: "project-other",
+  },
+  {
+    name: "name mismatch",
+    response: () => JSON.stringify({
+      branch: { id: "br-wrong-name", name: "main", project_id: NONPROD_PROJECT_ID() },
+    }),
+    error: /different branch name/,
+    absent: "main",
+  },
+]) {
+  test(`runDrill rejects parent ${lookupCase.name} before branch creation`, async () => {
+    const calls = [];
+    const execFn = (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if (args[0] === "branches" && args[1] === "get") {
+        return lookupCase.response();
+      }
+      throw new Error(`unexpected mutation: ${cmd} ${args.join(" ")}`);
+    };
+
+    let failure;
+    try {
+      await runDrill(
+        {
+          projectId: NONPROD_PROJECT_ID(),
+          parent: "release-candidate",
+          minutesAgo: 15,
+          keep: false,
+          allowProdBranch: false,
+          skipConnect: true,
+        },
+        {
+          execFn,
+          sleepFn: () => {},
+          now: new Date("2026-07-23T12:00:00.000Z"),
+        },
+      );
+    } catch (err) {
+      failure = err;
+    }
+
+    assert.ok(failure instanceof Error);
+    assert.match(failure.message, lookupCase.error);
+    if (lookupCase.absent) assert.equal(failure.message.includes(lookupCase.absent), false);
+    assert.equal(
+      calls.some((call) => call[1] === "branches" && call[2] === "create"),
+      false,
+    );
+  });
+}
