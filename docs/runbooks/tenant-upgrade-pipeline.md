@@ -1,5 +1,9 @@
 # Tenant upgrade pipeline (rehearsal + promote scaffolding)
 
+Audience: maintainers/operators of install-map Vercel and Neon deployments.
+Self-hosters should use the
+[self-hosted upgrade procedure](../user/self-hosting.md#upgrade-an-instance-you-run-yourself).
+
 **Issue:** #1090  
 **Implements:** #462 staged promotion pipeline, #464 version pin surface  
 **ADR:** [ADR-001](../adr/001-core-as-versioned-dependency.md) (#1037)  

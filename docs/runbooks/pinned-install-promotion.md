@@ -1,5 +1,9 @@
 # Pinned-install promotion (design point + runbook)
 
+Audience: maintainers/operators of install-map Vercel deployments and pin
+branches. Self-hosters should use the
+[self-hosted upgrade procedure](../user/self-hosting.md#upgrade-an-instance-you-run-yourself).
+
 ConferenceOS customer installs are **pinned, not continuously deployed**. This
 is a deliberate design point, confirmed by the Owner on 2026-08-06: mainline
 development must never change what a live customer install serves. Each install
@@ -41,7 +45,7 @@ fictional template for forks. The example pinned entry uses
 
 Site admins who should not need git use the in-app **Updates** panel:
 
-1. Open **Administration → Updates** (`/organizer/admin/updates`) on the
+1. Open **Site Admin → Updates** (`/organizer/admin/updates`) on the
    install (`https://<install-public-origin>/organizer/admin/updates`).
 2. The page shows the **running version** (build SHA + date, same identity as
    `/api/status`), the **blessed release** tip, skew age, and a short changelog.

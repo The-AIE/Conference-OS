@@ -6,7 +6,11 @@ Its `installs[project].neon` fields are the database target lookups used below.
 Verify current hosting identity through the provider; this document does not
 override provider bindings.
 
-For a first deployment, start with [`user/self-hosting.md`](./user/self-hosting.md). For release promotion and rollback, use [`RELEASING.md`](./RELEASING.md). The environment-variable contract is [`.env.example`](../.env.example), backed by `scripts/bootstrap.ts`.
+For a first deployment or an upgrade you operate yourself, start with
+[`user/self-hosting.md`](./user/self-hosting.md). [`RELEASING.md`](./RELEASING.md)
+is the maintainer-only Vercel/release-branch promotion and rollback path. The
+environment-variable contract is [`.env.example`](../.env.example), backed by
+`scripts/bootstrap.ts`.
 ## Runtime requirements
 Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Every deployed environment, including Vercel Preview, refuses to start without signing material. Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`. Production requires a valid `SECRETS_ENCRYPTION_KEY`. See the [field-encryption key rules](./runbooks/field-encryption.md#key-material).
 Optional integrations are enabled only when their documented variables are present. The application must still start when an optional provider is not configured. Use a PostgreSQL 16 database that you control; for serverless deployments, use its pooled connection URL. Never put a production connection string in a local `.env` or Preview environment.

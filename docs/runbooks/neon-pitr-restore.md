@@ -5,6 +5,12 @@ verifying backup readiness. ConferenceOS production data lives on Neon Postgres;
 there is no separate application-level backup. Recovery is **Neon instant
 restore** (point-in-time history + branch restore).
 
+This runbook's npm commands use the maintainers' private install inventory.
+Self-hosters using plain PostgreSQL should follow the
+[pg_dump/pg_restore procedure](../user/self-hosting.md#back-up-plain-postgresql).
+Owners of a separate Neon project can use the direct `neonctl` commands below
+with their own project and branch identifiers.
+
 Related: [production-setup.md](./production-setup.md), [RELEASING.md](../RELEASING.md)
 freeze window, backlog I-5 / GitHub #90.
 
@@ -78,6 +84,12 @@ What it does:
 3. Fetches a connection string; runs `SELECT 1` if `psql` is installed.
 4. Deletes the drill branch (pass `--keep` to inspect).
 
+This proves that branch creation and connection health work; it is not a full
+application-data restore. Use `--keep`, then start a separate application
+instance as described in the
+[self-hosting restore procedure](../user/self-hosting.md#restore-into-a-new-empty-database)
+to validate restored application data.
+
 What it **never** does:
 
 - Restore or rewrite production `main`.
@@ -133,23 +145,34 @@ inspection** before rewriting production.
 
 ### Option 1 — Inspect history without rewriting prod (preferred first step)
 
+Record the intended recovery point in UTC with
+`date -u +%Y-%m-%dT%H:%M:%SZ` and complete the rehearsal within the project's
+history window (six hours on the documented Free plan). Install `neonctl`, run
+`neonctl auth`, and obtain the project id, parent branch, and database name from
+your own Neon project. The npm drill above still requires the maintainers'
+private inventory.
+
 ```bash
 # Disposable child of production at a point in time (does NOT change main)
-# NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
-# Do not pass an example- sentinel. The drill and these commands refuse it.
+# Set these from the intended Neon project; do not use example values.
+export NEON_PROJECT_ID='<project-id>'
+export RECOVERY_POINT_UTC='<YYYY-MM-DDTHH:MM:SSZ>'
+export RECOVERY_BRANCH="recover-inspect-$(date -u +%Y%m%dT%H%MZ)"
+export DATABASE_NAME='<database-name>'
 neonctl branches create \
   --project-id "$NEON_PROJECT_ID" \
-  --name recover-inspect-$(date -u +%Y%m%dT%H%MZ) \
-  --parent "main@2026-07-20T18:00:00Z"
+  --name "$RECOVERY_BRANCH" \
+  --parent "main@$RECOVERY_POINT_UTC"
 
-neonctl connection-string recover-inspect-… \
+neonctl connection-string "$RECOVERY_BRANCH" \
   --project-id "$NEON_PROJECT_ID" \
-  --database-name neondb --pooled
+  --database-name "$DATABASE_NAME" --pooled
 ```
 
 Query the inspect branch, confirm the data looks right, then either:
 
-- Point a **temporary** Vercel Preview at it for app-level validation, or
+- Start a [separate app instance](../user/self-hosting.md#restore-into-a-new-empty-database)
+  against it for app-level validation, or
 - Proceed to Option 2 to restore production in place.
 
 Delete the inspect branch when done.

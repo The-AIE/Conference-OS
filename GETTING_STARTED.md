@@ -1,9 +1,12 @@
 # Getting Started with Conference OS
 
-> ## ⚠️ Stale — setup contract may lag the code
->
-> This guide is useful for local setup, but it is **not** the environment or
-> architecture source of truth. When it disagrees with the code, the code wins.
+## Setup contract
+
+This guide is the local first-event walkthrough. The environment contract is
+`.env.example` plus `scripts/bootstrap.ts`; the self-hosted production,
+upgrade, and restore procedures are in the
+[self-hosting guide](./docs/user/self-hosting.md). When prose and code disagree,
+the code wins.
 >
 > Known drift patterns (check before trusting a claim here):
 > - Environment levels and variable names must match `.env.example` and the
@@ -30,11 +33,11 @@ Conference OS is a full-stack, open source conference management platform, licen
 - **npm** (included with Node.js)
 - Accounts for third-party services (see below)
 
-## Accounts You'll Need
+## Accounts and services
 
 Conference OS integrates with several services. Here's every account organized by priority.
 
-### Required (App Won't Run Without These)
+### Database option for this walkthrough
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
 |---------|---------|---------|------------|------|
@@ -140,7 +143,7 @@ openssl rand -base64 32   # Use for SECRETS_ENCRYPTION_KEY
 ```bash
 git clone https://github.com/The-AIE/conference-os.git
 cd conference-os
-npm install
+npm ci
 ```
 
 `postinstall` runs `prisma generate` and installs the repo's git hooks
@@ -157,7 +160,8 @@ host must contain `-pooler` and the URL must carry `sslmode=require`:
 postgresql://user:password@ep-xxx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require
 ```
 
-Any Postgres 15+ instance will work for local development, but Preview,
+PostgreSQL 16 is the version exercised by CI and documented for self-hosting.
+Other supported PostgreSQL deployments may work, but Preview,
 Development, and Production all run on Neon, and the operational runbooks assume
 it. Never point a local `.env` at the Production database: `npm run seed`
 **deletes data** in every table it touches. The seed runs against `localhost`
@@ -178,9 +182,13 @@ when they disagree with `.env.example`, `.env.example` wins. Validate whatever
 you set with:
 
 ```bash
+set -a; . ./.env; set +a
 npm run bootstrap            # dev/preview rules
 npm run bootstrap -- --prod  # adds production rules (live key prefixes)
 ```
+
+`npm run bootstrap` reads the current process environment; unlike Next.js and
+the Prisma CLI, this bare script does not load `.env` itself.
 
 ### Required to boot (level `required`)
 
@@ -340,7 +348,8 @@ Before publishing, create at least one ticket type:
 1. Go to **Event Settings > Tickets**
 2. Add a ticket type:
    - **Name**: e.g., "General Admission", "VIP", "Student"
-   - **Price**: in cents (e.g., 29900 = $299.00)
+   - **Price**: in dollars (for example, 299 = $299.00). For a provider-free
+     rehearsal, use 0.
    - **Quantity**: total available
 3. Optionally add discount codes with percentage or fixed-amount discounts
 
@@ -354,7 +363,12 @@ Before publishing, create at least one ticket type:
    - **Scholarship Open** — enables scholarship applications
 4. Save changes
 
-Your event is now live at `http://localhost:3111/[your-slug]`.
+Your event is now live at `http://localhost:3111/events/[your-slug]`.
+
+With a free ticket and no Stripe or Resend keys, a registration is confirmed
+immediately and no email is sent. This is the simplest synthetic registration
+for the walkthrough. Stripe configuration below is required only for paid
+tickets.
 
 ## 10. Set Up Stripe Webhooks (Required for Payments)
 

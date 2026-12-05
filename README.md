@@ -79,6 +79,10 @@ Open http://localhost:3111.
 
 ## Deploy
 
+[Getting started](GETTING_STARTED.md) covers a local first event. For an
+installation you operate yourself, including upgrades and restores, use the
+[self-hosting guide](docs/user/self-hosting.md).
+
 [Deployment](docs/DEPLOYMENT.md) is the operator document. A push to
 `main` deploys the Integration Preview on Vercel. Production tracks
 the `release` branch. Setup steps, including environment keys, are in
@@ -86,6 +90,8 @@ the `release` branch. Setup steps, including environment keys, are in
 
 ## Project docs
 
+- [Getting started](GETTING_STARTED.md)
+- [Self-hosting](docs/user/self-hosting.md)
 - [Architecture](ARCHITECTURE.md) — stack, request path, authorization, payments, jobs, tests
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)

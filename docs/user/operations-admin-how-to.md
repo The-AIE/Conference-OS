@@ -564,6 +564,12 @@ button and does not authorize production promotion.
 
 ## Apply a controlled application update
 
+This panel is only for a configured install-map Vercel deployment with the
+required GitHub promotion token. It refuses downgrades, live-event freezes,
+and every update containing a `prisma/migrations` delta. Self-hosters and
+schema-changing releases must use the
+[self-hosted upgrade procedure](./self-hosting.md#upgrade-an-instance-you-run-yourself).
+
 1. Open **Site Admin → Updates** and read the installed and available revision.
 2. Review the release notes, database compatibility, rollback path, and current
    event freeze window.

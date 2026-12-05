@@ -11,7 +11,8 @@ and the production runbook remains
 The bootstrap contract requires:
 
 - `DATABASE_URL` for an isolated PostgreSQL database; and
-- `NEXT_PUBLIC_APP_URL` for the installation's canonical HTTPS origin.
+- `NEXT_PUBLIC_APP_URL` for the installation's HTTPS origin in production, or
+  `http://localhost:3111` for local use.
 
 Protected pages require valid Clerk configuration. In production,
 `SECRETS_ENCRYPTION_KEY` and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` are hard boot requirements. This includes self-hosted `NODE_ENV=production`; preview requires the same signing configuration as production. Exact Vercel preview/development retain optional encryption keys unless `NEXT_PUBLIC_APP_ENV=production`. Generate separate random keys with `openssl rand -base64 32`. Preserve the encryption key with recoverable backups. Missing signing material stops Node boot and capability issuance; `CONFIRMATION_TOKEN_SECRET` and `EVENT_ACCESS_SECRET` optionally override NEXTAUTH_SECRET, then CLERK_SECRET_KEY. `COMM_PREFERENCE_TOKEN_SECRET` falls back only to CLERK_SECRET_KEY; without either, preference tokens are disabled.
@@ -32,16 +33,18 @@ Keep the original key when restoring encrypted data.
 
 ## Install locally
 
-1. Use the repository-supported Node.js version.
-2. Create a PostgreSQL database that is isolated from Preview and production.
-3. Copy the documented environment template and set only local values.
-4. Run `npm ci`.
-5. Run `npx prisma generate`.
-6. Apply committed migrations using the repository's approved local procedure.
-7. Optionally run `npm run seed:demo` only against the isolated local database.
+1. Install Node.js 22 and create a PostgreSQL 16 database that is isolated from
+   Preview and production.
+2. Run `npm ci`.
+3. Copy `.env.example` to `.env` and set `DATABASE_URL` and
+   `NEXT_PUBLIC_APP_URL=http://localhost:3111`. Add Clerk test keys for
+   organizer sign-in.
+4. Run `npx prisma generate`.
+5. Run `npx prisma migrate deploy` to apply the committed migrations.
+6. Optionally run `npm run seed:demo` only against the isolated local database.
    If that database is not on `localhost`, stamp it first while it is still
    empty (see [Seeding a database you control](#seeding-a-database-you-control)).
-8. Run `npm run dev` and open `http://localhost:3111`.
+7. Run `npm run dev` and open `http://localhost:3111`.
 
 Demo Mode can be opened with `/?demo=1` when the database contains a demo-mode
 event. It provides fictional, read-only role previews and is useful for
@@ -337,12 +340,159 @@ hosted application, not only the deployment status. A green build does not
 prove that domains, migrations, icons, authentication, webhooks, or external
 providers work end to end.
 
+### Back up plain PostgreSQL
+
+Use placeholders in your shell; never put a database URL in documentation or
+source control. Record a UTC recovery point immediately before the upgrade and
+keep it with the dump and candidate revision:
+
+```bash
+export SOURCE_DATABASE_URL='<source-postgresql-url>'
+export BACKUP_FILE='<absolute-path-to-backup.dump>'
+date -u +%Y-%m-%dT%H:%M:%SZ
+pg_dump --format=custom --file="$BACKUP_FILE" "$SOURCE_DATABASE_URL"
+pg_restore --list "$BACKUP_FILE"
+```
+
+`pg_dump` captures the selected database, including its schema, data,
+extension declarations, and `_prisma_migrations`; it does not create
+cluster-level login roles. Record the source extensions and arrange for the
+same extensions and referenced owner/grant roles on the restore server:
+
+```bash
+psql "$SOURCE_DATABASE_URL" --command='SELECT extname, extversion FROM pg_extension ORDER BY extname;'
+```
+
+### Restore into a new empty database
+
+Create a separate, empty database through your PostgreSQL provider or DBA. Do
+not point the source app at it and do not run Prisma migrations before the
+restore. Set its URL, confirm it is empty, then restore:
+
+```bash
+export RESTORE_DATABASE_URL='<new-empty-postgresql-database-url>'
+psql "$RESTORE_DATABASE_URL" --command='SELECT current_database();'
+psql "$RESTORE_DATABASE_URL" --command='\dt'
+pg_restore --exit-on-error --single-transaction \
+  --dbname="$RESTORE_DATABASE_URL" "$BACKUP_FILE"
+psql "$RESTORE_DATABASE_URL" \
+  --command='SELECT migration_name, finished_at, rolled_back_at FROM "_prisma_migrations" ORDER BY started_at;'
+DATABASE_URL="$RESTORE_DATABASE_URL" npx prisma migrate status
+```
+
+The default restore preserves recorded ownership and grants, so the referenced
+roles must already exist. For a disposable restore where the restore login
+should own everything, add `--no-owner --no-acl` to `pg_restore` and record
+that the rehearsal did not reproduce source ownership or grants. A failed
+restore is not a recovery copy; fix the roles, extensions, or privileges and
+restore again into a newly emptied database.
+
+Use a separate checkout at the candidate revision so its build output cannot
+replace the source instance's files. Copy the source instance's non-database
+runtime configuration into that process environment, then build and start it
+against the restored database on another port. `NEXT_PUBLIC_APP_URL` must be
+present for both build and start because it is also a public build-time value:
+
+```bash
+DATABASE_URL="$RESTORE_DATABASE_URL" \
+NEXT_PUBLIC_APP_URL='http://localhost:3112' \
+  npm run build
+DATABASE_URL="$RESTORE_DATABASE_URL" \
+NEXT_PUBLIC_APP_URL='http://localhost:3112' \
+PORT=3112 npm start
+```
+
+Carry over the exact `SECRETS_ENCRYPTION_KEY`; replacing it makes encrypted
+integration credentials and registration answers unreadable. Carry over
+`DATA_SUBJECT_ERASURE_KEY` when the source uses it. Clerk roles live in Clerk,
+not in this database: either use the source Clerk application and allow the
+restore origin, or use a separate Clerk application and repeat
+[the first-admin step](../../GETTING_STARTED.md#5-configure-clerk-roles).
+Use the restored app to sign in, open the public event and schedule, inspect a
+known synthetic registration, and exercise the changed workflow without
+contacting attendees or payment providers. Keep the source instance running
+against the source database throughout this validation.
+
 ## Upgrade discipline
 
 Read the release diff, back up the database, test against an isolated copy, run
 the full validation suite, and rehearse applicable migrations before updating a
 production branch. After deployment, verify the live SHA, migrations, public
 routes, protected access, and required providers before announcing success.
+
+### Rehearsal starting revision
+
+The published self-hosting rehearsal starts from commit `e2561ac1`, the
+`release` branch head when this rehearsal was defined. It is a commit, not a
+tag or a general support promise. Check it out exactly:
+
+```bash
+git fetch origin release
+git checkout --detach e2561ac169c1e03dd7847b3ef01175f3fc5f1843
+test "$(git rev-parse HEAD)" = e2561ac169c1e03dd7847b3ef01175f3fc5f1843
+```
+
+Choose a reviewed candidate commit reachable from the repository. The
+candidate revision's documentation governs the upgrade: read this guide and
+`.env.example` from that candidate, not from the starting commit. Review the
+[published release notes](https://github.com/The-AIE/conference-os/releases)
+and inspect the migration and environment-template delta before proceeding:
+
+```bash
+export CURRENT_COMMIT=e2561ac1
+export CANDIDATE_COMMIT='<full-candidate-commit>'
+git fetch origin main release
+git cat-file -e "${CANDIDATE_COMMIT}^{commit}"
+git diff "$CURRENT_COMMIT".."$CANDIDATE_COMMIT" -- prisma/migrations/ .env.example
+git show "$CANDIDATE_COMMIT":docs/user/self-hosting.md
+```
+
+### Upgrade an instance you run yourself
+
+This is the procedure for a plain self-hosted process. The Vercel release,
+pin-branch, install-map, and Updates-panel runbooks are maintainer/operator
+paths for managed installs; they are not prerequisites here.
+
+1. Record the current commit, complete the PostgreSQL backup above, and keep
+   its UTC recovery point and `pg_restore --list` result.
+2. Stop the application with its service manager. Confirm no old app process
+   can write while migrations are applied; background workers that write to
+   the database must also be stopped.
+3. Fetch and check out the chosen candidate commit:
+
+   ```bash
+   git fetch origin main release
+   git checkout --detach "$CANDIDATE_COMMIT"
+   test "$(git rev-parse HEAD)" = "$CANDIDATE_COMMIT"
+   ```
+
+4. Compare the candidate `.env.example` with the saved runtime configuration.
+   Preserve existing encryption and signing keys, add newly required settings,
+   export that configuration into the current shell, and run
+   `npm run bootstrap -- --prod`.
+5. Install the candidate's locked dependencies, generate its Prisma client,
+   apply its committed migrations, and build it:
+
+   ```bash
+   npm ci
+   npx prisma generate
+   npx prisma migrate deploy
+   npm run build
+   ```
+
+6. Restart the application with its service manager (or `npm start` for a
+   directly managed process) using the preserved production configuration.
+7. In the same checkout used by that process, confirm
+   `git rev-parse HEAD`, run `npx prisma migrate status`, and verify the public
+   event page, organizer sign-in, the changed workflow, and configured
+   providers. Off Vercel, `/api/status` can fall back to the package version;
+   the checkout plus a confirmed process restart is therefore weaker evidence
+   than a build-embedded SHA. Record that limitation with the rehearsal.
+
+Do not announce success until a separate restored-database instance has passed
+the recovery checks above. If migration or application verification fails,
+keep the original database and dump intact and follow the candidate's rollback
+notes; do not edit an applied migration.
 
 ## Private infrastructure inventory
 

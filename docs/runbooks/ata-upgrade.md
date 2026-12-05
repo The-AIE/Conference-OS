@@ -1,5 +1,9 @@
 # Pinned-install upgrade runbook
 
+Audience: maintainers/operators of a Vercel and Neon install represented in
+the private inventory. Self-hosters should use the
+[self-hosted upgrade procedure](../user/self-hosting.md#upgrade-an-instance-you-run-yourself).
+
 This runbook covers the repository's legacy `ata` install key because upgrade scripts still expose it. It does not identify a customer, production domain, hosting account, database endpoint, or record type. Use it only for an install in `config/install-database-map.json`; hosted-service access and Production promotion remain operator actions.
 
 - The shared resolver derives protected hosts from

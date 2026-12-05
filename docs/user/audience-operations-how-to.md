@@ -54,6 +54,10 @@ validation has not completed.
    and QR code or transfer controls expected for that event.
 7. Remove or clearly label the test registration according to operator policy.
 
+For a provider-free synthetic check, use a free ticket. With no Stripe or
+Resend keys, the registration is confirmed immediately and no confirmation
+email is sent; verify the confirmation page and organizer registration record.
+
 ![ConferenceOS registration unavailable state](../../public/help/images/1.0/attendee-registration.jpg)
 
 _Figure 2 — Registration fails safely when a sale window is closed or no

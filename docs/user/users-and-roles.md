@@ -1,5 +1,10 @@
 # Users and roles
 
+The first organizer is the site admin, represented by Clerk role `admin`. On a
+fresh install, bootstrap that account with
+[Getting Started step 5](../../GETTING_STARTED.md#5-configure-clerk-roles)
+before using this page to delegate further access.
+
 **Site Admin → Users & roles** (`/organizer/admin/users`) is the one place to
 see and change who can manage ConferenceOS. It lists every site admin, every
 active event team member, and everyone with MCP access, with one row per

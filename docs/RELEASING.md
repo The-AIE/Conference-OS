@@ -1,5 +1,9 @@
 # Releasing ConferenceOS
 
+Audience: ConferenceOS maintainers operating the canonical Vercel deployment
+and `release` branch. Self-hosters should use the
+[self-hosted upgrade procedure](./user/self-hosting.md#upgrade-an-instance-you-run-yourself).
+
 Lightweight release process (the near-term / Phase A scope of #293). This
 document remains the authoritative runbook for cutting releases, hotfixes,
 freeze windows, and rollback on the single production deployment.
