@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure expense/P&L math for the event budget tracker (issue #242).
- * No server imports — shared by the organizer UI, the service layer,
- * the reports registry, and unit tests. All money is integer cents.
+ * Share pure event-budget and P&L math across the UI, services, reports, and tests without server
+ * imports. Represent all money in integer cents.
  */
 
 export interface ExpenseVendorSummary {
@@ -27,7 +26,7 @@ export interface ExpenseLine {
   description: string;
   /** Legacy free-text vendor name; kept for back-compat. */
   vendor: string | null;
-  /** Optional structured Vendor link (#362). */
+  /** Optionally link expenses to a structured Vendor record. */
   vendorId?: string | null;
   vendorRecord?: ExpenseVendorSummary | null;
   budgetedCents: number;

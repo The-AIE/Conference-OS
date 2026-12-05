@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import installDatabaseMap from "../../../config/install-database-map.json";
+import installDatabaseMap from "../operator-install-map";
 import type { StatusEnv } from "@/lib/status";
 import {
   GITHUB_INSTALL_PROMOTE_TOKEN_ENV,

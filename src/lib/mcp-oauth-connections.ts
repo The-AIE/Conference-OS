@@ -4,10 +4,8 @@
  */
 
 /**
- * The MCP sign-ins this install has issued, for the MCP access admin page. A
- * sign-in is an ordinary ApiKey row that the OAuth token endpoint minted (see
- * mintMcpOAuthAccessToken); nothing new is stored. Revoking one (#24) sets
- * isActive=false, which validateApiKey refuses on the very next call.
+ * List OAuth-minted ApiKey rows for the MCP access page using the mintMcpOAuthAccessToken
+ * convention. Revoking a connection sets isActive=false so validateApiKey refuses the next call.
  */
 
 import type { ActorType } from "@prisma/client";
@@ -23,13 +21,11 @@ export { MCP_OAUTH_KEY_NAME_PREFIX };
 export const MCP_OAUTH_CONNECTION_LIMIT = 25;
 
 /*
- * Every still-valid sign-in is listed, with no cap, so each one can be
- * revoked from the page even when it is older than the recent window above.
- * Sign-ins last up to a year (#24) and there is one per connected app, so
- * this list stays small.
+ * Include every still-valid connector sign-in without a recent-window cap so administrators can
+ * revoke older connections throughout their lifetime of up to a year.
  */
 
-/** A valid sign-in with no use for this long is flagged as unused (#24). */
+/** Flag valid sign-ins as unused after this interval without activity. */
 export const MCP_OAUTH_UNUSED_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type McpOAuthConnectionStatus = "active" | "expired" | "revoked";

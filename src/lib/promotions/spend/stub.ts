@@ -4,11 +4,8 @@
  */
 
 /**
- * Stub spend provider (#441).
- *
- * Returns empty performance so the attribution UI/report always work when
- * live Meta/Google/LinkedIn insights APIs are not wired. Callers may also
- * use `buildManualSpendSnapshots` for organizer-entered numbers later.
+ * Return empty performance when live paid-channel insights are unavailable. Manual snapshots can
+ * supply organizer-entered spend separately.
  */
 
 import type { SpendSnapshot } from '../attribution';

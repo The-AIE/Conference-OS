@@ -33,7 +33,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     const byId = await prisma.eventSponsor.findUnique({
       where: { id: segment },
       include: {
-        event: { select: { name: true, slug: true } },
+        event: { select: { name: true, slug: true, seedBatch: true, demoMode: true } },
         sponsor: {
           select: {
             companyName: true,
@@ -53,7 +53,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
         },
       },
     });
-    // #735: PROSPECT deals are not public booth pages.
+    // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
     if (
       byId &&
       byId.event.slug === eventSlug &&
@@ -73,7 +73,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
   const candidates = await prisma.eventSponsor.findMany({
     where: { eventId: event.id },
     include: {
-      event: { select: { name: true, slug: true } },
+      event: { select: { name: true, slug: true, seedBatch: true, demoMode: true } },
       sponsor: {
         select: {
           companyName: true,
@@ -94,7 +94,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     },
   });
 
-  // #735: only COMMITTED/PAID sponsors resolve publicly.
+  // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
   return (
     candidates.find(
       (es) =>
@@ -136,7 +136,7 @@ export default async function SponsorDetailPage({
 
   const booth = toPublicSponsorBoothView(es);
   // Strip placeholder websites before any CTA renders.
-  booth.website = publicWebsiteUrl(booth.website);
+  booth.website = publicWebsiteUrl(booth.website, es.event);
   return <PublicSponsorBooth booth={booth} />;
 }
 

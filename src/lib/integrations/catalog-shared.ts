@@ -30,10 +30,7 @@ export type IntegrationCapabilityMode = "deployment" | "in_app" | "unavailable";
 export const DEFAULT_OPEN_INTEGRATION_CATEGORIES: readonly IntegrationCategory[] =
   ["ESP & Community"];
 
-/**
- * Display priority for F-18 (lower = earlier). Unknown ids sort after these.
- * Monday.com ships as the CRM adapter (#47) between Beehiiv and Mailchimp.
- */
+/** Sort known integrations by ascending display priority and place unknown ids afterward. */
 export const INTEGRATION_DISPLAY_PRIORITY: Readonly<Record<string, number>> = {
   beehiiv: 10,
   monday: 20,

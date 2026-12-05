@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import type { Prisma } from '@prisma/client';
 import { useId, type ReactNode } from 'react';
@@ -361,7 +363,7 @@ async function querySessionLibrary(
         status: { in: ['PUBLISHED', 'COMPLETED'] },
         AND: [
           { OR: [{ scheduleStatus: null }, { scheduleStatus: 'PUBLISHED' }] },
-          { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+          publicEventListingWhere(),
         ],
       },
     },

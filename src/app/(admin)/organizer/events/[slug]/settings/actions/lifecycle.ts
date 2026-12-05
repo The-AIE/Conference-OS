@@ -4,6 +4,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { Prisma, type EventVisibility } from "@prisma/client";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
@@ -98,51 +100,11 @@ async function eventHasPreservedVolunteerRecords(
 export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   await requireEventPermission("event:manage", { eventId });
 
-  // Collect every attachment's fileKey across every task under every
-  // project under this event BEFORE the cascade removes those rows, so the
-  // provider-side files can be cleaned up too (#972 round 3 review,
-  // BLOCKER — this was the exact orphan risk `deleteTaskAction` already
-  // fixed in round 2, just unhandled here). ProjectTaskAttachment ->
-  // ProjectTask carries `eventId` directly (see prisma/schema.prisma), so a
-  // single join covers every project/task under the event without walking
-  // Project rows individually.
-  //
-  // Read-then-delete inside ONE SERIALIZABLE transaction, same pattern as
-  // `deleteTaskAction`: a plain pre-read followed by a separate delete
-  // would leave a window where an in-flight UploadThing callback (also
-  // SERIALIZABLE — src/app/api/uploadthing/core.ts) could insert a new
-  // attachment row after the read but before the event delete's cascade
-  // removed it, orphaning that file's provider copy forever with no record
-  // of its key. Postgres SSI detects the read-write conflict and aborts one
-  // side for retry, so the key list this transaction commits with is
-  // always the true, final set.
-  //
-  // #972 round 10 review, HIGH finding: this transaction has no explicit
-  // `timeout`, so it inherited Prisma's 5000ms interactive-transaction
-  // default. `tx.event.delete` here fires the FULL cascade delete for the
-  // event — every Project, ProjectTask, ProjectTaskNote,
-  // ProjectTaskAttachment row, plus every other `onDelete: Cascade` child
-  // table reachable from Event (prisma/schema.prisma) — all inside this one
-  // transaction. A sufficiently populated event (many projects/tasks/
-  // attachments/notes) can take longer than 5s to cascade, and once it does,
-  // the transaction ALWAYS times out and rolls back: the event becomes
-  // permanently undeletable with no path to success short of manually
-  // deleting rows out from under it first. `timeout: 30_000` (30s) is a
-  // deliberately generous but bounded ceiling — six times Prisma's default,
-  // enough headroom for a "large but not absurd" event's full cascade
-  // (hundreds to low thousands of rows across a handful of child tables),
-  // while still failing loudly (rather than hanging indefinitely) if
-  // something is genuinely stuck (e.g. lock contention). `maxWait` is left
-  // at Prisma's default (2000ms) — this transaction's actual expense is
-  // cascade-delete row count, not waiting for a pool connection, so widening
-  // that knob would not help and would only delay surfacing a real pool-
-  // exhaustion problem.
-  //
-  // Volunteer program rows Restrict event deletion, including a saved
-  // config with no applicants. Detect them in this same transaction. A
-  // concurrent insert still fails the foreign key; that path rolls back and
-  // must not clean provider files or invalidate caches. An unrelated foreign
-  // key is a generic failure, not a volunteer-specific claim.
+  // Collect all attachment keys and delete the event in one SERIALIZABLE transaction so racing upload
+  // inserts cannot lose their cleanup keys; allow a bounded 30 seconds for the cascade while
+  // retaining the normal connection wait limit. Check preserved volunteer records inside that
+  // transaction, and clean provider files or invalidate caches only after commit, treating unrelated
+  // foreign-key failures generically rather than blaming volunteer data.
   let fileKeys: Array<string | null>;
   try {
     fileKeys = await withSerializableRetry(
@@ -197,6 +159,12 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   return { ok: true };
 }
 
+/**
+ * When demo mode is enabled, cancel pending single-ticket registrations before expiring their
+ * Stripe sessions. Recheck demoMode in the write predicate and expire a session only after a
+ * successful cancellation so a concurrent toggle-off cannot invalidate a legitimate checkout.
+ * Exclude group seats; the group-order sweep handles them separately.
+ */
 async function sweepOpenDemoCheckoutSessions(eventId: string) {
   const pending = await prisma.registration.findMany({
     where: {
@@ -223,7 +191,8 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
       data: { status: 'CANCELLED' },
     });
     if (cancelled.count === 0) continue;
-    // Codex #1583 (parity with the group sweep): surface a failed expire loudly.
+    // Log checkout-expiration failures so operators can investigate sessions that remain payable after
+    // cancellation.
     try {
       await stripe.checkout.sessions.expire(sessionId);
     } catch (err) {
@@ -242,15 +211,9 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
 }
 
 /**
- * #1569: group-order twin of sweepOpenDemoCheckoutSessions. When demo mode turns
- * on, expire+cancel any open GROUP-order checkout session for the event so a
- * pre-toggle group Checkout URL can never be paid after the toggle (the exact race
- * this issue is about). Same race-safe ordering as the single sweep: transition the
- * DB FIRST under a write-time `demoMode: true` re-check, and only expire the Stripe
- * session when that cancel actually took effect — so a toggle-OFF that lands mid-
- * sweep cannot expire a legitimately-PENDING order's still-valid session. The
- * order's still-PENDING seats are cancelled with it, scoped to this order only.
- * Not exported: an internal step of updateDemoMode, not an action.
+ * When demo mode is enabled, cancel pending group orders and their pending seats before expiring
+ * Stripe sessions. Recheck demoMode in the write predicate and expire only successfully cancelled
+ * orders so a concurrent toggle-off leaves legitimate pending checkout untouched.
  */
 
 async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
@@ -266,14 +229,10 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
   for (const order of pending) {
     const sessionId = order.stripeCheckoutSessionId;
     if (!sessionId) continue;
-    // Codex #1583: the order-cancel and its seat-cancel must be ATOMIC. As two
-    // autocommit writes, a throw (or process death) between them left the order
-    // CANCELLED with seats stuck PENDING and no way to re-sweep (findMany scans
-    // PENDING orders only). One transaction: both commit or neither. The write-
-    // time `demoMode: true` re-check keeps a mid-sweep toggle-OFF from cancelling
-    // a legitimately-PENDING order. Stripe expiry is AFTER commit (it cannot live
-    // in a DB transaction); if it fails the order+seats are still consistently
-    // cancelled and the webhook already-cancelled backstop refunds any payment.
+    // Cancel the group order and its pending seats atomically, rechecking demoMode at write time so a
+    // concurrent toggle-off cannot cancel valid inventory. Expire Stripe only after commit; if that
+    // fails, the terminal-order webhook path refunds later payments without leaving seats
+    // inconsistently reserved.
     const cancelledCount = await prisma.$transaction(async (tx) => {
       const res = await tx.groupOrder.updateMany({
         where: {
@@ -293,10 +252,8 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
       return res.count;
     });
     if (cancelledCount === 0) continue;
-    // Codex #1583: a failed expire must be LOUD, not silently swallowed. The DB
-    // order is already CANCELLED, so a subsequent sweep (which scans PENDING)
-    // won't retry this session — the webhook already-cancelled backstop refunds
-    // any payment that still lands on it, but an operator needs the signal.
+    // Log failed Stripe expiration because the cancelled order will no longer appear in pending sweeps.
+    // The webhook backstop refunds later payments, but operators still need the failure signal.
     try {
       await stripe.checkout.sessions.expire(sessionId);
     } catch (err) {
@@ -315,15 +272,9 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
 }
 
 /**
- * Toggle Event.demoMode (#741). Admin-only — the control lives under Site
- * Administration (`/organizer/admin/demo-mode`), not organizer event settings.
- * Flag stays per-event (no schema change); public demo discovery and mutation
- * guards still read this column.
- *
- * #1210: turning demo mode OFF ends any active preview session that depended
- * on this event (matching event-slug cookie, or a slug-less session when no
- * other demoMode events remain). Banner + readers share that invalidation
- * via clearDemoSessionCookiesServer / readDemoSessionCookies.
+ * Keep demoMode per event under the site-administration control, with discovery and mutation guards
+ * reading the same flag. Disabling it clears dependent preview sessions through the shared cookie
+ * readers so stale banners cannot remain active.
  */
 
 export async function updateDemoMode(eventId: string, demoMode: boolean) {
@@ -364,7 +315,7 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
           shouldClear = true;
         } else if (!sessionSlug) {
           const remaining = await prisma.event.findFirst({
-            where: { demoMode: true },
+            where: { AND: [publicEventListingWhere(), { demoMode: true }] },
             select: { id: true },
           });
           shouldClear = remaining == null;
@@ -389,8 +340,8 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
 }
 
 /**
- * #116: organizer visibility + optional shared access password.
- * Password is hashed with bcrypt before storage; never returned to the client.
+ * Store optional shared event passwords only as bcrypt hashes. Never return the password or hash to
+ * the client.
  */
 
 export async function updateEventVisibility(
@@ -457,5 +408,3 @@ export async function updateEventVisibility(
     slug: updated.slug,
   };
 }
-
-// ─── CUSTOM DOMAIN (#3) ────────────────────────────────────

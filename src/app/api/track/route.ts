@@ -2,12 +2,15 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { MARKETING_CONSENT_RESET_KEY, parseMarketingConsent } from "@/lib/marketing-consent-contract";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { normalizeReferralCode, REFERRAL_COOKIE, REFERRAL_COOKIE_MAX_AGE } from '@/lib/referral-core';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import {
+  expireTrackingCookies,
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
@@ -59,6 +62,14 @@ function clickIdsFromTrackBody(body: {
 
 export async function POST(request: NextRequest) {
   try {
+    // No cookieless records: deny before reading the body or touching storage.
+    const consent = parseMarketingConsent(request.headers.get("cookie"));
+    if (consent !== "granted") {
+      const response = new NextResponse(null, { status: 204 });
+      // Keep the route safe when called directly, independently of middleware.
+      if (consent === "denied") expireTrackingCookies(request, response);
+      return response;
+    }
     const ip = clientIpFromRequest(request);
     const rl = await checkRateLimitPreset('public:track', ip, 'publicTrack');
     if (!rl.allowed) {
@@ -104,14 +115,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Anonymous visitor id via cookie
-    const existing = request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+    // Pseudonymous visitor id, available only after consent
+    const reset = request.cookies.has(MARKETING_CONSENT_RESET_KEY);
+    const existing = reset ? undefined : request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     const visitorId = existing || crypto.randomUUID();
     const bodyTouch = normalizeUtmTouch(body.utm);
     const hasCurrentTouch = hasUtmTouch(bodyTouch);
     const currentTouch = hasCurrentTouch
       ? bodyTouch
-      : decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value) ??
+      : (!reset && decodeUtmTouch(request.cookies.get(ATTRIBUTION_LAST_COOKIE)?.value)) ||
         {};
 
     const bodyClickIds = clickIdsFromTrackBody(
@@ -142,6 +154,12 @@ export async function POST(request: NextRequest) {
       sameSite: 'lax' as const,
       secure: request.nextUrl.protocol === 'https:',
     };
+    if (reset) {
+      expireTrackingCookies(request, res);
+      res.cookies.set(MARKETING_CONSENT_RESET_KEY, "", { secure: true, path: "/", maxAge: 0 });
+    }
+    const refCode = normalizeReferralCode(typeof body.ref === "string" ? body.ref : null);
+    if (refCode) res.cookies.set(REFERRAL_COOKIE, refCode, { ...cookieOptions, maxAge: REFERRAL_COOKIE_MAX_AGE });
     if (!existing) {
       res.cookies.set(ATTRIBUTION_VISITOR_COOKIE, visitorId, {
         ...cookieOptions,
@@ -152,7 +170,7 @@ export async function POST(request: NextRequest) {
     // but only an actual UTM-bearing request starts a fresh 90-day window.
     if (hasCurrentTouch) {
       const firstTouch =
-        decodeUtmTouch(request.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+        (!reset && decodeUtmTouch(request.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value)) ||
         bodyTouch;
       res.cookies.set(
         ATTRIBUTION_FIRST_COOKIE,

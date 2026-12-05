@@ -159,7 +159,7 @@ export async function cancelSessionSignupAsOrganizer(
 
     if (!result.ok) return { success: false, error: result.error };
 
-    // #422: cancel pending reminder for the removed seat; schedule for promotee.
+    // Cancel the removed seat's pending reminder and schedule one for any promoted attendee.
     await cancelSessionReminder(signupId);
     if (result.promotedId) {
       notifyWaitlistPromotion({
@@ -302,7 +302,7 @@ export async function confirmSessionSignupAsOrganizer(
 
     if (!result.ok) return { success: false, error: result.error };
 
-    // #422: organizer-confirmed seat gets the same agenda reminder.
+    // Schedule the same agenda reminder for an organizer-confirmed seat.
     await scheduleReminderForSignupId(signupId);
 
     refresh(slug, result.sessionId);

@@ -4,18 +4,9 @@
  */
 
 /*
- * SpaceHeroBg: the default hero/footer background — the "A sky that keeps
- * drawing itself" animated night sky (NightSkyCanvas) under the readability
- * gradients. Drop inside any `relative` container; renders as
- * absolute-positioned layers filling that container.
- *
- * Replaced the earlier static space photo (/hero-space-bg*.webp) + CSS star
- * overlay in #705; the prop surface is kept compatible so call sites didn't
- * change. `shootingStarCount` and `preload` are retained for that
- * compatibility but are no-ops — the canvas draws no shooting stars, and
- * there is no longer an LCP hero image to preload (#400's concern).
- * Every animated instance uses NightSkyCanvas's shared accessible motion
- * control so homepage and event-hero consumers cannot omit it accidentally.
+ * Fill a positioned container with NightSkyCanvas and readability gradients, always including its
+ * shared accessible motion control. Retain shootingStarCount and preload as compatibility no-ops
+ * because the canvas has neither shooting stars nor a hero image to preload.
  */
 
 import { NightSkyCanvas } from './night-sky-canvas';
@@ -23,11 +14,11 @@ import { NightSkyCanvas } from './night-sky-canvas';
 interface SpaceHeroBgProps {
   seed?: number;
   starCount?: number;
-  /** No-op since #705 — the canvas sky has no shooting stars. */
+  /** Retain this compatibility prop as a no-op because the canvas does not draw shooting stars. */
   shootingStarCount?: number;
   /** Sky opacity — footers/inner sections use a lower value than the primary hero */
   imageOpacity?: number;
-  /** No-op since #705 — the canvas replaced the preloaded LCP hero image. */
+  /** Retain this compatibility prop as a no-op because the canvas has no LCP image to preload. */
   preload?: boolean;
 }
 

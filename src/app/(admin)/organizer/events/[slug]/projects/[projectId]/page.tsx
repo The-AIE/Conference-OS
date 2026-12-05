@@ -32,11 +32,8 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   });
   if (!event) notFound();
 
-  // Event-scoped gate (cross-vendor review, #972 round 2): the site-global
-  // admin|demo-only requireAdminOrDemoEvent blocked event OWNER/ADMIN members
-  // even though the drawer's own server actions already enforce event-scoped
-  // tasks:view / tasks:manage — this let a legitimate member pass the event
-  // workspace layout only to be redirected off the page itself.
+  // Use event-scoped tasks:view and tasks:manage access so event OWNER/ADMIN members admitted by the
+  // workspace can reach the same controls their actions authorize.
   const access = await requireEventScopedPageAccess(
     slug,
     event.id,
@@ -101,12 +98,9 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     loadResolvedEventPlan({ eventId: event.id, projectId: project.id }),
   ]);
 
-  // #973 re-anchoring: for a Playbook-generated project, detect incomplete
-  // provenance-tagged items whose dates no longer match the template offsets
-  // under the event's current start date (i.e. the event date changed after
-  // generation / last shift). The banner offers an explicit shift-or-keep
-  // choice; nothing moves silently. Drift is derived from the stored
-  // applied-anchor, not from localStorage.
+  // Derive template-date drift from stored applied-anchor provenance and the current event start.
+  // Offer an explicit shift-or-keep choice for incomplete generated items instead of silently moving
+  // dates.
   let driftedCount = 0;
   let proposalHash = '';
   if (!access.readOnly && project.templateId && project.template) {

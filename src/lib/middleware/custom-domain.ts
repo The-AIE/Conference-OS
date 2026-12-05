@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { enforceEventAccess, resolveEventAccessReference } from "./event-access";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
@@ -15,11 +16,9 @@ import {
   mapCustomDomainPath,
   normalizeHostHeader,
 } from "@/lib/custom-domain-core";
-import { nextWithCsp, resolveRequestId, withRequestId } from "./request-id";
+import { nextWithCsp, resolveRequestId, withCspHeader, withRequestId } from "./request-id";
 
-/**
- * Host-based rewrite for Event.customDomain (#3). Platform hosts are ignored.
- */
+/** Rewrite Event.customDomain hosts while leaving platform hosts unchanged. */
 async function rewriteCustomDomainHost(
   req: NextRequest,
 ): Promise<NextResponse | null> {
@@ -42,24 +41,17 @@ async function rewriteCustomDomainHost(
   }
 
   try {
-    const lookupUrl = new URL(
-      `/api/public/custom-domain?host=${encodeURIComponent(host)}`,
-      req.nextUrl.origin,
-    );
-    const res = await fetch(lookupUrl, {
-      headers: { accept: "application/json" },
-      next: { revalidate: 60 },
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { slug?: string | null };
-    if (!body.slug) return null;
+    const slug = await resolveEventAccessReference('domain', host);
+    if (!slug) return withCspHeader(new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } }), req);
 
-    const mapped = mapCustomDomainPath(pathname, body.slug);
+    const mapped = mapCustomDomainPath(pathname, slug);
+    const accessResponse = await enforceEventAccess(req, mapped);
+    if (accessResponse) return withCspHeader(accessResponse, req);
     if (mapped === pathname) {
       // Still attach a marker header for debugging / SEO helpers.
       const response = nextWithCsp(req);
       response.headers.set("x-event-custom-domain", host);
-      response.headers.set("x-event-slug", body.slug);
+      response.headers.set("x-event-slug", slug);
       return response;
     }
 
@@ -75,7 +67,8 @@ async function rewriteCustomDomainHost(
           h.set(CSP_NONCE_HEADER, nonce);
           h.set("Content-Security-Policy", csp);
           h.set("x-event-custom-domain", host);
-          h.set("x-event-slug", body.slug);
+          h.set("x-event-slug", slug);
+          h.set("x-pathname", mapped);
           return h;
         })(),
       },
@@ -83,7 +76,7 @@ async function rewriteCustomDomainHost(
     response.headers.set(CSP_NONCE_HEADER, nonce);
     response.headers.set("Content-Security-Policy", csp);
     response.headers.set("x-event-custom-domain", host);
-    response.headers.set("x-event-slug", body.slug);
+    response.headers.set("x-event-slug", slug);
     return withRequestId(response, resolveRequestId(req));
   } catch {
     return null;

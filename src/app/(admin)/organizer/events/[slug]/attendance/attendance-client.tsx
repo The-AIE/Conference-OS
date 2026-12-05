@@ -62,9 +62,8 @@ type SearchHit = {
 };
 
 /**
- * Light cards sit on the organizer shell (`bg-gray-900 text-gray-100`).
- * Explicit text/border/bg + focus rings so controls do not inherit shell
- * light-on-dark text onto white fields (#1214 contrast).
+ * Set field colors and focus rings explicitly because the organizer shell uses light text on a dark
+ * background. White inputs must retain dark, readable text.
  */
 const fieldClass =
   'mt-1 w-full rounded-md border border-gray-600 bg-white px-2 py-1.5 text-sm text-gray-900 placeholder:text-gray-600 focus-visible:border-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white';

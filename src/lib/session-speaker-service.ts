@@ -22,26 +22,11 @@ import {
 } from "@/lib/session-speakers";
 
 /**
- * Add one person to a session's lineup, or remove one (#159). Used by the MCP
- * create_speaker and unlink_speaker_from_session tools.
- *
- * Every write runs in one transaction that first takes the same Session row
- * lock as speaker-account linking, then reads the rows. So two creates for the
- * same person cannot both insert, and two creates never get the same
- * displayOrder.
- *
- * Lineup rules match the organizer editor (session-speakers.ts): once a
- * session has any SessionSpeaker rows, public pages show only those rows. So
- * when the first row is added to a session whose primary speaker exists only
- * on the flat Session.speaker* fields, the primary's row is created first at
- * displayOrder 0, carrying the session's existing account link for that same
- * person, so the primary stays on the public lineup with the same profile.
- *
- * Neither function links or unlinks accounts: create never sets a link on the
- * person it adds, and delete refuses a linked row.
- *
- * People are matched the way speaker-account linking matches them
- * (normalizeSpeakerPersonName: case, spacing, and one middle initial ignored).
+ * Add and remove lineup members inside one transaction that takes the same Session lock as account
+ * linking, preventing duplicate people and displayOrder races; when creating the first row,
+ * materialize the flat primary speaker at order zero with its existing account link so public pages
+ * do not lose that person. Normalize names consistently, never link a newly added person, and
+ * refuse to remove a linked row because account linking and unlinking are separate operations.
  */
 
 export type SessionSpeakerErrorCode =

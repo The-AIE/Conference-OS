@@ -74,7 +74,7 @@ export default async function AttendeeHomePage({
 
   const directoryEnabled = isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG);
 
-  // Ticket holders may be CONFIRMED or already CHECKED_IN (#73 has_ticket).
+  // Treat confirmed and already checked-in registrations as valid tickets for the attendee home.
   const registration = await prisma.registration.findFirst({
     where: {
       eventId: event.id,
@@ -127,7 +127,7 @@ export default async function AttendeeHomePage({
         },
         take: 200,
       }),
-      // #68 / B27: role-aware morning brief (shown only on event days).
+      // Load the role-aware morning brief, which is shown only on event days.
       loadMorningBriefForUser({
         eventSlug: event.slug,
         clerkUserId: userId,
@@ -177,16 +177,14 @@ export default async function AttendeeHomePage({
       eventId: event.id,
       metadata: { source: 'attendee_home' },
     });
-    // CodeRabbit review, #1134/#1297: `score` was queried before this
-    // award, so a first-render profile_complete grant showed a stale
-    // total until the next request. Re-fetch on award so the card
-    // reflects it immediately.
+    // The initial score query precedes the profile-completion award. Re-fetch after a new award so the
+    // first rendered card includes those points.
     if (awarded?.awarded) {
       displayScore = await karmaScore(userId);
     }
   }
 
-  // #73: supersedes #53 onboarding panel with before/during/after success list.
+  // Build the attendee checklist for tasks before, during, and after the event.
   const checklist = buildAttendeeSuccessChecklist({
     eventSlug: event.slug,
     registrationId: registration.id,
@@ -287,7 +285,7 @@ export default async function AttendeeHomePage({
 
           <OnboardingPassCard pass={pass} />
 
-          {/* #421: personal agenda is a first-class surface off the #53 home. */}
+          {/* Keep the personal agenda directly accessible from the attendee home. */}
           <section
             aria-labelledby="my-agenda-home-heading"
             className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
@@ -364,7 +362,7 @@ export default async function AttendeeHomePage({
             Privacy &amp; sponsor sharing
           </Link>
           <Link
-            href={buildConfirmationUrl(eventSlug, registration.id)}
+            href={buildConfirmationUrl(eventSlug, registration.id, { transferCount: registration.transferCount })}
             className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-6 py-3 text-sm font-semibold text-white hover:bg-nebula-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
           >
             View confirmation

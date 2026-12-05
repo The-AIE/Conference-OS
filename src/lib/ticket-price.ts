@@ -4,10 +4,8 @@
  */
 
 /**
- * `TicketType.price` is stored as integer **cents**. Forms and display use
- * **dollars**. Use these converters everywhere so the two never diverge again
- * (see #289 / the #277 config audit: the settings ticket form was saving raw
- * dollars into the cents column, pricing tickets 100x too low).
+ * Store TicketType.price as integer cents and use the shared converters for dollar-valued forms
+ * and display. Saving raw dollars into the cents column would price tickets 100 times too low.
  */
 
 /** Dollars (possibly fractional / NaN from an input) → integer cents. */
@@ -37,30 +35,12 @@ export interface DiscountInput {
 }
 
 /**
- * Apply a discount to an integer-cents price and return the integer-cents
- * amount to **quote, charge, AND receipt** — the single rounding authority for
- * the money path (#1329).
- *
- * Percentage discounts floor, matching the Stripe charge path in
- * `api/checkout/route.ts` (`unit_amount`), so quote, charge, and receipt can
- * never disagree by a rounding cent. The percentage expression is written
- * exactly as the charge path had it — `price - (price * percent) / 100` — so
- * consolidating the six former call sites onto this helper cannot shift any
- * charged amount. Fixed-amount discounts are already integer cents and clamp
- * at zero.
- *
- * INTEGER-PERCENT INVARIANT (enforced below). `DiscountCode.discountPercent`
- * is schema-constrained to a whole number (`prisma/schema.prisma`:
- * `discountPercent Int?`), and every call site reads that persisted column, so
- * `percent` is always an integer in production. The invariant matters because
- * the two historical rounding forms this helper unifies —
- *   - the charge/register path:  `floor(price - price * pct / 100)`
- *   - the group per-seat path:    `floor(price * (100 - pct) / 100)`
- * are the SAME integer for every integer percent (pinned exhaustively for
- * pct 0..100 in `discount-money-agreement.test.ts`) but DIVERGE at the floor
- * boundary for a FRACTIONAL percent (e.g. 3000¢ @ 66.7% → 1998 vs 1999). A
- * fractional percent is therefore a schema violation with no single correct
- * rounding, so we fail closed rather than silently pick a form and mischarge.
+ * Use one integer-cents discount result for quotes, Stripe charges, and receipts: percentage
+ * discounts floor the same expression as checkout, fixed discounts clamp at zero, and all
+ * historical call sites converge on this helper. Because persisted percentages are
+ * schema-constrained integers and the two old formulas diverge for fractional values, reject
+ * fractional percentages as schema violations rather than choosing a rounding rule that could
+ * mischarge.
  */
 export function applyDiscountCents(
   priceCents: number,

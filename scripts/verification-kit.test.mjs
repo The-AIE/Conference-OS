@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
+
 /**
  * Fail-closed contract for the project-local verification kit.
  * Run: node --test scripts/verification-kit.test.mjs
@@ -210,13 +212,13 @@ test("feature map fails closed on malformed, missing, extra, and duplicate entri
 });
 
 test("classifyTarget refuses Production markers and hosts without revealing the URL", () => {
-  const productionUrl = `postgresql://app:${PASSWORD}@ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech/neondb?sslmode=require`;
-  const hidden = `postgresql://app:${PASSWORD}@127.0.0.1/neondb?host=ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech`;
+  const productionUrl = `postgresql://app:${PASSWORD}@${PROD_ENDPOINT}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+  const hidden = `postgresql://app:${PASSWORD}@127.0.0.1/neondb?host=${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
   const refused = classifyTarget({ env: { DATABASE_URL: productionUrl }, repoRoot: null });
   assert.equal(refused.ok, false);
   assert.equal(refused.database, "refused");
   assert.equal(JSON.stringify(refused).includes(PASSWORD), false);
-  assert.equal(JSON.stringify(refused).includes("ep-noisy-wildflower"), false);
+  assert.equal(JSON.stringify(refused).includes(PROD_ENDPOINT.split("-").slice(0, -1).join("-")), false);
   const hiddenResult = classifyTarget({ env: { DATABASE_URL: hidden } });
   assert.equal(hiddenResult.ok, false);
   assert.equal(JSON.stringify(hiddenResult).includes(PASSWORD), false);

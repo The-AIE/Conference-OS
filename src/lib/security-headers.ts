@@ -9,15 +9,9 @@ import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
 import { trackerCspSources } from "./tracker-hosts";
 
 /**
- * Standard security headers for ConferenceOS responses.
- *
- * CSP is intentionally allowlist-based for known third parties (Clerk, Stripe,
- * analytics pixels, Dicebear demo avatars, Google Fonts, Vercel, UploadThing)
- * so public pages keep working without `'unsafe-eval'` in production.
- *
- * script-src uses a per-request nonce (set in middleware) instead of
- * `'unsafe-inline'` so Next.js boot scripts and `next/script` tags can run
- * while blocking untrusted inline XSS (#505).
+ * Set allowlist-based security headers for known ConferenceOS dependencies without unsafe-eval
+ * in production. Use the per-request middleware nonce for script-src instead of unsafe-inline so
+ * Next boot scripts and next/script work while untrusted inline scripts remain blocked.
  */
 
 export type SecurityHeader = { key: string; value: string };
@@ -25,7 +19,13 @@ export type SecurityHeader = { key: string; value: string };
 /** Request header middleware sets so Server Components can read the nonce. */
 export const CSP_NONCE_HEADER = "x-nonce";
 
+/** Standalone consent has no scripts; form-action would also block its validated OAuth redirect. */
+export const MCP_OAUTH_CONSENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+
 export type ContentSecurityPolicyOptions = {
+  /** Only the exact OAuth consent endpoint uses the standalone, script-free policy. */
+  pathname?: string;
   /**
    * Per-request script nonce (base64). Required for HTML document responses.
    * When present, script-src uses `'nonce-…'` + `'strict-dynamic'` and never
@@ -35,13 +35,9 @@ export type ContentSecurityPolicyOptions = {
 };
 
 /**
- * Edge-safe IPv4 literal check (no `node:net`). Defined early so the Clerk
- * Frontend API host resolver can use it at module load (#1161).
- *
- * Deliberately treats leading-zero octets ("01.02.03.04") as IP-like too:
- * different URL/fetch implementations disagree on decimal vs. octal
- * interpretation, so the safe default is to exclude the ambiguous form
- * rather than risk one of them resolving it as a real IP.
+ * Detect IPv4 literals in Edge code without node:net, treating leading-zero octets as IP-like
+ * because URL implementations disagree on their interpretation. Callers reject these ambiguous
+ * hosts. Define the check early because module-load Clerk host derivation also uses it.
  */
 function isIPv4Literal(host: string): boolean {
   const parts = host.split(".");
@@ -51,8 +47,9 @@ function isIPv4Literal(host: string): boolean {
 
 /**
  * Hosts allowed to load scripts (fallback for browsers without strict-dynamic).
- * Tracker hosts are not in this list. They are added by effectiveScriptSrcHosts
- * only for vendors the install has configured.
+ * Vendor-configured tracker hosts are added by effectiveScriptSrcHosts.
+ * The base list also allows Vercel instrumentation; its custom-head scripts
+ * are held until consent by tracker-hosts.ts.
  */
 const SCRIPT_SRC_BEFORE_TRACKERS = [
   "https://*.clerk.accounts.dev",
@@ -84,8 +81,8 @@ export function effectiveScriptSrcHosts(
 }
 
 /**
- * Hostname shape for Clerk Frontend API hosts derived from the publishable key
- * (#1161). Same character class as imageRemoteHostSources — labels + dots only.
+ * Allow only DNS label and dot characters in a Clerk Frontend API hostname derived from the
+ * publishable key.
  */
 const CLERK_FAPI_HOSTNAME_RE =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
@@ -94,7 +91,7 @@ const CLERK_FAPI_HOSTNAME_RE =
  * Decode the Clerk Frontend API hostname from a publishable key.
  *
  * Clerk keys are `pk_live_<base64>` / `pk_test_<base64>`; the decoded payload is
- * the FAPI host plus a trailing `$` (e.g. `clerk.allthingsai.org$`). Returns
+ * the FAPI host plus a trailing `$` (e.g. `clerk.example.invalid$`). Returns
  * null when the key is absent, empty, or malformed — never throws.
  *
  * Used so install-specific custom domains (not covered by `*.clerk.com` /
@@ -191,10 +188,9 @@ const SENTRY_INGEST_HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
- * Host the browser Sentry SDK posts envelopes to, from this install's DSN
- * (#2300). Only the exact DSN host is allowed in connect-src, never a
- * wildcard. Null when no DSN is configured or it is not a plain https URL
- * with a DNS hostname, so an unconfigured install's policy is unchanged.
+ * Return only the exact configured Sentry DSN hostname for browser envelopes, never a wildcard.
+ * Return null when the DSN is absent or is not a plain HTTPS URL with a DNS hostname, leaving an
+ * unconfigured installation’s policy unchanged.
  */
 export function resolveSentryIngestHost(dsn: string | undefined): string | null {
   if (typeof dsn !== "string" || !dsn.trim()) return null;
@@ -587,37 +583,13 @@ function fragmentIsOnlyAllowedScripts(
 }
 
 /**
- * Allowlist reconstruction for organizer-provided custom head HTML.
- *
- * The input is parsed with parse5's `parseFragment` (`scriptingEnabled`,
- * source locations, and parse errors). Only an HTML-namespace `<script>`
- * whose attributes are exactly `src` plus boolean `async`/`defer`, whose
- * raw `src` is quoted, whose decoded `src` passes `isAllowedHttpsSrc`, and
- * whose body is empty or whitespace is kept. Output is `renderAllowedScript`
- * from those parsed fields, in source order (`sourceCodeLocation.startOffset`),
- * not tree-walk order. No input text is copied, and the tree is not
- * serialized back to HTML. A parse or walk that throws returns empty output
- * and `droppedCount` 1; a partial keep list is discarded.
- *
- * Known limits:
- * - A raw NUL, or a parse error `unexpected-null-character` /
- *   `null-character-reference` anywhere in the fragment, drops every script.
- *   parse5 removes NUL from the tree, so a tree-only check would keep a
- *   script that had a NUL after it.
- * - Parse errors are enforced per script span. An error outside every script
- *   (other than the NUL class) does not by itself blank a sibling script
- *   that still passes. Validate rejects the sibling's non-script node.
- * - `javascript:` / `on*=` raw scans run on validate only. Entity forms such
- *   as `javascript&#58;` are caught by the decoded URL check, not that scan.
- * - Whitespace-only script bodies are allowed. Nested HTML scripts are
- *   extracted here and rejected by validate because the wrapper remains.
- * - SVG/MathML scripts are not re-emitted. `<template>` content is not walked.
- * - Validate rejects raw non-whitespace that no accepted script span covers.
- *   Text-node spans are not coverage. That includes unmatched end tags folded
- *   into whitespace and `<html>` / `<head>` / `<body>` wrappers, which this
- *   fragment parser drops with no node and no error. Sanitize still rebuilds
- *   an allowlisted script those wrappers contained, and emits nothing for a
- *   bare end tag.
+ * Parse custom head HTML as a scripting-enabled fragment and reconstruct only HTML-namespace script
+ * tags whose attributes are limited to a quoted, decoded, allowlisted HTTPS src plus boolean async
+ * or defer, whose body is empty or whitespace, and whose source span is valid; emit parsed fields
+ * in source order and never copy or reserialize input text. Any throw or NUL-class parse error
+ * drops the entire result, other parse errors invalidate their script span, non-script input
+ * remains rejected by validation, and SVG, MathML, template content, inline bodies, event handlers,
+ * active URLs, unmatched wrappers, and uncovered text are never re-emitted.
  */
 export function sanitizeAndNonceCustomHeadScripts(
   html: string,
@@ -730,8 +702,10 @@ export function buildContentSecurityPolicy(
     throw new Error("buildContentSecurityPolicy requires a non-empty nonce");
   }
 
-  // Custom Clerk Frontend API domain (#1161): derived once at module load from
-  // NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY. Null when unset/malformed — no-op.
+  if (options.pathname === "/api/oauth/authorize") return MCP_OAUTH_CONSENT_CSP;
+
+  // Derive the optional custom Clerk Frontend API host once at module load; malformed or missing
+  // configuration adds no source.
   const clerkFapi = CLERK_FRONTEND_API_HOST;
 
   const trackers = trackerCspSources();
@@ -748,8 +722,8 @@ export function buildContentSecurityPolicy(
       "'strict-dynamic'",
       ...withOptionalHost(effectiveScriptSrcHosts(), clerkFapi, "https"),
     ].join(" "),
-    // Tailwind + runtime theme style tags need 'unsafe-inline'.
-    // (style-src is out of scope for #505; script-src is the XSS priority.)
+    // Allow inline styles for Tailwind and runtime theme tags; script policy remains the primary XSS
+    // boundary.
     [
       "style-src",
       "'self'",
@@ -765,13 +739,13 @@ export function buildContentSecurityPolicy(
       "https://img.clerk.com",
       "https://*.clerk.com",
       "https://*.clerk.accounts.dev",
-      // Tracker image hosts: only the configured vendors (#389).
+      // Allow image hosts only for configured analytics vendors.
       ...trackers.img,
       "https://*.public.blob.vercel-storage.com",
       "https://utfs.io",
       "https://*.ufs.sh",
       "https://images.unsplash.com",
-      // Compact YouTube thumbnails in SessionRecordingEmbed (#1911).
+      // Allow YouTube thumbnail images used by recording embeds.
       "https://i.ytimg.com",
       ...imageRemoteHostSources(),
       // Clerk serves user avatars from the Frontend API host on custom domains.
@@ -791,19 +765,17 @@ export function buildContentSecurityPolicy(
       "https://*.clerk.com",
       "https://clerk-telemetry.com",
       "https://api.stripe.com",
-      // Tracker connect hosts: only the configured vendors (#389).
-      // GA includes the #2185 signals hosts (regional analytics, www.google.com
-      // g/collect, and the exact DoubleClick stats host). Not *.google.com
-      // and not *.doubleclick.net.
+      // Allow only the exact analytics connection hosts required by configured vendors, never broad
+      // Google or DoubleClick wildcards.
       ...trackers.connect,
       "https://api.dicebear.com",
       "https://vercel.live",
       "https://vitals.vercel-insights.com",
       "https://*.uploadthing.com",
       "https://utfs.io",
-      // Browser Sentry envelopes (#2300): this install's exact DSN host only.
+      // Allow browser Sentry envelopes only to this installation's exact DSN host.
       ...withOptionalHost([], SENTRY_INGEST_HOST, "https"),
-      // Meta Pixel Conversions API Gateway (#2293): exact env-listed hosts only.
+      // Allow Meta Conversions API Gateway connections only to explicitly configured hosts.
       ...metaCapiGatewayHostSources(),
       "wss://*.clerk.accounts.dev",
       // Custom FAPI: HTTPS API calls + Clerk client websocket.
@@ -827,9 +799,8 @@ export function buildContentSecurityPolicy(
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
-    // #2272: Meta Pixel falls back to a hidden-form POST to /tr/ when an
-    // event is too large for its GET beacon. Exact origin, and only when
-    // this install enabled Meta.
+    // Allow Meta Pixel hidden-form POSTs to /tr/ at its exact origin only when Meta tracking is
+    // enabled.
     ["form-action", "'self'", ...trackers.formAction].join(" "),
     "frame-ancestors 'none'",
     "upgrade-insecure-requests",
@@ -843,20 +814,9 @@ const PERMISSIONS_POLICY =
   "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()";
 
 /**
- * Static security headers applied via next.config `headers()`.
- *
- * Content-Security-Policy is intentionally omitted here: a second CSP from
- * next.config would combine with the middleware CSP (browsers enforce every
- * policy), which would break nonce-only script-src. CSP is set per-request in
- * middleware (#505). HSTS and other transport headers stay here (#501).
- */
-/**
- * Meta Pixel Conversions API Gateway endpoints (#2293). A pixel with a CAPI
- * Gateway posts events from the browser to the gateway host Meta lists in the
- * pixel's signals config (customer-hosted, e.g. `*.run.app`, `*.on.aws`). They
- * are per install, so they come from env, not code: META_CAPI_GATEWAY_HOSTS is
- * a comma-separated list of exact hostnames. Wildcards, IPs, schemes, ports
- * and paths are dropped, so nothing broader than the named hosts is allowed.
+ * Parse META_CAPI_GATEWAY_HOSTS as an install-specific comma-separated list of exact hostnames used
+ * by browser gateway posts. Drop wildcards, IPs, schemes, ports, and paths so customer-hosted
+ * run.app or on.aws endpoints cannot widen CSP beyond the named hosts.
  */
 export function metaCapiGatewayHostSources(
   raw: string | undefined = process.env.META_CAPI_GATEWAY_HOSTS
@@ -865,29 +825,10 @@ export function metaCapiGatewayHostSources(
 }
 
 /**
- * Per-install image asset hosts (#1100, #1116).
- *
- * The same `IMAGE_REMOTE_HOSTS` list that widens next/image's
- * `remotePatterns` must also widen CSP `img-src`, because they are two
- * independent allowlists: remotePatterns decides what the optimizer will
- * fetch server-side, while img-src decides what the browser will render.
- * Satisfying only the first produces a page that serves HTTP 200 for every
- * image and still shows none of them — which is exactly what shipped to
- * events.allthingsai.org, where 174 speaker headshots and 84 sponsor logos
- * were blocked client-side.
- *
- * Validation mirrors next.config.ts deliberately: lowercase, hostname shape
- * only, and no bare IP literals.
- *
- * Deliberately does NOT import `isIP` from `node:net` — this module is
- * pulled in by src/middleware.ts, which runs on the Vercel Edge runtime,
- * where Node's `net` module is unavailable. next.config.ts runs in Node at
- * build time and can use the real `isIP`; this Edge-safe check only needs
- * to catch IPv4 dotted-quad literals, since the hostname regex above already
- * rejects IPv6 (colons aren't in the allowed character set).
- *
- * `isIPv4Literal` is defined near the top of this module (shared with the
- * Clerk FAPI host resolver).
+ * Return CSP img-src sources from IMAGE_REMOTE_HOSTS. next.config.ts independently applies the same
+ * setting to the Next image optimizer. Mirror its hostname validation with an Edge-safe lowercase
+ * check that rejects bare IPv4 and, through the hostname character set, IPv6, without importing
+ * node:net into middleware.
  */
 export function imageRemoteHostSources(
   raw: string | undefined = process.env.IMAGE_REMOTE_HOSTS
@@ -902,6 +843,11 @@ export function imageRemoteHostSources(
     .map((h) => `https://${h}`);
 }
 
+/**
+ * Apply static transport headers through next.config headers(). Omit Content-Security-Policy
+ * here: browsers enforce every CSP, so adding a second policy would break the nonce-only
+ * script-src set per request by middleware.
+ */
 export function buildSecurityHeaders(): SecurityHeader[] {
   return [
     {

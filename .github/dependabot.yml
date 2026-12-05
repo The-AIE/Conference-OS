@@ -10,12 +10,8 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: "/"
-    # Vendored agent-skill templates (.agents/skills/*/templates/*) are reference
-    # scaffolds: never installed, built, or deployed by this app, and their pins
-    # track the upstream skill. Bumping them in place forks vendored code (the
-    # astro template cannot reach a patched astro without rewriting it for
-    # @clerk/astro v4). NOTE: exclude-paths applies to version updates only;
-    # Dependabot alerts on these manifests still appear and are triaged by hand.
+    # Agent skills are reference material and are never installed, built, or
+    # deployed by this app. Executable template scaffolds are not vendored.
     exclude-paths:
       - ".agents/**"
     # eslint 10 is blocked until eslint-plugin-react (pulled in by eslint-config-next) supports it; latest eslint-plugin-react 7.37.5 peers eslint up to ^9.7 and eslint 10 removed context.getFilename(); remove this ignore once eslint-plugin-react ships eslint 10 support (see closed #2020).

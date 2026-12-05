@@ -4,13 +4,9 @@
  */
 
 /**
- * Morning brief delivery (#68 / B27).
- *
- * Email via Resend (CommPreference email × event_updates).
- * Optional SMS via Twilio (smsConsent + CommPreference sms × event_updates).
- * Optional web push (#74 B33 — CommPreference push × event_updates), a
- * bonus channel that never replaces the email/SMS fallback.
- * Providers unconfigured → log + skip (never throw for config).
+ * Deliver morning briefs through preference-gated email, optional consent-gated SMS, and optional
+ * preference-gated Web Push. Push supplements rather than replaces email or SMS, and unconfigured
+ * providers log and skip without throwing.
  */
 
 import {
@@ -34,7 +30,7 @@ import {
 import { prisma } from '@/lib/db';
 import { appError } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
-import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptions';
+import { sendPushToEmail, type PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import {
@@ -270,7 +266,7 @@ export async function sendMorningBriefPush(
   let result: Awaited<ReturnType<typeof sendPushToEmail>>;
   try {
     result = await sendPushToEmail(email, payload, {
-      pushDb: prisma as unknown as PushSubscriptionDb,
+      pushDb: prisma as unknown as PushSubscriptionSendDb,
       prefDb: prisma as unknown as CommPreferenceDb,
       category: 'event_updates',
     });

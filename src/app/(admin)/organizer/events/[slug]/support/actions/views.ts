@@ -15,9 +15,9 @@ import {
   type SupportActionResult,
 } from './_shared';
 
-/** Per-(event, owner) cap for SupportSavedView rows (#924). */
+/** Bound saved views per event and owner. */
 const SUPPORT_SAVED_VIEW_MAX_PER_OWNER = 25;
-/** Reject filtersJson / sortJson larger than ~10KB serialized (#924). */
+/** Reject filters or sorting whose serialized JSON exceeds approximately 10KB. */
 const SUPPORT_SAVED_VIEW_MAX_JSON_BYTES = 10 * 1024;
 
 function supportSavedViewJsonByteLength(value: unknown): number {
@@ -96,8 +96,9 @@ export async function saveSupportViewAction(
       };
     }
 
-    // Count + create must be atomic: two concurrent creates at count=24 must not
-    // both pass and land at 26. Low-contention path — interactive transaction is enough (#924 / #940).
+    // Check the owner-scoped saved-view count before creating in the same transaction. Default
+    // isolation does not serialize concurrent counts: two creates at 24 can both pass the 25-view
+    // limit and leave 26 views.
     const outcome = await prisma.$transaction(async (tx) => {
       const existingCount = await tx.supportSavedView.count({
         where: { eventId: event.id, ownerClerkId: clerkUserId },
@@ -144,7 +145,7 @@ export async function deleteSupportViewAction(
     const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    // shared controls visibility only — delete is owner-only (#924).
+    // Use shared only for visibility; deletion still requires ownership.
     const result = await prisma.supportSavedView.deleteMany({
       where: {
         id: viewId,

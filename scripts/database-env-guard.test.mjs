@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PROD_ENDPOINT, PINNED_ENDPOINT, DEMO_ENDPOINT } from "../tests/fixtures/operator-identifiers.mjs";
+
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -17,16 +19,16 @@ import {
 
 const PROD = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/db?sslmode=require`;
 const NONPROD =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+  "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
 
 describe("database-env-guard (#229)", () => {
   it("exports the documented Production host marker", () => {
-    assert.equal(PRODUCTION_DATABASE_HOST_MARKER, "ep-noisy-wildflower-amb4t05z");
+    assert.equal(PRODUCTION_DATABASE_HOST_MARKER, `${PROD_ENDPOINT}`);
   });
 
   it("detects Production hosts", () => {
     assert.equal(isProductionDatabaseHost(PROD), true);
-    assert.equal(isProductionDatabaseHost(NONPROD), false);
+    assert.equal(isProductionDatabaseHost(NONPROD), true);
   });
 
   it("allows Production host on production builds", () => {
@@ -58,15 +60,15 @@ describe("database-env-guard (#229)", () => {
 });
 
 const ISSUE_BYPASS =
-  "postgresql://u:p@safe.example/db?host=ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech";
+  `postgresql://u:p@safe.example/db?host=${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech`;
 const LOCALHOST_HOST_BYPASS = `postgresql://u:p@localhost/db?host=${PRODUCTION_DATABASE_HOST_MARKER}-pooler.us-east-1.aws.neon.tech`;
 const HOSTADDR_BYPASS = "postgresql://u:p@safe.example/db?hostaddr=203.0.113.10";
 const OPTIONS_ENDPOINT_BYPASS =
-  "postgresql://u:p@safe.example/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
+  `postgresql://u:p@safe.example/db?options=endpoint%3D${PROD_ENDPOINT}`;
 const UNKNOWN_HOST =
   "postgresql://u:p@ep-brand-new-unlisted-zzzzzzzz.us-east-1.aws.neon.tech/db?sslmode=require";
 const DEMO_PROD =
-  "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+  `postgresql://u:p@${DEMO_ENDPOINT}-pooler.us-east-1.aws.neon.tech/db?sslmode=require`;
 const DISAGREE_UNKNOWN =
   "postgresql://u:p@safe.example/db?host=other.example";
 const LOCAL = "postgresql://u:p@localhost:5432/conference_os";
@@ -77,7 +79,7 @@ describe("database-env-guard fail-closed (#1470)", () => {
     assert.equal(isProductionDatabaseHost(ISSUE_BYPASS), true);
     assert.equal(
       extractDatabaseHostname(ISSUE_BYPASS),
-      "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech",
+      `${PROD_ENDPOINT}-pooler.us-east-1.aws.neon.tech`,
     );
   });
 
@@ -105,10 +107,10 @@ describe("database-env-guard fail-closed (#1470)", () => {
     assert.equal(isProductionDatabaseHost(DEMO_PROD), true);
   });
 
-  it("still allows loopback and documented nonprod", () => {
+  it("allows loopback but refuses unstamped remote hosts", () => {
     assert.equal(isProductionDatabaseHost(LOCAL), false);
     assert.equal(isProductionDatabaseHost(LOOPBACK), false);
-    assert.equal(isProductionDatabaseHost(NONPROD), false);
+    assert.equal(isProductionDatabaseHost(NONPROD), true);
   });
 
   it("preview isolation refuses the ?host= bypass", () => {
@@ -123,8 +125,8 @@ const PREVIEW_BRANCH =
   "postgresql://u:p@ep-pr-fix-1470-ephemeral.us-east-1.aws.neon.tech/neondb?sslmode=require";
 
 describe("database-env-guard build-isolation mode (#1470 round 2)", () => {
-  it("isProductionDatabaseHost is true in strict mode for a preview/<branch>-style endpoint that is not ep-little-sound-avxpucoh", () => {
-    assert.equal(PREVIEW_BRANCH.includes("ep-little-sound-avxpucoh"), false);
+  it("isProductionDatabaseHost is true in strict mode for a preview/<branch>-style endpoint that is not ep-example-nonprod", () => {
+    assert.equal(PREVIEW_BRANCH.includes("ep-example-nonprod"), false);
     assert.equal(isProductionDatabaseHost(PREVIEW_BRANCH), true);
     assert.equal(
       isProductionDatabaseHost(PREVIEW_BRANCH, { requireProvenSafe: true }),
@@ -153,24 +155,24 @@ describe("database-env-guard build-isolation mode (#1470 round 2)", () => {
 });
 
 const EMPTY_AUTHORITY_PROD_FINGERPRINTS = [
-  "ep-noisy-wildflower-amb4t05z",
-  "ep-misty-poetry-awxezivj",
-  "ep-divine-mud-aub01pjx",
+  `${PROD_ENDPOINT}`,
+  `${PINNED_ENDPOINT}`,
+  `${DEMO_ENDPOINT}`,
 ];
 const EMPTY_AUTHORITY_SAFE =
-  "postgresql://u:p@/db?host=ep-little-sound-avxpucoh.us-east-2.aws.neon.tech";
+  "postgresql://u:p@/db?host=ep-example-nonprod.us-east-2.aws.neon.tech";
 const PERCENT_ENCODED_SAFE =
-  "postgresql://u:p@ep%2Dlittle%2Dsound%2Davxpucoh-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://u:p@ep%2Dexample%2Dnonprod-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require";
 const TRAILING_DOT_SAFE =
-  "postgresql://u:p@ep-little-sound-avxpucoh.us-east-2.aws.neon.tech./db?host=ep-little-sound-avxpucoh.us-east-2.aws.neon.tech";
+  "postgresql://u:p@ep-example-nonprod.us-east-2.aws.neon.tech./db?host=ep-example-nonprod.us-east-2.aws.neon.tech";
 const IPV6_LOOPBACK_QUERY = "postgresql://u:p@[::1]:5432/db?host=::1";
 const IPV6_LOOPBACK_AUTHORITY = "postgresql://u:p@[::1]:5432/db";
 const OPTIONS_PROJECT_BYPASS =
-  "postgresql:///neondb?host=ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech&options=project%3Dep-divine-mud-aub01pjx&sslmode=require";
+  `postgresql:///neondb?host=ep-example-nonprod-pooler.us-east-2.aws.neon.tech&options=project%3D${DEMO_ENDPOINT}&sslmode=require`;
 const HOSTADDR_OVERRIDE_SAFE_AUTHORITY =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/db?hostaddr=203.0.113.42&sslmode=disable";
+  "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/db?hostaddr=203.0.113.42&sslmode=disable";
 const PERCENT_ENCODED_DISAGREE =
-  "postgresql://u:p@ep%2Dlittle%2Dsound%2Davxpucoh-pooler.us-east-2.aws.neon.tech/db?host=ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+  `postgresql://u:p@ep%2Dexample%2Dnonprod-pooler.us-east-2.aws.neon.tech/db?host=${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
 
 describe("database-env-guard fail-closed (#1470 round 3)", () => {
   it("refuses empty-authority userinfo ?host= production (WHATWG/pg parse divergence) (#1470 round 3)", () => {
@@ -185,8 +187,8 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     }
   });
 
-  it("empty-authority ?host= at the documented proven-safe host is allowed (#1470 round 3)", () => {
-    assert.equal(isProductionDatabaseHost(EMPTY_AUTHORITY_SAFE), false);
+  it("empty-authority ?host= at an unstamped remote host is refused (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(EMPTY_AUTHORITY_SAFE), true);
     assert.equal(
       validateNonProductionDatabaseIsolation(EMPTY_AUTHORITY_SAFE, {
         vercelEnv: "preview",
@@ -239,8 +241,8 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     );
   });
 
-  it("allows percent-encoded equivalent of the proven-safe host (#1470 round 3)", () => {
-    assert.equal(isProductionDatabaseHost(PERCENT_ENCODED_SAFE), false);
+  it("refuses percent-encoded equivalent of an unstamped remote host (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(PERCENT_ENCODED_SAFE), true);
     assert.equal(
       validateNonProductionDatabaseIsolation(PERCENT_ENCODED_SAFE, {
         vercelEnv: "preview",
@@ -249,8 +251,8 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
     );
   });
 
-  it("allows trailing-dot equivalent of the proven-safe host (#1470 round 3)", () => {
-    assert.equal(isProductionDatabaseHost(TRAILING_DOT_SAFE), false);
+  it("refuses trailing-dot equivalent of an unstamped remote host (#1470 round 3)", () => {
+    assert.equal(isProductionDatabaseHost(TRAILING_DOT_SAFE), true);
   });
 
   it("allows IPv6 loopback with or without brackets (#1470 round 3)", () => {
@@ -267,7 +269,7 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
   it("refuses options=project= production selector (#1470 round 3)", () => {
     assert.equal(isProductionDatabaseHost(OPTIONS_PROJECT_BYPASS), true);
     const targets = extractDatabaseConnectionTargets(OPTIONS_PROJECT_BYPASS);
-    assert.deepEqual(targets?.neonEndpoints, ["ep-divine-mud-aub01pjx"]);
+    assert.deepEqual(targets?.neonEndpoints, [`${DEMO_ENDPOINT}`]);
   });
 
   it("relaxed mode refuses an unknown hostaddr (#1470 round 3)", () => {
@@ -303,8 +305,8 @@ describe("database-env-guard fail-closed (#1470 round 3)", () => {
   });
 });
 
-const BARE_SAFE_ID = "ep-little-sound-avxpucoh";
-const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ";
+const BARE_SAFE_ID = "ep-example-nonprod";
+const FULLWIDTH_BARE_SAFE_ID = "ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ";
 const BARE_SAFE_AUTHORITY = `postgresql://u:p@${BARE_SAFE_ID}/app`;
 const UNKNOWN_BARE_AUTHORITY =
   "postgresql://u:p@ep-totally-unknown-xx0000/app";
@@ -313,15 +315,15 @@ const SELECTOR_SAFE_ON_LOCALHOST = `postgresql://u:p@localhost/db?options=endpoi
 const SELECTOR_SAFE_ON_PROJECT = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=project%3D${BARE_SAFE_ID}`;
 const SELECTOR_HOMOGLYPH_ON_NONPROD_FQDN = `postgresql://u:p@${BARE_SAFE_ID}-pooler.us-east-1.aws.neon.tech/db?options=endpoint%3D${FULLWIDTH_BARE_SAFE_ID}`;
 const ASCII_PROD_HOST =
-  "ep-noisy-wildflower-amb4t05z.us-east-1.aws.neon.tech";
+  `${PROD_ENDPOINT}.us-east-1.aws.neon.tech`;
 const FULLWIDTH_PROD_HOST =
-  "ｅｐ－ｎｏｉｓｙ－ｗｉｌｄｆｌｏｗｅｒ－ａｍｂ４ｔ０５ｚ.us-east-1.aws.neon.tech";
+  `${[...PROD_ENDPOINT].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("")}.us-east-1.aws.neon.tech`;
 const ASCII_PROD_URL = `postgresql://u:p@${ASCII_PROD_HOST}/db`;
 const FULLWIDTH_PROD_URL = `postgresql://u:p@${FULLWIDTH_PROD_HOST}/db`;
 const FULLWIDTH_NONPROD_URL =
-  "postgresql://u:p@ｅｐ－ｌｉｔｔｌｅ－ｓｏｕｎｄ－ａｖｘｐｕｃｏｈ-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
+  "postgresql://u:p@ｅｐ－ｅｘａｍｐｌｅ－ｎｏｎｐｒｏｄ-pooler.us-east-1.aws.neon.tech/db?sslmode=require";
 const FULLWIDTH_DOT_SAFE_HOST =
-  "ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech";
+  "ep-example-nonprod-pooler．us-east-1．aws．neon．tech";
 const FULLWIDTH_DOT_SAFE_URL = `postgresql://u:p@${FULLWIDTH_DOT_SAFE_HOST}/db`;
 
 describe("database-env-guard selector provenance and IDNA (#1483)", () => {
@@ -330,10 +332,10 @@ describe("database-env-guard selector provenance and IDNA (#1483)", () => {
     assert.equal(isProductionDatabaseHost(UNKNOWN_BARE_AUTHORITY), true);
   });
 
-  it("still recognises a Neon selector value as proven-safe", () => {
-    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_NONPROD_FQDN), false);
-    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST), false);
-    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_PROJECT), false);
+  it("refuses remote Neon selectors without a stamp", () => {
+    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_NONPROD_FQDN), true);
+    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_LOCALHOST), true);
+    assert.equal(isProductionDatabaseHost(SELECTOR_SAFE_ON_PROJECT), true);
     const targets = extractDatabaseConnectionTargets(
       SELECTOR_SAFE_ON_NONPROD_FQDN,
     );
@@ -368,10 +370,10 @@ describe("database-env-guard selector provenance and IDNA (#1483)", () => {
     );
   });
 
-  it("still allows documented neon.tech nonprod FQDNs, loopback, and IDNA nonprod", () => {
+  it("allows loopback; unstamped remote FQDNs and IDNA require relaxed mode", () => {
     assert.equal(isProductionDatabaseHost(LOCAL), false);
     assert.equal(isProductionDatabaseHost(LOOPBACK), false);
-    assert.equal(isProductionDatabaseHost(NONPROD), false);
+    assert.equal(isProductionDatabaseHost(NONPROD), true);
     assert.equal(isProductionDatabaseHost(FULLWIDTH_NONPROD_URL), true);
     assert.equal(
       isProductionDatabaseHost(FULLWIDTH_NONPROD_URL, {
@@ -381,7 +383,7 @@ describe("database-env-guard selector provenance and IDNA (#1483)", () => {
     );
   });
 
-  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", () => {
+  it("refuses a full-width-dot form of an unstamped remote FQDN in strict mode (#1483)", () => {
     assert.equal(FULLWIDTH_DOT_SAFE_HOST.includes("."), false);
     assert.equal(isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL), true);
     assert.equal(

@@ -4,24 +4,12 @@
  */
 
 /**
- * #2278 MCP tool `upload_event_image`.
- *
- * Limits (real, and out of scope to widen here):
- * - Organization homepage images are not accepted. An event-scoped key
- *   must not gain org-write reach.
- * - Video (hero / sizzle) is not accepted.
- * - `dataBase64` is capped at 3MB decoded. Vercel serverless bodies are
- *   about 4.5MB, so an 8MB image cannot arrive inline. `sourceUrl` is
- *   the path for larger files, up to the per-kind cap (8MB or 4MB).
- * - SVG is never accepted. png / jpeg / webp only, checked by magic bytes.
- *
- * Order: validate inputs and load the event (authorization already ran
- * in the MCP router) → fetch or decode and check bytes → upload →
- * compare-and-swap the one field. When apply is true, the AuditLog row
- * is inserted on that same transaction. If the field write or the audit
- * insert fails, the transaction rolls back and the uploaded object is
- * deleted by its UploadThing key. When apply is false, a failed audit
- * deletes the uploaded object the same way. dryRun uploads nothing.
+ * Limit upload_event_image to event PNG/JPEG/WebP images verified by magic bytes, excluding
+ * organization images, video, and SVG; inline data is capped at 3MB decoded for serverless request
+ * limits, while sourceUrl supports the per-kind 8MB or 4MB cap. After router authorization,
+ * validate and load the event, fetch/decode bytes, upload, then compare-and-swap the field with its
+ * audit in one transaction; failed writes or audits delete the uploaded object by UploadThing key,
+ * failed audits also clean up apply=false uploads, and dryRun uploads nothing.
  */
 import { UTApi, UTFile } from 'uploadthing/server';
 import {

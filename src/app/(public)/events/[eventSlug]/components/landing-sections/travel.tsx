@@ -4,13 +4,9 @@
  */
 
 /**
- * #9: public "Hotel & Travel" section — hotel blocks (rate/deadline/booking
- * link), airport/transit info, and parking. Minimal by design (BACKLOG
- * R-14): a links-and-dates page, not full housing management.
- *
- * Parking is intentionally rendered from `venueParkingInfo`
- * (Venue.parkingInfo, already shown on the /venue page) rather than a
- * second organizer-entered field — one source of truth, linked from here.
+ * Show hotel block rates, deadlines, booking links, airport/transit details, and parking as a
+ * links-and-dates travel section. Reuse venueParkingInfo from Venue.parkingInfo, also shown on
+ * /venue, to avoid a second organizer-maintained parking field.
  */
 import Link from 'next/link';
 import { Building2, Plane, ParkingCircle } from 'lucide-react';

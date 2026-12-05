@@ -4,6 +4,7 @@
  */
 "use client";
 
+import { UNPAID_ORDER_HOLD_NOTICE, CANCELLED_GROUP_PAYMENT_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -59,9 +60,9 @@ export default function GroupRegistrationClient({
   event: EventData;
   groupOrder: OrderData | null;
   /**
-   * #20: TERMS version this page loaded — published `updatedAt` ISO, or
-   * `"template"` for the in-repo fallback. Only required on the purchase form
-   * (groupOrder null); manage-seats view omits the checkbox.
+   * Carry the loaded TERMS version as the published updatedAt ISO value or template for the
+   * repository fallback. Require acceptance only on the purchase form; the manage-seats view omits
+   * the checkbox.
    */
   termsDocumentUpdatedAt?: string;
 }) {
@@ -74,7 +75,7 @@ export default function GroupRegistrationClient({
   const [loading, setLoading] = useState(false);
   const [requestKey] = useState(() => crypto.randomUUID());
   const [inviteEmails, setInviteEmails] = useState<Record<string, string>>({});
-  /** #20: Terms of Service clickwrap — unchecked by default; buyer accepts once. */
+  /** Leave Terms of Service acceptance unchecked until the buyer explicitly accepts. */
   const [termsAccepted, setTermsAccepted] = useState(false);
 
   if (groupOrder) {
@@ -83,11 +84,16 @@ export default function GroupRegistrationClient({
       <main className="mx-auto max-w-4xl px-4 py-12 text-gray-900">
         <StripeTestModeBanner />
         <h1 className="text-3xl font-bold">Manage group seats</h1>
+        {/* Leaving the capability must restore every persistent layout in one document request. */}
+        <a href={`/events/${event.slug}/schedule`} referrerPolicy="no-referrer" className="underline">View Schedule</a>
         <p className="mt-2">
           {groupOrder.ticketType.name} · {claimed}/{groupOrder.quantity} claimed
           · {formatCentsUsd(groupOrder.amountCents)} ·{" "}
-          {groupOrder.paymentStatus.toLowerCase()}
+          {groupOrder.status === "CANCELLED" ? "cancelled" : groupOrder.paymentStatus.toLowerCase()}
         </p>
+        {groupOrder.status === "CANCELLED" && (
+          <p role="status" className="mt-3 text-sm text-gray-700">{CANCELLED_GROUP_PAYMENT_NOTICE}</p>
+        )}
         {groupOrder.amountCents > 0 && (
           <p className="mt-1 text-sm text-gray-500">
             Applicable tax calculated at checkout.
@@ -115,7 +121,7 @@ export default function GroupRegistrationClient({
           </a>
         )}
         {groupOrder.paymentMethod === "STRIPE" &&
-          groupOrder.paymentStatus === "PENDING" && (
+          groupOrder.paymentStatus === "PENDING" && groupOrder.status === "PENDING" && (
             <>
               <a
                 className="mt-3 ml-4 inline-block rounded bg-blue-600 px-4 py-2 text-white"
@@ -228,6 +234,7 @@ export default function GroupRegistrationClient({
         attendee.
       </p>
       <StripeTestCardHelp />
+      <p className="text-sm text-gray-600">{UNPAID_ORDER_HOLD_NOTICE}</p>
       <form
         className="mt-8 space-y-4 rounded border bg-white p-6"
         onSubmit={async (e) => {
@@ -266,7 +273,7 @@ export default function GroupRegistrationClient({
           setLoading(false);
           if ("error" in result && result.error) return setError(result.error);
           const token = result.data!.accessToken;
-          router.push(`/events/${event.slug}/register/group?order=${token}`);
+          window.location.assign(`/events/${event.slug}/register/group?order=${encodeURIComponent(token)}`);
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">

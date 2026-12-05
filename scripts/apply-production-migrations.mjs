@@ -27,9 +27,11 @@
  *      has been proven to be a distinct Neon branch id in the same project)
  *   3. inspectCommittedMigrations — destructive SQL fail-closed
  *   4. ledger-rename preflight — old volunteer directory names only
+ *      (the ephemeral rehearsal calls this same function, so the preflight stays)
  *   5. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
  *   6. prisma migrate deploy (with advisory-lock retries)
- *   7. zero-drift verify (against schema.prisma, or against the staged
+ *   7. DSAR index presence, validity and definition check, then zero-drift verification (against
+ *      schema.prisma, or against the staged
  *      migrations directory when the pin is a strict prefix of trusted)
  *
  * Preview/dev still apply inside the Vercel build under migrate-deploy-policy
@@ -37,7 +39,9 @@
  * except via the explicit, validated rehearsal-target path.
  */
 
+import { resolveOperatorIdentifiers } from "./lib/operator-identifiers.mjs";
 import { spawn } from "node:child_process";
+import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,7 +61,20 @@ import {
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
+import { createFixedOriginClient } from "./neon-rehearsal-resources.mjs";
+import {
+  POLICY,
+  assertStrictProducerContext,
+  contextFromProcessEnv,
+  ownedChildName,
+  parseEphemeralRehearsalFlag,
+  readTrustedInstallMap,
+  resolveAdmissionPath,
+  resolveReceiptDir,
+  runEphemeralLifecycle,
+} from "./production-rehearsal-guard.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -161,7 +178,9 @@ function run(command, args, databaseUrl) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: repositoryRoot,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
+      env: { ...process.env, DATABASE_URL: databaseUrl,
+        ...(process.env.SHADOW_DATABASE_URL ? { SHADOW_DATABASE_URL: prismaDatabaseUrl(process.env.SHADOW_DATABASE_URL) } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -369,7 +388,7 @@ export function loadInstallProductionNeonTarget(
   fsModule = fs
 ) {
   const raw = fsModule.readFileSync(mapPath, "utf8");
-  const parsed = JSON.parse(raw);
+  const parsed = resolveOperatorIdentifiers(JSON.parse(raw));
   const entry = parsed?.installs?.[install];
   if (!entry) {
     const known = Object.keys(parsed?.installs ?? {}).join(", ") || "(none)";
@@ -911,24 +930,76 @@ async function fetchNeonConnectionUri(input) {
  *   fetchImpl: typeof fetch,
  * }} input
  */
+/** Stop after this many pages. A cursor that never ends must not loop. */
+const MAX_NEON_BRANCH_LIST_PAGES = 50;
+
+/**
+ * Follow `pagination.next` as the `cursor` query until it is missing or
+ * `""`. A missing pagination object is the one-page envelope. A non-string
+ * `next` and a repeated cursor are malformed. This does not validate
+ * branch ids; callers still match by name.
+ *
+ * @param {{
+ *   apiKey: string,
+ *   projectId: string,
+ *   fetchImpl: typeof fetch,
+ * }} input
+ */
 async function listNeonBranches(input) {
-  const branchesResponse = await fetchWithTimeout(
-    input.fetchImpl,
-    `${NEON_API}/projects/${encodeURIComponent(input.projectId)}/branches`,
-    {
+  /** @type {unknown[]} */
+  const branches = [];
+  const seenCursors = new Set();
+  /** @type {string | undefined} */
+  let cursor;
+  for (let page = 0; page < MAX_NEON_BRANCH_LIST_PAGES; page += 1) {
+    const url = new URL(
+      `${NEON_API}/projects/${encodeURIComponent(input.projectId)}/branches`,
+    );
+    if (cursor !== undefined) url.searchParams.set("cursor", cursor);
+    const branchesResponse = await fetchWithTimeout(input.fetchImpl, url, {
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${input.apiKey}`,
       },
+    });
+    if (!branchesResponse.ok) {
+      throw new Error(
+        `Neon list branches failed HTTP ${branchesResponse.status} for project ${input.projectId}`
+      );
     }
-  );
-  if (!branchesResponse.ok) {
-    throw new Error(
-      `Neon list branches failed HTTP ${branchesResponse.status} for project ${input.projectId}`
-    );
+    const branchesBody = await branchesResponse.json();
+    const pageBranches = branchesBody?.branches;
+    if (!Array.isArray(pageBranches)) {
+      throw new Error(
+        `Neon list branches response malformed for project ${input.projectId}`
+      );
+    }
+    branches.push(...pageBranches);
+    const pagination = branchesBody?.pagination;
+    if (pagination == null) return branches;
+    if (typeof pagination !== "object" || Array.isArray(pagination)) {
+      throw new Error(
+        `Neon list branches pagination malformed for project ${input.projectId}`
+      );
+    }
+    const next = /** @type {{ next?: unknown }} */ (pagination).next;
+    if (next == null || next === "") return branches;
+    if (typeof next !== "string") {
+      throw new Error(
+        `Neon list branches pagination malformed for project ${input.projectId}`
+      );
+    }
+    if (seenCursors.has(next)) {
+      throw new Error(
+        `Neon list branches pagination cursor repeated for project ${input.projectId}`
+      );
+    }
+    seenCursors.add(next);
+    cursor = next;
   }
-  const branchesBody = await branchesResponse.json();
-  return branchesBody.branches ?? [];
+  throw new Error(
+    `Neon list branches pagination exhausted the page cap for project ${input.projectId}`
+  );
 }
 
 /**
@@ -1117,11 +1188,13 @@ async function readSchemaDiff(
  *   allowNonProductionHost?: boolean,
  *   driftTarget?: "schema" | "migrations",
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   verifyIndexes?: typeof verifyDsarIndexes,
  *   renameLedger?: (databaseUrl: string) => Promise<unknown>,
  * }} input
  */
 export async function applyProductionMigrations(input) {
   const databaseUrl = input.databaseUrl;
+  const prismaUrl = prismaDatabaseUrl(databaseUrl);
   const runCommand = input.runCommand ?? run;
   const driftTarget = input.driftTarget ?? "schema";
   if (driftTarget !== "schema" && driftTarget !== "migrations") {
@@ -1134,11 +1207,11 @@ export async function applyProductionMigrations(input) {
   // prisma migrate diff / migrate deploy. `prisma generate` is DB-less
   // codegen and does not need this guard.
   if (driftTarget === "migrations") {
-    assertShadowDatabaseConfigured(input.env ?? process.env, databaseUrl);
+    prismaDatabaseUrl(assertShadowDatabaseConfigured(input.env ?? process.env, databaseUrl));
   }
   const readDiff =
     input.readDiff ??
-    (() => readSchemaDiff(databaseUrl, runCommand, driftTarget));
+    (() => readSchemaDiff(prismaUrl, runCommand, driftTarget));
   const fsModule = input.fsModule ?? fs;
   const root = input.repositoryRoot ?? repositoryRoot;
 
@@ -1216,7 +1289,7 @@ export async function applyProductionMigrations(input) {
   }
 
   const deployResult = await retryTransientDatabaseOperation(
-    () => runCommand(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+    () => runCommand(prismaExecutable, ["migrate", "deploy"], prismaUrl),
     {
       delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
       onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
@@ -1227,6 +1300,8 @@ export async function applyProductionMigrations(input) {
     }
   );
   printCommandOutput(deployResult);
+
+  await (input.verifyIndexes ?? verifyDsarIndexes)(databaseUrl, migrationsDir);
 
   const verification = inspectSchemaDiff((await readDiff()).stdout);
   if (verification.approved.length > 0 || verification.rejected.length > 0) {
@@ -1255,6 +1330,81 @@ function writeGitHubOutput(pairs) {
 }
 
 export async function main() {
+  // Missing, empty, and literal false keep the historical apply path.
+  // Only literal true may enter the ephemeral lifecycle. Every other raw
+  // value throws here, before Neon and before SQL.
+  if (
+    parseEphemeralRehearsalFlag(
+      process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL
+    )
+  ) {
+    const context = contextFromProcessEnv(process.env, repositoryRoot);
+    const identity = assertStrictProducerContext(context);
+    // fetchNeonConnectionUri selects process.env.NEON_ROLE_NAME || "neondb_owner".
+    // The strict context above only sees PRODUCTION_MIGRATE_ROLE. Refuse the
+    // effective selector before any client or provider request. Do not trim,
+    // clear, or rewrite the raw value; whitespace is an override.
+    const neonRoleName = process.env.NEON_ROLE_NAME;
+    if (
+      neonRoleName != null &&
+      neonRoleName !== "" &&
+      neonRoleName !== POLICY.role
+    ) {
+      throw new Error("strict context refused: role");
+    }
+    const runnerTemp = process.env.RUNNER_TEMP;
+    const admissionPath = resolveAdmissionPath(runnerTemp, identity.runAttempt);
+    const receiptDir = resolveReceiptDir(runnerTemp);
+    if (process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE !== admissionPath) {
+      throw new Error("admission path is missing");
+    }
+    if (process.env.PRODUCTION_REHEARSAL_RECEIPT_DIR !== receiptDir) {
+      throw new Error("admission path is missing");
+    }
+    const admissionBytes = fs.readFileSync(admissionPath);
+    const sealed = readTrustedInstallMap(repositoryRoot, identity.install);
+    const client = createFixedOriginClient({
+      apiKey: process.env.NEON_API_KEY,
+      projectId: sealed.projectId,
+      fetchImpl: globalThis.fetch,
+    });
+    const childName = ownedChildName(identity.runId, identity.runAttempt);
+    return runEphemeralLifecycle({
+      context,
+      client,
+      admissionBytes,
+      admissionSha256: process.env.PRODUCTION_REHEARSAL_ADMISSION_SHA256,
+      artifactId: process.env.PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID,
+      runnerTemp,
+      resolveChildUri: () =>
+        resolveProductionDatabaseUrl({
+          install: identity.install,
+          rehearsalTarget: childName,
+        }),
+      apply: async (spec) => {
+        const databaseUrl = spec.databaseUrl;
+        // Never log the URL. Mask password fragment if present for GH Actions.
+        try {
+          const password = new URL(databaseUrl).password;
+          if (password) {
+            console.log(`::add-mask::${password}`);
+          }
+        } catch {
+          // assertProductionDatabaseUrl / assertRehearsalDatabaseUrl will fail closed next.
+        }
+        console.log(`::add-mask::${databaseUrl}`);
+        // Ledger-rename preflight stays inside applyProductionMigrations (#384).
+        await applyProductionMigrations({
+          databaseUrl,
+          install: spec.install,
+          expectedHost: spec.expectedHost,
+          allowNonProductionHost: spec.allowNonProductionHost,
+          driftTarget: resolveDriftTarget(),
+        });
+      },
+    });
+  }
+
   assertInstallInWorkflowContext();
   const install = resolveInstallName();
   // Fail before touching Neon if the install is unknown or has no

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "example-install",
+  "siteChrome": "config/site-chrome.json",
+  "homepage": "config/homepage.json",
+  "assets": "assets",
+  "prospectus": {
+    "northwind-summit": "content/prospectus/northwind-summit.json"
+  }
+}

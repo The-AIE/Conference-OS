@@ -4,18 +4,9 @@
  */
 
 /**
- * #24: per-call access check for MCP connector sign-ins.
- *
- * A connector (Claude or ChatGPT app) signs in once and gets an access token
- * that can last up to a year. The token's scopes are fixed when it is minted,
- * so on every call we re-read the person's current Clerk access: MCP access
- * still on, and whether they are still a site admin (which decides
- * homepage:write, #21). Losing either takes effect on the next call after the
- * cache below expires, not at token expiry.
- *
- * The cache is per server instance and short on purpose: about a minute
- * keeps "immediate" honest while sparing Clerk a lookup on every call from a
- * busy agent. A failed lookup is never cached and always denies (fail closed).
+ * Recheck Clerk MCP access and site-admin status on connector calls because minted scopes can
+ * outlive account privileges, including homepage:write authority. Cache successful lookups per
+ * server instance for at most a minute; failed lookups are never cached and always deny access.
  */
 
 import { SITE_ADMIN_ROLE } from "./access-directory";

@@ -4,7 +4,7 @@
  *
  * Issue #380. The directory list and the shared migration.sql checksums are
  * read from disk at test time and compared to literals checked in from
- * ata-events-site at ATA_EVENTS_SITE_SHA. An unreadable migrations directory
+ * the pinned install at ATA_EVENTS_SITE_SHA. An unreadable migrations directory
  * or a missing migration.sql fails the test. Nothing here is skipped.
  *
  * Deploy rewrites a database that recorded the pre-rename volunteer directory
@@ -34,10 +34,15 @@ const LIVE_NAMES = [
 
 const FORBIDDEN_PREFIXES = ['20261114213200_', '20261114213300_'] as const;
 
-/** Names this repository has that ata-events-site does not, as of #380. */
+/** Names this repository has that the pinned install does not, as of #380. */
 const LATER_THAN_ATA = [
   '20261112050000_mcp_oauth_token_ttl_24',
   '20261113025258_disposable_database_stamp',
+  '20261126120000_pii_annotation_comments',
+  '20261126180000_dsar_actor_entity_indexes',
+  '20261126200000_dsar_lower_email_indexes',
+  '20261127013924_dsar_identifier_indexes',
+  '20261127030712_dsar_active_erasure_claim',
 ] as const;
 
 function readMigrationDirectories(): string[] {
@@ -63,7 +68,7 @@ function readMigrationDirectories(): string[] {
 }
 
 describe('migration ledger alignment (#380)', () => {
-  it('anchors the ata-events-site commit the checksum literals came from', () => {
+  it('anchors the pinned install commit the checksum literals came from', () => {
     expect(ATA_EVENTS_SITE_SHA).toBe(
       '5c02f03ab107fa3ba3097669a09fcc5c030f8d93',
     );
@@ -88,7 +93,7 @@ describe('migration ledger alignment (#380)', () => {
     }
   });
 
-  it('matches the ata-events-site sha256 of every shared migration.sql', () => {
+  it('matches the pinned install sha256 of every shared migration.sql', () => {
     const actual = new Set(readMigrationDirectories());
     const shared = ATA_MIGRATION_DIRECTORIES.filter((name) => actual.has(name));
     // Every ata name is shared. A shorter intersection is a missing migration,
@@ -112,12 +117,12 @@ describe('migration ledger alignment (#380)', () => {
     }
   });
 
-  it('only contains names ata-events-site lacks when those names sort after its newest entry', () => {
+  it('only contains names the pinned install lacks when those names sort after its newest entry', () => {
     const actual = readMigrationDirectories();
     const ata = [...ATA_MIGRATION_DIRECTORIES];
     const newest = ata[ata.length - 1];
     if (!newest) {
-      throw new Error('ata-events-site migration list is empty');
+      throw new Error('the pinned install migration list is empty');
     }
     const ataSet = new Set<string>(ata);
     for (const name of ata) {

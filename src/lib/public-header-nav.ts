@@ -4,10 +4,8 @@
  */
 
 /**
- * #1983 "Two bars, one family": pure, client-safe helpers for the parent-site
- * bar and the events bar in the public shell. No Prisma import, so the client
- * component can use them; the queries live in `public-family-nav-query.ts`
- * and the payload is assembled in `public-brand.ts`.
+ * Build the parent-site and events bars with pure client-safe helpers. Database queries stay in
+ * public-family-nav-query.ts, and public-brand.ts assembles the payload.
  */
 
 import { validateExternalHref } from '@/lib/nav-href-validate';

@@ -4,14 +4,9 @@
  */
 
 /**
- * Per-event favicon helpers (#746, #843).
- *
- * No schema: the favicon is derived from Event.logoUrl at request time via
- * `icon.tsx` / `apple-icon.tsx` ImageResponse routes. When logo is unset,
- * fall back to a letter mark. Site-wide Organization.faviconUrl is separate
- * (homepage / root layout) and must be **overridden** on event segments —
- * Next only applies leaf file-based icons when no ancestor set `metadata.icons`
- * (#843).
+ * Derive event icons from Event.logoUrl through icon.tsx and apple-icon.tsx, falling back to a
+ * letter mark. Override ancestor metadata.icons on event segments so the root organization favicon
+ * does not suppress the event icon routes.
  */
 
 /** Browser tab favicon size. */
@@ -38,17 +33,9 @@ export type EventIconDescriptor = {
 };
 
 /**
- * Metadata.icons payload for `/events/[eventSlug]/**`.
- *
- * Points at the segment's dynamic ImageResponse routes so event pages do not
- * inherit Organization.faviconUrl from the root layout. Paths follow Next's
- * generateImageMetadata convention: `/events/{slug}/icon/{id}` and
- * `/events/{slug}/apple-icon`.
- *
- * Those files live at `src/app/events/[eventSlug]/`, outside any `(group)`,
- * because Next suffixes metadata routes with a parent-path hash when a route
- * group is in the tree (`icon-9d2qa4`). The Branding preview and this helper
- * both emit the unhashed URLs; keep the files where those URLs resolve (#1752).
+ * Point metadata.icons at /events/{slug}/icon/{id} and /events/{slug}/apple-icon to override root
+ * branding. Keep their route files in src/app/events/[eventSlug] outside route groups because group
+ * hashes would break these unhashed URLs and the branding preview.
  */
 export function buildEventSegmentIcons(eventSlug: string): {
   icon: EventIconDescriptor[];

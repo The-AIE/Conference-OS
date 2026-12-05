@@ -6,13 +6,8 @@
  */
 
 /**
- * MCP access page server actions (#24): the site-wide connector sign-in
- * lifetime, revoking one sign-in, and signing a person out everywhere.
- *
- * Every export runs requireSiteAdmin() first, the same recognized gate as
- * Users & roles, then requireAdminApi() inside authorize(), and returns
- * "Forbidden" before touching the database. Lifetime changes
- * apply to sign-ins minted afterwards; revocations apply on the next call.
+ * Require site-admin access and the action's admin authorization before changing connector
+ * sessions. Lifetime changes affect new sign-ins, while revocations take effect on the next call.
  */
 
 import { revalidatePath } from "next/cache";

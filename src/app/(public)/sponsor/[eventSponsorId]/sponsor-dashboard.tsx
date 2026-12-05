@@ -7,19 +7,6 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import type {
-  EventSponsor,
-  Sponsor,
-  SponsorTier,
-  SponsorBenefit,
-  SponsorBenefitStatus,
-  SponsorAddOn,
-  EventSponsorAddOn,
-  BoothSpace,
-  VirtualBooth,
-  VirtualBoothOffer,
-  VirtualBoothAsset,
-} from '@prisma/client';
 import { boothStatusLabel } from '@/lib/booth-display-labels';
 import {
   CheckSquare,
@@ -35,9 +22,11 @@ import {
   Ticket,
   ShieldCheck,
 } from 'lucide-react';
-import type { EffectiveBenefitSource } from '@/lib/sponsorship-effective-benefits';
-import type { CompPassesPanel } from '@/lib/sponsor-comp-passes';
-import { shapeClaimedBenefits } from '@/lib/sponsor-comp-passes';
+import {
+  shapeClaimedBenefits,
+  type CompPassPartnerStatus,
+} from '@/lib/sponsor-comp-passes';
+import type { PartnerDiscountCodeView } from '@/lib/partner-discount-code';
 import { publicSponsorPath } from '@/lib/sponsor-public-path';
 import type { SuccessChecklist } from '@/lib/success-checklists';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
@@ -57,62 +46,133 @@ import {
   discloseConsenteeAttendeesAction,
 } from './actions';
 import type { DisclosableAttendee } from '@/lib/sponsor-consent';
+import PartnerDiscountCodePanel from './partner-discount-code-panel';
 
-type EventSponsorFull = EventSponsor & {
+type EventSponsorDashboardView = {
+  id: string;
+  paid?: boolean;
   event: {
-    id: string;
     name: string;
     slug: string;
-    startDate: Date;
-    endDate: Date;
   };
-  sponsor: Sponsor;
-  tier: SponsorTier & { benefitItems: SponsorBenefit[] };
-  benefitStatuses: SponsorBenefitStatus[];
-  addOns: (EventSponsorAddOn & { addOn: SponsorAddOn })[];
-  booths: BoothSpace[];
-  virtualBooth: (VirtualBooth & { offers: VirtualBoothOffer[]; assets: VirtualBoothAsset[] }) | null;
+  sponsor: { companyName: string };
+  tier: {
+    name: string;
+    boothIncluded: boolean;
+    boothSizeOptions: string[];
+    benefitItems: Array<{ id: string }>;
+  };
+  benefitStatuses: Array<{ benefitId: string; completed: boolean }>;
+  addOns: Array<{
+    id: string;
+    addOnId: string;
+    paid?: boolean;
+    addOn: { name: string; description: string | null; price: number };
+  }>;
+  virtualBooth: {
+    headline: string | null;
+    body: string | null;
+    videoUrl: string | null;
+    isPublished: boolean;
+    offers: Array<{
+      id: string;
+      title: string;
+      description: string | null;
+      url: string;
+      ctaLabel: string;
+    }>;
+    assets: Array<{
+      id: string;
+      kind: string;
+      title: string | null;
+      url: string;
+    }>;
+  } | null;
 };
 
-type AddOnWithPurchases = SponsorAddOn & { purchases: EventSponsorAddOn[] };
+type AddOnView = {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  inventory: number;
+  purchaseCount: number;
+};
 
-type PickableBooth = BoothSpace & { isFree: boolean };
+type DashboardBooth = {
+  id: string;
+  boothNumber: string;
+  sizeLabel: string;
+  status: string;
+  heldUntil: Date | null;
+};
+
+type PickableBooth = DashboardBooth & {
+  price: number | null;
+  isFree: boolean;
+};
+
+type DashboardBenefit = {
+  id: string;
+  name: string;
+  description: string;
+  quantity: number | null;
+};
+
+type DashboardPassesPanel = {
+  issued: number;
+  claimed: number;
+  checkedIn: number;
+  cancelled: number;
+  unclaimed: number;
+  revoked: number;
+  unknown: number;
+  summaryLabel: string;
+  rows: Array<{
+    id: string;
+    ticketTypeName: string | null;
+    partnerStatus: CompPassPartnerStatus;
+    attendeeName: string | null;
+    checkInAt: string | null;
+    checkInLabel: string | null;
+    canRevoke: boolean;
+  }>;
+};
 
 type CompUsageView = {
   allotment: number;
   claimed: number;
   open: number;
   remaining: number;
-  used: number;
   summaryLabel: string;
   tierTicketsIncluded: number;
-  overrideAllotment: number | null;
+  overrideAllotment?: number | null;
 };
 
 type TicketTypeOption = {
   id: string;
   name: string;
   isComped: boolean;
-  price: number;
 };
 
 interface Props {
-  eventSponsor: EventSponsorFull;
-  /** #73 prebuilt sponsor success checklist from page-level state. */
+  eventSponsor: EventSponsorDashboardView;
+  /** Receive the sponsor success checklist assembled from page-level state. */
   successChecklist?: SuccessChecklist | null;
-  myBooth: BoothSpace | null;
+  myBooth: DashboardBooth | null;
   pickableBooths: PickableBooth[];
-  addOns: AddOnWithPurchases[];
-  /** Tier ∪ add-on-granted entitlements (#285). */
-  effectiveBenefits: EffectiveBenefitSource[];
+  addOns: AddOnView[];
+  /** Combine tier entitlements with benefits granted by add-ons. */
+  effectiveBenefits: DashboardBenefit[];
   /**
    * Private passes inventory — loaded server-side for the owning sponsor only.
    * Never render this on the public booth page.
    */
-  passesPanel: CompPassesPanel;
-  /** Allotment + claimed/remaining (#139). */
+  passesPanel: DashboardPassesPanel;
+  /** Track the comp allotment alongside claimed and remaining counts. */
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
+  partnerDiscount?: PartnerDiscountCodeView | null;
 }
 
 const dollars = (cents: number) =>
@@ -128,6 +188,7 @@ export default function SponsorDashboard({
   passesPanel,
   compUsage,
   ticketTypes,
+  partnerDiscount = null,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -212,16 +273,18 @@ export default function SponsorDashboard({
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-bold tracking-tight text-gray-900">{es.event.name}</h1>
         <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-medium text-blue-800">{es.tier.name} sponsor</span>
-        {es.paid ? (
+        {es.paid === true ? (
           <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-medium text-emerald-800">Paid</span>
-        ) : (
+        ) : es.paid === false ? (
           <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-medium text-orange-800">Payment pending</span>
-        )}
+        ) : null}
       </div>
       <p className="mt-1 text-sm text-gray-600">
         {es.sponsor.companyName} · benefits used: {done}/{effectiveBenefits.length}
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
+
+      {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} /> : null}
 
       {successChecklist ? (
         <div className="mt-8">
@@ -387,7 +450,12 @@ export default function SponsorDashboard({
                   {p.addOn.description && <p className="text-sm text-gray-600">{p.addOn.description}</p>}
                 </div>
                 <span className="text-sm font-medium text-gray-700">
-                  {dollars(p.addOn.price)} {p.paid ? '· paid' : '· invoiced'}
+                  {dollars(p.addOn.price)}
+                  {p.paid !== undefined
+                    ? p.paid
+                      ? ' · paid'
+                      : ' · invoiced'
+                    : ''}
                 </span>
               </li>
             ))}
@@ -395,7 +463,7 @@ export default function SponsorDashboard({
         )}
         {(() => {
           const available = addOns.filter(
-            (a) => !es.addOns.some((p) => p.addOnId === a.id) && a.purchases.length < a.inventory
+            (a) => !es.addOns.some((p) => p.addOnId === a.id) && a.purchaseCount < a.inventory
           );
           if (available.length === 0) return es.addOns.length === 0 ? (
             <p className="mt-3 text-sm text-gray-500">All add-on sponsorships are currently taken.</p>
@@ -513,8 +581,8 @@ export default function SponsorDashboard({
           <ShieldCheck className="h-5 w-5 text-[#0055FF]" /> Your passes &amp; benefits
         </h2>
         <p className="mt-1 text-sm text-gray-600">
-          Private to you and the organizing team — registered complimentary passes and which sponsorship benefits
-          you&apos;ve marked as used. This never appears on your public booth page.
+          Private to you and the organizing team — claimed complimentary passes, venue check-in status, and which
+          sponsorship benefits you&apos;ve marked as used. This never appears on your public booth page.
         </p>
 
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -629,38 +697,42 @@ export default function SponsorDashboard({
                   : 'No claim links generated yet. Use Generate above to create seats within your allotment.'}
               </p>
             ) : (
-              <ul className="mt-4 divide-y divide-gray-100">
-                {passesPanel.rows.map((pass) => (
-                  <li key={pass.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900">
-                        {pass.ticketTypeName || 'Event pass'}
-                        {pass.claimedAttendeeName ? (
-                          <span className="font-normal text-gray-600"> · {pass.claimedAttendeeName}</span>
-                        ) : null}
-                      </p>
-                      {pass.claimedByEmail ? (
-                        <p className="truncate text-xs text-gray-500">{pass.claimedByEmail}</p>
-                      ) : pass.isClaimed ? null : (
-                        <p className="text-xs text-gray-500">Not yet claimed</p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <PassStatusBadge status={pass.status} />
-                      {(pass.status === 'ALLOCATED' || pass.status === 'SENT') && (
-                        <button
-                          type="button"
-                          disabled={isPending}
-                          onClick={() => run(() => revokeCompTicketAction(es.id, pass.id))}
-                          className="text-xs text-red-600 hover:underline disabled:opacity-50"
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <p className="mt-4 text-sm font-medium text-gray-900" data-testid="comp-pass-summary">
+                  {passesPanel.summaryLabel}
+                </p>
+                <ul className="mt-2 divide-y divide-gray-100">
+                  {passesPanel.rows.map((pass) => (
+                    <li key={pass.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-gray-900">
+                          {pass.attendeeName ?? (pass.partnerStatus === 'unclaimed' ? 'Not yet claimed' : 'Registered attendee')}
+                        </p>
+                        <p className="text-xs text-gray-600">
+                          {pass.ticketTypeName || 'Event pass'}
+                          {pass.checkInLabel ? ` · checked in ${pass.checkInLabel}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <PartnerPassStatusBadge status={pass.partnerStatus} />
+                        {pass.canRevoke && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => run(() => revokeCompTicketAction(es.id, pass.id))}
+                            className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[11px] text-gray-500">
+                  Check-ins at the venue appear here after the page reloads.
+                </p>
+              </>
             )}
             {passesPanel.revoked > 0 && (
               <p className="mt-3 text-xs text-gray-500">
@@ -717,26 +789,22 @@ export default function SponsorDashboard({
   );
 }
 
-function PassStatusBadge({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    CLAIMED: 'bg-emerald-100 text-emerald-800',
-    SENT: 'bg-blue-100 text-blue-800',
-    ALLOCATED: 'bg-gray-100 text-gray-700',
-    REVOKED: 'bg-red-100 text-red-700',
+function PartnerPassStatusBadge({ status }: { status: CompPassPartnerStatus }) {
+  const styles: Record<CompPassPartnerStatus, string> = {
+    checked_in: 'bg-emerald-100 text-emerald-800',
+    claimed: 'bg-blue-100 text-blue-800',
+    unclaimed: 'bg-gray-100 text-gray-700',
+    cancelled: 'bg-red-100 text-red-700',
   };
-  const label: Record<string, string> = {
-    CLAIMED: 'Claimed',
-    SENT: 'Sent',
-    ALLOCATED: 'Allocated',
-    REVOKED: 'Revoked',
+  const label: Record<CompPassPartnerStatus, string> = {
+    checked_in: 'Checked in',
+    claimed: 'Claimed',
+    unclaimed: 'Unclaimed',
+    cancelled: 'Cancelled',
   };
   return (
-    <span
-      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-        styles[status] ?? 'bg-gray-100 text-gray-700'
-      }`}
-    >
-      {label[status] ?? status}
+    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${styles[status]}`}>
+      {label[status]}
     </span>
   );
 }
@@ -823,7 +891,7 @@ function VirtualBoothEditor({
   isPending,
   inputClass,
 }: {
-  es: EventSponsorFull;
+  es: EventSponsorDashboardView;
   run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
   isPending: boolean;
   inputClass: string;

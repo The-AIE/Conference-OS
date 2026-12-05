@@ -4,15 +4,9 @@
  */
 
 /**
- * Canonical filter for ticket types that may appear in public purchase paths
- * (individual /register and group /register/group).
- *
- * Comp and scholarship tiers are invite-only / approval-only inventory and must
- * never be sold through the public catalog (P0 revenue leak).
- *
- * #198 sequential ladders: catalog loaders may include out-of-window ladder
- * siblings for status display; purchase eligibility still requires the ladder
- * evaluator (see `evaluateTicketLadders` / inventory transaction).
+ * Filter public purchase paths to sellable ticket types. Comp and scholarship inventory is
+ * invite-only or approval-only and must never appear for public sale; ladder eligibility is still
+ * enforced by the ladder evaluator and inventory transaction.
  */
 
 import {

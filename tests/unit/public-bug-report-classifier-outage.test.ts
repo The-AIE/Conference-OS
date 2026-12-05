@@ -8,7 +8,7 @@
  * unavailable (503), using the result assertNotBot returns. Mocking
  * assertNotBot to reject never reaches that conversion.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
@@ -49,6 +49,8 @@ function makeRequest() {
 
 describe('public bug report classifier outage (#2341)', () => {
   beforeEach(() => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
     mocks.checkBotId.mockReset();
     mocks.bugReportCreate.mockReset();
     mocks.bugReportCreate.mockResolvedValue({ id: 'bug-should-not-write' });
@@ -129,3 +131,5 @@ describe('public bug report classifier outage (#2341)', () => {
     expect(mocks.bugReportCreate).toHaveBeenCalledTimes(1);
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

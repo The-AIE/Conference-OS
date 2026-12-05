@@ -54,6 +54,8 @@ const REQUIRED_TRIGGER_PATHS = [
   ".github/workflows/neon-schema-rehearsal.yml",
   ".github/workflows/neon-rehearsal-cow.yml",
   "scripts/neon-rehearsal-cow-guard.mjs",
+  "scripts/neon-rehearsal-resources.mjs",
+  "scripts/neon-rehearsal-initialize.mjs",
   "scripts/neon-rehearsal-rollback.mjs",
   "scripts/schema-diff-guard.mjs",
   "scripts/detect-schema-paths.mjs",
@@ -64,6 +66,8 @@ const REQUIRED_TRIGGER_PATHS = [
 const UNRELATED_PATHS = [
   "docs/whatever.md",
   "scripts/detect-e2e-paths.mjs",
+  "scripts/neon-rehearsal-resources.test.mjs",
+  "scripts/neon-rehearsal-initialize.test.mjs",
   ".github/workflows/ci.yml",
   "src/lib/db.ts",
   "package-lock.json",

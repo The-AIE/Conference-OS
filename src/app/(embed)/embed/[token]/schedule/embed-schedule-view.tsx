@@ -19,10 +19,7 @@ export type EmbedSession = {
   roomName: string | null;
 };
 
-/**
- * Self-contained schedule list safe to iframe (#137).
- * Minimal chrome, responsive, no site navigation.
- */
+/** Render a responsive, self-contained schedule for iframe embedding without site navigation. */
 export function EmbedScheduleView({
   eventName,
   timezone,

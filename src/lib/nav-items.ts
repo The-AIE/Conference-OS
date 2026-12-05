@@ -4,17 +4,8 @@
  */
 
 /**
- * #832: organizer-configurable public navigation — the pure, client-safe
- * half. Types, shipped defaults, and tree-building are plain data/logic
- * with no server-only dependency, so this file can be imported from a
- * Client Component (`src/app/(public)/layout.tsx` imports
- * `DEFAULT_SITE_HEADER_LINKS` from here) without pulling Prisma's `pg`
- * driver into the browser bundle.
- *
- * The Prisma-backed fetchers (`getSiteHeaderNav()` and friends) live in
- * `nav-items-query.ts` instead — a separate module specifically so this one
- * never imports `@/lib/db`. Mutations live in `nav-items-actions.ts`
- * ('use server', its own bundle already).
+ * Keep navigation types, defaults, and tree building client-safe; database reads and mutations live
+ * in server-only sibling modules.
  */
 
 import type { NavEntry, NavGroup, NavLink } from '@/lib/public-event-nav';
@@ -51,10 +42,7 @@ export const DEFAULT_SITE_FOOTER_LEGAL_LINKS: readonly NavLink[] = [
   { href: '/refunds', label: 'Refunds & Transfers' },
 ];
 
-/**
- * Footer "Events" column. The listing lives on `/` itself (#657), so these
- * are in-page anchors rather than links to `/events`, which 308s there.
- */
+/** Use in-page anchors for the footer Events column because the event listing is on the home page. */
 export const DEFAULT_SITE_FOOTER_EVENTS_LINKS: readonly NavLink[] = [
   { href: '/#events', label: 'Upcoming Events' },
   { href: '/past-events', label: 'Past Events' },
@@ -140,7 +128,7 @@ export function hasRenderedNavHref(
   return flattenToLinks(buildNavTree(rows)).some((link) => link.href === href);
 }
 
-// ─── #1223 / #1232: editor preview of code-derived event defaults ──────────
+// Provide code-derived event navigation defaults for editor previews.
 
 /**
  * Synthetic id prefix for rows the event navigation/footer editors show when
@@ -228,10 +216,8 @@ export function defaultEventFooterFlatLinks(eventSlug: string): NavLink[] {
 }
 
 /**
- * #1232: code-derived default footer columns for the event footer editor.
- * Split loosely from `defaultEventFooterFlatLinks` into Conference /
- * Community / Connect groups so the first save materializes a multi-column
- * structure instead of a flat list.
+ * Build code-derived event footer columns for the editor. The first save materializes Conference,
+ * Community, and Connect groups rather than a flat list.
  */
 export function defaultEventFooterNav(eventSlug: string): NavGroup[] {
   const base = `/events/${eventSlug}`;

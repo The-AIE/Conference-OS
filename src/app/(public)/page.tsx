@@ -4,40 +4,11 @@
  */
 
 /*
- * Public homepage — the ConferenceOS default template.
- *
- * Identity used to be string literals compiled into this page, so the
- * codebase served one conference and only one. Everything identity-shaped
- * now comes from the `Organization` singleton and the database, so standing
- * up a second site is a data change, not a fork.
- *
- * Absence is a first-class state. On a fresh install there is no Organization
- * row, no events, no posts and no sizzle reel — every section below hides
- * itself rather than rendering an empty shell, and the page still returns 200.
- * `loadHomepageData()` swallows database errors for the same reason: a missing
- * table must degrade, not 500.
- *
- * Section order (2026-07-27, revised for #657):
- *   hero → events directory → sizzle reel → sponsor marquee →
- *   past speakers → news → newsletter → contact → site directory
- *
- * The directory leads because `/` is the site home and its job is to get
- * people to an event; the marketing sections support that rather than gating
- * it. It replaces the separate upcoming-events and past-events sections that
- * used to sit mid-page — `<EventsDirectory />` renders upcoming, the archive
- * and the community Meetup feed from one shared implementation, so `/` and
- * any future listing surface cannot drift apart.
- *
- * Chrome comes from the (public) layout (#657): this page moved INTO the
- * route group, so the sticky header (brand, inline search, help, account),
- * the skip link, `main#main-content` and the attribution footer are all
- * layout-owned. The page must NOT render its own skip link, `<main>`, nav
- * or copyright bar — that would duplicate landmarks and ids. The old
- * HomeNav header and footer bottom bar were deleted with this move.
- *
- * #1973: the render context is built by `buildHomeRenderContext`, shared with
- * the featured event's landing page, which renders this same registry plan.
- * Nothing identity- or data-shaped is assembled in this file.
+ * Build homepage identity and section data through buildHomeRenderContext and the shared registry
+ * plan, with missing data or unavailable tables degrading to omitted sections so fresh installs
+ * still render; the default directory-first plan helps visitors find an event. The public layout
+ * owns the header, skip link, main#main-content, navigation, and attribution footer, so this page
+ * must not duplicate those landmarks or IDs.
  */
 export const revalidate = 60;
 
@@ -49,6 +20,7 @@ import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { renderHomepage } from '@/lib/homepage-compose';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { buildHomeRenderContext } from '@/lib/homepage-render-context';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
 import {
   buildOrganizationJsonLd,
   buildWebSiteJsonLd,
@@ -56,7 +28,7 @@ import {
 import { publicAppUrl, resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { HomepageCampaignPhaseBridge } from './homepage-campaign-phase-client';
 
-/** Self-referencing canonical for the site home (#2187). */
+/** Set the homepage canonical URL to its own public URL. */
 export const metadata = { alternates: { canonical: publicAppUrl('/') } };
 
 export default async function Home({
@@ -74,7 +46,11 @@ export default async function Home({
   // used to validate homepage-anchor destinations.
   const campaignState = await loadHomepageCampaignState();
   const plan = campaignState.plan;
-  const ctx = await buildHomeRenderContext(campaignState);
+  const siteChrome = loadSiteChrome();
+  const ctx = await buildHomeRenderContext(campaignState, {
+    marqueeTile: siteChrome.marquee.tile,
+    orgMarks: siteChrome.marks,
+  });
   // Identity JSON-LD is sourced from the Organization singleton already
   // loaded into the render context — no second query, and no schema when
   // the row is absent (fresh install).

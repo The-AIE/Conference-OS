@@ -38,7 +38,7 @@
         "email": "Ada@Example.com",
         "company": "Analytical Engines",
         "job_title": "Mathematician",
-        "cell_phone": "+1-555-0100"
+        "cell_phone": "+1-202-555-0100"
       },
       "barcodes": [{ "barcode": "EB-BARCODE-1001", "status": "used" }],
       "answers": [

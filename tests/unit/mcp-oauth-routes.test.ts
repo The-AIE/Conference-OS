@@ -16,44 +16,44 @@ import { GET as getAuthServer } from "@/app/.well-known/oauth-authorization-serv
 describe("MCP OAuth well-known routes", () => {
   it("GET /.well-known/oauth-protected-resource returns RFC 9728 shape", async () => {
     const req = new NextRequest(
-      "https://demo.conferenceos.io/.well-known/oauth-protected-resource"
+      "https://app.example.invalid/.well-known/oauth-protected-resource"
     );
     const res = await getProtectedResource(req);
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.resource).toBe("https://demo.conferenceos.io/api/mcp");
+    expect(body.resource).toBe("https://app.example.invalid/api/mcp");
     expect(body.authorization_servers).toEqual([
-      "https://demo.conferenceos.io",
+      "https://app.example.invalid",
     ]);
     expect(body.scopes_supported).toContain("mcp");
   });
 
   it("GET /.well-known/oauth-protected-resource/api/mcp returns same resource", async () => {
     const req = new NextRequest(
-      "https://demo.conferenceos.io/.well-known/oauth-protected-resource/api/mcp"
+      "https://app.example.invalid/.well-known/oauth-protected-resource/api/mcp"
     );
     const res = await getProtectedResourcePath(req);
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.resource).toBe("https://demo.conferenceos.io/api/mcp");
+    expect(body.resource).toBe("https://app.example.invalid/api/mcp");
   });
 
   it("GET /.well-known/oauth-authorization-server returns RFC 8414 shape", async () => {
     const req = new NextRequest(
-      "https://demo.conferenceos.io/.well-known/oauth-authorization-server"
+      "https://app.example.invalid/.well-known/oauth-authorization-server"
     );
     const res = await getAuthServer(req);
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.issuer).toBe("https://demo.conferenceos.io");
+    expect(body.issuer).toBe("https://app.example.invalid");
     expect(body.authorization_endpoint).toBe(
-      "https://demo.conferenceos.io/api/oauth/authorize"
+      "https://app.example.invalid/api/oauth/authorize"
     );
     expect(body.token_endpoint).toBe(
-      "https://demo.conferenceos.io/api/oauth/token"
+      "https://app.example.invalid/api/oauth/token"
     );
     expect(body.registration_endpoint).toBe(
-      "https://demo.conferenceos.io/api/oauth/register"
+      "https://app.example.invalid/api/oauth/register"
     );
     expect(body.code_challenge_methods_supported).toEqual(["S256"]);
     expect(body.grant_types_supported).toEqual(["authorization_code"]);

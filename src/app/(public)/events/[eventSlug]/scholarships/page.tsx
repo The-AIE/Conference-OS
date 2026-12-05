@@ -187,9 +187,7 @@ export default async function ScholarshipPage({
                 aria-hidden="true"
               />
               <span>
-                {eventSlug === "all-things-ai-2027"
-                  ? "Conference sessions; training workshop access depends on the scholarship awarded"
-                  : "Access to all sessions and workshops"}
+                {program?.workshopAccess ?? "Access to all sessions and workshops"}
               </span>
             </li>
             <li className="flex items-start">

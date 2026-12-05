@@ -1,0 +1,250 @@
+{
+  "presentation": "brand",
+  "header": {
+    "homeAriaLabel": "ConferenceOS — Home",
+    "logo": {
+      "src": "/brand/product-horizontal.svg",
+      "alt": "ConferenceOS",
+      "width": 160,
+      "height": 32
+    },
+    "background": {
+      "color": "#1257db",
+      "image": "/brand/navigation-sky-v2.svg",
+      "size": "100% 100%",
+      "position": "center",
+      "repeat": "no-repeat"
+    },
+    "foreground": "#ffffff",
+    "boxShadow": "0 1px 0 #164dc4",
+    "hoverBackground": "#104fc8",
+    "focusOutline": "#ffffff",
+    "dropdown": {
+      "background": "#ffffff",
+      "foreground": "#0F172A",
+      "mutedForeground": "#0F172ABF",
+      "currentColor": "#0055FF",
+      "hoverBackground": "#0055FF0D",
+      "border": "#0F172A0D",
+      "focusOutline": "#0055ff"
+    },
+    "search": {
+      "label": "Search (⌘K)",
+      "placeholder": "Search events, sessions, speakers…",
+      "border": "#ffffffb3",
+      "hoverBackground": "#104fc8"
+    },
+    "pill": {
+      "background": "#ffffff",
+      "foreground": "#0B3A99",
+      "hoverBackground": "#E6F0FF"
+    },
+    "mobile": {
+      "foreground": "#0f172a",
+      "background": "#ffffff",
+      "border": "#0055ff1a",
+      "focusOutline": "#0055ff",
+      "headingColor": "#0F172AA6"
+    },
+    "mobileAction": {
+      "background": "#0055FF",
+      "foreground": "#ffffff",
+      "hoverBackground": "#0044CC",
+      "outlineForeground": "#0055FF",
+      "outlineBorder": "#0055FF66",
+      "quietForeground": "#0F172A",
+      "quietBorder": "#0F172A26"
+    },
+    "directoryLink": null,
+    "groups": [
+      {
+        "label": "Events",
+        "activeWhen": {
+          "pathEquals": ["/", "/past-events", "/upcoming-events"],
+          "pathPrefix": ["/events/"]
+        },
+        "children": [
+          { "label": "Overview", "href": "https://example.org/events" },
+          { "label": "Why Attend", "href": "https://example.org/why-attend" },
+          { "label": "Save the Date for Example Conf 2027", "href": "/events/example-conf-2027/save-the-date" },
+          { "label": "Executive AI Summit", "href": "https://example.org/executive-summit" },
+          { "label": "Meetups", "href": "https://example.org/meetups" },
+          { "label": "Build an Agent Day", "href": "https://example.org/build-an-agent-day" },
+          { "label": "All Events", "href": "/" }
+        ]
+      },
+      {
+        "label": "Get Involved",
+        "children": [
+          { "label": "Speak", "href": "https://example.org/speak" },
+          { "label": "Sponsor", "href": "https://example.org/sponsors" },
+          { "label": "Scholarships", "href": "https://example.org/ai-scholarships" },
+          { "label": "Partner With Us", "href": "https://example.org/partners" }
+        ]
+      },
+      {
+        "label": "About",
+        "children": [
+          { "label": "Our Story", "href": "https://example.org/about" },
+          { "label": "How We Dogfood AI", "href": "https://example.org/about/dogfooding-ai" },
+          { "label": "News", "href": "https://example.org/newsletter" },
+          { "label": "Advisory Board", "href": "https://example.org/advisory-board" },
+          { "label": "The Industry", "href": "https://example.org/ai-industry" },
+          { "label": "AI Skills for Work", "href": "https://example.org/ai-fluency" },
+          { "label": "Build the AI Future", "href": "https://example.org/build-the-ai-future" },
+          { "label": "Why Example City?", "href": "https://example.org/why-example-city" }
+        ]
+      }
+    ],
+    "utilities": [
+      { "label": "News", "href": "https://example.org/newsletter", "presentation": "text" },
+      {
+        "label": "Subscribe to the newsletter",
+        "href": "https://news.example.org",
+        "newTab": true,
+        "presentation": "icon",
+        "icon": "bell"
+      }
+    ],
+    "updatesCta": { "label": "Get 2027 updates", "href": "/events/example-conf-2027" },
+    "mobileActions": [
+      {
+        "label": "Subscribe",
+        "href": "https://news.example.org",
+        "newTab": true,
+        "presentation": "text"
+      },
+      { "label": "Contact us", "href": "https://example.org/contact", "presentation": "icon", "icon": "mail" }
+    ],
+    "wordmarkFilter": {
+      "id": "header-wordmark",
+      "matrix": "0.76990132 0.00000000 0.96479972 0.00000000 0.00000000 -0.14228324 1.00000000 0.59659113 0.00000000 0.00000000 -0.03223605 0.00000000 1.13516518 0.00000000 0.00000000 0 0 0 1 0"
+    }
+  },
+  "eventBar": {
+    "background": "#b93800",
+    "foreground": "#ffffff",
+    "muted": "#ffffff",
+    "hoverBackground": "#00000033",
+    "border": "#ffffff47",
+    "panelForeground": "#13213a",
+    "panelMuted": "#13213a",
+    "panelHoverBackground": "#13213a1a",
+    "panelBorder": "#13213a33",
+    "panelBackground": "#ffffff",
+    "formForeground": "#13213a",
+    "formBorder": "#13213a",
+    "registerFocusOutline": "#ffffff"
+  },
+  "fonts": {
+    "body": "Montserrat, var(--font-public-sans), -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Oxygen, Ubuntu, Cantarell, sans-serif",
+    "heading": "Verdana, Geneva, Tahoma, sans-serif",
+    "mono": "JetBrains Mono, var(--font-public-mono), monospace",
+    "faces": [
+      { "family": "Montserrat", "style": "normal", "weight": 400, "display": "swap", "src": "/fonts/montserrat-400.woff2" },
+      { "family": "Montserrat", "style": "normal", "weight": 500, "display": "swap", "src": "/fonts/montserrat-500.woff2" },
+      { "family": "Montserrat", "style": "normal", "weight": 600, "display": "swap", "src": "/fonts/montserrat-600.woff2" },
+      { "family": "Montserrat", "style": "normal", "weight": 700, "display": "swap", "src": "/fonts/montserrat-700.woff2" },
+      { "family": "JetBrains Mono", "style": "normal", "weight": 500, "display": "swap", "src": "/fonts/jetbrains-mono-500.woff2" },
+      { "family": "JetBrains Mono", "style": "normal", "weight": 700, "display": "swap", "src": "/fonts/jetbrains-mono-700.woff2" }
+    ]
+  },
+  "footer": {
+    "variant": "brand",
+    "useOnEventPages": true,
+    "background": "#0B1426",
+    "producedByLabel": "Produced by",
+    "partners": [
+      {
+        "href": "https://starbound.example.org",
+        "src": "/sponsors/space-jam/starbound-collective.svg",
+        "alt": "Starbound Collective",
+        "imageClass": "h-10 rounded bg-white sm:h-12"
+      },
+      {
+        "href": "https://kepler.example.org",
+        "src": "/sponsors/space-jam/kepler-intelligence.svg",
+        "alt": "Kepler Intelligence",
+        "imageClass": "h-10 rounded bg-white sm:h-12"
+      }
+    ],
+    "logo": {
+      "src": "/brand/product-horizontal.svg",
+      "alt": "ConferenceOS",
+      "imageClass": "mb-4 h-7 w-auto"
+    },
+    "defaultBlurb": "The community that teaches AI and puts it to work.",
+    "defaultRegion": "Example City (fictional demo)",
+    "copyrightHolder": "ConferenceOS",
+    "copyrightSuffix": "All rights reserved.",
+    "backgroundImage": {
+      "mobileWebp": "/hero-space-bg-mobile.webp",
+      "desktopWebp": "/hero-space-bg.webp",
+      "fallback": "/hero-space-bg-opt.webp"
+    },
+    "defaultColumns": [
+      {
+        "label": "Conference",
+        "children": [
+          { "label": "ConferenceOS 2027", "href": "https://example.org/conference" },
+          { "label": "Example Executive Summit", "href": "https://example.org/executive-summit" },
+          { "label": "Keystone Executive Summit", "href": "/events/keystone-ai-leadership-summit-2027" },
+          { "label": "2026 Conference", "href": "/events/example-conf-2026" },
+          { "label": "2025 Conference", "href": "/events/example-conf-2025" }
+        ]
+      },
+      {
+        "label": "Community",
+        "children": [
+          { "label": "Events", "href": "https://example.org/events" },
+          { "label": "Meetups", "href": "https://example.org/meetups" },
+          { "label": "Sponsors", "href": "https://example.org/sponsors" },
+          { "label": "Community Partners", "href": "https://example.org/partners" },
+          { "label": "Advisory Board", "href": "https://example.org/advisory-board" },
+          { "label": "Speakers", "href": "https://example.org/speakers" }
+        ]
+      },
+      {
+        "label": "Connect",
+        "children": [
+          { "label": "Contact Us", "href": "https://example.org/contact" },
+          { "label": "Newsletter", "href": "https://news.example.org", "newTab": true },
+          { "label": "Webinars", "href": "https://example.org/webinars" },
+          { "label": "LinkedIn", "href": "https://example.org/social/linkedin", "newTab": true },
+          { "label": "YouTube", "href": "https://example.org/social/video", "newTab": true },
+          { "label": "X (Twitter)", "href": "https://example.org/social/updates", "newTab": true }
+        ]
+      }
+    ],
+    "defaultLegal": [
+      { "label": "Privacy Policy", "href": "https://example.org/privacy-policy" },
+      { "label": "Code of Conduct", "href": "https://example.org/code-of-conduct" },
+      { "label": "Environmental Policy", "href": "https://example.org/environmental-policy" },
+      { "label": "Terms and Conditions", "href": "https://example.org/terms-and-conditions" },
+      { "label": "Starbound Collective", "href": "https://starbound.example.org", "newTab": true },
+      { "label": "Kepler Intelligence", "href": "https://kepler.example.org", "newTab": true }
+    ]
+  },
+  "marquee": { "tile": "compact", "preferPlaceMarks": true },
+  "marks": {},
+  "icons": {
+    "recognizePathnames": [
+      "/brand/product-favicon.svg",
+      "/brand/product-favicon-v1/favicon.ico",
+      "/brand/product-favicon-v1/favicon.svg",
+      "/brand/product-favicon-v1/favicon-32x32.png",
+      "/brand/product-favicon-v1/favicon-16x16.png",
+      "/brand/product-favicon-v1/apple-touch-icon.png"
+    ],
+    "icon": [
+      { "url": "/brand/product-favicon-v1/favicon.ico", "sizes": "48x48" },
+      { "url": "/brand/product-favicon-v1/favicon.svg", "type": "image/svg+xml" },
+      { "url": "/brand/product-favicon-v1/favicon-32x32.png", "sizes": "32x32", "type": "image/png" },
+      { "url": "/brand/product-favicon-v1/favicon-16x16.png", "sizes": "16x16", "type": "image/png" }
+    ],
+    "apple": [
+      { "url": "/brand/product-favicon-v1/apple-touch-icon.png", "sizes": "180x180" }
+    ],
+    "probeIcoRelativePath": "brand/product-favicon-v1/favicon.ico"
+  }
+}

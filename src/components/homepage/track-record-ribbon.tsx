@@ -5,12 +5,8 @@
  */
 
 /**
- * The track record ribbon (#1983): the last 52 weeks, one cell each, and the
- * home page's one narrative motion moment. The first time it comes into view
- * the week slots assemble, the conference week lands, and the weeks with a
- * Meetup event light up; then it stays. The server markup is the final state,
- * so with reduced motion, or without IntersectionObserver or Web Animations,
- * nothing moves.
+ * Render the settled 52-week ribbon on the server and animate it only once when it enters view.
+ * Reduced motion or missing observation/animation APIs keep the complete static ribbon.
  */
 
 import { useEffect, useRef } from 'react';

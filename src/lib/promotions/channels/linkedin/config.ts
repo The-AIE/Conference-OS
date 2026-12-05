@@ -9,11 +9,9 @@ import {
 } from '../env';
 
 /**
- * Env-gated LinkedIn Marketing API configuration (#440).
- *
- * Required for OAuth app: LINKEDIN_CLIENT_ID + LINKEDIN_CLIENT_SECRET.
- * Optional service-token shortcut (no interactive OAuth): LINKEDIN_ACCESS_TOKEN.
- * Ad account: LINKEDIN_AD_ACCOUNT_ID (numeric) or selected at connect time.
+ * Read LinkedIn Marketing configuration from environment variables. OAuth requires client ID and
+ * secret; a service-token connection may use an access token, with the ad account supplied by
+ * configuration or connection selection.
  */
 
 export const LINKEDIN_OAUTH_AUTHORIZE_URL =

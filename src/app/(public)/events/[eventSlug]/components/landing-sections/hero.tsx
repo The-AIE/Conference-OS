@@ -33,14 +33,14 @@ export function HeroSection(props: EventLandingSectionsProps) {
     hasTicketTypes = false,
     cfpOpen,
     attendeeOrganizations = [],
+    marqueeTile = 'standard',
     emphasizeVenue = false,
     registerCtaLabel = 'Register',
     visualTemplate = 'orbit',
   } = props;
 
-  // #322 / #784: availability-conditional CTAs — no dead buttons.
-  // Organizer custom CTA (label + href) still wins when both are set;
-  // label is forced to "Get Tickets" so the hero stays focused.
+  // Gate ticket CTAs on availability. A configured custom label and href select the organizer's
+  // destination, while the visible label remains Get Tickets.
   const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
   const ticketsHref = customHeroCta
     ? resolved.heroCtaHref!
@@ -96,7 +96,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
                 <p className="vt-meta-label mb-3">
                   {getEventTypeLabel(eventType)}
                 </p>
-                {/* #322: dominant headline; name/date/format as supporting meta. */}
+                {/* Give the headline prominence; keep event name, date, and format as supporting details. */}
                 <h1
                   id="event-hero-heading"
                   className="vt-hero-display mb-4 text-4xl text-stone-950 sm:text-5xl lg:text-6xl"
@@ -177,6 +177,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
           items={attendeeOrganizations}
           eventName={eventName}
           variant="broadside"
+          tile={marqueeTile}
         />
 
         {venue && emphasizeVenue ? (
@@ -195,12 +196,11 @@ export function HeroSection(props: EventLandingSectionsProps) {
   // Orbit — full-bleed layered mission-control hero.
   return (
     <>
-      {/* #1182: the banner renders only when a STILL is resolvable
-          (heroPosterUrl already falls back poster → hero image → event banner).
-          That guarantees the video, which is motion-/mobile-/network-gated, is
-          never left as an empty band when it is suppressed; a video configured
-          with no image anywhere simply shows no banner and the hero header's
-          own starfield carries the page. */}
+      {/*
+       * Render the banner only when a still image is available through the poster, hero image, or event
+       * banner fallback. This prevents an empty band when motion, mobile, or network preferences suppress
+       * the video.
+       */}
       {(resolved.heroPosterUrl || resolved.heroImageUrl) && (
         <div className="relative h-64 w-full overflow-hidden bg-gray-900 sm:h-80 md:h-96">
           <HeroBackgroundMedia
@@ -250,7 +250,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
               {getEventTypeLabel(eventType)}
             </span>
           </div>
-          {/* #322: dominant evocative headline (organizer-overridable). */}
+          {/* Use the organizer's headline override as the main heading when configured. */}
           <h1
             id="event-hero-heading"
             className="vt-hero-display mx-auto mb-5 max-w-3xl text-4xl font-bold leading-tight text-white sm:text-5xl lg:text-6xl"
@@ -272,8 +272,10 @@ export function HeroSection(props: EventLandingSectionsProps) {
             </p>
           )}
 
-          {/* #322: Get Tickets (only when types exist + open) + Submit a Talk
-              (only while CFP open) + subscribe. No dead buttons. Socials → footer. */}
+          {/*
+           * Show ticket and CFP actions only when available, alongside subscription. Keep social links in the
+           * footer.
+           */}
           <div className="mb-8 flex flex-col items-center gap-4 sm:flex-row sm:flex-wrap sm:justify-center">
             {showTicketsCta ? (
               <PrimaryCta
@@ -321,7 +323,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
             </div>
           )}
 
-          {/* #745: share only makes sense while the event is still open. */}
+          {/* Offer sharing only while registration remains open. */}
           {!registrationClosed ? (
             <div className="mb-2 flex flex-col items-center gap-3">
               <ShareButtons
@@ -343,6 +345,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
         items={attendeeOrganizations}
         eventName={eventName}
         variant="orbit"
+        tile={marqueeTile}
       />
 
       {venue && emphasizeVenue ? (

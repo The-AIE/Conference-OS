@@ -124,7 +124,9 @@ an EventSponsor relationship.
 ## Registration and event day
 
 - Registrations are managed inside the event workspace. Capacity and ticket availability must be checked before changing inventory.
-- Ticket sale windows are optional. A missing start makes a ticket available as soon as event sales are open; a missing end leaves it available until another availability rule closes it.
+- Ticket sale windows are optional. A missing start makes a ticket available as soon as event sales are open; a missing end leaves it available until another availability rule closes it. For standalone tickets, the server checks both dates when reserving a single ticket, group order, or invoice order, including requests from an older page. The start and end instants are inclusive. Administrative registrations, comp grants, scholarship approvals, and transfers do not gain a public sale-window restriction.
+- Closing a ticket sale window does not shorten an existing checkout session. A single-ticket reservation created inside the window can still open Stripe checkout after sales end if its original checkout expiry is at least 30 minutes away. A new group checkout requires at least 32 minutes remaining; an already-open session remains usable until its checkout expiry. Expired holds cannot start checkout.
+- Unpaid invoice and group orders hold seats for up to **60 minutes**, including older orders with longer stored deadlines. Invoice payment terms remain 30 days and do not extend the hold. After expiry, recording invoice payment must recheck available capacity; paid and unclaimed group seats remain reserved. A new reservation releases stale holds in its serializable transaction, and an Inngest sweep cancels expired pending invoice and group registrations every five minutes when Inngest is running. Expired single-card holds remain pending for late payment capacity and discount checks; explicit cancellations remain terminal. Live capacity queries exclude expired holds even if the sweep is delayed; cached public remaining counts can lag by up to 60 seconds.
 - Stripe checkout is available only when valid Stripe configuration is present. Do not advertise live payments on an installation that still uses test or placeholder keys.
 - Use **Check-in** for attendee lookup and QR scanning. The checked-in state is the attendance record used by attendance-dependent features.
 - Use reports and exports only for the event you are operating, and handle attendee data according to your privacy and retention policy.
@@ -137,6 +139,23 @@ checkout holds, and tier relationships in one event-scoped view._
 Discount codes, complimentary tickets, refunds, transfers, inventory changes,
 and payment-provider operations have financial or customer effects. Review the
 event, amount, recipient, and resulting state before confirming them.
+
+The claim page distinguishes revoked invitations, cancelled seats or orders,
+open payment disputes, and orders awaiting payment. It does not offer the claim
+form for an unavailable seat. A disputed seat remains frozen; a won dispute can
+restore it, so check its status before arranging another ticket. Purchaser
+**Restore** only clears a link revocation for a reserved seat on an active,
+paid order. It cannot clear a refund or dispute revocation; the matching payment
+reversal must restore that seat.
+
+Unclaimed group seats can be claimed only while their registrations remain reserved.
+A full seat refund, an open payment dispute, or an organizer cancellation revokes
+that seat's unclaimed link. Cancelling every registration closes the group order;
+a partial group refund leaves unaffected seats available. A won dispute or failed
+refund can restore the affected registration and the link revoked by that payment
+transition. It does not clear an earlier or replacement manual link revocation,
+and a later organizer cancellation takes precedence. Claimed seats retain their
+claimant when a payment transition is reversed.
 
 ## Messaging and integrations
 
@@ -265,3 +284,12 @@ from in-app **promotion playbooks** (paid-ad asset packs).
   dry-run and require your explicit confirm.
 - Capability is whatever `tools/list` returns for your principal — see
   [using-agents.md](./using-agents.md) and [MCP-RBAC.md](../MCP-RBAC.md).
+
+
+### Payment after a seat hold expires
+
+A captured group card payment is settled as a whole order. If all seats and any discount uses are still available, the order is reinstated. Otherwise the order is cancelled and a full refund is requested. A cancelled order does not mean that the refund has succeeded: the organizer activity records whether it succeeded, is pending, or failed and needs manual reconciliation. Contact the organizer before paying again. Duplicate payment deliveries do not create duplicate refunds.
+
+Opening a new group card checkout requires at least 32 minutes left on the hold (Stripe requires 30 minutes, plus a transport margin). An existing open checkout can be reopened until the hold expires; refusing a new checkout does not release a valid hold.
+
+For invoices, the organizer's **Mark paid** action rechecks capacity for every seat, even during an active hold, and rechecks released discount uses. If capacity is unavailable, it cancels all order seats; an unavailable discount also prevents settlement. The invoice stays outstanding and the action explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.

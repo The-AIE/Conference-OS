@@ -4,37 +4,9 @@
  */
 
 /**
- * Hierarchical page registry for QA walkthrough mode (#1059).
- *
- * Code-only catalog — new surfaces can be added here without a redesign or
- * schema migration. Paths may include `:param` placeholders; matching is
- * done by `matchPageKey` / `findPageByPathname`.
- *
- * Expanded from a 39-leaf skeleton to the full route inventory for #1302 by
- * merging three independent lane inventories (public/attendee, organizer
- * workspace, site-admin/cross-cutting/flags). Merge notes:
- *
- * - Every leaf `key` that existed before this expansion was preserved even
- *   when a lane found the same route under a different key or in a
- *   different group, so existing localStorage QA progress and
- *   BugReport `pageContext.qaPageKey` references keep resolving.
- * - Accidental cross-lane overlaps (same route surfaced by two lanes) were
- *   collapsed to one leaf: bug-reports triage (`/organizer/bug-reports`,
- *   kept as `organizer.bug-reports`), the `/events/:eventSlug/sessions`
- *   legacy redirect (kept as `schedule.sessions-legacy`, absorbing lane C's
- *   duplicate `cross-cutting.legacy.redirect-sessions`), and `/demo-preview`
- *   (kept once, under Cross-cutting, alongside its two sibling demo-mode
- *   discovery flows rather than duplicated under Public site).
- * - `flagKey` is attached directly to the single canonical leaf for a
- *   flag-gated route (per lane A's own convention) rather than duplicated
- *   as separate on/off leaf pairs — lane C's dedicated on/off pairs for
- *   `attendee_directory` and `virtual_link_only` were folded into the
- *   canonical leaves' `flagKey` instead of kept as a parallel group, to
- *   avoid the QA panel listing the same URL 2-3x under different keys.
- * - Per lane C, only `attendee_directory` and `virtual_link_only` actually
- *   gate UI today; the other 14 registered flags in
- *   `src/lib/event-features.ts` are untraced and intentionally have no
- *   `flagKey` leaves here (see lane C notes for the full untraced list).
+ * Keep QA page keys stable because localStorage progress and BugReport.pageContext.qaPageKey refer
+ * to them. Represent each route once, attach flagKey to its canonical leaf instead of duplicating
+ * on/off entries, and use parameterized paths with matchPageKey and findPageByPathname.
  */
 
 export type QaPageStatus =
@@ -462,7 +434,7 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'organizer.event.project-task', label: 'Project task drawer', path: '/organizer/events/:slug/projects/:projectId?taskId=:taskId' },
       { key: 'organizer.event.projects-team', label: 'Projects team', path: '/organizer/events/:slug/projects/team' },
 
-      // Settings hub base + each ?tab= leaf (18 tabs; ESP / Demo Mode are not organizer tabs, see #728 / #741)
+      // Register the Settings hub and each supported tab as separate walkthrough pages.
       { key: 'organizer.settings', label: 'Event settings (default tab)', path: '/organizer/events/:slug/settings' },
       { key: 'organizer.settings.event-details-tab', label: 'Settings — Event details', path: '/organizer/events/:slug/settings?tab=event-details' },
       { key: 'organizer.settings.visibility-tab', label: 'Settings — Visibility', path: '/organizer/events/:slug/settings?tab=visibility' },
@@ -500,9 +472,9 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'admin.navigation', label: 'Site navigation editor', path: '/organizer/admin/navigation' },
       { key: 'admin.system', label: 'System / deployment identity', path: '/organizer/admin/system' },
       { key: 'admin.updates', label: 'Updates (pinned-install promote)', path: '/organizer/admin/updates' },
-      // #742 persona-impersonation — distinct from QA walkthrough mode below.
+      // Keep persona impersonation as a separate QA walkthrough mode.
       { key: 'admin.test-mode', label: 'Test Mode hub (persona impersonation, #742)', path: '/organizer/admin/test-mode' },
-      // #1059 cos-qa-mode cookie / this walkthrough panel's own admin hub.
+      // Register the QA walkthrough panel's own admin hub.
       { key: 'admin.qa-mode', label: 'QA walkthrough hub', path: '/organizer/admin/qa-mode' },
       { key: 'admin.venues', label: 'Venues & rooms', path: '/organizer/venues' },
     ],

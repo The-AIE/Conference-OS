@@ -8,37 +8,11 @@ import { useId, useState, useSyncExternalStore, type CSSProperties } from 'react
 import { Pause, Play } from 'lucide-react';
 
 /*
- * CompanyMarquee: auto-scrolling ticker of the people and organizations
- * represented at events run on ConferenceOS (real sponsor + speaker data —
- * not fabricated logos or stock faces).
- *
- * Two kinds of entry (2026-07-27, Mark): `company` renders the sponsor
- * logo at wordmark height; `person` renders the speaker portrait as a
- * round face chip. Companies without a real logo fall back to their name
- * as text (see src/lib/company-logos.ts for why Clearbit lookups are
- * gone); a person whose portrait fails to load drops out instead — a
- * text-only name floating in the strip reads as a rendering bug, and the
- * PastSpeakers grid below already names them.
- *
- * Logos render full-color, untinted (#1176, Mark's call): an earlier
- * `brightness-0`/`invert` monochrome tint only works on transparent
- * PNG/SVG artwork — against an opaque JPEG (most real sponsor logos in
- * practice) it turns the whole rectangle into a solid white or black
- * block. Full color loses the unified monochrome strip look but shows
- * every logo correctly regardless of source format. Company marks and
- * fallback names sit on equal-size white tiles at full opacity, so opaque
- * and transparent artwork share the same background in either variant.
- * Exception (Mark, 2026-10-11): the single-color /org-marks/*.svg set drops the white tile
- * and render as a grey silhouette — transparent vectors tint safely, and
- * black-on-white boxes read as harsh against the dark strip.
- *
- * CSS animation (.public-ticker-track) drives the scroll; a visible
- * pause/resume button satisfies WCAG 2.2.2 (Pause, Stop, Hide) for content
- * that auto-moves for more than 5 seconds — hover/focus alone would not
- * help a user who can't hover/focus reliably or who needs it paused
- * persistently. `prefers-reduced-motion` renders a static, fully reachable
- * wrapping list instead of the fixed-width scrolling track so nothing past
- * the first screenful is ever permanently clipped.
+ * Render real sponsor and speaker entries: companies without logos show names, failed portraits
+ * disappear, opaque logos keep full-color white tiles, and safe single-color /org-marks/*.svg
+ * vectors use grey silhouettes. Provide a persistent pause control for the .public-ticker-track
+ * animation under WCAG 2.2.2, and a wrapping static list for reduced motion so every entry remains
+ * reachable.
  */
 
 export interface MarqueeEntry {
@@ -50,10 +24,8 @@ export interface MarqueeEntry {
 type MarqueeVariant = 'orbit' | 'broadside';
 
 /**
- * #2280: opt-in grayscale for curated attendee-organization strips, so logos
- * from many sources read as one wall. `grayscale()` only desaturates — unlike
- * the retired brightness tint (#1176) it is safe on opaque JPEGs and keeps the
- * white tile. Hover restores color. Callers that omit `tone` stay full color.
+ * Optionally desaturate company tiles with grayscale(), preserving opaque artwork and its white
+ * background. Hover restores color, while callers without a tone remain full color.
  */
 export type MarqueeTone = 'color' | 'grayscale';
 // contrast-150 pulls mid-tone marks (Google, Cisco, Oracle) back to near
@@ -69,6 +41,8 @@ const COMPANY_TILE_CLASS =
 // strip background: light grey on the dark orbit variant, mid grey on the
 // light broadside variant.
 const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
+const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
+export type MarqueeTile = 'standard' | 'compact';
 const MARK_TONE: Record<MarqueeVariant, string> = {
   orbit: '[filter:brightness(0)_invert(1)] opacity-60 hover:opacity-90',
   broadside: '[filter:brightness(0)] opacity-50 hover:opacity-80',
@@ -114,10 +88,12 @@ function MarqueeItem({
   entry,
   variant,
   tone,
+  tile = 'standard',
 }: {
   entry: MarqueeEntry;
   variant: MarqueeVariant;
   tone: MarqueeTone;
+  tile?: MarqueeTile;
 }) {
   const [errored, setErrored] = useState(false);
   const toneClass = tone === 'grayscale' ? ` ${GRAYSCALE_CLASS}` : '';
@@ -156,7 +132,7 @@ function MarqueeItem({
         height={96}
         loading="lazy"
         decoding="async"
-        className={`${MARK_CLASS} ${MARK_TONE[variant]} transition-opacity duration-150`}
+        className={`${tile === 'compact' ? COMPACT_MARK_CLASS : MARK_CLASS} ${MARK_TONE[variant]} transition-opacity duration-150`}
         onError={() => setErrored(true)}
       />
     );
@@ -192,11 +168,13 @@ function MarqueeItems({
   items,
   variant,
   tone,
+  tile = 'standard',
   ariaHidden = false,
 }: {
   items: MarqueeEntry[];
   variant: MarqueeVariant;
   tone: MarqueeTone;
+  tile?: MarqueeTile;
   ariaHidden?: boolean;
 }) {
   return (
@@ -209,6 +187,7 @@ function MarqueeItems({
           entry={entry}
           variant={variant}
           tone={tone}
+          tile={tile}
         />
       ))}
     </>
@@ -219,12 +198,15 @@ export function CompanyMarquee({
   items,
   variant = 'orbit',
   tone = 'color',
+  tile = 'standard',
   speedSeconds,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
-  /** #2280: 'grayscale' desaturates company logo tiles; default full color. */
+  /** Choose grayscale to desaturate company tiles; the default preserves full color. */
   tone?: MarqueeTone;
+  /** Compact is the install's vector-mark size. Standard stays the product tile. */
+  tile?: MarqueeTile;
   /**
    * Full loop duration in seconds — lower is faster. Defaults to at least
    * 220s and grows with the roster so adding historical organizations does
@@ -253,7 +235,7 @@ export function CompanyMarquee({
   if (reducedMotion) {
     return (
       <div className="flex flex-wrap items-center justify-center gap-x-10 gap-y-4 px-4 py-2 sm:gap-x-16">
-        <MarqueeItems items={items} variant={variant} tone={tone} />
+        <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
       </div>
     );
   }
@@ -275,15 +257,16 @@ export function CompanyMarquee({
           onMouseEnter={() => setHovering(true)}
           onMouseLeave={() => setHovering(false)}
         >
-          <MarqueeItems items={items} variant={variant} tone={tone} />
-          {/* Seamless-loop duplicate: identical content, visual only.
-              aria-hidden keeps assistive tech from announcing each
-              organization twice (Codex MEDIUM). */}
+          <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
+          {/*
+           * Duplicate the content only for a seamless visual loop. Keep aria-hidden so assistive technology
+           * does not announce each organization twice.
+           */}
           <div
             aria-hidden="true"
             className="flex items-center gap-10 sm:gap-16"
           >
-            <MarqueeItems items={items} variant={variant} tone={tone} ariaHidden />
+            <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} ariaHidden />
           </div>
         </div>
       </div>

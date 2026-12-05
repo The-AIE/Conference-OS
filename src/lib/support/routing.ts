@@ -4,12 +4,9 @@
  */
 
 /**
- * Pure queue routing for support-desk inbound (#877).
- *
- * Pipeline (after thread-match fails to attach to an existing case):
- *  1. Evaluate QueueRoutingRule rows in ascending priority (lower wins).
- *  2. Match kinds: to_address | from_domain | from_email | subject_keyword.
- *  3. Fallback: event's default queue (General).
+ * Route new inbound cases by ascending rule priority across destination address, sender domain,
+ * sender email, and subject keywords, then fall back to the event General queue. Existing thread
+ * matches occur before this routing.
  */
 
 import {

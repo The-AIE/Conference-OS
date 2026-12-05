@@ -4,8 +4,8 @@
  */
 
 /**
- * Node-only custom domain verification (#3).
- * Edge-safe helpers live in `custom-domain-core.ts` for middleware.
+ * Keep DNS and cryptographic domain verification in this Node-only module, with middleware-safe
+ * helpers in custom-domain-core.ts.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";

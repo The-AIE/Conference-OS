@@ -5,7 +5,21 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { classifyAdvisories } from './audit-check.mjs';
+
+test('GHSA-ghv9-86vm-4v8m keeps cross-spawn at or above 7.1.0', async () => {
+  const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const packageLock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const resolvedVersion = packageLock.packages?.['node_modules/cross-spawn']?.version;
+
+  assert.equal(packageJson.overrides?.['cross-spawn'], '^7.1.0');
+  assert.match(resolvedVersion ?? '', /^\d+\.\d+\.\d+$/);
+  assert.ok(
+    resolvedVersion.localeCompare('7.1.0', undefined, { numeric: true }) >= 0,
+    `cross-spawn ${resolvedVersion} is vulnerable to GHSA-ghv9-86vm-4v8m`,
+  );
+});
 
 test('high advisories are informational, never blocking', () => {
   const report = {

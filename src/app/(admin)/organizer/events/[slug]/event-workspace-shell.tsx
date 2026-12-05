@@ -9,8 +9,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Menu } from 'lucide-react';
-// Tabs are auto-discovered from src/app/(admin)/organizer/_nav/*.nav.ts (issue
-// #254). Adding an organizer tab is a one-file drop there — never an edit here.
+// Discover organizer tabs from _nav/*.nav.ts registrations so adding a tab requires no edit to the
+// workspace shell.
 import { ORGANIZER_NAV_REGISTRATIONS } from '@/app/(admin)/organizer/_nav/generated';
 import {
   ORGANIZER_NAV_GROUPS,
@@ -76,8 +76,8 @@ function NavLink({
 const GROUP_STATE_KEY = 'cos.organizer.navGroups';
 
 /**
- * Whatever the visitor last left open. A nav that re-collapses on every click
- * is worse than the flat list it replaced (#655).
+ * Restore the visitor's open navigation groups so moving between pages does not collapse their
+ * working context.
  */
 function storedOpenGroups(): Record<string, boolean> {
   if (typeof window === 'undefined') return {};
@@ -190,7 +190,7 @@ interface EventWorkspaceShellProps {
   children: ReactNode;
   eventName: string;
   eventSlug: string;
-  /** EventType drives which tabs show and schedule/tickets labels (#117). */
+  /** Use eventType to choose visible tabs and schedule or ticket labels. */
   eventType?: string;
   /** When true, visitor is in demoMode read-only (not an admin). */
   readOnly?: boolean;
@@ -202,10 +202,9 @@ interface EventWorkspaceShellProps {
   /** EventMember role when workspaceMode is 'member' (nav reachability). */
   eventMemberRole?: EventMemberNavRole | null;
   /**
-   * Pure EventMember REVIEWER (#446): client fallback redirect off non-CFP
-   * organizer paths. Server already redirects when pathname is known.
-   * Nav visibility uses workspaceMode + filterOrganizerNavForWorkspaceAccess
-   * (not "CFP only") so tabs cannot dead-end at /unauthorized.
+   * Redirect review-only members away from non-CFP organizer routes when the server lacked a reliable
+   * pathname. Filter navigation by actual workspace access so visible tabs do not lead to
+   * unauthorized pages.
    */
   reviewerOnly?: boolean;
 }
@@ -239,8 +238,8 @@ export default function EventWorkspaceShell({
   const mobileDrawerRef = useRef<HTMLElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
 
-  // #446: pure REVIEWER cannot linger on non-CFP organizer surfaces even if
-  // the server layout lacked a reliable pathname header this request.
+  // Redirect review-only members on the client when the server could not enforce the path restriction
+  // for this request.
   useEffect(() => {
     if (!reviewerOnly) return;
     const onCfp = /\/organizer\/events\/[^/]+\/cfp(?:\/|$)/.test(pathname);
@@ -292,15 +291,9 @@ export default function EventWorkspaceShell({
 
   const eventBase = `/organizer/events/${eventSlug}`;
 
-  // Build the sidebar from the auto-discovered registry, sorted by each tab's
-  // `order`. Active-state semantics are unchanged from the former inline list:
-  // a tab lights up when the path includes `/<segment>` (or, for the root
-  // Overview tab, on an exact base match) plus any declared matchSegments.
-  // #117: filter/relabel tabs by eventType (e.g. Dinner hides CFP/Sponsors;
-  // Cohort renames Schedule → Meetings).
-  // #446/#233: mode:'member' only keeps segments whose page gates admit
-  // EventMembers. Prevents role-specific navigation from advertising a
-  // route that will dead-end at /unauthorized.
+  // Sort discovered tabs by order, resolve active state from the base or declared segments, and adapt
+  // visibility and labels to event type. Filter member navigation through page-access rules so it
+  // never advertises inaccessible destinations.
   const navItems: NavItem[] = filterOrganizerNavForWorkspaceAccess(
     filterOrganizerNavForEventType(
       [...ORGANIZER_NAV_REGISTRATIONS].sort((a, b) => a.order - b.order),

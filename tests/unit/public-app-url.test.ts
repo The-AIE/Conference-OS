@@ -45,7 +45,7 @@ describe("resolvePublicAppOrigin", () => {
     expect(assigned.source).toBe("VERCEL_PROJECT_PRODUCTION_URL");
     const origin = resolvePublicAppOrigin(env);
     expect(origin).toBe("https://conference-os.vercel.app");
-    expect(origin).not.toBe("https://demo.conferenceos.io");
+    expect(origin).not.toBe("https://app.example.invalid");
     expect(origin).not.toBe(DEFAULT_PUBLIC_APP_ORIGIN);
   });
 
