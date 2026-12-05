@@ -95,6 +95,12 @@ jobs:
             "${DEST}/lib/is-main.mjs" \
             "${DEST}/config/install-database-map.json"
           # Older trusted revisions do not import this dependency.
+          if [ -f scripts/lib/operator-identifiers.mjs ]; then
+            cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
+            cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"
+            chmod a-w "${DEST}/lib/operator-identifiers.mjs" "${DEST}/lib/operator-identifiers-guard.mjs"
+          fi
+          # Older trusted revisions do not import this dependency.
           if [ -f scripts/lib/maintenance-database-policy.mjs ]; then
             cp scripts/lib/maintenance-database-policy.mjs "${DEST}/lib/maintenance-database-policy.mjs"
             chmod a-w "${DEST}/lib/maintenance-database-policy.mjs"
@@ -946,6 +952,12 @@ jobs:
             "${DEST}/neon-rehearsal-cow-guard.mjs" \
             "${DEST}/lib/is-main.mjs" \
             "${DEST}/config/install-database-map.json"
+          # Older trusted revisions do not import this dependency.
+          if [ -f scripts/lib/operator-identifiers.mjs ]; then
+            cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
+            cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"
+            chmod a-w "${DEST}/lib/operator-identifiers.mjs" "${DEST}/lib/operator-identifiers-guard.mjs"
+          fi
 
       - name: Authenticate caller
         env:
