@@ -20,6 +20,30 @@ import {
   safeErrorText,
 } from "./neon-restore-drill.mjs";
 
+// CLI operation fixtures accompany the branch fixtures below.
+function withOperations(execFn, calls) {
+  let childId;
+  let timestamp;
+  return (cmd, args) => {
+    if (args[0] === "operations") {
+      calls.push([cmd, ...args]);
+      return JSON.stringify([
+      { id: "op-create", branch_id: childId, status: "finished" },
+      ...(timestamp ? [{ id: "op-restore", branch_id: childId, status: "finished" }] : []),
+      ]);
+    }
+    const result = execFn(cmd, args);
+    if (args[1] === "create") childId = JSON.parse(result).branch.id;
+    if (args[1] === "restore") timestamp = args[3].split("@")[1];
+    if (args[1] === "get" && args[2] === childId && timestamp) {
+      const data = JSON.parse(result);
+      data.branch.parent_timestamp = timestamp;
+      return JSON.stringify(data);
+    }
+    return result;
+  };
+}
+
 test("parseArgs defaults to nonprod", () => {
   const opts = parseArgs([]);
   assert.equal(opts.projectId, NONPROD_PROJECT_ID());
@@ -76,19 +100,19 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
       return JSON.stringify({
         branch: {
           id: "br-drill-1",
-          name: "pitr-drill-test",
+          name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main",
           current_state: "init",
         },
       });
     }
     if (args[0] === "branches" && args[1] === "restore") {
-      return JSON.stringify({ branch: { id: "br-drill-1", name: "pitr-drill-test" } });
+      return JSON.stringify({ branch: { id: "br-drill-1", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main" } });
     }
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
         branch: {
           id: "br-drill-1",
-          name: "pitr-drill-test",
+          name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main",
           current_state: "ready",
           logical_size: 1000,
         },
@@ -116,7 +140,7 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
       skipConnect: false,
     },
     {
-      execFn,
+      execFn: withOperations(execFn, calls),
       sleepFn: () => {},
       now: new Date("2026-07-23T12:00:00.000Z"),
     },
@@ -128,7 +152,7 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
   assert.ok(receipt.steps.some((s) => s.step === "ready"));
   assert.ok(receipt.steps.some((s) => s.step === "connect" && s.ok));
   assert.ok(receipt.steps.some((s) => s.step === "deleted"));
-  assert.deepEqual(calls.slice(0, 3), [
+  assert.deepEqual(calls.slice(0, 5), [
     [
       "neonctl",
       "branches",
@@ -152,6 +176,8 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
       "--output",
       "json",
     ],
+    ["neonctl", "branches", "get", "br-drill-1", "--project-id", NONPROD_PROJECT_ID(), "--output", "json"],
+    ["neonctl", "operations", "list", "--project-id", NONPROD_PROJECT_ID(), "--limit", "1000", "--output", "json"],
     [
       "neonctl",
       "branches",
@@ -175,14 +201,14 @@ test("runDrill anchors a non-default named parent and timestamp", async () => {
       return JSON.stringify({ branch: { id: "br-parent-release", name: "release-candidate" } });
     }
     if (args[0] === "branches" && args[1] === "create") {
-      return JSON.stringify({ branch: { id: "br-drill-nondefault", name: "pitr-drill-nondefault" } });
+      return JSON.stringify({ branch: { id: "br-drill-nondefault", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-release" } });
     }
     if (args[0] === "branches" && args[1] === "restore") {
-      return JSON.stringify({ branch: { id: "br-drill-nondefault", name: "pitr-drill-nondefault" } });
+      return JSON.stringify({ branch: { id: "br-drill-nondefault", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-release" } });
     }
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
-        branch: { id: "br-drill-nondefault", name: "pitr-drill-nondefault", current_state: "ready" },
+        branch: { id: "br-drill-nondefault", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-release", current_state: "ready" },
       });
     }
     if (args[0] === "branches" && args[1] === "delete") {
@@ -201,7 +227,7 @@ test("runDrill anchors a non-default named parent and timestamp", async () => {
       skipConnect: true,
     },
     {
-      execFn,
+      execFn: withOperations(execFn, calls),
       sleepFn: () => {},
       now: new Date("2026-07-23T12:00:00.000Z"),
     },
@@ -278,15 +304,15 @@ test("runDrill deletes orphan branch when wait fails", async () => {
     }
     if (args[0] === "branches" && args[1] === "create") {
       return JSON.stringify({
-        branch: { id: "br-orphan", name: "pitr-drill-orphan", current_state: "init" },
+        branch: { id: "br-orphan", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main", current_state: "init" },
       });
     }
     if (args[0] === "branches" && args[1] === "restore") {
-      return JSON.stringify({ branch: { id: "br-orphan", name: "pitr-drill-orphan" } });
+      return JSON.stringify({ branch: { id: "br-orphan", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main" } });
     }
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
-        branch: { id: "br-orphan", name: "pitr-drill-orphan", current_state: "init" },
+        branch: { id: "br-orphan", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main", current_state: "init" },
       });
     }
     if (args[0] === "branches" && args[1] === "delete") {
@@ -307,7 +333,7 @@ test("runDrill deletes orphan branch when wait fails", async () => {
           skipConnect: true,
         },
         {
-          execFn,
+          execFn: withOperations(execFn, calls),
           // zero attempts effectively: waitBranchReady will call get once then fail
           // after attempts loop — inject short path by throwing from get after create
           sleepFn: () => {},
@@ -329,11 +355,15 @@ test("runDrill deletes the created branch when timestamp restore fails", async (
   const calls = [];
   const execFn = (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (args[0] === "branches" && args[1] === "get") {
+    if (args[0] === "branches" && args[1] === "get" && args[2] === "release-candidate") {
       return JSON.stringify({ branch: { id: "br-parent-release", name: "release-candidate" } });
     }
     if (args[0] === "branches" && args[1] === "create") {
-      return JSON.stringify({ branch: { id: "br-partial", name: "pitr-drill-partial" } });
+      return JSON.stringify({ branch: { id: "br-partial", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-release" } });
+    }
+    if (args[0] === "branches" && args[1] === "get") {
+      return JSON.stringify({ branch: { id: "br-partial", name: "pitr-drill-20260723T120000Z",
+        parent_id: "br-parent-release", current_state: "ready" } });
     }
     if (args[0] === "branches" && args[1] === "restore") {
       throw new Error("timestamp is outside history window");
@@ -356,7 +386,7 @@ test("runDrill deletes the created branch when timestamp restore fails", async (
           skipConnect: true,
         },
         {
-          execFn,
+          execFn: withOperations(execFn, calls),
           sleepFn: () => {},
           now: new Date("2026-07-23T12:00:00.000Z"),
         },
@@ -372,7 +402,7 @@ test("runDrill deletes the created branch when restore fails despite --keep", as
   const calls = [];
   const execFn = (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (args[0] === "branches" && args[1] === "get") {
+    if (args[0] === "branches" && args[1] === "get" && args[2] === "release-candidate") {
       return JSON.stringify({
         branch: {
           id: "br-parent-release",
@@ -382,7 +412,11 @@ test("runDrill deletes the created branch when restore fails despite --keep", as
       });
     }
     if (args[0] === "branches" && args[1] === "create") {
-      return JSON.stringify({ branch: { id: "br-partial-keep", name: "pitr-drill-partial" } });
+      return JSON.stringify({ branch: { id: "br-partial-keep", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-release" } });
+    }
+    if (args[0] === "branches" && args[1] === "get") {
+      return JSON.stringify({ branch: { id: "br-partial-keep", name: "pitr-drill-20260723T120000Z",
+        parent_id: "br-parent-release", current_state: "ready" } });
     }
     if (args[0] === "branches" && args[1] === "restore") {
       throw new Error("timestamp is outside history window");
@@ -405,7 +439,7 @@ test("runDrill deletes the created branch when restore fails despite --keep", as
           skipConnect: true,
         },
         {
-          execFn,
+          execFn: withOperations(execFn, calls),
           sleepFn: () => {},
           now: new Date("2026-07-23T12:00:00.000Z"),
         },
@@ -428,14 +462,14 @@ test("runDrill keeps a verified child after successful restore with --keep", asy
       });
     }
     if (args[0] === "branches" && args[1] === "create") {
-      return JSON.stringify({ branch: { id: "br-kept", name: "pitr-drill-kept" } });
+      return JSON.stringify({ branch: { id: "br-kept", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main" } });
     }
     if (args[0] === "branches" && args[1] === "restore") {
-      return JSON.stringify({ branch: { id: "br-kept", name: "pitr-drill-kept" } });
+      return JSON.stringify({ branch: { id: "br-kept", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main" } });
     }
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
-        branch: { id: "br-kept", name: "pitr-drill-kept", current_state: "ready" },
+        branch: { id: "br-kept", name: "pitr-drill-20260723T120000Z", parent_id: "br-parent-main", current_state: "ready" },
       });
     }
     throw new Error(`unexpected: ${cmd} ${args.join(" ")}`);
@@ -451,7 +485,7 @@ test("runDrill keeps a verified child after successful restore with --keep", asy
       skipConnect: true,
     },
     {
-      execFn,
+      execFn: withOperations(execFn, calls),
       sleepFn: () => {},
       now: new Date("2026-07-23T12:00:00.000Z"),
     },
@@ -528,7 +562,7 @@ for (const lookupCase of [
           skipConnect: true,
         },
         {
-          execFn,
+          execFn: withOperations(execFn, calls),
           sleepFn: () => {},
           now: new Date("2026-07-23T12:00:00.000Z"),
         },

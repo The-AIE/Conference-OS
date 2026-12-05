@@ -25,8 +25,8 @@ history past Free-plan limits is a Neon billing / console action Mark owns.**
 Read both ids from the committed install map (canonical install
 `conference-os-vercel`). `config/install-database-map.example.json` is
 fictional. Its sentinels are not live hosts. A missing, unparseable, or
-example-valued map does not identify a database, and the drill refuses
-an `example-` project id.
+example-valued map does not identify a live database. The emergency inspection
+block below explicitly refuses an `example-` project id.
 
 | Role | Map field | Notes |
 |---|---|---|
@@ -73,18 +73,23 @@ node scripts/neon-restore-drill.mjs
 
 What it does:
 
-1. Resolves nonprod `main` to its immutable branch id, creates
-   `pitr-drill-<UTC>` from that parent, then restores the child to `<now−5m>`.
-2. Waits until `current_state=ready`.
+1. Resolves the selected named parent (nonprod `main` by default) to its immutable
+   id and creates `pitr-drill-<UTC>` at that parent head.
+2. Proves the returned child identity and parent, waits for branch readiness and
+   completed create/compute operations, then runs `branches restore` on only that
+   child using the resolved parent id and `<now−5m>`. Waits for a new completed
+   operation, `current_state=ready`, and the requested `parent_timestamp`.
 3. Fetches a connection string; runs `SELECT 1` if `psql` is installed.
-4. Deletes the drill branch (pass `--keep` to inspect).
+4. Deletes the proven child on failure, including with `--keep`. After successful
+   verification, deletes it unless `--keep` was passed. Ambiguous creation output
+   never authorizes restore or deletion; manually reconcile it before retrying.
 
 What it **never** does:
 
 - Restore or rewrite production `main`.
 - Touch Vercel env vars.
 - Run against the production project id without `--allow-prod-branch` (and that flag
-  still only creates a disposable **child** branch). An `example-` project id is refused.
+  still only creates and restores a proven disposable **child** branch).
 
 Record the JSON receipt (timestamp + branch id + steps) in the release notes or
 a freeze checklist comment so “we rehearsed restore” is evidence, not folklore.
@@ -134,41 +139,76 @@ inspection** before rewriting production.
 
 ### Option 1 — Inspect history without rewriting prod (preferred first step)
 
+Run from the repository root with Node.js and neonctl 2.22.0. The subshell keeps
+fail-fast settings and failures out of the operator shell. A private receipt file
+is announced before work begins and survives the subshell for cleanup/review.
+
 ```bash
+(
 set -euo pipefail
-
-# Disposable child of production at a point in time (does NOT change main)
 # NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
-# Do not pass an example- sentinel. The drill and these commands refuse it.
 : "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the canonical production project id}"
-RECOVERY_BRANCH="recover-inspect-$(date -u +%Y%m%dT%H%MZ)"
-PARENT_BRANCH_ID="$(neonctl branches get main \
-  --project-id "$NEON_PROJECT_ID" --output json | jq -er '.branch.id // .id')"
-if [[ -z "$PARENT_BRANCH_ID" ]]; then
-  echo "Parent branch lookup returned an empty id; refusing recovery branch creation." >&2
-  exit 1
-fi
-
-neonctl branches create \
-  --project-id "$NEON_PROJECT_ID" \
-  --name "$RECOVERY_BRANCH" \
-  --parent "$PARENT_BRANCH_ID"
-
-neonctl branches restore "$RECOVERY_BRANCH" \
-  "$PARENT_BRANCH_ID@2026-07-20T18:00:00Z" \
-  --project-id "$NEON_PROJECT_ID"
-
-neonctl connection-string "$RECOVERY_BRANCH" \
-  --project-id "$NEON_PROJECT_ID" \
-  --database-name neondb --pooled
+[[ "$NEON_PROJECT_ID" != example-* ]] || { echo "refusing example- project sentinel" >&2; exit 1; }
+export NEON_PROJECT_ID
+export RESTORE_POINT="2026-07-20T18:00:00Z" # replace with the intended incident time
+RECOVERY_RECEIPT="$(mktemp ./neon-recovery.XXXXXX)"
+export RECOVERY_RECEIPT
+echo "Recovery receipt (private; retain even on failure): $RECOVERY_RECEIPT"
+node --input-type=module <<'NODE'
+import { writeFileSync } from "node:fs";
+import { runDrill, safeErrorText } from "./scripts/neon-restore-drill.mjs";
+const now = new Date();
+const minutesAgo = (now.getTime() - Date.parse(process.env.RESTORE_POINT)) / 60_000;
+if (!Number.isFinite(minutesAgo) || minutesAgo < 1) throw new Error("Restore point must be at least one minute in the past");
+try {
+  const receipt = await runDrill({
+    projectId: process.env.NEON_PROJECT_ID, parent: "main", minutesAgo,
+    allowProdBranch: true, keep: true, skipConnect: true,
+  }, { now });
+  writeFileSync(process.env.RECOVERY_RECEIPT, JSON.stringify(receipt, null, 2), { mode: 0o600 });
+  console.log("Disposable child restored and verified; read the private receipt for its id.");
+} catch (error) {
+  if (error.receipt) writeFileSync(process.env.RECOVERY_RECEIPT, JSON.stringify(error.receipt, null, 2), { mode: 0o600 });
+  console.error(safeErrorText(error.message));
+  process.exitCode = 1;
+}
+NODE
+)
 ```
 
-The fail-fast shell mode prevents the connection-string command from running
-unless the restore succeeds. If `branches create` succeeds but `branches
-restore` fails, the child remains at the parent branch head. Because this
-manual sequence has no automatic cleanup, delete that child with `neonctl
-branches delete "$RECOVERY_BRANCH" --project-id "$NEON_PROJECT_ID"` before
-retrying.
+This uses the same two-stage child-only flow as the drill. It never prints a
+connection string. After success, read `branchId` and `projectId` from the private
+receipt; fetch the child's connection string privately with `neonctl
+connection-string <branchId> --project-id <projectId> --database-name neondb
+--pooled`. Never probe or promote a child from a failed run.
+
+On failure after a proven create, cleanup automatically deletes that immutable
+child id, even with `keep: true`. If the receipt says `delete-failed`, retry
+`neonctl branches delete <branchId> --project-id <projectId>` using that receipt.
+If create returned ambiguous output or timed out before an identity was proven,
+no automatic restore/delete is safe: inspect the project's branches and reconcile
+the attempted `pitr-drill-<UTC>` child with the operator before retrying. Do not
+substitute a parent name or project default for an unknown child id.
+
+**Why the explicit parent id:** neonctl 2.22.0 supports `^parent@<timestamp>`:
+[`utils/point_in_time.js`](https://github.com/neondatabase/neonctl/blob/v2.22.0/src/utils/point_in_time.ts)
+reads the target child's `parent_id`; its `branches` tests cover this source.
+We retain `<resolved-parent-id>@<timestamp>` because named-parent/project validation
+still requires the lookup, and an explicit id keeps the selected source fixed
+without another target lookup. Create uses only that id at head; restore alone
+applies the timestamp. A non-default-parent fake-execution regression pins both
+commands. Neither command can fall back to the project default parent.
+
+Readiness additionally requires completed child operations from neonctl's
+`operations list`; missing operations or a saturated 1,000-operation page fail
+closed after bounded checks (a saturated page fails immediately). The drill never
+accepts pre-restore `ready` alone as proof of recovery. The API permits operations
+without `branch_id` and restores without `parent_timestamp`; this drill deliberately
+refuses unscoped operations immediately and times out if the requested restored
+timestamp cannot be confirmed. These conservative failures require operator
+reconciliation; they do not authorize a probe or retention of an unverified child.
+JSON output preserves the full API objects; the CLI table column lists do not
+limit fields returned by `--output json`.
 
 Query the inspect branch, confirm the data looks right, then either:
 
@@ -221,7 +261,7 @@ Rollback. That does **not** undo bad SQL or data deletes.
 | `NEON_API_KEY` (personal/org API key) | yes | drill still wants `neonctl` for branch UX; API is possible but not wrapped here |
 
 Do not commit API keys. Do not print connection strings in CI logs (the drill
-redacts to hostname only).
+omits connection strings and hostnames from the receipt).
 
 ## What “done” means for #90
 

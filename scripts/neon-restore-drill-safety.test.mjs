@@ -1,0 +1,287 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import "../tests/fixtures/operator-identifiers.mjs";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import * as drill from "./neon-restore-drill.mjs";
+
+const now = new Date("2026-07-23T12:00:00Z");
+const name = drill.buildDrillBranchName(now);
+const timestampIso = "2026-07-23T11:55:00Z";
+const projectId = drill.NONPROD_PROJECT_ID();
+const parent = { id: "br-parent-release", name: "release-candidate", project_id: projectId };
+const child = { id: "br-child", name, parent_id: parent.id, project_id: projectId, current_state: "ready" };
+const opts = { projectId, parent: parent.name, minutesAgo: 5, skipConnect: false };
+const shapes = [v => v, v => ({ branch: v }), v => [v], v => [{ branch: v }]];
+
+function fakeRun({ shape = shapes[0], override = () => undefined, keep = false } = {}) {
+  const calls = [];
+  let restored = false;
+  const execFn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    const replacement = override(cmd, args, calls);
+    if (replacement !== undefined) return replacement;
+    if (args[0] === "operations") return JSON.stringify([
+      { id: "op-create", branch_id: child.id, status: "finished" },
+      ...(restored ? [{ id: "op-restore", branch_id: child.id, status: "finished" }] : []),
+    ]);
+    if (args[1] === "get" && args[2] === parent.name) return JSON.stringify(shape(parent));
+    if (args[1] === "create") return JSON.stringify(shape(child));
+    if (args[1] === "restore") restored = true;
+    if (["get", "restore"].includes(args[1])) return JSON.stringify(shape({
+      ...child, ...(restored ? { parent_timestamp: timestampIso } : {}),
+    }));
+    if (args[1] === "delete") return "{}";
+    if (args[0] === "connection-string") return "postgresql://fixture/db";
+    if (cmd === "psql") return "1";
+    throw new Error("unexpected fake command");
+  };
+  return { calls, result: drill.runDrill({ ...opts, keep }, { execFn, now, sleepFn: () => {} }) };
+}
+
+for (const [index, shape] of shapes.entries()) {
+  test(`all branch paths accept legitimate response shape ${index}`, async () => {
+    const { result } = fakeRun({ shape });
+    assert.equal((await result).ok, true);
+  });
+}
+
+const malformed = [null, [], [child, child], { branch: null }, { branch: child, id: child.id },
+  { ...child, id: "" }, { ...child, id: "br-child", branch_id: "br-other" },
+  { ...child, project_id: "other" }, { branch: child, project_id: "other" },
+  { branch: [child] }, { name }, { ...child, id: "main" }];
+for (const [index, value] of malformed.entries()) {
+  test(`branch parser rejects malformed or ambiguous response ${index} without payload`, () => {
+    assert.throws(() => drill.parseBranchResponse(JSON.stringify(value), { projectId }), /Neon/);
+  });
+}
+
+test("create returns an identified head child without a fabricated timestamp", () => {
+  let argsSeen;
+  const created = drill.createPitrBranch({ projectId, name, parentId: parent.id, timestampIso }, (_cmd, args) => {
+    argsSeen = args;
+    return JSON.stringify(child);
+  });
+  assert.equal(Object.hasOwn(created, "parentTimestamp"), false);
+  assert.deepEqual(argsSeen, ["branches", "create", "--project-id", projectId, "--name", name,
+    "--parent", parent.id, "--output", "json"]);
+});
+
+test("receipt records resolved parent then head create and timestamp restore exactly", async () => {
+  const receipt = await fakeRun().result;
+  assert.deepEqual(receipt.steps.slice(1, 6), [
+    { step: "resolved-parent", id: parent.id, name: parent.name },
+    { step: "create", parent: parent.id },
+    { step: "created", id: child.id, name },
+    { step: "create-ready", state: "ready" },
+    { step: "restored", parentId: parent.id, restorePoint: timestampIso },
+  ]);
+  assert.equal(Object.hasOwn(receipt.steps.find(s => s.step === "connect"), "host"), false);
+});
+
+test("restore waits for create and compute operations; probe waits for a new completed restore and timestamp", async () => {
+  let operations = 0;
+  let restores = 0;
+  let postReads = 0;
+  const { result, calls } = fakeRun({ override: (cmd, args) => {
+    if (args[0] === "operations") {
+      operations++;
+      return JSON.stringify([
+        { id: "op-create", branch_id: child.id, status: "finished" },
+        { id: "op-compute", branch_id: child.id, status: operations < 3 ? "running" : "finished" },
+        ...(restores && operations >= 5 ? [{ id: "op-restore", branch_id: child.id,
+          status: operations < 6 ? "running" : "finished" }] : []),
+      ]);
+    }
+    if (args[1] === "restore") {
+      assert.ok(operations >= 3, "restore before compute readiness");
+      restores++;
+    }
+    if (args[1] === "get" && args[2] === child.id && restores) {
+      postReads++;
+      return JSON.stringify({ ...child, parent_timestamp: postReads < 4 ? "2026-07-23T11:59:00Z" : timestampIso });
+    }
+    if (args[0] === "connection-string" || cmd === "psql") {
+      assert.ok(operations >= 6 && postReads >= 4, "probe before completed restored state");
+    }
+  } });
+  assert.equal((await result).ok, true);
+  assert.equal(restores, 1);
+  assert.equal(calls.filter(c => c[2] === "delete").length, 1);
+});
+
+for (const bad of [
+  { ...child, id: parent.id }, { ...child, id: parent.name }, { ...child, name: parent.name },
+  { ...child, name: "another-child" }, { ...child, parent_id: "br-other" },
+  { ...child, parent_id: child.id }, { ...child, parent_id: undefined }, [child, child],
+]) {
+  test(`unproven child never reaches restore or deletion: ${JSON.stringify(bad)}`, async () => {
+    const { result, calls } = fakeRun({ override: (_cmd, args) => args[1] === "create" ? JSON.stringify(bad) : undefined });
+    await assert.rejects(result, /Neon|child/);
+    assert.equal(calls.some(c => ["restore", "delete"].includes(c[2])), false);
+  });
+}
+
+for (const phase of ["create", "restore"]) {
+  for (const failure of ["pending", "malformed", "mismatched", "failed-operation", "missing-operation"]) {
+    test(`${phase} readiness ${failure} fails closed and cleans immutable child despite keep`, async () => {
+      let restored = false;
+      const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
+        if (args[1] === "restore") restored = true;
+        if ((phase === "restore") !== restored) return;
+        if (args[1] === "get" && args[2] === child.id) {
+          if (failure === "malformed") return "{";
+          if (failure === "mismatched") return JSON.stringify({ ...child, id: "br-other" });
+          if (failure === "pending") return JSON.stringify({ ...child, current_state: "init" });
+        }
+        if (args[0] === "operations") {
+          if (failure === "failed-operation") return JSON.stringify([{ id: "op-failed", branch_id: child.id, status: "failed" }]);
+          if (failure === "missing-operation") return "[]";
+        }
+      } });
+      await assert.rejects(result);
+      assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+      assert.equal(calls.some(c => c[1] === "connection-string"), false);
+      if (phase === "create") assert.equal(calls.some(c => c[2] === "restore"), false);
+    });
+  }
+}
+
+for (const [cause, category] of [["401 Unauthorized", "authentication"], ["404 branch not found", "not found"],
+  ["429 rate limit", "rate limit"], ["ETIMEDOUT", "timeout"]]) {
+  test(`lookup preserves safe cause: ${category}`, async () => {
+    const sensitive = "https://fixture.invalid/private password=fixture-value operator=fixture-person";
+    const { result, calls } = fakeRun({ override: (_cmd, args) => {
+      if (args[1] === "get" && args[2] === parent.name) throw Object.assign(new Error("failed"), { stderr: `${cause} ${sensitive}` });
+    } });
+    await assert.rejects(result, err => {
+      assert.match(err.message, new RegExp(category));
+      assert.doesNotMatch(err.message, /fixture|https|password|operator/);
+      assert.ok(err.message.length < 200);
+      return true;
+    });
+    assert.equal(calls.length, 1);
+  });
+}
+
+test("error redaction strips URLs and credentials before bounding output", () => {
+  const raw = "https://fixture.invalid/path?token=fixture-value postgresql://fixture/db token=fixture-value Authorization: Bearer fixture-value";
+  assert.doesNotMatch(drill.safeErrorText(raw), /fixture/);
+});
+
+const runbook = readFileSync(new URL("../docs/runbooks/neon-pitr-restore.md", import.meta.url), "utf8");
+const incident = runbook.split("### Option 1")[1].match(/```bash\n([\s\S]*?)```/)[1];
+test("incident snippet isolates fail-fast, refuses sentinel, and preserves operator shell", () => {
+  assert.match(incident, /^\(\nset -euo pipefail/);
+  const shell = spawnSync("bash", ["--noprofile", "--norc"], {
+    input: `neonctl() { echo UNEXPECTED; }\nexport NEON_PROJECT_ID=example-preview-1234\n${incident}\necho OPERATOR-SHELL-ALIVE\n`, encoding: "utf8", env: { PATH: process.env.PATH },
+  });
+  assert.equal(shell.status, 0);
+  assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
+  assert.doesNotMatch(shell.stdout, /UNEXPECTED/);
+  assert.match(shell.stderr, /example/);
+});
+
+for (const payload of ["{", JSON.stringify([child, child]), JSON.stringify({ ...child, id: "br-other" }),
+  JSON.stringify({ ...child, project_id: "other" })]) {
+  test(`invalid restore response cleans only the proven child: ${payload}`, async () => {
+    const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => args[1] === "restore" ? payload : undefined });
+    await assert.rejects(result, /Neon/);
+    assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+    assert.equal(calls.some(c => c[1] === "connection-string"), false);
+  });
+}
+
+test("cleanup failure preserves the proven immutable identity and is attempted only once", async () => {
+  const { result, calls } = fakeRun({ override: (_cmd, args) => {
+    if (args[1] === "restore" || args[1] === "delete") throw new Error("request timeout");
+  } });
+  await assert.rejects(result, err => {
+    assert.equal(err.receipt.branchId, child.id);
+    assert.equal(err.receipt.steps.at(-1).step, "delete-failed");
+    return true;
+  });
+  assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+});
+
+test("incident failure announces a persistent receipt and leaves the operator shell alive", () => {
+  const shell = spawnSync("bash", ["--noprofile", "--norc"], {
+    input: `mktemp() { echo ./fixture-recovery-receipt; }\nnode() { cat >/dev/null; echo SIMULATED-FAILURE >&2; return 1; }\nexport NEON_PROJECT_ID=fixture-project\n${incident}\necho OPERATOR-SHELL-ALIVE\n`,
+    encoding: "utf8", env: { PATH: process.env.PATH },
+  });
+  assert.equal(shell.status, 0);
+  assert.match(shell.stdout, /Recovery receipt \(private; retain even on failure\): .\/fixture-recovery-receipt/);
+  assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
+  assert.match(shell.stderr, /SIMULATED-FAILURE/);
+  assert.match(incident, /if \(error.receipt\) writeFileSync\(process.env.RECOVERY_RECEIPT/);
+  assert.match(runbook, /neonctl branches delete <branchId> --project-id <projectId>/);
+});
+
+test("help and success text describe the complete child-only lifecycle", async () => {
+  const logs = [];
+  const original = console.log;
+  try {
+    console.log = value => logs.push(value);
+    assert.equal(await drill.main(["--help"]), 0);
+  } finally { console.log = original; }
+  assert.deepEqual(logs, [`Usage: node scripts/neon-restore-drill.mjs [options]
+  --project-id ID     default: configured canonical preview project (nonprod)
+  --parent NAME       default: main
+  --minutes-ago N     restore point N minutes in the past (default 5)
+  --keep              retain the child only after successful restore verification
+  --skip-connect      skip connection-string + SELECT 1
+  --dry-run           plan only (assert safety gates; no neonctl mutations)
+  --allow-prod-branch allow creating and restoring a disposable child on production (never main)
+
+Default is a full non-destructive drill on conference-os-nonprod
+(create child at parent head → wait operations → restore child to parent timestamp
+ → wait restored state/operations → optional SELECT 1 → delete or keep verified child).
+Use --dry-run to verify args/safety without touching Neon.
+Runbook: docs/runbooks/neon-pitr-restore.md`]);
+  const source = readFileSync(new URL("./neon-restore-drill.mjs", import.meta.url), "utf8");
+  assert.ok(source.includes(JSON.stringify("\n✓ Drill succeeded — child create/restore/verify completed; cleanup policy applied.")));
+});
+
+for (const extra of [{ name: {} }, { parent_id: 1 }, { current_state: [] }, { parent_timestamp: {} },
+  { logical_size: { unexpected: "payload" } }, { branch: child, branches: [child] }]) {
+  test(`branch parser rejects malformed metadata ${JSON.stringify(extra)}`, () => {
+    const payload = "branch" in extra ? extra : { ...child, ...extra };
+    assert.throws(() => drill.parseBranchResponse(JSON.stringify(payload), { projectId }), /Neon/);
+  });
+}
+
+test("unproven creation failure retains the attempted child name without authorizing cleanup", async () => {
+  const { result, calls } = fakeRun({ override: (_cmd, args) => args[1] === "create" ? "{}" : undefined });
+  await assert.rejects(result, err => {
+    assert.equal(err.receipt.branchName, name);
+    assert.equal(err.receipt.branchId, undefined);
+    assert.equal(err.receipt.steps.at(-1).step, "error");
+    return true;
+  });
+  assert.equal(calls.some(c => ["restore", "delete"].includes(c[2])), false);
+});
+
+for (const condition of ["unscoped operation", "saturated operations page", "empty restore timestamp"]) {
+  test(`unverifiable API state fails closed: ${condition}`, async () => {
+    let restored = false;
+    const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
+      if (args[1] === "restore") restored = true;
+      if (args[0] === "operations" && condition === "unscoped operation") {
+        return JSON.stringify([{ id: "op-unscoped", status: "finished" }]);
+      }
+      if (args[0] === "operations" && condition === "saturated operations page") {
+        return JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ id: `op-${i}`, branch_id: child.id, status: "finished" })));
+      }
+      if (condition === "empty restore timestamp" && restored && args[1] === "get") {
+        return JSON.stringify(child);
+      }
+    } });
+    await assert.rejects(result);
+    assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+    assert.equal(calls.some(c => c[1] === "connection-string"), false);
+  });
+}

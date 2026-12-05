@@ -6,15 +6,16 @@
 /**
  * Non-destructive Neon PITR restore drill (#90 / backlog I-5).
  *
- * Proves we can create a branch from a point-in-time parent, wait until it is
- * ready, optionally SELECT 1, then delete the drill branch.
+ * Creates a disposable child at the selected parent head, waits for create and
+ * compute operations, restores only that child to the requested parent timestamp,
+ * waits for restored state and operations, optionally SELECT 1, then deletes it.
  *
  * DEFAULT TARGET: conference-os-nonprod only (private canonical preview project).
  * Refuses production project ids unless --allow-prod-branch is passed, and even
- * then only creates a *child* branch — it never runs `branches restore` against
- * main (that is a human emergency path; see the runbook).
+ * then only creates and restores a proven disposable *child* — never the selected
+ * parent or main (in-place recovery is a human emergency path; see the runbook).
  *
- * Auth: neonctl (preferred for branch ops) or NEON_API_KEY for REST.
+ * Auth: neonctl 2.22.0 with CLI auth or NEON_API_KEY.
  *
  * Usage:
  *   npm run neon:restore-drill
@@ -83,6 +84,9 @@ export function safeErrorText(value, max = 500) {
     /((?:password|pwd|pass|secret|api[_-]?key))=[^\s&"']+/gi,
     "$1=[redacted]",
   );
+  text = text.replace(/https?:\/\/[^\s"'\\]+/gi, "[redacted-url]");
+  text = text.replace(/(authorization\s*:\s*(?:bearer|basic)\s+)\S+/gi, "$1[redacted]");
+  text = text.replace(/((?:token|credential))=[^\s&"']+/gi, "$1=[redacted]");
   return text.slice(0, max);
 }
 
@@ -117,131 +121,140 @@ export function parentSpec(parent, timestampIso) {
   return `${parent}@${timestampIso}`;
 }
 
+// Classify untrusted CLI errors; never copy arbitrary payloads or identifiers.
+function commandFailure(err) {
+  const text = safeErrorText(`${err?.code ?? ""} ${err?.stderr ?? ""} ${err?.message ?? ""}`, 4000);
+  if (/401|403|unauthorized|forbidden|authentication/i.test(text)) return "authentication or authorization failed";
+  if (/404|not found/i.test(text)) return "branch or project not found";
+  if (/429|rate.?limit/i.test(text)) return "rate limit exceeded";
+  if (/ETIMEDOUT|timed? ?out|timeout/i.test(text)) return "request timeout";
+  if (/history window/i.test(text)) return "timestamp is outside history window";
+  return "command failed (details withheld)";
+}
 function neonctl(args, execFn = execFileSync) {
-  return execFn("neonctl", args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 120_000,
-    env: process.env,
-  });
+  try {
+    return execFn("neonctl", args, {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, env: process.env,
+    });
+  } catch (err) {
+    throw new Error(`Neon ${commandFailure(err)}`);
+  }
+}
+
+/** One branch only: CLI object, API wrapper, or singleton array of either. */
+export function parseBranchResponse(raw, { projectId, id, name } = {}) {
+  let data;
+  try { data = JSON.parse(raw); } catch { throw new Error("Neon returned invalid JSON for branch"); }
+  if (Array.isArray(data)) {
+    if (data.length !== 1) throw new Error("Neon returned ambiguous branch data");
+    data = data[0];
+  }
+  const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!object(data)) throw new Error("Neon returned no branch id");
+  if (["branches", "restored_branch", "backup_branch"].some(key => key in data)) {
+    throw new Error("Neon returned ambiguous branch data");
+  }
+  const branch = Object.hasOwn(data, "branch") ? data.branch : data;
+  if (!object(branch) || (branch !== data && ("id" in data || "branch_id" in data))) {
+    throw new Error("Neon returned ambiguous branch data");
+  }
+  for (const field of ["name", "parent_id", "current_state", "state", "parent_timestamp"]) {
+    if (branch[field] != null && (typeof branch[field] !== "string" || !branch[field].trim())) {
+      throw new Error("Neon returned malformed branch metadata");
+    }
+  }
+  if (branch.logical_size != null && (typeof branch.logical_size !== "number" || !Number.isFinite(branch.logical_size))) {
+    throw new Error("Neon returned malformed branch size");
+  }
+  const branchId = branch.id ?? branch.branch_id;
+  if (typeof branchId !== "string" || !/^br-[a-zA-Z0-9-]+$/.test(branchId)) {
+    throw new Error("Neon returned no branch id");
+  }
+  if (branch.id != null && branch.branch_id != null && branch.id !== branch.branch_id) {
+    throw new Error("Neon returned conflicting branch ids");
+  }
+  if ([data.project_id, branch.project_id].some(value => value != null && value !== projectId)) {
+    throw new Error("Neon returned a branch from a different project");
+  }
+  if (id != null && branchId !== id) throw new Error("Neon returned a different branch id");
+  if (name != null && branch.name !== name) throw new Error("Neon returned a different branch name");
+  return { ...branch, id: branchId };
 }
 
 export function resolveParentBranch({ projectId, parent }, execFn = execFileSync) {
   let raw;
   try {
-    raw = neonctl(
-      ["branches", "get", parent, "--project-id", projectId, "--output", "json"],
-      execFn,
-    );
-  } catch {
-    throw new Error("Neon parent branch lookup failed");
+    raw = neonctl(["branches", "get", parent, "--project-id", projectId, "--output", "json"], execFn);
+  } catch (err) {
+    throw new Error(`Neon parent branch lookup failed: ${safeErrorText(err.message, 160)}`);
   }
-
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error("Neon returned invalid JSON for parent branch lookup");
-  }
-  const branch =
-    data && typeof data === "object" && !Array.isArray(data)
-      ? (data.branch ?? data)
-      : null;
-  if (!branch || typeof branch !== "object" || Array.isArray(branch)) {
-    throw new Error("Neon returned no branch id for parent lookup");
-  }
-  const id = branch.id ?? branch.branch_id;
-  if (typeof id !== "string" || id.trim() === "") {
-    throw new Error("Neon returned no branch id for parent lookup");
-  }
-  const returnedProjectId = branch.project_id ?? data.project_id;
-  if (returnedProjectId != null && returnedProjectId !== projectId) {
-    throw new Error("Neon parent lookup returned a branch from a different project");
-  }
-  if (parent !== id && branch.name !== parent) {
+  const branch = parseBranchResponse(raw, { projectId });
+  if (parent !== branch.id && branch.name !== parent) {
     throw new Error("Neon parent lookup returned a different branch name");
   }
-  return { id, name: branch.name ?? parent, raw: branch };
+  return { id: branch.id, name: branch.name ?? parent };
 }
 
-export function createPitrBranch(
-  { projectId, name, parentId, timestampIso },
-  execFn = execFileSync,
-) {
-  const raw = neonctl(
-    [
-      "branches",
-      "create",
-      "--project-id",
-      projectId,
-      "--name",
-      name,
-      "--parent",
-      parentId,
-      "--output",
-      "json",
-    ],
-    execFn,
-  );
-  // neonctl may print a JSON object or array; normalize.
-  const data = JSON.parse(raw);
-  const branch = data.branch ?? data[0]?.branch ?? data;
-  return {
-    id: branch.id ?? branch.branch_id,
-    name: branch.name ?? name,
-    parentTimestamp: branch.parent_timestamp ?? timestampIso,
-    raw: branch,
-  };
+// Despite its legacy name, this creates at parent head; restore applies PITR.
+export function createPitrBranch({ projectId, name, parentId }, execFn = execFileSync) {
+  return parseBranchResponse(neonctl([
+    "branches", "create", "--project-id", projectId, "--name", name,
+    "--parent", parentId, "--output", "json",
+  ], execFn), { projectId });
 }
 
-export function restorePitrBranch(
-  { projectId, nameOrId, parentId, timestampIso },
-  execFn = execFileSync,
-) {
-  const raw = neonctl(
-    [
-      "branches",
-      "restore",
-      nameOrId,
-      parentSpec(parentId, timestampIso),
-      "--project-id",
-      projectId,
-      "--output",
-      "json",
-    ],
-    execFn,
-  );
-  const data = JSON.parse(raw);
-  return data.branch ?? data;
+function assertCreatedChild(branch, { id, name, parentId, parentName }) {
+  if (branch.id !== id || branch.name !== name || branch.parent_id !== parentId ||
+      [parentId, parentName].includes(branch.id) || [parentId, parentName].includes(branch.name)) {
+    throw new Error("Neon restore target is not the proven disposable child");
+  }
+}
+
+export function restorePitrBranch({ projectId, nameOrId, parentId, timestampIso }, execFn = execFileSync) {
+  return parseBranchResponse(neonctl([
+    "branches", "restore", nameOrId, parentSpec(parentId, timestampIso),
+    "--project-id", projectId, "--output", "json",
+  ], execFn), { projectId, id: nameOrId });
+}
+
+function branchOperations(projectId, branchId, execFn) {
+  const raw = neonctl(["operations", "list", "--project-id", projectId, "--limit", "1000", "--output", "json"], execFn);
+  let operations;
+  try { operations = JSON.parse(raw); } catch { throw new Error("Neon returned invalid operations JSON"); }
+  // A saturated page cannot establish that all operations were observed.
+  if (!Array.isArray(operations) || operations.length >= 1000 || operations.some(op =>
+    !op || typeof op.id !== "string" || !op.id || typeof op.branch_id !== "string" ||
+    !["scheduling", "running", "finished", "failed", "cancelling", "cancelled", "skipped"].includes(op.status))) {
+    throw new Error("Neon returned incomplete or malformed operations");
+  }
+  const matching = operations.filter(op => op.branch_id === branchId);
+  if (new Set(matching.map(op => op.id)).size !== matching.length) throw new Error("Neon returned ambiguous operations");
+  if (matching.some(op => ["failed", "cancelled", "skipped"].includes(op.status))) {
+    throw new Error("Neon child operation failed");
+  }
+  return matching;
 }
 
 export function waitBranchReady(
-  { projectId, nameOrId, attempts = 30, delayMs = 2000 },
+  { projectId, nameOrId, name, parentId, parentName, timestampIso, previousOperationIds, attempts = 30, delayMs = 2000 },
   execFn = execFileSync,
-  sleepFn = (ms) => {
-    // Busy-wait avoided; Atomics.wait works in main thread on Node.
-    const sab = new SharedArrayBuffer(4);
-    const ia = new Int32Array(sab);
-    Atomics.wait(ia, 0, 0, ms);
-  },
+  sleepFn = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 ) {
-  let last = null;
   for (let i = 0; i < attempts; i++) {
-    const raw = neonctl(
-      ["branches", "get", nameOrId, "--project-id", projectId, "--output", "json"],
-      execFn,
-    );
-    last = JSON.parse(raw);
-    const branch = last.branch ?? last;
-    const state = branch.current_state ?? branch.state;
-    if (state === "ready") {
-      return branch;
+    const branch = parseBranchResponse(neonctl([
+      "branches", "get", nameOrId, "--project-id", projectId, "--output", "json",
+    ], execFn), { projectId, id: nameOrId, name });
+    assertCreatedChild(branch, { id: nameOrId, name, parentId, parentName });
+    const operations = branchOperations(projectId, nameOrId, execFn);
+    const completed = operations.length > 0 && operations.every(op => op.status === "finished");
+    const newOperation = !previousOperationIds || operations.some(op => !previousOperationIds.includes(op.id));
+    const restored = !timestampIso || Date.parse(branch.parent_timestamp) === Date.parse(timestampIso);
+    if ((branch.current_state ?? branch.state) === "ready" && completed && newOperation && restored) {
+      return { ...branch, operationIds: operations.map(op => op.id) };
     }
     sleepFn(delayMs);
   }
-  throw new Error(
-    `branch ${nameOrId} not ready after ${attempts} attempts; last=${JSON.stringify(last)?.slice(0, 300)}`,
-  );
+  throw new Error("Neon child not ready after bounded operation/state checks");
 }
 
 export function connectionString(
@@ -294,7 +307,7 @@ export function probeConnection(connStr, execFn = execFileSync) {
       return { ok: true, method: "skipped-no-psql", note: "psql not installed; branch ready is sufficient" };
     }
     // Connection failures are real failures.
-    throw new Error(`SELECT 1 failed: ${(err).stderr || (err).message}`);
+    throw new Error(`SELECT 1 failed: ${commandFailure(err)}`);
   }
 }
 
@@ -328,114 +341,120 @@ export async function runDrill(opts, deps = {}) {
     return receipt;
   }
 
-  receipt.steps.push({ step: "create", parent: plannedParent });
-  const resolvedParent = resolveParentBranch(
-    { projectId: opts.projectId, parent: opts.parent },
-    execFn,
-  );
-  receipt.steps.push({
-    step: "resolved-parent",
-    id: resolvedParent.id,
-    name: resolvedParent.name,
-  });
-  const created = createPitrBranch(
-    {
-      projectId: opts.projectId,
-      name,
-      parentId: resolvedParent.id,
-      timestampIso,
-    },
-    execFn,
-  );
-  receipt.branchId = created.id;
-  receipt.steps.push({ step: "created", id: created.id, name: created.name });
-
-  const branchRef = created.id ?? created.name ?? name;
-  let failure = null;
-  let restoreSucceeded = false;
-
   try {
-    restorePitrBranch(
+    const resolvedParent = resolveParentBranch(
+      { projectId: opts.projectId, parent: opts.parent },
+      execFn,
+    );
+    receipt.steps.push({
+      step: "resolved-parent",
+      id: resolvedParent.id,
+      name: resolvedParent.name,
+    });
+    receipt.steps.push({ step: "create", parent: resolvedParent.id });
+    const created = createPitrBranch(
       {
         projectId: opts.projectId,
-        nameOrId: branchRef,
+        name,
         parentId: resolvedParent.id,
-        timestampIso,
       },
       execFn,
     );
-    restoreSucceeded = true;
-    receipt.steps.push({
-      step: "restored",
-      parentId: resolvedParent.id,
-      restorePoint: timestampIso,
-    });
+    const identity = { id: created.id, name, parentId: resolvedParent.id, parentName: resolvedParent.name };
+    assertCreatedChild(created, identity);
+    if (created.id === opts.parent) throw new Error("Neon child cannot be the selected parent");
+    receipt.branchId = created.id;
+    receipt.steps.push({ step: "created", id: created.id, name: created.name });
 
-    const ready = waitBranchReady(
-      { projectId: opts.projectId, nameOrId: branchRef },
-      execFn,
-      sleepFn,
-    );
-    receipt.steps.push({
-      step: "ready",
-      state: ready.current_state ?? ready.state,
-      logicalSize: ready.logical_size,
-    });
+    const branchRef = created.id;
+    let failure = null;
+    let verified = false;
 
-    if (!opts.skipConnect) {
-      const cs = connectionString(
-        { projectId: opts.projectId, branch: branchRef },
-        execFn,
-      );
-      // Never log full connection string (contains password).
-      const host = (() => {
-        try {
-          const u = new URL(cs.replace(/^postgresql:/, "http:"));
-          return u.hostname;
-        } catch {
-          return "(host-parse-failed)";
-        }
-      })();
-      const probe = probeConnection(cs, execFn);
-      receipt.steps.push({ step: "connect", host, ...probe });
-    }
-  } catch (err) {
-    failure = err;
-    receipt.steps.push({
-      step: "error",
-      error: safeErrorText((err).message ?? err, 300),
-    });
-  }
-
-  // --keep applies only after the timestamp restore succeeds. A failed restore
-  // leaves the newly created child at parent head, so it must always be deleted.
-  const shouldDelete = !opts.keep || !restoreSucceeded;
-  if (shouldDelete) {
     try {
-      deleteBranch(
-        { projectId: opts.projectId, nameOrId: branchRef },
+      const readyOptions = { projectId: opts.projectId, nameOrId: branchRef, ...identity };
+      const createdReady = waitBranchReady(readyOptions, execFn, sleepFn);
+      receipt.steps.push({ step: "create-ready", state: createdReady.current_state ?? createdReady.state });
+      assertCreatedChild(createdReady, identity);
+      restorePitrBranch(
+        {
+          projectId: opts.projectId,
+          nameOrId: branchRef,
+          parentId: resolvedParent.id,
+          timestampIso,
+        },
         execFn,
       );
       receipt.steps.push({
-        step: failure ? "deleted-after-error" : "deleted",
+        step: "restored",
+        parentId: resolvedParent.id,
+        restorePoint: timestampIso,
       });
-    } catch (delErr) {
-      receipt.steps.push({
-        step: "delete-failed",
-        error: safeErrorText((delErr).message ?? delErr, 200),
-      });
-      if (!failure) failure = delErr;
-    }
-  } else {
-    receipt.steps.push({ step: "kept", branch: branchRef });
-  }
 
-  receipt.finishedAt = new Date().toISOString();
-  if (failure) {
-    throw failure;
+      const ready = waitBranchReady(
+        { ...readyOptions, timestampIso, previousOperationIds: createdReady.operationIds },
+        execFn,
+        sleepFn,
+      );
+      receipt.steps.push({
+        step: "ready",
+        state: ready.current_state ?? ready.state,
+        logicalSize: ready.logical_size,
+      });
+
+      if (!opts.skipConnect) {
+        const cs = connectionString(
+          { projectId: opts.projectId, branch: branchRef },
+          execFn,
+        );
+        const probe = probeConnection(cs, execFn);
+        receipt.steps.push({ step: "connect", ...probe });
+      }
+      verified = true;
+    } catch (err) {
+      failure = err;
+      receipt.steps.push({
+        step: "error",
+        error: safeErrorText((err).message ?? err, 300),
+      });
+    }
+
+    // Retain only a fully verified restore. Every failure cleans the proven child.
+    const shouldDelete = !opts.keep || !verified;
+    if (shouldDelete) {
+      try {
+        deleteBranch(
+          { projectId: opts.projectId, nameOrId: branchRef },
+          execFn,
+        );
+        receipt.steps.push({
+          step: failure ? "deleted-after-error" : "deleted",
+        });
+      } catch (delErr) {
+        receipt.steps.push({
+          step: "delete-failed",
+          error: safeErrorText((delErr).message ?? delErr, 200),
+        });
+        if (!failure) failure = delErr;
+      }
+    } else {
+      receipt.steps.push({ step: "kept", branch: branchRef });
+    }
+
+    receipt.finishedAt = new Date().toISOString();
+    if (failure) {
+      failure.receipt = receipt;
+      throw failure;
+    }
+    receipt.ok = true;
+    return receipt;
+  } catch (err) {
+    if (!err.receipt) {
+      receipt.steps.push({ step: "error", error: safeErrorText(err.message, 300) });
+      receipt.finishedAt = new Date().toISOString();
+      err.receipt = receipt;
+    }
+    throw err;
   }
-  receipt.ok = true;
-  return receipt;
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -451,13 +470,14 @@ export async function main(argv = process.argv.slice(2)) {
   --project-id ID     default: configured canonical preview project (nonprod)
   --parent NAME       default: main
   --minutes-ago N     restore point N minutes in the past (default 5)
-  --keep              do not delete the drill branch
+  --keep              retain the child only after successful restore verification
   --skip-connect      skip connection-string + SELECT 1
   --dry-run           plan only (assert safety gates; no neonctl mutations)
-  --allow-prod-branch allow creating a disposable child on production (never restores main)
+  --allow-prod-branch allow creating and restoring a disposable child on production (never main)
 
 Default is a full non-destructive drill on conference-os-nonprod
-(create disposable child → wait ready → optional SELECT 1 → delete).
+(create child at parent head → wait operations → restore child to parent timestamp
+ → wait restored state/operations → optional SELECT 1 → delete or keep verified child).
 Use --dry-run to verify args/safety without touching Neon.
 Runbook: docs/runbooks/neon-pitr-restore.md`);
     return 0;
@@ -478,7 +498,7 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
         timeout: 10_000,
       });
     } catch {
-      console.error("✗ neonctl is required for the restore drill (branch create/delete). Install and run neon auth.");
+      console.error("✗ neonctl is required for the restore drill (child create/restore/delete). Install and run neon auth.");
       return 1;
     }
   }
@@ -496,7 +516,7 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
       console.log("\n✓ Dry-run OK — safety gates passed; no Neon mutation performed.");
       console.log("  Re-run without --dry-run to execute the nonprod drill.\n");
     } else {
-      console.log("\n✓ Drill succeeded — PITR branch create/ready/cleanup path works.");
+      console.log("\n✓ Drill succeeded — child create/restore/verify completed; cleanup policy applied.");
       console.log("  Record this receipt before the event. Full emergency path: docs/runbooks/neon-pitr-restore.md\n");
     }
     return 0;
