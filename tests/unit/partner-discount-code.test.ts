@@ -1025,4 +1025,24 @@ describe("uniquePartnerPaths", () => {
     expect(paths.get("es_a1")).toBe("/events/ata-2027/partners/es_a1");
     expect(paths.get("es_a2")).toBe("/events/ata-2027/partners/es_a2");
   });
+
+  it("never uses a name slug that the page would resolve as another sponsor's id", () => {
+    const victimId = "cmx9p4vgk0005g2jsb4bc3upc";
+    const paths = uniquePartnerPaths("ata-2027", [
+      { id: victimId, companyName: "Echo" },
+      // A unique name whose slug is exactly the other sponsor's id.
+      { id: "cattacker00000000000000001", companyName: victimId.toUpperCase() },
+      // CUID-shaped but matching no id: the resolver would still try it as an id first.
+      { id: "es_shape", companyName: "Cabcdefghijklmnopqrstuvwxyz" },
+      { id: "es_plain", companyName: "Plain Org" },
+    ]);
+    expect(paths.get("cattacker00000000000000001")).toBe(
+      "/events/ata-2027/partners/cattacker00000000000000001"
+    );
+    expect(paths.get("es_shape")).toBe("/events/ata-2027/partners/es_shape");
+    expect(paths.get(victimId)).toBe("/events/ata-2027/partners/echo");
+    expect(paths.get("es_plain")).toBe("/events/ata-2027/partners/plain-org");
+    const segments = [...paths.values()].map((path) => path.split("/").pop());
+    expect(segments.filter((segment) => segment === victimId)).toEqual([]);
+  });
 });

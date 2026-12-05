@@ -22,13 +22,16 @@ export function publicSponsorPath(
  * served under /partners. The resolver matches a name slug to the first
  * EventSponsor with that slug, so a slug is used only when it is unique among
  * all of the event's EventSponsors; otherwise the EventSponsor id, which
- * always resolves to exactly one page.
+ * always resolves to exactly one page. The resolver tries a CUID-shaped
+ * segment as an id first, so such a slug could open another sponsor's page
+ * and is never used.
  */
 export function uniquePartnerPaths(
   eventSlug: string,
   rows: Array<{ id: string; companyName: string }>
 ): Map<string, string> {
   const counts = new Map<string, number>();
+  const ids = new Set(rows.map((row) => row.id));
   for (const row of rows) {
     const slug = slugify(row.companyName);
     counts.set(slug, (counts.get(slug) ?? 0) + 1);
@@ -36,7 +39,9 @@ export function uniquePartnerPaths(
   return new Map(
     rows.map((row) => {
       const slug = slugify(row.companyName);
-      const segment = slug && counts.get(slug) === 1 ? slug : row.id;
+      const usable =
+        slug && counts.get(slug) === 1 && !looksLikeCuid(slug) && !ids.has(slug);
+      const segment = usable ? slug : row.id;
       return [row.id, `/events/${eventSlug}/partners/${segment}`];
     })
   );
