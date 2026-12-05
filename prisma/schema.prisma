@@ -5698,3 +5698,5 @@ model DisposableDatabaseStamp {
   stampedBy String?
   createdAt DateTime @default(now())
 }
+
+// Rehearsal key check: no schema change. Do not merge.
