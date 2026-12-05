@@ -409,10 +409,13 @@ describe("consent recorded at registration", () => {
 
     // Before the lock, only the registration lookup that decides whether a
     // sign-in check is needed (r4691118447); the badge-scan state is read
-    // inside the lock.
+    // inside the lock, and so is the holder check, which a sponsor-sharing
+    // grant gets too.
     const begin = mocks.calls.indexOf("begin");
     expect(mocks.calls.slice(0, begin)).toEqual(["read registration"]);
-    expect(mocks.calls.slice(begin, begin + 5)).toEqual(["begin", "lock", "read consent", "read consent", "write consent"]);
+    expect(mocks.calls.slice(begin, begin + 6)).toEqual([
+      "begin", "lock", "read consent", "read registration", "read consent", "write consent",
+    ]);
     expect(mocks.executeRaw.mock.calls[0][1]).toBe("sponsor-consent:evt_1:ada@example.com");
     expect(lockSql()[0]).not.toMatch(/_shared/);
     expect(scanRows()).toEqual([expect.objectContaining({ granted: true })]);
@@ -528,6 +531,30 @@ describe("consent recorded at registration", () => {
 
     it("still records it when the only registration under the email is this one", async () => {
       withOtherHolder(0);
+
+      await captureWithScanChoice(false, "reg_1");
+
+      expect(scanRows()).toEqual([expect.objectContaining({ granted: true })]);
+    });
+    it("doesn't turn another holder's sponsor-sharing grant into a badge-scan choice from an unverified form", async () => {
+      // The grant on record under this email is the other holder's. Without a
+      // matched sign-in, this form's default "share" must not become an
+      // explicit badge-scan choice that outlives a later refusal of that grant.
+      withOtherHolder();
+      mocks.consentFindMany.mockResolvedValue([ACTIVE_GRANT]);
+
+      await captureWithScanChoice(false, "reg_1");
+
+      expect(scanRows()).toEqual([]);
+      expect(
+        logMocks.warn.mock.calls.some(([message]) => String(message).startsWith('Badge-scan "share" not recorded'))
+      ).toBe(true);
+    });
+
+    it("records the \"share\" over a sponsor-sharing grant when the sign-in has verified the email", async () => {
+      withOtherHolder();
+      mocks.consentFindMany.mockResolvedValue([ACTIVE_GRANT]);
+      mocks.verifiedOwners.mockResolvedValue(["user_ada"]);
 
       await captureWithScanChoice(false, "reg_1");
 

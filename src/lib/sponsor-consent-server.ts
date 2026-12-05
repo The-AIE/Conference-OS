@@ -213,16 +213,16 @@ async function captureBadgeScanChoiceAfterRegistration(
       await withAttendeeConsentLock(input, async (tx) => {
         const current = currentBadgeScanSharing(await readSponsorConsentRows(tx, input));
         // Only where nothing has said no yet: no badge-scan choice and no
-        // sponsor-sharing refusal or withdrawal.
-        if (current.basis === 'sponsor-sharing-granted') {
-          await recordBadgeScanSharingChoice(tx, { ...choice, via: 'registration' });
-        } else if (current.basis === 'not-disclosed') {
-          if (!matchedSignIn && (await otherConsentHolder(tx, input))) {
-            log.warn('Badge-scan "share" not recorded: another registration here holds this email and the form has no matched sign-in');
-            return;
-          }
-          await recordBadgeScanSharingChoice(tx, { ...choice, via: 'registration' });
+        // sponsor-sharing refusal or withdrawal. A sponsor-sharing grant may
+        // be another holder's, so it gets the same holder check: without a
+        // matched sign-in, this form must not turn their grant into an
+        // explicit badge-scan choice.
+        if (current.basis !== 'sponsor-sharing-granted' && current.basis !== 'not-disclosed') return;
+        if (!matchedSignIn && (await otherConsentHolder(tx, input))) {
+          log.warn('Badge-scan "share" not recorded: another registration here holds this email and the form has no matched sign-in');
+          return;
         }
+        await recordBadgeScanSharingChoice(tx, { ...choice, via: 'registration' });
       });
       return 'done';
     }
