@@ -31,6 +31,18 @@ export type PartnerPassesView = {
   overrideAllotment: number | null;
 };
 
+/** Staff-pass override from the input: blank means the level default. */
+export function parseStaffPassInput(
+  text: string
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  if (trimmed === '') return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: 'Staff passes must be a whole number, 0 or more.' };
+  }
+  return { ok: true, value: Number(trimmed) };
+}
+
 const inputClass =
   'w-40 rounded-md border border-gray-600 bg-gray-900 px-2 py-1 text-sm text-gray-100 focus:border-blue-500 focus:outline-none';
 const buttonClass =
@@ -100,12 +112,12 @@ export default function PartnerManagePanel({
   }
 
   const saveAllotment = () => {
-    const trimmed = allotmentInput.trim();
-    const value = trimmed === '' ? null : Number.parseInt(trimmed, 10);
-    if (value != null && (!Number.isFinite(value) || value < 0)) {
-      setMessage({ ok: false, text: 'Staff passes must be 0 or more.' });
+    const parsed = parseStaffPassInput(allotmentInput);
+    if (!parsed.ok) {
+      setMessage({ ok: false, text: parsed.error });
       return;
     }
+    const { value } = parsed;
     run(
       () => setCompAllotmentOverrideAction(slug, eventSponsorId, value),
       value == null ? 'Using the Community Partner level default.' : 'Staff passes saved.'
