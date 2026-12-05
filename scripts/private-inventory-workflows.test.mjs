@@ -13,6 +13,9 @@ const ROOT = resolve(new URL("..", import.meta.url).pathname);
 const WORKFLOWS = resolve(ROOT, ".github", "workflows");
 const PRIVATE_INVENTORY = "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}";
 const INVENTORY_ENV = "CONFERENCEOS_DATABASE_IDENTIFIERS";
+const COMPLETE_PIN = "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@4045280c36ce1f080a55cf70aef9a1e39fabebc4";
+const CALLER = "neon-schema-rehearsal.yml";
+const CALLER_JOBS = ["neon-schema-rehearsal", "neon-cow-delete"];
 function filesUnder(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = resolve(dir, entry.name);
@@ -22,6 +25,7 @@ function filesUnder(dir) {
 const workflowFiles = readdirSync(WORKFLOWS)
   .filter((entry) => entry.endsWith(".yml") || entry.endsWith(".yaml"));
 const trustedJobs = new Map([
+  [CALLER, new Set(CALLER_JOBS)],
   ["neon-preview-cleanup.yml", new Set(["cleanup"])],
   ["neon-rehearsal-baseline-sync.yml", new Set(["sync-baseline"])],
   ["neon-rehearsal-cow.yml", new Set(["provision", "cleanup"])],
@@ -39,6 +43,7 @@ function stepByName(job, name) {
   return step;
 }
 function assertTrustedJobs(name, document) {
+  if (name === CALLER) assertCallerInventory(document);
   for (const path of secretReferences(document)) {
     const events = typeof document.on === "string" ? [document.on] : Array.isArray(document.on) ? document.on : Object.keys(document.on ?? {});
     assert.ok(!events.includes("pull_request"), `${name}: pull_request workflow code cannot receive private inventory`);
@@ -133,17 +138,63 @@ test("complete callee inventory admits only the exact file and three authenticat
     assert.throws(() => assertReaderScope(name, doc));
   }
 });
-test("reusable rehearsal boundary stages the private inventory without changing the active pin", () => {
+function assertCallerInventory(document) {
+  assert.deepEqual(Object.keys(document.on), ["pull_request_target"]);
+  for (const id of CALLER_JOBS) {
+    const job = document.jobs[id];
+    assert.equal(job.uses, COMPLETE_PIN, `${id}: exact complete callee pin required`);
+    assert.equal(job.secrets?.[INVENTORY_ENV], PRIVATE_INVENTORY, `${id}: private inventory must be forwarded`);
+    assert.equal(job.steps, undefined, `${id}: caller must not execute steps`);
+  }
+  assert.deepEqual(secretReferences(document).map(path => path.join(".")).sort(),
+    CALLER_JOBS.map(id => `jobs.${id}.secrets.${INVENTORY_ENV}`).sort(),
+    "private inventory must appear only at the trusted callee boundary");
+}
+test("reusable rehearsal boundary forwards the private inventory to the exact complete pin", () => {
   for (const name of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-complete.yml"]) {
     const declaration = workflow(name).on.workflow_call.secrets[INVENTORY_ENV];
     assert.equal(declaration.required, true, `${name}: reusable secret must be required`);
   }
-  const callerSource = readFileSync(resolve(WORKFLOWS, "neon-schema-rehearsal.yml"), "utf8");
-  assert.match(callerSource, /neon-rehearsal-cow-v2\.yml@[0-9a-f]{40}/);
-  assert.doesNotMatch(callerSource, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
-  const caller = workflow("neon-schema-rehearsal.yml");
-  for (const jobName of ["neon-schema-rehearsal", "neon-cow-delete"]) {
-    assert.equal(caller.jobs[jobName].secrets?.[INVENTORY_ENV], undefined);
+  assertCallerInventory(workflow(CALLER));
+});
+test("caller inventory rejects mutable or wrong pins and omitted forwarding for either operation", () => {
+  const original = workflow(CALLER);
+  assertCallerInventory(original);
+  for (const id of CALLER_JOBS) {
+    for (const pin of ["main", "refs/heads/main", "deadbeef", "a".repeat(40)]) {
+      const doc = structuredClone(original);
+      doc.jobs[id].uses = COMPLETE_PIN.replace(/@.*/, `@${pin}`);
+      assert.throws(() => assertCallerInventory(doc), /exact complete callee pin/);
+    }
+    for (const mutate of [
+      job => { delete job.secrets[INVENTORY_ENV]; },
+      job => { job.secrets = "inherit"; },
+      job => { job.secrets[INVENTORY_ENV] = "${{ secrets.NEON_PROJECT_ID }}"; },
+      job => { job.uses = COMPLETE_PIN.replace("-complete", "-v2"); },
+      job => { job.uses = COMPLETE_PIN.replace("The-AIE", "other"); },
+      job => { job.steps = [{ run: "true" }]; },
+    ]) {
+      const doc = structuredClone(original);
+      mutate(doc.jobs[id]);
+      assert.notDeepEqual(doc, original);
+      assert.throws(() => assertCallerInventory(doc));
+    }
+  }
+});
+test("caller inventory rejects references outside the trusted callee secrets maps", () => {
+  const original = workflow(CALLER);
+  assertCallerInventory(original);
+  for (const mutate of [
+    doc => { doc.env = { [INVENTORY_ENV]: PRIVATE_INVENTORY }; },
+    doc => { doc.jobs[CALLER_JOBS[0]].env = { [INVENTORY_ENV]: PRIVATE_INVENTORY }; },
+    doc => { doc.jobs[CALLER_JOBS[1]].with.inventory = PRIVATE_INVENTORY; },
+    doc => { doc.jobs["detect-prisma-paths"].steps.push({ env: { [INVENTORY_ENV]: PRIVATE_INVENTORY }, run: "true" }); },
+    doc => { doc.on = { pull_request: {} }; },
+  ]) {
+    const doc = structuredClone(original);
+    mutate(doc);
+    assert.notDeepEqual(doc, original);
+    assert.throws(() => assertTrustedJobs(CALLER, doc));
   }
 });
 test("untrusted database setup and build steps use only the fictional inventory", () => {

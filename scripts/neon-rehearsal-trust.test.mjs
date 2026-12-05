@@ -3434,7 +3434,7 @@ test("inventory: allowlisted neon-schema-rehearsal workflow remains valid with e
     let changed = 0;
     for (const job of Object.values(doc.jobs)) {
       if (typeof job.uses !== "string") continue;
-      job.uses = job.uses.replace("neon-rehearsal-cow.yml@", `${callee}@`);
+      job.uses = job.uses.replace(/neon-rehearsal-cow(?:-v[23]|-complete)?\.yml@/, `${callee}@`);
       changed += 1;
     }
     assert.ok(changed > 0, "fixture must exercise a real reusable-workflow call");
@@ -3454,7 +3454,7 @@ test("inventory: additive v3 remains valid for the allowlisted schema caller", (
   const doc = structuredClone(realWorkflows["neon-schema-rehearsal.yml"]);
   for (const job of Object.values(doc.jobs)) {
     if (typeof job.uses === "string") {
-      job.uses = job.uses.replace("neon-rehearsal-cow-v2.yml@", "neon-rehearsal-cow-v3.yml@");
+      job.uses = job.uses.replace(/neon-rehearsal-cow(?:-v[23]|-complete)?\.yml@/, "neon-rehearsal-cow-v3.yml@");
     }
   }
   assertV3CallerRewrite(doc);
@@ -5245,14 +5245,21 @@ test("complete callee derives both staging closures and requires private invento
   assertCompleteStaging(realWorkflows[COMPLETE_CALLEE]);
 });
 
-test("complete callee remains unreferenced and admits no lookalike inventory paths", () => {
+test("complete callee has only the trusted schema caller and admits no lookalike inventory paths", () => {
   assertNeonWorkflowInventory({ [COMPLETE_CALLEE]: realWorkflows[COMPLETE_CALLEE] });
   for (const name of [COMPLETE_CALLEE.replace(".yml", ".yaml"), `${COMPLETE_CALLEE}.extra`, "neon-rehearsal-cow-completed.yml"]) {
     assert.throws(() => assertNeonWorkflowInventory({ [name]: realWorkflows[COMPLETE_CALLEE] }), /outside the allowlist/);
   }
-  for (const doc of Object.values(realWorkflows)) {
-    for (const job of Object.values(doc.jobs ?? {})) assert.ok(!String(job.uses ?? "").includes(COMPLETE_CALLEE), "stage 1 must have no caller");
+  const callers = [];
+  for (const [name, doc] of Object.entries(realWorkflows)) {
+    for (const [id, job] of Object.entries(doc.jobs ?? {})) {
+      if (String(job.uses ?? "").includes(COMPLETE_CALLEE)) callers.push(`${name}:${id}`);
+    }
   }
+  assert.deepEqual(callers.sort(), [
+    "neon-schema-rehearsal.yml:neon-cow-delete",
+    "neon-schema-rehearsal.yml:neon-schema-rehearsal",
+  ]);
   for (const prefix of ["./", "$/", "The-AIE/conference-os/", "the-aie/Conference-OS/"]) {
     const uses = `${prefix}.github/workflows/${COMPLETE_CALLEE}${prefix.endsWith("./") || prefix === "$/" ? "" : "@" + "a".repeat(40)}`;
     assert.throws(() => assertNeonWorkflowInventory({ "untrusted.yml": { jobs: { call: { uses, secrets: "inherit" } } } }), /outside/);
