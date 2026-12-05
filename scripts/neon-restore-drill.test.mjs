@@ -69,6 +69,9 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
   const calls = [];
   const execFn = (cmd, args) => {
     calls.push([cmd, ...args]);
+    if (args[0] === "branches" && args[1] === "get" && args[2] === "main") {
+      return JSON.stringify({ branch: { id: "br-parent-main", name: "main" } });
+    }
     if (args[0] === "branches" && args[1] === "create") {
       return JSON.stringify({
         branch: {
@@ -77,6 +80,9 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
           current_state: "init",
         },
       });
+    }
+    if (args[0] === "branches" && args[1] === "restore") {
+      return JSON.stringify({ branch: { id: "br-drill-1", name: "pitr-drill-test" } });
     }
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
@@ -122,8 +128,103 @@ test("runDrill creates, waits, probes, deletes with fakes", async () => {
   assert.ok(receipt.steps.some((s) => s.step === "ready"));
   assert.ok(receipt.steps.some((s) => s.step === "connect" && s.ok));
   assert.ok(receipt.steps.some((s) => s.step === "deleted"));
-  assert.ok(calls.some((c) => c[0] === "neonctl" && c.includes("create")));
+  assert.deepEqual(calls.slice(0, 3), [
+    [
+      "neonctl",
+      "branches",
+      "get",
+      "main",
+      "--project-id",
+      NONPROD_PROJECT_ID(),
+      "--output",
+      "json",
+    ],
+    [
+      "neonctl",
+      "branches",
+      "create",
+      "--project-id",
+      NONPROD_PROJECT_ID(),
+      "--name",
+      "pitr-drill-20260723T120000Z",
+      "--parent",
+      "br-parent-main",
+      "--output",
+      "json",
+    ],
+    [
+      "neonctl",
+      "branches",
+      "restore",
+      "br-drill-1",
+      "br-parent-main@2026-07-23T11:55:00Z",
+      "--project-id",
+      NONPROD_PROJECT_ID(),
+      "--output",
+      "json",
+    ],
+  ]);
   assert.ok(calls.some((c) => c[0] === "neonctl" && c.includes("delete")));
+});
+
+test("runDrill anchors a non-default named parent and timestamp", async () => {
+  const calls = [];
+  const execFn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "branches" && args[1] === "get" && args[2] === "release-candidate") {
+      return JSON.stringify({ branch: { id: "br-parent-release", name: "release-candidate" } });
+    }
+    if (args[0] === "branches" && args[1] === "create") {
+      return JSON.stringify({ branch: { id: "br-drill-nondefault", name: "pitr-drill-nondefault" } });
+    }
+    if (args[0] === "branches" && args[1] === "restore") {
+      return JSON.stringify({ branch: { id: "br-drill-nondefault", name: "pitr-drill-nondefault" } });
+    }
+    if (args[0] === "branches" && args[1] === "get") {
+      return JSON.stringify({
+        branch: { id: "br-drill-nondefault", name: "pitr-drill-nondefault", current_state: "ready" },
+      });
+    }
+    if (args[0] === "branches" && args[1] === "delete") {
+      return JSON.stringify({ branch: { id: "br-drill-nondefault" } });
+    }
+    throw new Error(`unexpected: ${cmd} ${args.join(" ")}`);
+  };
+
+  await runDrill(
+    {
+      projectId: NONPROD_PROJECT_ID(),
+      parent: "release-candidate",
+      minutesAgo: 15,
+      keep: false,
+      allowProdBranch: false,
+      skipConnect: true,
+    },
+    {
+      execFn,
+      sleepFn: () => {},
+      now: new Date("2026-07-23T12:00:00.000Z"),
+    },
+  );
+
+  const createCall = calls.find((call) => call[1] === "branches" && call[2] === "create");
+  assert.deepEqual(createCall?.slice(createCall.indexOf("--parent"), -2), [
+    "--parent",
+    "br-parent-release",
+  ]);
+  assert.ok(
+    calls.some(
+      (call) =>
+        call[1] === "branches" &&
+        call[2] === "restore" &&
+        call[3] === "br-drill-nondefault" &&
+        call[4] === "br-parent-release@2026-07-23T11:45:00Z",
+    ),
+  );
+  assert.equal(
+    calls.some((call) => call.includes("2026-07-23T11:45:00Z") && !call.includes("br-parent-release@2026-07-23T11:45:00Z")),
+    false,
+  );
 });
 
 test("runDrill refuses prod without flag", async () => {
@@ -172,10 +273,16 @@ test("runDrill deletes orphan branch when wait fails", async () => {
   const calls = [];
   const execFn = (cmd, args) => {
     calls.push([cmd, ...args]);
+    if (args[0] === "branches" && args[1] === "get" && args[2] === "main") {
+      return JSON.stringify({ branch: { id: "br-parent-main", name: "main" } });
+    }
     if (args[0] === "branches" && args[1] === "create") {
       return JSON.stringify({
         branch: { id: "br-orphan", name: "pitr-drill-orphan", current_state: "init" },
       });
+    }
+    if (args[0] === "branches" && args[1] === "restore") {
+      return JSON.stringify({ branch: { id: "br-orphan", name: "pitr-drill-orphan" } });
     }
     if (args[0] === "branches" && args[1] === "get") {
       return JSON.stringify({
@@ -216,4 +323,47 @@ test("runDrill deletes orphan branch when wait fails", async () => {
   // 30 get calls then throw. That's fine for the unit test.
   assert.ok(calls.some((c) => c[0] === "neonctl" && c.includes("create")));
   assert.ok(calls.some((c) => c[0] === "neonctl" && c.includes("delete")));
+});
+
+test("runDrill deletes the created branch when timestamp restore fails", async () => {
+  const calls = [];
+  const execFn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "branches" && args[1] === "get") {
+      return JSON.stringify({ branch: { id: "br-parent-release", name: "release-candidate" } });
+    }
+    if (args[0] === "branches" && args[1] === "create") {
+      return JSON.stringify({ branch: { id: "br-partial", name: "pitr-drill-partial" } });
+    }
+    if (args[0] === "branches" && args[1] === "restore") {
+      throw new Error("timestamp is outside history window");
+    }
+    if (args[0] === "branches" && args[1] === "delete") {
+      return JSON.stringify({ branch: { id: "br-partial" } });
+    }
+    throw new Error(`unexpected: ${cmd} ${args.join(" ")}`);
+  };
+
+  await assert.rejects(
+    () =>
+      runDrill(
+        {
+          projectId: NONPROD_PROJECT_ID(),
+          parent: "release-candidate",
+          minutesAgo: 15,
+          keep: false,
+          allowProdBranch: false,
+          skipConnect: true,
+        },
+        {
+          execFn,
+          sleepFn: () => {},
+          now: new Date("2026-07-23T12:00:00.000Z"),
+        },
+      ),
+    /timestamp is outside history window/,
+  );
+
+  const deleteCall = calls.find((call) => call[1] === "branches" && call[2] === "delete");
+  assert.deepEqual(deleteCall?.slice(0, 4), ["neonctl", "branches", "delete", "br-partial"]);
 });
