@@ -22,7 +22,9 @@ vi.mock("@/lib/logger", () => ({
 import {
   lostOptOutFromUnknown,
   reportBadgeScanOptOutLost,
+  reportRetryLost,
   runBadgeScanOptOutRetry,
+  SponsorGrantStepError,
   type BadgeScanRetryStep,
 } from "../../src/inngest/badge-scan-opt-out-retry";
 import { functions } from "../../src/inngest/functions";
@@ -100,13 +102,67 @@ describe("badge-scan opt-out retry job (#329 r4683800289)", () => {
       mocks.logError.mockReset();
     });
 
-    it("reports a lost grant as SPONSOR_GRANT_LOST, and the run succeeds with the opt-out recorded", async () => {
-      await expect(runBadgeScanOptOutRetry(stepFailing("record-sponsor-grant"), job)).resolves.toEqual({
-        result: "recorded",
-        grant: "lost",
+    // Runs the job the way Inngest drives it: a step that succeeded is
+    // memoized and not run again, a step whose callback throws rejects into
+    // the handler, and if the run then throws, the whole run is invoked again
+    // until the failing step has had `retries` retries. A handler that
+    // swallows the rejection ends the run there, and the step is never retried.
+    const runWithRetries = async (retries: number) => {
+      const done = new Map<string, unknown>();
+      const failures = new Map<string, number>();
+      const step: BadgeScanRetryStep = {
+        run: async (id, fn) => {
+          if (done.has(id)) return done.get(id) as never;
+          try {
+            const value = await fn();
+            done.set(id, value);
+            return value;
+          } catch (error) {
+            failures.set(id, (failures.get(id) ?? 0) + 1);
+            throw error;
+          }
+        },
+      };
+      for (;;) {
+        try {
+          return await runBadgeScanOptOutRetry(step, job);
+        } catch (error) {
+          if (Math.max(0, ...failures.values()) > retries) throw error;
+        }
+      }
+    };
+
+    it("retries a failed grant step, so the opt-in is recorded rather than dropped", async () => {
+      mocks.recordLostSponsorGrant.mockReset().mockRejectedValueOnce(new Error("db down")).mockResolvedValue("recorded");
+      await expect(runWithRetries(20)).resolves.toEqual({ result: "recorded", grant: "recorded" });
+      expect(mocks.recordLostSponsorGrant).toHaveBeenCalledTimes(2);
+      expect(mocks.recordLostBadgeScanOptOut).toHaveBeenCalledTimes(1);
+      expect(codes()).toEqual([]);
+    });
+
+    it("lets a grant step out of retries fail the run, and onFailure reports SPONSOR_GRANT_LOST, not a lost opt-out", async () => {
+      const cause = Object.assign(new Error("db down"), { name: "PrismaClientKnownRequestError" });
+      mocks.recordLostSponsorGrant.mockReset().mockRejectedValue(cause);
+      const failure = await runWithRetries(2).then(
+        () => null,
+        (error: unknown) => error
+      );
+      expect(failure).toBeInstanceOf(SponsorGrantStepError);
+      expect(mocks.recordLostSponsorGrant).toHaveBeenCalledTimes(3);
+      expect(codes()).toEqual([]);
+
+      // onFailure sees the error after a JSON round trip; only name, message
+      // and cause survive it.
+      const deserialized = Object.assign(new Error("sponsor-sharing grant not recorded", { cause }), {
+        name: "SponsorGrantStepError",
       });
+      reportRetryLost(job, deserialized);
       expect(codes()).toEqual(["SPONSOR_GRANT_LOST"]);
-      expect(mocks.logError.mock.calls[0][1]).toMatchObject({ registrationId: "reg_1", eventId: "evt_1" });
+      expect(mocks.logError.mock.calls[0][1]).toMatchObject({
+        registrationId: "reg_1",
+        eventId: "evt_1",
+        errorName: "PrismaClientKnownRequestError",
+      });
     });
 
     it("lets a lost opt-out fail the run, and onFailure says the grant went with it", async () => {
@@ -114,7 +170,7 @@ describe("badge-scan opt-out retry job (#329 r4683800289)", () => {
       expect(mocks.recordLostSponsorGrant).not.toHaveBeenCalled();
       expect(codes()).toEqual([]);
 
-      reportBadgeScanOptOutLost(job, new Error("gone"));
+      reportRetryLost(job, new Error("gone"));
       expect(codes()).toEqual(["BADGE_SCAN_OPT_OUT_LOST"]);
       expect(mocks.logError.mock.calls[0][1]).toMatchObject({ registrationId: "reg_1", sponsorGrantDropped: true });
 

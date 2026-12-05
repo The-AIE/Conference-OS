@@ -16,10 +16,10 @@
  * the BADGE_SCAN_OPT_OUT_LOST code that operations alert on, so the opt-out
  * can be recorded by hand, and says whether a sponsor-sharing grant was
  * dropped with it. A sponsor-sharing grant made beside the opt-out is
- * recorded in its own step once the opt-out has landed (#329 r4691119680);
- * when that step runs out of retries the handler catches it and logs
+ * recorded in its own step once the opt-out has landed, and is retried the
+ * same way. When that step runs out of retries, onFailure logs
  * SPONSOR_GRANT_LOST instead, so operations never re-record an opt-out that
- * is already there (#329 r4695583526). The event carries ids, timestamps and
+ * is already there (#329). The event carries ids, timestamps and
  * a digest of the holder's email only; the job reads the email from the
  * registration.
  */
@@ -42,6 +42,17 @@ export type BadgeScanRetryStep = {
 
 /** Inngest's ceiling; with its backoff this spans days, not minutes. */
 const BADGE_SCAN_OPT_OUT_RETRIES = 20;
+
+/**
+ * What the grant step throws. Inngest keeps an error's name through the
+ * failure event, so onFailure can tell a lost grant from a lost opt-out.
+ */
+export class SponsorGrantStepError extends Error {
+  constructor(cause: unknown) {
+    super("sponsor-sharing grant not recorded", { cause });
+    this.name = "SponsorGrantStepError";
+  }
+}
 
 /** The job's payload, or null when an event doesn't carry one. */
 export function lostOptOutFromUnknown(data: unknown): LostBadgeScanOptOut | null {
@@ -80,36 +91,55 @@ export const badgeScanOptOutRetry = inngest.createFunction(
     triggers: { event: BADGE_SCAN_OPT_OUT_RETRY_EVENT },
     retries: BADGE_SCAN_OPT_OUT_RETRIES,
     onFailure: async ({ event, error }) =>
-      reportBadgeScanOptOutLost((event as { data?: { event?: { data?: unknown } } }).data?.event?.data, error),
+      reportRetryLost((event as { data?: { event?: { data?: unknown } } }).data?.event?.data, error),
   },
   async ({ event, step }) => runBadgeScanOptOutRetry(step as unknown as BadgeScanRetryStep, event.data)
 );
 
 /**
- * The job: the opt-out first, then any grant made beside it. A grant step
- * that runs out of retries is caught here, so it never fails the run and
- * never reaches onFailure's opt-out alert.
+ * The job: the opt-out first, then any grant made beside it. A failed write
+ * in either step throws out of the run, so Inngest retries that step; the
+ * opt-out step's result is memoized and is not written again.
  */
 export async function runBadgeScanOptOutRetry(step: BadgeScanRetryStep, data: unknown) {
   const job = lostOptOutFromUnknown(data);
   if (!job) return { skipped: true as const, reason: "missing_fields" };
   const result = await step.run("record-opt-out", () => recordLostBadgeScanOptOut(job));
   if (!job.grantSponsorSharing || (result !== "recorded" && result !== "superseded")) return { result };
-  try {
-    const grant = await step.run("record-sponsor-grant", () => recordLostSponsorGrant(job));
-    return { result, grant };
-  } catch (error) {
-    log.error("SPONSOR_GRANT_LOST: a sponsor-sharing grant from registration was not recorded after every retry; the badge-scan opt-out is recorded", {
-      code: "SPONSOR_GRANT_LOST",
-      registrationId: job.registrationId,
-      eventId: job.eventId,
-      errorName: error instanceof Error ? error.name : "unknown",
-    });
-    return { result, grant: "lost" as const };
-  }
+  const grant = await step.run("record-sponsor-grant", async () => {
+    try {
+      return await recordLostSponsorGrant(job);
+    } catch (error) {
+      throw new SponsorGrantStepError(error);
+    }
+  });
+  return { result, grant };
 }
 
-/** onFailure: the opt-out step ran out of retries. */
+/**
+ * onFailure: a step ran out of retries. Only the grant step's error reports
+ * SPONSOR_GRANT_LOST; any other failure, an unrecognized one included, is
+ * treated as a lost opt-out.
+ */
+export function reportRetryLost(data: unknown, error: unknown): void {
+  if (error instanceof Error && error.name === "SponsorGrantStepError") {
+    reportSponsorGrantLost(data, error);
+    return;
+  }
+  reportBadgeScanOptOutLost(data, error);
+}
+
+function reportSponsorGrantLost(data: unknown, error: Error): void {
+  const job = lostOptOutFromUnknown(data);
+  log.error("SPONSOR_GRANT_LOST: a sponsor-sharing grant from registration was not recorded after every retry; the badge-scan opt-out is recorded", {
+    code: "SPONSOR_GRANT_LOST",
+    registrationId: job?.registrationId ?? null,
+    eventId: job?.eventId ?? null,
+    errorName: error.cause instanceof Error ? error.cause.name : "unknown",
+  });
+}
+
+/** The opt-out step ran out of retries. */
 export function reportBadgeScanOptOutLost(data: unknown, error: unknown): void {
   const job = lostOptOutFromUnknown(data);
   log.error("BADGE_SCAN_OPT_OUT_LOST: a badge-scan opt-out from registration was not recorded after every retry", {
