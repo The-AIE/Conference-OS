@@ -10,6 +10,7 @@ import {
   grantSponsorDataSharingAction,
   withdrawSponsorDataSharingAction,
 } from './actions';
+import { formatConsentTime } from "./consent-time";
 
 type ConsentStatus = 'granted' | 'refused' | 'withdrawn' | 'none';
 
@@ -21,6 +22,36 @@ interface PrivacyControlsProps {
   status: ConsentStatus;
   grantedAt: string | null;
   withdrawnAt: string | null;
+}
+
+type SponsorSharingResult = {
+  success: boolean;
+  error?: string;
+  /** Read with the write: true when badge scans follow sponsor sharing. */
+  badgeScansFollowSponsorSharing?: boolean;
+};
+
+/**
+ * The confirmation after a change, from the badge-scan state the server read
+ * with the write, never from what this page showed when it loaded: the
+ * attendee may have changed their badge-scan choice in another tab.
+ */
+function withdrawnMessage(follows: boolean | undefined): string {
+  const base = 'Consent withdrawn. Sponsors no longer receive your details without a badge scan.';
+  if (follows === true) {
+    return `${base} Because you haven't made a badge-scan choice, badge scans now save nothing about you either. Change that under Badge scans.`;
+  }
+  if (follows === false) return `${base} Badge scans keep your badge-scan choice.`;
+  return `${base} Check Badge scans for what a badge scan shares.`;
+}
+
+function grantedMessage(follows: boolean | undefined): string {
+  const base = 'Consent saved. Event sponsors may receive your registration details.';
+  if (follows === true) {
+    return `${base} Because you haven't made a badge-scan choice, badge scans share them too. Change that under Badge scans.`;
+  }
+  if (follows === false) return `${base} Badge scans keep your badge-scan choice.`;
+  return `${base} Check Badge scans for what a badge scan shares.`;
 }
 
 export function PrivacyControls({
@@ -39,7 +70,7 @@ export function PrivacyControls({
 
   const active = status === 'granted';
 
-  const run = (fn: () => Promise<{ success: boolean; error?: string }>, ok: string) => {
+  const run = (fn: () => Promise<SponsorSharingResult>, ok: (follows: boolean | undefined) => string) => {
     setError(null);
     setMessage(null);
     startTransition(async () => {
@@ -48,7 +79,7 @@ export function PrivacyControls({
         setError(result.error || 'Something went wrong');
         return;
       }
-      setMessage(ok);
+      setMessage(ok(result.badgeScansFollowSponsorSharing));
       router.refresh();
     });
   };
@@ -56,11 +87,12 @@ export function PrivacyControls({
   return (
     <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
       <h2 className="text-lg font-semibold text-gray-900">
-        Share registration details with sponsors
+        Share registration details with every sponsor
       </h2>
       <p className="mt-2 text-sm text-gray-600">
-        Optional. Refusing or withdrawing never affects your ticket or access to{' '}
-        {eventName}.
+        Optional, and separate from badge scans: this lets all of the event&apos;s
+        sponsors receive your details without scanning your badge. Refusing or
+        withdrawing never affects your ticket or access to {eventName}.
       </p>
 
       <div className="mt-4 rounded-lg border border-gray-100 bg-gray-50 p-4 text-sm text-gray-700">
@@ -83,7 +115,7 @@ export function PrivacyControls({
             <dt className="text-xs uppercase tracking-wide text-gray-500">
               Last grant
             </dt>
-            <dd className="mt-0.5">{new Date(grantedAt).toLocaleString()}</dd>
+            <dd className="mt-0.5">{formatConsentTime(grantedAt)}</dd>
           </div>
         )}
         {withdrawnAt && (
@@ -91,7 +123,7 @@ export function PrivacyControls({
             <dt className="text-xs uppercase tracking-wide text-gray-500">
               Withdrawn
             </dt>
-            <dd className="mt-0.5">{new Date(withdrawnAt).toLocaleString()}</dd>
+            <dd className="mt-0.5">{formatConsentTime(withdrawnAt)}</dd>
           </div>
         )}
       </dl>
@@ -104,7 +136,7 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => withdrawSponsorDataSharingAction(eventSlug),
-                'Consent withdrawn. Sponsors will no longer receive your details.'
+                withdrawnMessage
               )
             }
             className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
@@ -118,7 +150,7 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => grantSponsorDataSharingAction(eventSlug),
-                'Consent saved. Event sponsors may receive your registration details.'
+                grantedMessage
               )
             }
             className="rounded-lg bg-nebula-600 px-4 py-2 text-sm font-medium text-white hover:bg-nebula-700 disabled:opacity-60"

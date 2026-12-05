@@ -75,6 +75,7 @@ vi.mock('@/lib/referral-click-server', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn(),
 }));
 vi.mock('@/lib/community-opt-in', () => ({

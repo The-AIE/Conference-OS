@@ -71,6 +71,28 @@ Only attendees who explicitly consented to sponsor data sharing may appear in a
 consented list. Withdrawn consent must be honored immediately, and downloads
 are audit-relevant.
 
+Scanning an attendee's badge at your booth is different: letting you scan
+their badge is the attendee's consent to share their details with your
+company, as the registration form tells them. The badge QR holds only a code,
+never a name or email. A scan saves a lead with the attendee's name, email,
+organization, and title unless sharing is off for that attendee. It is off when
+they turned off badge-scan sharing (when registering or on their event privacy
+page). If they never made a badge-scan choice, their sponsor data-sharing
+answer decides: the scan saves their details only if they agreed to share them
+with sponsors, and saves nothing if they declined, withdrew, or were never
+asked. That covers an attendee who was never shown the badge-scan notice, such
+as someone who got their ticket by transfer or from an Eventbrite import:
+nothing is shared until they turn badge scans on, unless they had already
+agreed to sponsor sharing for this event. A badge-scan choice they made always
+counts over the sponsor-sharing answer. When sharing is off the device shows "Not saved" and
+you get nothing about them. You get the same answer for a code that matches no
+attendee. If a scan that saved a lead is retried after the attendee turned
+sharing off, the device confirms it was saved earlier but shows none of their
+details. A retried scan that saved nothing still shows "Not saved". If the device asks
+you to scan again, the ticket changed while the scan was saving, for example
+because it was transferred to someone else. A scan shares details with your
+company only; it never adds the attendee to the consented list.
+
 Use captured leads only for the purpose communicated at capture. Keep entered
 CRM values separate from enrichment, follow the event's retention rules, and do
 not upload attendee exports to unapproved AI or advertising systems.

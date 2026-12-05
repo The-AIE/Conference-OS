@@ -97,6 +97,7 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn().mockResolvedValue('all'),
   resolveConsentSourceIp: mocks.resolveConsentSourceIp,
 }));
@@ -151,6 +152,9 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { requestInvoiceRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { createGroupOrder } from '../../src/app/(public)/events/[eventSlug]/register/group/actions';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
@@ -349,6 +353,87 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
       expect(mocks.txRegistrationFindFirst).toHaveBeenCalledTimes(1);
       expect(mocks.registrationCreate).toHaveBeenCalledTimes(1);
       expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    it('dates consent capture from the submit, before the registration commits (#329 r4689212152)', async () => {
+      storedRegistration('PENDING');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const submitted = new Date('2026-11-24T18:00:00.000Z');
+        vi.setSystemTime(submitted);
+        mocks.registrationCreate.mockImplementation(() => {
+          vi.setSystemTime(new Date(Date.now() + 5_000));
+        });
+
+        const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+        expect(result.data?.registrationId).toBe('reg-invoice-1');
+        const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
+      } finally {
+        mocks.registrationCreate.mockReset();
+        vi.useRealTimers();
+      }
+    });
+
+    it('captures consent with the account the insert wrote, not a lookup after the commit (#329 r4697804083)', async () => {
+      storedRegistration('PENDING');
+      vi.mocked(snapshotRegistrationIdentity).mockReturnValueOnce({ clerkUserId: 'user_ada', avatarUrl: null });
+      // A read of the new registration after the commit would fail.
+      mocks.registrationFindUnique.mockRejectedValue(new Error('connection reset'));
+      try {
+        const result = await requestInvoiceRegistration({ ...INVOICE_INPUT, sponsorDataSharingConsent: true });
+
+        expect(result.data?.registrationId).toBe('reg-invoice-1');
+        const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(capture.mock.calls[0][0]).toMatchObject({ clerkUserId: 'user_ada', sponsorDataSharingConsent: true });
+      } finally {
+        mocks.registrationFindUnique.mockReset();
+      }
+    });
+
+    it('takes the submit together with the reference read, right after the bot check (#329 r4690457882)', async () => {
+      storedRegistration('PENDING');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const submitted = new Date('2026-11-24T18:00:01.000Z');
+        vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
+        mocks.assertNotBot.mockImplementationOnce(async () => {
+          vi.setSystemTime(submitted);
+          return { ok: true };
+        });
+        vi.mocked(badgeScanReferenceAtSubmit).mockImplementationOnce(async () => {
+          vi.setSystemTime(new Date(submitted.getTime() + 5_000));
+          return undefined;
+        });
+
+        const result = await requestInvoiceRegistration({ ...INVOICE_INPUT, badgeScanOptOut: true });
+
+        expect(result.data?.registrationId).toBe('reg-invoice-1');
+        const bot = mocks.assertNotBot.mock.invocationCallOrder.at(-1)!;
+        expect(bot).toBeGreaterThan(vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder.at(-1)!);
+        expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder.at(-1)!).toBeGreaterThan(bot);
+        expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls.at(-1)![0].submittedAt).toEqual(submitted);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('reads no badge-scan reference for a submit the bot check refuses, even with an opt-out and a bad email', async () => {
+      mocks.assertNotBot.mockResolvedValueOnce({ ok: false, error: 'Request blocked' });
+
+      const result = await requestInvoiceRegistration({
+        ...INVOICE_INPUT,
+        email: 'not-an-email',
+        badgeScanOptOut: true,
+      });
+
+      expect(result.error).toBe('Request blocked');
+      expect(badgeScanReferenceAtSubmit).not.toHaveBeenCalled();
+      expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+      expect(captureSponsorConsentAfterRegistration).not.toHaveBeenCalled();
     });
 
     it('a CONFIRMED registration for the email still blocks the invoice request', async () => {

@@ -34,6 +34,8 @@ import type { UtmTouchInput } from "@/lib/marketing-attribution";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import {
+  badgeScanReferenceAtSubmit,
+  type SubmitConsentReference,
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from "@/lib/sponsor-consent-server";
@@ -45,6 +47,7 @@ import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
 import { assertNotDemoEvent, DemoModeMutationError } from "@/lib/demo-mode-guard";
 import { headers } from "next/headers";
 import { resolveConsentSourceIp } from "@/lib/sponsor-consent-server";
+import { eventNameForConsent } from "@/lib/consent-event-name";
 import {
   assertTermsAccepted,
   createManyTermsAcceptancesInTransaction,
@@ -464,6 +467,8 @@ export async function claimGroupSeat(
     answers?: RegistrationAnswerInput;
     /** Optional sponsor data-sharing consent starts unchecked. */
     sponsorDataSharingConsent?: boolean;
+    /** \"Don't share my details when sponsors scan my badge\" (badge scans share by default). */
+    badgeScanOptOut?: boolean;
     /**
      * Optional community invitation consent starts unchecked. Only explicit true records the
      * email-by-community CommPreference.
@@ -477,14 +482,36 @@ export async function claimGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Classify bots before database writes.
+  // Classify bots before database writes, the seat lookup and any consent lock.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before the claim commits, as
+  // createRegistration does. The seat lookup stays behind the rate limit and the bot check, so claim
+  // tokens can't be probed unthrottled.
+  const submittedAt = new Date();
+  const email =
+    typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  let choicesBefore: SubmitConsentReference | undefined;
+  if (input.badgeScanOptOut === true && EMAIL.test(email)) {
+    try {
+      const seatEvent = await prisma.groupSeat.findUnique({
+        where: { claimToken },
+        select: { groupOrder: { select: { eventId: true } } },
+      });
+      choicesBefore = await badgeScanReferenceAtSubmit({
+        eventId: seatEvent?.groupOrder.eventId,
+        attendeeEmail: email,
+        badgeScanOptOut: true,
+      });
+    } catch {
+      choicesBefore = undefined;
+    }
+  }
 
   try {
     const firstName = input.firstName.trim();
     const lastName = input.lastName.trim();
-    const email = input.email.trim().toLowerCase();
     if (!firstName || !lastName || !EMAIL.test(email))
       return { error: "Enter a valid name and email" };
     const result = await runInventoryTransaction(async (tx) => {
@@ -563,17 +590,18 @@ export async function claimGroupSeat(
 
     // Capture sponsor consent after the seat claim succeeds; evidence-capture failures must not
     // invalidate the seat.
-    const eventForConsent = await prisma.event.findUnique({
-      where: { id: result.eventId },
-      select: { name: true },
-    });
+    const eventName = await eventNameForConsent(result.eventId);
     const tierScope = await loadEventSponsorTierScope(result.eventId);
     await captureSponsorConsentAfterRegistration({
       eventId: result.eventId,
-      eventName: eventForConsent?.name ?? "this event",
+      eventName,
       attendeeEmail: email,
       clerkUserId: result.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+      badgeScanOptOut: input.badgeScanOptOut,
+      registrationId: result.registrationId,
+      submittedAt,
+      choicesBefore,
       sponsorTierIds: tierScope,
     });
 
