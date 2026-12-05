@@ -219,21 +219,21 @@ describe('createAllPartnerCodesAction', () => {
 describe('setPartnerCodePublishedAction', () => {
   it('touches no data when the caller lacks event management permission', async () => {
     mocks.requireEventPermission.mockRejectedValue(new Error('Forbidden'));
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'ECHO25');
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'dc_echo');
     expect(result.success).toBe(false);
     expect(mocks.setPartnerCodePublished).not.toHaveBeenCalled();
     expectNoDataAccess();
   });
 
-  it("publishes for the slug's event as the caller, naming the reviewed code", async () => {
+  it("publishes for the slug's event as the caller, pinned to the reviewed code id", async () => {
     mocks.setPartnerCodePublished.mockResolvedValue({ companyName: 'The Loading Dock' });
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'LOADINGDOCK25');
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'dc_dock');
     expect(result).toEqual({ success: true, id: 'es_1' });
     expect(mocks.setPartnerCodePublished).toHaveBeenCalledWith({
       eventId: 'event_1',
       eventSponsorId: 'es_1',
       publish: true,
-      expectedCode: 'LOADINGDOCK25',
+      expectedDiscountCodeId: 'dc_dock',
       actorId: 'admin_1',
     });
     expect(revalidated()).toEqual(
@@ -250,7 +250,7 @@ describe('setPartnerCodePublishedAction', () => {
     mocks.setPartnerCodePublished.mockRejectedValue(
       new PartnerDiscountLinkError("This partner's code changed. Reload, review the warnings, and try again.")
     );
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'ECHO25');
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'dc_echo');
     expect(result).toEqual({
       success: false,
       error: "This partner's code changed. Reload, review the warnings, and try again.",

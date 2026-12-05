@@ -55,6 +55,7 @@ export default function PartnerManagePanel({
   eventSponsorId,
   code,
   linked,
+  linkedCodeId = null,
   passes,
   pagePath,
   publishCode = false,
@@ -67,6 +68,8 @@ export default function PartnerManagePanel({
   code: PartnerDiscountCodeView | null;
   /** A code is linked even when `code` is null (demo viewer, or a stale link). */
   linked: boolean;
+  /** Linked DiscountCode id; publishing is pinned to it. */
+  linkedCodeId?: string | null;
   passes: PartnerPassesView | null;
   pagePath: string | null;
   /** The code goes in the public partner page's Register link. */
@@ -134,7 +137,7 @@ export default function PartnerManagePanel({
       return;
     }
     run(
-      () => setPartnerCodePublishedAction(slug, eventSponsorId, next, code?.code ?? null),
+      () => setPartnerCodePublishedAction(slug, eventSponsorId, next, linkedCodeId),
       next
         ? 'The partner page now applies the code.'
         : 'The partner page no longer shows the code.'

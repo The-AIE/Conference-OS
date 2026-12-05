@@ -98,12 +98,12 @@ function seed(linkedCodeId: string | null, published: boolean) {
   };
 }
 
-const publish = (expectedCode: string | null, on = true) =>
+const publish = (expectedDiscountCodeId: string | null, on = true) =>
   setPartnerCodePublished({
     eventId: 'event_1',
     eventSponsorId: 'es_1',
     publish: on,
-    expectedCode,
+    expectedDiscountCodeId,
     actorId: 'admin_1',
   });
 
@@ -161,9 +161,15 @@ describe('changing the linked code unpublishes it', () => {
 describe('setPartnerCodePublished', () => {
   it('publishes the code the organizer reviewed and records who did it', async () => {
     seed('dc_echo', false);
-    await expect(publish('ECHO25')).resolves.toEqual({ companyName: 'Echo' });
+    await expect(publish('dc_echo')).resolves.toEqual({ companyName: 'Echo' });
     expect(state.row.publishCodeOnPartnerPage).toBe(true);
     expect(state.row.customBenefits).toEqual({ [PARTNER_DISCOUNT_CODE_KEY]: 'dc_echo' });
+    // One EventSponsor write: the flag. customBenefits is not rewritten.
+    expect(tx.eventSponsor.update).toHaveBeenCalledTimes(1);
+    expect(tx.eventSponsor.update).toHaveBeenCalledWith({
+      where: { id: 'es_1' },
+      data: { publishCodeOnPartnerPage: true },
+    });
     expect(state.audit).toEqual([
       expect.objectContaining({
         actorType: 'HUMAN',
@@ -171,23 +177,37 @@ describe('setPartnerCodePublished', () => {
         action: 'event_sponsor.partner_code_publish',
         entityType: 'EventSponsor',
         entityId: 'es_1',
-        diff: { eventId: 'event_1', publishCodeOnPartnerPage: true, code: 'ECHO25' },
+        diff: {
+          eventId: 'event_1',
+          publishCodeOnPartnerPage: true,
+          discountCodeId: 'dc_echo',
+          code: 'ECHO25',
+        },
       }),
     ]);
   });
 
   it('refuses when the linked code is not the one whose warnings were confirmed', async () => {
     seed('dc_vip', false);
-    await expect(publish('ECHO25')).rejects.toThrow("This partner's code changed");
+    await expect(publish('dc_echo')).rejects.toThrow("This partner's code changed");
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
     expect(state.audit).toEqual([]);
+  });
+
+  it('refuses a code deleted and recreated under the same string', async () => {
+    // The organizer reviewed ECHO25 at 25% off; it was replaced by a new
+    // ECHO25 row with harsher terms, which is a different DiscountCode id.
+    state.codes = [{ id: 'dc_echo_v2', eventId: 'event_1', code: 'ECHO25' }];
+    seed('dc_echo_v2', false);
+    await expect(publish('dc_echo')).rejects.toThrow("This partner's code changed");
+    expect(state.row.publishCodeOnPartnerPage).toBe(false);
   });
 
   it('refuses to publish without a named code or with nothing linked', async () => {
     seed('dc_echo', false);
     await expect(publish(null)).rejects.toThrow("This partner's code changed");
     seed(null, false);
-    await expect(publish('ECHO25')).rejects.toThrow('Link a discount code before publishing it.');
+    await expect(publish('dc_echo')).rejects.toThrow('Link a discount code before publishing it.');
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
   });
 
@@ -197,17 +217,17 @@ describe('setPartnerCodePublished', () => {
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
     expect(state.audit[0]).toMatchObject({
       action: 'event_sponsor.partner_code_unpublish',
-      diff: { publishCodeOnPartnerPage: false, code: 'VIP90' },
+      diff: { publishCodeOnPartnerPage: false, discountCodeId: 'dc_vip', code: 'VIP90' },
     });
   });
 
   it('refuses paid sponsors and other events', async () => {
     seed('dc_echo', false);
     state.row.tier = { name: 'Gold', price: 500000, kind: 'LEVEL' };
-    await expect(publish('ECHO25')).rejects.toThrow('Community partner not found for this event.');
+    await expect(publish('dc_echo')).rejects.toThrow('Community partner not found for this event.');
     seed('dc_echo', false);
     state.row.eventId = 'event_other';
-    await expect(publish('ECHO25')).rejects.toThrow('Community partner not found for this event.');
+    await expect(publish('dc_echo')).rejects.toThrow('Community partner not found for this event.');
     expect(state.row.publishCodeOnPartnerPage).toBe(false);
   });
 });

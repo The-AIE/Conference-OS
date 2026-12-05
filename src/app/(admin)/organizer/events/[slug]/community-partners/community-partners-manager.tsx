@@ -542,6 +542,7 @@ export default function CommunityPartnersManager({
                         eventSponsorId={p.eventSponsorId}
                         code={codes[p.eventSponsorId] ?? null}
                         linked={Boolean(p.discountCodeId)}
+                        linkedCodeId={p.discountCodeId}
                         passes={passes[p.eventSponsorId] ?? null}
                         pagePath={pagePaths[p.eventSponsorId] ?? null}
                         publishCode={publishCode[p.eventSponsorId] ?? false}

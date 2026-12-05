@@ -342,13 +342,13 @@ export async function setPartnerDiscountCodeAction(
 
 /**
  * Opt a partner in or out of putting its code in the partner page's Register
- * link. Publishing names the code whose warnings the organizer confirmed.
+ * link. Publishing names the DiscountCode whose warnings the organizer confirmed.
  */
 export async function setPartnerCodePublishedAction(
   slug: string,
   eventSponsorId: string,
   publish: boolean,
-  expectedCode: string | null = null
+  expectedDiscountCodeId: string | null = null
 ): Promise<ActionResult> {
   try {
     const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
@@ -361,7 +361,8 @@ export async function setPartnerCodePublishedAction(
       eventId: event.id,
       eventSponsorId,
       publish: publish === true,
-      expectedCode: typeof expectedCode === 'string' ? expectedCode : null,
+      expectedDiscountCodeId:
+        typeof expectedDiscountCodeId === 'string' ? expectedDiscountCodeId : null,
       actorId,
     });
     refresh(slug);
