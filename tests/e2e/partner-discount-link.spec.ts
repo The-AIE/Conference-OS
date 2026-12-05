@@ -35,6 +35,8 @@ test('partner page Register link applies the partner code at the checkout price'
       slug: `partner-discount-${unique.toLowerCase()}`,
       startDate: new Date('2027-04-18T13:00:00.000Z'),
       endDate: new Date('2027-04-20T21:00:00.000Z'),
+      // The event-access middleware (#561) 404s every public page of an unpublished event.
+      status: 'PUBLISHED',
       ticketSaleOpen: true,
       totalCapacity: 10,
       ticketTypes: { create: { name: 'Conference pass', price: 10000, quantity: 10 } },
