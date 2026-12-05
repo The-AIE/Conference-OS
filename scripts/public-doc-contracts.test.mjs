@@ -4,20 +4,125 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkRepositoryMarkdownLinks, publicMarkdownFiles } from "./check-front-door-docs.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const read = (path) => readFileSync(resolve(repoRoot, path), "utf8");
+const repositoryGit = (root, args, environment = process.env) => {
+  const env = { ...environment };
+  for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", env });
+};
 const markdownFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
   entry.isDirectory()
     ? markdownFiles(resolve(dir, entry.name))
     : entry.name.endsWith(".md") ? [resolve(dir, entry.name)] : []
 );
+const trackedMarkdownFiles = (root, env = process.env) => repositoryGit(
+  root,
+  ["ls-files", "-z", "--", "*.md"],
+  env,
+).split("\0").filter(Boolean).sort().map((path) => resolve(root, path));
+const retiredDocReferences = (root, env = process.env) => trackedMarkdownFiles(root, env).flatMap((path) =>
+  readFileSync(path, "utf8")
+    .split("\n")
+    .map((text, index) => ({ path: relative(root, path), line: index + 1, text }))
+    .filter(({ text }) => /\bFEATURES\.md\b/.test(text))
+);
+const cronEntryIsPresent = (text, { path, schedule }) => {
+  const entries = [...text.matchAll(/`([^`]+)`\s+at\s+`([^`]+)`/g)];
+  return entries.some(([, entryPath, entrySchedule]) =>
+    entryPath === path && entrySchedule === schedule
+  );
+};
+
+test("human documentation goals have unique, truthful destinations", () => {
+  const index = read("docs/README.md");
+  const humanTable = index
+    .split("### If you are a person setting this up\n")[1]
+    ?.split("\n### If you are an agent about to change the repo")[0];
+  assert.ok(humanTable, "human navigation table is missing");
+
+  const rows = humanTable.split("\n").filter((line) => /^\| [^|-].* \|$/.test(line));
+  const destinations = rows.flatMap((line) =>
+    [...line.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1])
+  );
+  assert.equal(new Set(destinations).size, destinations.length, "navigation targets must be unique");
+
+  const productRow = rows.find((line) => line.startsWith("| What the product does |"));
+  assert.match(productRow, /\[root README feature summary\]\(\.\.\/README\.md#features\)/);
+  assert.match(read("README.md"), /^## Features$/m);
+});
+
+test("tracked Markdown inventory detects retired-document references outside docs", () => {
+  const root = mkdtempSync(join(tmpdir(), "retired-doc-contract-"));
+  const victim = mkdtempSync(join(tmpdir(), "retired-doc-victim-"));
+  const victimGit = (...args) => repositoryGit(victim, args);
+  try {
+    victimGit("init", "--quiet");
+    mkdirSync(join(victim, "plugins", "example"), { recursive: true });
+    writeFileSync(join(victim, "plugins", "example", "README.md"), "victim repository\n");
+    const victimStatusBefore = victimGit("status", "--porcelain");
+
+    mkdirSync(join(root, "plugins", "example"), { recursive: true });
+    mkdirSync(join(root, "scratch"), { recursive: true });
+    writeFileSync(join(root, "plugins", "example", "README.md"), "See FEATURES.md.\n");
+    writeFileSync(join(root, "scratch", "untracked.md"), "See FEATURES.md.\n");
+    const adversarialEnv = {
+      ...process.env,
+      GIT_DIR: join(victim, ".git"),
+      GIT_WORK_TREE: victim,
+    };
+    repositoryGit(root, ["init", "--quiet"], adversarialEnv);
+    repositoryGit(root, ["add", "--", "plugins/example/README.md"], adversarialEnv);
+
+    assert.deepEqual(retiredDocReferences(root, adversarialEnv), [{
+      path: "plugins/example/README.md",
+      line: 1,
+      text: "See FEATURES.md.",
+    }]);
+    assert.equal(victimGit("status", "--porcelain"), victimStatusBefore);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(victim, { recursive: true, force: true });
+  }
+});
+
+test("tracked Markdown does not cite deleted root documentation as a live page", () => {
+  const maintainedFiles = trackedMarkdownFiles(repoRoot);
+  assert.deepEqual(retiredDocReferences(repoRoot), []);
+  assert.ok(maintainedFiles.includes(resolve(repoRoot, "README.md")));
+  assert.ok(maintainedFiles.includes(resolve(repoRoot, "plugins/conference-os-admin/README.md")));
+  assert.equal(maintainedFiles.includes(resolve(repoRoot, "FEATURES.md")), false);
+});
+
+test("durable job inventory names every configured Vercel cron", () => {
+  const inventory = read("docs/design/durable-job-queue.md");
+  const cronRow = inventory.split("\n").find((line) => line.startsWith("| Vercel Cron in `vercel.json` |"));
+  const configuredCrons = JSON.parse(read("vercel.json")).crons;
+
+  assert.ok(cronRow, "durable job inventory is missing its Vercel Cron row");
+  for (const { path, schedule } of configuredCrons) {
+    assert.equal(cronEntryIsPresent(cronRow, { path, schedule }), true, `${path} and its schedule are absent from the inventory`);
+  }
+});
+
+test("Vercel cron inventory compares configured paths and schedules literally", () => {
+  const fixture = "`api/no-leading/slash` at `1 2 * * *` and `/api/a.+(b)` at `3 4 * * *`";
+  assert.equal(cronEntryIsPresent(fixture, { path: "api/no-leading/slash", schedule: "1 2 * * *" }), true);
+  assert.equal(cronEntryIsPresent(fixture, { path: "/api/a.+(b)", schedule: "3 4 * * *" }), true);
+  assert.equal(cronEntryIsPresent("`/api/axxxb` at `3 4 * * *`", { path: "/api/a.+(b)", schedule: "3 4 * * *" }), false);
+  assert.equal(cronEntryIsPresent("`/api/meetup/sync-v2` at `0 13 * * *`", { path: "/api/meetup/sync", schedule: "0 13 * * *" }), false);
+  const swapped = "`/api/meetup/sync` at `15 13 * * *` and `/api/meetup/recordings-sync` at `0 13 * * *`";
+  assert.equal(cronEntryIsPresent(swapped, { path: "/api/meetup/sync", schedule: "0 13 * * *" }), false);
+  assert.equal(cronEntryIsPresent(swapped, { path: "/api/meetup/recordings-sync", schedule: "15 13 * * *" }), false);
+});
 
 test("public documentation keeps historical identifiers honest and reachable", () => {
   const readme = read("docs/README.md");
