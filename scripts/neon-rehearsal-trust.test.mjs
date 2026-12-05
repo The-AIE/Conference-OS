@@ -1864,6 +1864,12 @@ export function assertResourcesOperatorIdentifierHelpersPinned(doc) {
       !Object.hasOwn(pin, "if"),
       `${jobId} resources pin must not be skipped or conditional`
     );
+    for (const field of ["shell", "working-directory"]) {
+      assert.ok(!Object.hasOwn(pin, field),
+        `${jobId} resources pin must not override ${field}`);
+      assert.ok(!Object.hasOwn(doc.jobs[jobId].defaults?.run ?? {}, field),
+        `${jobId} resources pin job defaults must not override ${field}`);
+    }
     // This small staging script has a closed command grammar. Validate ALL of
     // it, not a matching substring: even a perfect helper block can be inert
     // inside a heredoc, function, conditional, or after an early exit. Only
@@ -1945,11 +1951,18 @@ export function assertResourcesOperatorIdentifierHelpersPinned(doc) {
         trustedCheckout,
         "cleanup resources sparse-checkout must belong to the actions/checkout step pinned to github.workflow_sha"
       );
-      const sparse = String(trustedCheckout.with["sparse-checkout"]);
-      const inventory = new Set(sparse.split("\n").map((line) => line.trim()).filter(Boolean));
+      assert.equal(trustedCheckout.with["sparse-checkout-cone-mode"], false,
+        "cleanup sparse-checkout must disable cone mode");
+      const sparse = trustedCheckout.with["sparse-checkout"];
+      assert.equal(typeof sparse, "string", "cleanup sparse-checkout must be an exact path list");
+      const inventory = sparse.split("\n").filter((line) => line.trim());
       for (const source of helpers) {
-        assert.ok(inventory.has(source), `cleanup sparse-checkout must include ${source}`);
+        assert.ok(inventory.includes(source), `cleanup sparse-checkout must include ${source}`);
       }
+      // Non-cone patterns are ordered: a later exclusion can undo an earlier
+      // required path. Match the entire inventory, including multiplicity.
+      assert.deepEqual([...inventory].sort(), [...modules, ...common, ...helpers].sort(),
+        "cleanup sparse-checkout must contain only the exact allowed paths once each");
     }
   }
 }
@@ -3582,6 +3595,65 @@ test("v3 resources helper contract rejects incomplete staging inventories", () =
           () => assertResourcesOperatorIdentifierHelpersPinned(noSparse),
           /sparse-checkout must include/
         );
+      }
+    }
+  }
+});
+
+test("v3 resources helper contract rejects unsafe cleanup sparse patterns", async (t) => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  const guard = "scripts/lib/operator-identifiers-guard.mjs";
+  const mutations = {
+    "guard exclusion": (with_) => { with_["sparse-checkout"] += `\n!${guard}`; },
+    "helper glob exclusion": (with_) => { with_["sparse-checkout"] += "\n!scripts/lib/*"; },
+    "glob inclusion": (with_) => { with_["sparse-checkout"] += "\nscripts/lib/*"; },
+    "duplicate entry": (with_) => { with_["sparse-checkout"] += `\n${guard}`; },
+    "extra exact path": (with_) => { with_["sparse-checkout"] += "\nscripts/schema-diff-guard.mjs"; },
+    "glob instead of guard": (with_) => {
+      with_["sparse-checkout"] = with_["sparse-checkout"].replace(guard, "scripts/lib/*");
+    },
+    "padded guard entry": (with_) => {
+      with_["sparse-checkout"] = with_["sparse-checkout"].replace(guard, ` ${guard} `);
+    },
+    "cone mode enabled": (with_) => { with_["sparse-checkout-cone-mode"] = true; },
+    "cone mode omitted": (with_) => { delete with_["sparse-checkout-cone-mode"]; },
+  };
+  for (const [shape, mutate] of Object.entries(mutations)) {
+    await t.test(shape, () => {
+      const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+      const checkout = jobSteps(doc, "cleanup").find((step) =>
+        String(step?.uses ?? "").startsWith("actions/checkout@") &&
+        step?.with?.ref === "${{ github.workflow_sha }}"
+      );
+      assert.ok(checkout, "mutation precondition: cleanup has trusted checkout");
+      const before = structuredClone(checkout.with);
+      mutate(checkout.with);
+      assert.notDeepEqual(checkout.with, before, `mutation precondition: ${shape} changes checkout`);
+      assert.throws(() => assertResourcesOperatorIdentifierHelpersPinned(doc), /sparse-checkout/);
+    });
+  }
+});
+
+test("v3 resources helper contract rejects pin execution overrides", async (t) => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  for (const jobId of ["provision", "cleanup"]) {
+    for (const scope of ["step", "job"]) {
+      for (const [field, value] of [
+        ["shell", "true {0}"],
+        ["shell", "bash -c 'exit 0' {0}"],
+        ["shell", "true"],
+        ["working-directory", "untrusted-checkout"],
+      ]) {
+        await t.test(`${jobId} ${scope}: ${field} = ${value}`, () => {
+          const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+          const pin = jobSteps(doc, jobId).find((step) =>
+            /^\s*cp scripts\/neon-rehearsal-resources\.mjs /m.test(stepRun(step))
+          );
+          assert.ok(pin, `mutation precondition: ${jobId} pins resources CLI`);
+          if (scope === "step") pin[field] = value;
+          else doc.jobs[jobId].defaults = { run: { [field]: value } };
+          assert.throws(() => assertResourcesOperatorIdentifierHelpersPinned(doc), /resources pin/);
+        });
       }
     }
   }
