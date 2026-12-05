@@ -47,7 +47,8 @@ jobs:
           # Older trusted revisions do not import this dependency.
           if [ -f scripts/lib/operator-identifiers.mjs ]; then
             cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
-            chmod a-w "${DEST}/lib/operator-identifiers.mjs"
+            cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"
+            chmod a-w "${DEST}/lib/operator-identifiers.mjs" "${DEST}/lib/operator-identifiers-guard.mjs"
           fi
           if [ -f scripts/lib/maintenance-database-policy.mjs ]; then
             cp scripts/lib/maintenance-database-policy.mjs "${DEST}/lib/maintenance-database-policy.mjs"
@@ -622,6 +623,7 @@ jobs:
             scripts/neon-rehearsal-cow-guard.mjs
             scripts/lib/is-main.mjs
             scripts/lib/operator-identifiers.mjs
+            scripts/lib/operator-identifiers-guard.mjs
             config/install-database-map.json
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -638,7 +640,8 @@ jobs:
           chmod a-w "${DEST}/neon-rehearsal-resources.mjs" "${DEST}/neon-rehearsal-cow-guard.mjs" "${DEST}/lib/is-main.mjs" "${DEST}/config/install-database-map.json"
           if [ -f scripts/lib/operator-identifiers.mjs ]; then
             cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
-            chmod a-w "${DEST}/lib/operator-identifiers.mjs"
+            cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"
+            chmod a-w "${DEST}/lib/operator-identifiers.mjs" "${DEST}/lib/operator-identifiers-guard.mjs"
           fi
       - name: Authenticate caller
         env: { EVENT_NAME: "${{ github.event_name }}", WORKFLOW_REF: "${{ github.workflow_ref }}", REPOSITORY: "${{ github.repository }}", JOB_ID: "${{ github.job }}", GUARD: "${{ runner.temp }}/neon-rehearsal-cow-guard.mjs" }

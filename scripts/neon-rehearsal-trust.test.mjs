@@ -3453,15 +3453,15 @@ test("v2 inventory entry admits only the exact reusable workflow path", () => {
   assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
 });
 
-test("v2 stages the resources CLI operator-identifier import closure read-only", () => {
-  if (workflowName !== "neon-rehearsal-cow-v2.yml") return;
-  const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
-  assertResourcesOperatorIdentifierHelpersPinned(v2);
+test("v3 stages the resources CLI operator-identifier import closure read-only", () => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  const v3 = realWorkflows["neon-rehearsal-cow-v3.yml"];
+  assertResourcesOperatorIdentifierHelpersPinned(v3);
 });
 
-test("v2 resources helper contract rejects incomplete staging inventories", () => {
-  if (workflowName !== "neon-rehearsal-cow-v2.yml") return;
-  const original = realWorkflows["neon-rehearsal-cow-v2.yml"];
+test("v3 resources helper contract rejects incomplete staging inventories", () => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  const original = realWorkflows["neon-rehearsal-cow-v3.yml"];
   const helpers = operatorIdentifierImportClosure();
   for (const jobId of ["provision", "cleanup"]) {
     for (const source of helpers) {
