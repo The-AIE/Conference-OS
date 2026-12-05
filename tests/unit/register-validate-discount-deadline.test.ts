@@ -19,7 +19,24 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   ticketTypeFindFirst: vi.fn(),
   discountFindFirst: vi.fn(),
+  rateLimit: vi.fn(),
+  logWarn: vi.fn(),
 }));
+
+vi.mock('@/lib/rate-limit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/rate-limit')>()),
+  assertPublicActionRateLimit: mocks.rateLimit,
+}));
+vi.mock('@/lib/logger', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/logger')>();
+  return {
+    ...actual,
+    createLogger: (name: string) => {
+      const real = actual.createLogger(name);
+      return { ...real, warn: mocks.logWarn };
+    },
+  };
+});
 
 vi.mock('@/lib/auth', () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
@@ -91,12 +108,13 @@ import { validateDiscountCode } from '../../src/app/(public)/events/[eventSlug]/
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.rateLimit.mockResolvedValue({ ok: true });
 });
 afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('validateDiscountCode deadline (#27)', () => {
+describe('validateDiscountCode deadline', () => {
   it('answers with a plain error when the lookup never returns', async () => {
     vi.useFakeTimers();
     mocks.discountFindFirst.mockReturnValue(new Promise(() => undefined));
@@ -107,6 +125,41 @@ describe('validateDiscountCode deadline (#27)', () => {
     await expect(pending).resolves.toEqual({
       error: "We couldn't check that code. Try again, or register without it.",
     });
+    expect(mocks.logWarn).toHaveBeenCalledWith('validateDiscountCode timed out', {
+      eventId: 'event_1',
+      deadlineMs: 8_000,
+    });
+  });
+
+  it('returns the rate-limit error without looking the code up', async () => {
+    mocks.rateLimit.mockResolvedValue({ ok: false, error: 'Too many requests. Try again shortly.' });
+
+    await expect(validateDiscountCode({ eventId: 'event_1', code: 'ced25' })).resolves.toEqual({
+      error: 'Too many requests. Try again shortly.',
+    });
+    expect(mocks.discountFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('answers at the deadline when the rate limiter hangs, and never starts the lookup', async () => {
+    vi.useFakeTimers();
+    let release!: (value: { ok: true }) => void;
+    mocks.rateLimit.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+
+    const pending = validateDiscountCode({ eventId: 'event_1', code: 'ced25' });
+    await vi.advanceTimersByTimeAsync(8_000);
+    await expect(pending).resolves.toEqual({
+      error: "We couldn't check that code. Try again, or register without it.",
+    });
+    expect(mocks.logWarn).toHaveBeenCalledTimes(1);
+
+    // The limiter finally lets the request through after the caller gave up.
+    release({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.discountFindFirst).not.toHaveBeenCalled();
   });
 
   it('still returns a found code normally, narrowed to pricing fields', async () => {
@@ -126,25 +179,71 @@ describe('validateDiscountCode deadline (#27)', () => {
     await expect(validateDiscountCode({ eventId: 'event_1', code: 'ced25' })).resolves.toEqual({
       data: { id: 'dc_1', discountPercent: 25, discountAmount: null },
     });
+    expect(mocks.logWarn).not.toHaveBeenCalled();
   });
 });
 
 describe('settleWithin', () => {
   it('passes a value through and keeps a rejection', async () => {
-    await expect(settleWithin(Promise.resolve(1), 1000, 0)).resolves.toBe(1);
-    await expect(settleWithin(Promise.reject(new Error('boom')), 1000, 0)).rejects.toThrow('boom');
+    await expect(settleWithin(() => Promise.resolve(1), 1000, 0)).resolves.toBe(1);
+    await expect(
+      settleWithin(() => Promise.reject(new Error('boom')), 1000, 0)
+    ).rejects.toThrow('boom');
   });
 
-  it('answers with the fallback at the deadline and ignores a late error', async () => {
+  it('turns a synchronous throw from the work into a rejection', async () => {
+    await expect(
+      settleWithin(
+        () => {
+          throw new Error('sync');
+        },
+        1000,
+        0
+      )
+    ).rejects.toThrow('sync');
+  });
+
+  it('aborts the signal, runs onTimeout, answers with the fallback, and ignores a late error', async () => {
     vi.useFakeTimers();
     let fail!: (e: Error) => void;
-    const slow = new Promise<number>((_, reject) => {
-      fail = reject;
-    });
-    const answered = settleWithin(slow, 500, -1);
+    let seen!: AbortSignal;
+    const onTimeout = vi.fn();
+    const answered = settleWithin(
+      (signal) => {
+        seen = signal;
+        return new Promise<number>((_, reject) => {
+          fail = reject;
+        });
+      },
+      500,
+      -1,
+      { onTimeout }
+    );
+    expect(seen.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(500);
     await expect(answered).resolves.toBe(-1);
+    expect(seen.aborted).toBe(true);
+    expect(onTimeout).toHaveBeenCalledTimes(1);
     fail(new Error('late'));
     await vi.advanceTimersByTimeAsync(0);
+  });
+
+  it('does not abort or call onTimeout when the work finishes in time', async () => {
+    vi.useFakeTimers();
+    let seen!: AbortSignal;
+    const onTimeout = vi.fn();
+    const answered = settleWithin(
+      (signal) => {
+        seen = signal;
+        return Promise.resolve(7);
+      },
+      500,
+      -1,
+      { onTimeout }
+    );
+    await expect(answered).resolves.toBe(7);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(seen.aborted).toBe(false);
+    expect(onTimeout).not.toHaveBeenCalled();
   });
 });
