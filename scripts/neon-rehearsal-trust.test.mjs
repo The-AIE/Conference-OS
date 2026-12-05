@@ -1850,10 +1850,20 @@ export function assertResourcesOperatorIdentifierHelpersPinned(doc) {
   const helpers = operatorIdentifierImportClosure();
   for (const jobId of ["provision", "cleanup"]) {
     const steps = jobSteps(doc, jobId);
-    const pin = steps.find((step) =>
+    const pins = steps.filter((step) =>
       /^\s*cp scripts\/neon-rehearsal-resources\.mjs /m.test(stepRun(step))
     );
-    assert.ok(pin, `${jobId} must pin the resources CLI`);
+    assert.equal(
+      pins.length,
+      1,
+      `${jobId} resources pin must be exactly one unconditional step`
+    );
+    const pin = pins[0];
+    assert.ok(pin && typeof pin === "object", `${jobId} resources pin must be a step`);
+    assert.ok(
+      !Object.hasOwn(pin, "if"),
+      `${jobId} resources pin must not be skipped or conditional`
+    );
     const run = stripShellComments(stepRun(pin));
     const conditional = run.match(
       /if \[ -f scripts\/lib\/operator-identifiers\.mjs \]; then[\s\S]*?^[ \t]*fi[ \t]*$/m
@@ -1874,10 +1884,39 @@ export function assertResourcesOperatorIdentifierHelpersPinned(doc) {
     }
 
     if (jobId === "cleanup") {
-      const sparse = steps
-        .map((step) => String(step?.with?.["sparse-checkout"] ?? ""))
-        .find((value) => value.includes("scripts/neon-rehearsal-resources.mjs"));
-      assert.ok(sparse, "cleanup must use a sparse checkout for the resources CLI");
+      const trustedCheckouts = steps.filter(
+        (step) =>
+          /^actions\/checkout@[0-9a-f]{40}$/.test(String(step?.uses ?? "")) &&
+          step?.with?.ref === "${{ github.workflow_sha }}"
+      );
+      assert.equal(
+        trustedCheckouts.length,
+        1,
+        "cleanup resources sparse-checkout must have exactly one actions/checkout step pinned to github.workflow_sha"
+      );
+      const trustedCheckout = trustedCheckouts[0];
+      assert.ok(
+        trustedCheckout &&
+          typeof trustedCheckout === "object" &&
+          !Object.hasOwn(trustedCheckout, "if"),
+        "cleanup resources sparse-checkout checkout must not be skipped or conditional"
+      );
+      const sparseSteps = steps.filter((step) =>
+        String(step?.with?.["sparse-checkout"] ?? "")
+          .split("\n")
+          .some((line) => line.trim() === "scripts/neon-rehearsal-resources.mjs")
+      );
+      assert.equal(
+        sparseSteps.length,
+        1,
+        "cleanup must have exactly one resources sparse-checkout inventory"
+      );
+      assert.equal(
+        sparseSteps[0],
+        trustedCheckout,
+        "cleanup resources sparse-checkout must belong to the actions/checkout step pinned to github.workflow_sha"
+      );
+      const sparse = String(trustedCheckout.with["sparse-checkout"]);
       const inventory = new Set(sparse.split("\n").map((line) => line.trim()).filter(Boolean));
       for (const source of helpers) {
         assert.ok(inventory.has(source), `cleanup sparse-checkout must include ${source}`);
@@ -3517,6 +3556,61 @@ test("v3 resources helper contract rejects incomplete staging inventories", () =
       }
     }
   }
+});
+
+test("v3 resources helper contract rejects a skipped complete pin decoy", () => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  const guardHelper = "scripts/lib/operator-identifiers-guard.mjs";
+
+  const skippedPinDecoy = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+  const provisionSteps = jobSteps(skippedPinDecoy, "provision");
+  const livePinIndex = provisionSteps.findIndex((step) =>
+    /^\s*cp scripts\/neon-rehearsal-resources\.mjs /m.test(stepRun(step))
+  );
+  assert.notEqual(livePinIndex, -1, "mutation precondition: provision pins resources CLI");
+  const livePin = provisionSteps[livePinIndex];
+  const pinDecoy = structuredClone(livePin);
+  pinDecoy.name = "Skipped complete resources pin decoy";
+  pinDecoy.if = false;
+  livePin.run = stepRun(livePin)
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith(`cp ${guardHelper} `))
+    .join("\n");
+  provisionSteps.splice(livePinIndex, 0, pinDecoy);
+  assert.throws(
+    () => assertResourcesOperatorIdentifierHelpersPinned(skippedPinDecoy),
+    /resources pin/
+  );
+});
+
+test("v3 resources helper contract binds sparse inventory to the live trusted checkout", () => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  const guardHelper = "scripts/lib/operator-identifiers-guard.mjs";
+  const skippedSparseDecoy = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+  const cleanupSteps = jobSteps(skippedSparseDecoy, "cleanup");
+  const liveCheckoutIndex = cleanupSteps.findIndex(
+    (step) =>
+      String(step?.uses ?? "").startsWith("actions/checkout@") &&
+      step?.with?.ref === "${{ github.workflow_sha }}"
+  );
+  assert.notEqual(
+    liveCheckoutIndex,
+    -1,
+    "mutation precondition: cleanup checks out github.workflow_sha"
+  );
+  const liveCheckout = cleanupSteps[liveCheckoutIndex];
+  const sparseDecoy = structuredClone(liveCheckout);
+  sparseDecoy.name = "Skipped complete resources sparse-checkout decoy";
+  sparseDecoy.if = false;
+  liveCheckout.with["sparse-checkout"] = String(liveCheckout.with["sparse-checkout"])
+    .split("\n")
+    .filter((line) => line.trim() !== guardHelper)
+    .join("\n");
+  cleanupSteps.splice(liveCheckoutIndex, 0, sparseDecoy);
+  assert.throws(
+    () => assertResourcesOperatorIdentifierHelpersPinned(skippedSparseDecoy),
+    /cleanup.*sparse-checkout/
+  );
 });
 
 test("v3 inventory entry admits only the exact additive workflow path", () => {
