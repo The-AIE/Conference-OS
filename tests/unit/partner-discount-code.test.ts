@@ -844,6 +844,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
     const props = await render("es_echo");
     expect(mocks.eventSponsorFindMany.mock.calls[0][0].where).toEqual({ eventId: "event_1" });
     expect(props.partnerPagePath).toBe("/events/ata-2027/partners/echo");
+    expect(props.boothPath).toBe("/events/ata-2027/sponsors/echo");
   });
 
   it("redirects a signed-in user from a different partner before any code is read", async () => {
@@ -900,6 +901,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
     expect(JSON.stringify(props.partnerDiscount)).not.toContain("DEMO25");
     expect(props.partnerPagePath).toBeNull();
     expect(props.registerLinkPath).toBeNull();
+    expect(props.boothPath).toBe("/events/ata-2027/sponsors/es_demo");
     expect(mocks.eventSponsorFindMany).not.toHaveBeenCalled();
   });
 });

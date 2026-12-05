@@ -119,12 +119,11 @@ const resolveEventSponsor = cache(async function resolveEventSponsor(
   });
 
   // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
-  return (
-    candidates.find(
-      (es) =>
-        slugify(es.sponsor.companyName) === segment && isPublicEventSponsor(es)
-    ) ?? null
+  // A slug shared by two public sponsors names neither, so it never opens the wrong one.
+  const matches = candidates.filter(
+    (es) => slugify(es.sponsor.companyName) === segment && isPublicEventSponsor(es)
   );
+  return matches.length === 1 ? matches[0] : null;
 });
 
 type ResolvedEventSponsor = NonNullable<

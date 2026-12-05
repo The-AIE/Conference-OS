@@ -29,6 +29,7 @@ import {
 } from "@/lib/booth-lead-capture";
 import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
 import {
+  getEventSponsorPagePaths,
   getPartnerPagePaths,
   loadPartnerDiscountCodeView,
 } from "@/lib/partner-discount-code-server";
@@ -364,6 +365,11 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
+  const boothPath = demoPreview
+    ? `/events/${es.event.slug}/sponsors/${es.id}`
+    : ((await getEventSponsorPagePaths(es.event.id, es.event.slug, "sponsors")).get(es.id) ??
+      `/events/${es.event.slug}/sponsors/${es.id}`);
+
   // Share the partner page only when the organizer has it apply the code;
   // otherwise share a registration link carrying it. Demo preview shows a
   // masked code, so it gets neither.
@@ -477,6 +483,7 @@ export default async function SponsorshipDetailPage({
         partnerDiscount={partnerDiscount}
         partnerPagePath={partnerPagePath}
         registerLinkPath={registerLinkPath}
+        boothPath={boothPath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel

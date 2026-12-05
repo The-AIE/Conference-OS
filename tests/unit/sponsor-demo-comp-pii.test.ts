@@ -25,7 +25,7 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/db", () => ({
   prisma: {
-    eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
+    eventSponsor: { findUnique: mocks.eventSponsorFindUnique, findMany: vi.fn(async () => []) },
     sponsorCompTicket: { findMany: mocks.compTicketFindMany },
     registration: { findMany: mocks.registrationFindMany },
     ticketType: { findMany: mocks.ticketTypeFindMany },

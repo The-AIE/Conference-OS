@@ -46,6 +46,7 @@ vi.mock("@/lib/db", () => ({
     eventSponsor: {
       findFirst: mocks.eventSponsorFindFirst,
       findUnique: mocks.eventSponsorFindUnique,
+      findMany: vi.fn(async () => []),
       update: mocks.eventSponsorUpdate,
     },
     sponsorCompTicket: { findMany: mocks.sponsorCompTicketFindMany },

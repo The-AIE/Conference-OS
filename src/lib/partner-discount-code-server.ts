@@ -16,7 +16,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
-import { uniquePartnerPaths } from "@/lib/sponsor-public-path";
+import { uniqueSponsorPaths, type SponsorPathSection } from "@/lib/sponsor-public-path";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
 import { occupyingInventoryWhere } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import {
@@ -281,22 +281,32 @@ export async function loadPartnerDiscountCodeDetails(
 }
 
 /**
- * Public partner page path per EventSponsor id for one event. A name slug is
- * used only when no other EventSponsor in the event shares it; otherwise the
- * id, so a link can never open another organization's page or code.
+ * Public booth path per EventSponsor id for one event, under /sponsors or
+ * /partners. Built from every EventSponsor in the event, so a name slug can
+ * never open another organization's page or code.
  */
-export async function getPartnerPagePaths(
+export async function getEventSponsorPagePaths(
   eventId: string,
   eventSlug: string,
+  section: SponsorPathSection,
 ): Promise<Map<string, string>> {
   const rows = await prisma.eventSponsor.findMany({
     where: { eventId },
     select: { id: true, sponsor: { select: { companyName: true } } },
   });
-  return uniquePartnerPaths(
+  return uniqueSponsorPaths(
     eventSlug,
     rows.map((row) => ({ id: row.id, companyName: row.sponsor.companyName })),
+    section,
   );
+}
+
+/** Public partner page path per EventSponsor id for one event. */
+export function getPartnerPagePaths(
+  eventId: string,
+  eventSlug: string,
+): Promise<Map<string, string>> {
+  return getEventSponsorPagePaths(eventId, eventSlug, "partners");
 }
 
 export type CreatePartnerCodeResult =

@@ -5,7 +5,7 @@
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { publicSponsorPath } from "@/lib/sponsor-public-path";
+import { uniqueSponsorPaths } from "@/lib/sponsor-public-path";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
 import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
 import { filterPublicEventSponsors } from "@/lib/public-sponsors";
@@ -57,6 +57,10 @@ export default async function SponsorsPage({
   const publicSponsors = filterPublicEventSponsors(event.sponsors);
   const paidSponsors = publicSponsors.filter((es) => !isCommunityPartnerTier(es.tier));
   const communityPartners = publicSponsors.filter((es) => isCommunityPartnerTier(es.tier));
+  const sponsorPaths = uniqueSponsorPaths(
+    eventSlug,
+    event.sponsors.map((es) => ({ id: es.id, companyName: es.sponsor.companyName })),
+  );
 
   const byTier = new Map<
     string,
@@ -104,7 +108,7 @@ export default async function SponsorsPage({
               return (
                 <Link
                   key={es.id}
-                  href={publicSponsorPath(eventSlug, es.sponsor.companyName)}
+                  href={sponsorPaths.get(es.id) ?? `/events/${eventSlug}/sponsors/${es.id}`}
                   className="group flex w-64 flex-col items-center rounded-xl border border-neutral-200 bg-white p-6 text-center transition-shadow hover:shadow-md"
                 >
                   {logo ? (
