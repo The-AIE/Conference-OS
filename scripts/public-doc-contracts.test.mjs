@@ -220,6 +220,20 @@ test("case-study removal leaves truthful generated-directory comments and no dan
   for (const path of ["scripts/build-conferenceos-case-study-pdf.mjs", "docs/BUILDING-CONFERENCEOS-CASE-STUDY.md", "docs/case-study-appendices", "docs/case-study-assets"]) assert.equal(existsSync(resolve(repoRoot, path)), false, `${path} must stay removed`);
   assert.doesNotMatch(read("docs/README.md"), /BUILDING-CONFERENCEOS-CASE-STUDY\.md/);
 });
+test("secret-scan exceptions keep only concise public-safe categories", () => {
+  const comments = read(".gitleaksignore")
+    .split("\n")
+    .filter((line) => line.startsWith("#"));
+
+  assert.deepEqual(comments, [
+    "# Exact false-positive exceptions required by the full-history secret scan.",
+    "# Synthetic test fixtures.",
+    "# Documentation placeholders.",
+    "# Source identifiers and programming-language syntax.",
+    "# Scanner-comment false positives.",
+    "# Migration checksum literals.",
+  ]);
+});
 test("current public documentation retains the expected public inventory", () => {
   const files = publicMarkdownFiles(repoRoot);
   const expected = ["AGENTS.md", "CONTRIBUTING.md", "docs/README.md", "docs/testing-strategy.md", "plugins/conference-os-admin/README.md", ".agents/skills/principle-prove-it-works/SKILL.md"];
