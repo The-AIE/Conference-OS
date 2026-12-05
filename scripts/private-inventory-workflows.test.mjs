@@ -26,6 +26,7 @@ const trustedJobs = new Map([
   ["neon-rehearsal-baseline-sync.yml", new Set(["sync-baseline"])],
   ["neon-rehearsal-cow.yml", new Set(["provision", "cleanup"])],
   ["neon-rehearsal-cow-v3.yml", new Set(["provision", "cleanup"])],
+  ["neon-rehearsal-cow-complete.yml", new Set(["provision", "cleanup"])],
   ["production-migrate.yml", new Set(["apply-production-migrations", "cleanup-ephemeral-rehearsal"])],
 ]);
 function workflow(name) {
@@ -78,6 +79,7 @@ const expectedSteps = {
   "neon-rehearsal-baseline-sync.yml": { "sync-baseline": ["Resolve schema-rehearsal-baseline and migrate deploy"] },
   "neon-rehearsal-cow.yml": rehearsalReaders,
   "neon-rehearsal-cow-v3.yml": rehearsalReaders,
+  "neon-rehearsal-cow-complete.yml": rehearsalReaders,
   "production-migrate.yml": {
     "apply-production-migrations": [
       "Assert install choice list matches the trusted map", "Resolve the install's controlled apply branch",
@@ -110,8 +112,26 @@ function assertReaderScope(name, document) {
 test("trusted readers receive the private inventory at step scope", () => {
   for (const name of Object.keys(expectedSteps)) assertReaderScope(name, workflow(name));
 });
+test("complete callee inventory admits only the exact file and four authenticated reader steps", () => {
+  const name = "neon-rehearsal-cow-complete.yml", original = workflow(name);
+  assertTrustedJobs(name, original);
+  assertReaderScope(name, original);
+  for (const other of [name.replace(".yml", ".yaml"), `${name}.extra`, "neon-rehearsal-cow-completed.yml"]) {
+    assert.throws(() => assertTrustedJobs(other, original), /not allowed/);
+  }
+  for (const jobId of Object.keys(original.jobs)) {
+    const doc = structuredClone(original);
+    doc.jobs[jobId].steps.unshift({ name: "Unapproved reader", env: { [INVENTORY_ENV]: PRIVATE_INVENTORY } });
+    assert.throws(() => { assertTrustedJobs(name, doc); assertReaderScope(name, doc); });
+  }
+  for (const [jobId, readers] of Object.entries(rehearsalReaders)) for (const reader of readers) {
+    const doc = structuredClone(original);
+    delete stepByName(doc.jobs[jobId], reader).env[INVENTORY_ENV];
+    assert.throws(() => assertReaderScope(name, doc));
+  }
+});
 test("reusable rehearsal boundary stages the private inventory without changing the active pin", () => {
-  for (const name of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"]) {
+  for (const name of ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml", "neon-rehearsal-cow-complete.yml"]) {
     const declaration = workflow(name).on.workflow_call.secrets[INVENTORY_ENV];
     assert.equal(declaration.required, true, `${name}: reusable secret must be required`);
   }

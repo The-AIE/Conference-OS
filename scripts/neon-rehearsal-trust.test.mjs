@@ -27,15 +27,18 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  statSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { describe } from "node:test";
 import { dump, load } from "js-yaml";
+import ts from "typescript";
 
 import {
   COW_CALLER_ALLOWLIST,
@@ -86,7 +89,7 @@ function usesCowWorkflow(value) {
   const parts = value.split("/");
   if (!relative && `${parts[0]}/${parts[1]}`.toLowerCase() !== TRUSTED_REPOSITORY.toLowerCase()) return false;
   const path = relative ? value.slice(2) : parts.slice(2).join("/").split("@")[0];
-  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].some(
+  return ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml", COMPLETE_CALLEE].some(
     name => path === `.github/workflows/${name}`
   );
 }
@@ -2267,7 +2270,7 @@ function assertClosedInitializerLaunch(step, workflowName) {
   const launch = String(launches[0]).replace(/\s+/g, " ");
   const env =
     /** @type {{ env?: Record<string, unknown> }} */ (step)?.env ?? {};
-  const hasPrivateInventory = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"].includes(workflowName);
+  const hasPrivateInventory = [COMPLETE_CALLEE, "neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"].includes(workflowName);
   assert.equal(env.CONFERENCEOS_DATABASE_IDENTIFIERS, hasPrivateInventory ? "${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}" : undefined);
   const assignments = [...INITIALIZER_CLOSED_ENV_ASSIGNMENTS];
   if (hasPrivateInventory) {
@@ -2732,7 +2735,8 @@ export function loadWorkflowDocs(dir) {
   return docs;
 }
 
-const realCows = ["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].map(name =>
+const COMPLETE_CALLEE = "neon-rehearsal-cow-complete.yml";
+const realCows = [COMPLETE_CALLEE, "neon-rehearsal-cow.yml", "neon-rehearsal-cow-v2.yml", "neon-rehearsal-cow-v3.yml"].map(name =>
   [name, load(readFileSync(join(WORKFLOWS_DIR, name), "utf8"))]);
 const realGuard = load(readFileSync(GUARD_PATH, "utf8"));
 const realWorkflows = loadWorkflowDocs(WORKFLOWS_DIR);
@@ -4894,7 +4898,7 @@ test("actual initializer shell is a closed environment; inherited launch passes 
   assert.ok(init && typeof init === "object");
   const run = stepRun(init);
   const parent = { ...FIXTURE_INIT_PARENT };
-  if (["neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"].includes(workflowName)) {
+  if ([COMPLETE_CALLEE, "neon-rehearsal-cow.yml", "neon-rehearsal-cow-v3.yml"].includes(workflowName)) {
     parent.CONFERENCEOS_DATABASE_IDENTIFIERS = '{"fictional":"inventory"}';
   }
   const closed = spawnObservedNode(run, parent);
@@ -5138,4 +5142,295 @@ test("v3 preserves v2 security commentary beside the unchanged guards", () => {
   const retained = comments(source);
   for (const line of comments(readFileSync(join(WORKFLOWS_DIR, "neon-rehearsal-cow-v2.yml"), "utf8")).split(/(?<=\.) /)) assert.ok(retained.includes(line), `missing safety commentary: ${line}`);
   assertCowTrustBoundary(load(source));
+});
+
+// Stage 1: derive the closed staging program from trusted source, never from
+// a hand-maintained helper list. No module is evaluated while discovering imports.
+function trustedImportClosure(entries, root = repoRoot) {
+  const found = new Set();
+  const visit = (source) => {
+    assert.match(source, /^scripts\/(?:[\w-]+\/)*[\w.-]+\.mjs$/, "import escapes scripts or is not mjs");
+    if (found.has(source)) return;
+    const file = resolve(root, source);
+    assert.equal(realpathSync(file), file, "import must not follow symlinks");
+    assert.ok(statSync(file).isFile());
+    const ast = ts.createSourceFile(source, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    assert.equal(ast.parseDiagnostics.length, 0, "import graph must parse");
+    found.add(source);
+    const dependency = (specifier) => {
+      assert.ok(ts.isStringLiteral(specifier) || ts.isNoSubstitutionTemplateLiteral(specifier), "import must be a static literal");
+      const value = specifier.text;
+      if (value.startsWith(".")) visit(relative(root, resolve(dirname(file), value)));
+      else assert.ok(!value.startsWith("/") && !value.startsWith("file:"), "absolute import escapes closure");
+    };
+    const walk = (node) => {
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) dependency(node.moduleSpecifier);
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) dependency(node.arguments[0]);
+      ts.forEachChild(node, walk);
+    };
+    walk(ast);
+  };
+  entries.forEach(visit);
+  return [...found].sort();
+}
+
+function completeStagingFiles(doc, jobId, root = repoRoot) {
+  // Runner-temp module consumers identify additional entrypoints (e.g. rollback).
+  const entries = new Set(["scripts/neon-rehearsal-resources.mjs"]);
+  for (const [, value] of collectStrings(doc.jobs[jobId])) {
+    for (const match of value.matchAll(/\$\{\{ runner\.temp \}\}\/([\w.-]+\.mjs)/g)) entries.add(`scripts/${match[1]}`);
+  }
+  return [...trustedImportClosure([...entries], root), "config/install-database-map.json"].sort();
+}
+
+function completeStagingProgram(files) {
+  const destinations = files.map(source => source.replace(/^scripts\//, ""));
+  const quote = path => `"\${DEST}/${path}"`;
+  const directories = [...new Set(destinations.map(dirname).filter(path => path !== "."))].sort();
+  return ["set -euo pipefail", 'DEST="${{ runner.temp }}"',
+    `mkdir -p ${directories.map(quote).join(" ")}`,
+    ...files.map((source, i) => `cp ${source} ${quote(destinations[i])}`),
+    `chmod a-w ${destinations.map(quote).join(" ")}`, ""].join("\n");
+}
+
+function assertCompleteStaging(doc, root = repoRoot) {
+  assert.deepEqual(doc.env ?? {}, {}, "workflow environment");
+  assert.deepEqual(doc.defaults ?? {}, {}, "workflow execution defaults");
+  assert.deepEqual(doc.permissions, { contents: "read", "pull-requests": "read" });
+  assert.deepEqual(doc.on.workflow_call.secrets, {
+    NEON_API_KEY: { required: true }, NEON_PROJECT_ID: { required: true },
+    CONFERENCEOS_DATABASE_IDENTIFIERS: { required: true },
+  }, "required private inventory interface");
+  assert.deepEqual(triggerNames(doc.on), ["workflow_call"]);
+  for (const [id, job] of Object.entries(doc.jobs)) {
+    const predecessor = realWorkflows["neon-rehearsal-cow-v2.yml"].jobs[id];
+    assert.deepEqual({ ...job, steps: undefined }, { ...predecessor, steps: undefined }, "preserve job permissions, runners and execution context");
+    const actions = steps => steps.filter(step => step.uses).map(step => step.uses).sort();
+    assert.deepEqual(actions(job.steps), actions(predecessor.steps), "preserve exact immutable action pins");
+    for (const action of actions(job.steps)) assert.match(action, /^[^/]+\/[^@]+@[0-9a-f]{40}$/);
+  }
+  for (const jobId of ["provision", "cleanup"]) {
+    const job = doc.jobs[jobId], steps = job.steps;
+    assert.deepEqual(job.defaults ?? {}, {}, "job execution defaults");
+    assert.deepEqual(job.env, { NEON_DB_NAME: "neondb", NEON_ROLE_NAME: "neondb_owner", NODE_OPTIONS: "--max-old-space-size=6144" });
+    const checkouts = steps.filter(step => String(step.uses ?? "").startsWith("actions/checkout@"));
+    assert.equal(checkouts.length, 1, "unique trusted checkout");
+    const checkout = checkouts[0], index = steps.indexOf(checkout);
+    assert.deepEqual(Object.keys(checkout).sort(), ["name", "uses", "with"]);
+    assert.equal(checkout.uses, "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1");
+    const prefix = steps.slice(0, index);
+    const predecessor = realWorkflows["neon-rehearsal-cow-v2.yml"].jobs[jobId].steps;
+    assert.deepEqual(prefix, predecessor.slice(0, predecessor.findIndex(step => step.uses?.startsWith("actions/checkout@"))), "closed refusal prefix");
+    const files = completeStagingFiles(doc, jobId, root);
+    const pin = steps[index + 1];
+    assert.deepEqual(Object.keys(pin).sort(), ["name", "run"], "pin has no execution overrides");
+    assert.equal(pin.run, completeStagingProgram(files), "exact derived copy/chmod program");
+    const expectedWith = { repository: "${{ github.repository }}", ref: "${{ github.workflow_sha }}", "persist-credentials": false };
+    if (jobId === "cleanup") Object.assign(expectedWith, { "sparse-checkout": `${files.join("\n")}\n`, "sparse-checkout-cone-mode": false });
+    assert.deepEqual(checkout.with, expectedWith, "trusted revision and exact sparse closure");
+    const auth = steps.findIndex(step => step.name === "Authenticate caller");
+    assert.equal(auth, index + 3, "checkout/pin/setup/auth must be contiguous");
+    assert.deepEqual(steps[index + 2], predecessor.find(step => step.uses?.startsWith("actions/setup-node@")));
+    assert.deepEqual(steps[auth], predecessor.find(step => step.name === "Authenticate caller"));
+    assert.equal(steps.filter(step => /cp scripts\/neon-rehearsal-resources\.mjs /.test(step.run ?? "")).length, 1);
+    for (const step of steps.slice(0, auth + 1)) assert.doesNotMatch(JSON.stringify(step), /secrets\./, "authenticate before secrets");
+  }
+  assertCowTrustBoundary(doc);
+  assertKeyFreeInitAndLatePublish(doc, COMPLETE_CALLEE);
+}
+
+test("complete callee derives both staging closures and requires private inventory", () => {
+  assertCompleteStaging(realWorkflows[COMPLETE_CALLEE]);
+});
+
+test("complete callee remains unreferenced and admits no lookalike inventory paths", () => {
+  assertNeonWorkflowInventory({ [COMPLETE_CALLEE]: realWorkflows[COMPLETE_CALLEE] });
+  for (const name of [COMPLETE_CALLEE.replace(".yml", ".yaml"), `${COMPLETE_CALLEE}.extra`, "neon-rehearsal-cow-completed.yml"]) {
+    assert.throws(() => assertNeonWorkflowInventory({ [name]: realWorkflows[COMPLETE_CALLEE] }), /outside the allowlist/);
+  }
+  for (const doc of Object.values(realWorkflows)) {
+    for (const job of Object.values(doc.jobs ?? {})) assert.ok(!String(job.uses ?? "").includes(COMPLETE_CALLEE), "stage 1 must have no caller");
+  }
+  for (const prefix of ["./", "$/", "The-AIE/conference-os/", "the-aie/Conference-OS/"]) {
+    const uses = `${prefix}.github/workflows/${COMPLETE_CALLEE}${prefix.endsWith("./") || prefix === "$/" ? "" : "@" + "a".repeat(40)}`;
+    assert.throws(() => assertNeonWorkflowInventory({ "untrusted.yml": { jobs: { call: { uses, secrets: "inherit" } } } }), /outside/);
+  }
+});
+
+test("complete closure parses transitive static imports and fails closed on unresolved or escaping imports", () => {
+  const root = mkdtempSync(join(tmpdir(), "complete-graph-"));
+  const put = (name, source) => { const path = join(root, "scripts", name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, source); };
+  try {
+    put("entry.mjs", 'import {\n value\n} from "./nested/child.mjs";\nimport "./side.mjs";\nexport * from "./export.mjs";\nawait import(`./dynamic.mjs`);');
+    put("nested/child.mjs", 'export { value } from "../leaf.mjs";');
+    for (const name of ["leaf", "side", "export", "dynamic"]) put(`${name}.mjs`, 'export const value = 1;');
+    const expected = ["entry", "nested/child", "leaf", "side", "export", "dynamic"].map(name => `scripts/${name}.mjs`).sort();
+    assert.deepEqual(trustedImportClosure(["scripts/entry.mjs"], root), expected);
+    put("leaf.mjs", 'import "./entry.mjs"; export const value = 1;');
+    assert.deepEqual(trustedImportClosure(["scripts/entry.mjs"], root), expected, "cycles terminate");
+    for (const source of ['import "./missing.mjs";', 'export * from "../../outside.mjs";', 'import("file:///outside.mjs")', 'import("/outside.mjs")', 'import(variable)', 'import {']) {
+      put("leaf.mjs", source);
+      assert.throws(() => trustedImportClosure(["scripts/entry.mjs"], root));
+    }
+    rmSync(join(root, "scripts/leaf.mjs"));
+    symlinkSync(join(root, "scripts/side.mjs"), join(root, "scripts/leaf.mjs"));
+    assert.throws(() => trustedImportClosure(["scripts/entry.mjs"], root), /symlinks/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+function withTrustedStaging(jobId, check) {
+  const root = mkdtempSync(join(tmpdir(), "complete-stage-"));
+  const doc = realWorkflows[COMPLETE_CALLEE], files = completeStagingFiles(doc, jobId);
+  const dest = join(root, "staged");
+  mkdirSync(dest);
+  try {
+    // Only origin/main is read: this models github.workflow_sha, never a PR tree.
+    for (const source of files) {
+      const path = join(root, source);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, execFileSync("git", ["show", `origin/main:${source}`], { cwd: repoRoot }));
+    }
+    const steps = doc.jobs[jobId].steps;
+    const pin = steps.find(step => /cp scripts\/neon-rehearsal-resources\.mjs /.test(step.run ?? ""));
+    const run = () => spawnSync("/bin/bash", ["-c", pin.run.replaceAll("${{ runner.temp }}", dest)], {
+      cwd: root, env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 10000,
+    });
+    check({ root, dest, files, run });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+test("complete provision and standalone cleanup load authenticated read-only trusted closures", async (t) => {
+  for (const jobId of ["provision", "cleanup"]) await t.test(jobId, () => withTrustedStaging(jobId, ({ root, dest, files, run }) => {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    for (const source of files) {
+      const staged = join(dest, source.replace(/^scripts\//, ""));
+      assert.deepEqual(readFileSync(staged), readFileSync(join(root, source)));
+      assert.equal(statSync(staged).mode & 0o222, 0, "staged code/data must be read-only");
+    }
+    const probe = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import assert from 'node:assert/strict';
+      import { pathToFileURL } from 'node:url';
+      globalThis.fetch = () => { throw new Error('network forbidden'); };
+      const base = pathToFileURL(process.argv[1] + '/');
+      const resources = await import(new URL('neon-rehearsal-resources.mjs', base));
+      assert.equal(typeof resources.deleteRehearsalChild, 'function');
+      assert.throws(() => resources.readTrustedInstallMap(new URL('neon-rehearsal-resources.mjs', base)), /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+    `, dest], { env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 10000 });
+    assert.equal(probe.status, 0, probe.stderr);
+    const step = docAuthStep(jobId);
+    const env = { PATH: process.env.PATH, EVENT_NAME: TRUSTED_EVENT_NAME, WORKFLOW_REF: `${TRUSTED_CALLER_PATH}@refs/heads/main`, REPOSITORY: TRUSTED_REPOSITORY, JOB_ID: jobId, GUARD: join(dest, "neon-rehearsal-cow-guard.mjs") };
+    for (const overrides of [{}, { EVENT_NAME: "pull_request" }, { WORKFLOW_REF: "other/repo/.github/workflows/untrusted.yml@refs/heads/main" }, { JOB_ID: "" }]) {
+      const authenticated = spawnSync("/bin/bash", ["-c", step.run], { env: { ...env, ...overrides }, encoding: "utf8", timeout: 10000 });
+      assert.equal(authenticated.status === 0, Object.keys(overrides).length === 0, authenticated.stderr);
+    }
+  }));
+});
+
+function docAuthStep(jobId) {
+  return realWorkflows[COMPLETE_CALLEE].jobs[jobId].steps.find(step => step.name === "Authenticate caller");
+}
+
+test("complete cleanup fails closed when a trusted import is absent and rejects newly unstaged dependencies", () => {
+  withTrustedStaging("provision", ({ root }) => {
+    const sourcePath = "scripts/lib/operator-identifiers.mjs";
+    writeFileSync(join(root, sourcePath), `${readFileSync(join(root, sourcePath), "utf8")}\nimport './new-dependency.mjs';\n`);
+    writeFileSync(join(root, "scripts/lib/new-dependency.mjs"), "export const fixture = true;\n");
+    assert.throws(() => assertCompleteStaging(realWorkflows[COMPLETE_CALLEE], root), /derived copy\/chmod/);
+  });
+  withTrustedStaging("cleanup", ({ root, run }) => {
+    rmSync(join(root, "scripts/lib/operator-identifiers.mjs"));
+    const result = run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /cannot stat/);
+  });
+});
+
+test("complete callee rejects context, staging, authentication and inventory mutations", async (t) => {
+  const original = realWorkflows[COMPLETE_CALLEE];
+  // Every mutation starts from the parsed tracked workflow, and the positive
+  // control must pass so a broken validator cannot make all negatives green.
+  assertCompleteStaging(original);
+  const changes = {
+    "skip pin": (doc, job, pin) => { pin.if = "false"; },
+    "pin shell": (doc, job, pin) => { pin.shell = "true {0}"; },
+    "pin directory": (doc, job, pin) => { pin["working-directory"] = "/tmp"; },
+    "pin env": (doc, job, pin) => { pin.env = { BASH_ENV: "/tmp/fixture" }; },
+    "job defaults": (doc, job) => { job.defaults = { run: { shell: "bash -c 'exit 0' {0}" } }; },
+    "workflow defaults": doc => { doc.defaults = { run: { "working-directory": "/tmp" } }; },
+    "job environment": (doc, job) => { job.env.NODE_OPTIONS = "--require=/tmp/fixture"; },
+    "workflow environment": doc => { doc.env = { PATH: "/tmp" }; },
+    "checkout path": (doc, job, pin, checkout) => { checkout.with.path = "other"; },
+    "PR checkout": (doc, job, pin, checkout) => { checkout.with.ref = "${{ github.event.pull_request.head.sha }}"; },
+    "skipped checkout": (doc, job, pin, checkout) => { checkout.if = "false"; },
+    "mutable checkout": (doc, job, pin, checkout) => { checkout.uses = "actions/checkout@main"; },
+    "duplicate checkout": (doc, job, pin, checkout) => { job.steps.push(structuredClone(checkout)); },
+    "duplicate pin": (doc, job, pin) => { job.steps.push(structuredClone(pin)); },
+    "prior context write": (doc, job) => { job.steps[0].run += '\necho fixture >> "$GITHUB_ENV"\n'; },
+    "intervening step": (doc, job, pin) => { job.steps.splice(job.steps.indexOf(pin), 0, { run: "true" }); },
+    "removed copy": (doc, job, pin) => { pin.run = pin.run.replace(/^cp scripts\/lib\/operator-identifiers\.mjs .*\n/m, ""); },
+    "wrong destination": (doc, job, pin) => { pin.run = pin.run.replace('"${DEST}/lib/operator-identifiers.mjs"', '"${DEST}/operator-identifiers.mjs"'); },
+    "no chmod": (doc, job, pin) => { pin.run = pin.run.replace(/^chmod .*\n/m, ""); },
+    "chmod before copy": (doc, job, pin) => { const line = pin.run.match(/^chmod .*\n/m)[0]; pin.run = line + pin.run.replace(line, ""); },
+    "conditional staging": (doc, job, pin) => { pin.run = `if false; then\n${pin.run}fi\n`; },
+    "early exit": (doc, job, pin) => { pin.run = `exit 0\n${pin.run}`; },
+    "quoted staging": (doc, job, pin) => { pin.run = `: <<'UNUSED'\n${pin.run}UNUSED\n`; },
+    "echo staging": (doc, job, pin) => { pin.run = pin.run.replace(/^cp /gm, "echo cp "); },
+    "function staging": (doc, job, pin) => { pin.run = `unused() {\n${pin.run}}\n`; },
+    "missing inventory": doc => { delete doc.on.workflow_call.secrets.CONFERENCEOS_DATABASE_IDENTIFIERS; },
+    "optional inventory": doc => { doc.on.workflow_call.secrets.CONFERENCEOS_DATABASE_IDENTIFIERS.required = false; },
+    "inventory value": doc => { doc.on.workflow_call.secrets.CONFERENCEOS_DATABASE_IDENTIFIERS.value = "fixture"; },
+    "disabled authentication": (doc, job) => { job.steps.find(step => step.name === "Authenticate caller").run = "true"; },
+  };
+  for (const jobId of ["provision", "cleanup"]) for (const [name, mutate] of Object.entries(changes)) {
+    await t.test(`${jobId}: ${name}`, () => {
+      const doc = structuredClone(original), job = doc.jobs[jobId];
+      const checkout = job.steps.find(step => step.uses?.startsWith("actions/checkout@"));
+      mutate(doc, job, job.steps[job.steps.indexOf(checkout) + 1], checkout);
+      assert.notDeepEqual(doc, original, "mutation must change the parsed workflow");
+      assert.throws(() => assertCompleteStaging(doc));
+    });
+  }
+  for (const pattern of ["!scripts/lib/operator-identifiers.mjs", "scripts/lib/*.mjs", "../scripts/lib/operator-identifiers.mjs"]) {
+    const doc = structuredClone(original);
+    doc.jobs.cleanup.steps.find(step => step.with?.["sparse-checkout"]).with["sparse-checkout"] += `${pattern}\n`;
+    assert.throws(() => assertCompleteStaging(doc), /exact sparse closure/);
+  }
+});
+
+test("complete callee preserves immutable actions, runners and least permissions", () => {
+  const original = realWorkflows[COMPLETE_CALLEE];
+  assertCompleteStaging(original);
+  for (const [id, job] of Object.entries(original.jobs)) {
+    for (const override of [{ "runs-on": "ubuntu-latest" }, { permissions: "write-all" }, { container: "fixture" }, { environment: "fixture" }]) {
+      const doc = structuredClone(original);
+      Object.assign(doc.jobs[id], override);
+      assert.throws(() => assertCompleteStaging(doc), undefined, `${id}: ${JSON.stringify(override)}`);
+    }
+    for (const [index, step] of job.steps.entries()) if (step.uses) {
+      const doc = structuredClone(original);
+      doc.jobs[id].steps[index].uses = step.uses.replace(/@.*/, "@main");
+      assert.throws(() => assertCompleteStaging(doc), undefined, `${id}: ${step.uses}`);
+    }
+  }
+});
+
+test("complete callee pin admits only its exact path and a full SHA without bypassing byte equality", () => {
+  const path = `${TRUSTED_REPOSITORY}/.github/workflows/${COMPLETE_CALLEE}`, sha = "a".repeat(40);
+  assert.doesNotThrow(() => assertShaPinnedCowUses(`${path}@${sha}`));
+  for (const wrong of [path + ".extra", path.replace(".yml", ".yaml"), path.replace("-complete", "-completed"), path.replace("The-AIE", "other")]) {
+    assert.throws(() => assertShaPinnedCowUses(`${wrong}@${sha}`));
+  }
+  for (const ref of [sha, "main", "HEAD", "refs/heads/main", "v1", "deadbeef", "a".repeat(39), "a".repeat(41), "g".repeat(40), `${sha}\n`]) {
+    const uses = `${path}@${ref}`, doc = loadRealCaller();
+    for (const id of ["neon-schema-rehearsal", "neon-cow-delete"]) doc.jobs[id].uses = uses;
+    assert.equal(TRUSTED_COW_USES_RE.test(uses), ref === sha);
+    for (const check of [() => assertShaPinnedCowUses(uses), () => assertCallerTrustBoundary(doc)]) {
+      if (ref === sha) assert.doesNotThrow(check); else assert.throws(check);
+    }
+    if (ref !== sha) assert.throws(() => assertPinnedCalleeMatchesTree({ uses, currentCallee: "", cwd: repoRoot }), /mutable ref|40-hex/);
+  }
+  const main = "4ee434012fd6a04b7865fd5d1b128891ad8468b4";
+  execFileSync("git", ["merge-base", "--is-ancestor", main, "origin/main"], { cwd: repoRoot });
+  assert.throws(() => assertPinnedCalleeMatchesTree({ uses: `${path}@${main}`, currentCallee: readFileSync(join(WORKFLOWS_DIR, COMPLETE_CALLEE)), cwd: repoRoot }), /not at that revision/, "unmerged content cannot pass a main-reachable pin");
 });
