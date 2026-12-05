@@ -1864,24 +1864,53 @@ export function assertResourcesOperatorIdentifierHelpersPinned(doc) {
       !Object.hasOwn(pin, "if"),
       `${jobId} resources pin must not be skipped or conditional`
     );
-    const run = stripShellComments(stepRun(pin));
-    const conditional = run.match(
-      /if \[ -f scripts\/lib\/operator-identifiers\.mjs \]; then[\s\S]*?^[ \t]*fi[ \t]*$/m
-    )?.[0];
-    assert.ok(
-      conditional,
-      `${jobId} must keep operator-identifier staging compatible with older trusted revisions`
-    );
-    const readonly = new Set(allChmodArguments(conditional));
+    // This small staging script has a closed command grammar. Validate ALL of
+    // it, not a matching substring: even a perfect helper block can be inert
+    // inside a heredoc, function, conditional, or after an early exit. Only
+    // blank lines, indentation and whole-line comments are insignificant.
+    const lines = stepRun(pin).split("\n").map((line) => line.replace(/^[ \t]+|[ \t]+$/g, ""))
+      .filter((line) => line && !line.startsWith("#"));
+    const destination = (source) => `\${DEST}/${source.replace(/^scripts\//, "")}`;
+    const copy = (source) => `cp ${source} "${destination(source)}"`;
+    const readonly = (sources) => `chmod a-w ${sources.map((source) => `"${destination(source)}"`).join(" ")}`;
+    const modules = jobId === "provision"
+      ? ["scripts/neon-rehearsal-cow-guard.mjs", "scripts/schema-diff-guard.mjs",
+        "scripts/neon-rehearsal-rollback.mjs", "scripts/neon-rehearsal-resources.mjs"]
+      : ["scripts/neon-rehearsal-resources.mjs", "scripts/neon-rehearsal-cow-guard.mjs"];
+    const common = ["scripts/lib/is-main.mjs", "config/install-database-map.json"];
+    const entry = "scripts/lib/operator-identifiers.mjs";
+    const orderedHelpers = [entry, ...helpers.filter((source) => source !== entry)];
+    const prelude = [
+      "set -euo pipefail",
+      'DEST="${{ runner.temp }}"',
+      ...modules.map(copy),
+      'mkdir -p "${DEST}/lib" "${DEST}/config"',
+      ...common.map(copy),
+      readonly([...modules, ...common]),
+      `if [ -f ${entry} ]; then`,
+    ];
+    assert.deepEqual(lines.slice(0, prelude.length), prelude,
+      `${jobId} resources pin must reach the top-level helper guard through the closed staging prelude`);
+    const end = lines.indexOf("fi", prelude.length);
+    assert.notEqual(end, -1, `${jobId} resources pin helper guard must terminate`);
+    const body = lines.slice(prelude.length, end);
+    // Keep precise removal diagnostics; the exact sequence check below is the
+    // execution-structure proof, including copy and read-only multiplicity.
+    const readonlyDestinations = new Set(allChmodArguments(body.join("\n")));
     for (const source of helpers) {
-      const destination = `\${DEST}/${source.replace(/^scripts\//, "")}`;
-      const copy = new RegExp(
-        `^\\s*cp ${source.replaceAll("/", "\\/")} "\\$\\{DEST\\}/${source.replace(/^scripts\//, "").replaceAll("/", "\\/")}"\\s*$`,
-        "m"
-      );
-      assert.match(conditional, copy, `${jobId} must copy ${source} beside the resources CLI`);
-      assert.ok(readonly.has(destination), `${jobId} must chmod a-w ${destination}`);
+      assert.ok(body.includes(copy(source)), `${jobId} must copy ${source} beside the resources CLI`);
+      assert.ok(readonlyDestinations.has(destination(source)), `${jobId} must chmod a-w ${destination(source)}`);
     }
+    const maintenance = "scripts/lib/maintenance-database-policy.mjs";
+    assert.deepEqual(lines, [
+      ...prelude,
+      ...orderedHelpers.map(copy),
+      readonly(orderedHelpers),
+      "fi",
+      ...(jobId === "provision"
+        ? [`if [ -f ${maintenance} ]; then`, copy(maintenance), readonly([maintenance]), "fi"]
+        : []),
+    ], `${jobId} resources pin must contain only the complete, ordered staging commands and guards`);
 
     if (jobId === "cleanup") {
       const trustedCheckouts = steps.filter(
@@ -3554,6 +3583,72 @@ test("v3 resources helper contract rejects incomplete staging inventories", () =
           /sparse-checkout must include/
         );
       }
+    }
+  }
+});
+
+test("v3 resources helper contract rejects unreachable shell staging", async (t) => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  for (const jobId of ["provision", "cleanup"]) {
+    for (const shape of ["dead decoy", "quoted heredoc decoy", "sole dead block"]) {
+      await t.test(`${jobId}: ${shape}`, () => {
+        const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+        const pin = jobSteps(doc, jobId).find((step) =>
+          /^\s*cp scripts\/neon-rehearsal-resources\.mjs /m.test(stepRun(step))
+        );
+        assert.ok(pin, `mutation precondition: ${jobId} pins resources CLI`);
+        const block = stepRun(pin).match(
+          /^if \[ -f scripts\/lib\/operator-identifiers\.mjs \]; then\n[\s\S]*?^fi$/m
+        )?.[0];
+        assert.ok(block, `mutation precondition: ${jobId} stages the helper block`);
+        const incomplete = block.split("\n").filter((line) =>
+          !line.trimStart().startsWith("cp scripts/lib/operator-identifiers-guard.mjs ")
+        ).join("\n");
+        assert.notEqual(incomplete, block, "mutation must remove the live guard copy");
+        const replacement = shape === "dead decoy"
+          ? `if false; then\n${block}\nfi\n${incomplete}`
+          : shape === "quoted heredoc decoy"
+            ? `cat <<'STAGING_DECOY'\n${block}\nSTAGING_DECOY\n${incomplete}`
+            : `if false; then\n${block}\nfi`;
+        pin.run = stepRun(pin).replace(block, replacement);
+        assert.throws(() => assertResourcesOperatorIdentifierHelpersPinned(doc));
+      });
+    }
+  }
+});
+
+test("v3 resources helper contract rejects ambiguous or malformed shell staging", async (t) => {
+  if (workflowName !== "neon-rehearsal-cow-v3.yml") return;
+  const guardCopy = '  cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"';
+  for (const jobId of ["provision", "cleanup"]) {
+    const mutations = {
+      "duplicate block": (block) => `${block}\n${block}`,
+      "conditional helper": (block) => block.replace(guardCopy, `if false; then\n${guardCopy}\nfi`),
+      "conditional read-only": (block) => block.replace(/^(  chmod .*)$/m, 'if false; then\n$1\nfi'),
+      "commented copy": (block) => block.replace(guardCopy, `# ${guardCopy}`),
+      "non-shell indentation": (block) => block.replace(guardCopy, `\u00a0${guardCopy}`),
+      "echoed block": (block) => `echo '${block}'`,
+      "uninvoked function": (block) => `stage_helpers() {\n${block}\n}`,
+      "early exit": (block) => `exit 0\n${block}`,
+      "skipped condition": (block) => block.replace("; then", " && false; then"),
+      "missing terminator": (block) => block.replace(/\nfi$/, ""),
+      "duplicate helper": (block) => block.replace(guardCopy, `${guardCopy}\n${guardCopy}`),
+      "duplicate read-only": (block) => block.replace(/^(  chmod .*)$/m, '$1\n$1'),
+    };
+    for (const [shape, mutate] of Object.entries(mutations)) {
+      await t.test(`${jobId}: ${shape}`, () => {
+        const doc = structuredClone(realWorkflows["neon-rehearsal-cow-v3.yml"]);
+        const pin = jobSteps(doc, jobId).find((step) => stepRun(step).includes(guardCopy));
+        assert.ok(pin, `mutation precondition: ${jobId} has the guard copy`);
+        const block = stepRun(pin).match(
+          /^if \[ -f scripts\/lib\/operator-identifiers\.mjs \]; then\n[\s\S]*?^fi$/m
+        )?.[0];
+        assert.ok(block, `mutation precondition: ${jobId} stages the helper block`);
+        const replacement = mutate(block);
+        assert.notEqual(replacement, block, `mutation precondition: ${shape} changes staging`);
+        pin.run = stepRun(pin).replace(block, replacement);
+        assert.throws(() => assertResourcesOperatorIdentifierHelpersPinned(doc));
+      });
     }
   }
 });
