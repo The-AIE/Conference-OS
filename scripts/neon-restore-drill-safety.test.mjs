@@ -285,3 +285,12 @@ for (const condition of ["unscoped operation", "saturated operations page", "emp
     assert.equal(calls.some(c => c[1] === "connection-string"), false);
   });
 }
+
+for (const changed of [{ name: "other-child" }, { parent_id: "br-other-parent" }]) {
+  test(`restore acknowledgement must match the proven child: ${JSON.stringify(changed)}`, async () => {
+    const { result, calls } = fakeRun({ override: (_cmd, args) => args[1] === "restore" ? JSON.stringify({ ...child, ...changed }) : undefined });
+    await assert.rejects(result);
+    const afterRestore = calls.slice(calls.findIndex(c => c[2] === "restore") + 1);
+    assert.deepEqual(afterRestore.map(c => c.slice(1, 4)), [["branches", "delete", child.id]]);
+  });
+}

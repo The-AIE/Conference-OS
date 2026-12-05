@@ -375,7 +375,7 @@ export async function runDrill(opts, deps = {}) {
       const createdReady = waitBranchReady(readyOptions, execFn, sleepFn);
       receipt.steps.push({ step: "create-ready", state: createdReady.current_state ?? createdReady.state });
       assertCreatedChild(createdReady, identity);
-      restorePitrBranch(
+      const restored = restorePitrBranch(
         {
           projectId: opts.projectId,
           nameOrId: branchRef,
@@ -384,6 +384,7 @@ export async function runDrill(opts, deps = {}) {
         },
         execFn,
       );
+      assertCreatedChild(restored, identity);
       receipt.steps.push({
         step: "restored",
         parentId: resolvedParent.id,
