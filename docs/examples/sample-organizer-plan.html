@@ -13,7 +13,7 @@
       npx tsx scripts/gen-sample-playbook.ts
 
   tests/unit/curated-project-template-catalog.test.ts fails if the two drift.
-  The parser (src/lib/ata-2027-plan-import-core.ts) reads one section element
+  The parser (src/lib/organizer-plan-import-core.ts) reads one section element
   per plan section, each with a .secno number, an h2 title and optional
   tables, and exactly one master-task section (number 14) whose rows are #,
   task, owner, gate, status pill and source (section reference). Keep markup

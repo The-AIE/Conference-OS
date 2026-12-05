@@ -4,17 +4,16 @@
  */
 
 /**
- * #444: QR / deep-link contact exchange for directory profiles.
- *
- * Opaque tokens (random, no PII) resolve to visibility-projected directory
- * cards. Tokens are event-scoped and regenerable without touching
- * AttendeeMessage history. Mutual connections (A→B and B→A) unlock
- * MUTUAL_ONLY contact policy for peer messaging.
+ * Resolve random, non-PII contact tokens to privacy-projected directory cards scoped to one event,
+ * allowing token regeneration without altering message history. Saved connections do not grant
+ * messaging access; the send path checks visibility, registration, and message history.
  */
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import { randomBytes } from 'node:crypto';
 import {
   projectPublicDirectoryCard,
+  directoryMessageExchangeSelect,
   type DirectoryProfileRecord,
   type DirectoryPublicCard,
   type RegistrationDirectorySource,
@@ -122,7 +121,7 @@ export type DirectoryConnectDb = {
   registration: {
     findFirst: (args: {
       where: Record<string, unknown>;
-      select?: Record<string, boolean>;
+      select?: Record<string, unknown>;
     }) => Promise<
       | (RegistrationDirectorySource & {
           status?: string;
@@ -231,7 +230,13 @@ export async function resolveDirectoryConnectToken(
     eventId: string;
     rawToken: string;
     viewerRegistrationId?: string | null;
-    viewerAreMutual?: boolean;
+    /**
+     * When false, skip profile lookup and card projection. Token validity
+     * and owner availability still run. Defaults to true so existing
+     * callers keep today's card. Anonymous and unregistered viewers pass
+     * false so no profile-derived card is resolved.
+     */
+    projectCard?: boolean;
   }
 ): Promise<ResolveConnectTokenResult> {
   if (!isDirectoryConnectTokenShape(args.rawToken)) {
@@ -263,23 +268,28 @@ export async function resolveDirectoryConnectToken(
     };
   }
 
+  const projectCard = args.projectCard !== false;
+
   const registration = await db.registration.findFirst({
     where: {
       id: tokenRow.registrationId,
       eventId: args.eventId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
-    select: {
-      id: true,
-      eventId: true,
-      firstName: true,
-      lastName: true,
-      organization: true,
-      jobTitle: true,
-      avatarUrl: true,
-      xHandle: true,
-      linkedinUrl: true,
-    },
+    select: projectCard
+      ? {
+          id: true,
+          eventId: true,
+          firstName: true,
+          lastName: true,
+          organization: true,
+          jobTitle: true,
+          avatarUrl: true,
+          xHandle: true,
+          linkedinUrl: true,
+          ...directoryMessageExchangeSelect(args.eventId, args.viewerRegistrationId),
+        }
+      : { id: true, eventId: true },
   });
 
   if (!registration) {
@@ -290,29 +300,24 @@ export async function resolveDirectoryConnectToken(
     };
   }
 
+  if (!projectCard) {
+    return {
+      ok: true,
+      eventId: args.eventId,
+      ownerRegistrationId: registration.id,
+      card: null,
+      profileVisible: false,
+    };
+  }
+
   const profile = await db.directoryProfile.findUnique({
     where: { registrationId: registration.id },
   });
 
-  let areMutual = args.viewerAreMutual === true;
-  if (
-    !areMutual &&
-    args.viewerRegistrationId &&
-    args.viewerRegistrationId !== registration.id
-  ) {
-    areMutual = await areMutualConnections(db, {
-      eventId: args.eventId,
-      aRegistrationId: args.viewerRegistrationId,
-      bRegistrationId: registration.id,
-    });
-  }
-
-  const card =
-    profile && profile.visible
-      ? projectPublicDirectoryCard(profile, registration, {
-          viewerAreMutual: areMutual,
-        })
-      : null;
+  // Connection state is not proof of a two-way message exchange.
+  const card = profile && profile.visible
+    ? projectPublicDirectoryCard(profile, registration)
+    : null;
 
   return {
     ok: true,

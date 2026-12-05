@@ -6,16 +6,13 @@
  */
 
 /**
- * MCP access page server actions (#24): the site-wide connector sign-in
- * lifetime, revoking one sign-in, and signing a person out everywhere.
- *
- * Every export runs requireAdminApi() first, the same guard as Users & roles,
- * and returns "Forbidden" before touching the database. Lifetime changes
- * apply to sign-ins minted afterwards; revocations apply on the next call.
+ * Require site-admin access and the action's admin authorization before changing connector
+ * sessions. Lifetime changes affect new sign-ins, while revocations take effect on the next call.
  */
 
 import { revalidatePath } from "next/cache";
 import { getCurrentUser, requireAdminApi } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import {
@@ -56,6 +53,11 @@ function plural(n: number, word: string): string {
 export async function saveMcpSignInLifetimeAction(input: {
   days: number | null;
 }): Promise<McpAccessActionResult> {
+  // requireAdminApi inside authorize() is not a recognized guard: it returns
+  // a response the caller can ignore. requireSiteAdmin is the site-admin gate
+  // the other organizer/admin actions use, and it runs before that helper.
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden;
   const actor = await authorize();
   if (!actor) return forbidden;
 
@@ -136,6 +138,8 @@ export async function saveMcpSignInLifetimeAction(input: {
 export async function revokeMcpConnectionAction(input: {
   id: string;
 }): Promise<McpAccessActionResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden;
   const actor = await authorize();
   if (!actor) return forbidden;
   const id = typeof input?.id === "string" ? input.id : "";
@@ -152,6 +156,8 @@ export async function revokeMcpConnectionAction(input: {
 export async function signOutMcpEverywhereAction(input: {
   userId: string;
 }): Promise<McpAccessActionResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden;
   const actor = await authorize();
   if (!actor) return forbidden;
   const userId = typeof input?.userId === "string" ? input.userId : "";

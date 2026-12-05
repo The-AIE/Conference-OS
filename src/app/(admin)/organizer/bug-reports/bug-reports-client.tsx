@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -30,6 +30,7 @@ import {
   sendBugReportToGitHubAction,
   updateBugReportStatusAction,
 } from './actions';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export type BugReportRow = {
   id: string;
@@ -155,16 +156,11 @@ export function BugReportsClient({
   const [expandedId, setExpandedId] = useState<string | null>(
     rows[0]?.id ?? null
   );
-  const [localRows, setLocalRows] = useState(rows);
+  const [localRows, setLocalRows] = useSyncedState(rows);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  // Keep list in sync when server revalidates.
-  useEffect(() => {
-    setLocalRows(rows);
-  }, [rows]);
-
-  // Status, source, and type are filtered/paginated on the server (#1073
-  // review + #292 type dimension): rows already reflect current filters.
+  // Use the returned rows directly because the server already filters and paginates by status,
+  // source, and type.
   const filtered = localRows;
 
   const buildHref = (next: {

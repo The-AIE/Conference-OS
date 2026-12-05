@@ -3,9 +3,17 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
+import type * as EventMemberModule from '@/lib/event-member';
 import { describe, expect, it, vi } from 'vitest';
+import { getEventMemberAccess } from '@/lib/event-member';
+
+vi.mock('@/lib/event-member', async (importOriginal) => ({
+  ...await importOriginal<typeof EventMemberModule>(),
+  getEventMemberAccess: vi.fn(async () => null),
+}));
 import {
-  browsePublicDirectory,
+  browseDirectory,
   cardMatchesDirectoryQuery,
   filterDirectoryCards,
   normalizeDirectoryQuery,
@@ -175,7 +183,7 @@ describe('sanitizeCardForClient', () => {
   });
 });
 
-describe('browsePublicDirectory', () => {
+describe('browseDirectory', () => {
   it('lists only visible projected cards and filters server-side', async () => {
     const findMany = vi.fn(async () => [
       {
@@ -228,10 +236,11 @@ describe('browsePublicDirectory', () => {
         findMany,
         upsert: vi.fn(),
       },
-      registration: { findFirst: vi.fn() },
+      registration: { findFirst: vi.fn(async () => registration) },
     };
 
-    const all = await browsePublicDirectory('evt_1', db, { q: '' });
+    const viewer = { subjectId: 'user_viewer' };
+    const all = await browseDirectory('evt_1', db, { q: '', viewer });
     expect(all.totalVisible).toBe(2);
     expect(all.cards).toHaveLength(2);
     expect(all.cards.map((c) => c.displayName)).toEqual([
@@ -239,11 +248,42 @@ describe('browsePublicDirectory', () => {
       'Grace Hopper',
     ]);
 
-    const navy = await browsePublicDirectory('evt_1', db, { q: 'navy' });
+    const navy = await browseDirectory('evt_1', db, { q: 'navy', viewer });
     expect(navy.totalVisible).toBe(2);
     expect(navy.cards).toHaveLength(1);
     expect(navy.cards[0].displayName).toBe('Grace Hopper');
     expect(JSON.stringify(navy.cards)).not.toMatch(/email|phone/i);
+    expect(findMany).toHaveBeenCalled();
+  });
+
+  it('returns no cards and totalVisible 0 without a viewer subject', async () => {
+    const findMany = vi.fn(async () => [
+      {
+        ...makeProfile({ visible: true, registrationId: 'reg_1' }),
+        registration: { ...registration, id: 'reg_1' },
+      },
+    ]);
+    const db: DirectoryProfileDb = {
+      directoryProfile: {
+        findUnique: vi.fn(),
+        findMany,
+        upsert: vi.fn(),
+      },
+      registration: { findFirst: vi.fn() },
+    };
+
+    const emptyViewer = await browseDirectory('evt_1', db, {
+      q: '',
+      viewer: null,
+    });
+    expect(emptyViewer).toEqual({ cards: [], totalVisible: 0, query: '' });
+
+    const blankSubject = await browseDirectory('evt_1', db, {
+      q: 'navy',
+      viewer: { subjectId: '' },
+    });
+    expect(blankSubject).toEqual({ cards: [], totalVisible: 0, query: 'navy' });
+    expect(findMany).not.toHaveBeenCalled();
   });
 });
 
@@ -258,5 +298,75 @@ describe('feature flag still gates browse', () => {
         ATTENDEE_DIRECTORY_FLAG
       )
     ).toBe(true);
+  });
+});
+
+
+describe('directory eligibility (#530)', () => {
+  it.each(['missing', 'PENDING', 'CANCELLED', 'REFUNDED', 'other-event', 'transferred-away'])(
+    'denies a %s viewer without loading cards', async (state) => {
+      const findMany = vi.fn(async () => [{ ...makeProfile(), registration }]);
+      const eligible = { ...registration, clerkUserId: 'viewer', status: 'CONFIRMED' };
+      const row = state === 'missing' ? null : {
+        ...eligible,
+        ...(state === 'other-event' ? { eventId: 'elsewhere' } : {}),
+        ...(state === 'transferred-away' ? { clerkUserId: 'new-holder' } : {}),
+        ...(['PENDING', 'CANCELLED', 'REFUNDED'].includes(state) ? { status: state } : {}),
+      };
+      const db: DirectoryProfileDb = {
+        directoryProfile: { findUnique: vi.fn(), upsert: vi.fn(), findMany },
+        registration: { findFirst: vi.fn(async ({ where }) =>
+          row && matchesRegistrationWhere(row, where) ? row : null) },
+      };
+      expect(await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } }))
+        .toEqual({ cards: [], totalVisible: 0, query: '' });
+      expect(findMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('allows event management staff without a registration', async () => {
+    vi.mocked(getEventMemberAccess).mockResolvedValueOnce({
+      kind: 'member', clerkUserId: 'staff', eventMemberRole: 'ADMIN', memberId: 'member',
+    });
+    const db: DirectoryProfileDb = {
+      directoryProfile: { findUnique: vi.fn(), upsert: vi.fn(), findMany: vi.fn(async () => [{ ...makeProfile(), registration }]) },
+      registration: { findFirst: vi.fn(async () => null) },
+    };
+    expect((await browseDirectory('evt_1', db, { viewer: { subjectId: 'staff' } })).cards).toHaveLength(1);
+    expect(getEventMemberAccess).toHaveBeenCalledWith('evt_1');
+  });
+});
+
+
+it('shows MUTUAL_ONLY contact access only after a two-way exchange for the viewer (#530)', async () => {
+  const db: DirectoryProfileDb = {
+    registration: { findFirst: vi.fn(async () => ({ ...registration, id: 'viewer-registration' })) },
+    directoryProfile: {
+      findUnique: vi.fn(), upsert: vi.fn(),
+      findMany: vi.fn(async ({ include }) => {
+        const select = (include?.registration as { select?: Record<string, unknown> })?.select;
+        const history = select?.messagesSent && select?.messagesReceived
+          ? { messagesSent: [{ id: 'sent' }], messagesReceived: [{ id: 'received' }] } : {};
+        return [{ ...makeProfile({ contactPolicy: 'MUTUAL_ONLY' }), registration: { ...registration, ...history } }];
+      }),
+    },
+  };
+  const result = await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } });
+  expect(result.cards[0]?.contactAllowed).toBe(true);
+});
+
+describe('active attendee browse matrix (#530)', () => {
+  it.each(Object.entries(attendeeStatusCases))('%s browse eligibility is %s', async (status, allowed) => {
+    const row = { ...registration, clerkUserId: 'viewer', status };
+    const db: DirectoryProfileDb = {
+      registration: { findFirst: vi.fn(async ({ where }) => matchesRegistrationWhere(row, where) ? row : null) },
+      directoryProfile: {
+        findUnique: vi.fn(), upsert: vi.fn(),
+        findMany: vi.fn(async () => [{ ...makeProfile(), registration }]),
+      },
+    };
+    const result = await browseDirectory('evt_1', db, { viewer: { subjectId: 'viewer' } });
+    expect(result.cards.map(card => card.profileId)).toEqual(allowed ? ['dp_1'] : []);
+    expect(result.totalVisible).toBe(allowed ? 1 : 0);
   });
 });

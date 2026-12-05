@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
   fileCreate: vi.fn(),
@@ -18,6 +19,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -66,7 +73,52 @@ describe('press-kit organizer actions (#793)', () => {
     await expect(
       updatePressKitBoilerplate('test-conf', 'hello')
     ).resolves.toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not add a file when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('redirect unauthorized'));
+    await expect(
+      addMediaResourceFile('test-conf', {
+        url: 'https://cdn.example/fact-sheet.pdf',
+        filename: 'fact-sheet.pdf',
+        kind: 'fact_sheet',
+      })
+    ).resolves.toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
+    expect(mocks.fileCreate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not publish a file when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('redirect unauthorized'));
+    await expect(
+      setMediaResourceFilePublished('test-conf', 'file_1', false)
+    ).resolves.toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
+    expect(mocks.fileUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not delete a file when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('redirect unauthorized'));
+    await expect(deleteMediaResourceFile('test-conf', 'file_1')).resolves.toEqual({
+      success: false,
+      error: 'Unauthorized',
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
+    expect(mocks.fileDeleteMany).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
   it('saves boilerplate text', async () => {
@@ -76,6 +128,9 @@ describe('press-kit organizer actions (#793)', () => {
       '  Press boilerplate.  '
     );
     expect(result).toEqual({ success: true });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
     expect(mocks.eventUpdate).toHaveBeenCalledWith({
       where: { id: 'evt_1' },
       data: { pressKitBoilerplate: 'Press boilerplate.' },

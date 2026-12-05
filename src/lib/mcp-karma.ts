@@ -4,11 +4,8 @@
  */
 
 /**
- * MCP karma activity tools (#1066).
- *
- * list_ / create_ / update_karma_activity let an agent define a full
- * community-action set for a tenant. Write tools are system-tier (catalog
- * is site-wide) and audited like create_event.
+ * Require system-tier authority and audit writes to the sitewide karma activity catalog, as for
+ * create_event.
  */
 
 import { Prisma, type KarmaFulfillment } from '@prisma/client';

@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { isProductionAuthEnvironment } from "@/lib/clerk-production-keys";
 import { isTestModeFeatureEnabled, TEST_PERSONAS } from "@/lib/test-mode";
 import {
@@ -21,17 +21,12 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for admin-only Test Mode (#742).
- *
- * `requireAdmin()` — not `requireAuthorized()` — on purpose: this page must
- * stay reachable to the real admin even while Test Mode is active. Test
- * Mode never overrides `requireAdmin()`/`getCurrentUser()`, only the
- * dedicated `getCurrentUserOrTestIdentity()` used by the four wired form
- * actions (registration, CFP, sponsor dashboard, volunteer signup) — see
- * `src/lib/test-mode-server.ts`'s module docstring.
+ * Use requireSiteAdmin so the real administrator retains access while Test Mode is active. Only
+ * getCurrentUserOrTestIdentity supplies the form-action override described in
+ * src/lib/test-mode-server.ts; the normal admin and current-user checks remain authoritative.
  */
 export default async function AdminTestModePage() {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   const enabled = isTestModeFeatureEnabled(isProductionAuthEnvironment());
   const store = await cookies();

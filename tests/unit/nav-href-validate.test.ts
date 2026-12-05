@@ -193,14 +193,14 @@ describe('validateExternalHref', () => {
   });
 
   it('rejects mailto (https only)', () => {
-    expect(validateExternalHref('mailto:info@allthingsai.org').ok).toBe(false);
+    expect(validateExternalHref('mailto:info@example.org').ok).toBe(false);
   });
 });
 
 describe('validateMailtoHref', () => {
   it('accepts an address and an optional query', () => {
-    expect(validateMailtoHref('mailto:info@allthingsai.org').ok).toBe(true);
-    expect(validateMailtoHref('mailto:info@allthingsai.org?subject=Hello').ok).toBe(true);
+    expect(validateMailtoHref('mailto:info@example.org').ok).toBe(true);
+    expect(validateMailtoHref('mailto:info@example.org?subject=Hello').ok).toBe(true);
   });
 
   it('rejects a missing address', () => {
@@ -227,11 +227,11 @@ describe('validateNavHref', () => {
   });
 
   it('accepts same-tab https and mailto, and still rejects http (#2282)', () => {
-    expect(validateNavHref('SITE', 'https://allthingsai.org/meetups', false).ok).toBe(true);
-    expect(validateNavHref('SITE', 'mailto:info@allthingsai.org', false).ok).toBe(true);
-    expect(validateNavHref('SITE', 'mailto:info@allthingsai.org', true).ok).toBe(true);
-    expect(validateNavHref('SITE', 'http://allthingsai.org/meetups', false).ok).toBe(false);
-    expect(validateNavHref('SITE', 'http://allthingsai.org/meetups', true).ok).toBe(false);
+    expect(validateNavHref('SITE', 'https://example.org/meetups', false).ok).toBe(true);
+    expect(validateNavHref('SITE', 'mailto:info@example.org', false).ok).toBe(true);
+    expect(validateNavHref('SITE', 'mailto:info@example.org', true).ok).toBe(true);
+    expect(validateNavHref('SITE', 'http://example.org/meetups', false).ok).toBe(false);
+    expect(validateNavHref('SITE', 'http://example.org/meetups', true).ok).toBe(false);
     expect(validateNavHref('SITE', 'javascript:alert(1)', false).ok).toBe(false);
   });
 

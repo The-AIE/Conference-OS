@@ -1,8 +1,8 @@
 # Runbook: MCP synthetic monitoring + alerting
 
-**Issues:** [#1265](https://github.com/The-AIE/conference-os/issues/1265),
-[#1264](https://github.com/The-AIE/conference-os/issues/1264),
-[#1257](https://github.com/The-AIE/conference-os/issues/1257)  
+**Issues:** #1265,
+#1264,
+#1257  
 **Audience:** Mark / operators during event week  
 **Related:** [error-tracking.md](./error-tracking.md), [uptime-status.md](./uptime-status.md),
 [production-setup.md](./production-setup.md), [docs/MCP-RBAC.md](../MCP-RBAC.md)

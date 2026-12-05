@@ -5,16 +5,9 @@
  */
 
 /*
- * NightSkyCanvas: the "A sky that keeps drawing itself" hero background —
- * a Canvas 2D night sky with a drifting light-blue nebula, a twinkling
- * star field, and constellations that trace themselves star-to-star with
- * a glowing dot, then settle and dim while the next one draws.
- *
- * Ported from Mark's approved artifact prototype (#705). Vanilla Canvas 2D,
- * no dependencies. Fills its nearest `relative` ancestor. Star placement is
- * seeded so a given `seed` renders the same sky every visit. The animation
- * loop only runs while the canvas is on screen, and prefers-reduced-motion
- * gets a single static frame instead of a loop.
+ * Draw a seeded Canvas 2D sky with nebula, stars, and tracing constellations inside the nearest
+ * positioned ancestor. Run animation only while visible and render one static frame for reduced
+ * motion.
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';

@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
 import { WebinarProvider, VirtualSessionStatus } from '@prisma/client';
 import {
   normalizeOptionalHttpUrl,
@@ -108,7 +108,7 @@ export async function createVirtualSession(
   data: CreateVirtualSessionData
 ) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
     const validatedUrls = {
       joinUrl: normalizeOptionalHttpUrl(data.joinUrl, {
@@ -180,7 +180,7 @@ export async function updateVirtualSession(
   data: UpdateVirtualSessionData
 ) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const validatedUrls = {
       ...(data.joinUrl !== undefined && {
@@ -255,7 +255,7 @@ export async function updateVirtualSessionStatus(
   status: VirtualSessionStatus
 ) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const virtualSession = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },
@@ -311,7 +311,7 @@ export async function updateVirtualSessionStatus(
 
 export async function getVirtualRegistrations(virtualSessionId: string) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const registrations = await prisma.virtualRegistration.findMany({
       where: { virtualSessionId },
@@ -342,7 +342,7 @@ export async function recordAttendance(
   data: VirtualRegistrationData
 ) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     // Check if registration already exists
     const existingReg = await prisma.virtualRegistration.findFirst({
@@ -385,7 +385,7 @@ export async function recordAttendance(
       },
     });
 
-    // #788: native organizer-recorded webinar registration → activity feed.
+    // Record organizer-created webinar registrations in the activity feed.
     const vs = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },
       select: {
@@ -423,7 +423,7 @@ export async function recordAttendance(
 
 export async function deleteVirtualSession(virtualSessionId: string) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const virtualSession = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },
@@ -447,9 +447,7 @@ export async function deleteVirtualSession(virtualSessionId: string) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Beehiiv webinar create / link (#468)
-// ---------------------------------------------------------------------------
+// Create or link Beehiiv webinars through the configured provider.
 
 /**
  * Passive Beehiiv webinars status for the organizer virtual UI.
@@ -458,7 +456,7 @@ export async function deleteVirtualSession(virtualSessionId: string) {
 export async function getBeehiivWebinarUiStatus(
   eventSlug: string,
 ): Promise<BeehiivWebinarUiStatus> {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
   const slug = eventSlug?.trim() || '';
   return {
     connectionStatus: getBeehiivWebinarsEnvStatus(),
@@ -484,7 +482,7 @@ export async function createBeehiivWebinarForSession(
   sessionId: string,
 ): Promise<BeehiivMapActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
     const session = await prisma.session.findUnique({
       where: { id: sessionId },
@@ -566,7 +564,7 @@ export async function linkBeehiivWebinarToSession(
   webinarId: string,
 ): Promise<BeehiivMapActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
     const id = webinarId?.trim();
     if (!id) {
@@ -680,7 +678,7 @@ export async function listBeehiivWebinarsForPicker(): Promise<
     }
 > {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const client = createBeehiivWebinarsClient();
     const result = await client.listWebinars({ limit: 50 });
 
@@ -734,16 +732,15 @@ function validateBeehiivFieldUrls(
 }
 
 /**
- * #786: event-level link-only mode (default ON). Stores on Event.features —
- * no schema change. When enabled, the public virtual page is a single
- * external CTA (no in-app player or registration form).
+ * Store event-level link-only mode in Event.features, enabled by default. In this mode the public
+ * virtual page shows a single external CTA without an in-app player or registration form.
  */
 export async function setVirtualLinkOnlyMode(
   eventId: string,
   enabled: boolean
 ): Promise<{ success: true; linkOnly: boolean } | { success: false; error: string }> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
 
     const event = await prisma.event.findUnique({
       where: { id: eventId },

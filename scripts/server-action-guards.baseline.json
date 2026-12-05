@@ -1,0 +1,4 @@
+{
+  "description": "Known server-action guard violations for The-AIE/Conference-OS#355. The check fails when a violation is missing from this list and when an entry is no longer a violation. Shrink the list by fixing the action. Do not add an entry to silence a new violation.",
+  "entries": []
+}

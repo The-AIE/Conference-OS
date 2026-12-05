@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   virtualRegistrationFindFirst: vi.fn(),
   virtualRegistrationCreate: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
+  eventSponsorFindFirst: vi.fn(),
+  requireAuthOrDemoEventSponsor: vi.fn(),
+  sponsorForUser: vi.fn(),
   eventEarlyAccessEmails: vi.fn(),
   sessionReviewCreate: vi.fn(),
   // Auth
@@ -30,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   requireRole: vi.fn(),
   // Email
   sendEmail: vi.fn(),
+  setBenefitStatus: vi.fn(),
   // Slack
   notifySlackCfpSubmission: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
@@ -70,6 +74,7 @@ vi.mock('@/lib/db', () => ({
     },
     eventSponsor: {
       findUnique: mocks.eventSponsorFindUnique,
+      findFirst: mocks.eventSponsorFindFirst,
     },
     sessionReview: {
       create: mocks.sessionReviewCreate,
@@ -84,6 +89,11 @@ vi.mock('@/lib/auth', () => ({
   getCurrentUser: mocks.getCurrentUser,
   requireAdmin: mocks.requireAdmin,
   requireRole: mocks.requireRole,
+  requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
+}));
+
+vi.mock('@/lib/test-mode-server', () => ({
+  getCurrentUserOrTestIdentity: mocks.getCurrentUser,
 }));
 
 vi.mock('next/cache', () => ({
@@ -154,8 +164,8 @@ vi.mock('@/lib/ticket-transfer', () => ({
   validateTransferIdentity: vi.fn().mockResolvedValue({ ok: true }),
 }));
 vi.mock('@/lib/services/sponsorship', () => ({
-  sponsorForUser: vi.fn(),
-  setBenefitStatus: vi.fn(),
+  sponsorForUser: mocks.sponsorForUser,
+  setBenefitStatus: mocks.setBenefitStatus,
   holdBooth: vi.fn(),
 }));
 vi.mock('nanoid', () => ({
@@ -189,6 +199,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.eventFindUnique.mockImplementation(mockEventFindUnique() as never);
   mocks.getCurrentUser.mockResolvedValue(null);
+  mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({
+    mode: 'user',
+    readOnly: false,
+    userId: 'user-1',
+  });
+  mocks.sponsorForUser.mockResolvedValue(null);
+  mocks.setBenefitStatus.mockResolvedValue(undefined);
   mocks.requireAdmin.mockResolvedValue('admin-id');
   mocks.requireRole.mockResolvedValue('reviewer-id');
   mocks.sendEmail.mockResolvedValue({ success: true });
@@ -379,6 +396,7 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
       email: 'jane@example.com',
       phone: '+1234567890',
       organization: 'Org',
+      homeState: 'NC',
       category: 'STUDENT',
       careerSituation: 'Transition',
       whyAttending: 'Learn',
@@ -403,6 +421,7 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
       email: 'jane@example.com',
       phone: '+1234567890',
       organization: 'Org',
+      homeState: 'NC',
       category: 'STUDENT',
       careerSituation: 'Transition',
       whyAttending: 'Learn',
@@ -424,6 +443,7 @@ describe('Demo Mode Guard — wired into submitScholarshipApplication', () => {
       email: 'jane@example.com',
       phone: '+1234567890',
       organization: 'Org',
+      homeState: 'NC',
       category: 'STUDENT',
       careerSituation: 'A'.repeat(50),
       whyAttending: 'B'.repeat(50),
@@ -476,8 +496,13 @@ describe('Demo Mode Guard — wired into registerForVirtualSession', () => {
 
 describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
   it('rejects sponsor mutations on a demo-enabled event for non-admin', async () => {
-    mocks.getCurrentUser.mockResolvedValueOnce({ id: 'user-1', email: 'user@test.com', role: 'attendee' });
-    mocks.eventSponsorFindUnique.mockResolvedValueOnce({
+    mocks.getCurrentUser.mockResolvedValueOnce({
+      id: 'user-1',
+      email: 'user@test.com',
+      role: 'attendee',
+    });
+    mocks.sponsorForUser.mockResolvedValueOnce({ id: 'sp-1' });
+    mocks.eventSponsorFindFirst.mockResolvedValueOnce({
       id: 'es-1',
       sponsorId: 'sp-1',
       event: { id: DEMO_EVENT_ID, slug: DEMO_SLUG },
@@ -488,10 +513,15 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
     const result = await toggleBenefitAction('es-1', 'ben-1', true);
     expect(result.success).toBe(false);
     expect(result.error).toContain('Demo Mode');
+    expect(mocks.setBenefitStatus).not.toHaveBeenCalled();
   });
 
   it('allows admin to mutate on a demo-enabled event (admin is managing, not demoing)', async () => {
-    mocks.getCurrentUser.mockResolvedValueOnce({ id: 'admin-1', email: 'admin@test.com', role: 'admin' });
+    mocks.getCurrentUser.mockResolvedValueOnce({
+      id: 'admin-1',
+      email: 'admin@test.com',
+      role: 'admin',
+    });
     mocks.eventSponsorFindUnique.mockResolvedValueOnce({
       id: 'es-1',
       sponsorId: 'sp-1',
@@ -501,8 +531,14 @@ describe('Demo Mode Guard — wired into sponsor actions (authorize)', () => {
       '../../src/app/(public)/sponsor/[eventSponsorId]/actions'
     );
     const result = await toggleBenefitAction('es-1', 'ben-1', true);
-    // Admin should NOT be rejected by demo guard
-    expect(result.error === undefined || !result.error?.includes('Demo Mode')).toBe(true);
+    expect(result).toEqual({ success: true });
+    expect(mocks.setBenefitStatus).toHaveBeenCalledWith({
+      eventId: DEMO_EVENT_ID,
+      eventSponsorId: 'es-1',
+      benefitId: 'ben-1',
+      completed: true,
+      byUserId: 'admin-1',
+    });
   });
 });
 

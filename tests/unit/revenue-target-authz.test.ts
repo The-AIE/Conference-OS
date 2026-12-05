@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   getCurrentUser: vi.fn(),
   findUniqueEvent: vi.fn(),
   findFirstTicketType: vi.fn(),
@@ -16,6 +17,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   getCurrentUser: mocks.getCurrentUser,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -49,6 +56,9 @@ describe('setRevenueTargetAction event-scoped authorization (#261)', () => {
     );
 
     expect(res.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_SPOOFED',
+    });
     expect(mocks.setRevenueTarget).not.toHaveBeenCalled();
   });
 
@@ -65,6 +75,9 @@ describe('setRevenueTargetAction event-scoped authorization (#261)', () => {
     );
 
     expect(res.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_A',
+    });
     expect(mocks.setRevenueTarget).toHaveBeenCalledWith(
       'event_A',
       'sponsorship',
@@ -87,6 +100,23 @@ describe('setRevenueTargetAction event-scoped authorization (#261)', () => {
     );
 
     expect(res.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_A',
+    });
+    expect(mocks.setRevenueTarget).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+
+    const res = await setRevenueTargetAction('event-a', 'event_A', 'sponsorship', 100000);
+
+    expect(res).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_A',
+    });
+    expect(mocks.findUniqueEvent).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
     expect(mocks.setRevenueTarget).not.toHaveBeenCalled();
   });
 });

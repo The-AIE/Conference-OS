@@ -81,6 +81,7 @@ async function resolvePreferenceIdentity(input: {
   };
 }
 
+// server-action-guard: public — /preferences calls assertPublicActionRateLimit public:preferences-save and assertNotBot before a signed-in email or verifyPreferenceToken
 export async function saveCommPreferencesAction(input: {
   email?: string;
   token?: string;

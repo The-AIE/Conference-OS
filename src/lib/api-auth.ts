@@ -16,19 +16,23 @@ import {
 const API_KEY_PATTERN = /^cos_[0-9a-f]{48}$/;
 const API_KEY_PREFIX_LENGTH = 12;
 
-export type ApiScope =
-  | "events:read" | "events:write"
-  | "registrations:read" | "registrations:write"
-  | "scholarships:read" | "scholarships:write"
-  | "cfp:read" | "cfp:write"
-  | "sessions:read" | "sessions:write"
-  | "rooms:read" | "rooms:write"
-  | "sponsors:read" | "sponsors:write"
-  | "comms:read" | "comms:write"
-  | "reports:read"
-  | "faq:read" | "faq:write"
-  | "checkin:write"
-  | "mcp";
+/** Runtime list and type share one source so key minting rejects unknown scopes. */
+export const API_SCOPES = [
+  "events:read", "events:write",
+  "registrations:read", "registrations:write",
+  "scholarships:read", "scholarships:write",
+  "cfp:read", "cfp:write",
+  "sessions:read", "sessions:write",
+  "rooms:read", "rooms:write",
+  "sponsors:read", "sponsors:write",
+  "comms:read", "comms:write",
+  "reports:read",
+  "faq:read", "faq:write",
+  "checkin:write", "mcp",
+  // Existing opt-in MCP tool scopes; ordinary role defaults do not grant these.
+  "expenses:write", "legal:write", "homepage:write",
+] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
 
 export interface ApiAuthResult {
   keyId: string;
@@ -36,15 +40,15 @@ export interface ApiAuthResult {
   scopes: string[];
   /** MCP role carried by this key (null = read-only). */
   mcpRole: McpRole | null;
-  /** Key name; connector sign-ins share MCP_OAUTH_KEY_NAME_PREFIX (#24). */
+  /** Name API keys consistently; connector sign-ins use MCP_OAUTH_KEY_NAME_PREFIX. */
   name?: string;
   /** Who minted the key; the signed-in person for connector sign-ins. */
   createdBy?: string;
 }
 
 /**
- * #688: throttle failed API-key attempts per client IP (credential stuffing).
- * Fail closed on limiter backend errors. Does not consume budget on success.
+ * Throttle failed API-key attempts by client IP and fail closed on limiter errors to resist
+ * credential stuffing. Successful authentication does not consume this failure budget.
  */
 async function assertApiKeyFailureBudget(
   request: NextRequest
@@ -166,12 +170,3 @@ export function apiError(
   );
 }
 
-export function paginationParams(request: NextRequest) {
-  const url = new URL(request.url);
-  const page = Math.max(1, parseInt(url.searchParams.get("page") || "1"));
-  const perPage = Math.min(100, Math.max(1, parseInt(url.searchParams.get("perPage") || "50")));
-  const sortBy = url.searchParams.get("sortBy") || "createdAt";
-  const sortDir = (url.searchParams.get("sortDir") || "desc") as "asc" | "desc";
-
-  return { page, perPage, skip: (page - 1) * perPage, sortBy, sortDir };
-}

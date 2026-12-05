@@ -132,6 +132,8 @@ describe("listMcpCapabilities", () => {
       expect.arrayContaining([
         "update_speaker",
         "set_cfp_status",
+        "create_speaker",
+        "unlink_speaker_from_session",
         "update_event",
         "create_session",
         "update_session",
@@ -154,7 +156,7 @@ describe("listMcpCapabilities", () => {
   it("speaker-tier CFP tools declare eventId so system-wide keys can discover it (#2116)", () => {
     // authorizeToolCall rejects a system-wide key on speaker/event-tier tools
     // without an explicit eventId, so the schema must advertise the parameter.
-    for (const name of ["list_cfp_submissions", "set_cfp_status"]) {
+    for (const name of ["list_cfp_submissions", "set_cfp_status", "create_speaker", "unlink_speaker_from_session"]) {
       const tool = MCP_TOOLS.find((t) => t.name === name);
       expect(tool, name).toBeDefined();
       const props = tool!.inputSchema.properties as Record<string, { description?: string }>;

@@ -1,4 +1,9 @@
 import { createPrismaClient } from "@/lib/prisma-factory";
+import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from "@/lib/disposable-database-stamp";
 import { makeSeedBatch } from "./seed-batch";
 /**
  * Copyright (c) 2026 Mark R. Hinkle
@@ -94,11 +99,12 @@ export function assertNotProductionDatabase(
       host = "(unparseable)";
     }
     console.error(
-      "\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host " +
-        `(${host}).\n` +
+      "\n🛑 Refusing to seed: DATABASE_URL is a production host or a host this\n" +
+        `   script cannot prove is disposable (${host}).\n` +
         "   This script deletes demo-event children. Point DATABASE_URL at a\n" +
         "   dev/staging branch instead, or set SEED_FORCE=1 to override (only\n" +
-        "   ever do this deliberately, never as a habit).\n"
+        "   ever do this deliberately, never as a habit).\n" +
+        `   ${DISPOSABLE_STAMP_HINT}\n`
     );
     exitFn(1);
   }
@@ -688,20 +694,31 @@ export async function clearDemoEventChildren(
 
 async function resolveDemoVenue(prisma: PrismaClient) {
   const existing = await prisma.venue.findFirst({
-    where: { name: DEMO_VENUE_NAME },
+    where: { name: DEMO_VENUE_NAME, wifiNetwork: "ConferenceOS-Demo",
+      // Require a seed-stamped owner; exclude other events, room references, and layouts.
+      events: { some: { slug: DEMO_EVENT_SLUG, seedBatch: { startsWith: "seed-demo:" } }, every: { slug: DEMO_EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { every: {
+        sessions: { every: { event: { slug: DEMO_EVENT_SLUG } } },
+        tracks: { every: { event: { slug: DEMO_EVENT_SLUG } } },
+      } },
+    },
     select: { id: true, name: true },
   });
   if (existing) {
     console.log(`   reusing venue: ${existing.name} (${existing.id})`);
-    return existing;
+    return prisma.venue.update({
+      where: { id: existing.id },
+      data: { state: "EX", zip: "00000" },
+      select: { id: true, name: true },
+    });
   }
   const created = await prisma.venue.create({
     data: {
       name: DEMO_VENUE_NAME,
       address: "100 Demo Way",
       city: "Demo City",
-      state: "NC",
-      zip: "27601",
+      state: "EX",
+      zip: "00000",
       country: "US",
       parkingInfo: "Demo parking — fictional venue for ConferenceOS seed data.",
       accessibilityInfo: "Fully accessible demo venue.",
@@ -1253,8 +1270,6 @@ export async function seedDemoDataset(prisma: PrismaClient): Promise<{
 // ─── CLI entry ─────────────────────────────────────────────
 
 async function main() {
-  assertNotProductionDatabase();
-
   if (!process.env.DATABASE_URL) {
     console.error(
       "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
@@ -1263,6 +1278,20 @@ async function main() {
   }
 
   const prisma = createPrismaClient();
+  // #45: a database stamped disposable through this same connection
+  // target may be seeded; a stamp never unlocks a known production host.
+  if (
+    !(
+      isForbiddenProductionHost(process.env.DATABASE_URL, process.env.SEED_FORCE) &&
+      (await overriddenByDisposableStamp(
+        process.env.DATABASE_URL,
+        prisma as unknown as DisposableStampClient,
+        console.log
+      ))
+    )
+  ) {
+    assertNotProductionDatabase();
+  }
   try {
     await seedDemoDataset(prisma);
   } finally {

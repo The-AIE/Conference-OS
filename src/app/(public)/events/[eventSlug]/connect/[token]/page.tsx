@@ -5,6 +5,7 @@
 
 export const dynamic = 'force-dynamic';
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentSubject, IdentityUnknownError } from '@/lib/auth';
@@ -51,7 +52,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
     notFound();
   }
 
-  // Feature flag gates the entire connect surface (#444 / #442).
+  // Gate the entire attendee connect surface on the directory feature flag.
   if (!isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG)) {
     notFound();
   }
@@ -79,7 +80,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
       where: {
         eventId: event.id,
         clerkUserId: userId,
-        status: 'CONFIRMED',
+        status: { in: ACTIVE_ATTENDEE_STATUSES },
       },
       select: { id: true },
       orderBy: { createdAt: 'desc' },
@@ -87,10 +88,12 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
     viewerRegistrationId = reg?.id ?? null;
   }
 
+  const projectCard = Boolean(viewerRegistrationId);
   const resolved = await resolveDirectoryConnectToken(db, {
     eventId: event.id,
     rawToken: token,
     viewerRegistrationId,
+    projectCard,
   });
 
   if (!resolved.ok) {
@@ -159,7 +162,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
       isSelf,
       alreadyConnected,
       mutual,
-      contactAllowed: resolved.card?.contactAllowed === true || mutual,
+      contactAllowed: resolved.card?.contactAllowed === true,
       messageUrl: `/events/${event.slug}/me/messages?to=${encodeURIComponent(resolved.ownerRegistrationId)}`,
     };
   }
@@ -189,9 +192,15 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
           eventSlug={event.slug}
           eventName={event.name}
           token={token}
-          ownerRegistrationId={resolved.ownerRegistrationId}
-          card={resolved.card}
-          profileVisible={resolved.profileVisible}
+          ownerRegistrationId={
+            viewer.kind === 'registered'
+              ? resolved.ownerRegistrationId
+              : undefined
+          }
+          card={viewer.kind === 'registered' ? resolved.card : null}
+          profileVisible={
+            viewer.kind === 'registered' ? resolved.profileVisible : undefined
+          }
           viewer={viewer}
         />
       </div>

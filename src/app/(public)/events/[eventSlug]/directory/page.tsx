@@ -4,11 +4,14 @@
  */
 export const dynamic = 'force-dynamic';
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getCurrentUser } from '@/lib/auth';
+import { eventMemberAllows, getEventMemberAccess } from '@/lib/event-member';
+import { requireAuth } from '@/lib/auth';
 import {
-  browsePublicDirectory,
+  browseDirectory,
+  normalizeDirectoryQuery,
   sanitizeCardForClient,
 } from '@/lib/directory';
 import type { DirectoryProfileDb } from '@/lib/directory-profile';
@@ -72,34 +75,40 @@ export default async function AttendeeDirectoryBrowsePage({
     notFound();
   }
 
+  const query = normalizeDirectoryQuery(q);
+  const returnPath = query
+    ? `/events/${event.slug}/directory?q=${encodeURIComponent(query)}`
+    : `/events/${event.slug}/directory`;
+  const viewerSubjectId = await requireAuth(returnPath);
+
+  const registration = await prisma.registration.findFirst({
+    where: {
+      eventId: event.id,
+      clerkUserId: viewerSubjectId,
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
+    },
+    select: { id: true },
+  });
+  const viewerIsRegistrant = Boolean(registration);
+
+  if (!registration) {
+    const access = await getEventMemberAccess(event.id);
+    if (
+      access?.clerkUserId !== viewerSubjectId ||
+      !eventMemberAllows(access, 'event:manage')
+    ) {
+      notFound();
+    }
+  }
+
   const db = prisma as unknown as DirectoryProfileDb;
-  const { cards, totalVisible, query } = await browsePublicDirectory(
+  const { cards, totalVisible, query: normalizedQuery } = await browseDirectory(
     event.id,
     db,
-    { q }
+    { q: query, viewer: { subjectId: viewerSubjectId } }
   );
 
   const safeCards = cards.map(sanitizeCardForClient);
-
-  // Optional: if the viewer is a confirmed registrant, surface settings CTA
-  // more prominently (still public browse; settings always linked in empty state).
-  let viewerIsRegistrant = false;
-  try {
-    const user = await getCurrentUser();
-    if (user?.id) {
-      const registration = await prisma.registration.findFirst({
-        where: {
-          eventId: event.id,
-          clerkUserId: user.id,
-          status: 'CONFIRMED',
-        },
-        select: { id: true },
-      });
-      viewerIsRegistrant = Boolean(registration);
-    }
-  } catch {
-    viewerIsRegistrant = false;
-  }
 
   const settingsHref = `/events/${eventSlug}/me/directory`;
   const scheduleHref = `/events/${eventSlug}/schedule`;
@@ -148,7 +157,7 @@ export default async function AttendeeDirectoryBrowsePage({
           eventName={event.name}
           cards={safeCards}
           totalVisible={totalVisible}
-          initialQuery={query}
+          initialQuery={normalizedQuery}
           settingsHref={settingsHref}
           viewerIsRegistrant={viewerIsRegistrant}
         />

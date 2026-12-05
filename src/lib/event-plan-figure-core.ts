@@ -4,14 +4,9 @@
  */
 
 /**
- * Production Hub plan-of-record derived figures (#1363).
- *
- * Pure resolvers for bindings against Room / TicketType / Event snapshots.
- * No Prisma / zod — unit-tested and safe to import from client display code.
- *
- * A bound figure is recomputed on read. It is never silently overwritten:
- * {@link figureStaleState} compares the live value to the last acknowledged
- * value so a ticket-quantity or room-capacity edit surfaces on the plan.
+ * Resolve plan figures from room, ticket, and event snapshots without database dependencies so
+ * client displays can share the logic. Recompute on read and compare with the last acknowledged
+ * value through figureStaleState so capacity or quantity changes remain visible.
  */
 
 export const FIGURE_KINDS = [
@@ -404,17 +399,9 @@ export function presentFigureCard(
 }
 
 /**
- * A client-held "value changed while you were reviewing" rejection can
- * outlive the condition that produced it -- e.g. another operator removes
- * the last matching room, or the value moves again, between the rejection
- * and a later server refresh (round-2 review finding, #1642).
- *
- * Pure render-time derivation, deliberately not an effect: a rejection is
- * only coherent while the figure is available AND the server-provided
- * value still matches either what the operator originally saw (props not
- * yet refreshed) or the rejection's own live value (props refreshed to
- * it). Anything else means the world moved past the rejection -- show the
- * server truth (unavailable card, or the fresh flagged state) instead.
+ * Keep a stored figure rejection only while the figure exists and its server value still matches
+ * the original or rejected live value. Derive this during rendering so later changes show current
+ * server truth instead of an obsolete rejection.
  */
 export function effectiveFigureRejection<
   T extends { wasValue: number | null; liveValue: number | null },
@@ -503,7 +490,7 @@ export function formatFigureValue(
   return value.toLocaleString('en-US');
 }
 
-export function defaultAta2027FigureSpecs(): Array<{
+export function defaultOrganizerPlanFigureSpecs(): Array<{
   key: string;
   label: string;
   binding: FigureBinding;

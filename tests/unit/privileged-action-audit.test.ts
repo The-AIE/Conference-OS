@@ -13,6 +13,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   applicationFindUnique: vi.fn(),
   applicationUpdate: vi.fn(),
   discountCodeCreate: vi.fn(),
@@ -27,6 +29,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
 vi.mock('@/lib/demo-mode-guard', () => ({
   assertNotDemoEventBySlug: vi.fn(),
@@ -45,6 +57,11 @@ vi.mock('@/lib/stripe', () => ({ getStripe: vi.fn() }));
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: async (operation: (tx: unknown) => Promise<unknown>) => operation({
+      registration: { findUnique: mocks.registrationFindUnique, update: mocks.registrationUpdate },
+      groupSeat: { findUnique: async () => null },
+      auditLog: { create: mocks.auditLogCreate },
+    }),
     scholarshipApplication: {
       findUnique: mocks.applicationFindUnique,
       update: mocks.applicationUpdate,
@@ -144,6 +161,9 @@ describe('privileged action audit trail (#498)', () => {
         data: expect.objectContaining({ id: 'dc-1', code: 'EARLYBIRD' }),
       })
     );
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event-1',
+    });
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
       data: {
         actorType: 'HUMAN',
@@ -178,6 +198,7 @@ describe('privileged action audit trail (#498)', () => {
     const result = await deleteDiscountCode('dc-2');
 
     expect(result).toEqual({ success: true });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
       data: {
         actorType: 'HUMAN',
@@ -219,6 +240,7 @@ describe('privileged action audit trail (#498)', () => {
         data: expect.objectContaining({ status: 'CANCELLED' }),
       })
     );
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
       data: {
         actorType: 'HUMAN',
@@ -234,6 +256,43 @@ describe('privileged action audit trail (#498)', () => {
         },
       },
     });
+  });
+
+  it('does not read or write when createDiscountCode is denied', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await createDiscountCode({
+      eventId: 'event-1',
+      code: 'earlybird',
+      discountPercent: 20,
+    });
+    expect(result).toEqual({ error: 'Failed to create discount code' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event-1',
+    });
+    expect(mocks.discountCodeFindUnique).not.toHaveBeenCalled();
+    expect(mocks.discountCodeCreate).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when deleteDiscountCode is denied', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await deleteDiscountCode('dc-2');
+    expect(result).toEqual({ error: 'Failed to delete discount code' });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.discountCodeFindUnique).not.toHaveBeenCalled();
+    expect(mocks.discountCodeDelete).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when cancelRegistration is denied', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await cancelRegistration('reg-1');
+    expect(result).toEqual({ error: 'Failed to cancel registration' });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.registrationFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
   });
 
   it('does not write AuditLog when discount create fails validation', async () => {

@@ -22,6 +22,7 @@ export interface RegisterVirtualSessionData {
   organization?: string;
 }
 
+// server-action-guard: public — public virtual session page /events/[eventSlug]/virtual/[sessionId] calls assertPublicActionRateLimit public:virtual-register and assertNotBot
 export async function registerForVirtualSession(
   virtualSessionId: string,
   data: RegisterVirtualSessionData
@@ -32,7 +33,7 @@ export async function registerForVirtualSession(
   );
   if (!rl.ok) return { success: false, error: rl.error };
 
-  // #963: additive bot classification, checked before any DB read/write.
+  // Classify bots before reading or writing virtual registration data.
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
 
@@ -50,9 +51,8 @@ export async function registerForVirtualSession(
     },
   });
   if (virtualSession?.session?.eventId) {
-    // #1666: return the normal action-result shape rather than letting the
-    // error propagate — a Server Action masks an uncaught throw to a
-    // generic 500 with no useful message for the caller.
+    // Return demo mutation failures through the normal action-result shape so Next.js does not mask the
+    // reason as a generic server error.
     try {
       await assertNotDemoEvent(virtualSession.session.eventId);
     } catch (error) {
@@ -63,7 +63,7 @@ export async function registerForVirtualSession(
     }
   }
 
-  // #786: link-only events have no in-app registration path.
+  // Reject in-app registration for link-only events; attendees register with the external provider.
   if (isVirtualLinkOnlyMode(virtualSession?.session?.event ?? null)) {
     return {
       success: false,
@@ -82,7 +82,7 @@ export async function registerForVirtualSession(
     });
 
     if (existingReg) {
-      // Re-enqueue push if a prior Beehiiv sync never completed (#469).
+      // Re-enqueue the Beehiiv push when an existing registration has not completed synchronization.
       if (!existingReg.espSynced) {
         void enqueueBeehiivRegistrantPush(existingReg.id);
       }
@@ -118,7 +118,7 @@ export async function registerForVirtualSession(
       },
     });
 
-    // #788: feed-visible webinar registration activity (fail-soft).
+    // Record webinar registration activity without making registration depend on the activity feed.
     const eventId =
       registration.virtualSession?.session?.eventId ??
       registration.virtualSession?.session?.event?.id;
@@ -139,7 +139,8 @@ export async function registerForVirtualSession(
       });
     }
 
-    // #469: fire-and-forget Beehiiv webinar registrant push (never fails UX).
+    // Enqueue the Beehiiv registrant push without making the successful registration response depend on
+    // it.
     void enqueueBeehiivRegistrantPush(registration.id);
 
     return {
@@ -156,7 +157,14 @@ export async function registerForVirtualSession(
   }
 }
 
+// server-action-guard: public — public virtual session page /events/[eventSlug]/virtual/[sessionId] calls assertPublicActionRateLimit public:virtual-status
 export async function getVirtualSessionStatus(virtualSessionId: string) {
+  const rl = await assertPublicActionRateLimit(
+    'public:virtual-status',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   try {
     const virtualSession = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },

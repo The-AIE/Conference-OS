@@ -3,13 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * QA walkthrough mode helpers (#1059 thin slice).
- *
- * Fail-closed cookie gate + client-only progress persistence.
- * No schema / no DB — progress lives in localStorage keyed by reviewer email.
- * Cookie is UI-only (never auth). Mirrors demo-session cookie patterns.
- */
+/** Provide pure helpers for QA walkthrough mode. */
 
 import {
   flattenQaPages,
@@ -42,6 +36,8 @@ export function isQaModeCookieActive(
 export type QaModeCookieOptions = {
   /** When true, appends `; Secure` (HTTPS only). */
   secure?: boolean;
+  /** Cookie name; defaults to {@link QA_MODE_COOKIE}. */
+  name?: string;
 };
 
 /** Whether a hostname should receive Secure QA cookies. */
@@ -65,7 +61,7 @@ export function buildQaModeCookieWrite(
 ): string {
   const secureSuffix = options?.secure ? '; Secure' : '';
   const base = `path=/; max-age=${QA_MODE_COOKIE_MAX_AGE_SEC}; samesite=lax${secureSuffix}`;
-  return `${QA_MODE_COOKIE}=${QA_MODE_COOKIE_VALUE}; ${base}`;
+  return `${options?.name ?? QA_MODE_COOKIE}=${QA_MODE_COOKIE_VALUE}; ${base}`;
 }
 
 /** Build Set-Cookie string that clears QA mode (max-age=0). */
@@ -74,7 +70,7 @@ export function buildQaModeCookieClear(
 ): string {
   const secureSuffix = options?.secure ? '; Secure' : '';
   const base = `path=/; max-age=0; samesite=lax${secureSuffix}`;
-  return `${QA_MODE_COOKIE}=; ${base}`;
+  return `${options?.name ?? QA_MODE_COOKIE}=; ${base}`;
 }
 
 /**
@@ -97,20 +93,56 @@ export function isQaModeQueryParamAllowed(
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
-/** Client-side: set QA mode cookie. */
-export function setQaModeClient(): void {
+const qaModeListeners = new Set<() => void>();
+
+/**
+ * Client-side: subscribe to QA mode cookie writes made through
+ * setQaModeClient / clearQaModeClient, for useSyncExternalStore. Returns the
+ * unsubscribe function.
+ */
+export function subscribeQaModeClient(listener: () => void): () => void {
+  qaModeListeners.add(listener);
+  return () => {
+    qaModeListeners.delete(listener);
+  };
+}
+
+function notifyQaModeListeners(): void {
+  for (const listener of qaModeListeners) listener();
+}
+
+let qaModeActivatedInPage = false;
+
+/**
+ * Client-side: true once setQaModeClient ran in this page, until
+ * clearQaModeClient. Covers a browser that drops the cookie (a Secure cookie
+ * on a plain-http host other than localhost, or cookies blocked), so `?qa=1`
+ * still opens the panel there, as it did before the mode moved to the cookie.
+ */
+export function isQaModeActivatedClient(): boolean {
+  return qaModeActivatedInPage;
+}
+
+/** Client-side: set the QA mode cookie (`name` defaults to QA_MODE_COOKIE). */
+export function setQaModeClient(name: string = QA_MODE_COOKIE): void {
   if (typeof document === 'undefined') return;
   document.cookie = buildQaModeCookieWrite({
     secure: shouldSecureQaModeCookie(),
+    name,
   });
+  qaModeActivatedInPage = true;
+  notifyQaModeListeners();
 }
 
-/** Client-side: clear QA mode cookie. */
-export function clearQaModeClient(): void {
+/** Client-side: clear the QA mode cookie (`name` defaults to QA_MODE_COOKIE). */
+export function clearQaModeClient(name: string = QA_MODE_COOKIE): void {
   if (typeof document === 'undefined') return;
   document.cookie = buildQaModeCookieClear({
     secure: shouldSecureQaModeCookie(),
+    name,
   });
+  qaModeActivatedInPage = false;
+  notifyQaModeListeners();
 }
 
 /** Read a cookie by name from document.cookie. */

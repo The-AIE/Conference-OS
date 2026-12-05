@@ -4,16 +4,10 @@
  */
 
 /**
- * #2283: MCP read and replace-all write for the All Things AI site footer.
- *
- * Authorization is the handler's first step, before the payload is parsed
- * and before any database read. The router also sets `noEventTarget` on a
- * system-tier tool. System tier alone does not refuse an event-scoped key
- * (`authorizeToolCall` returns ok for tier "system"); the flag and this
- * check both refuse it.
- *
- * The write calls `commitSiteFooterReplacement`, the same function the
- * cookie server action calls after `requireAdmin()`.
+ * Authorize sitewide footer reads and replacements before parsing input or accessing the database,
+ * rejecting event-scoped keys in both the handler and router noEventTarget gate because system tier
+ * alone does not exclude them. Writes share commitSiteFooterReplacement with the cookie server
+ * action after requireAdmin().
  */
 
 import type { Prisma } from "@prisma/client";
@@ -124,7 +118,7 @@ export const MCP_SITE_FOOTER_TOOLS: readonly McpSiteFooterTool[] = [
   {
     name: "get_site_footer",
     description:
-      "Read the All Things AI site footer: columns and their links, the legal-bar links, the brand blurb, and the region line. source.columns and source.legalLinks are \"db\" when rows are saved and \"default\" when the built-in footer is in effect. Does not include the fixed Powered by ConferenceOS credit. Requires a system-wide Conference OS Administrator API key. Event-scoped keys are refused.",
+      "Read the site-wide footer: columns and their links, the legal-bar links, the brand blurb, and the region line. source.columns and source.legalLinks are \"db\" when rows are saved and \"default\" when the built-in footer is in effect. Does not include the fixed Powered by ConferenceOS credit. Requires a system-wide Conference OS Administrator API key. Event-scoped keys are refused.",
     inputSchema: {
       type: "object",
       properties: {
@@ -144,7 +138,7 @@ export const MCP_SITE_FOOTER_TOOLS: readonly McpSiteFooterTool[] = [
   {
     name: "update_site_footer",
     description:
-      "Replace the All Things AI site footer columns in one save. Optionally replace the legal-bar links and set or clear the brand blurb and region line. An empty columns array deletes the saved columns, and the next read uses the built-in columns. Requires a system-wide Conference OS Administrator API key. Event-scoped keys are refused. The Powered by ConferenceOS credit cannot be changed.",
+      "Replace the site-wide footer columns in one save. Optionally replace the legal-bar links and set or clear the brand blurb and region line. An empty columns array deletes the saved columns, and the next read uses the built-in columns. Requires a system-wide Conference OS Administrator API key. Event-scoped keys are refused. The Powered by ConferenceOS credit cannot be changed.",
     inputSchema: {
       type: "object",
       properties: {

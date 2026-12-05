@@ -6,10 +6,9 @@
 import type { ComponentType } from 'react';
 
 /**
- * One organizer sidebar tab, declared by its own feature (issue #254).
- * Drop a `<segment>.nav.ts` file in this folder that default-exports one of
- * these — the tab is auto-discovered by scripts/gen-organizer-nav.mjs into
- * `generated.ts`, so adding a tab never touches the shared layout again.
+ * Declare each sidebar tab in a default-exported `<segment>.nav.ts` file.
+ * scripts/gen-organizer-nav.mjs discovers these registrations so features can add navigation
+ * without editing the shared layout.
  */
 export interface OrganizerNavRegistration {
   /**
@@ -34,22 +33,13 @@ export interface OrganizerNavRegistration {
   /** True only for the Overview tab whose href is the event root. */
   isRoot?: boolean;
   /**
-   * Collapsible sidebar section this tab belongs to (issue #655). Omit to pin
-   * the tab above every group — Overview is the only one that should.
-   *
-   * A tab with no group still renders, so a feature that has not been migrated
-   * cannot silently vanish from the sidebar.
+   * Assign a collapsible sidebar group, or omit it to pin the tab above all groups. Ungrouped tabs
+   * remain visible, with Overview intentionally pinned.
    */
   group?: OrganizerNavGroupId;
 }
 
-/**
- * Sidebar sections, in render order.
- *
- * Thirty flat tabs meant a third of the nav was visible at a typical laptop
- * height and the rest cost a scroll (#655). The ordering already implied this
- * grouping; these ids just make it renderable.
- */
+/** Group sidebar tabs in display order so the full navigation is usable at typical laptop heights. */
 export const ORGANIZER_NAV_GROUPS = [
   { id: 'program', label: 'Program' },
   { id: 'audience', label: 'Audience' },

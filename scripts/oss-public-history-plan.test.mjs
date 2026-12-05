@@ -66,6 +66,16 @@ test("pathMatches follows filter-repo literal semantics", () => {
   assert.equal(pathMatches("a.json", "a.json.bak"), false);
 });
 
+test("the literal scrub inventory covers every removed internal case-study path", () => {
+  const { strip } = loadLists();
+  const removed = ["docs/BUILDING-CONFERENCEOS-CASE-STUDY.md", "docs/case-study-appendices/README.md", "docs/case-study-assets/case-study-pdf.css", "docs/case-study-assets/delivery-velocity.svg", "docs/case-study-assets/review-feedback-incidence.svg", "scripts/build-conferenceos-case-study-pdf.mjs"];
+  const assets = ["ai-delivery-loop.svg", "cortex-architecture.svg", "product-architecture.svg"];
+  const directory = strip.find((entry) => entry === "docs/case-study-assets/");
+  assert.equal(directory, "docs/case-study-assets/");
+  for (const path of removed) assert.equal(strip.some((entry) => pathMatches(entry, path)), true, `public-history scrub inventory misses ${path}`);
+  for (const name of assets) assert.equal(pathMatches(directory, `docs/case-study-assets/${name}`), true, `case-study asset directory does not cover ${name}`);
+});
+
 test("livePaths reports only entries that still match a tracked file", () => {
   const tracked = ["docs/ata-moved.md", "public/2027/cover.webp", "src/a.ts"];
   assert.deepEqual(livePaths(["docs/ata/", "public/2027/", "tmp/"], tracked), [
@@ -335,9 +345,59 @@ test("scrub-public-history.sh end to end on a throwaway repo", { skip: !hasFilte
   }
 });
 
+test("checkPlan rev HEAD ignores stripped content copied only on an unreachable side branch", () => {
+  // A full CI checkout has every open branch. A copy that is not in HEAD's
+  // history must not fail the release guard; the default walk still must.
+  const r = tempRepo();
+  try {
+    const body = "private plan\n";
+    r.write("docs/private/plan.md", body);
+    r.commit("private");
+    r.git("rm", "-q", "-r", "docs/private");
+    r.write("README.md", "public\n");
+    r.commit("remove from main");
+    r.git("branch", "side");
+    r.git("checkout", "-q", "side");
+    r.write("src/components/pack-prospectus.tsx", body);
+    r.commit("copy onto side branch");
+    r.git("checkout", "-q", "main");
+    const ancestor = spawnSync(
+      "git",
+      ["-C", r.dir, "merge-base", "--is-ancestor", "side", "HEAD"],
+      { encoding: "utf8" }
+    );
+    assert.notEqual(ancestor.status, 0, "fixture: side must not be reachable from HEAD");
+    const lists = { strip: ["docs/private/"], superseded: [] };
+    const problems = checkPlan(r.dir, lists);
+    assert.equal(problems.length, 1);
+    assert.match(
+      problems[0],
+      /content of stripped docs\/private\/plan\.md also lived at src\/components\/pack-prospectus\.tsx/
+    );
+    assert.deepEqual(checkPlan(r.dir, lists, { rev: "HEAD" }), []);
+  } finally {
+    r.cleanup();
+  }
+});
+
 test("release guard: nothing on the public strip list is tracked again", () => {
   const lists = loadLists();
   assert.ok(lists.strip.length > 0, "strip list is empty");
   assert.ok(lists.superseded.length > 0, "superseded list is empty");
-  assert.deepEqual(checkPlan(repoRoot, lists), []);
+  assert.deepEqual(checkPlan(repoRoot, lists, { rev: "HEAD" }), []);
+});
+
+test("release plan strips every document removed by archive cleanup without matching live review assets", () => {
+  const strip = loadLists().strip;
+  const historicalRenamePaths = [
+    "docs/2026-07-bigger-stuff.md",
+    "docs/archive/2026-07-27/2026-07-bigger-stuff.md",
+  ];
+  const removed = ["docs/archive/2026-07-27/NEXT.md", "docs/archive/2026-07-27/README.md", "docs/archive/2026-07-27/architecture-notes.md", ...historicalRenamePaths, "docs/NEXT.md", "docs/architecture-notes.md", "docs/integrations/luma-checkout.md", "docs/archive/luma-checkout.md", "docs/config-audit.md", "docs/review/528/README.md", "docs/review/528/selected-quote-desktop.png", "docs/review/528/selected-quote-mobile.png"];
+  for (const path of removed) assert.ok(strip.some((entry) => pathMatches(entry, path)), path);
+  for (const path of historicalRenamePaths) {
+    assert.ok(strip.includes(path), `${path} must be a literal strip entry`);
+    assert.ok(historicalBlobIds(repoRoot, path, { rev: "origin/main" }).length > 0, `${path} must exist in public history`);
+  }
+  for (const path of ["docs/review/573/README.md", "docs/review/573/group-desktop.png", "docs/review/573/refund-mobile.png"]) assert.equal(strip.some((entry) => pathMatches(entry, path)), false, path);
 });

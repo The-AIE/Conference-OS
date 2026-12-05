@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   parseCommunityPartnerInput,
@@ -25,10 +25,11 @@ import {
 } from '@/lib/org-partner-contacts';
 import { listCommunityPartners } from '@/lib/community-partners';
 import {
+  PartnerDiscountLinkError,
   createMissingPartnerDiscountCodes,
   createPartnerDiscountCode,
-} from '@/lib/partner-discount-codes-server';
-
+  setPartnerDiscountCode,
+} from '@/lib/partner-discount-code-server';
 import { slugify } from '@/lib/slug';
 
 const log = createLogger("slug-community-partners-actions");
@@ -76,7 +77,7 @@ export async function createCommunityPartnerAction(
   input: CommunityPartnerFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -104,7 +105,7 @@ export async function updateCommunityPartnerAction(
   input: CommunityPartnerFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -129,7 +130,7 @@ export async function deleteCommunityPartnerAction(
   partnerId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -172,7 +173,7 @@ export async function createPartnerCodeAction(
   code?: string | null
 ): Promise<ActionResult> {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await requirePartnerOnEvent(slug, partnerId);
     const org = await prisma.affiliateOrganization.findFirst({
       where: { id: partnerId, eventId: event.id },
@@ -190,6 +191,7 @@ export async function createPartnerCodeAction(
     });
     if (result.status === 'error') return { success: false, error: result.error };
     refresh(slug);
+    revalidatePath(`/sponsor/${eventSponsorId}`);
     refreshPartnerPages(slug, [{ eventSponsorId, name: org?.name ?? '' }]);
     return { success: true };
   } catch (error) {
@@ -209,7 +211,7 @@ export async function createAllPartnerCodesAction(
   slug: string
 ): Promise<BulkCodeActionResult> {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const partners = await listCommunityPartners(event.id);
@@ -220,7 +222,9 @@ export async function createAllPartnerCodesAction(
       partners: targets,
     });
     refresh(slug);
-    refreshPartnerPages(slug, targets.filter((t) => t.eventSponsorId));
+    const linked = targets.filter((t) => t.eventSponsorId);
+    for (const { eventSponsorId } of linked) revalidatePath(`/sponsor/${eventSponsorId}`);
+    refreshPartnerPages(slug, linked);
     return {
       success: true,
       lines: results.map(({ name, result }) => ({
@@ -245,7 +249,7 @@ export async function addPartnerContactAction(
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ContactActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     await requirePartnerOnEvent(slug, partnerId);
     const result = await addOrgPartnerContact(
       { kind: 'partner', id: partnerId },
@@ -269,7 +273,7 @@ export async function updatePartnerContactAction(
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ContactActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     await requirePartnerOnEvent(slug, partnerId);
     const result = await updateOrgPartnerContact(
       { kind: 'partner', id: partnerId },
@@ -293,7 +297,7 @@ export async function deletePartnerContactAction(
   contactId: string
 ): Promise<ContactActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     await requirePartnerOnEvent(slug, partnerId);
     await deleteOrgPartnerContact({ kind: 'partner', id: partnerId }, contactId);
     refresh(slug);
@@ -304,5 +308,31 @@ export async function deletePartnerContactAction(
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete contact',
     };
+  }
+}
+
+export async function setPartnerDiscountCodeAction(
+  slug: string,
+  eventSponsorId: string,
+  discountCodeId: string | null
+): Promise<ActionResult> {
+  try {
+    await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!eventSponsorId) {
+      return { success: false, error: 'Community partner not found for this event.' };
+    }
+    await setPartnerDiscountCode(event.id, eventSponsorId, discountCodeId?.trim() || null);
+    refresh(slug);
+    revalidatePath(`/sponsor/${eventSponsorId}`);
+    refreshPartnerPages(slug, [{ eventSponsorId, name: '' }]);
+    return { success: true, id: eventSponsorId };
+  } catch (error) {
+    if (error instanceof PartnerDiscountLinkError) {
+      return { success: false, error: error.message };
+    }
+    log.error('setPartnerDiscountCodeAction failed:', error);
+    return { success: false, error: 'Failed to update the partner discount code' };
   }
 }

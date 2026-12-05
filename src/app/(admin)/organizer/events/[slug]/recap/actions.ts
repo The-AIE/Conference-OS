@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   buildBeehiivRecapExport,
@@ -20,7 +20,7 @@ function revalidateRecapSurfaces(eventSlug: string) {
 }
 
 async function loadOwnedEvent(eventSlug: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { id: true, name: true, slug: true },
@@ -44,6 +44,7 @@ export async function generateSessionRecaps(
   eventSlug: string,
   sessionIds?: string[]
 ): Promise<GenerateRecapsResult> {
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await loadOwnedEvent(eventSlug);
 
   const sessions = await prisma.session.findMany({
@@ -147,6 +148,7 @@ export async function updateSessionRecap(
   sessionId: string,
   input: UpdateSessionRecapInput
 ): Promise<{ success: true; violations: string[] }> {
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await loadOwnedEvent(eventSlug);
 
   const session = await prisma.session.findFirst({
@@ -215,6 +217,7 @@ export async function exportRecapsForBeehiiv(
   eventSlug: string,
   options?: { includeDrafts?: boolean }
 ): Promise<{ filename: string; markdown: string }> {
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await loadOwnedEvent(eventSlug);
 
   const sessions = await prisma.session.findMany({

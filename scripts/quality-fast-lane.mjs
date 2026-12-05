@@ -29,6 +29,10 @@
  *   - Any change to THIS workflow (`.github/workflows/ci.yml`), this
  *     script, or its test forces `full`. The gate must never be able to
  *     weaken itself in the same diff that exercises the weakening.
+ *   - Any path beginning with `tests/integration/` forces `full` with
+ *     empty vitest args, before the generic tests/** tests-only rule.
+ *     The integration CI job owns those files. quality must not receive
+ *     them as unit Vitest arguments.
  *   - Mixed diffs demote toward `full`: docs+tests → tests-only;
  *     anything + src/prisma/config → full.
  *
@@ -117,6 +121,17 @@ export function classifyLane(changedFiles) {
       lane: "full",
       vitestArgs: [],
       reason: `self-guard file changed (${selfGuard.join(", ")})`,
+    };
+  }
+
+  // Before the tests/** tests-only rule. `tests/integration-notes.md`
+  // does not match: the prefix includes the slash.
+  const integration = files.filter((f) => f.startsWith("tests/integration/"));
+  if (integration.length > 0) {
+    return {
+      lane: "full",
+      vitestArgs: [],
+      reason: `integration suite changed (${integration[0]})`,
     };
   }
 

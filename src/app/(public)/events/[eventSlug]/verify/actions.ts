@@ -4,8 +4,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { redactEmail, redactPhone } from '@/lib/logger';
 import { prisma } from '@/lib/db';
-import { getCurrentUser } from '@/lib/auth';
+import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
+import { resolveCurrentIdentity } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
 import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import {
@@ -43,14 +46,18 @@ function validEventSlug(value: string): boolean {
 
 async function loadOwnedRegistration(
   eventSlug: string,
-  registrationId: string
+  registrationId: string,
+  confirmationToken?: string | null
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
+  const identity = await resolveCurrentIdentity().catch(() => null);
+  const user = identity?.status === 'ok' && identity.actor?.id === identity.subject ? identity.actor : null;
   const registration = await prisma.registration.findFirst({
     where: { id: registrationId, event: { slug: eventSlug } },
     select: {
       id: true,
       clerkUserId: true,
+      transferCount: true,
       email: true,
       phone: true,
       smsConsent: true,
@@ -61,12 +68,17 @@ async function loadOwnedRegistration(
     },
   });
   if (!registration) return null;
+  const hasAnonProof = await readAnonymousOwnerProof(
+    eventSlug, registrationId, confirmationToken, registration.transferCount
+  );
 
-  const user = await getCurrentUser().catch(() => null);
   if (
     !canAccessRegistrationAsOwner({
       registrationClerkUserId: registration.clerkUserId,
       actorClerkUserId: user?.id ?? null,
+      registrationEmail: registration.email,
+      actorVerifiedEmails: actorVerifiedEmails(user),
+      hasAnonymousOwnerProof: hasAnonProof && (identity?.status === 'unauthenticated' || identity?.status === 'unconfigured'),
     })
   ) {
     return null;
@@ -74,6 +86,7 @@ async function loadOwnedRegistration(
   return { registration, user };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-email, rejects bots, and verifies the email token
 export async function verifyEmailTokenAction(input: {
   eventSlug: string;
   token: string;
@@ -81,13 +94,8 @@ export async function verifyEmailTokenAction(input: {
   outcome: VerifyOutcome;
   message: string;
   /**
-   * Only set for 'ok' / 'already_verified' outcomes — never minted for an
-   * expired or reused token, even though `applyEmailVerification` still
-   * returns a `registrationId` for those (its own pre-existing behavior,
-   * unrelated to this action; see #965 review notes). Built here, not in
-   * the client, so the HMAC signing in `@/lib/confirmation-token` (which
-   * imports `node:crypto`) never has to be bundled into a Client
-   * Component.
+   * Mint confirmation URLs only for ok or already_verified outcomes, even if other outcomes carry a
+   * registration ID. Sign them on the server so node:crypto never enters the client bundle.
    */
   confirmationUrl?: string;
 }> {
@@ -117,7 +125,7 @@ export async function verifyEmailTokenAction(input: {
   const confirmationUrl =
     result.registrationId &&
     (result.outcome === 'ok' || result.outcome === 'already_verified')
-      ? buildConfirmationUrl(input.eventSlug, result.registrationId)
+      ? buildConfirmationUrl(input.eventSlug, result.registrationId, { transferCount: result.transferCount })
       : undefined;
   return {
     outcome: result.outcome,
@@ -126,10 +134,13 @@ export async function verifyEmailTokenAction(input: {
   };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-phone
 export async function verifyPhoneCodeAction(input: {
   eventSlug: string;
   registrationId: string;
   code: string;
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{ outcome: VerifyOutcome; message: string; error?: string }> {
   const rl = await assertPublicActionRateLimit(
     'public:verify-phone',
@@ -141,7 +152,8 @@ export async function verifyPhoneCodeAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -162,10 +174,13 @@ export async function verifyPhoneCodeAction(input: {
   };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-resend
 export async function resendContactVerificationAction(input: {
   eventSlug: string;
   registrationId: string;
   channel: 'email' | 'phone';
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{
   data?: {
     delivery: DeliveryStatus;
@@ -181,7 +196,8 @@ export async function resendContactVerificationAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -212,10 +228,14 @@ export async function resendContactVerificationAction(input: {
   const delivery = await issueAndSendContactVerification({
     registrationId: registration.id,
     channels: input.channel,
+    expectedTransferCount: registration.transferCount ?? 0,
   });
   const status =
     input.channel === 'email' ? delivery.email : delivery.phone;
 
+  if (status === 'limited') {
+    return { error: 'Verification resend limit reached. Wait at least one minute between attempts; each channel allows five attempts per 24 hours.' };
+  }
   if (status === 'sent') {
     return {
       data: {
@@ -228,7 +248,7 @@ export async function resendContactVerificationAction(input: {
     };
   }
   if (status === 'skipped_unconfigured' || status === 'failed') {
-    // Tokens/codes were still generated when possible; surface a clear state.
+    // Issuance or delivery was unavailable.
     return {
       data: {
         delivery: status,
@@ -253,9 +273,12 @@ export async function resendContactVerificationAction(input: {
   return { error: 'Verification could not be started for this registration.' };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-status
 export async function getContactVerificationStatusAction(input: {
   eventSlug: string;
   registrationId: string;
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{
   data?: {
     email: string;
@@ -270,9 +293,16 @@ export async function getContactVerificationStatusAction(input: {
   };
   error?: string;
 }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:verify-status',
+    'publicSensitive'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -284,8 +314,8 @@ export async function getContactVerificationStatusAction(input: {
   const { isTwilioConfigured } = await import('@/lib/twilio');
   return {
     data: {
-      email: registration.email,
-      phone: registration.phone,
+      email: redactEmail(registration.email),
+      phone: registration.phone ? redactPhone(registration.phone) : null,
       smsConsent: registration.smsConsent === true,
       emailVerified: Boolean(registration.emailVerifiedAt),
       phoneVerified: Boolean(registration.phoneVerifiedAt),

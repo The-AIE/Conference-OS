@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { trustedClientAddress } from '@/lib/client-address';
+
 /**
  * Guardrails for the AI support agent.
  *
@@ -67,6 +69,34 @@ export function screenUserInput(raw: unknown): ScreenResult {
   return { ok: true, message };
 }
 
+/** Stands in for a stored attendee message that fails the input screen. */
+export const WITHHELD_HISTORY_MESSAGE = "[message withheld by input screening]";
+
+export interface ReplayMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/**
+ * Re-screen stored chat history before it is replayed to the model.
+ *
+ * A refused message is still stored (so organizers can review the attempt),
+ * which means the next turn would otherwise replay it raw. Every user turn
+ * goes back through `screenUserInput`; one that fails is replaced with a fixed
+ * placeholder so the turn order stays intact but its text never reaches the
+ * model. Assistant turns are our own output and pass through unchanged.
+ */
+export function screenHistoryForReplay(messages: ReplayMessage[]): ReplayMessage[] {
+  return messages.map((msg) => {
+    if (msg.role !== "user") return msg;
+    const screen = screenUserInput(msg.content);
+    return {
+      role: "user",
+      content: screen.ok && screen.message ? screen.message : WITHHELD_HISTORY_MESSAGE,
+    };
+  });
+}
+
 /**
  * The single safe response we return whenever input is refused. It never
  * confirms *what* was detected (that just helps an attacker iterate).
@@ -99,12 +129,9 @@ export function screenAgentOutput(text: string, agentName: string, supportEmail?
   return { text, leaked: false };
 }
 
-// ── Rate limiting ───────────────────────────────────────────
-// Public support chat now uses the shared durable limiter in
-// `@/lib/rate-limit` (preset aiSpend / RATE_LIMIT_MAX). These helpers remain
-// for unit tests and any in-process callers that cannot await the durable path.
-// On serverless the in-memory path is still per-instance — do not use it as the
-// production abuse boundary (#688).
+// Use the shared durable rate limiter for production support chat. Keep these synchronous in-memory
+// helpers for tests and in-process callers only, because serverless instances do not share their
+// counters.
 
 const hits = new Map<string, number[]>();
 
@@ -130,9 +157,7 @@ export function rateLimit(key: string, now: number): ScreenResult {
   return { ok: true };
 }
 
-/** Extract a best-effort client IP for rate-limit keying. */
+/** Use the same trusted address as the durable limiter. */
 export function clientKey(request: Request, eventId: string): string {
-  const fwd = request.headers.get("x-forwarded-for");
-  const ip = fwd ? fwd.split(",")[0].trim() : request.headers.get("x-real-ip") || "unknown";
-  return `${eventId}:${ip}`;
+  return `${eventId}:${trustedClientAddress(request) ?? 'unknown'}`;
 }

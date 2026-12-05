@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { adPackageFromStoredJson, buildAdAssetPackage, type AdAssetPackage, type AdCreativeAsset, type LandingTarget } from "@/lib/promotions";
 import { hasRequiredUtm } from "@/lib/promotions/utm";
@@ -21,7 +21,7 @@ export type LinkedInConnectionActionResult =
   | { success: false; error: string };
 
 export async function getLinkedInAdsConnectionState(): Promise<LinkedInConnectionActionResult> {
-  await requireAdmin();
+  await requireSiteAdmin();
   try {
     const state = await getLinkedInConnectionState();
     return { success: true, state };
@@ -97,8 +97,7 @@ export async function pushAssetSetToLinkedIn(input: {
     return { success: false, error: 'Asset set not found.' };
   }
 
-  // Skill packs (#437) nest the ad package under `assets`; unwrap so
-  // LinkedIn (#440) always receives a plain AdAssetPackage.
+  // Unwrap the skill pack's assets field so LinkedIn always receives a plain AdAssetPackage.
   let pkg: AdAssetPackage | null = adPackageFromStoredJson(set.packageJson);
   if (!pkg) {
     pkg = buildAdAssetPackage({
@@ -205,7 +204,7 @@ export async function updateLinkedInCampaignStatus(input: {
   /** Amount the operator saw and confirmed. Required, and compared, only when activating spend. */
   confirmedBudget?: string;
 }): Promise<UpdateLinkedInCampaignResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: input.eventId });
 
   // Gate before any local row mutation — OFF must not corrupt campaign status.
   if (!(await isAdsChannelEnabledForSite('linkedin'))) {
@@ -269,7 +268,7 @@ export async function testLinkedInAdsConnection(): Promise<
   | { success: true; detail?: string }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireSiteAdmin();
   if (!(await isAdsChannelEnabledForSite('linkedin'))) {
     return { success: false, error: channelDisabledMessage('linkedin') };
   }
@@ -291,4 +290,4 @@ export async function testLinkedInAdsConnection(): Promise<
   };
 }
 
-// ─── #438 Meta Ads channel ───────────────────────────────────────────────
+// Meta ad-channel actions live in the sibling meta module.

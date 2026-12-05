@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { prisma } from "@/lib/db";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
@@ -48,7 +50,10 @@ export interface DirectorySessionInput {
   title: string;
   speakerName: string | null;
   speakerPhoto: string | null;
-  /** #2001: linked account; its UserProfile wins over the snapshot. */
+  /**
+   * Linked account whose non-empty valid UserProfile fields take precedence over the stored
+   * snapshot.
+   */
   speakerClerkUserId?: string | null;
   sessionType: string;
   event: {
@@ -141,8 +146,8 @@ export function buildDirectorySpeakers(
     speaker.totalAppearances++;
   }
 
-  // #2001: a linked speaker's own profile fields win, field by field — only
-  // when every linked session under the name is the same account.
+  // Linked profile fields win only when every linked session under the normalized name refers to
+  // the same account; otherwise preserve stored snapshots.
   for (const [key, ids] of linkedIdsByKey) {
     const profile = linkedSpeakerProfile(profiles, soleLinkedAccount(ids));
     const speaker = speakerMap.get(key)!;
@@ -177,23 +182,23 @@ export function buildDirectorySpeakers(
  * Fetch every published speaker session across all events whose schedule
  * is public (null scheduleStatus treated as published for legacy rows).
  */
-/** Hard cap for directory materialization (#450). Beyond this, paginate by event. */
+/**
+ * Hard cap for directory materialization; paginate by event beyond this limit.
+ */
 const SPEAKER_DIRECTORY_SESSION_CAP = 2_000;
 
 export async function fetchAllPublishedSpeakerSessions(): Promise<
   DirectorySessionInput[]
 > {
-  // Deliberate select only (no full Session / Event / CfpSubmission rows).
-  // Relies on Session (eventId, isPublished) + schedule publish gate (#449).
-  // Filter out-of-window talks so directory cards never deep-link to sessions
-  // the public schedule/sessions lists omit.
+  // Select only required fields, respect the schedule publish gate, and exclude out-of-window talks
+  // so directory cards cannot deep-link to sessions omitted from public schedule and session lists.
   const rows = await prisma.session.findMany({
     where: {
       isPublished: true,
       speakerName: { not: null },
       sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
       event: {
-        OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+        AND: [publicEventListingWhere(), { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }],
       },
     },
     select: {

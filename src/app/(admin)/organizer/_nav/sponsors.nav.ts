@@ -12,7 +12,7 @@ const registration: OrganizerNavRegistration = {
   icon: Award,
   order: 70,
   group: 'partners',
-  // #1249 lead-capture token issuance lives under a sibling segment.
+  // Include the sibling lead-capture segment so token issuance selects the Sponsors tab.
   matchSegments: ['/lead-capture'],
 };
 

@@ -5,7 +5,9 @@
  */
 
 import { spawn } from "node:child_process";
+import { prismaDatabaseUrl as validatedPrismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 import { fileURLToPath } from "node:url";
+import { getMainModuleStatus } from "./lib/is-main.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -26,6 +28,11 @@ import {
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 import { assignNextPublicAppUrl } from "./build-app-url.mjs";
+import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
+import {
+  assertProductionDatabaseNotStamped,
+  productionPrismaDatabaseUrl,
+} from "./build-disposable-stamp-guard.mjs";
 
 /**
  * A fail-closed gate has to be diagnosable, or it stops being a gate and
@@ -73,7 +80,7 @@ function run(command, args, databaseUrl) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: repositoryRoot,
-      env: process.env,
+      env: { ...process.env, DATABASE_URL: databaseUrl },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -122,10 +129,10 @@ function describeTransientRetry(error) {
   return "database connection unavailable";
 }
 
-async function readSchemaDiff(databaseUrl) {
+async function readSchemaDiff(databaseUrl, runCommand) {
   return retryTransientDatabaseOperation(
     () =>
-      run(
+      runCommand(
         prismaExecutable,
         // Prisma 7 flag names: --from-url is gone (the live database is read
         // through the config file's datasource, which prisma.config.ts fills
@@ -151,7 +158,10 @@ async function readSchemaDiff(databaseUrl) {
   );
 }
 
-async function main() {
+async function main({
+  createStampClient,
+  runCommand = run,
+} = {}) {
   const vercelEnvironment = process.env.VERCEL_ENV;
   const databaseUrl = process.env.DATABASE_URL;
 
@@ -189,6 +199,10 @@ async function main() {
     throw new Error("DATABASE_URL is not a valid URL.");
   }
 
+  if (vercelEnvironment === "production") {
+    await assertProductionDatabaseNotStamped(databaseUrl, createStampClient);
+  }
+
   console.log(
     `[schema] Checking ${vercelEnvironment} database drift on ${databaseHost}.`
   );
@@ -213,7 +227,9 @@ async function main() {
     `[schema] Scanned ${migrationInspection.scanned.length} migration(s); no destructive SQL.`
   );
 
-  const diffResult = await readSchemaDiff(databaseUrl);
+  const prismaDatabaseUrl = vercelEnvironment === "production"
+    ? productionPrismaDatabaseUrl(databaseUrl) : validatedPrismaDatabaseUrl(databaseUrl);
+  const diffResult = await readSchemaDiff(prismaDatabaseUrl, runCommand);
   const inspection = inspectSchemaDiff(diffResult.stdout);
 
   if (!inspection.safe) {
@@ -293,8 +309,13 @@ async function main() {
       );
     }
 
+    // Old volunteer directory names in _prisma_migrations would make this
+    // deploy re-apply SQL that is already in the database. Rewrite those
+    // two rows first. No-op when the table or the old names are absent.
+    await connectAndApplyLedgerRenames(databaseUrl);
+
     const deployResult = await retryTransientDatabaseOperation(
-      () => run(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+      () => runCommand(prismaExecutable, ["migrate", "deploy"], prismaDatabaseUrl),
       {
         delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
         onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
@@ -307,7 +328,7 @@ async function main() {
     printCommandOutput(deployResult);
 
     const verification = inspectSchemaDiff(
-      (await readSchemaDiff(databaseUrl)).stdout
+      (await readSchemaDiff(prismaDatabaseUrl, runCommand)).stdout
     );
     if (verification.approved.length > 0 || verification.rejected.length > 0) {
       throw new Error(
@@ -320,7 +341,7 @@ async function main() {
   }
 
   console.log("[build] Starting Next.js production build.");
-  const buildResult = await run(
+  const buildResult = await runCommand(
     npmExecutable,
     ["run", "build"],
     databaseUrl
@@ -328,10 +349,24 @@ async function main() {
   printCommandOutput(buildResult);
 }
 
-main().catch((error) => {
-  if (error?.result) {
-    printCommandOutput(error.result);
+export async function runVercelBuild(options) {
+  try {
+    await main(options);
+  } catch (error) {
+    if (error?.result) {
+      printCommandOutput(error.result);
+    }
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
   }
-  console.error(error instanceof Error ? error.message : error);
+}
+
+const mainModuleStatus = getMainModuleStatus(import.meta.url);
+if (mainModuleStatus === "main") {
+  await runVercelBuild();
+} else if (mainModuleStatus === "unknown") {
+  // A directly executed build must never silently succeed if its entry path
+  // disappears or cannot be verified. Imports remain safe for unit tests.
+  console.error("[build] Unable to verify the build script entry point; refusing to skip the build.");
   process.exitCode = 1;
-});
+}

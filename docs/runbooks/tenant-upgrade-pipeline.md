@@ -1,7 +1,7 @@
 # Tenant upgrade pipeline (rehearsal + promote scaffolding)
 
-**Issue:** [#1090](https://github.com/The-AIE/conference-os/issues/1090)  
-**Implements:** [#462](https://github.com/The-AIE/conference-os/issues/462) staged promotion pipeline, [#464](https://github.com/The-AIE/conference-os/issues/464) version pin surface  
+**Issue:** #1090  
+**Implements:** #462 staged promotion pipeline, #464 version pin surface  
 **ADR:** [ADR-001](../adr/001-core-as-versioned-dependency.md) (#1037)  
 **Design:** [staged-promotion-pipeline.md](../release-architecture/staged-promotion-pipeline.md), [version-pinning-model.md](../release-architecture/version-pinning-model.md), [migration-safety-checklist.md](../release-architecture/migration-safety-checklist.md)  
 **Live patterns:** [pinned-install-promotion.md](./pinned-install-promotion.md)

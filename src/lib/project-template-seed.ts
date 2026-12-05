@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Idempotent seed of curated Playbook templates (#973).
- * Safe to call from page load / actions — upserts by stable id.
- */
+/** Seed curated playbook templates idempotently with stable IDs. */
 
 import { prisma } from '@/lib/db';
 import { ALL_CURATED_PROJECT_TEMPLATES } from '@/lib/project-template-defaults';

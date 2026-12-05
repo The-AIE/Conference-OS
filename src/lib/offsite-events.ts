@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Offsite / side events (#72) — Prisma data access for organizer + public.
- */
+/** Provide organizer and public Prisma access for offsite and side events. */
 
 import { prisma } from '@/lib/db';
 import type { ParsedOffsiteEvent } from '@/lib/offsite-events-core';

@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useResettableState } from '@/lib/hooks/use-synced-state';
 import type { Session, Track, Room, SessionType } from '@prisma/client';
 import { X } from 'lucide-react';
 import {
@@ -14,7 +15,17 @@ import {
 import SessionImagePicker from './session-image-picker';
 import WorkshopMaterialsEditor from './workshop-materials-editor';
 import SpeakerAccountLinkField from './speaker-account-link-field';
-import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
+import CoSpeakersEditor, {
+  coSpeakersFromDrafts,
+  draftsFromSessionSpeakers,
+  primaryIsLineupLabel,
+  type CoSpeakerDraft,
+} from './co-speakers-editor';
+import type {
+  CoSpeakersPayload,
+  ScheduleSession,
+  WorkshopMaterialSummary,
+} from '../schedule-types';
 import { seededBadgeLabel } from '@/lib/seed-provenance';
 import { MAX_SPEAKER_BLURB_LENGTH } from '@/lib/speaker-blurb';
 
@@ -31,28 +42,24 @@ interface SessionModalProps {
   tracks: Track[];
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => Promise<void>;
-  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>>) => Promise<void>;
+  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'> & CoSpeakersPayload) => Promise<void>;
+  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>> & CoSpeakersPayload) => Promise<void>;
   /** Only offered in edit mode — opens the parent's confirm dialog. */
   onDelete?: (session: SessionWithRelations) => void;
   /**
-   * #2001 round 3: the session's current linked account, kept apart from
-   * `session`. A Link or Unlink updates this without replacing `session`, whose
-   * identity drives the form's initialization effect, so unsaved edits stay.
-   * Omitted: `session.speakerClerkUserId`.
+   * Store the linked account separately from session so link changes do not reinitialize the form and
+   * discard unsaved edits. When omitted, use session.speakerClerkUserId.
    */
   speakerClerkUserId?: string | null;
-  /** #2001: a Link or Unlink succeeded; update the parent's session list. */
+  /** Notify the parent session list after a successful account link or unlink. */
   onSpeakerAccountLinkChange?: (sessionId: string, clerkUserId: string | null) => void;
   onWorkshopMaterialsChange?: (
     sessionId: string,
     materials: WorkshopMaterialSummary[]
   ) => void;
   /**
-   * #2001: the session's current workshop materials, kept apart from
-   * `session`. Adding or removing a material updates this without replacing
-   * `session`, whose identity drives the form's initialization effect, so
-   * unsaved edits stay. Omitted: `session.workshopMaterials`.
+   * Store workshop materials separately from session so adding or removing files does not
+   * reinitialize the form and discard unsaved edits. When omitted, use session.workshopMaterials.
    */
   workshopMaterials?: WorkshopMaterialSummary[];
 }
@@ -68,24 +75,13 @@ const SESSION_TYPES: SessionType[] = [
   'LIGHTNING',
 ];
 
-export default function SessionModal({
-  open,
-  mode,
-  session,
-  eventId,
-  tracks,
-  rooms,
-  onClose,
-  onCreate,
-  onUpdate,
-  onDelete,
-  onWorkshopMaterialsChange,
-  workshopMaterials,
-  speakerClerkUserId,
-  onSpeakerAccountLinkChange,
-}: SessionModalProps) {
-  const [isLoading, setIsLoading] = useState(false);
-  const [formData, setFormData] = useState({
+/** The form for a new session, or for editing `session`. */
+function sessionFormData(
+  session: SessionModalProps['session'],
+  mode: SessionModalProps['mode'],
+  rooms: SessionModalProps['rooms']
+) {
+  const empty = {
     title: '',
     description: '',
     speakerName: '',
@@ -107,90 +103,90 @@ export default function SessionModal({
     featureImageUrl: '',
     isPublished: false,
     capacityOverride: '',
-    /** Capacity-limited sessions require attendee sign-up (#138). */
+    /** Require signup for capacity-limited sessions. */
     requireSignup: false,
-    /**
-     * #726: product on/off for seat reservations.
-     * '' = inherit event default; 'on' / 'off' force.
-     */
+    /** Use an empty mode to inherit event seat-reservation defaults and on/off for explicit overrides. */
     signupsEnabledMode: '' as '' | 'on' | 'off',
     /** Optional one-reservation-per-time-slot (Session.tags). */
     onePerTimeslot: false,
-  });
+  };
+  if (!session || mode !== 'edit') return empty;
+  const roomCap =
+    session.room?.capacity ??
+    rooms.find((r) => r.id === session.roomId)?.capacity ??
+    null;
+  const hasPositiveOverride =
+    session.capacityOverride != null && session.capacityOverride > 0;
+  // Sign-up UI is capacity-driven (override or room). Checkbox reflects
+  // either an explicit override or room-backed capacity in force.
+  const requireSignup =
+    hasPositiveOverride ||
+    (session.capacityOverride == null && !!roomCap && roomCap > 0);
 
-  // Initialize form data when session changes
-  useEffect(() => {
-    if (session && mode === 'edit') {
-      const roomCap =
-        session.room?.capacity ??
-        rooms.find((r) => r.id === session.roomId)?.capacity ??
-        null;
-      const hasPositiveOverride =
-        session.capacityOverride != null && session.capacityOverride > 0;
-      // Sign-up UI is capacity-driven (override or room). Checkbox reflects
-      // either an explicit override or room-backed capacity in force.
-      const requireSignup =
-        hasPositiveOverride ||
-        (session.capacityOverride == null && !!roomCap && roomCap > 0);
+  const edited: typeof empty = {
+    title: session.title,
+    description: session.description || '',
+    speakerName: session.speakerName || '',
+    speakerTitle: session.speakerTitle || '',
+    speakerCompany: session.speakerCompany || '',
+    speakerBio: session.speakerBio || '',
+    speakerBlurb: session.speakerBlurb || '',
+    speakerPhoto: session.speakerPhoto || '',
+    speakerXHandle: session.speakerXHandle || '',
+    speakerLinkedin: session.speakerLinkedin || '',
+    startTime: new Date(session.startTime).toISOString().slice(0, 16),
+    endTime: new Date(session.endTime).toISOString().slice(0, 16),
+    sessionType: session.sessionType,
+    trackId: session.trackId || '',
+    roomId: session.roomId || '',
+    slidesUrl: session.slidesUrl || '',
+    recordingUrl: session.recordingUrl || '',
+    featureImageUrl: session.slidesBaseUrl || '',
+    isPublished: session.isPublished,
+    capacityOverride: session.capacityOverride?.toString() || '',
+    requireSignup,
+    signupsEnabledMode:
+      session.signupsEnabled === true
+        ? 'on'
+        : session.signupsEnabled === false
+          ? 'off'
+          : '',
+    onePerTimeslot: sessionEnforcesOnePerTimeslot(session.tags),
+  };
+  return edited;
+}
 
-      setFormData({
-        title: session.title,
-        description: session.description || '',
-        speakerName: session.speakerName || '',
-        speakerTitle: session.speakerTitle || '',
-        speakerCompany: session.speakerCompany || '',
-        speakerBio: session.speakerBio || '',
-        speakerBlurb: session.speakerBlurb || '',
-        speakerPhoto: session.speakerPhoto || '',
-        speakerXHandle: session.speakerXHandle || '',
-        speakerLinkedin: session.speakerLinkedin || '',
-        startTime: new Date(session.startTime).toISOString().slice(0, 16),
-        endTime: new Date(session.endTime).toISOString().slice(0, 16),
-        sessionType: session.sessionType,
-        trackId: session.trackId || '',
-        roomId: session.roomId || '',
-        slidesUrl: session.slidesUrl || '',
-        recordingUrl: session.recordingUrl || '',
-        featureImageUrl: session.slidesBaseUrl || '',
-        isPublished: session.isPublished,
-        capacityOverride: session.capacityOverride?.toString() || '',
-        requireSignup,
-        signupsEnabledMode:
-          session.signupsEnabled === true
-            ? 'on'
-            : session.signupsEnabled === false
-              ? 'off'
-              : '',
-        onePerTimeslot: sessionEnforcesOnePerTimeslot(session.tags),
-      });
-    } else {
-      setFormData({
-        title: '',
-        description: '',
-        speakerName: '',
-        speakerTitle: '',
-        speakerCompany: '',
-        speakerBio: '',
-        speakerBlurb: '',
-        speakerPhoto: '',
-        speakerXHandle: '',
-        speakerLinkedin: '',
-        startTime: '',
-        endTime: '',
-        sessionType: 'TALK',
-        trackId: '',
-        roomId: '',
-        slidesUrl: '',
-        recordingUrl: '',
-        featureImageUrl: '',
-        isPublished: false,
-        capacityOverride: '',
-        requireSignup: false,
-        signupsEnabledMode: '',
-        onePerTimeslot: false,
-      });
-    }
-  }, [session, mode, open, rooms]);
+export default function SessionModal({
+  open,
+  mode,
+  session,
+  eventId,
+  tracks,
+  rooms,
+  onClose,
+  onCreate,
+  onUpdate,
+  onDelete,
+  onWorkshopMaterialsChange,
+  workshopMaterials,
+  speakerClerkUserId,
+  onSpeakerAccountLinkChange,
+}: SessionModalProps) {
+  const [isLoading, setIsLoading] = useState(false);
+  /** Panelists / co-presenters after the primary speaker, in lineup order. */
+  const [coSpeakers, setCoSpeakers] = useResettableState<CoSpeakerDraft[]>(
+    () =>
+      session && mode === 'edit'
+        ? draftsFromSessionSpeakers(session.speakers, session.speakerName)
+        : [],
+    [session, mode, open, rooms]
+  );
+  // The form and lineup re-seed from the session each time the modal opens
+  // or the session, mode, or rooms change; edits in between stick.
+  const [formData, setFormData] = useResettableState(
+    () => sessionFormData(session, mode, rooms),
+    [session, mode, open, rooms]
+  );
 
   const selectedRoomCapacity =
     rooms.find((r) => r.id === formData.roomId)?.capacity ?? null;
@@ -270,9 +266,8 @@ export default function SessionModal({
             ? false
             : null;
 
-      // isFeatured / featuredOrder are intentionally omitted — they are owned
-      // by toggleFeaturedSession / moveFeaturedSession. Sending stale client
-      // values here undoes a just-made reorder (#1064).
+      // Leave featured flags and ordering to their dedicated actions. Sending stale modal values would
+      // undo a recent reorder.
       const data = {
         title: formData.title,
         description: formData.description || null,
@@ -298,6 +293,7 @@ export default function SessionModal({
         capacityOverride,
         signupsEnabled,
         tags,
+        coSpeakers: coSpeakersFromDrafts(coSpeakers),
       };
 
       if (mode === 'create') {
@@ -305,7 +301,7 @@ export default function SessionModal({
           ...data,
           slug: null,
           slideCount: 0,
-          // #166 recap fields start empty; generation is organizer-gated.
+          // Start recap fields empty because generation requires an organizer action.
           recapSummary: null,
           newsletterSummary: null,
           recapAiGeneratedAt: null,
@@ -390,21 +386,12 @@ export default function SessionModal({
 
           {/* Speaker Info */}
           <div className="border-t border-gray-700 pt-6">
-            <h3 className="text-lg font-semibold text-white mb-4">Speaker Information</h3>
-            {mode === 'edit' && session?.speakers && session.speakers.length > 0 ? (
-              <ul className="mb-4 space-y-1 text-sm text-gray-300">
-                {session.speakers.map((speaker) => (
-                  <li key={speaker.id}>
-                    {speaker.name}
-                    {seededBadgeLabel(speaker.seedBatch) ? (
-                      <span className="ml-2 rounded bg-amber-900/60 px-2 py-0.5 text-xs text-amber-300">
-                        Seeded
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <h3 className="text-lg font-semibold text-white mb-1">Speaker Information</h3>
+            <p className="text-xs text-gray-400 mb-4">
+              {formData.sessionType === 'PANEL'
+                ? 'Primary speaker (usually the moderator). Add panelists below.'
+                : 'Primary speaker. For a co-presented talk, add co-speakers below.'}
+            </p>
             {mode === 'edit' && session ? (
               <SpeakerAccountLinkField
                 sessionId={session.id}
@@ -545,6 +532,16 @@ export default function SessionModal({
                 />
               </div>
             </div>
+
+            <CoSpeakersEditor
+              value={coSpeakers}
+              onChange={setCoSpeakers}
+              sessionType={formData.sessionType}
+              primaryIsLabel={
+                mode === 'edit' &&
+                primaryIsLineupLabel(session?.speakers, session?.speakerName)
+              }
+            />
           </div>
 
           {/* Time & Location */}

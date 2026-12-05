@@ -9,9 +9,11 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listCommunityPartners } from '@/lib/community-partners';
 import {
-  getPartnerDiscountCodes,
   getPartnerPagePaths,
-} from '@/lib/partner-discount-codes-server';
+  listLinkableDiscountCodes,
+  loadPartnerDiscountCodeViews,
+} from '@/lib/partner-discount-code-server';
+import { MASKED_DISCOUNT_CODE } from '@/lib/partner-discount-code';
 import { getCompTicketUsageByEvent } from '@/lib/services/sponsorship-read';
 import CommunityPartnersManager from './community-partners-manager';
 import type { PartnerPassesView } from './partner-manage-panel';
@@ -24,7 +26,7 @@ export default async function CommunityPartnersPage({
   params,
 }: CommunityPartnersPageProps) {
   const { slug } = await params;
-  await requireAdminOrDemoEvent(slug);
+  const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -36,8 +38,22 @@ export default async function CommunityPartnersPage({
   }
 
   const partners = await listCommunityPartners(event.id);
+  const discountCodes = access.mode === 'demo'
+    ? [
+        ...new Set(
+          partners
+            .map((partner) => partner.discountCodeId)
+            .filter((id): id is string => Boolean(id))
+        ),
+      ].map((id) => ({
+        id,
+        code: MASKED_DISCOUNT_CODE,
+        discountPercent: null,
+        discountAmount: null,
+      }))
+    : await listLinkableDiscountCodes(event.id);
 
-  // #27: sponsor-style data for each partner's listing record.
+  // Sponsor-style data for each partner's listing record.
   const eventSponsorIds = partners
     .map((p) => p.eventSponsorId)
     .filter((id): id is string => Boolean(id));
@@ -50,8 +66,11 @@ export default async function CommunityPartnersPage({
     getPartnerPagePaths(event.id, event.slug),
   ]);
   const pagePaths = Object.fromEntries(pathMap);
-  const codeMap = await getPartnerDiscountCodes(event.id, listingRows);
-  const codes = Object.fromEntries(codeMap);
+  // Demo viewers never get real code strings or usage, same as discountCodes above.
+  const codes =
+    access.mode === 'demo'
+      ? {}
+      : Object.fromEntries(await loadPartnerDiscountCodeViews(event.id, listingRows));
   const passes: Record<string, PartnerPassesView> = {};
   for (const id of eventSponsorIds) {
     const usage = usageBySponsor.get(id);
@@ -72,6 +91,7 @@ export default async function CommunityPartnersPage({
       slug={event.slug}
       eventName={event.name}
       partners={partners}
+      discountCodes={discountCodes}
       codes={codes}
       passes={passes}
       pagePaths={pagePaths}

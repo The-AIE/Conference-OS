@@ -4,40 +4,10 @@
  */
 
 /**
- * Internal-link validation for the navigation editor (#832 acceptance
- * criterion: "Internal-link validation prevents saving a href that 404s").
- *
- * This is a maintained allow-list of the app's own route shapes, not a live
- * router probe — there is no cheap way to ask Next.js's file-based router
- * "does this path resolve" from a server action without either a real HTTP
- * round-trip per keystroke or duplicating its route-matching logic exactly.
- * The allow-list is built from the actual `src/app/(public)` tree (see the
- * comment above each list) and is deliberately permissive on dynamic
- * segments (e.g. `/news/[slug]`) — it cannot know a specific slug exists,
- * only that the *shape* of the path matches a real route, which is exactly
- * the class of mistake this guardrail exists to catch (a fat-fingered
- * `/nws` or `/evnets/foo/regsiter`, not a slug that was since deleted).
- * Dynamic shapes are matched with an exact-segment-count regex, not a bare
- * `startsWith()` prefix — a prefix let `/news/a/extra-garbage` through as
- * "valid" (#832 PR #990 round 1 finding), since the real route is exactly
- * one segment deep (`/news/[slug]`), not arbitrarily deep.
- *
- * Deliberately excluded: routes whose only real form carries a bearer
- * capability token in the path itself (`/events/[slug]/invite/[claimToken]`,
- * `/connect/[token]`, `/reviewer-invite/[token]`, the tokened forms of
- * `sponsor-claim`, `register/group/claim`, and `register/transfer`, and the
- * site-level `/reports/[token]`). Those pages authorize whoever holds the
- * URL, not whoever is signed in — letting an organizer "link" one from a
- * PUBLIC nav would either be a dead link (no generic form exists) or, worse,
- * an organizer pasting one specific attendee's personal capability URL into
- * a menu every visitor sees (#832 PR #990 round 1 finding). Their *static*
- * sibling forms (e.g. `sponsor-claim` with no token, `register/transfer`
- * with no token) are legitimate generic landing pages and stay allowed.
- *
- * Keep this list in sync with `src/app/(public)/**\/page.tsx` when routes
- * are added or removed; `tests/unit/nav-href-validate.test.ts` pins the
- * current route shapes so a drift shows up as a failing test, not a silent
- * gap.
+ * Validate internal navigation against maintained route shapes from the public App Router tree,
+ * with exact dynamic-segment counts so extra path segments cannot pass. Exclude bearer-capability
+ * routes and token-bearing query links from public navigation, while allowing their token-free
+ * landing pages; keep the allowlist and its tests synchronized with public page routes.
  */
 
 export type HrefValidationResult =
@@ -159,11 +129,9 @@ function stripHash(href: string): string {
 }
 
 /**
- * Schemes that must never be stored as a nav href (#2285 review).
- * `//evil.com` starts with `/`, so the internal allow-list would only reject
- * it when it fails to match a route — a later route pattern could accept it.
- * `data:` is a valid URL to `new URL` and is not https.
- * Returns the refusal reason, or null when the href may continue.
+ * Reject protocol-relative links and data, JavaScript, or VBScript schemes before route matching so
+ * a future path pattern cannot accidentally admit them. Return a refusal reason or null when
+ * validation may continue.
  */
 function disallowedNavScheme(href: string): string | null {
   const trimmed = href.trim();
@@ -204,20 +172,10 @@ export function validateInternalHref(
     return { ok: false, reason: 'Links cannot contain spaces.' };
   }
   if (href.includes('?')) {
-    // #832 PR #990 round 2 finding: several real routes
-    // (sponsor-claim, register/group, register/group/claim,
-    // register/transfer, confirmation, preferences, …) accept an OPTIONAL
-    // query-string token (?token=/?order=) that grants the SAME bearer
-    // capability their path-token siblings do — stripping the query before
-    // matching (as this validator used to) let an organizer paste one
-    // specific attendee's `?token=...` link into a menu every visitor
-    // sees. Rather than chase every current and future sensitive param
-    // name across every route, internal nav links simply may not carry a
-    // query string at all — a nav item is a generic destination by
-    // definition, never a personalized deep link. External links are
-    // unaffected (validateExternalHref doesn't parse the destination's own
-    // query string, and legitimate UTM-style params on an outbound link
-    // carry no such risk here).
+    // Reject every query string on internal navigation links because optional query tokens can grant
+    // the same bearer access as path tokens, and checking only the pathname could publish a personal
+    // capability to every visitor. External links retain their own query parameters, including ordinary
+    // attribution tags.
     return {
       ok: false,
       reason: 'Internal links cannot include a query string ("?...").',
@@ -305,12 +263,9 @@ export function validateMailtoHref(hrefInput: string): HrefValidationResult {
 }
 
 /**
- * Single entry point the editor and server actions both call before saving.
- *
- * `external` means "open in a new tab", not "absolute URL". Same-tab https
- * and mailto links (the All Things AI footer, #2282) are valid with
- * `external: false`. New-tab links use `external: true` and must still be
- * https or mailto. `http://` is rejected either way.
+ * Validate navigation destinations through one shared entry point before the editor or server
+ * actions save them. The external flag means open in a new tab, so HTTPS and mailto links remain
+ * valid in either tab mode while HTTP is always rejected.
  */
 export function validateNavHref(
   scope: 'SITE' | 'EVENT',

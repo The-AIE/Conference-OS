@@ -109,7 +109,7 @@ describe('validateDiscountCode deadline (#27)', () => {
     });
   });
 
-  it('still returns a found code normally', async () => {
+  it('still returns a found code normally, narrowed to pricing fields', async () => {
     const code = {
       id: 'dc_1',
       code: 'CED25',
@@ -122,8 +122,9 @@ describe('validateDiscountCode deadline (#27)', () => {
     };
     mocks.discountFindFirst.mockResolvedValue(code);
 
+    // Only the fields the form prices with leave the server.
     await expect(validateDiscountCode({ eventId: 'event_1', code: 'ced25' })).resolves.toEqual({
-      data: code,
+      data: { id: 'dc_1', discountPercent: 25, discountAmount: null },
     });
   });
 });

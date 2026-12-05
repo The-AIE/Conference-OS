@@ -15,6 +15,8 @@ import {
 interface ContactVerificationProps {
   eventSlug: string;
   registrationId: string;
+  /** HMAC confirmation token for this registration; never a bare owner id. */
+  confirmationToken?: string | null;
   initial: {
     email: string;
     phone: string | null;
@@ -37,6 +39,7 @@ type ChannelState = {
 export default function ContactVerification({
   eventSlug,
   registrationId,
+  confirmationToken,
   initial,
 }: ContactVerificationProps) {
   const [emailState, setEmailState] = useState<ChannelState>({
@@ -70,6 +73,7 @@ export default function ContactVerification({
     const result = await getContactVerificationStatusAction({
       eventSlug,
       registrationId,
+      confirmationToken,
     });
     if (!result.data) return;
     setEmailState((s) => ({
@@ -84,7 +88,7 @@ export default function ContactVerification({
     }));
     setResendConfigured(result.data.resendConfigured);
     setTwilioConfigured(result.data.twilioConfigured);
-  }, [eventSlug, registrationId]);
+  }, [eventSlug, registrationId, confirmationToken]);
 
   // Initial refresh: fetch external verification status; setState only after await.
   useEffect(() => {
@@ -93,6 +97,7 @@ export default function ContactVerification({
       const result = await getContactVerificationStatusAction({
         eventSlug,
         registrationId,
+        confirmationToken,
       });
       if (cancelled || !result.data) return;
       setEmailState((s) => ({
@@ -111,7 +116,7 @@ export default function ContactVerification({
     return () => {
       cancelled = true;
     };
-  }, [eventSlug, registrationId]);
+  }, [eventSlug, registrationId, confirmationToken]);
 
   async function resend(channel: 'email' | 'phone') {
     const setState = channel === 'email' ? setEmailState : setPhoneState;
@@ -120,6 +125,7 @@ export default function ContactVerification({
       eventSlug,
       registrationId,
       channel,
+      confirmationToken,
     });
     setState((s) => ({
       ...s,
@@ -146,6 +152,7 @@ export default function ContactVerification({
       eventSlug,
       registrationId,
       code: phoneCode,
+      confirmationToken,
     });
     setVerifyingPhone(false);
     if (result.outcome === 'ok' || result.outcome === 'already_verified') {

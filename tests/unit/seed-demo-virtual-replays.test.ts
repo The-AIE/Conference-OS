@@ -17,8 +17,10 @@ import {
   DEMO_VIRTUAL_SESSIONS,
   PRODUCTION_HOST_MARKER,
   assertNotProductionDatabase,
+  assertSeedTargetAllowed,
   isForbiddenProductionHost,
 } from "../../scripts/seed-demo-virtual-replays";
+import { disposableStampTarget } from "@/lib/disposable-database-stamp";
 
 const PROD_URL = `postgresql://user:pass@${PRODUCTION_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const DEV_URL =
@@ -26,7 +28,7 @@ const DEV_URL =
 
 describe("seed-demo-virtual-replays prod-host guard (B-5)", () => {
   it("uses the same production host marker as seed-demo", () => {
-    expect(PRODUCTION_HOST_MARKER).toBe("ep-noisy-wildflower-amb4t05z");
+    expect(PRODUCTION_HOST_MARKER).toBe(`ep-example-prod`);
   });
 
   it("refuses the prod host without SEED_FORCE", () => {
@@ -38,8 +40,47 @@ describe("seed-demo-virtual-replays prod-host guard (B-5)", () => {
     expect(isForbiddenProductionHost(PROD_URL, "1")).toBe(false);
   });
 
-  it("allows non-prod hosts", () => {
-    expect(isForbiddenProductionHost(DEV_URL, undefined)).toBe(false);
+  // #45: this seeder now uses the same strict guard as seed-demo. An unlisted
+  // host is no longer proven disposable just because it is not on the
+  // protected list; it needs a disposable stamp (or SEED_FORCE=1).
+  it("refuses an unlisted host that is not proven disposable", () => {
+    expect(isForbiddenProductionHost(DEV_URL, undefined)).toBe(true);
+    expect(isForbiddenProductionHost(DEV_URL, "1")).toBe(false);
+  });
+
+  it("refuses a URL it cannot parse instead of allowing it", () => {
+    expect(isForbiddenProductionHost("not a url", undefined)).toBe(true);
+  });
+
+  it("allows localhost", () => {
+    expect(
+      isForbiddenProductionHost("postgresql://postgres@localhost:5432/cos", undefined)
+    ).toBe(false);
+  });
+
+  it("seeds an unlisted host only when it carries a matching disposable stamp", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stamp = (target: string | null) => ({
+      disposableDatabaseStamp: {
+        findUnique: async () => (target === null ? null : { target }),
+      },
+    });
+
+    const refused = vi.fn();
+    await assertSeedTargetAllowed(stamp(null), DEV_URL, undefined, refused);
+    expect(refused).toHaveBeenCalledWith(1);
+
+    const allowed = vi.fn();
+    await assertSeedTargetAllowed(
+      stamp(disposableStampTarget(DEV_URL)),
+      DEV_URL,
+      undefined,
+      allowed
+    );
+    expect(allowed).not.toHaveBeenCalled();
+    err.mockRestore();
+    log.mockRestore();
   });
 
   it("assertNotProductionDatabase exits(1) on prod host", () => {

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
@@ -53,13 +53,9 @@ export interface MediaTicketTypeOption {
 }
 
 /**
- * Builds the banner text for a bulk approve/deny result — pulled out as a
- * pure function so this exact scenario is unit-testable without a React
- * render harness (round-3 review re-finding: the email-failure warning had
- * only been appended in the all-succeeded branch, so a *mixed* outcome —
- * some rows transition successfully with a failed email, others fail to
- * transition at all — reported only "N updated, M failed" with the email
- * failure silently dropped).
+ * Build bulk-decision feedback as a pure function so mixed transition results still report
+ * email-delivery failures. A partially updated batch must not hide failed notifications behind the
+ * row-update summary.
  */
 export function buildBulkDecisionMessage(
   result: {
@@ -236,8 +232,7 @@ export default function MediaManagementClient({
     Record<string, string>
   >({});
   const [bulkTicketTypeId, setBulkTicketTypeId] = useState(defaultTicketTypeId);
-  // Confirmation before a terminal, email-triggering decision (#791 round 2
-  // HIGH finding) — single-row and bulk share one dialog.
+  // Require a shared confirmation dialog before single or bulk terminal decisions that trigger email.
   const [pendingDecision, setPendingDecision] = useState<{
     kind: 'single' | 'bulk' | 'revoke';
     id?: string;
@@ -246,12 +241,9 @@ export default function MediaManagementClient({
   } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Search results live in local state and are fetched via a POST-based
-  // Server Action rather than a `?q=` URL param, so an applicant email
-  // searched by an organizer never lands in the URL / browser history /
-  // request telemetry (#791 round 2 HIGH finding). `searchState` is null
-  // when no search is active, in which case the server-rendered `applications`
-  // (status/sort/page-filtered only) prop is shown as-is.
+  // Keep applicant searches in local state and POST server-action payloads so emails never enter
+  // URLs, browser history, or request telemetry. With no search, display the
+  // status/sort/page-filtered server rows.
   const [searchState, setSearchState] = useState<{
     q: string;
     applications: MediaRegistrationRow[];
@@ -266,13 +258,12 @@ export default function MediaManagementClient({
   const displayedCurrentPage = searchState ? searchState.page : currentPage;
   const totalPages = Math.max(1, Math.ceil(displayedTotalCount / pageSize));
 
-  // Selection previously survived a page change, a new search, or a filter
-  // change, so bulk approve/deny could silently act on rows no longer
-  // visible, and select-all could read as checked purely because the
-  // selected-count happened to match the new (different) row count (round-3
-  // review finding). Reconcile on every scope change: drop any selected id
-  // that isn't in the currently displayed rows.
-  useEffect(() => {
+  // Reconcile selection against visible rows whenever pagination, search, or filters change. Drop
+  // hidden IDs during render so stale selections cannot appear checked or receive unintended bulk
+  // decisions.
+  const [selectionScope, setSelectionScope] = useState(displayedApplications);
+  if (selectionScope !== displayedApplications) {
+    setSelectionScope(displayedApplications);
     const visibleIds = new Set(displayedApplications.map((app) => app.id));
     setSelectedIds((prev) => {
       let changed = false;
@@ -286,19 +277,11 @@ export default function MediaManagementClient({
       }
       return changed ? next : prev;
     });
-    // Only the identity of the currently visible rows should trigger this.
-    // `selectedIds` doesn't need to be a dependency (and ESLint doesn't
-    // flag its absence): the functional `setSelectedIds((prev) => ...)`
-    // form above reads the latest state without the effect itself
-    // referencing `selectedIds` directly.
-  }, [displayedApplications]);
+  }
 
-  // `currentFilters` is a server-rendered prop — it still holds the *old*
-  // status/sort immediately after `handleFilterChange` calls `router.push`,
-  // since that navigation hasn't landed a new render yet (round-3 review,
-  // #791 finding). Accept the active filter values as explicit overrides so
-  // a filter change re-searches under the *new* filter, not whatever
-  // `currentFilters` happened to say at the moment `runSearch` was called.
+  // Pass active filter overrides into a new search because router.push does not immediately refresh
+  // the server-rendered currentFilters prop. Otherwise a filter change could search using the
+  // previous values.
   const runSearch = async (
     q: string,
     page: number,
@@ -328,9 +311,7 @@ export default function MediaManagementClient({
         setError(result.error || 'Search failed');
       }
     } catch {
-      // A rejected search action (network/DB failure) must still clear the
-      // loading state — otherwise the UI is stuck spinning with no error
-      // shown and no way to retry (round-3 review finding).
+      // Clear loading state even when the search action rejects so visitors see an error and can retry.
       setError('Search failed');
     } finally {
       setIsLoading(false);
@@ -422,14 +403,9 @@ export default function MediaManagementClient({
     setError(null);
     setSuccess(null);
 
-    // A transport-level failure (network drop, 500 from the Server Action
-    // endpoint) rejects this promise rather than returning an error object,
-    // and since this is invoked as `onConfirm={() => void
-    // confirmPendingDecision()}` the rejection would otherwise become an
-    // unhandled rejection: setIsLoading(false) never runs, every button
-    // stays disabled, no error is shown, and reload is the only recovery
-    // (Devin review finding — the same class of bug already fixed for
-    // runSearch below, left unwrapped here).
+    // Catch transport-level rejections as well as returned error objects because the dialog invokes
+    // this async action without awaiting it. Always release loading state and display the failure so a
+    // dropped request cannot leave every button disabled.
     try {
       const result = await updateMediaRegistrationStatus(
         id,
@@ -475,9 +451,8 @@ export default function MediaManagementClient({
     setError(null);
     setSuccess(null);
 
-    // Same rejection-vs-error-object gap as performStatusUpdate above
-    // (Devin review finding): a transport-level failure here would
-    // otherwise leave every button disabled with no error shown.
+    // Catch rejected bulk-action promises so transport failures clear loading state and show an error
+    // rather than disabling the interface indefinitely.
     try {
       const idsToUpdate = Array.from(selectedIds);
       const result = await bulkUpdateMediaRegistrationStatus(
@@ -488,10 +463,8 @@ export default function MediaManagementClient({
       );
 
       const updatedCount = result.updatedCount ?? 0;
-      // Refresh whenever ANYTHING changed, not only on full-batch success — a
-      // partial failure must not leave already-updated rows displayed as
-      // stale, still-actionable SUBMITTED records (#791 round 2 MEDIUM
-      // finding).
+      // Refresh after any successful row update, including partial batch failures, so already-decided
+      // rows do not remain actionable as SUBMITTED.
       if (updatedCount > 0) {
         await refreshAfterMutation();
       }
@@ -817,12 +790,10 @@ export default function MediaManagementClient({
                   <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     <span className="inline-flex items-center gap-1.5">
                       Actions
-                      {/* One shared hint for every row's review-notes input
-                          below (all point their aria-describedby at the same
-                          id) instead of one FieldHelp instance per row, which
-                          rendered duplicate ids and a visually-hidden-but-
-                          still-focusable button per row (#791 round 2
-                          MEDIUM finding). */}
+                      {/*
+                       * Share one review-notes hint ID across rows. Repeated FieldHelp instances would create duplicate
+                       * IDs and hidden but focusable buttons.
+                       */}
                       <FieldHelp
                         fieldKey="media.reviewNotes"
                         label="Review notes"

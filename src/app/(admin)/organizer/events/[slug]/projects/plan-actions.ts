@@ -5,8 +5,8 @@
  */
 
 /**
- * Production Hub plan-of-record writes (#1363).
- * Every path goes through requireEventMemberAction — no default-allow.
+ * Require event membership authorization for every production-plan write, with no default-allow
+ * path.
  */
 
 import { createLogger } from '@/lib/logger';
@@ -70,16 +70,16 @@ async function gatedEvent(
   eventId: string,
   action: 'tasks:view' | 'tasks:manage'
 ) {
+  const access = await requireEventMemberAction(eventId, action);
+  if (!access) {
+    return { ok: false as const, error: 'Not authorized for this event' };
+  }
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, slug: true },
   });
   if (!event || event.id !== eventId) {
     return { ok: false as const, error: 'Event not found' };
-  }
-  const access = await requireEventMemberAction(event.id, action);
-  if (!access) {
-    return { ok: false as const, error: 'Not authorized for this event' };
   }
   return { ok: true as const, event, access };
 }
@@ -92,6 +92,8 @@ export async function acknowledgePlanFigureAction(
   displayedValue: number | null
 ): Promise<AcknowledgePlanFigureResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
@@ -120,12 +122,9 @@ export async function acknowledgePlanFigureAction(
       };
     }
 
-    // Round-2 review: event_capacity resolves to null when
-    // Event.totalCapacity is unset WITHOUT being "unavailable". Storing a
-    // null acknowledgement can never stick (figureStaleState(null, null)
-    // stays 'unacked' forever), so a null live value is unacknowledgeable
-    // -- checked BEFORE the moved comparison so null === null cannot
-    // slip through as a match.
+    // Reject null live values before comparing for movement because unset capacity is unacknowledgeable
+    // even when it is available. Accepting null equal to null would create an acknowledgment that
+    // remains permanently unacked.
     if (resolved.value === null) {
       return {
         success: false,
@@ -166,6 +165,8 @@ export async function markPlanOfRecordAction(
   planId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
@@ -221,6 +222,8 @@ export async function supersedeTaskAction(
   successorId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
@@ -258,6 +261,8 @@ export async function recordPlanDocumentAction(
   input: { title?: string; kind?: string; url?: string; notes?: string }
 ): Promise<ActionResult<{ id: string }>> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 

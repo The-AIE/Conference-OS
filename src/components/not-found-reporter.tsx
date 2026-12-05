@@ -18,8 +18,8 @@ declare global {
 }
 
 /**
- * Fire-and-forget 404 reporting: first-party API + optional PostHog (#15).
- * Mount once on branded not-found pages.
+ * Mount once on branded not-found pages to report 404s asynchronously to the first-party API and
+ * optional PostHog.
  */
 export function NotFoundReporter({
   eventSlug = null,

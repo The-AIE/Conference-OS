@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  requireAuth: vi.fn(),
   requireAuthorized: vi.fn(),
   requireAdmin: vi.fn(),
   hasAdminClaimMarker: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock("@/lib/authz", () => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+  requireAuth: mocks.requireAuth,
 }));
 
 vi.mock("@/lib/setup/admin-claim", () => ({
@@ -119,6 +121,7 @@ import {
 describe("getFirstRunStatus", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.requireAuth.mockResolvedValue("user_1");
     mocks.getUserList.mockResolvedValue({ data: [] });
   });
 
@@ -129,6 +132,19 @@ describe("getFirstRunStatus", () => {
 
     await expect(getFirstRunStatus()).rejects.toThrow(/Unauthorized/);
     expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
+    expect(mocks.requireAuth.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.requireAuthorized.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("does not read setup state when requireAuth refuses", async () => {
+    mocks.requireAuth.mockRejectedValue(new Error("sign-in required"));
+
+    await expect(getFirstRunStatus()).rejects.toThrow(/sign-in required/);
+    expect(mocks.requireAuthorized).not.toHaveBeenCalled();
+    expect(mocks.hasAdminClaimMarker).not.toHaveBeenCalled();
+    expect(mocks.organizationFindFirst).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
   });
 
   it("computes 'admin' as the step on a fresh install for a first-run signed-in caller", async () => {

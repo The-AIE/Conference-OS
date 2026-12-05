@@ -160,7 +160,7 @@ export function parseValue<T extends z.ZodType>(
   return result.data;
 }
 
-/** Shared pagination query, matching existing `paginationParams` behavior. */
+/** Shared pagination query for v1 list routes. */
 export function parsePagination(
   request: Request,
   options: ParseOptions = {}

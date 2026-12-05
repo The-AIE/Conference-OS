@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **Issue** | [#464](https://github.com/The-AIE/conference-os/issues/464) |
-| **Parent epic** | [#293](https://github.com/The-AIE/conference-os/issues/293) — release architecture: core as a versioned dependency |
+| **Issue** | #464 |
+| **Parent epic** | #293 — release architecture: core as a versioned dependency |
 | **Status** | Design (docs only) |
 | **Depends on** | [ADR-001](../adr/001-core-as-versioned-dependency.md) (pin unit = exact git tag); versioning scheme (#458) for valid pin strings |
 | **Siblings** | [Release gating matrix](./release-gating-matrix.md) (#465); [Reference implementation plan](./reference-implementation-plan.md) (#466) |
@@ -364,7 +364,7 @@ correct:
 | [DEPLOYMENT.md](../DEPLOYMENT.md) | Canonical Vercel project + Neon scopes |
 | [release-gating-matrix.md](./release-gating-matrix.md) | What gates a pin advance (#465) |
 | [reference-implementation-plan.md](./reference-implementation-plan.md) | Prove pin + upgrade on one site (#466) |
-| Epic [#293](https://github.com/The-AIE/conference-os/issues/293) | Parent acceptance criteria |
+| Epic #293 | Parent acceptance criteria |
 
 ### Sibling design issues (same epic)
 

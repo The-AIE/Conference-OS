@@ -4,10 +4,8 @@
  */
 
 /*
- * Homepage section renderers (#1846 lane B1). Each function is the matching
- * block from `src/app/(public)/page.tsx`, lifted out as a function of
- * HomeRenderContext instead of a closure over Home's locals. Guards and JSX
- * are copied as they read in the page; this module does not load data.
+ * Render homepage sections from HomeRenderContext without loading data so the page and composed
+ * sections share presentation rules.
  */
 
 import Link from 'next/link';
@@ -72,7 +70,7 @@ export interface HomeFeaturedEvent {
   timezone?: string | null;
   slug: string;
   scheduleStatus: 'DRAFT' | 'PUBLISHED' | null;
-  /** Event row status. Calendar chips hide when this is DRAFT (#2104). */
+  /** Carry event status so calendar chips stay hidden for DRAFT events. */
   status?: string | null;
   /** Passed through to calendar links so they match the save-the-date page. */
   updatedAt?: Date | null;
@@ -108,18 +106,12 @@ export interface HomeRenderContext {
   /** One request-scoped phase shared with the sticky public header. */
   campaignPhase: ResolvedCampaignPhase | null;
   /**
-   * Where the hero's primary button goes when no campaign phase supplies a
-   * CTA. On `/` it is the featured event's page; on that event's own page
-   * (#1973) it is the event's registration destination, or null to omit the
-   * button — the same gate the standard event hero applies. Never the
-   * current page.
+   * When no campaign CTA exists, link the root hero to the featured event and the event-page hero to
+   * its registration destination, omitting unavailable buttons. Never make the primary CTA point to
+   * the current page.
    */
   featuredEventCta: { href: string; external: boolean; label?: string | null } | null;
-  /**
-   * True when this context renders on the featured event's own page (#1973):
-   * links that would point back at that page (the countdown title) render as
-   * text instead.
-   */
+  /** Mark the featured event's own page so self-referential countdown links render as text. */
   onFeaturedEventPage: boolean;
   siteName: string;
   tagline: string | null;
@@ -128,6 +120,13 @@ export interface HomeRenderContext {
   marqueeItems: MarqueeEntry[];
   /** Event-scoped organizations for the featured event's hero strip. */
   attendeeOrganizations: MarqueeEntry[];
+  /** Vector-mark size. Omitted keeps the product tile. */
+  marqueeTile?: 'standard' | 'compact';
+  /**
+   * Host → mark kind for the place map. Omitted or empty keeps every
+   * organization as text. A missing catalog is not a guessed logo.
+   */
+  orgMarks?: Readonly<Record<string, 'wordmark' | 'symbol'>>;
   reelUrl: string | null;
   heroBgImageUrl: string | null;
   heroBgVideoUrl: string | null;
@@ -210,7 +209,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
           Participating organizations at {ctx.siteName}
         </p>
-        <CompanyMarquee items={ctx.marqueeItems} />
+        <CompanyMarquee items={ctx.marqueeItems} tile={ctx.marqueeTile ?? 'standard'} />
       </section>
     );
   },
@@ -348,9 +347,10 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
           </div>
         </div>
 
-        {/* #832: organizer-configurable (was 3 literal links). The listing
-            lives on this page now (#657), so the shipped defaults are
-            in-page anchors rather than links to /events, which 308s here. */}
+        {/*
+         * Use organizer-configured event links with default in-page anchors because /events redirects to
+         * this listing.
+         */}
         {eventsColumnLinks.length > 0 && (
         <div>
           <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Events</h4>
@@ -395,7 +395,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         </div>
         )}
 
-        {/* #832: organizer-configurable (was the literal LEGAL_LINKS array). */}
+        {/* Render the organizer-configured legal links. */}
         {ctx.legalLinks.length > 0 && (
         <div>
           <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Legal</h4>

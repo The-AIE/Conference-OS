@@ -1,7 +1,7 @@
 # Staged promotion pipeline
 
-**Issue:** [#462](https://github.com/The-AIE/conference-os/issues/462)  
-**Epic:** [#293](https://github.com/The-AIE/conference-os/issues/293)  
+**Issue:** #462  
+**Epic:** #293  
 **Depends on:** [Migration safety checklist](./migration-safety-checklist.md) (#460) for any schema-touching promote  
 **Extends:** [RELEASING.md](../RELEASING.md), [ADR-001](../adr/001-core-as-versioned-dependency.md)  
 **Does not replace:** security gate, #89 build guards, or automatic upgrades (forbidden)
@@ -47,7 +47,7 @@ upgrades.”
 ### Current infrastructure facts operators must remember
 
 1. **Production Branch = `release`** (verified 2026-07-27). Merging to `main` deploys an integration Preview; Production changes only when `release` advances.
-2. Schema apply = **additive gate + `prisma migrate deploy`** in `scripts/build.mjs` (post-#89). Older DEPLOYMENT / agent text may still say `db push` — do not reintroduce it.  
+2. Install-map and canonical production databases are never migrated during Vercel builds. Eligible nonproduction builds apply pending committed migrations only when the target host is not protected. Missing pending migration alone is logged and does not fail a protected production build. Non-additive drift and destructive SQL still fail. A Preview or Development build pointed at a protected host refuses. Production apply runs through the reviewed `production-migrate` workflow.
 3. **Single shared prod DB** → “promote to site A only” is **impossible** until Phase B (separate deploy target + separate DB per ADR-001).
 
 ---

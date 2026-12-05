@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { isProductionAuthEnvironment } from "@/lib/clerk-production-keys";
 import {
   isQaModeCookieActive,
@@ -22,14 +22,11 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for QA walkthrough mode (#1059).
- *
- * Starts / stops the UI-only cos-qa-mode cookie for this browser so human
- * reviewers can open the top-drop panel without hunting for ?qa=1. Progress
- * stays client-local (localStorage) until a future schema session lands.
+ * Let site admins toggle the browser's QA walkthrough panel without adding a query parameter.
+ * Walkthrough progress stays in localStorage.
  */
 export default async function AdminQaModePage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const store = await cookies();
   const active = isQaModeCookieActive(store.get(QA_MODE_COOKIE)?.value);

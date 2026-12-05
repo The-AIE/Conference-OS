@@ -4,17 +4,11 @@
  */
 
 /**
- * #1248 sponsored press-credential slot quota.
- *
- * Quota = sum of SponsorBenefit.quantity for press-credential benefit lines
- * in the EventSponsor's *effective* benefit set (tier ∪ add-on grants).
- * Usage = MediaRegistration rows linked via sponsoringEventSponsorId in
- * SUBMITTED or APPROVED status (DENIED frees the slot).
- *
- * Consumption is atomic: count + insert run inside one interactive
- * transaction that locks the EventSponsor row (SELECT … FOR UPDATE). A
- * partial unique index on (sponsoringEventSponsorId, lower(email)) for
- * active statuses makes same-email retries idempotent at the DB level.
+ * Count sponsored press quota from effective tier and add-on press-credential benefits, with
+ * SUBMITTED and APPROVED media registrations consuming slots and DENIED releasing them. Lock the
+ * EventSponsor row for the count-and-insert transaction, and use the partial unique index on
+ * sponsoringEventSponsorId and lower(email) in active statuses to make same-email retries
+ * idempotent.
  */
 
 import { Prisma } from '@prisma/client';
@@ -186,15 +180,15 @@ export type PressSlotClaimResult =
   | { ok: false; error: string; quota: number; used: number };
 
 /**
- * Assert a new sponsored MediaRegistration can be linked to this partner.
- * When eventSponsorId is null/undefined, always ok (independent #791 flow).
- * Read-only check — production writes must use {@link claimSponsoredPressSlot}.
+ * Check sponsored press availability without writing; absent eventSponsorId means an independent
+ * application with no partner quota. Production writes must use {@link claimSponsoredPressSlot} for
+ * atomic consumption.
  */
 export async function assertSponsoredPressSlotAvailable(
   eventSponsorId: string | null | undefined
 ): Promise<PressSlotClaimResult> {
   if (!eventSponsorId) {
-    // Independent #791 journalist flow — no partner quota applies.
+    // Independent journalist applications do not consume partner quota.
     return { ok: true, remaining: Number.MAX_SAFE_INTEGER };
   }
 

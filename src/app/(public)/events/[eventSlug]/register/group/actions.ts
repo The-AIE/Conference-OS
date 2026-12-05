@@ -4,6 +4,7 @@
  */
 "use server";
 
+import { UNPAID_ORDER_HOLD_MS } from "@/lib/ticketing/inventory-policy";
 import { createLogger } from "@/lib/logger";
 import { nanoid } from "nanoid";
 import { Prisma } from "@prisma/client";
@@ -12,9 +13,13 @@ import { sendEmail } from "@/lib/resend";
 import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
-  occupyingInventoryWhere,
   TicketInventoryError,
 } from "../inventory";
+import {
+  assertDiscountUsable,
+  DiscountNotUsableError,
+  type UsableDiscount,
+} from "@/lib/discount-usage";
 import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
@@ -59,6 +64,29 @@ const log = createLogger("register-group-actions");
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Group buyers see one message for a missing or expired free-text code. */
+function groupDiscountError(error: DiscountNotUsableError): string {
+  if (error.code === "USAGE_LIMIT") return error.message;
+  return "Discount code not found or expired";
+}
+
+/**
+ * A same-key replay can pass the opening read, then lose the cap once the
+ * winner commits. That rejection happens before `groupOrder.create`, so the
+ * P2002 recovery never runs. Return the committed order for this event, and
+ * nothing when the key is unused or belongs to another event.
+ */
+async function committedGroupOrderToken(
+  requestKey: string,
+  eventId: string,
+): Promise<string | null> {
+  const existing = await prisma.groupOrder.findUnique({
+    where: { requestKey },
+    select: { accessToken: true, eventId: true },
+  });
+  return existing?.eventId === eventId ? existing.accessToken : null;
+}
+
 export interface CreateGroupOrderInput {
   requestKey: string;
   eventId: string;
@@ -76,13 +104,13 @@ export interface CreateGroupOrderInput {
   billingAddress?: string;
   purchaseOrderNumber?: string;
   /**
-   * #20: required Terms of Service clickwrap. Group buyers accept once for
-   * the order (F-31); evidence is snapshotted onto every seat registration.
+   * Require the group buyer to accept terms once for the order. Snapshot that evidence onto each seat
+   * registration.
    */
   termsAccepted: boolean;
   /**
-   * #20: version binding from form load — published TERMS `updatedAt` ISO, or
-   * the literal `"template"` when the page rendered the in-repo fallback.
+   * Bind acceptance to the published TERMS updatedAt ISO value, or template when the form rendered
+   * the fallback document.
    */
   termsDocumentUpdatedAt: string;
   attribution?: UtmTouchInput;
@@ -104,6 +132,7 @@ async function resolveTermsRequestMeta(): Promise<{
   return { ip, userAgent };
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/group rate-limits public:group-order and calls assertNotBot
 export async function createGroupOrder(input: CreateGroupOrderInput) {
   const rl = await assertPublicActionRateLimit(
     "public:group-order",
@@ -111,16 +140,13 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before database writes.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
-  // Demo Mode: reject group purchases against demo-enabled events before
-  // any inventory write or Stripe Checkout Session. Reads the server-side
-  // `demoMode` flag — not a client-supplied parameter.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject group purchases for demo events before inventory writes or Stripe session creation, using
+  // the server-side flag. Return the reason through the normal action-result shape so Next.js does
+  // not mask it as a generic server error.
   try {
     await assertNotDemoEvent(input.eventId);
   } catch (error) {
@@ -136,7 +162,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     const email = input.purchaserEmail.trim().toLowerCase();
     if (!firstName || !lastName || !EMAIL.test(email))
       return { error: "Enter a valid purchaser name and email" };
-    // #20: Terms of Service clickwrap — same message as single-ticket register.
+    // Require Terms of Service acceptance with the same message as single-ticket registration.
     const termsGate = assertTermsAccepted(input.termsAccepted);
     if (!termsGate.ok) return { error: termsGate.error };
     const sizeError = validateGroupOrderSize(
@@ -153,7 +179,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       return { error: "Company and billing address are required for invoices" };
     }
 
-    // #784: refuse new native group orders when third-party ticketing is on.
+    // Reject new native group orders while third-party ticketing is enabled.
     const eventGate = await prisma.event.findUnique({
       where: { id: input.eventId },
       select: { externalTicketUrl: true },
@@ -190,33 +216,30 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     if (!ticket) return { error: "Ticket type not found" };
 
     const codeText = input.discountCode?.trim().toUpperCase() || "";
-    const discount = codeText
-      ? await prisma.discountCode.findFirst({
-          where: {
-            code: codeText,
-            eventId: input.eventId,
-            OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
-          },
-          select: {
-            id: true,
-            discountPercent: true,
-            discountAmount: true,
-            maxUses: true,
-            _count: {
-              select: {
-                registrations: { where: occupyingInventoryWhere({}, now) },
-              },
-            },
-          },
-        })
-      : null;
-    if (codeText && !discount)
-      return { error: "Discount code not found or expired" };
-    if (
-      discount?.maxUses &&
-      discount._count.registrations + input.quantity > discount.maxUses
-    )
-      return { error: "Discount code does not have enough uses remaining" };
+    // Count each seat as one discount use for the quoted price. Recheck eligibility inside the
+    // transaction before creating the order.
+    let discount: UsableDiscount | null = null;
+    if (codeText) {
+      try {
+        discount = await assertDiscountUsable(prisma, {
+          eventId: input.eventId,
+          code: codeText,
+          seats: input.quantity,
+          now,
+        });
+      } catch (error) {
+        if (error instanceof DiscountNotUsableError) {
+          const accessToken = await committedGroupOrderToken(
+            input.requestKey,
+            input.eventId,
+          );
+          if (accessToken) return { data: { accessToken } };
+          return { error: groupDiscountError(error) };
+        }
+        throw error;
+      }
+      if (!discount) return { error: "Discount code not found or expired" };
+    }
 
     const unitPriceCents = groupUnitPrice(ticket.price, discount);
     const amountCents = unitPriceCents * input.quantity;
@@ -233,14 +256,29 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     const claimExpiresAt = new Date(
       now.getTime() + input.claimExpiryDays * DAY,
     );
-    const inventoryExpiresAt =
-      input.paymentMethod === "INVOICE"
-        ? new Date(now.getTime() + 30 * DAY)
-        : new Date(now.getTime() + DAY);
+    const dueAt = new Date(now.getTime() + 30 * DAY);
 
     const result = await runInventoryTransaction(async (tx) => {
-      // #20: one TERMS snapshot for the whole group purchase (buyer accepts once).
-      // Bound to the version the form loaded; mismatch rejects (stale tab).
+      const now = new Date();
+      const inventoryExpiresAt = new Date(now.getTime() + UNPAID_ORDER_HOLD_MS);
+      // Reject the entire order before inserts if occupied uses plus seat quantity exceeds maxUses. Each
+      // registration write also repeats the discount-cap check.
+      if (codeText) {
+        const reserved = await assertDiscountUsable(tx, {
+          eventId: input.eventId,
+          code: codeText,
+          seats: input.quantity,
+          now,
+        });
+        if (!reserved || reserved.id !== discount?.id) {
+          throw new DiscountNotUsableError(
+            "NOT_FOUND",
+            "Discount code not found",
+          );
+        }
+      }
+      // Snapshot the buyer's accepted terms once for the group purchase. Reject when the current document
+      // differs from the version loaded by the form.
       const termsSnapshot = await resolveTermsSnapshot(
         tx,
         input.termsDocumentUpdatedAt,
@@ -248,7 +286,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       const groupOrder = await tx.groupOrder.create({
         data: {
           requestKey: input.requestKey,
-          // Crypto-random URL secret (#507); do not rely on cuid() default.
+          // Generate a cryptographically random URL secret rather than relying on the cuid() default.
           accessToken: generateAccessToken(),
           eventId: input.eventId,
           ticketTypeId: input.ticketTypeId,
@@ -282,14 +320,14 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
             billingAddress: input.billingAddress!.trim(),
             purchaseOrderNumber: input.purchaseOrderNumber?.trim() || null,
             amountCents,
-            dueAt: inventoryExpiresAt,
+            dueAt,
             invoice: {
               create: {
                 number: invoiceNumber,
-                // Crypto-random URL secret (#507); do not rely on cuid() default.
+                // Generate a cryptographically random URL secret rather than relying on the cuid() default.
                 accessToken: generateAccessToken(),
                 amountCents,
-                dueAt: inventoryExpiresAt,
+                dueAt,
               },
             },
           },
@@ -350,9 +388,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         registrationIds: termsAcceptanceRows.map((row) => row.registrationId),
       };
     });
-    // #1313: after the group inventory transaction commits. One contact
-    // per purchaser email; mixed attendee names in the same order are
-    // not collisions.
+    // Link CRM after the group inventory transaction commits. Use one contact for the purchaser email;
+    // different attendee names within the order are not contact collisions.
     try {
       const { linkGroupOrderRegistrationsToCrmSafe } = await import(
         "@/lib/crm/contact-spine"
@@ -404,11 +441,20 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       return { error: error.message };
     }
     if (error instanceof TicketInventoryError) return { error: error.message };
+    if (error instanceof DiscountNotUsableError) {
+      const accessToken = await committedGroupOrderToken(
+        input.requestKey,
+        input.eventId,
+      );
+      if (accessToken) return { data: { accessToken } };
+      return { error: groupDiscountError(error) };
+    }
     log.error("Error creating group order:", error instanceof Error ? error.message : "unknown");
     return { error: "Failed to create group order" };
   }
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/group rate-limits public:group-claim and calls assertNotBot
 export async function claimGroupSeat(
   claimToken: string,
   input: {
@@ -416,11 +462,11 @@ export async function claimGroupSeat(
     lastName: string;
     email: string;
     answers?: RegistrationAnswerInput;
-    /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
+    /** Optional sponsor data-sharing consent starts unchecked. */
     sponsorDataSharingConsent?: boolean;
     /**
-     * Optional community / Beehiiv community invite opt-in (#579).
-     * Unchecked by default — only true writes CommPreference email×community.
+     * Optional community invitation consent starts unchecked. Only explicit true records the
+     * email-by-community CommPreference.
      */
     communityInviteConsent?: boolean;
   },
@@ -431,7 +477,7 @@ export async function claimGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before database writes.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -457,8 +503,8 @@ export async function claimGroupSeat(
         throw new Error("SEAT:This group order is not ready for claims");
       if (seat.groupOrder.claimExpiresAt <= new Date())
         throw new Error("SEAT:This claim link has expired");
-      // #2001: the claimant already holds a ticket on this email. The seat's
-      // own unclaimed placeholder is excluded by the guard.
+      // Reject a claimant who already has an active registration for the email. The guard excludes the
+      // seat's unclaimed placeholder.
       await assertNoActiveRegistration(seat.groupOrder.eventId, email, tx);
       const questions = await tx.registrationQuestion.findMany({
         where: { eventId: seat.groupOrder.eventId, active: true },
@@ -482,8 +528,8 @@ export async function claimGroupSeat(
       );
       if (!validation.ok) throw new Error(`SEAT:${validation.error}`);
       const clerkUserId = `group_claim_${seat.id}`;
-      await tx.registration.update({
-        where: { id: seat.registrationId },
+      const confirmed = await tx.registration.updateMany({
+        where: { id: seat.registrationId, status: "GROUP_RESERVED" },
         data: {
           firstName,
           lastName,
@@ -492,6 +538,8 @@ export async function claimGroupSeat(
           status: "CONFIRMED",
         },
       });
+      if (confirmed.count !== 1)
+        throw new Error("SEAT:This seat is no longer available to claim");
       if (validation.values.length)
         await tx.registrationAnswer.createMany({
           data: toRegistrationAnswerCreateRows(
@@ -513,7 +561,8 @@ export async function claimGroupSeat(
       };
     });
 
-    // #200: consent evidence after successful claim; never fails the seat.
+    // Capture sponsor consent after the seat claim succeeds; evidence-capture failures must not
+    // invalidate the seat.
     const eventForConsent = await prisma.event.findUnique({
       where: { id: result.eventId },
       select: { name: true },
@@ -528,7 +577,8 @@ export async function claimGroupSeat(
       sponsorTierIds: tierScope,
     });
 
-    // #579: community invite opt-in after successful claim; never fails seat.
+    // Capture community invitation consent after a successful claim without making the seat depend on
+    // invitation delivery.
     await captureCommunityOptInAfterRegistration({
       attendeeEmail: email,
       communityInviteConsent: input.communityInviteConsent === true,
@@ -547,7 +597,6 @@ export async function claimGroupSeat(
 
     return {
       data: {
-        ...result,
         confirmationToken,
       },
     };
@@ -555,9 +604,8 @@ export async function claimGroupSeat(
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };
     if (error instanceof AlreadyRegisteredError) {
-      // #2001: a claim token doesn't prove the typed email is the caller's.
-      // Plain message plus the recovery email; claiming a seat never needs
-      // ownership of the existing registration, so no claim runs here.
+      // Every caller gets the same duplicate response, and recovery guidance goes only to the stored
+      // email address. The helper computes verifiedOwner, but this flow intentionally discards it.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };
@@ -567,6 +615,7 @@ export async function claimGroupSeat(
   }
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/group rate-limits public:group-seat-update and calls assertNotBot
 export async function updateGroupSeat(
   accessToken: string,
   seatId: string,
@@ -579,10 +628,8 @@ export async function updateGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #963: additive bot classification, checked before any DB write — this
-  // action (revoke/restore/resend a group seat, incl. sending an invite
-  // email on resend) had neither rate-limiting nor a bot check at all,
-  // unlike its siblings createGroupOrder/claimGroupSeat in this same file.
+  // Classify bots before seat mutations or invite resends, alongside the rate limit used by this
+  // public action.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -594,20 +641,42 @@ export async function updateGroupSeat(
   if (!order || !seat || seat.claimedAt || order.claimExpiresAt <= new Date())
     return { error: "Seat cannot be changed" };
   if (action === "revoke" || action === "restore") {
+    const restoreError = "This seat cannot be restored by the group purchaser. Contact the event organizer for help.";
+    // Match the current revocation, even if another writer reset payment/registration state.
+    if (action === "restore") {
+      if (!seat.revokedAt || !seat.registrationId) return { error: restoreError };
+      const transition = await prisma.auditLog.findFirst({
+        where: {
+          entityType: "Registration",
+          entityId: seat.registrationId,
+          diff: { path: ["groupSeatRevokedAt"], equals: seat.revokedAt.toISOString() },
+        },
+        select: { id: true },
+      });
+      if (transition) return { error: restoreError };
+    }
     const changed = await prisma.groupSeat.updateMany({
       where: {
         id: seat.id,
         groupOrderId: order.id,
         claimedAt: null,
         ...(action === "restore"
-          ? { revokedAt: { not: null } }
+          ? {
+              revokedAt: seat.revokedAt,
+              registration: { is: { status: "GROUP_RESERVED" } },
+              groupOrder: { is: { status: "ACTIVE", paymentStatus: "PAID" } },
+            }
           : { revokedAt: null }),
       },
       data: { revokedAt: action === "revoke" ? new Date() : null },
     });
     return changed.count === 1
       ? { success: true }
-      : { error: "Seat changed before the request completed" };
+      : {
+          error: action === "restore"
+            ? restoreError
+            : "Seat changed before the request completed",
+        };
   }
   const email = inviteEmail?.trim().toLowerCase();
   if (!email || !EMAIL.test(email) || seat.revokedAt)

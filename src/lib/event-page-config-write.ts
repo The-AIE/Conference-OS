@@ -4,15 +4,9 @@
  */
 
 /**
- * #1956: the single write path for EventPageConfig content + travel content.
- *
- * Both the organizer admin server actions
- * (`src/app/(admin)/organizer/events/[slug]/settings/actions/{event-page,travel}.ts`)
- * and the MCP tools (`update_event_page_config`, `update_event_travel_content`)
- * call these functions, so validation and the concurrency-guarded transaction
- * cannot drift between the browser UI and the API. This module is deliberately
- * pure of Next.js request concerns (no `next/cache`, no auth) — callers own
- * their own gate (requireAdmin vs. MCP ACL) and their own revalidation.
+ * Share EventPageConfig and travel validation plus guarded transactions between organizer actions
+ * and MCP tools. Callers retain responsibility for authorization and revalidation; this module has
+ * no Next.js request dependencies.
  */
 import { prisma } from './db';
 import type { Prisma } from '@prisma/client';
@@ -25,18 +19,15 @@ import {
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /**
- * #1213 / #1267: optimistic-concurrency failure when another tab/request
- * advanced EventPageConfig.updatedAt between the client's read and this write.
- * Same family of updateMany-with-guard as booth device bind / project-task
- * reminder claims — surface the conflict rather than silently overwriting.
+ * Report an optimistic-concurrency conflict when updatedAt advances after the client's read.
+ * Guarded writes must not silently overwrite another request.
  */
 export const EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE =
   'Public page sections were updated elsewhere. Reload and try again.';
 
 /**
- * #1956 round 2: a read-merge-write caller (the MCP PATCH tool) must not be
- * able to resurrect a field another writer just changed. Same guard family as
- * above, scoped to the travel JSON.
+ * Reject stale travel read-merge-write operations so a PATCH cannot restore a field that another
+ * writer just changed.
  */
 export const EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE =
   'Travel content was updated elsewhere. Reload and try again.';
@@ -80,9 +71,8 @@ export type EventPageConfigContentInput = {
   heroPosterUrl?: string | null;
   accentColor?: string | null;
   /**
-   * #917: per-event sizzle reel lives on Event, not EventPageConfig. Omitted
-   * keys leave the existing Event values untouched; present keys (including
-   * null) are written.
+   * Store per-event sizzle fields on Event. Omitted keys preserve existing values, while present
+   * keys, including null, are written.
    */
   sizzleVideoUrl?: string | null;
   sizzlePosterUrl?: string | null;
@@ -197,9 +187,8 @@ export function normalizeEventPageConfigFields(
     label: 'Hero image URL',
     kind: 'image',
   });
-  // #1182: hero background video + poster. Allow site-relative asset paths
-  // (e.g. /events/slug/hero.mp4) the same way the sizzle fields do, so seeded
-  // assets are saveable; absolute values go through the SSRF-safe normalizer.
+  // Allow site-relative hero video and poster paths such as /events/slug/hero.mp4 so seeded assets
+  // remain saveable. Validate absolute URLs through the shared SSRF-safe normalizer.
   const heroVideoUrl = normalizeOptionalUrlOrSitePath(
     data.heroVideoUrl,
     'Hero background video URL',
@@ -211,7 +200,7 @@ export function normalizeEventPageConfigFields(
     'image'
   );
 
-  // #917: only touch Event sizzle columns the caller actually sent.
+  // Update only sizzle fields explicitly supplied by the caller.
   const eventFields: EventSizzleFieldData = {};
   if (data.sizzleVideoUrl !== undefined) {
     eventFields.sizzleVideoUrl = normalizeOptionalUrlOrSitePath(
@@ -351,19 +340,10 @@ export async function writeEventPageSectionsAtomically(args: {
 }
 
 /**
- * #9: sanitize + write `EventPageConfig.travelContent`. The same pure
- * `sanitizeTravelContent` the public page and dispatch scan use, so read and
- * write paths can never disagree on what a valid hotel block looks like.
- * Parking is deliberately NOT writable here — it stays on `Venue.parkingInfo`.
- *
- * Two write modes, chosen by the caller's contract:
- * - `expectedUpdatedAt` omitted → full-replace upsert (the organizer form,
- *   which always submits the complete travel content; unchanged behaviour).
- * - `expectedUpdatedAt` given (Date, or null for "no row yet") → the write is
- *   conditioned on `EventPageConfig.updatedAt` still matching, inside one
- *   transaction. A read-merge-write caller (the MCP PATCH tool) MUST use this
- *   mode: without it, two concurrent partial edits both succeed and the later
- *   one restores the earlier one's omitted field to its old value (#1956 r2).
+ * Sanitize travel content with the same helper as public reads, leaving parking on
+ * Venue.parkingInfo. Full-form callers may replace via upsert, but read-merge-write callers must
+ * supply expectedUpdatedAt, including null for a missing row, so concurrent edits cannot restore
+ * stale omitted fields.
  */
 export async function writeEventTravelContent(
   eventId: string,

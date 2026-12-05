@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   isClerkConfigured: true as boolean,
-  getCurrentUser: vi.fn(),
+  requirePageActor: vi.fn(),
   cfpFindFirst: vi.fn(),
   cfpUpdateMany: vi.fn(),
   deleteUploadThingFiles: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock('@/lib/auth', () => ({
   get isClerkConfigured() {
     return mocks.isClerkConfigured;
   },
-  getCurrentUser: mocks.getCurrentUser,
+  requirePageActor: mocks.requirePageActor,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -84,7 +84,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isClerkConfigured = true;
-    mocks.getCurrentUser.mockResolvedValue(USER);
+    mocks.requirePageActor.mockResolvedValue(USER);
     primeOwned();
     mocks.cfpUpdateMany.mockResolvedValue({ count: 1 });
     mocks.deleteUploadThingFiles.mockResolvedValue({
@@ -96,7 +96,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
 
   it('rejects when Clerk is not configured, before reading the user or the database', async () => {
     mocks.isClerkConfigured = false;
-    mocks.getCurrentUser.mockResolvedValue(USER);
+    mocks.requirePageActor.mockResolvedValue(USER);
 
     const result = await updateSubmissionPhoto({
       submissionId: 'sub_1',
@@ -107,14 +107,14 @@ describe('updateSubmissionPhoto (#2308)', () => {
       ok: false,
       error: 'Sign in to update your headshot.',
     });
-    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.requirePageActor).not.toHaveBeenCalled();
     expect(mocks.cfpFindFirst).not.toHaveBeenCalled();
     expect(mocks.cfpUpdateMany).not.toHaveBeenCalled();
     expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
   });
 
   it('rejects a missing user before any database read', async () => {
-    mocks.getCurrentUser.mockResolvedValue(null);
+    mocks.requirePageActor.mockResolvedValue(null);
 
     const result = await updateSubmissionPhoto({
       submissionId: 'sub_1',
@@ -130,7 +130,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
   });
 
   it('rejects when the user lookup throws', async () => {
-    mocks.getCurrentUser.mockRejectedValue(new Error('identity unknown'));
+    mocks.requirePageActor.mockRejectedValue(new Error('identity unknown'));
 
     const result = await updateSubmissionPhoto({
       submissionId: 'sub_1',
@@ -146,7 +146,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
   });
 
   it('rejects a user with no id', async () => {
-    mocks.getCurrentUser.mockResolvedValue({ ...USER, id: '' });
+    mocks.requirePageActor.mockResolvedValue({ ...USER, id: '' });
 
     const result = await updateSubmissionPhoto({
       submissionId: 'sub_1',
@@ -189,7 +189,7 @@ describe('updateSubmissionPhoto (#2308)', () => {
   });
 
   it('omits the email clause when the caller has no email', async () => {
-    mocks.getCurrentUser.mockResolvedValue({ ...USER, email: '  ' });
+    mocks.requirePageActor.mockResolvedValue({ ...USER, email: '  ' });
     primeOwned(null);
 
     await updateSubmissionPhoto({
@@ -275,6 +275,9 @@ describe('updateSubmissionPhoto (#2308)', () => {
     );
     expect(OLD_URL).toMatch(/^https:\/\/utfs\.io\//);
     expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+    expect(mocks.requirePageActor.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.cfpFindFirst.mock.invocationCallOrder[0]
+    );
   });
 
   it('does not import deleteUploadThingFiles', () => {

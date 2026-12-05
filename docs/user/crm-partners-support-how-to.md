@@ -178,10 +178,13 @@ and the same partner portal sponsors use.
    **Create code**. It is 25% off, has no use limit, and doesn't expire, and it
    also shows up in Discount Codes. To create codes for every partner that
    doesn't have one, choose **Create 25% codes for N partners**. A name that is
-   already taken is skipped and reported, never reused.
-3. **Partner page:** `/events/<event>/partners/<partner-name>`. Its Register
-   button opens registration with the code already applied. A code in a
-   link, like `/events/<event>/register?code=CED25`, is applied the same way.
+   already taken is skipped and reported, never reused. To use a code that
+   already exists instead, pick it in the row's **Discount code** column.
+3. **Partner page:** `/events/<event>/partners/<partner-name>`. While ticket
+   sales are open and the code is usable, its **Register with 25% off** button
+   opens registration with the code already applied; otherwise it is a plain
+   **Register** button. A code in a link, like
+   `/events/<event>/register?code=CED25`, is applied the same way.
 4. **Staff passes:** set the number here, or leave it blank to use the
    Community Partner level's default. The partner makes claim links for them
    in their portal.

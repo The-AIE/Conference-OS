@@ -6,20 +6,14 @@
  */
 
 /**
- * #9: organizer editor for the public Travel section — hotel blocks
- * (rate/deadline/booking link) + transit info. Stored as one JSON blob
- * (`EventPageConfig.travelContent`), sanitized through the same pure
- * `sanitizeTravelContent` the public page and dispatch scan use so the read
- * and write paths can never disagree on what a valid hotel block looks like.
- *
- * Parking is deliberately NOT writable here — it stays owned by
- * `Venue.parkingInfo` (Venue & Rooms tab) so the Travel page has exactly one
- * source of truth for it.
+ * Validate stored travel JSON through the same sanitizeTravelContent rules as public rendering and
+ * reminder dispatch. Keep parking owned by Venue.parkingInfo so travel settings cannot introduce a
+ * competing source of truth.
  */
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-// #1956: shared with the update_event_travel_content MCP tool.
+// Reuse the travel writer shared with the update_event_travel_content MCP tool.
 import { writeEventTravelContent } from '@/lib/event-page-config-write';
 
 export async function updateEventTravelContent(
@@ -37,7 +31,7 @@ export async function updateEventTravelContent(
     transitInfo: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -53,9 +47,8 @@ export async function updateEventTravelContent(
   );
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
-  // Travel content renders as a section on the event landing page itself
-  // (no standalone /travel route — see round-2 review fix), so revalidating
-  // the event page is sufficient.
+  // Revalidate the event landing page because travel renders as a section there. No standalone
+  // /travel route needs revalidation.
   revalidatePath(`/events/${event.slug}`);
 
   return { travelContent, updatedAt };

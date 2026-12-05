@@ -15,7 +15,7 @@ import {
   MAP_HEIGHT,
   MAP_WIDTH,
   TRIANGLE_TOWNS,
-  VENUE,
+  REGIONAL_HUB,
   defaultTown,
   mapViewBox,
   placeTownKey,
@@ -154,8 +154,8 @@ describe('PLACE map geography (#1983)', () => {
     expect(parsed.sectors[0].organizations.map((item) => item.town)).toEqual([undefined, undefined]);
   });
 
-  it('projects every town and the venue inside the map, the right way round', () => {
-    for (const town of [...TRIANGLE_TOWNS, VENUE]) {
+  it('projects every town and the hub inside the map, the right way round', () => {
+    for (const town of [...TRIANGLE_TOWNS, REGIONAL_HUB]) {
       const point = project(town.lat, town.lng);
       expect(point.x).toBeGreaterThan(0);
       expect(point.x).toBeLessThan(MAP_WIDTH);
@@ -274,7 +274,7 @@ describe('PLACE map render (#2098)', () => {
     expect(html).toContain('data-place-map');
     expect(host.querySelectorAll('[data-place-light]')).toHaveLength(placed.length);
     expect(host.querySelectorAll('[data-place-path]')).toHaveLength(placed.length);
-    expect(host.querySelector('[data-place-venue]')).not.toBeNull();
+    expect(host.querySelector('[data-place-hub]')).not.toBeNull();
     expect(host.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     expect(lightRadius(host, 'raleigh')).toBe(townLightRadius(2));
     expect(lightRadius(host, 'durham')).toBe(townLightRadius(2));
@@ -419,7 +419,7 @@ describe('PLACE map render (#2098)', () => {
     };
   }
 
-  it('draws each town path to the venue once, when the map is first seen', () => {
+  it('draws each town path to the hub once, when the map is first seen', () => {
     const { animate, animation, enter } = stubMotion(false);
     render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
     const motions = townGroups(SECTORS, 'all').length + 1;
@@ -434,4 +434,76 @@ describe('PLACE map render (#2098)', () => {
     render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
     expect(animate).not.toHaveBeenCalled();
   });
+});
+
+describe('place map marks', () => {
+  const sectors: PlaceMapSector[] = [
+    {
+      label: 'Employers',
+      organizations: [
+        mapOrg('word', 'Fidelity', 'rtp', { sourceHref: 'https://www.fidelity.com/jobs' }),
+        mapOrg('sym', 'Red Hat', 'raleigh', { sourceHref: 'https://redhat.com/about' }),
+        mapOrg('plain', 'Plain Co', 'cary', { sourceHref: 'https://plain.example/about' }),
+      ],
+    },
+  ];
+  const marks = { 'fidelity.com': 'wordmark' as const, 'redhat.com': 'symbol' as const };
+
+  function html(catalog: typeof marks | Record<string, never> = marks) {
+    return renderToStaticMarkup(createElement(PlaceTriangleMap, { sectors, marks: catalog }));
+  }
+
+  it('shows the organization name when its wordmark fails to load', () => {
+    const view = render(createElement(PlaceTriangleMap, { sectors, marks }));
+    const nameSpan = (name: string) =>
+      [...view.container.querySelectorAll('span')].find((node) => node.childElementCount === 0 && node.textContent === name);
+    const image = view.container.querySelector('img[src="/org-marks/fidelity.com.svg"]');
+    expect(image).not.toBeNull();
+    expect(nameSpan('Fidelity')?.className).toContain('sr-only');
+    fireEvent.error(image!);
+    const shown = nameSpan('Fidelity');
+    expect(shown?.className ?? '').not.toContain('sr-only');
+    expect(shown?.className).toContain('text-white');
+    expect(view.container.querySelector('img[src="/org-marks/fidelity.com.svg"]')).toBeNull();
+    expect(nameSpan('Red Hat')?.className).not.toContain('sr-only');
+  });
+
+  it('shows a wordmark without a visible name and a symbol beside the name', () => {
+    const rendered = html();
+    expect(rendered).toContain('src="/org-marks/fidelity.com.svg"');
+    expect(rendered).toContain('class="sr-only">Fidelity');
+    expect(rendered).not.toContain('text-base font-medium text-white">Fidelity');
+    expect(rendered).toContain('src="/org-marks/redhat.com.svg"');
+    expect(rendered).toContain('text-base font-medium text-white">Red Hat');
+    expect(rendered).not.toContain('sr-only">Red Hat');
+    expect(rendered).toContain('text-base font-medium text-white">Plain Co');
+    expect(rendered).not.toContain('/org-marks/plain.example.svg');
+  });
+
+  it('stays text when the catalog is empty', () => {
+    const rendered = html({});
+    expect(rendered).not.toContain('/org-marks/');
+    expect(rendered).toContain('text-base font-medium text-white">Fidelity');
+    expect(rendered).toContain('text-base font-medium text-white">Red Hat');
+  });
+});
+
+it('marks a neutral regional hub instead of claiming a fictional venue at a real building', () => {
+  expect(REGIONAL_HUB).toEqual({ label: 'Regional hub', lat: 35.95, lng: -78.76 });
+  const html = renderToStaticMarkup(renderPlace({} as HomeRenderContext, CONFIG) as never);
+  expect(hostFrom(html).textContent).toContain('Regional hub');
+});
+
+it('keeps the hub clear of every town hit target and lets RTP receive pointer clicks', () => {
+  const hub = project(REGIONAL_HUB.lat, REGIONAL_HUB.lng);
+  for (const town of TRIANGLE_TOWNS) {
+    const point = project(town.lat, town.lng);
+    expect(Math.hypot(hub.x - point.x, hub.y - point.y)).toBeGreaterThan(7 * Math.SQRT2 + LIGHT_HIT_RADIUS + 4);
+  }
+  const { container } = render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
+  expect(container.querySelector('[data-place-hub]')?.getAttribute('pointer-events')).toBe('none');
+  expect(container.querySelector('[data-place-hub] + text')?.getAttribute('pointer-events')).toBe('none');
+  fireEvent.click(container.querySelector('[data-place-light="rtp"] circle[fill="transparent"]')!);
+  expect((container.querySelector('[data-place-town="rtp"]') as HTMLDetailsElement).open).toBe(true);
+  expect(container.querySelector('[data-place-light="rtp"]')?.getAttribute('data-selected')).toBe('true');
 });

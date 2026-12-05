@@ -199,11 +199,12 @@ describe('registration contact verification (#290)', () => {
       ).toBe(false);
     });
 
-    it('allows unauthenticated access only for anonymous-created registrations', () => {
+    it('allows unauthenticated access with signed confirmation proof', () => {
       expect(
         canAccessRegistrationAsOwner({
           registrationClerkUserId: 'anon_abc123',
           actorClerkUserId: null,
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(true);
 
@@ -215,11 +216,38 @@ describe('registration contact verification (#290)', () => {
       ).toBe(false);
     });
 
+    it('requires matching identity for a signed-in actor even with confirmation proof', () => {
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: 'anon_abc123',
+          actorClerkUserId: 'user_alice',
+          hasAnonymousOwnerProof: true,
+        })
+      ).toBe(false);
+
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: 'anon_abc123',
+          actorClerkUserId: 'user_alice',
+          hasAnonymousOwnerProof: true,
+        })
+      ).toBe(false);
+
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: 'user_alice',
+          actorClerkUserId: 'user_bob',
+          hasAnonymousOwnerProof: true,
+        })
+      ).toBe(false);
+    });
+
     it('allows unauthenticated access for null-owner imports (EventBrite #1142)', () => {
       expect(
         canAccessRegistrationAsOwner({
           registrationClerkUserId: null,
           actorClerkUserId: null,
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(true);
 

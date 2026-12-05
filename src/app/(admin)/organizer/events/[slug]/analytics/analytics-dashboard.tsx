@@ -6,6 +6,7 @@
 
 import { captureClientError } from "@/lib/client-errors";
 import { useEffect, useState } from 'react';
+import { useResettableState } from '@/lib/hooks/use-synced-state';
 import Link from 'next/link';
 import type { Event } from '@prisma/client';
 import {
@@ -18,9 +19,9 @@ import { toast } from 'sonner';
 import { EmptyState, ErrorBanner, LoadingBlock } from '@/components/organizer';
 
 interface AnalyticsDashboardProps {
-  /** #450: KPIs come from aggregates — never pass a full registration array. */
+  /** Pass aggregate KPIs rather than a full registration array to keep dashboard payloads bounded. */
   event: Pick<Event, 'id' | 'name' | 'slug'>;
-  /** Server-fetched Budget/P&L snapshot (#272). */
+  /** Use the server-fetched P&L snapshot for the dashboard's financial summary. */
   pnl: AnalyticsPnlSummary;
   /** Server-fetched KPIs so demo visitors never call requireAdmin actions. */
   initialAnalytics?: AnalyticsData;
@@ -190,17 +191,16 @@ export default function AnalyticsDashboard({
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(
     initialAnalytics ?? null
   );
-  const [isLoading, setIsLoading] = useState(!initialAnalytics);
+  // Read-only (demo) renders the server-fetched data and never loads; the
+  // editable view loads on mount, when the event changes, and on Retry.
+  const [isLoading, setIsLoading] = useResettableState(() => !readOnly, [event.id, readOnly]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     // Demo read-only uses server-fetched initialAnalytics only — client
     // refresh goes through requireAdmin-gated server actions and must not run.
-    if (readOnly) {
-      setIsLoading(false);
-      return;
-    }
+    if (readOnly) return;
 
     let cancelled = false;
     const loadAnalytics = async () => {
@@ -226,7 +226,6 @@ export default function AnalyticsDashboard({
       }
     };
 
-    setIsLoading(true);
     void loadAnalytics();
     const interval = setInterval(() => {
       void loadAnalytics();
@@ -235,7 +234,7 @@ export default function AnalyticsDashboard({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [event.id, reloadKey, readOnly]);
+  }, [event.id, reloadKey, readOnly, setIsLoading]);
 
   if (isLoading) {
     return (
@@ -257,6 +256,8 @@ export default function AnalyticsDashboard({
               type="button"
               onClick={() => {
                 setLoadError(null);
+                // Read-only never fetches, so it must not enter loading.
+                if (!readOnly) setIsLoading(true);
                 setReloadKey((k) => k + 1);
               }}
               className="rounded-lg bg-red-800/60 px-3 py-1.5 text-sm font-medium text-red-50 hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"

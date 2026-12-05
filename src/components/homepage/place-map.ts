@@ -4,10 +4,8 @@
  */
 
 /**
- * Geography for the PLACE map (#1983, #2098): the towns an organization can be
- * placed in, projected from real coordinates into the map's SVG space. One
- * light per town. Pure at render time, so the server and every browser put
- * each light at exactly the same point.
+ * Project real town coordinates into SVG space with one light per town. Keep projection pure so the
+ * server and every browser render identical positions.
  */
 
 export interface TriangleTown {
@@ -35,8 +33,8 @@ export const TRIANGLE_TOWNS = [
 
 export type TriangleTownKey = (typeof TRIANGLE_TOWNS)[number]['key'];
 
-/** The Raleigh Convention Center, where every light's path ends. */
-export const VENUE = { label: 'Raleigh Convention Center', lat: 35.7727, lng: -78.6392 } as const;
+/** Illustrative regional hub, offset from town markers; not a venue address. */
+export const REGIONAL_HUB = { label: 'Regional hub', lat: 35.95, lng: -78.76 } as const;
 
 const BOUNDS = { minLat: 35.61, maxLat: 36.04, minLng: -79.12, maxLng: -78.4 } as const;
 const PADDING = 36;
@@ -92,8 +90,8 @@ export function triangleTown(
 
 /**
  * Transparent pointer target on a town light. The 44px targets are the town
- * summaries beside the map: Raleigh and the venue are only a few units apart,
- * so a CSS-sized hit circle on the light would cover the venue.
+ * summaries beside the map: RTP and the hub are only a few units apart,
+ * so a CSS-sized hit circle on the light would cover the hub.
  */
 export const LIGHT_HIT_RADIUS = 9;
 

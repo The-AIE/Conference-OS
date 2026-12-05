@@ -47,13 +47,13 @@ export default async function TrackPage({ params }: Props) {
   // Step 1: Load event first and validate it
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { id: true, name: true, slug: true, scheduleStatus: true, startDate: true, endDate: true, timezone: true },
+    select: { id: true, name: true, slug: true, status: true, scheduleStatus: true, startDate: true, endDate: true, timezone: true },
   });
   if (!event) notFound();
 
   // Step 2: Check if schedule is published
   if (!isSchedulePublished(event.scheduleStatus)) {
-    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
+    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} status={event.status} />;
   }
 
   // Step 3: Load track scoped to this event only

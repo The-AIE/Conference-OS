@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { sendSupportCaseReply } from '@/lib/support/outbound';
 import {
@@ -34,7 +34,7 @@ export async function replyToSupportCaseAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -72,7 +72,7 @@ export async function addSupportCaseParticipantAction(
   name?: string | null
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const { normalizeEmail } = await import('@/lib/support/parse');
@@ -82,8 +82,8 @@ export async function addSupportCaseParticipantAction(
     if (isAutomatedSenderAddress(em)) {
       return { success: false, error: 'Automation addresses cannot be participants' };
     }
-    // #924: reject the event support mailbox and ALL queue inbound addresses
-    // for this event (not just one queue) — they would mail-loop on reply-all.
+    // Reject the event support mailbox and every queue inbound address as participants to prevent
+    // reply-all mail loops.
     const [eventRow, queueRows] = await Promise.all([
       prisma.event.findUnique({
         where: { id: event.id },
@@ -137,7 +137,7 @@ export async function removeSupportCaseParticipantAction(
   participantId: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const supportCase = await prisma.supportCase.findFirst({
@@ -162,7 +162,7 @@ export async function updateSupportCaseStatusAction(
   status: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!isSupportCaseStatus(status)) {
@@ -195,7 +195,7 @@ export async function updateSupportCaseStatusAction(
       },
     });
 
-    // #893 CSAT one-shot on resolve (default-off per queue)
+    // Send one CSAT request when a case transitions to resolved, only for queues that opt in.
     if (status === 'RESOLVED' && existing.status !== 'RESOLVED') {
       const { maybeSendCsatOnResolve } = await import('@/lib/support/csat');
       void maybeSendCsatOnResolve({
@@ -218,7 +218,7 @@ export async function updateSupportCaseAssigneeAction(
   assigneeClerkId: string | null
 ): Promise<SupportActionResult> {
   try {
-    const actorClerkId = await requireAdmin();
+    const actorClerkId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -262,7 +262,7 @@ export async function updateSupportCaseAssigneeAction(
       data: { assigneeClerkId: next },
     });
 
-    // #890: email assignee when newly assigned (never the actor)
+    // Notify a newly assigned collaborator without emailing the actor who made the change.
     if (next && next !== existing.assigneeClerkId) {
       const { notifyCaseCollaborator } = await import(
         '@/lib/support/case-notifications'
@@ -295,7 +295,7 @@ export async function addSupportCaseNoteAction(
   bodyMarkdown: string
 ): Promise<SupportActionResult> {
   try {
-    const actorClerkId = await requireAdmin();
+    const actorClerkId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -342,11 +342,8 @@ export async function addSupportCaseNoteAction(
       select: { id: true },
     });
 
-    // Fan out mention emails (internal organizers only)
-    // #924: scope the idempotency key to this specific note (not just
-    // case+recipient) so a second @mention of the same person in a later
-    // note on the same case isn't silently deduped by Resend as a repeat
-    // of the first mention's email.
+    // Send mention notifications only to internal organizers, with an idempotency key scoped to this
+    // note. Later notes mentioning the same person must not be deduplicated as the first notification.
     for (const recipientClerkId of mentionedClerkIds) {
       void notifyCaseCollaborator({
         eventId: event.id,
@@ -372,7 +369,7 @@ export async function addSupportCaseNoteAction(
   }
 }
 
-/** #894 presence heartbeat — one upsert per viewer. */
+/** Upsert one presence heartbeat per case viewer. */
 export async function heartbeatSupportCasePresenceAction(
   slug: string,
   caseId: string,
@@ -382,7 +379,7 @@ export async function heartbeatSupportCasePresenceAction(
   | { success: false; error: string }
 > {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -456,7 +453,7 @@ export async function updateSupportCasePriorityAction(
   priority: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!isSupportCasePriority(priority)) {
@@ -489,7 +486,7 @@ export async function transferSupportCaseEventAction(
   reason?: string | null,
 ): Promise<SupportActionResult> {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -538,7 +535,7 @@ export async function moveSupportCaseQueueAction(
   queueId: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -574,7 +571,7 @@ export async function setSupportCaseTagsAction(
   tags: string[]
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const existing = await prisma.supportCase.findFirst({
@@ -607,7 +604,7 @@ export async function snoozeSupportCaseAction(
   snoozedUntil: string | null
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const existing = await prisma.supportCase.findFirst({

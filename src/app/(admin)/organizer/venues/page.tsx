@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Plus, ChevronDown, ChevronUp, Edit2, Trash2, X } from 'lucide-react';
 import { VenueForm } from './venue-form';
 import { RoomForm } from './room-form';
@@ -32,25 +32,35 @@ export default function VenuesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Load venues on mount
+  // Fetches and applies the venue list; it sets state only after the request
+  // settles, so the mount effect below can call it directly.
+  const fetchVenues = useCallback(
+    () =>
+      getVenues()
+        .then((data) => {
+          if (!data.success) {
+            throw new Error(data.error || 'Failed to load venues');
+          }
+          setVenues(data.venues || []);
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof Error ? err.message : 'Failed to load venues');
+        })
+        .finally(() => {
+          setIsLoading(false);
+        }),
+    []
+  );
+
+  // Load venues on mount (isLoading starts true).
   useEffect(() => {
-    void loadVenues();
-  }, []);
+    void fetchVenues();
+  }, [fetchVenues]);
 
   const loadVenues = async () => {
     setIsLoading(true);
     setError(null);
-    try {
-      const data = await getVenues();
-      if (!data.success) {
-        throw new Error(data.error || 'Failed to load venues');
-      }
-      setVenues(data.venues || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load venues');
-    } finally {
-      setIsLoading(false);
-    }
+    await fetchVenues();
   };
 
   const toggleVenueExpanded = (venueId: string) => {

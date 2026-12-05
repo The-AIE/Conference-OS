@@ -4,18 +4,10 @@
  */
 
 /**
- * Code-adjacent API surface catalog (issue #724).
- *
- * Single source of truth for which HTTP handlers exist under `src/app/api`.
- * Every entry's `source` path must resolve to a real `route.ts` / `route.tsx`.
- * Methods must match exported handlers (or documented re-exports, e.g. Inngest).
- *
- * This is intentionally inventory + contract metadata — not a second implementation.
- * Handlers remain authoritative for runtime behavior; the catalog + OpenAPI are
- * derived documentation that drift-tests keep honest.
- *
- * End-user UI help lives under `docs/user/` and `GET /api/docs?guide=…`.
- * Developer API docs live under `docs/api/` and `GET /api/docs?manifest=openapi`.
+ * Catalog real API source paths and exported methods for drift-tested contracts and OpenAPI
+ * documentation while keeping handlers authoritative for runtime behavior. User help lives under
+ * docs/user/ and GET /api/docs?guide=…, while developer contracts live under docs/api/ and GET
+ * /api/docs?manifest=openapi.
  */
 
 import type { ApiScope } from "./api-auth";
@@ -116,7 +108,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── Booth lead capture (#1249 F-39) ─────────────────────────────────
+  // Describe the token-authenticated booth lead-capture endpoint.
   {
     path: "/api/booth/leads",
     source: "src/app/api/booth/leads/route.ts",
@@ -177,6 +169,21 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
   },
 
   // ── Event helpers (product) ─────────────────────────────────────────
+  {
+    path: "/api/events/{eventSlug}/banner",
+    source: "src/app/api/events/[eventSlug]/banner/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "GET",
+        summary:
+          "Event card banner served as a cacheable image when it is stored as an allowlisted base64 data URI. Published or completed public events only. A missing event or a non-allowlisted banner is 404. A database error is not caught.",
+        auth: "none",
+        notes:
+          "404 when the event is missing, not public, or the stored banner is not a png/jpeg/webp/gif/avif data URI. Cache 300s. No rate limit in the handler.",
+      },
+    ],
+  },
   {
     path: "/api/events/{eventSlug}/media/resources/{accessToken}/download",
     source:
@@ -247,7 +254,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── Support inbound email (#877) ────────────────────────────────────
+  // Describe signed inbound email delivery into the support desk.
   {
     path: "/api/inbound-email",
     source: "src/app/api/inbound-email/route.ts",
@@ -457,7 +464,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── OAuth (MCP connector discovery, #1190) ─────────────────────────
+  // Describe MCP OAuth authorization and discovery endpoints.
   {
     path: "/api/oauth/authorize",
     source: "src/app/api/oauth/authorize/route.ts",
@@ -465,8 +472,13 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     operations: [
       {
         method: "GET",
-        summary: "OAuth authorization endpoint — redirects through Clerk sign-in, gates on publicMetadata.mcpAdmin, issues a short-lived PKCE authorization code",
-        auth: "none",
+        summary: "OAuth authorization endpoint — Clerk sign-in and mcpAdmin gate, then explicit consent",
+        auth: "clerk_session",
+      },
+      {
+        method: "POST",
+        summary: "Approve or deny MCP OAuth with user-bound, expiring request signature and mcpAdmin recheck",
+        auth: "clerk_session",
       },
     ],
   },

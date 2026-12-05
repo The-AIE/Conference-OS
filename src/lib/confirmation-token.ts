@@ -11,7 +11,7 @@
  * that reveals attendee PII (name, email, phone, ticket, discount).
  *
  * Token format: base64url(JSON).hmac-sha256-base64url
- * Payload: { kind: "confirm", rid, es, exp }
+ * Payload: { kind: "confirm", rid, es, exp, tc? } (legacy tc omitted means zero)
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -24,6 +24,8 @@ export type ConfirmationTokenEnv = Readonly<Record<string, string | undefined>>;
 
 export type ConfirmationTokenPayload = {
   kind: 'confirm';
+  /** Registration.transferCount; legacy tokens represent never-transferred tickets. */
+  tc?: number;
   /** Registration.id */
   rid: string;
   /** Event slug the token is scoped to */
@@ -69,17 +71,21 @@ export function issueConfirmationToken(
   eventSlug: string,
   now = Date.now(),
   ttlMs = CONFIRMATION_TOKEN_TTL_MS,
-  env: ConfirmationTokenEnv = process.env
+  env: ConfirmationTokenEnv = process.env,
+  transferCount: number | null = 0
 ): string | null {
   const rid = registrationId?.trim();
   const es = eventSlug?.trim();
   if (!rid || !es) return null;
+  const tc = transferCount ?? 0;
+  if (!Number.isSafeInteger(tc) || tc < 0) return null;
 
   const payload: ConfirmationTokenPayload = {
     kind: 'confirm',
     rid,
     es,
     exp: now + ttlMs,
+    ...(tc > 0 ? { tc } : {}),
   };
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = signBody(body, env);
@@ -87,7 +93,33 @@ export function issueConfirmationToken(
 }
 
 /**
- * Verify signature, shape, expiry, and event-slug scope.
+ * HttpOnly cookie that holds the signed confirmation token for one
+ * registration. The cookie value is the HMAC token, never a bare owner id.
+ */
+export function confirmationCapabilityCookieName(registrationId: string): string {
+  return `cos_confirm_${registrationId.trim()}`;
+}
+
+/**
+ * True when `token` is a valid confirmation capability for this registration
+ * on this event. Rejects missing, unsigned, wrong-event, and wrong-id tokens.
+ */
+export function confirmationTokenProvesRegistration(
+  token: string | null | undefined,
+  eventSlug: string,
+  registrationId: string,
+  now = Date.now(),
+  env: ConfirmationTokenEnv = process.env,
+  transferCount: number | null = 0
+): boolean {
+  if (!token || !registrationId.trim()) return false;
+  const payload = verifyConfirmationToken(token, eventSlug, now, env);
+  return payload?.rid === registrationId && (payload.tc ?? 0) === (transferCount ?? 0);
+}
+
+/**
+ * Verify signature, shape, expiry, and event-slug scope. Consumers must also
+ * compare tc (missing means zero) to the current registration transferCount.
  * Constant-time signature compare. Returns payload or null.
  */
 export function verifyConfirmationToken(
@@ -108,6 +140,7 @@ export function verifyConfirmationToken(
       Buffer.from(body, 'base64url').toString('utf8')
     ) as Partial<ConfirmationTokenPayload>;
     if (parsed.kind !== 'confirm') return null;
+    if (parsed.tc !== undefined && (!Number.isSafeInteger(parsed.tc) || parsed.tc < 0)) return null;
     if (typeof parsed.rid !== 'string' || !parsed.rid.trim()) return null;
     if (typeof parsed.es !== 'string' || !parsed.es.trim()) return null;
     if (typeof parsed.exp !== 'number') return null;
@@ -120,6 +153,7 @@ export function verifyConfirmationToken(
       rid: parsed.rid.trim(),
       es: parsed.es.trim(),
       exp: parsed.exp,
+      ...(parsed.tc !== undefined ? { tc: parsed.tc } : {}),
     };
   } catch {
     return null;
@@ -135,6 +169,7 @@ export function buildConfirmationUrl(
   registrationId: string,
   options: {
     baseUrl?: string;
+    transferCount?: number | null;
     now?: number;
     env?: ConfirmationTokenEnv;
   } = {}
@@ -144,7 +179,8 @@ export function buildConfirmationUrl(
     eventSlug,
     options.now,
     CONFIRMATION_TOKEN_TTL_MS,
-    options.env
+    options.env,
+    options.transferCount
   );
   const path = `/events/${eventSlug}/confirmation`;
   if (!token) {

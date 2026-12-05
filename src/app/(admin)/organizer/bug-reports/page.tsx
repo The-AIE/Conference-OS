@@ -4,7 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import {
   classifyBugReportSource,
   isBugReportSourceFilter,
@@ -39,7 +39,7 @@ function first(value: string | string[] | undefined): string {
 const BUG_REPORT_PAGE_SIZE = 50;
 
 export default async function BugReportsTriagePage({ searchParams }: PageProps) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const params = await searchParams;
   const statusRaw = first(params?.status).toUpperCase();
   const statusFilter: BugReportStatus | undefined = isBugReportStatus(statusRaw)
@@ -78,8 +78,8 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
       }),
     ]);
   } else {
-    // Source is derived from pageContext, not a DB column, so filter the
-    // full status/type-filtered set in memory before paginating (#1073 review).
+    // Classify source from pageContext, title, and description, then filter the full status/type
+    // result before pagination. Source is not a database column.
     const all = await prisma.bugReport.findMany({
       where: whereClause,
       orderBy: { createdAt: 'desc' },

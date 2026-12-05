@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import type { PullQuoteStatus } from '@prisma/client';
 import { z } from 'zod';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   clampToMaxLength,
@@ -50,11 +50,11 @@ const extractSchema = z.object({
  * description fallback). Never publishes — rows land as CANDIDATE.
  */
 export async function extractSessionPullQuotes(input: z.infer<typeof extractSchema>) {
-  await requireAdmin();
   const parsed = extractSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
   }
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
 
   const event = await loadOwnedEvent(parsed.data.eventSlug);
   const session = await prisma.session.findFirst({
@@ -144,11 +144,11 @@ const updateSchema = z.object({
  * Organizer edit + status transition. Publishing is explicit — never automatic.
  */
 export async function updateSessionPullQuote(input: z.infer<typeof updateSchema>) {
-  await requireAdmin();
   const parsed = updateSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
   }
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
 
   const event = await loadOwnedEvent(parsed.data.eventSlug);
   const quote = await prisma.sessionPullQuote.findFirst({
@@ -238,13 +238,13 @@ const manualSchema = z.object({
   speakerName: z.string().max(120).optional(),
 });
 
-/** Add a single manual quote as SELECTED (ready for card download). */
+/** Add a single manual quote as SELECTED for organizer review. */
 export async function createManualPullQuote(input: z.infer<typeof manualSchema>) {
-  await requireAdmin();
   const parsed = manualSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
   }
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
 
   const event = await loadOwnedEvent(parsed.data.eventSlug);
   const session = await prisma.session.findFirst({
@@ -292,7 +292,7 @@ export async function createManualPullQuote(input: z.infer<typeof manualSchema>)
 }
 
 export async function deleteSessionPullQuote(eventSlug: string, quoteId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await loadOwnedEvent(eventSlug);
   const result = await prisma.sessionPullQuote.deleteMany({
     where: { id: quoteId, eventId: event.id },

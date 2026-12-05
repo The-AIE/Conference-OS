@@ -12,6 +12,7 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import {
   sponsorForUser,
+  computeCompAllotmentUsage,
   getEffectiveBenefitsForEventSponsor,
   resolveCompAllotment,
 } from "@/lib/services/sponsorship";
@@ -27,13 +28,12 @@ import {
   SPONSOR_LEADS_DEFAULT_PAGE_SIZE,
 } from "@/lib/booth-lead-capture";
 import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
+import {
+  getPartnerPagePaths,
+  loadPartnerDiscountCodeView,
+} from "@/lib/partner-discount-code-server";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
-import { partnerKindForTier } from "@/lib/community-partners-core";
-import {
-  getPartnerDiscountCode,
-  getPartnerPagePaths,
-} from "@/lib/partner-discount-codes-server";
 import SponsorLeadsPanel, {
   type SponsorLeadEnrichmentRow,
 } from "./sponsor-leads-panel";
@@ -55,8 +55,8 @@ export default async function SponsorshipDetailPage({
   const { eventSponsorId } = await params;
   const { leadsPage: leadsPageRaw } = await searchParams;
   const returnPath = `/sponsor/${eventSponsorId}`;
-  // Demo Mode sponsor role preview may open a representative EventSponsor
-  // without a Clerk session when the event is demoMode (#1116).
+  // Allow a sponsor demo preview without Clerk authentication only when the associated event is
+  // demo-enabled.
   const access = await requireAuthOrDemoEventSponsor(eventSponsorId, returnPath);
   const demoPreview = access.mode === "demo";
   const user = demoPreview ? null : await getCurrentUser();
@@ -64,31 +64,85 @@ export default async function SponsorshipDetailPage({
 
   const es = await prisma.eventSponsor.findUnique({
     where: { id: eventSponsorId },
-    include: {
+    select: {
+      id: true,
+      eventId: true,
+      sponsorId: true,
+      customBenefits: true,
+      logoUrl: true,
+      paid: true,
       event: {
         select: {
           id: true,
           name: true,
           slug: true,
-          startDate: true,
-          endDate: true,
-          demoMode: true,
+          timezone: true,
           sponsorAddOns: {
             where: { isActive: true },
             orderBy: { displayOrder: "asc" },
-            include: { purchases: true },
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              price: true,
+              inventory: true,
+              _count: { select: { purchases: true } },
+            },
           },
         },
       },
-      sponsor: true,
-      tier: { include: { benefitItems: { orderBy: { displayOrder: "asc" } } } },
-      benefitStatuses: true,
-      addOns: { include: { addOn: true } },
-      booths: true,
+      sponsor: { select: { companyName: true, logoUrl: true } },
+      tier: {
+        select: {
+          name: true,
+          ticketsIncluded: true,
+          boothIncluded: true,
+          boothSizeOptions: true,
+          benefitItems: {
+            orderBy: { displayOrder: "asc" },
+            select: { id: true },
+          },
+        },
+      },
+      addOns: {
+        select: {
+          id: true,
+          addOnId: true,
+          paid: true,
+          addOn: {
+            select: { name: true, description: true, price: true },
+          },
+        },
+      },
+      booths: {
+        select: {
+          id: true,
+          boothNumber: true,
+          sizeLabel: true,
+          status: true,
+          heldUntil: true,
+        },
+      },
       virtualBooth: {
-        include: {
-          offers: { orderBy: { displayOrder: "asc" } },
-          assets: { orderBy: { displayOrder: "asc" } },
+        select: {
+          headline: true,
+          body: true,
+          videoUrl: true,
+          isPublished: true,
+          offers: {
+            orderBy: { displayOrder: "asc" },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              url: true,
+              ctaLabel: true,
+            },
+          },
+          assets: {
+            orderBy: { displayOrder: "asc" },
+            select: { id: true, kind: true, title: true, url: true },
+          },
         },
       },
     },
@@ -110,58 +164,128 @@ export default async function SponsorshipDetailPage({
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
-  // Ensure checklist status rows exist for tier ∪ add-on-granted union (#285).
+  // Ensure checklist status rows cover the union of tier benefits and add-on grants.
   const { benefits: effectiveBenefits, statuses: effectiveStatuses } =
-    await getEffectiveBenefitsForEventSponsor(es.id);
+    await getEffectiveBenefitsForEventSponsor(es.event.id, es.id);
 
   // Private passes inventory — scoped to this eventSponsor only. Never passed
-  // to the public booth page.
+  // to the public booth page. Demo preview proves no sponsor ownership, so it
+  // may receive pass counts/statuses but must not even select claimed-attendee
+  // identity from the database (#476).
   const rawPasses = await prisma.sponsorCompTicket.findMany({
     where: { eventSponsorId: es.id },
     orderBy: { createdAt: "asc" },
-    select: {
-      id: true,
-      status: true,
-      claimedByEmail: true,
-      claimedByRegistrationId: true,
-      ticketTypeId: true,
-    },
+    select: demoPreview
+      ? {
+          id: true,
+          status: true,
+          ticketTypeId: true,
+        }
+      : {
+          id: true,
+          status: true,
+          claimedByRegistrationId: true,
+          ticketTypeId: true,
+        },
   });
+
+  // Normalize the two query shapes into the private dashboard view model.
+  // The explicit demo nulls are defense in depth for tests or future data
+  // sources that return fields beyond the Prisma select above.
+  const passes = rawPasses.map((pass) => ({
+    id: pass.id,
+    status: pass.status,
+    claimedByRegistrationId:
+      !demoPreview &&
+      "claimedByRegistrationId" in pass &&
+      (typeof pass.claimedByRegistrationId === "string" ||
+        pass.claimedByRegistrationId === null)
+        ? pass.claimedByRegistrationId
+        : null,
+    ticketTypeId: pass.ticketTypeId,
+  }));
 
   const registrationIds = [
     ...new Set(
-      rawPasses
+      passes
         .map((t) => t.claimedByRegistrationId)
         .filter((id): id is string => Boolean(id))
     ),
   ];
 
-  const [registrations, eventTicketTypes, compUsage] = await Promise.all([
+  const [registrations, eventTicketTypes, compUsage, partnerDiscount] = await Promise.all([
     registrationIds.length > 0
       ? prisma.registration.findMany({
-          where: { id: { in: registrationIds } },
-          select: { id: true, firstName: true, lastName: true },
+          where: { id: { in: registrationIds }, eventId: es.eventId },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            status: true,
+            checkInAt: true,
+          },
         })
-      : Promise.resolve([] as Array<{ id: string; firstName: string; lastName: string }>),
+      : Promise.resolve(
+          [] as Array<{
+            id: string;
+            firstName: string;
+            lastName: string;
+            status: string;
+            checkInAt: Date | null;
+          }>
+        ),
     prisma.ticketType.findMany({
       where: { eventId: es.eventId },
       orderBy: [{ price: "asc" }, { name: "asc" }],
       select: { id: true, name: true, isComped: true, price: true },
     }),
     getCompTicketUsage(es.id),
+    loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
   ]);
 
-  const registrationNames = new Map(
-    registrations.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()])
+  const registrationFacts = new Map(
+    registrations.map((registration) => [
+      registration.id,
+      {
+        name: `${registration.firstName} ${registration.lastName}`.trim(),
+        status: registration.status,
+        checkInAt: registration.checkInAt,
+      },
+    ])
   );
   const ticketTypeNames = new Map(eventTicketTypes.map((t) => [t.id, t.name]));
-  const passesPanel = shapeCompPasses(rawPasses, registrationNames, ticketTypeNames);
+  const passesPanel = shapeCompPasses(passes, registrationFacts, ticketTypeNames, {
+    timeZone: es.event.timezone,
+  });
+  const dashboardPassesPanel = {
+    issued: passesPanel.issued,
+    claimed: passesPanel.claimed,
+    checkedIn: passesPanel.checkedIn,
+    cancelled: passesPanel.cancelled,
+    unclaimed: passesPanel.unclaimed,
+    revoked: passesPanel.revoked,
+    unknown: passesPanel.unknown,
+    summaryLabel: passesPanel.summaryLabel,
+    rows: passesPanel.rows.map((pass) => ({
+      id: pass.id,
+      ticketTypeName: pass.ticketTypeName,
+      partnerStatus: pass.partnerStatus,
+      attendeeName: pass.attendeeName,
+      checkInAt: pass.checkInAt,
+      checkInLabel: pass.checkInLabel,
+      canRevoke: pass.canRevoke,
+    })),
+  };
 
-  // Allotment: tier.ticketsIncluded, overridable via customBenefits.
+  // Demo viewers receive only the published tier default; sponsor owners may
+  // receive their negotiated custom allotment.
   const allotment = resolveCompAllotment({
     tierTicketsIncluded: es.tier.ticketsIncluded,
-    customBenefits: es.customBenefits,
+    customBenefits: demoPreview ? null : es.customBenefits,
   });
+  const dashboardCompUsage = demoPreview
+    ? computeCompAllotmentUsage(allotment, passes)
+    : compUsage;
 
   const benefitsCompletedCount = effectiveBenefits.filter((b) =>
     effectiveStatuses.some((s) => s.benefitId === b.id && s.completed)
@@ -187,16 +311,9 @@ export default async function SponsorshipDetailPage({
     benefitsCompletedCount,
   });
 
-  // #1250: leads scoped strictly by this EventSponsor id (#1249 boundary).
-  //
-  // Demo Mode reaches this page WITHOUT proving sponsor identity — the
-  // ownership check above is skipped for `demoPreview` (#1116). That is
-  // acceptable for sponsorship/benefit display, but captured leads carry
-  // attendee names and email addresses, so they must not ride through the
-  // same bypass. A demo visitor gets no leads at all.
-  //
-  // Pagination + batch enrichment keep the query budget O(1) in lead count
-  // for a single page (list page + count + org + one contact IN-batch).
+  // Scope leads to this EventSponsor and return none in demo mode because its identity bypass must
+  // never expose attendee names or email. Paginate and enrich in batches so each page uses a fixed
+  // number of queries regardless of lead count.
   const pageSize = SPONSOR_LEADS_DEFAULT_PAGE_SIZE;
   const requestedPage = Math.max(
     1,
@@ -246,45 +363,112 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
-  // #27: partners see their community code and the partner page that applies it.
-  const linkedCode = partnerKindForTier(es.tier)
-    ? await getPartnerDiscountCode(es)
-    : null;
-  const partnerPaths = linkedCode
-    ? await getPartnerPagePaths(es.event.id, es.event.slug)
-    : null;
-  const partnerCode = linkedCode
+  // The partner page applies the code for anyone who registers from it.
+  // Demo preview shows a masked code, so it gets no shareable link either.
+  const partnerPagePath =
+    partnerDiscount && !demoPreview
+      ? ((await getPartnerPagePaths(es.event.id, es.event.slug)).get(es.id) ??
+        `/events/${es.event.slug}/partners/${es.id}`)
+      : null;
+
+  // Client boundary: project only fields SponsorDashboard renders. Demo
+  // preview does not prove sponsor ownership, so payment state and unpublished
+  // virtual-booth drafts are omitted; comp usage uses only the tier default.
+  // Organizer-only contract, payment-provider, notes, and pipeline fields are
+  // never selected above or serialized here.
+  const dashboardEventSponsor = {
+    id: es.id,
+    ...(!demoPreview ? { paid: es.paid } : {}),
+    event: { name: es.event.name, slug: es.event.slug },
+    sponsor: { companyName: es.sponsor.companyName },
+    tier: {
+      name: es.tier.name,
+      boothIncluded: es.tier.boothIncluded,
+      boothSizeOptions: es.tier.boothSizeOptions,
+      benefitItems: es.tier.benefitItems.map((benefit) => ({ id: benefit.id })),
+    },
+    benefitStatuses: effectiveStatuses.map((status) => ({
+      benefitId: status.benefitId,
+      completed: status.completed,
+    })),
+    addOns: es.addOns.map((purchase) => ({
+      id: purchase.id,
+      addOnId: purchase.addOnId,
+      ...(!demoPreview ? { paid: purchase.paid } : {}),
+      addOn: {
+        name: purchase.addOn.name,
+        description: purchase.addOn.description,
+        price: purchase.addOn.price,
+      },
+    })),
+    virtualBooth:
+      demoPreview && es.virtualBooth && !es.virtualBooth.isPublished
+        ? null
+        : es.virtualBooth,
+  };
+
+  const dashboardBooth = myBooth
     ? {
-        code: linkedCode.code,
-        label: linkedCode.label,
-        live: linkedCode.live,
-        partnerPagePath:
-          partnerPaths?.get(es.id) ?? `/events/${es.event.slug}/partners/${es.id}`,
+        id: myBooth.id,
+        boothNumber: myBooth.boothNumber,
+        sizeLabel: myBooth.sizeLabel,
+        status: myBooth.status,
+        heldUntil: myBooth.heldUntil,
       }
     : null;
+
+  const dashboardPickableBooths = pickableBooths.map((booth) => ({
+    id: booth.id,
+    boothNumber: booth.boothNumber,
+    sizeLabel: booth.sizeLabel,
+    status: booth.status,
+    heldUntil: booth.heldUntil,
+    price: booth.price,
+    isFree: booth.isFree,
+  }));
+
+  const dashboardAddOns = es.event.sponsorAddOns.map((addOn) => ({
+    id: addOn.id,
+    name: addOn.name,
+    description: addOn.description,
+    price: addOn.price,
+    inventory: addOn.inventory,
+    purchaseCount: addOn._count.purchases,
+  }));
 
   return (
     <>
       <SponsorDashboard
-        eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
-        myBooth={myBooth}
-        pickableBooths={pickableBooths}
-        addOns={es.event.sponsorAddOns}
-        effectiveBenefits={effectiveBenefits}
-        passesPanel={passesPanel}
+        eventSponsor={dashboardEventSponsor}
+        myBooth={dashboardBooth}
+        pickableBooths={dashboardPickableBooths}
+        addOns={dashboardAddOns}
+        effectiveBenefits={effectiveBenefits.map((benefit) => ({
+          id: benefit.id,
+          name: benefit.name,
+          description: benefit.description,
+          quantity: benefit.quantity,
+        }))}
+        passesPanel={dashboardPassesPanel}
         compUsage={{
           allotment,
-          claimed: compUsage.claimed,
-          open: compUsage.open,
-          remaining: compUsage.remaining,
-          used: compUsage.used,
-          summaryLabel: compUsage.summaryLabel,
-          tierTicketsIncluded: compUsage.tierTicketsIncluded,
-          overrideAllotment: compUsage.overrideAllotment,
+          claimed: dashboardCompUsage.claimed,
+          open: dashboardCompUsage.open,
+          remaining: dashboardCompUsage.remaining,
+          summaryLabel: dashboardCompUsage.summaryLabel,
+          tierTicketsIncluded: es.tier.ticketsIncluded,
+          ...(!demoPreview
+            ? { overrideAllotment: compUsage.overrideAllotment }
+            : {}),
         }}
-        ticketTypes={eventTicketTypes}
+        ticketTypes={eventTicketTypes.map((ticketType) => ({
+          id: ticketType.id,
+          name: ticketType.name,
+          isComped: ticketType.isComped,
+        }))}
         successChecklist={successChecklist}
-        partnerCode={partnerCode}
+        partnerDiscount={partnerDiscount}
+        partnerPagePath={partnerPagePath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel

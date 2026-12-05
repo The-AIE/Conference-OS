@@ -4,44 +4,45 @@
  */
 
 /**
- * Per-partner community discount codes (#27). Pure helpers, no Prisma.
+ * Partner portal: a community partner's own discount code, shown in the partner
+ * portal. Pure helpers (no Prisma) so the shaping and the customBenefits
+ * link can be unit-tested without a database.
  *
- * A partner's code is linked without a schema change, the same way the
- * comp-pass override is (#139): a key inside `EventSponsor.customBenefits`
- * pointing at a `DiscountCode` id on the same event.
+ * Link storage (no schema change, same precedent as `compTicketAllotment`):
+ * EventSponsor.customBenefits.partnerDiscountCodeId = DiscountCode.id.
+ *
+ * Checkout accepts a code while Event.ticketSaleOpen is on, until its expiry
+ * or usage cap. Ticket-type saleStartsAt does not gate discount redemption.
  */
 
-import { formatCentsUsd } from '@/lib/ticket-price';
+import { formatCentsUsd } from "@/lib/ticket-price";
 
 /** Key stored inside EventSponsor.customBenefits. */
-export const PARTNER_DISCOUNT_CODE_KEY = 'partnerDiscountCodeId' as const;
-
-/** Default community discount for partner codes. */
-export const DEFAULT_PARTNER_DISCOUNT_PERCENT = 25;
-
-const CODE_BODY_MAX = 40;
-const PARAM_MAX = 64;
-const PARAM_SHAPE = /^[A-Z0-9_-]+$/;
+export const PARTNER_DISCOUNT_CODE_KEY = "partnerDiscountCodeId" as const;
+export const MASKED_DISCOUNT_CODE = "••••••" as const;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
+  return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 }
 
-/** The linked DiscountCode id, or null when the partner has none. */
-export function readPartnerDiscountCodeId(customBenefits: unknown): string | null {
+/** The linked DiscountCode id, or null when unset / malformed. */
+export function readPartnerDiscountCodeId(
+  customBenefits: unknown,
+): string | null {
   const raw = asRecord(customBenefits)?.[PARTNER_DISCOUNT_CODE_KEY];
-  return typeof raw === 'string' && raw.trim() !== '' ? raw : null;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
 /**
- * Merge (or clear, with null) the partner code link while keeping every other
- * customBenefits key, such as the comp-pass override.
+ * Set (or clear, with null) the linked code while preserving every other
+ * customBenefits key. Returns null when nothing is left, so callers can
+ * write Prisma.DbNull.
  */
 export function mergePartnerDiscountCodeId(
   existing: unknown,
-  discountCodeId: string | null
+  discountCodeId: string | null,
 ): Record<string, unknown> | null {
   const base = { ...(asRecord(existing) ?? {}) };
   if (discountCodeId) {
@@ -52,6 +53,129 @@ export function mergePartnerDiscountCodeId(
   return Object.keys(base).length === 0 ? null : base;
 }
 
+export type PartnerDiscountCodeInput = {
+  code: string;
+  discountPercent: number | null;
+  discountAmount: number | null;
+  maxUses: number | null;
+  uses: number;
+  expiresAt: Date | null;
+};
+
+export type PartnerDiscountCodeView = {
+  code: string;
+  isMasked: boolean;
+  /** "25% off" or "$50.00 off". */
+  discountLabel: string;
+  /** "Now" or "When ticket sales open". */
+  validFromLabel: string;
+  /** "Apr 17, 2027" or "No expiry". */
+  validUntilLabel: string;
+  /** Redeemable right now: sales open, not expired, not used up. */
+  isActive: boolean;
+  isExpired: boolean;
+  /** uses >= maxUses. Still shown so the partner sees the count. */
+  isExhausted: boolean;
+  /** Ticket sales have not opened yet — the code is issued ahead of on-sale. */
+  isBeforeSales: boolean;
+  uses: number;
+  maxUses: number | null;
+  /** "3 redeemed" or "3 of 50 redeemed". */
+  redemptionLabel: string;
+};
+
+function formatDate(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone,
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(date);
+  }
+}
+
+/** "25% off" / "$50.00 off". Percent wins when both are set (`applyDiscountCents`). */
+export function formatPartnerDiscount(input: {
+  discountPercent: number | null;
+  discountAmount: number | null;
+}): string {
+  if (input.discountPercent != null && input.discountPercent > 0) {
+    return `${input.discountPercent}% off`;
+  }
+  if (input.discountAmount != null && input.discountAmount > 0) {
+    return `${formatCentsUsd(input.discountAmount)} off`;
+  }
+  return "Discount";
+}
+
+/** Percent wins over amount, matching `applyDiscountCents`; null when neither is set. */
+function hasDiscount(input: {
+  discountPercent: number | null;
+  discountAmount: number | null;
+}): boolean {
+  return (
+    (input.discountPercent != null && input.discountPercent > 0) ||
+    (input.discountAmount != null && input.discountAmount > 0)
+  );
+}
+
+/**
+ * Shape the partner-facing view. Returns null for a code with no usable
+ * discount (both fields empty) so the panel is omitted rather than showing
+ * a code that does nothing.
+ *
+ * `ticketSalesOpen` is Event.ticketSaleOpen, the gate checkout enforces.
+ */
+export function shapePartnerDiscountCode(
+  code: PartnerDiscountCodeInput,
+  opts: {
+    ticketSalesOpen: boolean;
+    now: Date;
+    timeZone: string;
+  },
+): PartnerDiscountCodeView | null {
+  if (!hasDiscount(code)) return null;
+  const { ticketSalesOpen, now, timeZone } = opts;
+  const isExpired = code.expiresAt != null && code.expiresAt < now;
+  const isBeforeSales = !ticketSalesOpen;
+  const uses = Math.max(0, code.uses);
+  const isExhausted = code.maxUses != null && uses >= code.maxUses;
+  return {
+    code: code.code,
+    isMasked: code.code === MASKED_DISCOUNT_CODE,
+    discountLabel: formatPartnerDiscount(code),
+    validFromLabel: ticketSalesOpen ? "Now" : "When ticket sales open",
+    validUntilLabel: code.expiresAt
+      ? formatDate(code.expiresAt, timeZone)
+      : "No expiry",
+    isActive: !isExpired && !isBeforeSales && !isExhausted,
+    isExpired,
+    isExhausted,
+    isBeforeSales,
+    uses,
+    maxUses: code.maxUses,
+    redemptionLabel:
+      code.maxUses != null
+        ? `${uses} of ${code.maxUses} redeemed`
+        : `${uses} redeemed`,
+  };
+}
+
+/** Default community discount for codes created from Community Partners. */
+export const DEFAULT_PARTNER_DISCOUNT_PERCENT = 25;
+
+const CODE_BODY_MAX = 40;
+const PARAM_MAX = 64;
+const PARAM_SHAPE = /^[A-Z0-9_-]+$/;
+
 /**
  * Suggested code for a partner: letters and digits from the name, a leading
  * "The" dropped, then the percent. "The Loading Dock" + 25 → LOADINGDOCK25.
@@ -59,15 +183,15 @@ export function mergePartnerDiscountCodeId(
  */
 export function suggestPartnerDiscountCode(
   name: string,
-  percent: number = DEFAULT_PARTNER_DISCOUNT_PERCENT
+  percent: number = DEFAULT_PARTNER_DISCOUNT_PERCENT,
 ): string | null {
   const body = name
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
     .trim()
-    .replace(/^the\s+/i, '')
+    .replace(/^the\s+/i, "")
     .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
+    .replace(/[^A-Z0-9]/g, "")
     .slice(0, CODE_BODY_MAX);
   if (!body) return null;
   const pct = Math.max(0, Math.min(100, Math.floor(percent)));
@@ -79,10 +203,10 @@ export function suggestPartnerDiscountCode(
  * anything that isn't a plausible code, so junk is ignored rather than echoed.
  */
 export function normalizeDiscountCodeParam(
-  raw: string | string[] | null | undefined
+  raw: string | string[] | null | undefined,
 ): string | null {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== 'string') return null;
+  if (typeof value !== "string") return null;
   const code = value.trim().toUpperCase();
   if (!code || code.length > PARAM_MAX || !PARAM_SHAPE.test(code)) return null;
   return code;
@@ -94,39 +218,10 @@ export function normalizeDiscountCodeParam(
  * Nothing is applied either way, so registration continues at full price.
  */
 export function discountCodeParamError(
-  raw: string | string[] | null | undefined
+  raw: string | string[] | null | undefined,
 ): string | null {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof value !== 'string' || !value.trim()) return null;
+  if (typeof value !== "string" || !value.trim()) return null;
   if (normalizeDiscountCodeParam(value)) return null;
   return "The discount code in your link didn't work. Type your code below and apply it.";
-}
-
-/** Discount label for a code, e.g. "25% off". Null when it gives nothing off. */
-export function partnerDiscountLabel(code: {
-  discountPercent: number | null;
-  discountAmount: number | null;
-}): string | null {
-  if (code.discountPercent && code.discountPercent > 0) {
-    return `${code.discountPercent}% off`;
-  }
-  if (code.discountAmount && code.discountAmount > 0) {
-    return `${formatCentsUsd(code.discountAmount)} off`;
-  }
-  return null;
-}
-
-/**
- * True when a code can still be used: not expired and under its use limit.
- * `maxUses` is truthy-checked on purpose so 0 means "no limit", exactly as
- * validateDiscountCode and checkout treat it.
- */
-export function isPartnerDiscountCodeLive(
-  code: { expiresAt: Date | null; maxUses: number | null },
-  usedCount: number,
-  now: Date = new Date()
-): boolean {
-  if (code.expiresAt && code.expiresAt < now) return false;
-  if (code.maxUses && usedCount >= code.maxUses) return false;
-  return true;
 }

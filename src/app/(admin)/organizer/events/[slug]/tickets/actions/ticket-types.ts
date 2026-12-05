@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { getTicketInventoryCounts } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { isTicketRoleKind, resolveTicketRoleFields, type TicketRoleKind } from "@/lib/ticket-role";
 import { assignTierOrdersByPosition, normalizeTierGroup, validateLadderMembership, type TierProgressionRule } from "@/lib/ticket-tiers";
@@ -21,15 +21,15 @@ interface CreateTicketTypeInput {
   publishRemainingCount?: boolean;
   /** @deprecated Prefer roleKind; kept for back-compat and vendor-class filters. */
   isVendor?: boolean;
-  /** #48 audience class for reply-to routing and messaging. */
+  /** Use the audience class for reply-to routing and messaging. */
   roleKind?: TicketRoleKind;
   saleStartsAt?: Date;
   saleEndsAt?: Date;
-  /** #198 ladder membership key; null/empty = standalone. */
+  /** Identify the ticket ladder; null or empty means a standalone ticket. */
   tierGroup?: string | null;
-  /** #198 1-based order within tierGroup. */
+  /** Use one-based ordering within tierGroup. */
   tierOrder?: number | null;
-  /** #198 progression rule; required when tierGroup is set. */
+  /** Require a progression rule whenever tierGroup is set. */
   tierProgressionRule?: TierProgressionRule | null;
 }
 
@@ -43,15 +43,15 @@ interface UpdateTicketTypeInput {
   publishRemainingCount?: boolean;
   /** @deprecated Prefer roleKind; kept for back-compat and vendor-class filters. */
   isVendor?: boolean;
-  /** #48 audience class for reply-to routing and messaging. */
+  /** Use the audience class for reply-to routing and messaging. */
   roleKind?: TicketRoleKind;
   saleStartsAt?: Date | null;
   saleEndsAt?: Date | null;
-  /** #198 ladder membership key; null/empty = standalone. */
+  /** Identify the ticket ladder; null or empty means a standalone ticket. */
   tierGroup?: string | null;
-  /** #198 1-based order within tierGroup. */
+  /** Use one-based ordering within tierGroup. */
   tierOrder?: number | null;
-  /** #198 progression rule; required when tierGroup is set. */
+  /** Require a progression rule whenever tierGroup is set. */
   tierProgressionRule?: TierProgressionRule | null;
 }
 
@@ -75,7 +75,7 @@ async function loadLadderSiblings(eventId: string, excludeId?: string) {
 
 export async function createTicketType(input: CreateTicketTypeInput) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId: input.eventId });
 
     if (!input.name || input.name.trim().length === 0) {
       return { error: 'Ticket type name is required' };
@@ -145,7 +145,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
 
 export async function updateTicketType(input: UpdateTicketTypeInput) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     if (input.name !== undefined && input.name.trim().length === 0) {
       return { error: 'Ticket type name cannot be empty' };
@@ -188,8 +188,7 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
       };
     }
 
-    // roleKind is source of truth when provided; otherwise derive from isVendor
-    // so legacy vendor-class updates keep working (#48).
+    // Prefer an explicit roleKind; otherwise derive it from isVendor to preserve legacy vendor updates.
     const roleFields =
       input.roleKind !== undefined || input.isVendor !== undefined
         ? resolveTicketRoleFields({
@@ -271,8 +270,8 @@ export async function updateTicketType(input: UpdateTicketTypeInput) {
 }
 
 /**
- * #198: reorder members of a tier group by ticket type id list (1-based).
- * Validates the set matches the group and renumbers atomically.
+ * Validate that the ordered ticket ids exactly match the tier group before atomically assigning
+ * one-based positions.
  */
 
 export async function reorderTicketTierGroup(input: {
@@ -281,7 +280,7 @@ export async function reorderTicketTierGroup(input: {
   orderedTicketTypeIds: string[];
 }) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId: input.eventId });
     const tierGroup = normalizeTierGroup(input.tierGroup);
     if (!tierGroup) return { error: 'Tier group is required' };
     if (
@@ -333,7 +332,7 @@ export async function reorderTicketTierGroup(input: {
 
 export async function deleteTicketType(ticketTypeId: string) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const ticketType = await prisma.ticketType.findUnique({
       where: { id: ticketTypeId },

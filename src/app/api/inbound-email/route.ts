@@ -4,17 +4,10 @@
  */
 
 /**
- * Resend inbound email webhook (#877).
- *
- * Operator configures MX on a support subdomain and points Resend's
- * `email.received` webhook here. Signature-verified via the same
- * RESEND_WEBHOOK_SECRET path as /api/webhooks/resend (deliverability).
- *
- * Pipeline (see src/lib/support/inbound.ts JSDoc):
- *   parse → Message-ID dedupe → thread-match / reopen → routing → General
- *   → CRM link → sanitize HTML → UploadThing attachments.
- *
- * Naming: creates SupportCase rows — never "tickets".
+ * Verify Resend inbound signatures through the same RESEND_WEBHOOK_SECRET path as
+ * /api/webhooks/resend before creating SupportCase rows. The parsing, deduplication, routing,
+ * sanitization, and attachment pipeline is documented in src/lib/support/inbound.ts; operators
+ * configure the support subdomain MX and email.received webhook.
  */
 
 import { createLogger } from "@/lib/logger";

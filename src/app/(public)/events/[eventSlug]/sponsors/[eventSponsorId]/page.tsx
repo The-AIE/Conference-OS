@@ -27,7 +27,7 @@ import { looksLikeCuid } from "@/lib/sponsor-public-path";
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { slugify } from "@/lib/slug";
 import { partnerKindForTier } from "@/lib/community-partners-core";
-import { getPartnerDiscountCode } from "@/lib/partner-discount-codes-server";
+import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
 /* eslint-disable @next/next/no-img-element */
 
 async function resolveEventSponsor(eventSlug: string, segment: string) {
@@ -35,7 +35,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     const byId = await prisma.eventSponsor.findUnique({
       where: { id: segment },
       include: {
-        event: { select: { name: true, slug: true } },
+        event: { select: { name: true, slug: true, seedBatch: true, demoMode: true } },
         sponsor: {
           select: {
             companyName: true,
@@ -55,7 +55,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
         },
       },
     });
-    // #735: PROSPECT deals are not public booth pages.
+    // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
     if (
       byId &&
       byId.event.slug === eventSlug &&
@@ -75,7 +75,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
   const candidates = await prisma.eventSponsor.findMany({
     where: { eventId: event.id },
     include: {
-      event: { select: { name: true, slug: true } },
+      event: { select: { name: true, slug: true, seedBatch: true, demoMode: true } },
       sponsor: {
         select: {
           companyName: true,
@@ -96,7 +96,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     },
   });
 
-  // #735: only COMMITTED/PAID sponsors resolve publicly.
+  // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
   return (
     candidates.find(
       (es) =>
@@ -138,21 +138,21 @@ export default async function SponsorDetailPage({
 
   const booth = toPublicSponsorBoothView(es);
   // Strip placeholder websites before any CTA renders.
-  booth.website = publicWebsiteUrl(booth.website);
+  booth.website = publicWebsiteUrl(booth.website, es.event);
 
-  // #27: community and media partners get the same booth page plus a
-  // Register button that carries their community code when it is live.
+  // Community and media partners get the same booth page plus a Register
+  // button that carries their community code while checkout would accept it.
+  // Demo events never publish a code, matching the masked portal preview.
   let partnerCta: PartnerCta | null = null;
   if (partnerKindForTier(es.tier)) {
-    const code = await getPartnerDiscountCode(es);
+    const code = es.event.demoMode ? null : await loadPartnerDiscountCodeView(es);
     const registerPath = `/events/${eventSlug}/register`;
-    partnerCta =
-      code?.live && code.label
-        ? {
-            href: `${registerPath}?code=${encodeURIComponent(code.code)}`,
-            label: `Register with ${code.label}`,
-          }
-        : { href: registerPath, label: "Register" };
+    partnerCta = code?.isActive
+      ? {
+          href: `${registerPath}?code=${encodeURIComponent(code.code)}`,
+          label: `Register with ${code.discountLabel}`,
+        }
+      : { href: registerPath, label: "Register" };
   }
   return <PublicSponsorBooth booth={booth} partnerCta={partnerCta} />;
 }

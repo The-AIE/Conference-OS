@@ -5,9 +5,8 @@
 import "server-only";
 
 /**
- * Server-only report runners, auto-discovered from `definitions/*.runner.ts`
- * by `scripts/gen-report-registry.mjs` (issue #253). Public types and the
- * REPORT_RUNNERS map stay stable for resolve.ts and other callers.
+ * Register server-only report runners generated from definitions/*.runner.ts while keeping public
+ * report types and the runner map stable.
  */
 
 export type {

@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
@@ -59,7 +59,7 @@ export async function cancelSessionSignupAsOrganizer(
   signupId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -159,7 +159,7 @@ export async function cancelSessionSignupAsOrganizer(
 
     if (!result.ok) return { success: false, error: result.error };
 
-    // #422: cancel pending reminder for the removed seat; schedule for promotee.
+    // Cancel the removed seat's pending reminder and schedule one for any promoted attendee.
     await cancelSessionReminder(signupId);
     if (result.promotedId) {
       notifyWaitlistPromotion({
@@ -193,7 +193,7 @@ export async function confirmSessionSignupAsOrganizer(
   signupId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -302,7 +302,7 @@ export async function confirmSessionSignupAsOrganizer(
 
     if (!result.ok) return { success: false, error: result.error };
 
-    // #422: organizer-confirmed seat gets the same agenda reminder.
+    // Schedule the same agenda reminder for an organizer-confirmed seat.
     await scheduleReminderForSignupId(signupId);
 
     refresh(slug, result.sessionId);
@@ -326,7 +326,7 @@ export async function exportSessionSignupsCsv(
   options?: { sessionId?: string; includeCancelled?: boolean }
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 

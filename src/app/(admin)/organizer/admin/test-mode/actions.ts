@@ -5,18 +5,14 @@
  */
 
 /**
- * Server Actions for admin-only Test Mode (#742).
- *
- * Both actions call `requireAdmin()` themselves — never rely on the caller
- * (page-level gating) alone. `requireAdmin()` redirects a non-admin before
- * returning, so an unauthenticated/non-admin invocation never reaches the
- * cookie-write or audit-log code below (server-side, fail-closed).
+ * Each Test Mode action requires site-admin access before writing cookies or audit records.
+ * Page-level authorization alone cannot protect direct action calls.
  */
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { isProductionAuthEnvironment } from "@/lib/clerk-production-keys";
 import {
@@ -49,7 +45,7 @@ export type ActivateTestModeResult =
 
 /**
  * Activate Test Mode as a fabricated persona. Fails closed:
- * - Non-admin: `requireAdmin()` redirects before any cookie/audit write.
+ * - Non-admin: `requireSiteAdmin()` redirects before any cookie/audit write.
  * - Feature disabled for this env (production, or `TEST_MODE_ENABLED`
  *   unset): returns an error, writes nothing.
  * - Unknown persona key: returns an error, writes nothing.
@@ -57,7 +53,7 @@ export type ActivateTestModeResult =
 export async function activateTestMode(
   personaKey: string
 ): Promise<ActivateTestModeResult> {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   if (!isTestModeFeatureEnabled(isProductionAuthEnvironment())) {
     return {
@@ -75,13 +71,9 @@ export async function activateTestMode(
     return { ok: false, error: "Could not issue a Test Mode session." };
   }
 
-  // Write the audit record BEFORE either cookie (#978 round-1 finding 2).
-  // Next.js applies `cookies().set()` to the outgoing response headers
-  // immediately, so if the DB write happened after and failed, the browser
-  // could still end up holding a valid, active bypass cookie despite the
-  // action reporting an error. Fail the whole activation — no cookie is
-  // ever issued — when the required audit entry cannot be recorded.
-  // Action names: `test_mode.enter` / `test_mode.exit` (issue #742 hard gate).
+  // Persist the test_mode.enter audit entry before setting either cookie, because Next.js updates
+  // response headers immediately. If the audit write fails, activation must issue no bypass cookie;
+  // deactivation uses test_mode.exit.
   try {
     await prisma.auditLog.create({
       data: {
@@ -135,7 +127,7 @@ export async function activateTestMode(
 }
 
 export async function deactivateTestMode(): Promise<{ ok: true }> {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   // Capture the persona being exited (if any) for the audit row's entityId
   // before clearing cookies. Prefer the signed session cookie; fall back to

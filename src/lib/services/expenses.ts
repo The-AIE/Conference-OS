@@ -4,10 +4,8 @@
  */
 
 /**
- * Expense tracker + P&L service layer (issue #242). Every write for the
- * organizer budget spreadsheet flows through here — server actions call
- * these, never route-level prisma. Pure math lives in
- * src/lib/expenses-core.ts so the UI and tests share one implementation.
+ * Route organizer expense writes through the service layer and share pure financial calculations
+ * with the UI and tests.
  */
 
 import { prisma } from "@/lib/db";
@@ -37,7 +35,7 @@ const expenseCategoryInputSchema = z.object({
 export const expenseItemInputSchema = z.object({
   description: shortTextTrimmed,
   vendor: z.string().max(120).optional().nullable(),
-  /** Optional link to structured Vendor (#362). Null clears the link. */
+  /** Optionally link an expense to a structured vendor; null clears the link. */
   vendorId: z.string().min(1).max(64).nullable().optional(),
   budgetedCents: z.number().int().min(0).max(1_000_000_000).default(0),
   actualCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
@@ -130,9 +128,8 @@ export async function getExpenseBoard(eventId: string): Promise<{
 // ─── Revenue pulls for the P&L ────────────────────────────
 
 /**
- * Sponsorship revenue. Plan = organizer inventory commitments (the tracker
- * from #241). Actual = signed sponsors marked paid (tier price + their paid
- * add-on purchases).
+ * Calculate sponsorship plan from inventory commitments and actual revenue from paid sponsors and
+ * paid add-ons.
  */
 export async function getSponsorshipRevenue(eventId: string) {
   const [inventory, paidSponsors, paidAddOns, pipelineDeals] =
@@ -146,8 +143,8 @@ export async function getSponsorshipRevenue(eventId: string) {
         where: { paid: true, eventSponsor: { eventId } },
         select: { addOn: { select: { price: true } } },
       }),
-      // #876: open-deal amounts feed plan vs RevenueTarget. Exclude paid
-      // (already in actuals) and LOST so plan is not double-counted / inflated.
+      // Include open deal amounts in plan, excluding paid and lost deals to avoid double-counting or
+      // inflated forecasts.
       prisma.eventSponsor.findMany({
         where: {
           eventId,

@@ -217,7 +217,7 @@ export async function reconcileCheckInScan(
   });
 
   if (updated.count === 1) {
-    // #789: feed-visible check-in activity. Never fails the scan.
+    // Record feed-visible check-in activity without allowing activity failures to fail the scan.
     const fullName = `${registration.firstName} ${registration.lastName}`.trim();
     await recordActivity({
       eventId,

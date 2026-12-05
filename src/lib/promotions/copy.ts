@@ -341,8 +341,8 @@ function parseVariantsJson(text: string, count: number): AdCopyVariant[] | null 
 }
 
 /**
- * Generate ad copy variants via Claude when configured; otherwise templates.
- * All output is scrubbed for prohibited words and length-clamped.
+ * Generate bounded ad-copy variants with the configured model or deterministic templates, then
+ * scrub prohibited terms and enforce channel lengths.
  */
 export async function generateAdCopy(
   input: GenerateCopyInput

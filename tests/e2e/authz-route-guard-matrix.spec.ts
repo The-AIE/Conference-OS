@@ -56,6 +56,11 @@ import {
   type AuthzEventFixture,
   type AuthzPartnerInviteFixture,
 } from './helpers/authz-fixtures';
+import {
+  runAnonymousVolunteerOrganizerDenial,
+  runOwnerVolunteerInterestJourney,
+  runReviewerVolunteerOrganizerDenial,
+} from './helpers/volunteer-journey';
 
 /** Representative routes from the issue (slug filled at runtime). */
 type RouteKey =
@@ -1000,4 +1005,33 @@ test.describe('collectEventNavHrefs selector oracle (#1963)', () => {
     const hrefs = await collectEventNavHrefs(page);
     expect(hrefs).toEqual([]);
   });
+});
+
+// Registered outside the serial matrix so the existing rows keep their order.
+// The protected workflow runs this file only, so the journey has to live here.
+test('volunteer interest owner configures the program and works the same profile', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  test.skip(testInfo.project.name !== 'desktop-chrome', 'desktop-chrome only');
+  enforceAuthzClerkOrSkip(test.skip.bind(test));
+  test.skip(!isLocalDatabaseUrl(process.env.DATABASE_URL), localDatabaseSkipReason());
+  await runOwnerVolunteerInterestJourney(page, testInfo);
+});
+
+test('volunteer interest anonymous organizer route fails closed', async ({ page }, testInfo) => {
+  test.setTimeout(60_000);
+  test.skip(testInfo.project.name !== 'desktop-chrome', 'desktop-chrome only');
+  test.skip(!isLocalDatabaseUrl(process.env.DATABASE_URL), localDatabaseSkipReason());
+  await runAnonymousVolunteerOrganizerDenial(page);
+});
+
+test('volunteer interest reviewer is redirected away from the organizer page', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  test.skip(testInfo.project.name !== 'desktop-chrome', 'desktop-chrome only');
+  enforceAuthzClerkOrSkip(test.skip.bind(test));
+  test.skip(!isLocalDatabaseUrl(process.env.DATABASE_URL), localDatabaseSkipReason());
+  await runReviewerVolunteerOrganizerDenial(page);
 });

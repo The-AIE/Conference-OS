@@ -5,16 +5,14 @@
  */
 
 /**
- * Server Actions for admin QA walkthrough mode (#1059).
- *
- * Cookie is UI-only (never authorization). Both actions call requireAdmin()
- * themselves so non-admins never reach cookie writes.
+ * Each QA action checks site-admin access before writing its UI-only cookie. The cookie never
+ * grants authorization.
  */
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import {
   isSecureQaCookieHost,
@@ -42,7 +40,7 @@ export type ActivateQaModeResult =
  * Audit write is best-effort (UI cookie, not an auth bypass).
  */
 export async function activateQaMode(): Promise<ActivateQaModeResult> {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   try {
     await prisma.auditLog.create({
@@ -78,7 +76,7 @@ export async function activateQaMode(): Promise<ActivateQaModeResult> {
  * Clear the QA walkthrough cookie. Admin-only; never blocked on audit failure.
  */
 export async function deactivateQaMode(): Promise<{ ok: true }> {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   try {
     await prisma.auditLog.create({

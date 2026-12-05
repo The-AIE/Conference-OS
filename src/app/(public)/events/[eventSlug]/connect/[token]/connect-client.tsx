@@ -26,9 +26,9 @@ type Props = {
   eventSlug: string;
   eventName: string;
   token: string;
-  ownerRegistrationId: string;
-  card: DirectoryPublicCard | null;
-  profileVisible: boolean;
+  ownerRegistrationId?: string;
+  card?: DirectoryPublicCard | null;
+  profileVisible?: boolean;
   viewer: ViewerState;
 };
 
@@ -75,12 +75,14 @@ export function ConnectClient({
   const displayName = card?.displayName ?? 'Attendee';
   const contactAllowed =
     viewer.kind === 'registered'
-      ? viewer.contactAllowed || (mutual && card?.contactAllowed !== false)
+      ? viewer.contactAllowed
       : false;
+  const showCard = viewer.kind === 'registered';
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8">
+      {showCard && (
+        <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8">
         {!profileVisible || !card ? (
           <div className="text-center">
             <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 text-2xl font-semibold text-gray-500">
@@ -183,7 +185,8 @@ export function ConnectClient({
             </div>
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
         <h3 className="text-base font-semibold text-gray-900">Connect</h3>
@@ -206,7 +209,7 @@ export function ConnectClient({
         {viewer.kind === 'no_registration' && (
           <div className="mt-4">
             <p className="mb-3 text-sm text-gray-600">
-              You need a confirmed ticket for this event before connecting.
+              You need a confirmed or checked-in ticket for this event before connecting.
             </p>
             <Link
               href={viewer.registerUrl}
@@ -239,7 +242,7 @@ export function ConnectClient({
                     : 'Connected'
                   : 'Save connection'}
             </button>
-            {(contactAllowed || mutual) && (
+            {contactAllowed && (
               <Link
                 href={viewer.messageUrl}
                 className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
@@ -247,10 +250,9 @@ export function ConnectClient({
                 Send message
               </Link>
             )}
-            {!contactAllowed && !mutual && (
+            {!contactAllowed && (
               <p className="self-center text-xs text-gray-500">
-                Messaging opens when their contact policy allows (everyone, or
-                mutual connection).
+                Messaging requires their contact policy to allow it. A saved connection alone does not grant access.
               </p>
             )}
           </div>
@@ -268,11 +270,13 @@ export function ConnectClient({
         )}
       </section>
 
-      <p className="text-center text-xs text-gray-500">
-        Profile id{' '}
-        <span className="font-mono">{ownerRegistrationId.slice(0, 8)}…</span> ·
-        event-scoped connect token
-      </p>
+      {showCard && ownerRegistrationId ? (
+        <p className="text-center text-xs text-gray-500">
+          Profile id{' '}
+          <span className="font-mono">{ownerRegistrationId.slice(0, 8)}…</span> ·
+          event-scoped connect token
+        </p>
+      ) : null}
     </div>
   );
 }

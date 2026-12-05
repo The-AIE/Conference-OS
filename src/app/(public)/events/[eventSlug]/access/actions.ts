@@ -5,6 +5,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { slugParam } from '@/lib/schemas';
 import {
   checkEventAccessRateLimit,
   eventNeedsPasswordGate,
@@ -41,6 +42,7 @@ function safeNextPath(eventSlug: string, raw: string | undefined): string {
  * Rate-limited; bcrypt compare is constant-time via bcryptjs.
  * Never returns or logs the password or stored hash.
  */
+// server-action-guard: public — /events/[eventSlug]/access checks the shared event password after checkEventAccessRateLimit
 export async function verifyEventAccessPasswordAction(input: {
   eventSlug: string;
   password: string;
@@ -49,29 +51,32 @@ export async function verifyEventAccessPasswordAction(input: {
   const eventSlug = (input.eventSlug ?? '').trim();
   const password = input.password ?? '';
 
-  if (!eventSlug) {
+  if (!slugParam.safeParse(eventSlug).success) {
     return { ok: false, error: 'Invalid event.' };
-  }
-
-  const ip = await clientIpForEventAccess();
-  const rl = checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
-  if (!rl.allowed) {
-    return {
-      ok: false,
-      error: 'Too many attempts. Please wait a few minutes and try again.',
-    };
   }
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
+      status: true,
       visibility: true,
       accessPasswordHash: true,
     },
   });
 
-  if (!event) {
+  if (!event || !['PUBLISHED', 'COMPLETED'].includes(event.status) ||
+    (event.visibility != null && event.visibility !== 'PUBLIC' && !eventNeedsPasswordGate(event.visibility, event.accessPasswordHash))) {
     return { ok: false, error: 'Event not found.' };
+  }
+
+  // Hidden body slugs match missing slugs before allocating any attempt bucket.
+  const ip = await clientIpForEventAccess();
+  const rl = await checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
+  if (!rl.allowed) {
+    return {
+      ok: false,
+      error: 'Too many attempts. Please wait a few minutes and try again.',
+    };
   }
 
   if (!eventNeedsPasswordGate(event.visibility, event.accessPasswordHash)) {
@@ -89,6 +94,10 @@ export async function verifyEventAccessPasswordAction(input: {
     return { ok: false, error: 'Incorrect password.' };
   }
 
-  await setEventAccessCookie(eventSlug);
+  try {
+    await setEventAccessCookie(eventSlug, event.accessPasswordHash!);
+  } catch {
+    return { ok: false, error: 'Event access is temporarily unavailable. Please try again later.' };
+  }
   return { ok: true, redirectTo: safeNextPath(eventSlug, input.nextPath) };
 }

@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useState, useTransition } from "react";
+import { useResettableState } from "@/lib/hooks/use-synced-state";
 import { useRouter } from "next/navigation";
 import { useUser } from "@clerk/nextjs";
 import {
@@ -74,15 +75,22 @@ export default function SetupClient() {
   const { isLoaded, isSignedIn, user } = useUser();
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [phase, setPhase] = useState<WizardPhase>("checking");
-  const [error, setError] = useState<string | null>(null);
+  // Sign-in state drives the first phase: signed out shows the sign-in step,
+  // signed in starts by checking the server. Both reset when it changes; the
+  // wizard drives its own phase transitions from there.
+  const authState = !isLoaded ? "loading" : isSignedIn ? "signed-in" : "signed-out";
+  const [phase, setPhase] = useResettableState<WizardPhase>(
+    () => (authState === "signed-out" ? "sign-in" : "checking"),
+    [authState]
+  );
+  const [error, setError] = useResettableState<string | null>(() => null, [authState]);
 
   // Step 2: org identity
   const [orgName, setOrgName] = useState("");
   const [orgTagline, setOrgTagline] = useState("");
   const [orgLogoUrl, setOrgLogoUrl] = useState("");
 
-  // Step 1: admin claim (unchanged from the pre-#28 single-step flow)
+  // Track EULA acceptance and hardening results for the first admin-claim step.
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [alreadyAcceptedEula, setAlreadyAcceptedEula] = useState(false);
   const [hardening, setHardening] = useState<HardeningReport | null>(null);
@@ -101,6 +109,11 @@ export default function SetupClient() {
   function loadInitialStatus() {
     setPhase("checking");
     setError(null);
+    fetchInitialStatus();
+  }
+
+  // Sets state only once the reads settle, so the effect below can call it.
+  function fetchInitialStatus() {
     Promise.all([
       getFirstRunStatus(),
       hasAcceptedCurrentEula(),
@@ -132,16 +145,12 @@ export default function SetupClient() {
   }
 
   useEffect(() => {
-    if (!isLoaded) return;
-    if (!isSignedIn) {
-      setPhase("sign-in");
-      return;
-    }
-    loadInitialStatus();
+    if (authState !== "signed-in") return;
+    fetchInitialStatus();
     // Re-run only when sign-in state changes; the wizard drives its own
     // phase transitions from here on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoaded, isSignedIn]);
+  }, [authState]);
 
   /**
    * Re-derive the next phase from a FRESH server read rather than blindly

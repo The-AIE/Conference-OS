@@ -5,7 +5,7 @@
  */
 
 /**
- * Sponsor-style controls for one community partner (#27): community code,
+ * Sponsor-style controls for one community partner: community code,
  * staff passes, portal invite, and the public partner page. Passes and the
  * invite reuse the exact Sponsorship → Sponsors server actions.
  */
@@ -13,8 +13,11 @@
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { PartnerDiscountCodeView } from '@/lib/partner-discount-codes-server';
-import { suggestPartnerDiscountCode } from '@/lib/partner-discount-code';
+import {
+  DEFAULT_PARTNER_DISCOUNT_PERCENT,
+  suggestPartnerDiscountCode,
+  type PartnerDiscountCodeView,
+} from '@/lib/partner-discount-code';
 import { setCompAllotmentOverrideAction } from '../sponsorship/actions';
 import { invitePartnerToOnboardingAction } from '../sponsorship/invite-actions';
 import { createPartnerCodeAction } from './actions';
@@ -39,6 +42,7 @@ export default function PartnerManagePanel({
   partnerName,
   eventSponsorId,
   code,
+  linked,
   passes,
   pagePath,
 }: {
@@ -47,6 +51,8 @@ export default function PartnerManagePanel({
   partnerName: string;
   eventSponsorId: string;
   code: PartnerDiscountCodeView | null;
+  /** A code is linked even when `code` is null (demo viewer, or a stale link). */
+  linked: boolean;
   passes: PartnerPassesView | null;
   pagePath: string | null;
 }) {
@@ -108,13 +114,21 @@ export default function PartnerManagePanel({
           <div className="space-y-1 text-sm text-gray-200">
             <div>
               <span className="rounded bg-gray-800 px-2 py-0.5 font-mono">{code.code}</span>{' '}
-              {code.label && <span className="text-gray-400">{code.label}</span>}
+              <span className="text-gray-400">{code.discountLabel}</span>
             </div>
             <div className="text-xs text-gray-400">
-              {code.usedCount} registration{code.usedCount === 1 ? '' : 's'}
-              {code.live ? '' : ' · not usable (expired or at its limit)'}
+              {code.redemptionLabel}
+              {code.isExpired
+                ? ' · expired'
+                : code.isExhausted
+                  ? ' · at its limit'
+                  : code.isBeforeSales
+                    ? ' · usable when ticket sales open'
+                    : ''}
             </div>
           </div>
+        ) : linked ? (
+          <p className="text-sm text-gray-400">Linked. Change it in the Discount code column.</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             <label className="sr-only" htmlFor={`code-${partnerId}`}>
@@ -134,7 +148,7 @@ export default function PartnerManagePanel({
               onClick={() =>
                 run(
                   () => createPartnerCodeAction(slug, partnerId, codeInput),
-                  'Code created at 25% off.'
+                  `Code created at ${DEFAULT_PARTNER_DISCOUNT_PERCENT}% off.`
                 )
               }
             >

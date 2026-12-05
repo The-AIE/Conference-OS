@@ -89,7 +89,13 @@ export async function POST(
       const safeDescription = session.description
         ? clampToMaxLength(sanitizeFreeText(session.description), 300)
         : '';
-      const freeTextForModel = `${safeTitle}\n${safeDescription}`;
+      // Treat tags as untrusted organizer text, applying the same sanitization, length limits, and
+      // injection checks as the title and description.
+      const safeTags = (session.tags ?? [])
+        .map((tag) => clampToMaxLength(sanitizeFreeText(tag), 60))
+        .filter((tag) => tag.length > 0)
+        .slice(0, 20);
+      const freeTextForModel = [safeTitle, safeDescription, ...safeTags].join('\n');
       if (detectPromptInjection(freeTextForModel).flagged) {
         return NextResponse.json({ images: fallbackImages(safeTitle || session.title) });
       }
@@ -101,7 +107,7 @@ export async function POST(
 Session title: ${safeTitle}
 Session type: ${session.sessionType}
 ${safeDescription ? `Description: ${safeDescription}` : ''}
-${session.tags?.length ? `Tags: ${session.tags.join(', ')}` : ''}
+${safeTags.length ? `Tags: ${safeTags.join(', ')}` : ''}
 
 Generate exactly 6 short, specific Unsplash search keywords (2-3 words each) that would find visually compelling, professional, on-topic images for this session. Return ONLY a JSON array of strings, nothing else. Example: ["machine learning","neural network","data visualization","AI chip","cloud computing","tech conference"]`;
 

@@ -927,20 +927,20 @@ describe('I7 — audit trail carries the Stripe event id', () => {
       })
     );
     db.auditLog.findMany = vi.fn(async () => table.audits.map((row) => ({ ...row })));
-    db.$transaction = vi.fn(async (ops: Promise<unknown>[]) => {
-      if (!Array.isArray(ops)) {
-        throw new Error('expected array-form $transaction');
-      }
+    db.$transaction = vi.fn(async (operation: (tx: unknown) => Promise<unknown>) => {
       const snapshot = {
         registrations: table.registrations.map((row) => ({ ...row })),
         audits: table.audits.map((row) => ({ ...row })),
       };
       try {
-        const results = [];
-        for (const op of ops) {
-          results.push(await op);
-        }
-        return results;
+        return await operation({
+          registration: {
+            findUniqueOrThrow: async () => ({ ...table.registrations[0] }),
+            update: db.registration.update,
+          },
+          groupSeat: { findUnique: async () => null },
+          auditLog: { create: db.auditLog.create },
+        });
       } catch (error) {
         table.registrations = snapshot.registrations;
         table.audits = snapshot.audits;
@@ -966,7 +966,8 @@ describe('I7 — audit trail carries the Stripe event id', () => {
     expect(table.registrations[0]?.status).toBe('CONFIRMED');
     expect(table.audits).toHaveLength(0);
     expect(db.$transaction).toHaveBeenCalledTimes(1);
-    expect(db.$transaction.mock.calls[0][0]).toHaveLength(2);
+    expect(db.$transaction.mock.calls[0][0]).toBeTypeOf('function');
+    expect(db.$transaction.mock.calls[0][1]).toMatchObject({ isolationLevel: 'Serializable' });
   });
 });
 

@@ -15,7 +15,9 @@ import ContactVerification from './contact-verification';
 import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
-import { getCurrentSubject } from '@/lib/auth';
+import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
+import { resolveCurrentIdentity, getCurrentSubject } from '@/lib/auth';
 import {
   formatEventDateInTimeZone,
   formatTicketRefundTransferDeadline,
@@ -109,8 +111,8 @@ export default async function ConfirmationPage({
     where: { slug: eventSlug },
     select: { name: true, supportEmail: true, slug: true },
   });
-  // Unknown event → real 404. Unknown order for a known event → friendly
-  // empty state (#383) so checkout return links never look like a broken site.
+  // Return a real 404 for an unknown event. For a known event with an unknown order, show a recovery
+  // state so checkout returns do not look like a broken route.
   if (!eventMeta) {
     notFound();
   }
@@ -170,7 +172,11 @@ export default async function ConfirmationPage({
     },
   });
 
-  if (!registration || registration.event.slug !== eventSlug) {
+  if (
+    !registration ||
+    registration.event.slug !== eventSlug ||
+    (capability && (capability.tc ?? 0) !== (registration.transferCount ?? 0))
+  ) {
     return (
       <OrderNotFoundState
         eventSlug={eventSlug}
@@ -214,17 +220,21 @@ export default async function ConfirmationPage({
     );
   }
 
+  const identity = await resolveCurrentIdentity().catch(() => null);
+  const actor = identity?.status === 'ok' && identity.actor?.id === identity.subject ? identity.actor : null;
+  const canManage = canAccessRegistrationAsOwner({
+    registrationClerkUserId: registration.clerkUserId, registrationEmail: registration.email,
+    actorClerkUserId: actor?.id ?? null, actorVerifiedEmails: actorVerifiedEmails(actor),
+    hasAnonymousOwnerProof: Boolean(capability) && (identity?.status === 'unauthenticated' || identity?.status === 'unconfigured'),
+  });
+
   const ticketPrice = registration.ticketType.price;
-  // Receipt total through the shared rounding authority so it equals the amount
-  // actually charged at checkout (#1329). The former percentage math here did
-  // not floor, so the receipt could show a sub-cent total that disagreed with
-  // the charge. The savings line is derived from the true charge so
-  // subtotal − discount = total exactly.
+  // Use the shared discount helper to round the recalculated receipt total to cents. Derive savings
+  // from that total so subtotal minus discount equals the displayed total.
   const finalPrice = applyDiscountCents(ticketPrice, registration.discountCode);
   const discountAmount = ticketPrice - finalPrice;
-  // Format the event date in the EVENT's timezone, matching the deadline
-  // below. Mixing server-local and event-local dates made the gap between
-  // them read as eight days instead of seven (#1129).
+  // Format the event date and refund deadline in the same event timezone so their displayed interval
+  // stays consistent.
   const eventStartDate =
     formatEventDateInTimeZone(
       registration.event.startDate,
@@ -395,7 +405,7 @@ export default async function ConfirmationPage({
           </div>
         </div>
 
-        {/* Action Buttons — post-registration home (#53) is the primary CTA */}
+        {/* Make the attendee's event home the primary post-registration action. */}
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <Link
             href={`/events/${eventSlug}/me`}
@@ -421,9 +431,10 @@ export default async function ConfirmationPage({
           </Link>
         </div>
 
-        <ContactVerification
+        {canManage ? <ContactVerification
           eventSlug={eventSlug}
           registrationId={registration.id}
+          confirmationToken={capability ? token?.trim() ?? null : null}
           initial={{
             email: registration.email,
             phone: registration.phone,
@@ -433,17 +444,22 @@ export default async function ConfirmationPage({
             resendConfigured: isResendConfigured(),
             twilioConfigured: isTwilioConfigured(),
           }}
-        />
+        /> : (
+          <p role="status" className="mt-8 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+            To verify contact details or request a ticket transfer, sign out and reopen this confirmation link, or sign in with the registration account or a verified email that matches the registration.
+          </p>
+        )}
 
-        {transferCutoffLabel && (
+        {canManage && transferCutoffLabel && (
           <RequestTransferLink
             eventSlug={eventSlug}
             registrationId={registration.id}
+            confirmationToken={capability ? token?.trim() ?? null : null}
             cutoffLabel={transferCutoffLabel}
           />
         )}
 
-        {/* Help Text + refund policy (#20 chargeback defense) */}
+        {/* Show ticket delivery guidance and the refund policy to clarify the purchase terms. */}
         <div className="mt-12 text-center">
           <p className="text-gray-600">
             A confirmation email has been sent to{' '}

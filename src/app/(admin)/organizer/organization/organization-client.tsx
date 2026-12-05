@@ -78,9 +78,8 @@ function imageAllowedContent(kind: OrganizationImageKind): string {
 }
 
 /**
- * UploadThing button that writes a hosted URL into logoUrl / faviconUrl /
- * sizzlePosterUrl controlled state (#1114 / #1212). Manual URL/path entry
- * keeps working unchanged. Never inlines the file as a data URI.
+ * Upload organization images and write only the hosted URL into logoUrl, faviconUrl, or
+ * sizzlePosterUrl state. Manual URL/path entry remains available; never inline file data.
  */
 function OrganizationImageUploadButton({
   kind,
@@ -171,9 +170,8 @@ function OrganizationImageUploadButton({
 }
 
 /**
- * Sibling of OrganizationImageUploadButton for the sizzle reel (#1212).
- * Same interaction and styling; hits organizationVideo so MP4/WebM/MOV
- * upload to UploadThing and only the hosted URL is written into the form.
+ * Upload the sizzle reel through organizationVideo using the image uploader interaction. Store only
+ * the hosted URL for MP4, WebM, or MOV uploads.
  */
 function OrganizationVideoUploadButton({
   onUploaded,
@@ -419,10 +417,8 @@ export default function OrganizationClient({ organization, events }: Props) {
   const onSave = async () => {
     setSaving(true);
     setErrors({});
-    // Client-side first (#1209): a multi-MB data: URI in logo/favicon/poster
-    // exceeds Next's default 1MB server-action body limit, so the action never
-    // runs and the organizer only saw a generic failure. Reject here with the
-    // same pure validator the server uses.
+    // Validate locally before invoking the Server Action: an oversized data: URI can exceed its body
+    // limit before server validation runs. Use the same pure validator on both sides.
     const clientErrors = validateOrganizationInput(form);
     if (Object.keys(clientErrors).length > 0) {
       setErrors(clientErrors);
@@ -444,8 +440,8 @@ export default function OrganizationClient({ organization, events }: Props) {
       // Body-size and similar transport failures still surface if something
       // slips past client validation; prefer a specific recovery hint.
       const message = error instanceof Error ? error.message : '';
-      // Match only genuine body-size signals via the shared helper. Stale
-      // "Failed to find Server Action" is not body-size (#1209).
+      // Only show image-size guidance for recognized body-size errors; a stale Server Action identifier
+      // needs the generic retry message.
       if (isServerActionBodySizeError(message)) {
         toast.error(
           'One of the image URL fields is too large to save. Use an https:// URL or site path, not an inlined image.'

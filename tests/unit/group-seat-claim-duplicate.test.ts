@@ -89,7 +89,7 @@ const activeRow = { id: 'reg-existing', clerkUserId: null, status: 'CONFIRMED' }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.registrationUpdate.mockResolvedValue({});
+  mocks.registrationUpdate.mockResolvedValue({ count: 1 });
   mocks.groupSeatUpdateMany.mockResolvedValue({ count: 1 });
   mocks.registrationFindFirst.mockResolvedValue(null);
   mocks.emailMatchQuery.mockResolvedValue([{ id: 'email-match' }]);
@@ -105,7 +105,7 @@ beforeEach(() => {
         registrationQuestion: { findMany: vi.fn().mockResolvedValue([]) },
         registrationAnswer: { createMany: vi.fn() },
         registration: {
-          update: mocks.registrationUpdate,
+          updateMany: mocks.registrationUpdate,
           findFirst: mocks.registrationFindFirst,
         },
       })
@@ -158,7 +158,7 @@ describe('claimGroupSeat duplicate registration guard (#2001)', () => {
 
     expect(result.error).toBeUndefined();
     expect(mocks.registrationUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'reg-seat-1' } })
+      expect.objectContaining({ where: { id: 'reg-seat-1', status: 'GROUP_RESERVED' } })
     );
     expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
   });

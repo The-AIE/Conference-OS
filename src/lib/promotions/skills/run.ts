@@ -16,9 +16,8 @@ import type {
 } from './types';
 
 /**
- * Run a promotion playbook against event data and produce a skill asset pack
- * (ad package + targeting + schedule). Uses the #436 generation path so all
- * landing URLs carry required UTMs.
+ * Run a promotion playbook through the shared generation path so every produced landing URL carries
+ * the required UTM parameters.
  */
 export async function runPromotionSkill(
   input: RunPromotionSkillInput

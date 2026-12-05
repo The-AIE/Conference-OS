@@ -24,12 +24,12 @@ function render(over: Partial<SiteAnnouncementView>): HTMLElement {
 
 describe('SiteAnnouncementBanner', () => {
   it('renders text parts in order with preset colors, as a labeled region', () => {
-    const el = render({ headline: 'All Things AI 2027', message: 'Keep up to date', detail: 'April 18–20, 2027, Raleigh, NC' });
+    const el = render({ headline: 'Example Conf 2027', message: 'Keep up to date', detail: 'April 18–20, 2027, Example City, NC' });
     expect(el.getAttribute('role')).toBe('region');
     expect(el.getAttribute('aria-label')).toBe('Announcement');
     expect(el.style.backgroundColor).toBe('rgb(239, 139, 57)');
     expect(el.style.color).toBe('rgb(15, 23, 42)');
-    expect(el.textContent).toBe('All Things AI 2027 · Keep up to date · April 18–20, 2027, Raleigh, NC');
+    expect(el.textContent).toBe('Example Conf 2027 · Keep up to date · April 18–20, 2027, Example City, NC');
     expect(el.querySelector('a')).toBeNull();
   });
 
@@ -59,7 +59,7 @@ describe('SiteAnnouncementBanner', () => {
       message: 'm'.repeat(200),
       detail: 'd'.repeat(80),
       linkLabel: 'l'.repeat(40),
-      linkHref: '/events/all-things-ai-2027',
+      linkHref: '/events/example-conf-2027',
     });
     const a = el.querySelector('a')!;
     expect(a.className).toContain('[overflow-wrap:anywhere]');

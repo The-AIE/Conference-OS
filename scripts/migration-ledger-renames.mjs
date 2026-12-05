@@ -1,0 +1,193 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Prisma identifies an applied migration by directory name. Two volunteer
+ * migrations were renamed in place; the SQL bytes did not change. A database
+ * that recorded the old names would treat the new directories as pending and
+ * re-apply non-idempotent SQL (CREATE TYPE / CREATE TABLE / CREATE UNIQUE
+ * INDEX / ADD CONSTRAINT).
+ *
+ * This preflight rewrites only `_prisma_migrations.migration_name` for those
+ * two pairs, and only when the old name is present and the new name is not.
+ * Checksums are not edited: the file bytes are identical, so the stored
+ * checksum already matches. Remove this module once no database still carries
+ * the old names.
+ */
+
+import pg from "pg";
+import { pgConfigForDatabaseUrl, safeDatabaseConnectionError } from "./lib/maintenance-database-policy.mjs";
+export {
+  pgConfigForDatabaseUrl,
+  sslForDatabaseUrl,
+  isDatabaseUrlTlsAmbiguous,
+  isDatabaseUrlTargetAmbiguous,
+} from "./lib/maintenance-database-policy.mjs";
+import { redactDatabaseCredentials } from "./schema-diff-guard.mjs";
+
+/** @type {readonly { from: string, to: string }[]} */
+export const RENAMES = Object.freeze([
+  Object.freeze({
+    from: "20261114213200_volunteer_interest_program",
+    to: "20261105193300_volunteer_interest_program",
+  }),
+  Object.freeze({
+    from: "20261114213300_volunteer_same_event_constraints",
+    to: "20261105200345_volunteer_same_event_constraints",
+  }),
+]);
+
+const TABLE_EXISTS_SQL =
+  "SELECT to_regclass('public._prisma_migrations') AS rel";
+
+const LOCK_SQL = `SELECT migration_name
+FROM "_prisma_migrations"
+WHERE migration_name = $1 OR migration_name = $2
+FOR UPDATE`;
+
+const RENAME_SQL = `UPDATE "_prisma_migrations"
+SET migration_name = $1
+WHERE migration_name = $2`;
+
+/**
+ * One log line per row actually renamed. Logged only after COMMIT, so a
+ * later pair that fails closed does not report a rename that was rolled back.
+ *
+ * @param {string} from
+ * @param {string} to
+ * @returns {string}
+ */
+export function ledgerRenameLogLine(from, to) {
+  return `[schema] Renamed _prisma_migrations migration_name from ${from} to ${to}.`;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function errorText(value) {
+  if (value instanceof Error) return value.message;
+  return String(value);
+}
+
+/**
+ * @param {{ query: (sql: string, params?: readonly unknown[]) => Promise<{ rows?: readonly { migration_name?: string, rel?: unknown }[], rowCount?: number | null }> }} client
+ * @param {{ log?: (line: string) => void }} [options]
+ * @returns {Promise<{ from: string, to: string }[]>}
+ */
+export async function applyLedgerRenames(client, options = {}) {
+  if (client === null || client === undefined || typeof client.query !== "function") {
+    throw new Error("applyLedgerRenames requires a client with query().");
+  }
+  const log = options.log ?? ((line) => console.log(line));
+
+  await client.query("BEGIN");
+  try {
+    const exists = await client.query(TABLE_EXISTS_SQL);
+    const existsRows = exists.rows ?? [];
+    if (existsRows.length !== 1 || !("rel" in existsRows[0])) {
+      throw new Error(
+        "Migration ledger rename preflight could not tell whether _prisma_migrations exists. Refusing to continue."
+      );
+    }
+    if (existsRows[0].rel === null || existsRows[0].rel === undefined) {
+      await client.query("ROLLBACK");
+      return [];
+    }
+
+    /** @type {{ from: string, to: string }[]} */
+    const renamed = [];
+    for (const pair of RENAMES) {
+      const found = await client.query(LOCK_SQL, [pair.from, pair.to]);
+      const names = (found.rows ?? []).map((row) => {
+        if (typeof row.migration_name !== "string" || row.migration_name.length === 0) {
+          throw new Error(
+            "Migration ledger rename preflight read a _prisma_migrations row with no migration_name. Refusing to continue."
+          );
+        }
+        return row.migration_name;
+      });
+      const fromCount = names.filter((name) => name === pair.from).length;
+      const toCount = names.filter((name) => name === pair.to).length;
+      if (fromCount > 0 && toCount > 0) {
+        throw new Error(
+          `Refusing to rename _prisma_migrations row "${pair.from}" to "${pair.to}": both names are already recorded. Deploy would re-apply one of them. Resolve the duplicate ledger rows before deploying.`
+        );
+      }
+      if (fromCount > 1) {
+        throw new Error(
+          `Refusing to rename _prisma_migrations row "${pair.from}" to "${pair.to}": ${fromCount} rows are named "${pair.from}". Expected exactly one.`
+        );
+      }
+      if (fromCount === 1 && toCount === 0) {
+        const updated = await client.query(RENAME_SQL, [pair.to, pair.from]);
+        if (updated.rowCount !== 1) {
+          throw new Error(
+            `Refusing to rename _prisma_migrations row "${pair.from}" to "${pair.to}": expected to update 1 row, updated ${String(updated.rowCount)}.`
+          );
+        }
+        renamed.push({ from: pair.from, to: pair.to });
+      }
+    }
+
+    await client.query("COMMIT");
+    for (const pair of renamed) {
+      log(ledgerRenameLogLine(pair.from, pair.to));
+    }
+    return renamed;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      throw new Error(
+        `${errorText(error)} (rollback also failed: ${errorText(rollbackError)})`
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * @param {string} databaseUrl
+ * @param {{
+ *   log?: (line: string) => void,
+ *   Client?: new (config: { connectionString: string, ssl: false | import("node:tls").ConnectionOptions, connectionTimeoutMillis: number }) => {
+ *     connect: () => Promise<void>,
+ *     query: (sql: string, params?: readonly unknown[]) => Promise<{ rows?: readonly { migration_name?: string, rel?: unknown }[], rowCount?: number | null }>,
+ *     end: () => Promise<void>,
+ *   },
+ * }} [options]
+ * @returns {Promise<{ from: string, to: string }[]>}
+ */
+export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
+  if (typeof databaseUrl !== "string" || databaseUrl.length === 0) {
+    throw new Error("connectAndApplyLedgerRenames requires a database URL.");
+  }
+  const ClientImpl = options.Client ?? pg.Client;
+  const client = new ClientImpl(pgConfigForDatabaseUrl(databaseUrl, {
+    connectionTimeoutMillis: 10_000,
+  }));
+  let connectFailure;
+  try {
+    try {
+      await client.connect();
+    } catch (error) {
+      connectFailure = safeDatabaseConnectionError(error);
+      throw connectFailure;
+    }
+    return await applyLedgerRenames(client, options);
+  } catch (error) {
+    throw new Error(
+      `Migration ledger rename preflight failed: ${redactDatabaseCredentials(errorText(error), databaseUrl)}`,
+      connectFailure !== undefined && error === connectFailure ? { cause: connectFailure } : undefined
+    );
+  } finally {
+    if (typeof client.end === "function") {
+      try {
+        await client.end();
+      } catch {
+        // The connect/apply error is the one the caller needs.
+      }
+    }
+  }
+}

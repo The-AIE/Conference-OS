@@ -5,6 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { requireAuthOrDemoEventSponsor } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
@@ -18,6 +19,8 @@ import {
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
 
 const log = createLogger("sponsor-eventsponsorid-actions");
+
+const DEMO_MUTATION_ERROR = 'Demo preview cannot change this sponsorship.';
 
 interface ActionResult {
   success: boolean;
@@ -40,24 +43,34 @@ async function authorize(eventSponsorId: string) {
   const user = await getCurrentUserOrTestIdentity();
   if (!user) throw new Error('Sign in to manage your sponsorship.');
 
-  const es = await prisma.eventSponsor.findUnique({
-    where: { id: eventSponsorId },
-    include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
-  });
-  if (!es) throw new Error('Sponsorship not found.');
-
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // Admin users are allowed through — they are managing, not demoing.
-  if (user.role !== 'admin') {
-    await assertNotDemoEvent(es.event.id);
+  // Admins may open any sponsorship. Everyone else is loaded only when the
+  // row's sponsorId is their own, so a signed-in non-owner does not receive
+  // another sponsor's record.
+  if (user.role === 'admin') {
+    const es = await prisma.eventSponsor.findUnique({
+      where: { id: eventSponsorId },
+      include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
+    });
+    if (!es) throw new Error('Sponsorship not found.');
+    return { user, es };
   }
-
-  if (user.role === 'admin') return { user, es };
 
   const sponsor = await sponsorship.sponsorForUser(user.id, user.email);
-  if (!sponsor || sponsor.id !== es.sponsorId) {
+  if (!sponsor) {
     throw new Error('You do not have access to this sponsorship.');
   }
+
+  const es = await prisma.eventSponsor.findFirst({
+    where: { id: eventSponsorId, sponsorId: sponsor.id },
+    include: { sponsor: true, event: { select: { id: true, slug: true } }, tier: true },
+  });
+  if (!es) {
+    throw new Error('You do not have access to this sponsorship.');
+  }
+
+  // Demo Mode: reject mutations against demo-enabled events.
+  // Admin users are allowed through — they are managing, not demoing.
+  await assertNotDemoEvent(es.event.id);
   return { user, es };
 }
 
@@ -70,9 +83,23 @@ function refresh(eventSponsorId: string, eventSlug: string) {
 // ─── Benefit checklist ────────────────────────────────────
 
 export async function toggleBenefitAction(eventSponsorId: string, benefitId: string, completed: boolean): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { user, es } = await authorize(eventSponsorId);
-    await sponsorship.setBenefitStatus({ eventSponsorId, benefitId, completed, byUserId: user.id });
+    await sponsorship.setBenefitStatus({
+      eventId: es.event.id,
+      eventSponsorId,
+      benefitId,
+      completed,
+      byUserId: user.id,
+    });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -83,9 +110,17 @@ export async function toggleBenefitAction(eventSponsorId: string, benefitId: str
 // ─── Booth picker ─────────────────────────────────────────
 
 export async function holdBoothAction(eventSponsorId: string, boothId: string): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.holdBooth(eventSponsorId, boothId);
+    await sponsorship.holdBooth(es.event.id, eventSponsorId, boothId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -94,9 +129,17 @@ export async function holdBoothAction(eventSponsorId: string, boothId: string): 
 }
 
 export async function confirmBoothAction(eventSponsorId: string, boothId: string): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.confirmBooth(eventSponsorId, boothId);
+    await sponsorship.confirmBooth(es.event.id, eventSponsorId, boothId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -105,13 +148,23 @@ export async function confirmBoothAction(eventSponsorId: string, boothId: string
 }
 
 export async function releaseMyBoothAction(eventSponsorId: string, boothId: string): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    const booth = await prisma.boothSpace.findUnique({ where: { id: boothId } });
-    if (!booth || booth.eventSponsorId !== eventSponsorId) {
+    const booth = await prisma.boothSpace.findFirst({
+      where: { id: boothId, eventId: es.event.id, eventSponsorId },
+    });
+    if (!booth) {
       throw new Error('That booth is not yours to release.');
     }
-    await sponsorship.releaseBooth(boothId);
+    await sponsorship.releaseBooth(es.event.id, boothId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -122,9 +175,17 @@ export async function releaseMyBoothAction(eventSponsorId: string, boothId: stri
 // ─── Add-ons ──────────────────────────────────────────────
 
 export async function claimAddOnAction(eventSponsorId: string, addOnId: string): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.purchaseAddOn(eventSponsorId, addOnId);
+    await sponsorship.purchaseAddOn(es.event.id, eventSponsorId, addOnId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -142,9 +203,17 @@ export interface VirtualBoothInput {
 }
 
 export async function saveVirtualBoothAction(eventSponsorId: string, input: VirtualBoothInput): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.upsertVirtualBooth(eventSponsorId, {
+    await sponsorship.upsertVirtualBooth(es.event.id, eventSponsorId, {
       headline: input.headline ?? null,
       body: input.body ?? null,
       videoUrl: input.videoUrl ?? '',
@@ -165,9 +234,17 @@ export interface OfferInput {
 }
 
 export async function addOfferAction(eventSponsorId: string, input: OfferInput): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.addOffer(eventSponsorId, { ctaLabel: 'Learn more', ...input });
+    await sponsorship.addOffer(es.event.id, eventSponsorId, { ctaLabel: 'Learn more', ...input });
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -176,16 +253,27 @@ export async function addOfferAction(eventSponsorId: string, input: OfferInput):
 }
 
 export async function deleteOfferAction(eventSponsorId: string, offerId: string): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    const offer = await prisma.virtualBoothOffer.findUnique({
-      where: { id: offerId },
-      include: { booth: true },
+    const offer = await prisma.virtualBoothOffer.findFirst({
+      where: {
+        id: offerId,
+        booth: { eventSponsor: { id: eventSponsorId, eventId: es.event.id } },
+      },
+      select: { id: true },
     });
-    if (!offer || offer.booth.eventSponsorId !== eventSponsorId) {
+    if (!offer) {
       throw new Error('Offer not found.');
     }
-    await sponsorship.deleteOffer(offerId);
+    await sponsorship.deleteOffer(es.event.id, offerId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -200,9 +288,17 @@ export interface AssetInput {
 }
 
 export async function addAssetAction(eventSponsorId: string, input: AssetInput): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    await sponsorship.addAsset(eventSponsorId, input);
+    await sponsorship.addAsset(es.event.id, eventSponsorId, input);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -211,16 +307,27 @@ export async function addAssetAction(eventSponsorId: string, input: AssetInput):
 }
 
 export async function deleteAssetAction(eventSponsorId: string, assetId: string): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    const asset = await prisma.virtualBoothAsset.findUnique({
-      where: { id: assetId },
-      include: { booth: true },
+    const asset = await prisma.virtualBoothAsset.findFirst({
+      where: {
+        id: assetId,
+        booth: { eventSponsor: { id: eventSponsorId, eventId: es.event.id } },
+      },
+      select: { id: true },
     });
-    if (!asset || asset.booth.eventSponsorId !== eventSponsorId) {
+    if (!asset) {
       throw new Error('Asset not found.');
     }
-    await sponsorship.deleteAsset(assetId);
+    await sponsorship.deleteAsset(es.event.id, assetId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -228,7 +335,7 @@ export async function deleteAssetAction(eventSponsorId: string, assetId: string)
   }
 }
 
-// ─── Comp tickets (#139) ──────────────────────────────────
+// Allocate comp tickets within the sponsorship allotment.
 
 export interface AllocateCompTicketsResult extends ActionResult {
   seats?: Array<{
@@ -248,6 +355,14 @@ export async function allocateCompTicketsAction(
   eventSponsorId: string,
   input: { ticketTypeId: string; count: number; expiryDays?: number | null }
 ): Promise<AllocateCompTicketsResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
     let expiresAt: Date | null = null;
@@ -255,6 +370,7 @@ export async function allocateCompTicketsAction(
       expiresAt = new Date(Date.now() + input.expiryDays * 24 * 60 * 60 * 1000);
     }
     const result = await sponsorship.allocateCompTickets({
+      eventId: es.event.id,
       eventSponsorId,
       ticketTypeId: input.ticketTypeId,
       count: input.count,
@@ -281,16 +397,24 @@ export async function revokeCompTicketAction(
   eventSponsorId: string,
   compTicketId: string
 ): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    const seat = await prisma.sponsorCompTicket.findUnique({
-      where: { id: compTicketId },
-      select: { eventSponsorId: true },
+    const seat = await prisma.sponsorCompTicket.findFirst({
+      where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
+      select: { id: true },
     });
-    if (!seat || seat.eventSponsorId !== eventSponsorId) {
+    if (!seat) {
       throw new Error('Pass not found for this sponsorship.');
     }
-    await sponsorship.revokeCompTicket(compTicketId);
+    await sponsorship.revokeCompTicket(es.event.id, compTicketId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -302,16 +426,24 @@ export async function markCompTicketSentAction(
   eventSponsorId: string,
   compTicketId: string
 ): Promise<ActionResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { es } = await authorize(eventSponsorId);
-    const seat = await prisma.sponsorCompTicket.findUnique({
-      where: { id: compTicketId },
-      select: { eventSponsorId: true },
+    const seat = await prisma.sponsorCompTicket.findFirst({
+      where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
+      select: { id: true },
     });
-    if (!seat || seat.eventSponsorId !== eventSponsorId) {
+    if (!seat) {
       throw new Error('Pass not found for this sponsorship.');
     }
-    await sponsorship.markCompTicketSent(compTicketId);
+    await sponsorship.markCompTicketSent(es.event.id, compTicketId);
     refresh(eventSponsorId, es.event.slug);
     return { success: true };
   } catch (error) {
@@ -319,7 +451,7 @@ export async function markCompTicketSentAction(
   }
 }
 
-// ─── Consent-gated attendee disclosure (#201) ─────────────
+// Disclose attendee details only with current sharing consent.
 
 export type DiscloseAttendeesResult = {
   success: boolean;
@@ -340,6 +472,14 @@ export type DiscloseAttendeesResult = {
 export async function discloseConsenteeAttendeesAction(
   eventSponsorId: string
 ): Promise<DiscloseAttendeesResult> {
+  const portalAccess = await requireAuthOrDemoEventSponsor(
+    eventSponsorId,
+    `/sponsor/${eventSponsorId}`
+  );
+  if (portalAccess.readOnly) {
+    return { success: false, error: DEMO_MUTATION_ERROR };
+  }
+
   try {
     const { user, es } = await authorize(eventSponsorId);
     const sourceIp = await resolveConsentSourceIp();

@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 
@@ -30,7 +30,7 @@ export async function updateEventJustificationConfig(
   eventId: string,
   data: EventJustificationConfigUpdateInput
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },

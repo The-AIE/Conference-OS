@@ -114,11 +114,22 @@ function assertEveryExportGuarded(
 }
 
 describe('fail-closed authentication (BACKLOG B-1)', () => {
-  afterEach(restoreEnv);
+  afterEach(() => {
+    restoreEnv();
+    vi.doUnmock('@/lib/db');
+  });
 
   test('missing Clerk keys → /admin/* redirects to /setup-required, NEVER demo-admin', async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+    vi.doMock('@/lib/db', () => ({
+      prisma: { groupSeat: { findUnique: vi.fn(async () => null) }, event: { findUnique: vi.fn(async ({ where }: { where: { slug: string } }) =>
+        ['test-event', 'x'].includes(where.slug)
+          ? { id: where.slug, slug: where.slug, status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null }
+          : null,
+      ) } },
+    }));
 
     const { middleware, NextRequest } = await freshMiddleware();
 
@@ -334,7 +345,7 @@ describe('role matrix on /organizer', () => {
       join(repoRoot, 'src/app/(admin)/organizer/reviews/page.tsx'),
       'utf8'
     );
-    expect(reviewsPage).toMatch(/requireAdmin\s*\(/);
+    expect(reviewsPage).toMatch(/requireSiteAdmin\s*\(/);
 
     // Actions files export multiple Server Actions each — a whole-file
     // match here would stay green if the guard were removed from every
@@ -346,13 +357,16 @@ describe('role matrix on /organizer', () => {
       ),
       'utf8'
     );
-    assertEveryExportGuarded(moderationActions, [/requireAdmin\s*\(/]);
+    assertEveryExportGuarded(moderationActions, [/requireEventPermission\s*\(/]);
 
     const reviewsActions = readFileSync(
       join(repoRoot, 'src/app/(admin)/organizer/reviews/actions.ts'),
       'utf8'
     );
-    assertEveryExportGuarded(reviewsActions, [/requireAdmin\s*\(/]);
+    assertEveryExportGuarded(reviewsActions, [
+      /requireSiteAdmin\s*\(/,
+      /requireEventPermission\s*\(/,
+    ]);
 
     const eventReviewsPage = readFileSync(
       join(
@@ -374,18 +388,24 @@ describe('role matrix on /organizer', () => {
     );
     // Sanity: the real file passes today.
     expect(() =>
-      assertEveryExportGuarded(reviewsActions, [/requireAdmin\s*\(/])
+      assertEveryExportGuarded(reviewsActions, [
+        /requireSiteAdmin\s*\(/,
+        /requireEventPermission\s*\(/,
+      ])
     ).not.toThrow();
 
     // Simulate the exact regression cited in review: strip the guard call
     // from deleteConferenceReview only, leaving every other export intact.
     const withDroppedGuard = reviewsActions.replace(
-      /(export async function deleteConferenceReview\([^)]*\)\s*\{\s*)await requireAdmin\(\);\s*/,
+      /(export async function deleteConferenceReview\([^)]*\)\s*\{\s*)await requireSiteAdmin\(\);\s*/,
       '$1'
     );
     expect(withDroppedGuard).not.toBe(reviewsActions); // the replace actually matched
     expect(() =>
-      assertEveryExportGuarded(withDroppedGuard, [/requireAdmin\s*\(/])
+      assertEveryExportGuarded(withDroppedGuard, [
+        /requireSiteAdmin\s*\(/,
+        /requireEventPermission\s*\(/,
+      ])
     ).toThrow(/deleteConferenceReview/);
   });
 
@@ -464,7 +484,12 @@ describe('portal boundaries (IDOR seeds)', () => {
       ),
       'utf8'
     );
-    expect(actionsSrc).toMatch(/sponsor\.id !== es\.sponsorId/);
+    // Mutations load a non-admin sponsorship only when id and the caller's
+    // sponsorId both match, so another sponsor's row is never returned.
+    // The page still rejects with `sponsor.id !== es.sponsorId` after its read.
+    expect(actionsSrc).toMatch(
+      /where:\s*\{\s*id:\s*eventSponsorId,\s*sponsorId:\s*sponsor\.id\s*\}/
+    );
     expect(actionsSrc).toMatch(/You do not have access to this sponsorship/);
 
     const leadsSrc = readFileSync(
@@ -946,7 +971,7 @@ describe('agent/API writes', () => {
     expect(writeSrc).toMatch(/updateMany\(\{\s*where:\s*\{[^}]*updatedAt:/);
     // The MCP tool must use the same writer, never a parallel upsert.
     const handlersSrc = readFileSync(
-      join(repoRoot, 'src/lib/mcp-tools/handlers.ts'),
+      join(repoRoot, 'src/lib/mcp-tools/handlers/page-config.ts'),
       'utf8'
     );
     expect(handlersSrc).toMatch(/writeEventPageSectionsAtomically\s*\(/);

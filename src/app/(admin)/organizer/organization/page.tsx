@@ -7,14 +7,14 @@
  * Site settings — the Organization singleton.
  *
  * Site-wide, not event-scoped, so it lives at /organizer/organization rather
- * than under an event workspace, and it uses requireAdmin() rather than the
+ * than under an event workspace, and it uses requireSiteAdmin() rather than the
  * event-scoped guard.
  */
 export const dynamic = 'force-dynamic';
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { classifyMissingOrganization, getOrganization } from '@/lib/organization';
 import OrganizationClient, { type EventOption } from './organization-client';
@@ -25,12 +25,10 @@ export const metadata: Metadata = {
 };
 
 export default async function OrganizationSettingsPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
-  // getOrganization degrades to null when the table is absent (P2021) or a
-  // column is missing (P2022), so this page classifies the absence and
-  // explains a pending migration instead of throwing a 500 — or showing an
-  // empty writable form over a live row (#1820).
+  // getOrganization returns null for missing tables or columns. Classify that absence so a pending
+  // migration shows guidance instead of an empty writable form over an existing row.
   const organization = await getOrganization();
 
   let events: EventOption[] = [];

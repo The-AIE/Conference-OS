@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -205,7 +207,7 @@ describe('loadTracksData', () => {
     ).resolves.toEqual({ tracks: rows });
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledWith({
-      where: { eventId: 'featured-event', listed: true },
+      where: { eventId: 'featured-event', event: publicEventListingWhere(), listed: true },
       orderBy: [
         { orderIndex: 'asc' },
         { name: 'asc' },
@@ -226,7 +228,18 @@ describe('loadTracksData', () => {
       { ...track({ id: 'keynote', name: 'Closing Keynote', orderIndex: 0 }), listed: false },
       { ...track({ id: 'builders', name: 'Builders', orderIndex: 1 }), listed: true },
       { ...track({ id: 'ignition', name: 'Ignition Talks', orderIndex: 2 }), listed: false },
-    ];
+    ].map((row) => ({ ...row, eventId: 'featured-event', event: { visibility: 'PUBLIC', status: 'PUBLISHED' } }));
+    function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
+      return Object.entries(where).every(([key, value]) => {
+        if (key === 'AND') return (value as Record<string, unknown>[]).every((v) => matches(row, v));
+        if (key === 'OR') return (value as Record<string, unknown>[]).some((v) => matches(row, v));
+        if (value && typeof value === 'object') {
+          if ('in' in value) return (value.in as unknown[]).includes(row[key]);
+          return matches(row[key] as Record<string, unknown>, value as Record<string, unknown>);
+        }
+        return row[key] === value;
+      });
+    }
     type Row = (typeof rows)[number];
     FIND_MANY.mockImplementation((async ({
       where,
@@ -237,9 +250,7 @@ describe('loadTracksData', () => {
     }) =>
       rows
         .filter((row) =>
-          Object.entries(where).every(
-            ([key, value]) => key === 'eventId' || row[key as keyof Row] === value,
-          ),
+          matches(row, where),
         )
         .map((row) =>
           Object.fromEntries(

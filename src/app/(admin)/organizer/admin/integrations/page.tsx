@@ -5,7 +5,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { Plug } from "lucide-react";
 
@@ -15,21 +15,12 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for the per-event integrations inventory (#730, #658).
- *
- * Scoped narrowly to what THIS hub actually manages: static, app-level
- * credentials (Resend/Beehiiv/Stripe/Monday API keys) live in
- * deployment env only — this hub never touches those. ESP provider binding
- * and the sealed webinar API key live on SiteIntegrationSettings (see
- * `/organizer/admin/esp`). Slack/Discord webhook URLs stay per-event
- * (deliberate channel override), encrypted at rest via #502 — this page
- * shows connection STATUS only (never webhook URLs).
- *
- * Access: every mutation requires `requireAdmin()`; this page uses the
- * same gate.
+ * Show site admins integration status without exposing per-event encrypted webhook URLs; static
+ * provider credentials remain in deployment environment variables. ESP binding and the sealed
+ * webinar key are managed at `/organizer/admin/esp`.
  */
 export default async function AdminIntegrationsHubPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const events = await prisma.event.findMany({
     orderBy: [{ startDate: "desc" }, { name: "asc" }],
@@ -101,9 +92,8 @@ export default async function AdminIntegrationsHubPage() {
               Slack / Discord (per event)
             </strong>{" "}
             — destination channel is a deliberate per-event override. Webhook
-            URLs are encrypted at rest (#502). Mutations require{" "}
-            <code>requireAdmin()</code>. This hub shows status only — never the
-            URL.
+            URLs are encrypted at rest (#502). Mutations are limited to site
+            admins. This hub shows status only — never the URL.
           </li>
           <li>
             <strong className="font-medium text-white">

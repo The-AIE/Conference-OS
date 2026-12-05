@@ -8,7 +8,7 @@ import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import type { Prisma, PromoterReportType } from "@prisma/client";
 import crypto from "crypto";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 
 const log = createLogger("slug-reports-actions");
 
@@ -48,7 +48,7 @@ export async function generateReportAction(
   eventSlug: string
 ): Promise<GenerateReportResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -226,7 +226,7 @@ export async function sendReportAction(
   eventSlug: string
 ): Promise<SendReportResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -262,13 +262,9 @@ export async function sendReportAction(
       };
     }
 
-    // Email delivery is NOT wired to a provider yet. Do not set `sentAt` or
-    // return success — that would falsely tell the organizer the report was
-    // delivered (it was not). Organizers share reports via the Copy Link
-    // action, which uses the correct public route `/reports/{token}`.
-    // When email is wired (Resend), build the link as
-    // `${process.env.NEXT_PUBLIC_APP_URL}/reports/${report.token}` and only
-    // set `sentAt` after a confirmed successful send. See #299.
+    // Keep email delivery unsuccessful and sentAt unset until a provider confirms delivery; organizers
+    // can share the public /reports/{token} route through Copy Link. A future email sender must use
+    // ${process.env.NEXT_PUBLIC_APP_URL}/reports/${report.token} and record sentAt only after success.
     return {
       success: false,
       error:

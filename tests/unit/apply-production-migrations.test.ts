@@ -2,11 +2,44 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+
+import { resolveOperatorIdentifiers } from "../../scripts/lib/operator-identifiers.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnSync } from "node:child_process";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import type * as DsarIndexValidity from "../../scripts/dsar-index-validity.mjs";
+
+const ephemeralHarness = vi.hoisted(() => ({
+  impl: null as null | ((input: Record<string, unknown>) => Promise<unknown>),
+  calls: [] as Record<string, unknown>[],
+  checkoutDir: "",
+}));
+
+vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../scripts/production-rehearsal-guard.mjs")
+  >();
+  return {
+    ...actual,
+    readTrustedInstallMap(checkoutDir: string, install: string) {
+      expect(checkoutDir).toBe(process.cwd()); return actual.readTrustedInstallMap(ephemeralHarness.checkoutDir || checkoutDir, install);
+    },
+    contextFromProcessEnv(env: Record<string, string | undefined>, checkoutDir: string) {
+      expect(checkoutDir).toBe(process.cwd()); return actual.contextFromProcessEnv(env, ephemeralHarness.checkoutDir || checkoutDir);
+    },
+    async runEphemeralLifecycle(input: Record<string, unknown>) {
+      ephemeralHarness.calls.push(input);
+      if (ephemeralHarness.impl) return ephemeralHarness.impl(input);
+      return actual.runEphemeralLifecycle(input);
+    },
+  };
+});
+vi.mock("../../scripts/dsar-index-validity.mjs", async (importOriginal) => ({
+  ...await importOriginal<typeof DsarIndexValidity>(),
+  verifyDsarIndexes: vi.fn(async () => undefined),
+}));
 import {
   DEFAULT_INSTALL,
   INSTALL_CHOICE_MISMATCH_MESSAGE,
@@ -37,6 +70,7 @@ import {
   databaseUrlHostFingerprint,
   dispatchTrustedCli,
   loadCanonicalProductionNeonTarget,
+  main,
   loadInstallProductionNeonTarget,
   migrateDiffArgs,
   resolveInstallName,
@@ -44,18 +78,124 @@ import {
   stagePinnedMigrationSql,
 } from "../../scripts/apply-production-migrations.mjs";
 import { PRODUCTION_DATABASE_HOST_MARKER } from "../../scripts/protected-database-hosts.mjs";
+import {
+  POLICY,
+  ownedChildName,
+  resolveAdmissionPath,
+  resolveReceiptDir,
+  workflowRefFor,
+} from "../../scripts/production-rehearsal-guard.mjs";
+
 
 const PROD_URL = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
   "postgresql://u:p@ep-example-nonprod.us-east-1.aws.neon.tech/neondb?sslmode=require";
-const ATA_PROD_HOST = "ep-misty-poetry-awxezivj";
+const ATA_PROD_HOST = `ep-example-pinned`;
 const ATA_PROD_URL =
   `postgresql://u:p@${ATA_PROD_HOST}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const CANONICAL_INSTALL = DEFAULT_INSTALL;
 const CANONICAL_EXPECTED_HOST = PRODUCTION_DATABASE_HOST_MARKER;
-const SHADOW_OK_URL = "postgresql://shadow.example/db";
+const SHADOW_OK_URL = "postgresql://shadow:shadow@shadow.example/db";
+
+// Rehearsal jobs deliberately expose a live throwaway DATABASE_URL to the
+// complete unit suite. URL-policy tests must not inherit that target or any
+// libpq/Marketplace side channel that can complete or replace URL fields.
+const DATABASE_TARGET_ENV_KEYS = [
+  "DATABASE_URL",
+  "SHADOW_DATABASE_URL",
+  "SOURCE_DATABASE_URL",
+  "TARGET_DATABASE_URL",
+  "PRODUCTION_DATABASE_URL",
+  "conferenceos_DATABASE_URL",
+  "conferenceos_POSTGRES_URL",
+  "conferenceos_POSTGRES_PRISMA_URL",
+  "POSTGRES_URL",
+  "POSTGRES_PRISMA_URL",
+  "POSTGRES_URL_NON_POOLING",
+  "DATABASE_URL_UNPOOLED",
+  "PGHOST",
+  "PGHOSTADDR",
+  "PGPORT",
+  "PGDATABASE",
+  "PGUSER",
+  "PGPASSWORD",
+  "PGPASSFILE",
+  "PGSERVICE",
+  "PGSERVICEFILE",
+  "PGOPTIONS",
+  "PGAPPNAME",
+  "PGSSLMODE",
+  "PGREQUIRESSL",
+  "PGSSLNEGOTIATION",
+  "PGCHANNELBINDING",
+  "PGTARGETSESSIONATTRS",
+] as const;
+
+function isolateDatabaseTargetEnvironment(): () => void {
+  const saved = new Map<string, string | undefined>();
+  for (const key of DATABASE_TARGET_ENV_KEYS) {
+    saved.set(key, process.env[key]);
+    delete process.env[key];
+  }
+  return () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+}
+
+let restoreDatabaseTargetEnvironment: (() => void) | undefined;
+
+beforeEach(() => {
+  restoreDatabaseTargetEnvironment = isolateDatabaseTargetEnvironment();
+});
+
+afterEach(() => {
+  restoreDatabaseTargetEnvironment?.();
+  restoreDatabaseTargetEnvironment = undefined;
+});
 
 describe("apply-production-migrations (#1290)", () => {
+  it("isolates every ambient database target and restores it after URL selection", async () => {
+    const fixtureUrl =
+      "postgresql://fixture:fixture@database.example/fixture?sslmode=require";
+    for (const key of DATABASE_TARGET_ENV_KEYS) {
+      process.env[key] = key.startsWith("PG") ? "fixture" : fixtureUrl;
+    }
+
+    const restore = isolateDatabaseTargetEnvironment();
+    try {
+      expect(
+        DATABASE_TARGET_ENV_KEYS.every((key) => process.env[key] === undefined),
+      ).toBe(true);
+      const fetchImpl = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/branches") && !url.includes("connection_uri")) {
+          return {
+            ok: true,
+            json: async () => ({ branches: [{ id: "br-prod", name: "main" }] }),
+          };
+        }
+        return { ok: true, json: async () => ({ uri: PROD_URL }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        }),
+      ).resolves.toBe(PROD_URL);
+      expect(fetchImpl).toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+
+    for (const key of DATABASE_TARGET_ENV_KEYS) {
+      expect(process.env[key]).toBe(key.startsWith("PG") ? "fixture" : fixtureUrl);
+    }
+  });
+
   it("loads the canonical production Neon target from an injected install map", () => {
     const fsModule = {
       readFileSync: () =>
@@ -247,15 +387,31 @@ describe("apply-production-migrations (#1290)", () => {
 
   it("refuses apply against a non-production host before any command runs", async () => {
     const runCommand = vi.fn();
+    const renameLedger = vi.fn(async () => []);
     await expect(
       applyProductionMigrations({
         databaseUrl: NONPROD_URL,
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff: async () => ({ stdout: "", stderr: "", code: 0 }),
+        renameLedger,
       })
     ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
     expect(runCommand).not.toHaveBeenCalled();
+    expect(renameLedger).not.toHaveBeenCalled();
+  });
+
+  it("fails after deploy when a DSAR index is invalid even with zero schema drift", async () => {
+    const order: string[] = [];
+    await expect(applyProductionMigrations({
+      databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
+      renameLedger: async () => [],
+      readDiff: async () => { order.push('diff'); return { stdout: '', stderr: '', code: 0 }; },
+      runCommand: async () => { order.push('deploy'); return { stdout: '', stderr: '', code: 0 }; },
+      verifyIndexes: async () => { order.push('indexes'); throw new Error('Invalid DSAR indexes: CrmContact_email_lower_idx'); },
+    })).rejects.toThrow('Invalid DSAR indexes: CrmContact_email_lower_idx');
+    expect(order).toEqual(['diff', 'deploy', 'indexes']);
   });
 
   it("runs migrate deploy and verifies zero drift on a production host", async () => {
@@ -276,6 +432,7 @@ describe("apply-production-migrations (#1290)", () => {
       expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
       readDiff,
+      renameLedger: async () => [],
     });
 
     expect(runCommand).toHaveBeenCalled();
@@ -286,6 +443,56 @@ describe("apply-production-migrations (#1290)", () => {
     ];
     expect(firstCall[1]).toEqual(["migrate", "deploy"]);
     expect(readDiff).toHaveBeenCalled();
+  });
+
+  it("renames the ledger after the host guard and before migrate diff and deploy", async () => {
+    const order: string[] = [];
+    const renameLedger = vi.fn(async (url: string) => {
+      order.push(`rename:${url}`);
+      return [];
+    });
+    const readDiff = vi.fn(async () => {
+      order.push("diff");
+      return { stdout: "", stderr: "", code: 0 };
+    });
+    const runCommand = vi.fn(async () => {
+      order.push("deploy");
+      return { stdout: "", stderr: "", code: 0 };
+    });
+
+    await applyProductionMigrations({
+      databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
+      runCommand,
+      readDiff,
+      renameLedger,
+    });
+
+    expect(renameLedger).toHaveBeenCalledTimes(1);
+    expect(renameLedger).toHaveBeenCalledWith(PROD_URL);
+    expect(order).toEqual([`rename:${PROD_URL}`, "diff", "deploy", "diff"]);
+  });
+
+  it("does not diff or deploy when the ledger rename fails closed", async () => {
+    const runCommand = vi.fn();
+    const readDiff = vi.fn();
+    const renameLedger = vi.fn(async () => {
+      throw new Error(
+        'Refusing to rename _prisma_migrations row "old" to "new": both names are already recorded.'
+      );
+    });
+
+    await expect(
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        readDiff,
+        renameLedger,
+      })
+    ).rejects.toThrow(/both names are already recorded/);
+    expect(readDiff).not.toHaveBeenCalled();
+    expect(runCommand).not.toHaveBeenCalled();
   });
 
   it("uses an injected runner for default drift checks and migrate deploy", async () => {
@@ -301,6 +508,7 @@ describe("apply-production-migrations (#1290)", () => {
       databaseUrl: PROD_URL,
       expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
+      renameLedger: async () => [],
     });
 
     expect(runCommand).toHaveBeenCalledTimes(3);
@@ -328,6 +536,7 @@ describe("apply-production-migrations (#1290)", () => {
   it("rejects destructive committed migrations before running commands", async () => {
     const runCommand = vi.fn();
     const readDiff = vi.fn();
+    const renameLedger = vi.fn(async () => []);
     const fsModule = {
       readdirSync: () => [{ name: "dangerous", isDirectory: () => true }],
       readFileSync: (filePath: string) =>
@@ -340,11 +549,13 @@ describe("apply-production-migrations (#1290)", () => {
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger,
         fsModule: fsModule as never,
       })
     ).rejects.toThrow(/Refusing destructive SQL/);
     expect(readDiff).not.toHaveBeenCalled();
     expect(runCommand).not.toHaveBeenCalled();
+    expect(renameLedger).not.toHaveBeenCalled();
   });
 
   it("rejects non-additive pre-apply drift without running migrate deploy", async () => {
@@ -361,6 +572,7 @@ describe("apply-production-migrations (#1290)", () => {
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger: async () => [],
       })
     ).rejects.toThrow(/Refusing non-additive or unknown schema drift/);
     expect(runCommand).not.toHaveBeenCalled();
@@ -383,6 +595,7 @@ describe("apply-production-migrations (#1290)", () => {
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger: async () => [],
       })
     ).rejects.toThrow(/database still differs/);
     expect(runCommand).toHaveBeenCalledTimes(1);
@@ -785,6 +998,133 @@ describe("rehearsal target resolution (#1375)", () => {
     }
   });
 
+  it("follows pagination.next until the target branch on page 2", async () => {
+    const previous = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      const fetchImpl = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("connection_uri")) {
+          return { ok: true, json: async () => ({ uri: PROD_URL }) };
+        }
+        const cursor = new URL(url).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-other", name: "other" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            branches: [{ id: "br-prod", name: "prod" }],
+            pagination: { next: "" },
+          }),
+        };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).resolves.toBe(PROD_URL);
+      const urls = fetchImpl.mock.calls.map((call) => String(call[0]));
+      expect(urls.some((url) => new URL(url).searchParams.get("cursor") === "page-2")).toBe(true);
+      expect(urls.some((url) => url.includes("branch_id=br-prod"))).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
+  it("rejects a continuation page that omits branches and accepts an explicit empty page", async () => {
+    const previous = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      const omitted = vi.fn(async (input: string | URL) => {
+        const cursor = new URL(String(input)).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "prod" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: omitted as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).rejects.toThrow(/Neon list branches response malformed for project fixture-project/);
+
+      const nulled = vi.fn(async (input: string | URL) => {
+        const cursor = new URL(String(input)).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "prod" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ branches: null, pagination: { next: "" } }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: nulled as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).rejects.toThrow(/Neon list branches response malformed for project fixture-project/);
+
+      const empty = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("connection_uri")) {
+          return { ok: true, json: async () => ({ uri: PROD_URL }) };
+        }
+        const cursor = new URL(url).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "prod" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ branches: [], pagination: { next: "" } }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: empty as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).resolves.toBe(PROD_URL);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
   it("refuses DATABASE_URL when a rehearsal target is set", async () => {
     const previous = process.env.DATABASE_URL;
     const previousActions = process.env.GITHUB_ACTIONS;
@@ -1046,6 +1386,7 @@ describe("rehearsal apply host exception (#1375)", () => {
       runCommand,
       readDiff,
       allowNonProductionHost: true,
+      renameLedger: async () => [],
     });
     expect(runCommand).toHaveBeenCalled();
     const firstCall = runCommand.mock.calls[0] as unknown as [
@@ -1183,16 +1524,19 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
   it("refuses the --to-migrations pre-apply check when SHADOW_DATABASE_URL is absent (does not invoke prisma migrate diff)", async () => {
     const runCommand = vi.fn();
     const readDiff = vi.fn();
+    const renameLedger = vi.fn(async () => []);
     await expect(
       applyProductionMigrations({
         databaseUrl: PROD_URL,
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger,
         driftTarget: "migrations",
         env: {},
       })
     ).rejects.toThrow(MISSING_SHADOW_DATABASE_URL_MESSAGE);
+    expect(renameLedger).not.toHaveBeenCalled();
     expect(() => assertShadowDatabaseConfigured({})).toThrow(
       SHADOW_DATABASE_ENV_VAR
     );
@@ -1259,20 +1603,34 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
       })
     );
 
-    await applyProductionMigrations({
-      databaseUrl: PROD_URL,
-      expectedHost: CANONICAL_EXPECTED_HOST,
-      runCommand,
-      driftTarget: "migrations",
-      env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
-    });
+    const savedUser = process.env.USER;
+    const savedUsername = process.env.USERNAME;
+    delete process.env.USER;
+    delete process.env.USERNAME;
+    try {
+      await applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        driftTarget: "migrations",
+        env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
+        renameLedger: async () => [],
+      });
 
-    expect(runCommand).toHaveBeenCalledTimes(3);
-    expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
-      migrateDiffArgs("migrations"),
-      ["migrate", "deploy"],
-      migrateDiffArgs("migrations"),
-    ]);
+      expect(process.env.USER).toBeUndefined();
+      expect(process.env.USERNAME).toBeUndefined();
+      expect(runCommand).toHaveBeenCalledTimes(3);
+      expect(runCommand.mock.calls.map((call) => call[1])).toEqual([
+        migrateDiffArgs("migrations"),
+        ["migrate", "deploy"],
+        migrateDiffArgs("migrations"),
+      ]);
+    } finally {
+      if (savedUser === undefined) delete process.env.USER;
+      else process.env.USER = savedUser;
+      if (savedUsername === undefined) delete process.env.USERNAME;
+      else process.env.USERNAME = savedUsername;
+    }
   });
 
   it("prisma migrate diff help lists --to-migrations (real CLI help, no database)", () => {
@@ -1313,6 +1671,9 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
   it("requires github.ref_type == branch and github.ref == refs/heads/main before any other step", () => {
     expect(workflow).toMatch(/github\.ref_type/);
     expect(workflow).toMatch(/refs\/heads\/main/);
+    expect(workflow).not.toMatch(/\$\{\{\s*github\.ref(_type)?\s*\}\}/);
+    expect(workflow).toContain('"$GITHUB_REF"');
+    expect(workflow).toContain('"$GITHUB_REF_TYPE"');
     const requireIndex = workflow.indexOf(
       "Require dispatch from refs/heads/main"
     );
@@ -1355,5 +1716,347 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
       /DATABASE_URL:\s*\$\{\{\s*inputs\.rehearsal_target/
     );
     expect(workflow).toContain("Ambient DATABASE_URL is ignored");
+  });
+});
+
+const mappedInstalls = resolveOperatorIdentifiers(JSON.parse(
+  readFileSync(join(process.cwd(), "config/install-database-map.json"), "utf8"),
+)) as {
+  installs: Record<string, { neon: { production: { projectId: string } } }>;
+};
+const ATA_PROJECT_ID = mappedInstalls.installs["conference-os-ata"].neon.production.projectId;
+const CANONICAL_PROJECT_ID =
+  mappedInstalls.installs["conference-os-vercel"].neon.production.projectId;
+
+const EPHEMERAL_ENV_KEYS = [
+  "PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL",
+  "PRODUCTION_MIGRATE_INSTALL",
+  "PRODUCTION_MIGRATE_REHEARSAL_TARGET",
+  "PRODUCTION_MIGRATE_DRIFT_TARGET",
+  "PRODUCTION_MIGRATE_ROLE",
+  "DATABASE_URL",
+  "NEON_API_KEY",
+  "NEON_ROLE_NAME",
+  "GITHUB_ACTIONS",
+  "GITHUB_EVENT_NAME",
+  "GITHUB_REPOSITORY",
+  "GITHUB_WORKFLOW_REF",
+  "GITHUB_REF",
+  "GITHUB_SHA",
+  "GITHUB_JOB",
+  "GITHUB_RUN_ID",
+  "GITHUB_RUN_ATTEMPT",
+  "RUNNER_TEMP",
+  "PRODUCTION_REHEARSAL_ADMISSION_FILE",
+  "PRODUCTION_REHEARSAL_ADMISSION_SHA256",
+  "PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID",
+  "PRODUCTION_REHEARSAL_RECEIPT_DIR",
+  "SHADOW_DATABASE_URL",
+] as const;
+
+function restoreEnv(saved: Map<string, string | undefined>) {
+  for (const key of EPHEMERAL_ENV_KEYS) {
+    const value = saved.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
+describe("ephemeral rehearsal main opt-in", () => {
+  const saved = new Map<string, string | undefined>();
+  let runnerTemp = "";
+  const fetchCalls: string[] = [];
+
+  afterEach(() => {
+    restoreEnv(saved);
+    saved.clear();
+    ephemeralHarness.impl = null;
+    ephemeralHarness.checkoutDir = "";
+    ephemeralHarness.calls.length = 0;
+    fetchCalls.length = 0;
+    vi.unstubAllGlobals();
+    if (runnerTemp) rmSync(runnerTemp, { recursive: true, force: true });
+    runnerTemp = "";
+  });
+
+  function snapshotEnv() {
+    saved.clear();
+    for (const key of EPHEMERAL_ENV_KEYS) saved.set(key, process.env[key]);
+    for (const key of EPHEMERAL_ENV_KEYS) delete process.env[key];
+  }
+
+  function stubFetch(branches: unknown[]) {
+    vi.stubGlobal("fetch", async (input: unknown) => {
+      const url = typeof input === "string" ? input : String((input as { url?: string }).url ?? input);
+      fetchCalls.push(url);
+      const body = JSON.stringify({ branches });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ branches }),
+        text: async () => body,
+      };
+    });
+  }
+
+  function armProducer(flag: string | undefined, install = "conference-os-ata") {
+    snapshotEnv();
+    runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
+    const checkoutDir = join(runnerTemp, "checkout"); mkdirSync(join(checkoutDir, "config"), { recursive: true }); writeFileSync(join(checkoutDir, "config/install-database-map.json"),
+      readFileSync(join(process.cwd(), "config/install-database-map.json"))); for (const args of [["init", "-q"], ["add", "config"], ["-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-q", "-s", "-m", "fixture"]]) {
+      execFileSync("git", args, { cwd: checkoutDir, stdio: "pipe" });
+    } const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutDir, encoding: "utf8" }).trim(); ephemeralHarness.checkoutDir = checkoutDir;
+    const runId = "424242";
+    const attempt = "3";
+    const admissionPath = resolveAdmissionPath(runnerTemp, attempt);
+    mkdirSync(join(runnerTemp, "production-rehearsal"), { recursive: true });
+    writeFileSync(admissionPath, '{"admission":"unit-binding"}\n');
+    if (flag !== undefined) process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL = flag;
+    process.env.PRODUCTION_MIGRATE_INSTALL = install;
+    process.env.GITHUB_EVENT_NAME = POLICY.eventName;
+    process.env.GITHUB_REPOSITORY = POLICY.repository;
+    process.env.GITHUB_WORKFLOW_REF = workflowRefFor();
+    process.env.GITHUB_REF = POLICY.ref;
+    process.env.GITHUB_SHA = head;
+    process.env.GITHUB_JOB = POLICY.producerJob;
+    process.env.GITHUB_RUN_ID = runId;
+    process.env.GITHUB_RUN_ATTEMPT = attempt;
+    process.env.RUNNER_TEMP = runnerTemp;
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE = admissionPath;
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_SHA256 = "ab".repeat(32);
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID = "909090";
+    process.env.PRODUCTION_REHEARSAL_RECEIPT_DIR = resolveReceiptDir(runnerTemp);
+    process.env.NEON_API_KEY = "unit-test-api-key";
+    return { head, runId, attempt, admissionPath, childName: ownedChildName(runId, attempt) };
+  }
+
+  it("passes the uploaded binding into the lifecycle and resolves only the owned child", async () => {
+    const armed = armProducer("true");
+    stubFetch([{ name: "main", id: "br-parent-unit" }]);
+    ephemeralHarness.impl = async (input) => {
+      expect(fetchCalls).toEqual([]);
+      expect(input.context).toMatchObject({
+        ephemeralMode: "true",
+        repository: POLICY.repository,
+        workflowRef: workflowRefFor(),
+        ref: POLICY.ref,
+        sha: armed.head,
+        job: POLICY.producerJob,
+        runId: armed.runId,
+        runAttempt: armed.attempt,
+        install: "conference-os-ata",
+        rehearsalTarget: "",
+        databaseUrl: "",
+      });
+      expect(String((input.context as { checkoutDir: string }).checkoutDir)).toBe(ephemeralHarness.checkoutDir);
+      expect(Buffer.from(input.admissionBytes as Uint8Array).toString("utf8")).toBe(
+        '{"admission":"unit-binding"}\n',
+      );
+      expect(input.admissionSha256).toBe(process.env.PRODUCTION_REHEARSAL_ADMISSION_SHA256);
+      expect(input.artifactId).toBe("909090");
+      expect(input.runnerTemp).toBe(runnerTemp);
+      expect(typeof (input.client as { listBranches?: unknown }).listBranches).toBe("function");
+      await (input.client as { listBranches: () => Promise<unknown> }).listBranches();
+      expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
+      expect(fetchCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(false);
+      const callsBeforeResolve = fetchCalls.length;
+      await expect((input.resolveChildUri as () => Promise<unknown>)()).rejects.toThrow(armed.childName);
+      const resolverCalls = fetchCalls.slice(callsBeforeResolve);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(false);
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation((line?: unknown) => {
+        logs.push(String(line));
+      });
+      try {
+        await expect(
+          (
+            input.apply as (spec: {
+              databaseUrl: string;
+              allowNonProductionHost: boolean;
+              install: string;
+              expectedHost: string;
+            }) => Promise<unknown>
+          )({
+            databaseUrl: "postgresql://unit:unit-secret@example.com/neondb",
+            allowNonProductionHost: true,
+            install: "conference-os-ata",
+            expectedHost: "ep-child-unit",
+          }),
+        ).rejects.toThrow(/non-Neon host/);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logs[0]).toBe("::add-mask::unit-secret");
+      expect(logs[1]).toBe("::add-mask::postgresql://unit:unit-secret@example.com/neondb");
+      expect(fetchCalls.some((url) => url.includes("connection_uri"))).toBe(false);
+      return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
+    };
+
+    await main();
+    expect(ephemeralHarness.calls).toHaveLength(1);
+  });
+
+  it("seals the canonical install instead of a hardcoded project", async () => {
+    const armed = armProducer("true", "conference-os-vercel");
+    stubFetch([{ name: "main", id: "br-parent-unit" }]);
+    ephemeralHarness.impl = async (input) => {
+      expect((input.context as { install: string }).install).toBe("conference-os-vercel");
+      await (input.client as { listBranches: () => Promise<unknown> }).listBranches();
+      expect(fetchCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(true);
+      expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(false);
+      const callsBeforeResolve = fetchCalls.length;
+      await expect((input.resolveChildUri as () => Promise<unknown>)()).rejects.toThrow(armed.childName);
+      const resolverCalls = fetchCalls.slice(callsBeforeResolve);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(true);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(false);
+      return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
+    };
+    await main();
+    expect(ephemeralHarness.calls).toHaveLength(1);
+  });
+
+  it("refuses an unknown install before Neon", async () => {
+    armProducer("true", "no-such-install");
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/trusted install map does not match the sealed target/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("preserves the migrations drift target inside the apply callback", async () => {
+    armProducer("true");
+    process.env.PRODUCTION_MIGRATE_DRIFT_TARGET = "migrations";
+    delete process.env.SHADOW_DATABASE_URL;
+    ephemeralHarness.impl = async (input) => {
+      await expect(
+        (
+          input.apply as (spec: {
+            databaseUrl: string;
+            allowNonProductionHost: boolean;
+            install: string;
+            expectedHost: string;
+          }) => Promise<unknown>
+        )({
+          databaseUrl: "postgresql://unit:unit-secret@ep-child-unit.neon.tech/neondb",
+          allowNonProductionHost: true,
+          install: "conference-os-ata",
+          expectedHost: "ep-child-unit",
+        }),
+      ).rejects.toThrow(MISSING_SHADOW_DATABASE_URL_MESSAGE);
+      return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
+    };
+    await main();
+    expect(fetchCalls).toEqual([]);
+  });
+
+  it.each([undefined, "", "false"])("keeps the old resolver when the flag is %j", async (flag) => {
+    snapshotEnv();
+    process.env.PRODUCTION_MIGRATE_INSTALL = "conference-os-ata";
+    if (flag !== undefined) process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL = flag;
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/DATABASE_URL or NEON_API_KEY/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("refuses an invalid flag before Neon and before the lifecycle", async () => {
+    snapshotEnv();
+    process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL = "yes";
+    process.env.NEON_API_KEY = "unit-test-api-key";
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/strict context refused: ephemeral mode/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("refuses a named rehearsal target and an ambient database URL before Neon", async () => {
+    armProducer("true");
+    stubFetch([]);
+    process.env.PRODUCTION_MIGRATE_REHEARSAL_TARGET = "main";
+    await expect(main()).rejects.toThrow(/strict context refused: rehearsal target/);
+    delete process.env.PRODUCTION_MIGRATE_REHEARSAL_TARGET;
+    process.env.DATABASE_URL = "postgresql://unit:pw@example.com/neondb";
+    await expect(main()).rejects.toThrow(/strict context refused: database url/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("refuses an admission path or receipt dir that is not the fixed runner path", async () => {
+    armProducer("true");
+    stubFetch([]);
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE = join(runnerTemp, "other.json");
+    await expect(main()).rejects.toThrow(/admission path is missing/);
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE = resolveAdmissionPath(runnerTemp, "3");
+    process.env.PRODUCTION_REHEARSAL_RECEIPT_DIR = join(runnerTemp, "receipts");
+    await expect(main()).rejects.toThrow(/admission path is missing/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it.each([
+    ["unexpected-role", undefined],
+    ["unexpected-role", ""],
+    ["unexpected-role", "neondb_owner"],
+    ["other-role", "neondb_owner"],
+    [" ", undefined],
+    [" neondb_owner", undefined],
+    ["neondb_owner ", "neondb_owner"],
+    ["\tneondb_owner", ""],
+  ] as const)(
+    "refuses NEON_ROLE_NAME %j with PRODUCTION_MIGRATE_ROLE %j before fetch or apply",
+    async (neonRole, migrateRole) => {
+      armProducer("true");
+      stubFetch([{ name: "main", id: "br-parent-unit" }]);
+      process.env.NEON_ROLE_NAME = neonRole;
+      if (migrateRole !== undefined) process.env.PRODUCTION_MIGRATE_ROLE = migrateRole;
+      ephemeralHarness.impl = async () => {
+        throw new Error("apply must not run");
+      };
+      await expect(main()).rejects.toThrow(/strict context refused: role/);
+      expect(process.env.NEON_ROLE_NAME).toBe(neonRole);
+      if (migrateRole === undefined) expect(process.env.PRODUCTION_MIGRATE_ROLE).toBeUndefined();
+      else expect(process.env.PRODUCTION_MIGRATE_ROLE).toBe(migrateRole);
+      expect(fetchCalls).toEqual([]);
+      expect(ephemeralHarness.calls).toEqual([]);
+    },
+  );
+
+  it.each([undefined, "", "neondb_owner"] as const)(
+    "accepts NEON_ROLE_NAME %j on the explicit true branch",
+    async (neonRole) => {
+      armProducer("true");
+      stubFetch([{ name: "main", id: "br-parent-unit" }]);
+      if (neonRole !== undefined) process.env.NEON_ROLE_NAME = neonRole;
+      else delete process.env.NEON_ROLE_NAME;
+      ephemeralHarness.impl = async () => ({
+        phase: "INNER_ABSENCE",
+        liveProof: false,
+        rehearsalPassed: false,
+      });
+      await main();
+      expect(ephemeralHarness.calls).toHaveLength(1);
+      expect(fetchCalls).toEqual([]);
+      expect(process.env.NEON_ROLE_NAME).toBe(neonRole);
+    },
+  );
+
+  it("does not call Neon when the API key is missing on the true branch", async () => {
+    armProducer("true");
+    delete process.env.NEON_API_KEY;
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/API key is missing/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("does not enter main for an unknown argv", () => {
+    snapshotEnv();
+    stubFetch([]);
+    expect(() =>
+      dispatchTrustedCli(["node", "scripts/apply-production-migrations.mjs", "--apply-now"]),
+    ).toThrow(UNKNOWN_CLI_ARGUMENT_MESSAGE);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
   });
 });

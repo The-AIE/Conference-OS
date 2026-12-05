@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useResettableState } from '@/lib/hooks/use-synced-state';
 import type { Track, Room } from '@prisma/client';
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
@@ -15,10 +16,8 @@ interface TrackModalProps {
   track?: Track;
   rooms: Room[];
   onClose: () => void;
-  // #1826: icon, orderIndex and marketingDescription are public presentation,
-  // edited from the homepage side rather than the schedule builder, so this
-  // operational modal neither collects nor overwrites them. #1983: the same
-  // holds for `listed` (set through the update_track MCP tool).
+  // Keep icon, ordering, marketing description, and listed state out of this operational editor
+  // because public presentation owns those fields. Saving schedule edits must not overwrite them.
   onCreate: (data: Omit<Track, 'id' | 'eventId' | 'seedBatch' | 'icon' | 'orderIndex' | 'marketingDescription' | 'listed'>) => Promise<void>;
   onUpdate: (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId' | 'seedBatch' | 'icon' | 'orderIndex' | 'marketingDescription' | 'listed'>>) => Promise<void>;
 }
@@ -44,31 +43,20 @@ export default function TrackModal({
   onUpdate,
 }: TrackModalProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    color: '',
-    roomId: '',
-  });
-
-  // Initialize form data when track changes
-  useEffect(() => {
-    if (track && mode === 'edit') {
-      setFormData({
-        name: track.name,
-        description: track.description || '',
-        color: track.color || '',
-        roomId: track.roomId || '',
-      });
-    } else {
-      setFormData({
-        name: '',
-        description: '',
-        color: '',
-        roomId: '',
-      });
-    }
-  }, [track, mode, open]);
+  // The form re-seeds from the track each time the modal opens or the track
+  // or mode changes; typing in between sticks.
+  const [formData, setFormData] = useResettableState(
+    () =>
+      track && mode === 'edit'
+        ? {
+            name: track.name,
+            description: track.description || '',
+            color: track.color || '',
+            roomId: track.roomId || '',
+          }
+        : { name: '', description: '', color: '', roomId: '' },
+    [track, mode, open]
+  );
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>

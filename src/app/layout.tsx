@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { LimitedEventShell } from "@/components/limited-event-shell";
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Suspense } from "react";
@@ -21,6 +22,8 @@ import { CSP_NONCE_HEADER } from "@/lib/security-headers";
 import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
 import { getCachedOrgRootBranding, type OrgRootBranding } from "@/lib/organization-root-branding";
 import { resolveOrganizationIcons, withLegacySiteIcon, type SiteIcons } from "@/lib/site-favicon";
+import { loadSiteChrome } from "@/lib/site-chrome-load";
+import { resolveChromeIcons } from "@/lib/site-chrome-config";
 export type { OrgRootBranding } from "@/lib/organization-root-branding";
 import "./globals.css";
 
@@ -39,21 +42,20 @@ const geistMono = Geist_Mono({
 const publicSans = Montserrat({
   variable: "--font-public-sans",
   subsets: ["latin"],
-  preload: false,
+  preload: true,
 });
 
 const publicMono = JetBrains_Mono({
   variable: "--font-public-mono",
   subsets: ["latin"],
-  preload: false,
+  preload: true,
 });
 
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
 /**
- * Default app icons when Organization.faviconUrl is unset (#746).
- * Event segments override these in events/[eventSlug]/layout (#843) — Next
- * skips leaf icon.tsx when any ancestor already set metadata.icons.
+ * Use these defaults when Organization.faviconUrl is unset. Event layouts must explicitly override
+ * metadata.icons because ancestor icon metadata prevents Next from selecting the leaf icon.tsx.
  */
 const DEFAULT_ICONS: SiteIcons = {
   icon: [
@@ -64,9 +66,8 @@ const DEFAULT_ICONS: SiteIcons = {
 };
 
 /**
- * ConferenceOS product marketing copy — used only when no Organization is
- * resolved or when a given field is unset (#1162). Byte-stable for the
- * marketing domain so crawlers still see the product pitch there.
+ * Use stable ConferenceOS marketing copy when the organization or an individual field is absent so
+ * crawlers still receive the product defaults.
  */
 export const ROOT_METADATA_DEFAULTS = {
   siteName: "ConferenceOS",
@@ -140,7 +141,10 @@ export async function generateMetadata(): Promise<Metadata> {
   const copy = resolveRootMetadataCopy(branding);
 
   const selection = resolveOrganizationIcons(branding);
-  const icons = withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
+  const bundle = resolveChromeIcons(branding, loadSiteChrome());
+  const icons = bundle
+    ? bundle.icons
+    : withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
 
   return {
     metadataBase: new URL(resolvePublicAppOrigin()),
@@ -149,7 +153,7 @@ export async function generateMetadata(): Promise<Metadata> {
     applicationName: copy.applicationName,
     creator: "Mark R. Hinkle",
     publisher: "ConferenceOS",
-    // #74 B33: installable attendee PWA (distinct from booth-staff /scan).
+    // Expose the attendee PWA manifest separately from the booth-staff /scan application.
     manifest: "/manifest.webmanifest",
     appleWebApp: {
       capable: true,
@@ -191,18 +195,20 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Middleware mints a per-request CSP nonce on `x-nonce` (CSP_NONCE_HEADER).
-  // ClerkProvider is client-side and cannot call headers(), so read here and
-  // pass through so clerk-js gets a matching nonce under 'strict-dynamic'
-  // (#1166). Absent during static generation / tests — leave undefined.
+  // Read the middleware's CSP nonce on the server and pass it to ClerkProvider because client
+  // components cannot call headers(). Leave it undefined during static generation or tests so
+  // clerk-js receives a matching nonce only when available.
   const headerList = await headers();
   const rawNonce = headerList.get(CSP_NONCE_HEADER);
   const nonce =
     rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
+  if (headerList.get('x-event-shell') === 'minimal') {
+    // Reload when leaving this limited tree so all persistent layouts are restored.
+    return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased"><ClerkProviderWrapper {...(nonce ? { nonce } : {})}><Suspense fallback={null}><LimitedEventShell>{children}</LimitedEventShell></Suspense></ClerkProviderWrapper></body></html>;
+  }
 
-  // #1210: banner requires cookie AND Event.demoMode still on. Server-read
-  // also invalidates stale cookies so client-only paths cannot disagree.
-  // Root already reads headers() (dynamic); this does not newly force dynamic.
+  // Require both the demo cookie and Event.demoMode and invalidate stale cookies on the server so
+  // client-only paths agree. The existing headers() read already makes this layout dynamic.
   let demoSession: { active: boolean; eventSlug: string | null } = {
     active: false,
     eventSlug: null,
@@ -224,14 +230,15 @@ export default async function RootLayout({
             STAGING — test data, not production. Stripe/Twilio use TEST credentials only.
           </div>
         )}
-        {/* Admin-only Test Mode indicator (#742): cookie-driven, sitewide,
-            client-read so it never breaks ISR. Above the demo/staging chrome
-            (z-[60]) since a bypassed identity must never be mistaken for a
-            real one. */}
+        {/*
+         * Read the admin Test Mode cookie on the client to preserve ISR. Display its indicator above demo
+         * and staging banners so an overridden identity cannot be mistaken for a real one.
+         */}
         <TestModeBanner />
-        {/* UI-only demo session chrome. Server-resolved so a stale cookie
-            against a non-demo install never paints the banner (#1210).
-            Scope split avoids double bars with the admin layout. */}
+        {/*
+         * Resolve this UI-only banner on the server so stale cookies cannot display demo mode after it is
+         * disabled. Public scope avoids duplicating the admin layout's banner.
+         */}
         <SitewideDemoIndicator
           scope="public"
           active={demoSession.active}
@@ -239,16 +246,21 @@ export default async function RootLayout({
         />
         <ClerkProviderWrapper {...(nonce ? { nonce } : {})}>
           <AppErrorBoundary source="root">
-            {/* QA walkthrough top-drop panel (#1059 thin slice): cookie-gated,
-                fail-closed. Suspense required for useSearchParams. z-[70]. */}
+            {/*
+             * Keep the QA panel cookie-gated and fail closed. Suspense is required by useSearchParams, and
+             * z-[70] places it above the site chrome.
+             */}
             <Suspense fallback={null}>
               <QaWalkthroughPanel />
             </Suspense>
             {children}
             <StickyCountdownBar />
-            {/* In-app bug reporter (#291, #2341): every visitor. Screenshots stay signed-in or demo. */}
+            {/*
+             * Show the reporter to every visitor while reserving screenshot uploads for signed-in or demo
+             * users.
+             */}
             <BugReporter />
-            {/* #74 B33: register attendee PWA service worker */}
+            {/* Register the service worker for the installable attendee application. */}
             <PwaRegister />
             {/* Renders the sonner toasts that client components emit. */}
             <Toaster richColors closeButton position="top-right" />

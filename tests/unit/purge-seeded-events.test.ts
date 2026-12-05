@@ -15,7 +15,9 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { Prisma } from "@prisma/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { disposableStampTarget } from "@/lib/disposable-database-stamp";
 
 vi.mock("@/lib/prisma-factory", () => ({
   createPrismaClient: vi.fn(() => {
@@ -79,9 +81,24 @@ const BATCH_A = "seed-fixture:20260826T000000Z:aaaaaaaa";
 const BATCH_B = "seed-fixture:20260826T000000Z:bbbbbbbb";
 
 const PROD_URL =
-  "postgresql://user:pass@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  `postgresql://user:pass@ep-example-prod-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
+// #45: an operator's own dev branch, on no list; only a stamp opens it.
+const UNLISTED_DEV_URL =
+  `postgresql://user:pass@ep-example-dev-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
+
+/** Wrap a mock client so it carries a DisposableDatabaseStamp row. */
+function withStamp(client: PurgeClient, target: string | null): PurgeClient {
+  return new Proxy(client, {
+    get(t, prop) {
+      if (prop === "disposableDatabaseStamp") {
+        return { findUnique: async () => (target === null ? null : { target }) };
+      }
+      return Reflect.get(t, prop);
+    },
+  });
+}
 
 type Row = Record<string, unknown>;
 type Store = Record<string, Row[]>;
@@ -128,15 +145,33 @@ function rowBelongsToEvent(row: Row, eventId: string): boolean {
 
 function createMockDb(
   initial: Store,
-  options: { throwAfterDelete?: boolean } = {}
+  options: {
+    throwAfterDelete?: boolean;
+    omitDelegates?: readonly string[];
+    countErrors?: Record<string, Error>;
+    /** Count failures applied only on the outer client, not inside $transaction. */
+    outerCountErrors?: Record<string, Error>;
+    /** Count results applied only on the outer client, not inside $transaction. */
+    outerCountResults?: Record<string, number>;
+    deleteErrorForIds?: Record<string, unknown>;
+  } = {}
 ): { client: PurgeClient; store: Store; locks: unknown[][]; deleteManyCalls: unknown[] } {
   const store: Store = structuredClone(initial);
   const locks: unknown[][] = [];
   const deleteManyCalls: unknown[] = [];
 
-  const makeClient = (active: Store): PurgeClient => {
+  const makeClient = (
+    active: Store,
+    txState?: { aborted: boolean }
+  ): PurgeClient => {
+    const ensureOpen = () => {
+      if (txState?.aborted) {
+        throw new Error("current transaction is aborted");
+      }
+    };
     const eventDelegate = {
       findUnique: async (args: unknown) => {
+        ensureOpen();
         const where = (args as { where?: Row }).where ?? {};
         return (
           (active.event ?? []).find((row) => matchesWhere(row, where)) as
@@ -150,6 +185,7 @@ function createMockDb(
         ) ?? null;
       },
       findMany: async (args: unknown) => {
+        ensureOpen();
         const where = (args as { where?: Row }).where ?? {};
         return (active.event ?? []).filter((row) => matchesWhere(row, where)) as Array<{
           id: string;
@@ -159,10 +195,18 @@ function createMockDb(
         }>;
       },
       deleteMany: async (args: unknown) => {
+        ensureOpen();
         deleteManyCalls.push(args);
         const where = (args as { where?: Row }).where ?? {};
         const before = active.event ?? [];
         const toDelete = before.filter((row) => matchesWhere(row, where));
+        for (const row of toDelete) {
+          const injected = options.deleteErrorForIds?.[String(row.id)];
+          if (injected) {
+            if (txState) txState.aborted = true;
+            throw injected;
+          }
+        }
         const ids = new Set(toDelete.map((row) => String(row.id)));
         for (const key of Object.keys(active)) {
           active[key] = (active[key] ?? []).filter((row) => {
@@ -171,6 +215,7 @@ function createMockDb(
           });
         }
         if (options.throwAfterDelete) {
+          if (txState) txState.aborted = true;
           throw new Error("injected failure after deleteMany");
         }
         return { count: toDelete.length };
@@ -181,13 +226,25 @@ function createMockDb(
       get(target, prop) {
         if (prop in target) return target[prop as keyof PurgeClient];
         if (typeof prop !== "string" || prop.startsWith("$")) return undefined;
+        if (options.omitDelegates?.includes(prop)) return undefined;
         const table = prop;
         return {
           findMany: async (args: unknown) => {
+            ensureOpen();
             const where = (args as { where?: Row }).where ?? {};
             return (active[table] ?? []).filter((row) => matchesWhere(row, where));
           },
           count: async (args: unknown) => {
+            ensureOpen();
+            if (!txState) {
+              const outerError = options.outerCountErrors?.[table];
+              if (outerError) throw outerError;
+              if (options.outerCountResults && table in options.outerCountResults) {
+                return options.outerCountResults[table];
+              }
+            }
+            const injected = options.countErrors?.[table];
+            if (injected) throw injected;
             const where = (args as { where?: Row }).where ?? {};
             return (active[table] ?? []).filter((row) => matchesWhere(row, where))
               .length;
@@ -200,8 +257,13 @@ function createMockDb(
       event: eventDelegate,
       $transaction: async <T>(fn: (tx: PurgeClient) => Promise<T>): Promise<T> => {
         const snapshot = structuredClone(active);
+        const innerState = { aborted: false };
         try {
-          return await fn(makeClient(active));
+          const result = await fn(makeClient(active, innerState));
+          if (innerState.aborted) {
+            throw new Error("simulated commit of aborted transaction");
+          }
+          return result;
         } catch (err) {
           for (const key of Object.keys(active)) delete active[key];
           Object.assign(active, snapshot);
@@ -209,6 +271,7 @@ function createMockDb(
         }
       },
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        ensureOpen();
         locks.push([strings.join("?"), ...values]);
         const eventId = values[0];
         const found = (active.event ?? []).some((row) => row.id === eventId);
@@ -282,6 +345,13 @@ describe("cascade completeness cross-check", () => {
     expect(walker.models).toContain("SponsorTier");
     expect(walker.models).not.toContain("Sponsor");
     expect(walker.models).not.toContain("Event");
+    expect(walker.models).toContain("VolunteerNeed");
+    expect(walker.models).toContain("VolunteerSignup");
+    expect(walker.models).not.toContain("VolunteerProgram");
+    expect(walker.models).not.toContain("VolunteerProfile");
+    expect(walker.models).not.toContain("VolunteerWaiverVersion");
+    expect(walker.models).not.toContain("VolunteerWaiverAcceptance");
+    expect(walker.models).not.toContain("VolunteerBenefitGrant");
 
     const reviewPath = walker.paths.SessionReview;
     expect(reviewPath).toBeDefined();
@@ -306,6 +376,28 @@ describe("cascade completeness cross-check", () => {
     ).toEqual({
       virtualSession: { session: { eventId: "evt_a" } },
     });
+  });
+
+  it("both cascade methods keep onDelete Restrict out of the closure", () => {
+    const schema = `
+model Event {
+  id       String             @id
+  profiles VolunteerProfile[]
+  sessions Session[]
+}
+model VolunteerProfile {
+  id      String @id
+  eventId String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Restrict)
+}
+model Session {
+  id      String @id
+  eventId String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+`;
+    expect(walkEventCascadeClosure(schema).models).toEqual(["Session"]);
+    expect(scanEventCascadeClosure(schema).models).toEqual(["Session"]);
   });
 });
 
@@ -658,6 +750,337 @@ describe("inventory and apply (synthetic fixture, not seeder output)", () => {
   });
 });
 
+describe("volunteer Restrict rows", () => {
+  const live: CascadeClosure = liveEventCascadeClosure(LIVE_SCHEMA);
+  const volunteerEmail = "row-proof@example.invalid";
+
+  function seededEvent(id: string, slug: string) {
+    return {
+      id,
+      slug,
+      name: slug,
+      seedBatch: BATCH_A,
+    };
+  }
+
+  it.each([
+    ["VolunteerProgram", "volunteerProgram"],
+    ["VolunteerProfile", "volunteerProfile"],
+    ["VolunteerWaiverVersion", "volunteerWaiverVersion"],
+    ["VolunteerWaiverAcceptance", "volunteerWaiverAcceptance"],
+  ])(
+    "%s blocks a seeded event that otherwise has only seeded descendants",
+    async (model, table) => {
+      const { client, store, deleteManyCalls } = createMockDb({
+        event: [seededEvent("evt_v", "seeded-with-volunteer")],
+        session: [
+          {
+            id: "ses_v",
+            eventId: "evt_v",
+            title: "Talk",
+            seedBatch: BATCH_A,
+          },
+        ],
+        [table]: [
+          {
+            id: `${table}_1`,
+            eventId: "evt_v",
+            seedBatch: BATCH_B,
+            email: volunteerEmail,
+          },
+        ],
+      });
+      const event = candidate({ id: "evt_v", slug: "seeded-with-volunteer" });
+      const blocks = await inventoryEventDescendants(client, event.id, live);
+      const block = blocks.find((item) => item.model === model);
+      expect(block).toMatchObject({ model, count: 1 });
+      expect(block?.reason).toMatch(
+        /^1 restricted volunteer row\(s\) block purge \(onDelete: Restrict on Event\)$/
+      );
+      expect(blocks.some((item) => item.model === "Session")).toBe(false);
+      expect(JSON.stringify(blocks)).not.toContain(volunteerEmail);
+
+      const result = await applySeededEventPurge(client, event, live);
+      expect(result.deleted).toBe(false);
+      expect(result.blocks.find((item) => item.model === model)?.count).toBe(1);
+      expect(deleteManyCalls).toHaveLength(0);
+      expect(store.event).toHaveLength(1);
+      expect(store[table]).toHaveLength(1);
+      expect(store.session).toHaveLength(1);
+    }
+  );
+
+  it("counts every restricted profile on that event and ignores another event", async () => {
+    const { client, store } = createMockDb({
+      event: [
+        seededEvent("evt_a", "event-a"),
+        seededEvent("evt_b", "event-b"),
+      ],
+      volunteerProfile: [
+        { id: "profile_a1", eventId: "evt_a", email: "a1@example.invalid" },
+        { id: "profile_a2", eventId: "evt_a", email: "a2@example.invalid" },
+      ],
+    });
+    const blocks = await inventoryEventDescendants(client, "evt_a", live);
+    expect(blocks.find((item) => item.model === "VolunteerProfile")).toMatchObject({
+      count: 2,
+    });
+    expect(await inventoryEventDescendants(client, "evt_b", live)).toEqual([]);
+    const cleared = await applySeededEventPurge(
+      client,
+      candidate({ id: "evt_b", slug: "event-b" }),
+      live
+    );
+    expect(cleared.deleted).toBe(true);
+    expect(store.event.map((row) => row.id)).toEqual(["evt_a"]);
+    expect(store.volunteerProfile.map((row) => row.id).sort()).toEqual([
+      "profile_a1",
+      "profile_a2",
+    ]);
+  });
+
+  it("zero restrict rows do not block, and a grant without a profile is not an event block", async () => {
+    const { client, store } = createMockDb({
+      event: [seededEvent("evt_clean", "clean-volunteer")],
+      volunteerProgram: [],
+      volunteerProfile: [],
+      volunteerWaiverVersion: [],
+      volunteerWaiverAcceptance: [],
+      volunteerBenefitGrant: [
+        { id: "grant_without_profile", profileId: "missing", label: "shirt" },
+      ],
+    });
+    const event = candidate({ id: "evt_clean", slug: "clean-volunteer" });
+    const blocks = await inventoryEventDescendants(client, event.id, live);
+    expect(blocks).toEqual([]);
+    const result = await applySeededEventPurge(client, event, live);
+    expect(result.deleted).toBe(true);
+    expect(store.event).toHaveLength(0);
+  });
+
+  it("a missing volunteer delegate fails closed and deletes nothing", async () => {
+    const { client, store, deleteManyCalls } = createMockDb(
+      { event: [seededEvent("evt_missing", "missing-delegate")] },
+      { omitDelegates: ["volunteerWaiverVersion"] }
+    );
+    const event = candidate({ id: "evt_missing", slug: "missing-delegate" });
+    const blocks = await inventoryEventDescendants(client, event.id, live);
+    expect(blocks.find((item) => item.model === "VolunteerWaiverVersion")?.reason).toMatch(
+      /query failed \(fail closed\): Prisma delegate missing for volunteerWaiverVersion/
+    );
+    const result = await applySeededEventPurge(client, event, live);
+    expect(result.deleted).toBe(false);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
+  });
+
+  it("a volunteer count failure fails closed and deletes nothing", async () => {
+    const { client, store, deleteManyCalls } = createMockDb(
+      { event: [seededEvent("evt_count", "count-failed")] },
+      { countErrors: { volunteerProfile: new Error("volunteer count unavailable") } }
+    );
+    const event = candidate({ id: "evt_count", slug: "count-failed" });
+    const blocks = await inventoryEventDescendants(client, event.id, live);
+    expect(blocks.find((item) => item.model === "VolunteerProfile")?.reason).toMatch(
+      /query failed \(fail closed\): volunteer count unavailable/
+    );
+    const result = await applySeededEventPurge(client, event, live);
+    expect(result.deleted).toBe(false);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
+  });
+
+  it("dry run reports a restricted profile and deletes nothing", async () => {
+    const { client, store, deleteManyCalls } = createMockDb({
+      event: [seededEvent("evt_dry", "dry-volunteer")],
+      volunteerProfile: [
+        { id: "profile_dry", eventId: "evt_dry", email: volunteerEmail },
+      ],
+    });
+    const logs: string[] = [];
+    const code = await main({
+      db: client,
+      argv: [],
+      env: { DATABASE_URL: NONPROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: (line) => logs.push(line),
+      error: () => {},
+    });
+    const text = logs.join("\n");
+    expect(code).toBe(0);
+    expect(text).toMatch(/Blocked \(1\):/);
+    expect(text).toMatch(/dry-volunteer/);
+    expect(text).toMatch(/VolunteerProfile: 1 restricted volunteer row/);
+    expect(text).not.toContain(volunteerEmail);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
+    expect(store.volunteerProfile).toHaveLength(1);
+  });
+
+  it("apply continues to a later clean event after a pre-existing volunteer row", async () => {
+    const { client, store, deleteManyCalls } = createMockDb({
+      event: [
+        seededEvent("evt_hold", "1-held"),
+        seededEvent("evt_next", "2-clean"),
+      ],
+      volunteerProfile: [
+        { id: "profile_hold", eventId: "evt_hold", email: volunteerEmail },
+      ],
+    });
+    const logs: string[] = [];
+    const code = await main({
+      db: client,
+      argv: ["--apply"],
+      env: { DATABASE_URL: NONPROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: (line) => logs.push(line),
+      error: () => {},
+    });
+    const text = logs.join("\n");
+    expect(code).toBe(1);
+    expect(text).toMatch(/VolunteerProfile: 1 restricted volunteer row/);
+    expect(text).toMatch(/2-clean/);
+    expect(text).toMatch(/\[deleted\]/);
+    expect(text).toMatch(/Blocked 1 event/);
+    expect(text).not.toContain(volunteerEmail);
+    expect(store.event.map((row) => row.id)).toEqual(["evt_hold"]);
+    expect(store.volunteerProfile).toHaveLength(1);
+    expect(deleteManyCalls).toHaveLength(1);
+    expect((deleteManyCalls[0] as { where: { id: string } }).where.id).toBe("evt_next");
+  });
+
+  it("a late P2003 blocks that event, keeps it, and still deletes the next clean event", async () => {
+    const fk = new Prisma.PrismaClientKnownRequestError(
+      `Foreign key constraint failed on VolunteerProfile_eventId_fkey ${volunteerEmail}`,
+      {
+        code: "P2003",
+        clientVersion: "7.10.1",
+        meta: {
+          constraint: "VolunteerProfile_eventId_fkey",
+          field_name: volunteerEmail,
+        },
+      }
+    );
+    const { client, store } = createMockDb(
+      {
+        event: [
+          seededEvent("evt_late", "1-late"),
+          seededEvent("evt_next", "2-clean"),
+        ],
+      },
+      { deleteErrorForIds: { evt_late: fk } }
+    );
+    const logs: string[] = [];
+    const code = await main({
+      db: client,
+      argv: ["--apply"],
+      env: { DATABASE_URL: NONPROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: (line) => logs.push(line),
+      error: () => {},
+    });
+    const text = logs.join("\n");
+    expect(code).toBe(1);
+    expect(text).toMatch(
+      /foreign-key restriction blocked delete \(Prisma P2003\); event left intact/
+    );
+    expect(text).toMatch(/\[deleted\]/);
+    expect(text).toMatch(/Blocked 1 event/);
+    expect(text).not.toContain(volunteerEmail);
+    expect(text).not.toContain("VolunteerProfile_eventId_fkey");
+    expect(store.event.map((row) => row.id)).toEqual(["evt_late"]);
+  });
+
+  it("a P2003 followed by an outer count failure keeps a stable reason and the event", async () => {
+    const driverText = "pg-driver-detail VolunteerProfile_eventId_fkey";
+    const fk = new Prisma.PrismaClientKnownRequestError(
+      `Foreign key constraint failed: ${driverText}`,
+      {
+        code: "P2003",
+        clientVersion: "7.10.1",
+        meta: { constraint: driverText },
+      }
+    );
+    const { client, store } = createMockDb(
+      {
+        event: [
+          seededEvent("evt_late", "1-late"),
+          seededEvent("evt_next", "2-clean"),
+        ],
+      },
+      {
+        deleteErrorForIds: { evt_late: fk },
+        outerCountErrors: { volunteerProfile: new Error(driverText) },
+        outerCountResults: { track: 2 },
+      }
+    );
+    const logs: string[] = [];
+    const code = await main({
+      db: client,
+      argv: ["--apply"],
+      env: { DATABASE_URL: NONPROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: (line) => logs.push(line),
+      error: () => {},
+    });
+    const text = logs.join("\n");
+    expect(code).toBe(1);
+    expect(text).toContain(
+      "Track: 2 row(s) exist (no seedBatch column; existence blocks)"
+    );
+    expect(text).toContain(
+      "VolunteerProfile: foreign-key restriction blocked delete (Prisma P2003); follow-up read failed and the event was left intact"
+    );
+    expect(text).not.toContain(driverText);
+    expect(text).not.toContain("query failed (fail closed)");
+    expect(text).toMatch(/\[deleted\]/);
+    expect(text).toMatch(/Blocked 1 event/);
+    expect(store.event.map((row) => row.id)).toEqual(["evt_late"]);
+  });
+
+  it("an unrelated delete failure still propagates and does not continue the batch", async () => {
+    const { client, store } = createMockDb(
+      {
+        event: [
+          seededEvent("evt_boom", "1-boom"),
+          seededEvent("evt_next", "2-clean"),
+        ],
+      },
+      { deleteErrorForIds: { evt_boom: new Error("unrelated boom") } }
+    );
+    await expect(
+      main({
+        db: client,
+        argv: ["--apply"],
+        env: { DATABASE_URL: NONPROD_URL },
+        schemaText: LIVE_SCHEMA,
+        log: () => {},
+        error: () => {},
+      })
+    ).rejects.toThrow(/unrelated boom/);
+    expect(store.event.map((row) => row.id)).toEqual(["evt_boom", "evt_next"]);
+  });
+
+  it("a non-P2003 Prisma error still propagates and rolls the event back", async () => {
+    const unique = new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+      code: "P2002",
+      clientVersion: "7.10.1",
+    });
+    const { client, store } = createMockDb(
+      { event: [seededEvent("evt_unique", "unique-fail")] },
+      { deleteErrorForIds: { evt_unique: unique } }
+    );
+    await expect(
+      applySeededEventPurge(
+        client,
+        candidate({ id: "evt_unique", slug: "unique-fail" }),
+        live
+      )
+    ).rejects.toThrow(/Unique constraint failed/);
+    expect(store.event).toHaveLength(1);
+  });
+});
+
 // ─── 5 / 6 CLI ──────────────────────────────────────────────────
 
 describe("CLI main() — named event, production guard, partitioned dry run", () => {
@@ -752,6 +1175,63 @@ describe("CLI main() — named event, production guard, partitioned dry run", ()
     expect(code).toBe(0);
     expect(deleteManyCalls).toHaveLength(1);
     expect(store.event).toHaveLength(0);
+  });
+
+  it("#45 --apply refuses an unlisted dev host that has no disposable stamp", async () => {
+    const { client, deleteManyCalls, store } = createMockDb({
+      event: [{ id: "evt_dev", slug: "clean-dev", name: "Clean", seedBatch: BATCH_A }],
+    });
+    const errors: string[] = [];
+    const code = await main({
+      db: client,
+      argv: ["--apply", "--event", "clean-dev"],
+      env: { DATABASE_URL: UNLISTED_DEV_URL },
+      schemaText: LIVE_SCHEMA,
+      log: () => {},
+      error: (l) => errors.push(l),
+    });
+    expect(code).toBe(1);
+    expect(errors.join("\n")).toMatch(/db:stamp-disposable/);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
+  });
+
+  it("#45 --apply purges an unlisted dev host stamped disposable through the same target", async () => {
+    const { client, deleteManyCalls, store } = createMockDb({
+      event: [{ id: "evt_dev2", slug: "clean-dev-2", name: "Clean", seedBatch: BATCH_A }],
+    });
+    const code = await main({
+      db: withStamp(client, disposableStampTarget(UNLISTED_DEV_URL)),
+      argv: ["--apply", "--event", "clean-dev-2"],
+      env: { DATABASE_URL: UNLISTED_DEV_URL },
+      schemaText: LIVE_SCHEMA,
+      log: () => {},
+      error: () => {},
+    });
+    expect(code).toBe(0);
+    expect(deleteManyCalls).toHaveLength(1);
+    expect(store.event).toHaveLength(0);
+  });
+
+  it("#45 --apply still refuses production when a stamp row is present", async () => {
+    const { client, deleteManyCalls, store } = createMockDb({
+      event: [{ id: "evt_prod2", slug: "clean-prod-2", name: "Clean", seedBatch: BATCH_A }],
+    });
+    const code = await main({
+      db: withStamp(
+        client,
+        // the target PROD_URL would have if production were not excluded
+        JSON.stringify([`ep-example-prod-pooler.us-east-1.aws.neon.tech`, 5432, "neondb", []])
+      ),
+      argv: ["--apply", "--event", "clean-prod-2"],
+      env: { DATABASE_URL: PROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: () => {},
+      error: () => {},
+    });
+    expect(code).toBe(1);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
   });
 
   it("dry run prints the full partitioned set (purgeable AND blocked) and deletes nothing", async () => {

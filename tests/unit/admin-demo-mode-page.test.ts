@@ -5,16 +5,24 @@
 
 import { readFile } from "node:fs/promises";
 import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eventFindMany: vi.fn(),
   routerRefresh: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -58,6 +66,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     const result = await AdminDemoModePage();
     const markup = renderToStaticMarkup(result);
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.eventFindMany.mock.invocationCallOrder[0]
@@ -91,6 +100,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
 
     await expect(AdminDemoModePage()).rejects.toThrow("Unauthorized");
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.eventFindMany).not.toHaveBeenCalled();
   });
 
@@ -120,9 +130,42 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
       "src/app/(admin)/organizer/events/[slug]/settings/settings-client.tsx",
       "utf8"
     );
+    expect(source).toContain("// Keep Demo Mode controls in Site Admin rather than event settings.");
     expect(source).not.toMatch(/DemoModeSection/);
     expect(source).not.toMatch(/id: 'demo-mode'/);
-    expect(source).toMatch(/Demo Mode moved to Site Admin \(#741\)/);
+
+    const tree = ts.createSourceFile(
+      "settings-client.tsx",
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const sectionIds: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === "SECTIONS" &&
+        node.initializer &&
+        ts.isArrayLiteralExpression(node.initializer)
+      ) {
+        for (const element of node.initializer.elements) {
+          if (!ts.isObjectLiteralExpression(element)) continue;
+          const id = element.properties.find(
+            (property): property is ts.PropertyAssignment =>
+              ts.isPropertyAssignment(property) &&
+              ts.isIdentifier(property.name) &&
+              property.name.text === "id",
+          );
+          if (id && ts.isStringLiteral(id.initializer)) sectionIds.push(id.initializer.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(tree);
+    expect(sectionIds).toContain("danger-zone");
+    expect(sectionIds).not.toContain("demo-mode");
   });
 
   it("site admin landing links to Demo Mode hub", async () => {
@@ -134,7 +177,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(source).toContain("Demo Mode");
   });
 
-  it("updateDemoMode remains requireAdmin-gated (server action)", async () => {
+  it("updateDemoMode remains gated before any write (server action)", async () => {
     const source = await readFile(
       "src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts",
       "utf8"
@@ -143,7 +186,13 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(fnStart).toBeGreaterThan(-1);
     // Include the full function body (cookie invalidation + revalidatePath).
     const snippet = source.slice(fnStart, fnStart + 2500);
-    expect(snippet).toMatch(/await requireAdmin\(\)/);
+    // #348: the gate is requireEventPermission, which delegates to requireAdmin.
+    const gateAt = snippet.indexOf(
+      'await requireEventPermission("event:manage", { eventId })'
+    );
+    const writeAt = snippet.indexOf("prisma.event.update");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(writeAt).toBeGreaterThan(gateAt);
     expect(snippet).toMatch(
       /revalidatePath\(`\/organizer\/admin\/demo-mode`\)/
     );

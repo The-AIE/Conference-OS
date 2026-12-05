@@ -7,6 +7,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, ArrowUpDown, LayoutGrid, List, Video } from 'lucide-react';
+import { SignedInOnly } from '@/components/clerk-provider-wrapper';
 import { allTimesInZoneLabel, tzDate, tzTime, tzTimeWithZone } from '@/lib/format-time';
 import {
   nextScheduleTableSort,
@@ -66,9 +67,9 @@ interface ScheduleClientProps {
   timezone: string;
   tracks: Track[];
   sessions: SessionItem[];
-  /** When true, show a link to the attendee directory (#453). */
+  /** Show the attendee directory link only when enabled. */
   directoryEnabled?: boolean;
-  /** #661: Orbit dense grid/table vs Broadside timeline column. */
+  /** Use Orbit's dense grid or table presentation, or Broadside's timeline column. */
   visualTemplate?: 'orbit' | 'broadside';
 }
 
@@ -487,8 +488,8 @@ export default function ScheduleClient({
   visualTemplate = 'orbit',
 }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
-  // #721: schedule renders as a sortable table by default; board remains opt-in.
-  // Broadside prefers the timeline column and hides the dense grid toggle.
+  // Default the schedule to a sortable table while allowing an optional board. Broadside uses its
+  // timeline column and hides the dense-grid toggle.
   const isBroadside = visualTemplate === 'broadside';
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('table');
   const [scrollToTrackId, setScrollToTrackId] = useState<string | null>(null);
@@ -545,16 +546,18 @@ export default function ScheduleClient({
                 {allTimesInZoneLabel(timezone, sessions[0].startTime)}
               </p>
             )}
-            {directoryEnabled && (
-              <p className="mt-3 text-sm">
-                <Link
-                  href={`/events/${eventSlug}/directory`}
-                  className="font-medium text-nebula-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
-                >
-                  Browse attendee directory
-                </Link>
-              </p>
-            )}
+            {directoryEnabled ? (
+              <SignedInOnly>
+                <p className="mt-3 text-sm">
+                  <Link
+                    href={`/events/${eventSlug}/directory`}
+                    className="font-medium text-nebula-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+                  >
+                    Browse attendee directory
+                  </Link>
+                </p>
+              </SignedInOnly>
+            ) : null}
           </div>
 
           {!isBroadside ? (

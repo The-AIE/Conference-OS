@@ -69,7 +69,7 @@ describe('readDemoSessionCookies (#1210)', () => {
     expect(mocks.cookieDelete).not.toHaveBeenCalled();
     expect(mocks.findUnique).toHaveBeenCalledWith({
       where: { slug: 'ai-space-jam-2027' },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
   });
 

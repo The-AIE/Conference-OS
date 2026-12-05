@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
@@ -33,11 +35,7 @@ export async function loadHomepageData() {
     ] = await Promise.all([
       loadUpcomingEventsPage(),
       prisma.event.findFirst({
-        where: {
-          status: "PUBLISHED",
-          startDate: { gt: new Date() },
-          OR: [{ visibility: null }, { visibility: "PUBLIC" }],
-        },
+        where: { AND: [publicEventListingWhere(), { status: "PUBLISHED", startDate: { gt: new Date() } }] },
         orderBy: { startDate: "asc" },
         include: { venue: true },
       }),
@@ -46,7 +44,7 @@ export async function loadHomepageData() {
           status: { in: ["PUBLISHED", "COMPLETED"] },
           AND: [
             { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
-            { OR: [{ visibility: null }, { visibility: "PUBLIC" }] },
+            publicEventListingWhere(),
           ],
           sessions: {
             some: { isPublished: true, speakerName: { not: null } },
@@ -59,7 +57,7 @@ export async function loadHomepageData() {
         where: {
           isPublished: true,
           speakerCompany: { not: null },
-          event: { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
+          event: { AND: [publicEventListingWhere(), { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }] },
         },
         select: { speakerCompany: true },
         distinct: ["speakerCompany"],
@@ -81,7 +79,7 @@ export async function loadHomepageData() {
     // The catch stays on this query so a missing Organization table cannot
     // blank past events, speakers, or posts.
     const organization = await prisma.organization
-      .findFirst({ include: { featuredEvent: { include: { venue: true } } } })
+      .findFirst({ include: { featuredEvent: { where: publicEventListingWhere(), include: { venue: true } } } })
       .catch((error: unknown) => {
         log.warn(`[homepage] organization unavailable (${databaseErrorCode(error)}); using defaults.`);
         return null;
@@ -94,9 +92,8 @@ export async function loadHomepageData() {
         truncated: false,
       })),
 
-      // Past speakers, from the database rather than a hardcoded roster.
-      // Only speakers with a photo — a grid of blank tiles reads as broken.
-      // Bound at 12/13 (#1698); the homepage consumer must not .slice() again.
+      // Load photographed past speakers from the database to avoid blank tiles. The loader owns the 12/13
+      // preview bound, so consumers must not slice again.
       loadPastSpeakerSessionsPreview(
         organization?.featuredSpeakerNames ?? []
       ).catch(() => []),
@@ -113,8 +110,8 @@ export async function loadHomepageData() {
         }),
     ]);
 
-    // TODO(#1698 follow-up): wire a load-more control on the homepage
-    // upcoming/archive lists using upcomingPage.nextCursor / pastEventsPage.nextCursor.
+    // TODO: connect homepage upcoming and archive load-more controls to upcomingPage.nextCursor and
+    // pastEventsPage.nextCursor.
     return {
       events: upcomingPage.items.map((event) =>
         isSchedulePublished(event.scheduleStatus)
@@ -127,14 +124,16 @@ export async function loadHomepageData() {
       sponsors: sponsorsPage.items,
       sponsorsTruncated: sponsorsPage.truncated,
       speakerCompanyRows,
-      organization,
+      organization: organization && !organization.featuredEvent
+        ? { ...organization, featuredEvent: null, featuredEventId: null }
+        : organization,
       pastEvents: pastEventsPage.items,
       pastEventsPage,
       pastSpeakerSessions,
       posts,
     };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- report homepage fallback failures
     console.error(
       `[homepage] Database query failed (${databaseErrorCode(error)}); rendering static fallback.`
     );

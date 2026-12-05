@@ -1,6 +1,6 @@
 # Neon schema rehearsal (CI)
 
-**Issue:** [#585](https://github.com/The-AIE/conference-os/issues/585) (apply) + [#1417](https://github.com/The-AIE/conference-os/issues/1417) (executed rollback)  
+**Issue:** #585 (apply) + #1417 (executed rollback)  
 **Pipeline stage:** Rehearsal in [staged-promotion-pipeline.md](./staged-promotion-pipeline.md)  
 **Workflow:** `.github/workflows/neon-schema-rehearsal.yml` (`pull_request_target` caller) → `.github/workflows/neon-rehearsal-cow.yml` (reusable, pinned to a 40-hex SHA) → five jobs (`provision`, `apply`, `rehearse`, `verify`, `cleanup`) so `NEON_API_KEY` never shares a runner with PR code, PR migration SQL is applied with trusted prisma as data, and rollback runs on a runner that never executed PR code. Git-only migration guards remain in `.github/workflows/schema-migration-guard.yml` (`pull_request`) and do not receive `NEON_API_KEY`.
 
@@ -211,6 +211,14 @@ described. The rehearsal does that on the same throwaway branch:
    delta. An executed rollback with COUNT=0 is FAIL, not PASS. A
    non-empty captured pending set with nothing executed is FAIL, not SKIP.
    An observed delta that does not cover the captured pending set is FAIL.
+   Prisma can introspect a composite foreign key as one-to-one when only a
+   subset of its columns is unique, then reject its own output (P1012, #600).
+   Capture changes only that relation's inverse optional field to a list; it
+   preserves the scalar fields, foreign keys, and indexes. Before accepting
+   a changed capture, it requires an empty Prisma diff against the live
+   database. Unknown relation shapes remain unchanged, so parser errors
+   still fail closed. Existing captures containing this invalid shape must
+   be recreated before applying migrations.
 2. **Apply** — attest pending PR migration ledger from a trusted git
    object diff (`git diff --raw -z --no-renames --abbrev=40 HEAD..refs/pr-merge -- prisma/migrations
    prisma/schema.prisma`), then bind overlaid bytes to the recorded PR blob OIDs,
@@ -268,9 +276,9 @@ Helper: `scripts/neon-rehearsal-rollback.mjs` (`capture` / `rollback`).
   `schema-rehearsal-baseline` receives `migrate deploy` or the rollback SQL.
 - **Cleanup always runs** — primary delete on success/failure; `expires_at` if
   delete fails. Capture / rollback failures cannot skip the delete step.
-- **Role/database defaults:** `neondb` / `neondb_owner` (nonproduction defaults
-  in `docs/DEPLOYMENT.md`). If Neon renames the owner role, update the workflow
-  `NEON_ROLE_NAME` env.
+- **Role/database defaults:** `neondb` / `neondb_owner`, set by `NEON_DB_NAME`
+and `NEON_ROLE_NAME` in `.github/workflows/neon-rehearsal-cow.yml`. If Neon
+renames the owner role, update that workflow environment.
 
 ## Related
 

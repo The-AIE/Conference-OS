@@ -4,12 +4,9 @@
  */
 
 /**
- * Client-safe catalog of every predefined report: labels, columns, and the
- * filters the custom report writer can offer.
- *
- * Definitions are auto-discovered from `definitions/*.report.ts` by
- * `scripts/gen-report-registry.mjs` (issue #253). This module re-exports the
- * generated barrel and keeps the public helpers stable for callers.
+ * Expose a client-safe generated catalog of report labels, columns, and supported filters.
+ * Generated barrels discover report definitions while stable helpers shield callers from registry
+ * changes.
  */
 
 import { REPORT_CATALOG } from "./generated/catalog";

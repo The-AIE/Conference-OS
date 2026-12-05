@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isEncryptedSecret } from '@/lib/ciphertext-format';
 import { normalizeSafeText, sanitizeFreeText } from '@/lib/input-security';
 
 export type RegistrationAnswerValue = string | string[];
@@ -140,9 +141,13 @@ export function validateRegistrationAnswers(
     if (!isValidValue(question, value!)) {
       return { ok: false, error: `Enter a valid answer for “${question.label}”` };
     }
+    const normalized = normalizeRegistrationAnswerValue(question, value!);
+    if ((Array.isArray(normalized) ? normalized : [normalized]).some(isEncryptedSecret)) {
+      return { ok: false, error: `Enter a valid answer for “${question.label}”` };
+    }
     values.push({
       questionId: question.id,
-      value: normalizeRegistrationAnswerValue(question, value!),
+      value: normalized,
     });
   }
   return { ok: true, values };
@@ -156,8 +161,8 @@ const SENSITIVE_ACCESSIBILITY =
   /\b(accessib\w*|ada\b|wheelchair|mobility|asl|accommodat\w*|assistive|service\s*animal|hearing|vision)\b/i;
 
 /**
- * True when a registration question label collects dietary or accessibility
- * special-needs data that must be encrypted at rest (#95 / I-14).
+ * Classify dietary and accessibility registration answers as sensitive data that must be encrypted
+ * at rest.
  */
 export function isSensitiveRegistrationQuestionLabel(
   label: string | null | undefined

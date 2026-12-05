@@ -186,9 +186,9 @@ export default function VolunteersManager({
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-            Volunteers
-          </h1>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+            Published needs
+          </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
             Define volunteer needs for {eventName} and review signups. Public
             visitors only see published needs.

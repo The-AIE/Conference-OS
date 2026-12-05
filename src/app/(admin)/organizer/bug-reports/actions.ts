@@ -9,9 +9,9 @@ import { Prisma } from '@prisma/client';
 import {
   getCurrentUser,
   isClerkConfigured,
-  requireAdmin,
   resolveClerkAdminRole,
 } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import {
   BUG_REPORT_UNAUTHORIZED_REASON,
   bugReportsToCsv,
@@ -74,7 +74,7 @@ export type SendToGitHubResult =
 
 async function isDemoSessionActive(): Promise<boolean> {
   try {
-    // Same pairing as the banner: cookie + Event.demoMode (#1210 / #387).
+    // Require both the demo cookie and Event.demoMode, matching the banner's server-side session check.
     const session = await readDemoSessionCookies();
     return session.active;
   } catch {
@@ -83,10 +83,9 @@ async function isDemoSessionActive(): Promise<boolean> {
 }
 
 /**
- * Signed-in users and demo sessions. Fail closed otherwise.
- * Signed-out visitors use POST /api/public/bug-reports (#2341), which is
- * rate-limited. Do not open this action to anonymous callers — it has no
- * per-IP limit and can mirror admin QA reports to GitHub.
+ * Allow authenticated users and verified demo sessions; send anonymous submissions to the
+ * rate-limited POST /api/public/bug-reports route. This action has no per-IP limit and can mirror
+ * admin QA reports to GitHub, so it must refuse anonymous callers.
  */
 async function assertCanSubmitBugReport(): Promise<{
   clerkId: string | null;
@@ -122,6 +121,7 @@ async function canManageQaReports(): Promise<boolean> {
   }
 }
 
+// server-action-guard: public — bug reporter widget on organizer and public pages writes only the caller's new BugReport row. Abuse control: a Clerk session or the server-checked demo-preview cookie (readDemoSessionCookies requires the cookie and Event.demoMode). Anonymous callers are refused before insert and use rate-limited POST /api/public/bug-reports.
 export async function submitBugReportAction(
   raw: CreateBugReportInput,
 ): Promise<SubmitBugReportResult> {
@@ -163,16 +163,10 @@ export async function submitBugReportAction(
 
     revalidatePath(TRIAGE_PATH);
 
-    // Admin-authored QA reports (#1302): auto-mirror to GitHub immediately.
-    // The QA cookie/context is client-writable UI state, so it cannot grant
-    // publication authority. Non-admin reports remain safely persisted in
-    // the internal BugReport inbox for normal triage. FEEDBACK -> enhancement;
-    // BUG -> bug + needs-verification (unverified click-through report,
-    // confirm before treating as an accepted defect). Public bug-reporter
-    // widget submissions are untouched — still manually triaged first via
-    // sendBugReportToGitHubAction, still label 'feedback'/'bug'. Never lets
-    // a GitHub failure fail the submission — the BugReport row already
-    // exists and is the source of truth regardless of mirror status.
+    // Only admin-authored QA reports may be mirrored automatically; client-writable QA context cannot
+    // grant publication authority, and other reports require triage. The persisted BugReport remains
+    // authoritative if GitHub fails, with QA feedback labeled enhancement and unverified bugs labeled
+    // bug plus needs-verification.
     if (
       isQaWalkthroughContext(normalized.pageContext) &&
       isGitHubBugReportConfigured() &&
@@ -255,7 +249,7 @@ export async function updateBugReportStatusAction(
   status: string,
 ): Promise<UpdateBugReportStatusResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id || typeof id !== 'string') {
       return { success: false, error: 'Report id is required.' };
     }
@@ -291,7 +285,7 @@ export async function exportBugReportsAction(
   statusFilter?: string | null,
 ): Promise<ExportBugReportsResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const where =
       statusFilter && isBugReportStatus(statusFilter)
         ? { status: statusFilter }
@@ -335,16 +329,21 @@ export type QaPageFeedbackEntry = {
 };
 
 /**
- * Existing QA-walkthrough feedback, keyed by pageContext.qaPageKey. Drives
- * the panel's derived green/red status (#1302) and the inline "already
- * reported" list. Titles, reporter names, and issue URLs are shared QA
- * triage data, so this read is admin-only; the client-writable QA cookie is
- * never an authorization signal.
+ * Load pageContext.qaPageKey feedback for the panel's status and existing-report list. Titles,
+ * reporter names, and issue URLs are shared triage data, so require admin access rather than
+ * trusting the QA cookie.
  */
 export async function getQaPageFeedbackAction(
   pageKeys: string[],
 ): Promise<Record<string, QaPageFeedbackEntry[]>> {
-  if (!(await canManageQaReports())) return {};
+  // Same site-admin gate as update/export/GitHub actions in this file.
+  // A non-admin gets an empty map and no bug-report read. requireSiteAdmin
+  // redirects; catch that and return the empty map this panel already expects.
+  try {
+    await requireSiteAdmin();
+  } catch {
+    return {};
+  }
 
   const keys = new Set(
     pageKeys.filter((k) => typeof k === 'string' && k.trim()).slice(0, 500),
@@ -398,7 +397,7 @@ export async function getQaPageFeedbackAction(
 /** Whether the optional GitHub mirror is configured (admin UI gate). */
 export async function getGitHubBugReportEnabledAction(): Promise<boolean> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     return isGitHubBugReportConfigured();
   } catch {
     return false;
@@ -413,7 +412,7 @@ export async function sendBugReportToGitHubAction(
   id: string,
 ): Promise<SendToGitHubResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id || typeof id !== 'string') {
       return { success: false, error: 'Report id is required.' };
     }

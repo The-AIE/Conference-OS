@@ -206,6 +206,21 @@ test("quality prefetches the rehearsal callee pin before PR-authored code runs (
   );
 });
 
+test("quality job and slow steps keep their measured timeout bounds", () => {
+  const job = load(ciYaml).jobs?.quality;
+  assert.ok(job && typeof job === "object", "missing quality job");
+  assert.equal(job["timeout-minutes"], 30);
+
+  const timeoutFor = (name) => {
+    const step = job.steps?.find((entry) => entry?.name === name);
+    assert.ok(step, `missing quality step named "${name}"`);
+    return step["timeout-minutes"];
+  };
+
+  assert.equal(timeoutFor("Typecheck"), 10);
+  assert.equal(timeoutFor("Unit + spec tests"), 25);
+});
+
 const PERSIST_CREDENTIALS_FALSE_WORKFLOWS = [
   "ci.yml",
   "security-gate.yml",
@@ -256,8 +271,8 @@ test("#1538 named-workflow checkouts set persist-credentials: false; origin fetc
   }
   assert.equal(
     checkoutCount,
-    16,
-    "the 10 named workflows have 16 checkouts (14 previously lacking persist-credentials, plus security-gate sast, plus the lint job in ci.yml #2310)"
+    17,
+    "the 10 named workflows have 17 checkouts (14 previously lacking persist-credentials, plus security-gate sast, plus the lint job in ci.yml #2310, plus the integration job in ci.yml #275)"
   );
 });
 

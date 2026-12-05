@@ -64,6 +64,37 @@ refused.
   refuses a system-wide `event_admin` key, so an API key cannot take the
   site-admin path.
 
+### Connector consent and client registration (#518)
+
+Dynamic client registration remains open and rate-limited for public PKCE clients.
+Registration does not grant access. The registered name is client-supplied, not a
+verified identity. Redirects still require an exact registered URI match under
+the existing URI policy (HTTPS, loopback HTTP, and accepted application schemes).
+
+`GET /api/oauth/authorize` validates the request and requires a signed-in Clerk
+user with `publicMetadata.mcpAdmin === true`, then renders consent on this origin.
+It never issues an authorization code. The page shows the client name, redirect
+host and full URI, and the authority the token receives: `event_admin` across all
+events with `mcp`, `expenses:write`, and `legal:write`. `homepage:write` is added
+only for a site administrator at token exchange. The request's `scope` does not
+narrow that grant. System administration tools are not granted.
+
+Approve and Deny submit to the same-origin POST handler. It repeats validation
+and the MCP admin check, then verifies an HMAC binding the Clerk user id, session id, and all
+authorization parameters (including state, scope, resource, and PKCE method) with
+a ten-minute expiry. Signing uses `NEXTAUTH_SECRET`, then `CLERK_SECRET_KEY`,
+without a development fallback. Only approval issues a code; denial returns
+`error=access_denied` with state. Consent HTML is uncached and cannot be framed.
+Tokens are user/session/request-bound and expire; they are not single-use consent records.
+Missing session ids fail closed. A form from a previous session cannot be submitted
+after signing in again, even by the same user.
+Authorization codes retain their existing single-use exchange enforcement.
+
+System-tier tools reject event-scoped principals, including legacy `cos_admin`
+keys with an event id. New `cos_admin` keys must be system-wide; key minting
+rejects scope names outside the supported API scope list. The list includes the
+existing opt-in MCP expense, legal, and homepage write scopes.
+
 ### Connector sign-in lifetime and revocation (#24)
 
 A Claude or ChatGPT connector signs in once over OAuth and gets an access
@@ -112,7 +143,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 | Role | `mcpRole` value | Can do |
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
-| **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
+| **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, add or remove a speaker on a session's lineup (`create_speaker`, `unlink_speaker_from_session`), and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
 | **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
 | **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
 
@@ -143,7 +174,30 @@ connection expires), `get_event_info`, `list_sessions`,
 `list_tracks`.
 
 **Speaker Admin:** `update_speaker` (by `sessionId`), `list_cfp_submissions`,
-`set_cfp_status`.
+`set_cfp_status`, `create_speaker` and `unlink_speaker_from_session`.
+
+`create_speaker` adds one person to a session's lineup (`SessionSpeaker`), from
+an accepted or confirmed CFP submission (`cfpSubmissionId`) or from explicit
+fields (`name` required), never both. A person already on the session (names
+compared ignoring case, spacing, and one middle initial) is returned unchanged
+with `created: false`. When a session gets its first row and its primary
+speaker is someone else, the primary's row is added first, carrying the
+primary's existing account link, so public pages keep showing them. The tool
+never links an account to the person it adds. `unlink_speaker_from_session`
+removes one row by `sessionSpeakerId`; an absent row returns `deleted: false`,
+and it refuses a row linked to an account and the primary's row while others
+remain. Once a session has lineup rows, public pages render those rows, so
+`update_speaker` and `update_session` also bring the primary's row in step
+(name, title, company, photo, LinkedIn, bio) in the same locked transaction;
+renaming the primary to someone else clears that row's account link, renaming
+them to someone already on the lineup is refused (`conflict`), and clearing the
+primary's name removes their row. Setting a primary on a lineup that has no
+row for them (after a clear, or a rename from a combined label) adds their row
+first; a flat-only session stays flat. Both
+lineup tools take `dryRun`, run under the same Session lock as account linking,
+write one AuditLog row in the same transaction (`MCP_CREATE_SESSION_SPEAKER`,
+`MCP_DELETE_SESSION_SPEAKER`), and start their errors with `not_found`,
+`invalid_input`, `conflict`, or `internal_error`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
 `update_track` (by `trackId`: icon token, marketing description, order, and

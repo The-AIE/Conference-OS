@@ -4,20 +4,16 @@
  */
 
 /**
- * #116: Event visibility (PUBLIC | PRIVATE) and optional shared access password.
- *
- * - PUBLIC / null → listed, crawlable, no gate (today's behavior).
- * - PRIVATE + no password → unlisted but reachable by link.
- * - PRIVATE + password hash → gate public event pages; correct password issues
- *   a short-lived HMAC-signed httpOnly cookie scoped to the event slug.
- *
- * Password hashing uses bcryptjs (same as API keys). Cookie signing matches
- * the repo HMAC pattern (createHmac sha256 + base64url + timingSafeEqual).
+ * Password primitives only; public-event-access.ts also checks publication and staff access.
+ * Password-protected events use bcrypt hashes and
+ * short-lived event-slug-scoped httpOnly cookies signed with HMAC-SHA256, base64url encoding, and
+ * timing-safe verification.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { resolveSigningSecret } from '@/lib/hmac-signing-secret';
+import { checkRateLimitPreset, _resetRateLimitForTests } from '@/lib/rate-limit';
 
 /** Cookie Max-Age / token TTL: 24 hours (short-lived unlock). */
 const EVENT_ACCESS_COOKIE_MAX_AGE_SEC = 60 * 60 * 24;
@@ -29,7 +25,6 @@ const EVENT_ACCESS_BCRYPT_ROUNDS = 10;
 
 /** Password attempt rate limit: max attempts per window per key. */
 export const EVENT_ACCESS_RATE_LIMIT_MAX = 10;
-const EVENT_ACCESS_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 export type EventVisibilityValue = 'PUBLIC' | 'PRIVATE' | null | undefined;
 
@@ -47,20 +42,26 @@ function accessSecret(env: EventAccessCookieEnv = process.env): string {
   return resolveSigningSecret(
     ['EVENT_ACCESS_SECRET', 'NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'],
     'event-access-dev-only',
-    env
+    env,
+    env.NODE_ENV === 'development'
   );
 }
 
-function signBody(body: string, env: EventAccessCookieEnv = process.env): string {
-  return createHmac('sha256', accessSecret(env)).update(body).digest('base64url');
+function passwordSigningKey(hash: string, env: EventAccessCookieEnv): string {
+  // Rotation changes the signing key, never exposing the hash.
+  return createHmac('sha256', accessSecret(env)).update(hash).digest('base64url');
+}
+function signBody(body: string, hash: string, env: EventAccessCookieEnv): string {
+  return createHmac('sha256', passwordSigningKey(hash, env)).update(body).digest('base64url');
 }
 
 function verifySig(
   body: string,
   sig: string,
+  hash: string,
   env: EventAccessCookieEnv = process.env
 ): boolean {
-  const expected = signBody(body, env);
+  const expected = signBody(body, hash, env);
   try {
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
@@ -69,6 +70,32 @@ function verifySig(
   } catch {
     return false;
   }
+}
+
+export function isEventAccessPath(pathname: string, eventSlug: string): boolean {
+  return pathname === `/events/${eventSlug}/access` || pathname === `/events/${eventSlug}/access/`;
+}
+
+// Exact bearer routes and the token checks their handlers already perform (#528).
+export const EVENT_CAPABILITY_ROUTES = [
+  ['/events/[^/]+/register/group', '(public)/events/[eventSlug]/register/group/page.tsx', 'prisma.groupOrder.findFirst'],
+  ['/events/[^/]+/reviewer', '(public)/events/[eventSlug]/reviewer/page.tsx', 'getEventCfpReviewerAccess'],
+  ['/events/[^/]+/invite/([^/]+)', '(public)/events/[eventSlug]/invite/[claimToken]/page.tsx', 'prisma.invitee.findUnique'],
+  ['/events/[^/]+/sponsor-claim/([^/]+)', '(public)/events/[eventSlug]/sponsor-claim/[claimToken]/page.tsx', 'findCompTicketByClaimToken'],
+  ['/events/[^/]+/reviewer-invite/([^/]+)', '(public)/events/[eventSlug]/reviewer-invite/[token]/page.tsx', 'verifyCfpReviewerInviteToken'],
+  ['/events/[^/]+/register/group/claim/([^/]+)', '(public)/events/[eventSlug]/register/group/claim/[claimToken]/page.tsx', 'prisma.groupSeat.findUnique'],
+  ['/events/[^/]+/media/resources/([^/]+)', '(public)/events/[eventSlug]/media/resources/[accessToken]/page.tsx', 'resolveMediaResourcesAccess'],
+  ['/api/events/[^/]+/media/resources/([^/]+)/download', 'api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts', 'resolveMediaResourcesAccess'],
+  ['/events/[^/]+/connect/([^/]+)', '(public)/events/[eventSlug]/connect/[token]/page.tsx', 'resolveDirectoryConnectToken'],
+  ['/embed/([^/]+)/schedule', '(embed)/embed/[token]/schedule/page.tsx', 'prisma.embedConfig.findUnique'],
+  ['/reports/([^/]+)', '(public)/reports/[token]/page.tsx', 'prisma.promoterReport.findUnique'],
+] as const;
+export function eventCapabilityRoute(pathname: string) {
+  return EVENT_CAPABILITY_ROUTES.find(([pattern]) => new RegExp(`^${pattern}/?$`).test(pathname));
+}
+export function eventTicketPath(pathname: string, slug: string): string | null {
+  const path = pathname.startsWith(`/events/${slug}/`) ? pathname.slice(`/events/${slug}/`.length).replace(/\/$/, '') : '';
+  return /^(confirmation|verify(?:\/email)?|register\/transfer(?:\/[A-Za-z0-9_-]{43})?)$/.test(path) ? path : null;
 }
 
 /** True when the event is PRIVATE (explicit). Null/PUBLIC = not private. */
@@ -109,12 +136,7 @@ export const PUBLICLY_LISTED_VISIBILITY_WHERE = {
   OR: [{ visibility: null }, { visibility: 'PUBLIC' as const }],
 };
 
-/** httpOnly cookie name scoped per event slug. */
-export function eventAccessCookieName(eventSlug: string): string {
-  // Slugs are [a-z0-9-]; keep cookie name conservative for browsers.
-  const safe = eventSlug.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
-  return `cos_evt_access_${safe}`;
-}
+export { eventAccessCookieName } from '@/lib/event-access/cookie';
 
 /**
  * Cookie options for an unlock scoped by cookie *name* (per event slug).
@@ -163,6 +185,7 @@ export async function verifyEventAccessPassword(
 /** Issue a short-lived signed unlock token for one event slug. */
 export function issueEventAccessToken(
   eventSlug: string,
+  passwordHash: string,
   now = Date.now(),
   env: EventAccessCookieEnv = process.env
 ): string {
@@ -172,7 +195,7 @@ export function issueEventAccessToken(
     kind: 'event_access',
   };
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = signBody(body, env);
+  const sig = signBody(body, passwordHash, env);
   return `${body}.${sig}`;
 }
 
@@ -183,6 +206,7 @@ export function issueEventAccessToken(
 export function verifyEventAccessToken(
   token: string,
   expectedSlug: string,
+  passwordHash: string,
   now = Date.now(),
   env: EventAccessCookieEnv = process.env
 ): EventAccessCookiePayload | null {
@@ -191,7 +215,7 @@ export function verifyEventAccessToken(
   if (parts.length !== 2) return null;
   const [body, sig] = parts;
   if (!body || !sig) return null;
-  if (!verifySig(body, sig, env)) return null;
+  if (!verifySig(body, sig, passwordHash, env)) return null;
   try {
     const parsed = JSON.parse(
       Buffer.from(body, 'base64url').toString('utf8')
@@ -216,51 +240,22 @@ export function verifyEventAccessToken(
 export function hasValidEventAccessCookie(
   token: string | undefined | null,
   eventSlug: string,
+  passwordHash: string,
   now = Date.now(),
   env: EventAccessCookieEnv = process.env
 ): boolean {
   if (!token) return false;
-  return verifyEventAccessToken(token, eventSlug, now, env) !== null;
+  return verifyEventAccessToken(token, eventSlug, passwordHash, now, env) !== null;
 }
 
-// ── Rate limiting (in-memory; soft layer on serverless) ──────────────
-
-const passwordAttempts = new Map<string, number[]>();
-
-/**
- * Record a password attempt and return whether it is allowed.
- * Call only for wrong-password or every attempt (prefer every attempt).
- */
-export function checkEventAccessRateLimit(
-  key: string,
-  now = Date.now()
-): { allowed: boolean; remaining: number } {
-  const windowStart = now - EVENT_ACCESS_RATE_LIMIT_WINDOW_MS;
-  const recent = (passwordAttempts.get(key) || []).filter((t) => t > windowStart);
-  if (recent.length >= EVENT_ACCESS_RATE_LIMIT_MAX) {
-    passwordAttempts.set(key, recent);
-    return { allowed: false, remaining: 0 };
-  }
-  recent.push(now);
-  passwordAttempts.set(key, recent);
-
-  if (passwordAttempts.size > 5000) {
-    for (const [k, v] of passwordAttempts) {
-      const live = v.filter((t) => t > windowStart);
-      if (live.length === 0) passwordAttempts.delete(k);
-      else passwordAttempts.set(k, live);
-    }
-  }
-
-  return {
-    allowed: true,
-    remaining: Math.max(0, EVENT_ACCESS_RATE_LIMIT_MAX - recent.length),
-  };
+/** Shared preset; production defaults to durable event/address buckets across instances. */
+export async function checkEventAccessRateLimit(key: string, now = Date.now()) {
+  return checkRateLimitPreset('event-access', key, 'eventPassword', now);
 }
 
-/** Test-only: clear the in-memory rate-limit map. */
+/** Test-only: reset the shared limiter. */
 export function _resetEventAccessRateLimitForTests(): void {
-  passwordAttempts.clear();
+  _resetRateLimitForTests();
 }
 
 /**
@@ -301,7 +296,7 @@ export function evaluateEventAccessGate(input: {
     return { allowed: true, reason: 'access_path' };
   }
 
-  if (hasValidEventAccessCookie(cookieToken, eventSlug, now, env)) {
+  if (hasValidEventAccessCookie(cookieToken, eventSlug, accessPasswordHash!, now, env)) {
     return { allowed: true, reason: 'cookie' };
   }
 

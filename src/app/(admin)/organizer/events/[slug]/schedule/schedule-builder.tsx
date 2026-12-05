@@ -34,7 +34,7 @@ import {
   SessionSignupsPanel,
   type OrganizerSessionSignupSummary,
 } from './components/session-signups-panel';
-import type { AcceptedTalk, ScheduleSession } from './schedule-types';
+import type { AcceptedTalk, CoSpeakersPayload, ScheduleSession } from './schedule-types';
 import { modalWorkshopMaterials } from './workshop-materials-state';
 import {
   resizeEndTime,
@@ -84,7 +84,7 @@ interface ScheduleBuilderProps {
   trackPopularity: ScheduleTrackPopularity;
   allSessions: SessionWithRelations[];
   acceptedTalks: AcceptedTalk[];
-  /** #138 session sign-up rosters (loaded server-side). */
+  /** Pass session-signup roster summaries loaded on the server. */
   signupSummaries?: OrganizerSessionSignupSummary[];
 }
 
@@ -183,7 +183,7 @@ export default function ScheduleBuilder({
   );
 
   // Handle session operations
-  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => {
+  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'> & CoSpeakersPayload) => {
     try {
       const newSession = await createSession(event.id, data);
       setSessions((current) => [
@@ -213,7 +213,8 @@ export default function ScheduleBuilder({
 
   const handleUpdateSession = async (
     sessionId: string,
-    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>>
+    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>> &
+      CoSpeakersPayload
   ) => {
     try {
       const updated = await updateSession(event.id, sessionId, data);
@@ -955,17 +956,16 @@ export default function ScheduleBuilder({
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
         onDelete={requestSessionDeletion}
-        // #2001 round 3: the link status reads the session list, and a Link or
-        // Unlink updates only that list. Replacing `sessionModal.session` here
-        // would re-run the modal's init effect and discard unsaved edits.
+        // Update link status only in the builder's session list. Replacing sessionModal.session would
+        // reinitialize the form and discard unsaved edits.
         speakerClerkUserId={modalSpeakerAccountId(sessions, sessionModal.session)}
         onSpeakerAccountLinkChange={(sessionId, clerkUserId) => {
           setSessions((prev) =>
             prev.map((s) => withSpeakerAccountLink(s, sessionId, clerkUserId))
           );
         }}
-        // #2001: the materials editor reads the session list, and adding or
-        // removing a material updates only that list, for the same reason.
+        // Update workshop materials only in the session list so material changes preserve the modal's
+        // unsaved form draft.
         workshopMaterials={modalWorkshopMaterials(sessions, sessionModal.session)}
         onWorkshopMaterialsChange={(sessionId, materials) => {
           setSessions((prev) =>

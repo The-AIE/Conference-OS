@@ -42,12 +42,8 @@ export default async function MediaApplicationPage({ params }: ApplyPageProps) {
     notFound();
   }
 
-  // actions.ts's assertNotDemoEventBySlug() categorically rejects
-  // submission for a demo event outside the form's normal validation-error
-  // flow — an applicant could previously fill out the entire form only to
-  // hit a generic failure on submit. Show an explicit read-only notice
-  // instead of the live form for a demo event (#791 round 2 MEDIUM
-  // finding).
+  // Show a read-only notice for demo events because assertNotDemoEventBySlug() rejects their
+  // submissions. Avoid letting applicants complete a form that cannot be submitted.
   if (event.demoMode) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-950 dark:to-slate-900 py-12 px-4 sm:px-6 lg:px-8">

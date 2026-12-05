@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { buildIntegrationCatalog } from "@/lib/integrations/catalog";
 import {
@@ -22,18 +22,18 @@ interface IntegrationsPageProps {
 }
 
 /**
- * Per-event integrations inventory (#730). Platform admin only — not in the
- * organizer Operations sidebar. Entry point: Site Admin → Integrations.
- * Per-event Slack/Discord/ESP settings stay under Settings / ESP; this page
- * is the admin inventory + non-secret config toggles for the event.
+ * Keep the per-event integration inventory and non-secret toggles platform-admin only:
+ * phase-1 requireEventPermission delegates to requireAdmin. The Site Admin navigation link
+ * does not grant access. Event Slack, Discord, and ESP configuration remains on its dedicated
+ * settings surfaces.
  */
 export default async function IntegrationsPage({
   params,
 }: IntegrationsPageProps) {
   const { slug } = await params;
-  // Fail closed for non-admins (including EventMember organizers and demo
-  // preview). Mutations already use requireAdmin in actions.ts.
-  await requireAdmin();
+  // Fail closed for non-admins (including EventMember organizers and demo preview).
+  // Mutations authorize through resolveEventForAdmin.
+  await requireEventPermission("event:manage", { eventSlug: slug });
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -73,10 +73,8 @@ export default async function IntegrationsPage({
     },
   });
 
-  // `EventIntegration.integrationId` is an unconstrained DB string —
-  // `buildKeyedMap()` (not a `{}` literal + bracket-assignment loop) is
-  // required here to stay safe against a `"__proto__"`-shaped one; see its
-  // own doc comment for the full reasoning (PR #1012, rounds 2-3).
+  // Use buildKeyedMap for unconstrained integration IDs so __proto__ becomes data instead of invoking
+  // an object prototype setter.
   const enabledMap: Record<string, boolean> = buildKeyedMap(
     event.integrations,
     (row) => row.integrationId,

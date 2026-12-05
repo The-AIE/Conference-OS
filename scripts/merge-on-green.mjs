@@ -350,16 +350,71 @@ export const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
 // from the collaborators permission endpoint at merge time.
 export const MERGEABLE_AUTHOR_PERMISSIONS = new Set(["admin", "maintain", "write"]);
 
-// Installed apps that open pull requests here. `user.type: "Bot"` alone is not
-// enough: any app installed on the repository can open a same-repository pull
-// request, including one that acts on outsiders' issues or comments.
+// The owner's own agent apps. Owner direction (2026-11-12): unattended merges
+// are for the owner's agents working on issues the owner filed; anyone else's
+// pull request, including another installed app (Dependabot, Devin, any other
+// integration), an org member, or a collaborator, is merged by a person.
+// `user.type: "Bot"` alone is not enough: any app installed on the repository
+// can open a same-repository pull request, including one that acts on
+// outsiders' issues or comments.
 export const TRUSTED_BOT_LOGINS = new Set([
-  "dependabot[bot]",
-  "devin-ai-integration[bot]",
   "cos-agent-lanes[bot]",
   "aie-agent-lanes-grok[bot]",
   "aie-agent-lanes-mini[bot]",
 ]);
+
+// Closing keywords GitHub recognizes, plus `Refs`, followed by a same-repository
+// issue number. A cross-repository reference (`owner/repo#12`) never counts.
+const LINKED_ISSUE_PATTERN =
+  /(?:^|[^\w/#-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s*:?\s+#(\d+)\b/gi;
+
+// Upper bound on linked issues read per pull request, so a body listing
+// hundreds of numbers cannot spend the token's quota.
+export const MAX_LINKED_ISSUES = 10;
+
+/**
+ * Issue numbers a pull request body links with Closes/Fixes/Resolves/Refs.
+ * @param {string | null | undefined} body
+ * @returns {number[]}
+ */
+export function linkedIssueNumbers(body) {
+  if (typeof body !== "string" || !body) return [];
+  const numbers = [];
+  for (const match of body.matchAll(LINKED_ISSUE_PATTERN)) {
+    const number = Number(match[1]);
+    if (Number.isSafeInteger(number) && number > 0 && !numbers.includes(number)) {
+      numbers.push(number);
+    }
+    if (numbers.length >= MAX_LINKED_ISSUES) break;
+  }
+  return numbers;
+}
+
+/**
+ * Block unless the pull request links an issue the owner opened.
+ * `linkedIssues` is null when the issues could not be read.
+ *
+ * @param {Array<{ number: number, author: string | null, isPullRequest: boolean }> | null} linkedIssues
+ * @param {string | null} ownerLogin
+ */
+export function ownerIssueGate(linkedIssues, ownerLogin) {
+  const owner = normalize(ownerLogin);
+  if (!owner) {
+    return block("owner login could not be read; linked issues cannot be checked");
+  }
+  if (!Array.isArray(linkedIssues)) {
+    return block("linked issues could not be read");
+  }
+  const owned = linkedIssues.filter(
+    (issue) => issue && issue.isPullRequest !== true && normalize(issue.author) === owner
+  );
+  if (owned.length === 0) {
+    return block(
+      `not linked to an issue ${owner} opened (Closes/Fixes/Resolves/Refs #N in the body); merged by hand`
+    );
+  }
+  return null;
+}
 
 // Public-repository boundary (#2238). Returns a block, or null when the head
 // lives in this repository and its author may have it merged unattended.
@@ -370,7 +425,7 @@ export const TRUSTED_BOT_LOGINS = new Set([
 export function authorGate(
   pullRequest,
   authorPermission = null,
-  { requirePermission = true } = {}
+  { requirePermission = true, ownerLogin = null } = {}
 ) {
   const baseRepository = normalize(pullRequest?.base?.repo?.full_name);
   const headRepository = normalize(pullRequest?.head?.repo?.full_name);
@@ -399,6 +454,15 @@ export function authorGate(
   if (!TRUSTED_AUTHOR_ASSOCIATIONS.has(association)) {
     return block(
       `author ${login || "unknown"} (${association || "no association"}) is not an owner, member, collaborator, or trusted app`
+    );
+  }
+  const owner = normalize(ownerLogin);
+  if (!owner) {
+    return block("owner login could not be read; a person's pull request cannot be matched to the owner");
+  }
+  if (login !== owner) {
+    return block(
+      `author ${login || "unknown"} is not the owner (${owner}) or one of the owner's agent apps; merged by hand`
     );
   }
   if (!requirePermission) return null;
@@ -452,6 +516,11 @@ export function decideMerge({
   // The PR author's repository role (`admin`, `maintain`, `write`, ...), read
   // from repos/{repo}/collaborators/{login}/permission. Ignored for apps.
   authorPermission = null,
+  // The owner's GitHub login (OWNER_LOGIN in pr-review-evidence.yml).
+  ownerLogin = null,
+  // Issues the body links (linkedIssueNumbers), each with its author and
+  // whether it is really a pull request. `null` means they could not be read.
+  linkedIssues = null,
 }) {
   const headSha = normalize(pullRequest?.head?.sha);
   if (!FULL_SHA_PATTERN.test(headSha)) {
@@ -463,8 +532,11 @@ export function decideMerge({
     return block(`does not target ${baseRef}`);
   }
 
-  const authorBlock = authorGate(pullRequest, authorPermission);
+  const authorBlock = authorGate(pullRequest, authorPermission, { ownerLogin });
   if (authorBlock) return authorBlock;
+
+  const issueBlock = ownerIssueGate(linkedIssues, ownerLogin);
+  if (issueBlock) return issueBlock;
 
   if (!classification) {
     return block("risk could not be recomputed from the changed files");
@@ -488,7 +560,7 @@ export function decideMerge({
     workflowMajorBumps.length > 0 ||
     classification.majorBump === true;
   const labels = labelNames(pullRequest);
-  // The owner is out of the review loop (Gibson D-014, 2026-10-08): no
+  // The owner is out of the review loop: no
   // recomputed risk class requires owner authorization. Schema heads merge on
   // provider evidence with the `schema` capability, Tier-C and major bumps on
   // `tier-c-delegated`; the former ownerRequired / tierCSensitive flags and
@@ -501,7 +573,7 @@ export function decideMerge({
       );
     }
   } else {
-    // D-014: schema heads need provider evidence with the `schema` capability;
+    // Current policy: schema heads need provider evidence with the `schema` capability;
     // Tier-C heads, the former sensitive carve-outs included, need
     // `tier-c-delegated`. The owner-gate-* labels still name the class.
     if (classification.schema === true) {
@@ -959,6 +1031,17 @@ async function main(argv) {
   const candidates =
     args.limit && args.limit > 0 ? queue.slice(0, args.limit) : queue;
 
+  // Read once. A missing or unparseable OWNER_LOGIN leaves this null, and
+  // every person-authored or issue-linked decision then blocks.
+  let ownerLogin = null;
+  try {
+    ownerLogin = ownerLoginFromRequiredCheckWorkflow(
+      await readFile(fileURLToPath(REQUIRED_CHECK_WORKFLOW_PATH), "utf8")
+    );
+  } catch {
+    ownerLogin = null;
+  }
+
   for (const candidate of candidates) {
     // One unreadable pull request (rate limit, transient 5xx, deleted between
     // the list and the read) must not cost the rest of the queue its sweep.
@@ -973,18 +1056,32 @@ async function main(argv) {
     let workflowMajorBumps;
     let evidence;
     let authorPermission = null;
+    let linkedIssues = null;
     try {
       // The list endpoint omits `mergeable`; re-read each PR individually.
       pullRequest = await ghJson(`repos/${args.repo}/pulls/${candidate.number}`);
       // Forks and outsiders stop here, before any other request. On a public
       // repository anyone can open pull requests to spend this token's quota.
-      let earlyBlock = authorGate(pullRequest, null, { requirePermission: false });
+      let earlyBlock = authorGate(pullRequest, null, { requirePermission: false, ownerLogin });
       if (!earlyBlock && pullRequest?.user?.type !== "Bot") {
         const permission = await ghJson(
           `repos/${args.repo}/collaborators/${encodeURIComponent(pullRequest.user.login)}/permission`
         ).catch(() => null);
         authorPermission = permission?.permission ?? null;
-        earlyBlock = authorGate(pullRequest, authorPermission);
+        earlyBlock = authorGate(pullRequest, authorPermission, { ownerLogin });
+      }
+      if (!earlyBlock) {
+        linkedIssues = await Promise.all(
+          linkedIssueNumbers(pullRequest?.body).map(async (number) => {
+            const issue = await ghJson(`repos/${args.repo}/issues/${number}`);
+            return {
+              number,
+              author: issue?.user?.login ?? null,
+              isPullRequest: Boolean(issue?.pull_request),
+            };
+          })
+        ).catch(() => null);
+        earlyBlock = ownerIssueGate(linkedIssues, ownerLogin);
       }
       if (earlyBlock) {
         process.stdout.write(
@@ -1069,6 +1166,8 @@ async function main(argv) {
       workflowMajorBumps,
       evidence,
       authorPermission,
+      ownerLogin,
+      linkedIssues,
     };
     const decision = decideMerge(decisionInputs);
     const ignoringStaleDecision = decideMerge({

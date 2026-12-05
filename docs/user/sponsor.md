@@ -34,10 +34,11 @@ The portal can include:
 - company profile and public virtual booth content;
 - offers and booth assets;
 - physical booth selection when inventory is published;
-- complimentary-pass claim links and remaining allotment;
-- captured leads and consented attendee-list access when enabled;
-- for community partners, your community discount code and your partner page
-  link, which applies the code automatically for anyone who registers from it.
+- complimentary-pass claim links, remaining allotment, and venue check-in status;
+- a community discount code when the organizer links or creates one for the
+  partner, plus your partner page link, which applies the code automatically
+  for anyone who registers from it;
+- captured leads and consented attendee-list access when enabled.
 
 Availability varies by sponsorship level and event configuration.
 

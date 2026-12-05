@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 
@@ -16,7 +16,7 @@ export async function updateCfpConfig(
     scholarshipOpen: boolean;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const updated = await prisma.event.update({
     where: { id: eventId },
@@ -40,7 +40,7 @@ export async function createTrack(
     roomId: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const track = await prisma.track.create({
     data: {
@@ -70,7 +70,7 @@ export async function updateTrack(
     roomId: string | null;
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "track", id: trackId });
 
   const track = await prisma.track.update({
     where: { id: trackId },
@@ -83,7 +83,7 @@ export async function updateTrack(
 }
 
 export async function deleteTrack(trackId: string) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "track", id: trackId });
 
   const track = await prisma.track.delete({
     where: { id: trackId },
@@ -105,7 +105,7 @@ export async function updatePolicies(
     accessibilityPolicy: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const updated = await prisma.event.update({
     where: { id: eventId },
@@ -132,7 +132,7 @@ export async function createCustomPolicy(
     displayOrder: number;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const policy = await prisma.eventPolicy.create({
     data: {
@@ -162,7 +162,7 @@ export async function updateCustomPolicy(
     displayOrder: number;
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "policy", id: policyId });
 
   const policy = await prisma.eventPolicy.update({
     where: { id: policyId },
@@ -175,7 +175,7 @@ export async function updateCustomPolicy(
 }
 
 export async function deleteCustomPolicy(policyId: string) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "policy", id: policyId });
 
   const policy = await prisma.eventPolicy.delete({
     where: { id: policyId },
@@ -185,8 +185,3 @@ export async function deleteCustomPolicy(policyId: string) {
   revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
   return policy;
 }
-
-/**
- * @deprecated (#658) ESP binding is deployment-wide on SiteIntegrationSettings.
- * Rejects writes so stale clients cannot mutate deprecated Event columns.
- */

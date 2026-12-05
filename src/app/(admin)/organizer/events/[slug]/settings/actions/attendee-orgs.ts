@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
@@ -25,7 +25,7 @@ export async function createAttendeeOrganization(
   eventId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -71,7 +71,7 @@ export async function updateAttendeeOrganization(
   orgId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -111,7 +111,7 @@ export async function deleteAttendeeOrganization(
   eventId: string,
   orgId: string
 ): Promise<void> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -138,7 +138,7 @@ export async function reorderAttendeeOrganizations(
   eventId: string,
   orderedIds: string[]
 ): Promise<void> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -155,12 +155,8 @@ export async function reorderAttendeeOrganizations(
     select: { id: true },
   });
   const existingIds = new Set(existing.map((r) => r.id));
-  // #322 round-1 fix (Codex MEDIUM): the length + membership checks alone
-  // let a forged payload like [A, A] (missing B) sneak through when the
-  // event has exactly {A, B} — same length, every id is a member — and
-  // double-update A while leaving B's displayOrder stale/desynced. Require
-  // orderedIds to also be internally unique (an exact-set match, not just a
-  // same-size/all-members match).
+  // Require an exact set of unique IDs before reordering. Length and membership alone would accept
+  // duplicates that update one item twice while leaving another's order stale.
   const uniqueOrderedIds = new Set(orderedIds);
   if (
     orderedIds.length !== existingIds.size ||

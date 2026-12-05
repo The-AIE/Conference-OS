@@ -47,7 +47,8 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/resend', () => ({
+vi.mock('@/lib/resend', async (importOriginal) => ({
+  ...(await importOriginal()),
   sendEmail: mocks.sendEmail,
 }));
 

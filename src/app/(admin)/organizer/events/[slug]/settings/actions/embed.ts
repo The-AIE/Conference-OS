@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { generateEmbedToken, normalizeCidrList, normalizeDomainList, toEmbedConfigDto, type EmbedConfigDto } from "@/lib/embed-config";
@@ -12,7 +12,7 @@ import { generateEmbedToken, normalizeCidrList, normalizeDomainList, toEmbedConf
 export async function listEmbedConfigs(
   eventId: string,
 ): Promise<EmbedConfigDto[]> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
   const configs = await prisma.embedConfig.findMany({
     where: { eventId },
     orderBy: { createdAt: 'desc' },
@@ -31,7 +31,7 @@ export async function createEmbedConfig(
   | { success: true; config: EmbedConfigDto }
   | { success: false; error: string }
 > {
-  const userId = await requireAdmin();
+  const userId = await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -77,7 +77,7 @@ export async function updateEmbedConfig(
   | { success: true; config: EmbedConfigDto }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "embed", id: embedId });
 
   const existing = await prisma.embedConfig.findUnique({
     where: { id: embedId },
@@ -118,7 +118,7 @@ export async function updateEmbedConfig(
 export async function deleteEmbedConfig(
   embedId: string,
 ): Promise<{ success: true } | { success: false; error: string }> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "embed", id: embedId });
 
   const existing = await prisma.embedConfig.findUnique({
     where: { id: embedId },
@@ -137,7 +137,7 @@ export async function rotateEmbedToken(
   | { success: true; config: EmbedConfigDto }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "embed", id: embedId });
 
   const existing = await prisma.embedConfig.findUnique({
     where: { id: embedId },
@@ -153,7 +153,3 @@ export async function rotateEmbedToken(
   revalidatePath(`/organizer/events/${existing.event.slug}/settings`);
   return { success: true, config: toEmbedConfigDto(config) };
 }
-
-// ---------------------------------------------------------------------------
-// #1062: "Convince Your Boss" justification letter configuration
-// ---------------------------------------------------------------------------

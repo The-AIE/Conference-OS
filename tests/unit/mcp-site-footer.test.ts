@@ -158,14 +158,14 @@ function column(label: string, links: Array<Record<string, unknown>>) {
 
 const VALID_COLUMNS = [
   column('Conference', [
-    { label: 'Meetups', href: 'https://allthingsai.org/meetups', external: false },
+    { label: 'Meetups', href: 'https://example.org/meetups', external: false },
     { label: 'About', href: '/about', visible: false },
   ]),
   column('Connect', [
-    { label: 'Email', href: 'mailto:info@allthingsai.org' },
+    { label: 'Email', href: 'mailto:info@example.org' },
     {
       label: 'LinkedIn',
-      href: 'https://www.linkedin.com/company/all-things-ai-live/',
+      href: 'https://www.linkedin.com/company/example-conf/',
       external: true,
     },
   ]),
@@ -242,9 +242,10 @@ describe('site footer MCP registry (#2283)', () => {
     expect(write?.write).toBe(true);
     expect(write?.noEventTarget).toBe(true);
 
-    // System tier alone allows an event-scoped key. noEventTarget is what refuses it.
+    // System tier itself now rejects event-scoped keys, even without noEventTarget (#518).
     const systemOnly = authorizeToolCall('system', eventScopedCos, null);
-    expect(systemOnly.ok).toBe(true);
+    expect(systemOnly.ok).toBe(false);
+    if (!systemOnly.ok) expect(systemOnly.code).toBe(-32003);
     const refused = authorizeToolCall('system', eventScopedCos, 'evt_1', {
       noEventTarget: true,
     });
@@ -437,7 +438,7 @@ describe('update_site_footer (#2283)', () => {
     expect(result.columns[0]?.links.map((link) => link.label)).toEqual(['Meetups', 'About']);
     expect(result.columns[0]?.links[0]).toEqual(
       expect.objectContaining({
-        href: 'https://allthingsai.org/meetups',
+        href: 'https://example.org/meetups',
         external: false,
         visible: true,
       })

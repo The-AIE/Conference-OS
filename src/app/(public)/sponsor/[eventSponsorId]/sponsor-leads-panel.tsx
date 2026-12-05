@@ -4,8 +4,8 @@
  */
 
 /**
- * Sponsor-facing captured leads with side-by-side enrichment (#1250).
- * Data is pre-scoped server-side to this EventSponsor only.
+ * Display captured leads with side-by-side enrichment only after the server scopes them to this
+ * EventSponsor.
  */
 
 import Link from "next/link";

@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useSyncedState } from "@/lib/hooks/use-synced-state";
 import { toast } from "sonner";
 import type {
   CampaignIntent,
@@ -31,31 +32,40 @@ import {
   updateMetaCampaignStatus,
 } from "./actions";
 
-/** Matches the server-side launch/reactivation fallback exactly (#1684). */
+/** Keep the daily-budget default identical to the server's launch and reactivation fallback. */
 export const DEFAULT_DAILY_BUDGET = "25.00";
 import type {
   AssetSetRow,
   CampaignStatus,
   GeneratedAssetPackage,
+  GoogleAdsCampaignRow,
+  LinkedInCampaignRow,
+  MetaCampaignRow,
   PromotionsClientProps,
   ScheduleRow,
   TargetingRow,
 } from "./promotions-client-types";
+
+// Stable defaults for omitted campaign props: useSyncedState resets on a new
+// array identity, so a fresh `[]` per render would reset on every render.
+const NO_LINKEDIN_CAMPAIGNS: LinkedInCampaignRow[] = [];
+const NO_META_CAMPAIGNS: MetaCampaignRow[] = [];
+const NO_GOOGLE_ADS_CAMPAIGNS: GoogleAdsCampaignRow[] = [];
 
 export function usePromotionsController({
   event,
   adsToggles: initialAdsToggles,
   assetSets: initialSets,
   linkedInState: initialLinkedInState,
-  linkedInCampaigns: initialCampaigns = [],
+  linkedInCampaigns: initialLinkedInCampaigns = NO_LINKEDIN_CAMPAIGNS,
   linkedInFlash,
   linkedInMessage,
   metaState: initialMetaState,
-  metaCampaigns: initialMetaCampaigns = [],
+  metaCampaigns: initialMetaCampaigns = NO_META_CAMPAIGNS,
   metaFlash,
   metaMessage,
   googleAdsState: initialGoogleAdsState = null,
-  googleAdsCampaigns: initialGoogleCampaigns = [],
+  googleAdsCampaigns: initialGoogleCampaigns = NO_GOOGLE_ADS_CAMPAIGNS,
   googleAdsFlash,
   googleAdsMessage,
   attribution: initialAttribution,
@@ -63,48 +73,14 @@ export function usePromotionsController({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [assetSets, setAssetSets] = useState(initialSets);
-  const [adsToggles, setAdsToggles] = useState(initialAdsToggles);
-  const [linkedInState, setLinkedInState] = useState(initialLinkedInState);
-  const [linkedInCampaigns, setLinkedInCampaigns] = useState(initialCampaigns);
-  const [metaState, setMetaState] = useState(initialMetaState);
-  const [metaCampaigns, setMetaCampaigns] = useState(initialMetaCampaigns);
-  const [googleAdsState, setGoogleAdsState] = useState(initialGoogleAdsState);
-  const [googleAdsCampaigns, setGoogleAdsCampaigns] = useState(
-    initialGoogleCampaigns,
-  );
-  const [attribution, setAttribution] = useState(initialAttribution);
-
-  useEffect(() => {
-    setAdsToggles(initialAdsToggles);
-  }, [initialAdsToggles]);
-
-  useEffect(() => {
-    setAttribution(initialAttribution);
-  }, [initialAttribution]);
-
-  useEffect(() => {
-    setLinkedInState(initialLinkedInState);
-  }, [initialLinkedInState]);
-
-  useEffect(() => {
-    setLinkedInCampaigns(initialCampaigns);
-  }, [initialCampaigns]);
-
-  useEffect(() => {
-    setMetaState(initialMetaState);
-  }, [initialMetaState]);
-
-  useEffect(() => {
-    setMetaCampaigns(initialMetaCampaigns);
-  }, [initialMetaCampaigns]);
-
-  useEffect(() => {
-    setGoogleAdsState(initialGoogleAdsState);
-  }, [initialGoogleAdsState]);
-
-  useEffect(() => {
-    setGoogleAdsCampaigns(initialGoogleCampaigns);
-  }, [initialGoogleCampaigns]);
+  const [adsToggles, setAdsToggles] = useSyncedState(initialAdsToggles);
+  const linkedInState = initialLinkedInState;
+  const [linkedInCampaigns, setLinkedInCampaigns] = useSyncedState(initialLinkedInCampaigns);
+  const metaState = initialMetaState;
+  const [metaCampaigns, setMetaCampaigns] = useSyncedState(initialMetaCampaigns);
+  const googleAdsState = initialGoogleAdsState;
+  const [googleAdsCampaigns, setGoogleAdsCampaigns] = useSyncedState(initialGoogleCampaigns);
+  const attribution = initialAttribution;
 
   useEffect(() => {
     if (!linkedInFlash) return;
@@ -355,11 +331,8 @@ export function usePromotionsController({
     });
   };
 
-  // #1684: launching a paid campaign from a generated asset set. Restored
-  // after the #1688 refactor dropped the launch flow entirely (round-3
-  // review finding on #1690) — confirmation names the budget before the
-  // transition starts, and confirmedBudget must equal what the server
-  // resolves or the launch is rejected.
+  // Name the daily budget in a confirmation before launching a paid campaign. The server rejects
+  // confirmedBudget unless it matches the budget it resolves.
   const handleLaunchPaidCampaign = (
     channel: "meta" | "linkedin" | "google",
     assetSetId: string,
@@ -421,10 +394,8 @@ export function usePromotionsController({
     });
   };
 
-  // #1684: activating spend requires a per-launch confirmation naming the
-  // budget; the server compares confirmedBudget to the campaign row and
-  // rejects on mismatch, so this value must be what the operator saw.
-  // Fallback mirrors the server's ('25.00') exactly.
+  // Confirm the budget displayed by this client before activating spend. The server compares the
+  // returned amount only with the stored campaign budget, using 25.00 when that value is null.
   const confirmSpend = (
     dailyBudgetAmount: string | null | undefined,
     channelLabel: string,
@@ -624,9 +595,7 @@ export function usePromotionsController({
         ? "text-red-400"
         : "text-amber-300";
 
-  // Which channels can launch a paid campaign right now (#1684): the
-  // channel toggle is on AND the connection is live. Drives the launch
-  // buttons in PromotionAssetBrowser.
+  // Enable each launch button only when both its channel toggle and live connection permit launch.
   const launchChannels = {
     meta: Boolean(adsToggles.metaAdsEnabled && metaState?.connected),
     linkedin: Boolean(adsToggles.linkedInAdsEnabled && linkedInState?.connected),

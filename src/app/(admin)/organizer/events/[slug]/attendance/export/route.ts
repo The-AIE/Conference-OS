@@ -5,7 +5,7 @@
 
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   buildSessionRoster,
@@ -13,15 +13,15 @@ import {
 } from '@/lib/session-attendance-roster';
 
 /**
- * Session attendance roster CSV for reconciliation (#520).
- * GET /organizer/events/[slug]/attendance/export?sessionId=...
+ * Export a session attendance roster for reconciliation from GET
+ * /organizer/events/[slug]/attendance/export?sessionId=... .
  */
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: slug });
 
   const sessionId = request.nextUrl.searchParams.get('sessionId')?.trim();
   if (!sessionId) {

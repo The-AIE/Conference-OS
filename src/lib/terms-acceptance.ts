@@ -2,20 +2,15 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
- * #20 Terms of Service clickwrap — hard gate + durable acceptance snapshot.
- *
- * Public purchase paths must reject when termsAccepted is not strictly true,
- * then write a TermsAcceptance row in the same DB transaction as the
- * Registration so a partial failure never leaves a ticket without proof.
- *
- * Consent-evidence binding: forms submit the version token they rendered
- * (`termsDocumentUpdatedAt` = published doc ISO `updatedAt`; when the
- * published body interpolates `{{REFUND_DEADLINE}}` the token is
- * `<iso>|deadline=<label-or-none>`; otherwise the literal `"template"`).
- * Accept-time resolve rejects on mismatch so we never store text the
- * buyer did not see.
+ * Require termsAccepted to be strictly true on every public purchase and insert the immutable
+ * TermsAcceptance snapshot in the same transaction as Registration so no ticket exists without
+ * evidence. Bind acceptance to the exact version token rendered, including the published updatedAt
+ * and interpolated refund-deadline label when used, and reject stale tokens rather than storing
+ * text the buyer did not see.
  */
 
 import type { LegalDocType, Prisma } from '@prisma/client';
@@ -89,7 +84,7 @@ type TermsSnapshotClient = {
   };
   event?: {
     findUnique: (args: {
-      where: { id: string };
+      where: Prisma.EventWhereUniqueInput;
       select: { startDate: true; timezone: true };
     }) => Promise<{ startDate: Date; timezone: string } | null>;
   };
@@ -120,7 +115,7 @@ async function featuredEventDeadlineLabel(
 ): Promise<string | null> {
   if (!featuredEventId || !db.event?.findUnique) return null;
   const event = await db.event.findUnique({
-    where: { id: featuredEventId },
+    where: { id: featuredEventId, AND: [publicEventListingWhere()] },
     select: { startDate: true, timezone: true },
   });
   if (!event) return null;
@@ -174,14 +169,10 @@ async function loadTermsSnapshot(
             deadlineLabel
           ),
           documentUpdatedAt: doc.updatedAt,
-          // The snapshot embeds a deadline resolved from the featured event,
-          // so the version must bind that value too. Versioning on the
-          // document's updatedAt alone let the event move underneath an
-          // in-flight acceptance and store terms the buyer never saw (#1129).
-          // Bind the deadline ONLY when the body actually interpolates it.
-          // Appending it unconditionally made every published TERMS version
-          // move with the featured event, so a buyer could be rejected as
-          // stale while the text they read was byte-identical (#1129).
+          // Bind a terms snapshot version to the featured event refund-deadline label when and only when the
+          // published body interpolates that value, preventing an event move from storing terms the buyer
+          // never saw. Do not append the deadline for documents that omit it, because byte-identical terms
+          // must not become stale merely when the featured event moves.
           versionToken: doc.body.includes(REFUND_DEADLINE_TOKEN)
             ? `${doc.updatedAt.toISOString()}|deadline=${deadlineLabel ?? 'none'}`
             : doc.updatedAt.toISOString(),
@@ -239,12 +230,9 @@ export type CreateTermsAcceptanceInput = {
   ip?: string | null;
   userAgent?: string | null;
   /**
-   * Stripe Checkout Session id. Null at accept time: registration is created
-   * before checkout initiates a session (`/api/checkout`).
-   *
-   * TODO(#20 follow-up): optionally backfill stripeSessionId from the checkout
-   * flow if chargeback defense needs the session linked on this row. Do not
-   * wire that here — out of scope for the clickwrap lane.
+   * Stripe Checkout Session ID, null at acceptance because registration is created before
+   * /api/checkout starts the session. Backfilling from checkout for chargeback evidence remains
+   * optional future work; this clickwrap writer does not perform that backfill.
    */
   stripeSessionId?: string | null;
 };

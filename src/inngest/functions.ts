@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { expiredTicketHolds } from "./expired-ticket-holds";
 import { inngest } from "./client";
 import { organizerEmailNotifications } from './organizer-email-notifications';
 import { prisma } from "@/lib/db";
@@ -81,6 +82,7 @@ export const heartbeat = inngest.createFunction(
 );
 
 export const functions = [
+  expiredTicketHolds,
   organizerEmailNotifications,
   heartbeat,
   meetupMemberDailySync,
@@ -92,26 +94,26 @@ export const functions = [
   webinarRegistrantPush,
   webinarRegistrantReconcile,
   webinarRegistrantDailyReconcile,
-  // #1584 durable refund reconciliation sweep
+  // Reconcile refunds through the durable pending-refund sweep.
   pendingRefundReconcile,
   pendingRefundDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
-  // #1265 MCP authenticated tools/list synthetic probe
+  // Probe authenticated MCP tools/list to detect API outages.
   mcpSyntheticCheck,
-  // #879 support desk workflows
+  // Run inbound support, SLA, and idle-case workflows.
   supportCaseInboundWorkflows,
   supportSlaBreachCron,
   supportIdleCaseCron,
-  // #972 Production Hub due-date reminders
+  // Send task reminders for eligible due dates.
   projectTaskDueReminderCron,
-  // #1779 reminder-claim watchdog (exhausted-retry recovery)
+  // Recover reminder claims after exhausted delivery retries.
   projectTaskReminderWatchdogCron,
-  // #9 hotel booking-deadline reminders
+  // Scan hotel booking deadlines for attendee reminders.
   hotelDeadlineReminderCron,
-  // #1608 stale DataSubjectRequest PROCESSING watchdog
+  // Detect data-subject requests stuck in PROCESSING.
   dataSubjectRequestWatchdog,
-  // #1608 Finding 1 organizer broadcast delivery + stuck-SENDING watchdog
+  // Deliver organizer broadcasts and detect stalled SENDING runs.
   broadcastDelivery,
   broadcastChunkDelivery,
   broadcastStuckSendingReconcile,

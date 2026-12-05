@@ -5,8 +5,8 @@
  */
 
 /**
- * Production Hub Playbook (#973): create a project + milestones + tasks
- * from a ProjectTemplate in one transaction, anchored to the event start.
+ * Create a template-based project, milestones, and tasks in one transaction with dates anchored to
+ * the event start.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -17,10 +17,10 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
-  ATA_2027_EVENT_START,
-  ATA_2027_PLAYBOOK_ID,
-  ATA_2027_SOURCE_KEY,
-} from '@/lib/ata-2027-plan-import-core';
+  LEGACY_ORGANIZER_PLAN_EVENT_START,
+  LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID,
+  LEGACY_ORGANIZER_PLAN_SOURCE_KEY,
+} from '@/lib/organizer-plan-import-core';
 import {
   loadLiveFigureSnapshot,
   materializeEventPlan,
@@ -74,17 +74,16 @@ export async function createProjectFromPlaybookAction(
   input: CreateFromPlaybookInput
 ): Promise<ActionResult<{ id: string; taskCount: number; milestoneCount: number }>> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, slug: true, name: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
 
@@ -121,11 +120,11 @@ export async function createProjectFromPlaybookAction(
       return { success: false, error: parsed.error };
     }
 
-    // ATA 2027 keeps its key so projects already imported from that
-    // template (it now lives only in existing databases) stay guarded.
+    // This id is one legacy template that only exists in older databases.
+    // It keeps its source key so projects already imported from it stay guarded.
     const sourceKey =
-      template.id === ATA_2027_PLAYBOOK_ID
-        ? ATA_2027_SOURCE_KEY
+      template.id === LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID
+        ? LEGACY_ORGANIZER_PLAN_SOURCE_KEY
         : curatedPlanSourceKey(template.id);
     if (sourceKey) {
       const existingPlan = await prisma.eventPlan.findUnique({
@@ -144,8 +143,8 @@ export async function createProjectFromPlaybookAction(
     }
 
     const planAnchor =
-      template.id === ATA_2027_PLAYBOOK_ID
-        ? ATA_2027_EVENT_START
+      template.id === LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID
+        ? LEGACY_ORGANIZER_PLAN_EVENT_START
         : event.startDate;
     const plan = buildAnchoredPlaybookPlan(parsed.items, planAnchor);
     if (!plan) {
@@ -353,13 +352,8 @@ export async function createProjectFromPlaybookAction(
 }
 
 /**
- * Save-as-template from an existing project (#1443, reverse direction).
- *
- * Derives portable T-offset template items from a project's current tasks +
- * milestones (relative to the event start date), validates them through the
- * same {@link parseProjectTemplateItems} guard the create path uses, and
- * persists a new `ProjectTemplate` that then appears in the New-from-Playbook
- * picker. Undated tasks are skipped and reported — never guessed.
+ * Derive portable date offsets from current tasks and milestones and validate them with the same
+ * parser used by template creation. Skip and report undated tasks rather than guessing their dates.
  */
 export async function saveProjectAsTemplateAction(
   slug: string,
@@ -376,18 +370,17 @@ export async function saveProjectAsTemplateAction(
   }>
 > {
   try {
+    // Template write is an organizer action; same gate as create-from-Playbook.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    // Template write is an organizer action; same gate as create-from-Playbook.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
 
@@ -514,17 +507,16 @@ export async function previewPlaybookAction(
   }>
 > {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:view');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const access = await requireEventMemberAction(event.id, 'tasks:view');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
 
     const template = await prisma.projectTemplate.findUnique({
@@ -596,7 +588,7 @@ export async function previewPlaybookAction(
   }
 }
 
-// ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
+// Require an explicit shift-or-keep choice before re-anchoring generated dates.
 
 export type ReanchorPreviewData = {
   eventStartDate: string;
@@ -772,13 +764,14 @@ async function computeReanchorProposal(
     }),
   ]);
 
-  // Mirror the anchor import used: an ATA-2027-imported project was pinned
-  // to the fixed ATA_2027_EVENT_START calendar date, not this event's own
-  // startDate, so comparing drift against event.startDate here would flag
-  // it as permanently drifted the moment the two differ.
+  // Mirror the anchor import used. A project from this legacy template
+  // (the id only exists in older databases) was pinned to
+  // LEGACY_ORGANIZER_PLAN_EVENT_START, not this event's own startDate, so
+  // comparing drift against event.startDate here would flag it as
+  // permanently drifted the moment the two differ.
   const reanchorEventStart =
-    project.templateId === ATA_2027_PLAYBOOK_ID
-      ? ATA_2027_EVENT_START
+    project.templateId === LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID
+      ? LEGACY_ORGANIZER_PLAN_EVENT_START
       : event.startDate;
   const proposal = buildReanchorProposal(
     parsed.items,
@@ -893,11 +886,11 @@ export async function applyPlaybookReanchorAction(
       }
       const { proposal, event, projectName, hasPlaybookProvenance, reanchorEventStart } =
         computed;
-      // reanchorEventStart is a Date only for the live-event-start case
-      // (non-ATA); an ATA project's fixed string anchor can never race
-      // with a concurrent event-date write, so this specific staleness
-      // check doesn't apply to it - the hash comparison below still fully
-      // covers a stale preview for every project.
+      // reanchorEventStart is a Date only for the live-event-start case.
+      // A legacy organizer-plan project's fixed string anchor can never race
+      // with a concurrent event-date write, so this staleness check does
+      // not apply to it. The hash comparison below still covers a stale
+      // preview for every project.
       const lockedDay = utcDayOf(locked.startDate);
       if (reanchorEventStart instanceof Date && lockedDay !== proposal.eventStartDay) {
         return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
@@ -935,9 +928,11 @@ export async function applyPlaybookReanchorAction(
           data: { dueAt: change.newDueAt },
         });
       }
-      // ATA-2027 projects stay pinned to their fixed anchor here too -
-      // writing event.startDate instead would make the next preview/apply
-      // cycle see permanent drift again (see computeReanchorProposal).
+      // Legacy organizer-plan projects stay pinned to their fixed anchor
+      // here too. This id is one legacy template that only exists in older
+      // databases. Writing event.startDate instead would make the next
+      // preview/apply cycle see permanent drift again
+      // (see computeReanchorProposal).
       const appliedAnchor = anchorUtcMidnight(reanchorEventStart) ?? event.startDate;
       await tx.project.update({
         where: { id: projectId },
@@ -945,8 +940,8 @@ export async function applyPlaybookReanchorAction(
       });
 
       // reanchorEventStart is a Date only when this project tracks the live
-      // event start; an ATA project's fixed anchor isn't "event start" and
-      // saying so would persist a false audit record.
+      // event start. A legacy organizer-plan project's fixed anchor is not
+      // the event start, and saying so would persist a false audit record.
       const anchorLabel = reanchorEventStart instanceof Date ? 'event start' : 'Playbook anchor';
       const recorded = await recordActivity(
         {

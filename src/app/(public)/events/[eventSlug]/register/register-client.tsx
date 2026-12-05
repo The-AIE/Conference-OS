@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useMemo, useState } from 'react';
+import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
+import { useState, useMemo } from 'react';
 import {
   discountCodeParamError,
   normalizeDiscountCodeParam,
@@ -17,7 +18,7 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import type { Event, TicketType, DiscountCode } from '@prisma/client';
+import type { EventStatus } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
@@ -48,6 +49,12 @@ import {
 } from '@/lib/ticket-tiers';
 import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
 
+type AppliedDiscount = {
+  id: string;
+  discountPercent: number | null;
+  discountAmount: number | null;
+};
+
 /**
  * Paid-checkout GET URL. Always includes registrationId and eventSlug so
  * first-time PENDING checkout-initiation still works without a token.
@@ -67,10 +74,29 @@ export function buildPaidCheckoutHref(
   return `/api/checkout?${qs.toString()}`;
 }
 
+export interface RegisterEventDTO {
+  id: string;
+  slug: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+  timezone: string;
+  status: EventStatus;
+}
+
+interface RegisterTicketDTO {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  quantity: number;
+  publishRemainingCount: boolean;
+}
+
 interface RegisterClientProps {
-  event: Event;
+  event: RegisterEventDTO;
   ticketTypes: Array<
-    TicketType & {
+    RegisterTicketDTO & {
       sold: number;
       held: number;
       remaining: number;
@@ -82,9 +108,8 @@ interface RegisterClientProps {
   totalCapacity: number;
   questions: PublicRegistrationQuestion[];
   /**
-   * #20: TERMS version this page loaded — published `updatedAt` ISO, or
-   * `"template"` for the in-repo fallback. Submitted with the clickwrap so
-   * accept-time can reject a stale tab.
+   * Submit the loaded TERMS updatedAt ISO value, or template for fallback terms, with clickwrap
+   * acceptance. The server uses it to reject a stale tab.
    */
   termsDocumentUpdatedAt: string;
 }
@@ -109,12 +134,12 @@ export default function RegisterClient({
     '';
   const [selectedTicketTypeId, setSelectedTicketTypeId] =
     useState<string>(defaultTicketId);
-  // #27: a partner page links here with ?code=…; prefill it and apply it once.
+  // A partner page links here with ?code=…; prefill it and apply it once.
   const [linkCode] = useState(() =>
     normalizeDiscountCodeParam(searchParams.get('code'))
   );
   const [discountCode, setDiscountCode] = useState(linkCode ?? '');
-  const [appliedDiscount, setAppliedDiscount] = useState<DiscountCode | null>(
+  const [appliedDiscount, setAppliedDiscount] = useState<AppliedDiscount | null>(
     null
   );
   const [firstName, setFirstName] = useState('');
@@ -122,12 +147,12 @@ export default function RegisterClient({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [smsConsent, setSmsConsent] = useState(false);
-  /** Sponsor data-sharing opt-in (#200) — unchecked by default. */
+  /** Keep optional sponsor data-sharing consent unchecked until explicitly selected. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
-  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  /** Keep optional community invitation consent unchecked until explicitly selected. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
-  /** #20: Terms of Service clickwrap — unchecked by default; required to register. */
+  /** Terms acceptance is required to register and starts unchecked. */
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'invoice'>('card');
   const [billingCompany, setBillingCompany] = useState('');
@@ -154,7 +179,7 @@ export default function RegisterClient({
   const capacityAvailability = getCapacityAvailabilityMessage({
     capacity: totalCapacity,
     occupied: registrationCount,
-    // #745: same closed predicate as hero label / ticket CTAs.
+    // Use the same registration-closed predicate as hero copy and ticket actions.
     registrationClosed: isEventRegistrationClosed({
       status: event.status,
       endDate: event.endDate,
@@ -164,8 +189,7 @@ export default function RegisterClient({
   const calculatePrice = useMemo(() => {
     if (!selectedTicketType) return 0;
 
-    // Shared rounding authority so this displayed price is exactly what the
-    // checkout will charge and the receipt will show (#1329).
+    // Use the shared rounding helper so the displayed price matches checkout and the receipt.
     return applyDiscountCents(selectedTicketType.price, appliedDiscount);
   }, [selectedTicketType, appliedDiscount]);
 
@@ -207,7 +231,7 @@ export default function RegisterClient({
 
   // #27: same validation path as typing the code; see the hook for the rules.
   const { pending: linkCodePending, release: releaseLinkCode } =
-    useLinkedDiscountCode<DiscountCode>({
+    useLinkedDiscountCode<AppliedDiscount>({
       linkCode,
       validate: (code) => validateDiscountCode({ eventId: event.id, code }),
       onApplied: setAppliedDiscount,
@@ -320,13 +344,13 @@ export default function RegisterClient({
       setError(result.error);
     } else if (result.data) {
       if (result.data.status === 'CONFIRMED') {
-        // Free ticket — no payment needed. Account holders get the karma
-        // community step (#1066), which skips itself when no actions are
-        // enabled; anonymous registrants go straight to confirmation.
+        // Free tickets proceed without payment. Signed-in registrants may visit the karma step, which skips
+        // itself when no actions are enabled; anonymous registrants go to confirmation.
         setSuccessMessage('Registration confirmed! Redirecting...');
         const confirmed = result.data;
         setTimeout(() => {
-          router.push(
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- confirmation capabilities require a fresh document
+          window.location.assign(
             postRegistrationPath({
               eventSlug: event.slug,
               confirmationToken: confirmed.confirmationToken ?? null,
@@ -841,7 +865,7 @@ export default function RegisterClient({
             <div className="space-y-4 rounded-lg border border-gray-200 p-4">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Billing details</h2>
-                <p className="text-sm text-gray-600">Your ticket is held until the invoice due date (30 days).</p>
+                <p className="text-sm text-gray-600">{UNPAID_ORDER_HOLD_NOTICE}</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>

@@ -3,22 +3,106 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { Resend } from 'resend';
+import { safeEmailFromName } from '@/lib/broadcasts';
 import { ERROR_CODES } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
 
 const log = createLogger('resend');
 
-export function isResendConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim());
+/** Side-effect-free default-sender readiness probe for bootstrap and public status. */
+export function isResendConfigured(env: {
+  [key: string]: string | undefined;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+} = process.env): boolean {
+  return Boolean(env.RESEND_API_KEY?.trim()) && isUsableSender(env.RESEND_FROM_EMAIL ?? "");
 }
 
 /** Default From, resolved at call time so tests and serverless env mutation apply. */
 export function resolveDefaultFrom(): string {
   return (
     process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS <noreply@conferenceos.app>'
+    'Conference OS <noreply@example.invalid>'
   );
+}
+
+/**
+ * One mailbox, no header-breaking characters. Deliberately strict: an unquoted
+ * RFC 5322 dot-atom local part (allowlisted `atext`, no empty or doubled
+ * dots) of at most 64 octets (RFC 5321 §4.5.3.1.1), ASCII hostname labels
+ * (use punycode for IDN), and a dotted domain.
+ */
+const MAX_LOCAL_PART_LENGTH = 64;
+const LOCAL_PART_PATTERN =
+  /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
+const DOMAIN_PATTERN =
+  /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;
+
+function cleanAddress(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 320) return undefined;
+  const at = trimmed.lastIndexOf('@');
+  if (at <= 0) return undefined;
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  return local.length <= MAX_LOCAL_PART_LENGTH &&
+    LOCAL_PART_PATTERN.test(local) &&
+    DOMAIN_PATTERN.test(domain)
+    ? trimmed
+    : undefined;
+}
+
+/** Split `Name <addr>` or a bare address into its parts. */
+function parseFrom(value: string): { name?: string; address?: string } {
+  const trimmed = value.trim();
+  const angled = /^([^<>]*)<([^<>]*)>\s*$/.exec(trimmed);
+  if (!angled) return { address: cleanAddress(trimmed) };
+  const name = safeEmailFromName(angled[1] ?? '');
+  return { name: name || undefined, address: cleanAddress(angled[2]) };
+}
+
+/** Syntax and reserved-domain check; operators must verify ownership with Resend. */
+export function isUsableSender(value: string): boolean {
+  const address = parseFrom(value).address;
+  return Boolean(address && !/[\r\n]/.test(value) &&
+    !/(?:\.(invalid|test|example|localhost)|(?:@|\.)example\.(com|net|org))$/i.test(address));
+}
+
+/** Lowercase validated sender domain for customer-facing Message-ID headers. */
+export function senderDomain(value: string): string | null {
+  return isUsableSender(value) ? parseFrom(value).address!.split('@').pop()!.toLowerCase() : null;
+}
+
+/**
+ * From header for organizer broadcasts and their test sends.
+ *
+ * Address: the event's Resend integration `fromEmail`, else the address in the
+ * deployment default (`RESEND_FROM_EMAIL`, else the code default).
+ * Display name: the integration `fromName`, else the event name, else the
+ * deployment default's own name.
+ *
+ * An unusable integration address falls through to the deployment default, and
+ * an unusable deployment default is returned unchanged so the provider reports
+ * the misconfiguration instead of this function inventing a sender.
+ */
+export function resolveBroadcastFrom(
+  eventName: string | null | undefined,
+  resendConfig?: Record<string, string> | null
+): string {
+  const fallback = resolveDefaultFrom();
+  const parsedFallback = parseFrom(fallback);
+
+  const address = cleanAddress(resendConfig?.fromEmail) ?? parsedFallback.address;
+  if (!address) return fallback;
+
+  const name =
+    safeEmailFromName(resendConfig?.fromName ?? '') ||
+    safeEmailFromName(eventName ?? '') ||
+    parsedFallback.name;
+
+  return name ? `"${name}" <${address}>` : address;
 }
 
 export async function sendEmail({
@@ -37,19 +121,17 @@ export async function sendEmail({
   html: string;
   text?: string;
   from?: string;
-  /** Optional Reply-To (#48 audience routing). Omitted when unset. */
+  /** Add the configured role-based Reply-To address when present. */
   replyTo?: string | string[];
-  /** #892 optional Cc list for support reply-all. */
+  /** Add optional Cc recipients for support reply-all messages. */
   cc?: string | string[];
-  /**
-   * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
-   * support-desk threading #878). Passed through to Resend as-is.
-   */
+  /** Pass custom RFC 5322 threading headers through to Resend unchanged. */
   headers?: Record<string, string>;
   idempotencyKey?: string;
 }) {
   const apiKey = process.env.RESEND_API_KEY?.trim();
-  if (!apiKey) {
+  const sender = from ?? resolveDefaultFrom();
+  if (!apiKey || !isUsableSender(sender)) {
     return {
       success: false as const,
       skipped: true as const,
@@ -79,12 +161,11 @@ export async function sendEmail({
     );
 
   try {
-    // Shared team-wide pacer (#1607). After the !apiKey no-op so we do not
-    // spend a slot on a send that will not go out.
+    // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
     await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(
       {
-        from: from || resolveDefaultFrom(),
+        from: sender,
         to,
         subject,
         html,

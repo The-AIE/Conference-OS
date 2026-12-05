@@ -4,11 +4,8 @@
  */
 
 /**
- * Beehiiv-facing export helpers for AI session recaps (#166).
- *
- * Contact sync lives in providers/beehiiv.ts. This module only formats
- * newsletter-ready markdown so organizers can paste into Beehiiv drafts
- * without auto-publishing anywhere.
+ * Format session recaps as newsletter-ready markdown for manual Beehiiv drafts without publishing
+ * automatically. Keep contact synchronization in providers/beehiiv.ts.
  */
 
 export {

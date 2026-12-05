@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import type { DiscordTrigger, EspProvider, SlackTrigger } from "@prisma/client";
@@ -23,7 +23,7 @@ export async function updateEspIntegration(
     espEnabled: boolean;
   },
 ): Promise<never> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: _eventId });
   throw new Error(
     "ESP provider and list ID are managed under Site Admin → ESP. Event settings no longer accept ESP edits.",
   );
@@ -40,7 +40,7 @@ export async function updateSlackIntegration(
   | { success: true; settings: SlackSettingsDto }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   if (!eventId || !Array.isArray(data.triggers)) {
     return { success: false, error: 'Invalid Slack configuration' };
@@ -70,9 +70,8 @@ export async function updateSlackIntegration(
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
 
-  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
-  // Re-saving without a new URL keeps the existing sealed value; opportunistic
-  // upgrade seals legacy plaintext rows when the key is configured.
+  // Seal webhook URLs with AES-256-GCM when SECRETS_ENCRYPTION_KEY is configured. Preserve existing
+  // ciphertext when no replacement is supplied and opportunistically seal legacy plaintext.
   let webhookUrlAtRest: string | null = null;
   if (suppliedUrl) {
     const normalized = normalizeSlackWebhookUrl(suppliedUrl);
@@ -162,7 +161,7 @@ export async function updateSlackIntegration(
 export async function testSlackIntegration(
   eventId: string
 ): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -212,7 +211,7 @@ export async function updateDiscordIntegration(
   | { success: true; settings: DiscordSettingsDto }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   if (!eventId || !Array.isArray(data.triggers)) {
     return { success: false, error: 'Invalid Discord configuration' };
@@ -245,9 +244,8 @@ export async function updateDiscordIntegration(
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
 
-  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
-  // Re-saving without a new URL keeps the existing sealed value; opportunistic
-  // upgrade seals legacy plaintext rows when the key is configured.
+  // Seal webhook URLs with AES-256-GCM when SECRETS_ENCRYPTION_KEY is configured. Preserve existing
+  // ciphertext when no replacement is supplied and opportunistically seal legacy plaintext.
   let webhookUrlAtRest: string | null = null;
   if (suppliedUrl) {
     const normalized = normalizeDiscordWebhookUrl(suppliedUrl);
@@ -337,7 +335,7 @@ export async function updateDiscordIntegration(
 export async function testDiscordIntegration(
   eventId: string
 ): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -387,9 +385,12 @@ export async function updateAiAgent(
     supportEmail: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
-  if (data.supportEmail && isPlaceholderEmail(data.supportEmail)) {
+  const event = data.supportEmail?.trim().toLowerCase().endsWith('.example.invalid')
+    ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
+    : undefined;
+  if (data.supportEmail && isPlaceholderEmail(data.supportEmail, event)) {
     throw new Error(
       'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.'
     );

@@ -4,11 +4,8 @@
  */
 
 /**
- * Spend-provider contract for paid promo channels (#441).
- *
- * Channel create/manage adapters (#438 Meta, #439 Google, #440 LinkedIn)
- * own campaign CRUD. Providers here only pull performance metrics
- * (spend / impressions / clicks) for the attribution loop.
+ * Define the performance-only spend-provider contract separately from channel campaign creation and
+ * management.
  */
 
 import type { ChannelHint } from '../types';

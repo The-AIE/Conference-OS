@@ -145,3 +145,44 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 # requirePageActor case that routes to /setup-required). The current source
 # no longer contains that token-shaped literal; suppressing it requires this
 # exact fingerprint. Described, not quoted, so the comment cannot self-trigger.
+
+# PR #344 commit 11903f9: the linkedin-client-secret rule matched an ordinary
+# destructuring default (the LinkedIn campaigns prop renamed to a 16-letter
+# local). The next commit renamed the local so current source no longer
+# matches; this fingerprint covers the historical commit only.
+11903f952e23c24235be8264387b2f58d033b5fe:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:60
+
+# PR #384: tests/unit/migration-ledger-literals.ts pins the live migration
+# ledger, one migration folder name per line, some paired with that
+# migration's checksum. generic-api-key matched names containing words like
+# oauth, token or key next to a 64-character hex value, and discord-api-token
+# matched the discord_integration migration. Each hex value was checked by
+# hand: it is the SHA-256 of that migration's migration.sql on main (Prisma's
+# migration checksum), not secret material. Described, not quoted, so this
+# comment cannot self-trigger.
+# These entries leave out the commit on purpose (file:rule:line), so they
+# match in #384's original commit 0a74aee7 and in the squash commit #384
+# lands as. If that file's line numbers change before it lands, update them.
+tests/unit/migration-ledger-literals.ts:discord-api-token:230
+tests/unit/migration-ledger-literals.ts:generic-api-key:109
+tests/unit/migration-ledger-literals.ts:generic-api-key:181
+tests/unit/migration-ledger-literals.ts:generic-api-key:224
+tests/unit/migration-ledger-literals.ts:generic-api-key:245
+tests/unit/migration-ledger-literals.ts:generic-api-key:246
+tests/unit/migration-ledger-literals.ts:generic-api-key:257
+tests/unit/migration-ledger-literals.ts:generic-api-key:261
+tests/unit/migration-ledger-literals.ts:generic-api-key:269
+tests/unit/migration-ledger-literals.ts:generic-api-key:273
+tests/unit/migration-ledger-literals.ts:generic-api-key:405
+
+# #489 / PR #502: the split-declaration test pins public Git commit identifiers.
+# The scanner matched their old variable names. These are reviewed repository
+# object IDs, not credentials. Renamed variables prevent new matches; retain
+# only these exact fingerprints because full-history scanning sees old commits.
+57ee7adba2b982cf6abfb8b8c64ae8887ccb56f1:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:278
+ce61986244339293df2cbc4ddbb8b5998d331763:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299
+# P3b only: the retired account-claim sensor baseline was another public Git
+# object ID, not a secret. Its source literal is gone; full-history scanning
+# still matches that exact old commit. This exception is not part of P3a.
+# remove this entry only after no fetched ref (including remote branches) contains ee1926e
+ee1926e0fbfa762e18c05c8456f9ba97b2e7be51:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299

@@ -3,33 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/* eslint-disable no-console -- #1322: injectable warn sink defaults to console (#1322 follow-up) */
+/* eslint-disable no-console -- the injectable warning sink defaults to console. */
 /**
- * Production Clerk key hard-assert (issue #120).
- *
- * Canonical Production must never run against Clerk *development* keys
- * (`pk_test_` / `sk_test_`). Those hit development instances with strict
- * usage limits and can produce session refresh redirect loops.
- *
- * Production is detected the same way as `scripts/bootstrap.ts`:
- *   - `VERCEL_ENV=production`, or
- *   - `NEXT_PUBLIC_APP_ENV=production`
- *
- * `NODE_ENV=production` alone is **not** enough — local `next build` and CI
- * set NODE_ENV=production while still using legitimate test keys.
- *
- * Missing / placeholder keys are out of scope here: they fail closed to
- * `/setup-required` via `isClerkConfigured`. This module only rejects the
- * dangerous "looks configured but is a test instance" case.
- *
- * Escape hatch: `ALLOW_CLERK_TEST_KEYS=1` — temporary pre-launch break-glass
- * matching `ALLOW_PRODUCTION_DATABASE_URL` / `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`.
- * When set, the hard throw is suppressed but a loud multi-line warning is
- * emitted whenever production actually has test-key prefixes. Tracked by
- * issue #644 (remove override + install live keys before launch).
- *
- * Build-time twin: `scripts/clerk-production-keys.mjs` (used by
- * `scripts/build.mjs` on Vercel Production). Keep the prefix rules in sync.
+ * Reject Clerk test-key prefixes when VERCEL_ENV or NEXT_PUBLIC_APP_ENV identifies Production,
+ * to avoid dev-instance usage limits and session refresh redirect loops. NODE_ENV alone also covers
+ * legitimate local builds; missing configuration separately fails closed to /setup-required. Keep prefix checks aligned with scripts/clerk-production-keys.mjs, and
+ * treat ALLOW_CLERK_TEST_KEYS only as a temporary pre-launch override that still emits a warning
+ * until live keys are installed.
  */
 
 /** Env bag for pure checks — accepts `process.env` or a test fixture. */
@@ -55,8 +35,8 @@ export function isProductionAuthEnvironment(
 }
 
 /**
- * Temporary pre-launch escape hatch (issue #644).
- * Same shape as ALLOW_PRODUCTION_DATABASE_URL / ALLOW_MISSING_SECRETS_ENCRYPTION_KEY.
+ * Recognize the explicit temporary pre-launch override, matching the other deployment break-glass
+ * flags.
  */
 export function isClerkTestKeysOverrideEnabled(
   env: ClerkKeyEnv = process.env,
@@ -152,9 +132,8 @@ export function validateClerkProductionKeys(
     return null;
   }
 
-  // Temporary pre-launch break-glass only — see issue #644.
-  // assertClerkProductionKeys still emits a loud warning when test keys
-  // are actually present under this override.
+  // Allow the temporary override without suppressing assertClerkProductionKeys warnings when
+  // production test keys are actually present.
   if (isClerkTestKeysOverrideEnabled(env)) {
     return null;
   }

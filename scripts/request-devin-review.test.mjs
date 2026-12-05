@@ -10,7 +10,7 @@ import { main, requestDevinReview, reviewRequestUrl } from "./request-devin-revi
 
 const ORG_ID = "org-1234";
 const API_KEY = "cog_test_key";
-const PR_URL = "https://github.com/mrhinkle/conference-os/pull/1011";
+const PR_URL = "https://github.com/The-AIE/Conference-OS/pull/1011";
 
 function jsonResponse(status, body) {
   return {
@@ -30,7 +30,7 @@ test("an accepted review reports the queued status as a notice", async () => {
       calls.push({ url, options });
       return jsonResponse(200, {
         status: "pending",
-        repo_path: "github.com/mrhinkle/conference-os",
+        repo_path: "github.com/The-AIE/Conference-OS",
         pr_number: 1011,
         commit_sha: "05f66ea6eda6f5430b43b40d3d31fab8bbaf9d5a",
       });
@@ -38,7 +38,7 @@ test("an accepted review reports the queued status as a notice", async () => {
   });
 
   assert.equal(result.level, "notice");
-  assert.match(result.message, /pending for github\.com\/mrhinkle\/conference-os#1011/);
+  assert.match(result.message, /pending for github\.com\/The-AIE\/Conference-OS#1011/);
   assert.equal(calls[0].url, reviewRequestUrl(ORG_ID));
   assert.equal(calls[0].options.headers.Authorization, `Bearer ${API_KEY}`);
   assert.deepEqual(JSON.parse(calls[0].options.body), { pr_url: PR_URL });
@@ -160,4 +160,22 @@ test("the CLI writes a workflow command and never rejects", async () => {
   await main(["--pr-url", PR_URL], {}, (line) => lines.push(line));
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^::warning::.*skipping Devin Review\./);
+});
+
+test("the workflow requests automatic reviews only for same-repository pull requests", async () => {
+  const { readFileSync } = await import("node:fs");
+  const workflow = readFileSync(
+    new URL("../.github/workflows/devin-review.yml", import.meta.url),
+    "utf8"
+  );
+  const job = workflow.slice(workflow.indexOf("request-review:"));
+  const condition = job.match(/^\s+if: >-\n((?:\s{6}.+\n)+)/m);
+  assert.ok(condition, "request-review job has a folded if: condition");
+  const text = condition[1].replace(/\s+/g, " ").trim();
+  assert.equal(
+    text,
+    "github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository)"
+  );
+  assert.match(workflow, /^\s+DEVIN_API_KEY: \$\{\{ secrets\.DEVIN_API_KEY \}\}$/m);
+  assert.doesNotMatch(workflow, /pull_request\.head\.(sha|ref)/);
 });

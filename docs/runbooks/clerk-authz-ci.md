@@ -1,7 +1,7 @@
 # Clerk authz CI lane (real sessions)
 
-Issue: [#690](https://github.com/The-AIE/conference-os/issues/690)  
-Related matrix: [#588](https://github.com/The-AIE/conference-os/issues/588) / `tests/e2e/authz-route-guard-matrix.spec.ts`
+Issue: #690  
+Related matrix: #588 / `tests/e2e/authz-route-guard-matrix.spec.ts`
 
 ## Why this exists
 
@@ -128,3 +128,5 @@ does not block ordinary secret-free PR CI.
    with these secrets.
 4. Fail closed: `AUTHZ_REQUIRE_REAL_CLERK=1` never widens auth when keys are
    missing; the **app** still redirects to `/setup-required` without keys.
+
+Before local production build/start commands, configure the [required server keys](../testing-strategy.md#local-production-servers-534).

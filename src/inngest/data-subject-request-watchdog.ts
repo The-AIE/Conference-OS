@@ -4,10 +4,10 @@
  */
 
 /**
- * Stale DataSubjectRequest recovery (#1608).
+ * Stale DataSubjectRequest recovery.
  *
- * `eraseDataSubject` creates a PROCESSING row, then runs the erasure inside
- * an interactive transaction. A crash (or a thrown error whose FAILED
+ * `eraseDataSubject` creates a PROCESSING row, then commits catalog passes and
+ * verifies a fresh snapshot before a separate completion transaction. A crash (or a thrown error whose FAILED
  * catch-write itself fails) can leave that row PROCESSING forever — the
  * subject may be fully intact (rolled back) or the catch never ran. This
  * cron finds those rows and transitions them to FAILED so they surface in
@@ -18,7 +18,9 @@
  * Re-running erasure after FAILED is safe: skip-if-redacted is idempotent.
  */
 
-import { createLogger, redactEmail } from '@/lib/logger';
+import { DATA_SUBJECT_ERASURE_KEY_ENV, erasureKeyRejection, isLedgerKey, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
+import { WATCHDOG_PROCESS_ACTION, processReceipt } from '@/lib/data-subject-rights/receipts';
+import { createLogger } from '@/lib/logger';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
 import { appError } from '@/lib/errors';
@@ -28,9 +30,9 @@ const log = createLogger('inngest-data-subject-request-watchdog');
 export const DSAR_WATCHDOG_CRON_ID = 'data-subject-request-watchdog';
 
 /**
- * A PROCESSING request older than this is stuck: the interactive erasure
- * transaction times out at 30s, so 15 minutes is well past any live run
- * and well inside a 30-day DSAR SLA.
+ * Retire requests whose progress has been inactive for 15 minutes. Each
+ * Serializable erasure transaction has a 60-second timeout; a worker whose
+ * claim was retired must fail its next claim check.
  */
 export const DSAR_STALE_PROCESSING_MS = 15 * 60 * 1000;
 
@@ -78,7 +80,7 @@ export async function flagStaleProcessingDataSubjectRequests(
   const rows = await deps.db.dataSubjectRequest.findMany({
     where: {
       status: 'PROCESSING',
-      requestedAt: { lt: cutoff },
+      updatedAt: { lt: cutoff },
     },
     select: {
       id: true,
@@ -88,27 +90,33 @@ export async function flagStaleProcessingDataSubjectRequests(
       requestedAt: true,
       updatedAt: true,
     },
-    orderBy: { requestedAt: 'asc' },
+    orderBy: { updatedAt: 'asc' },
   });
 
   let flagged = 0;
   for (const row of rows) {
+    // Legacy plaintext needs the key; already-keyed rows can still recover.
+    if (!isLedgerKey(row.subjectEmail) && erasureKeyRejection(process.env[DATA_SUBJECT_ERASURE_KEY_ENV])) {
+      log.warn('Skipping stale data-subject request', { requestId: row.id, reason: 'ERASURE_KEY_UNAVAILABLE' });
+      continue;
+    }
     const ageMinutes = Math.round(
-      (now.getTime() - row.requestedAt.getTime()) / 60_000
+      (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
 
-    // Round-2 review: the FAILED transition and its audit record must be
-    // one transaction. As separate autocommit writes, an audit-insert
-    // failure after the status flip left a FAILED row whose retry is
-    // filtered out by the PROCESSING predicate — the promised compliance
-    // record would never be created. Atomic: both persist or neither.
+    // Commit the FAILED transition and audit evidence atomically: an audit
+    // failure must leave the request eligible for a later watchdog attempt.
     const claimed = await deps.db.$transaction(async (tx) => {
       // Compare-and-swap: never overwrite a row that left PROCESSING (a
-      // concurrent admin re-trigger completing, or an overlapping run).
+      // concurrent admin re-trigger completing, or an overlapping run),
+      // or whose progress clock advanced after discovery.
       const cas = await tx.dataSubjectRequest.updateMany({
-        where: { id: row.id, status: 'PROCESSING' },
+        where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
+          subjectEmail: subjectLedgerKey(row.subjectEmail),
+          resultUrl: null,
           status: 'FAILED',
+          activeErasureKey: null,
           completedAt: now,
           notes: `ERR_JOB_004: watchdog flagged stale PROCESSING after ${ageMinutes} minute(s). Admin may re-trigger; erasure is skip-if-redacted idempotent. Watchdog never marks COMPLETED.`,
         },
@@ -119,18 +127,10 @@ export async function flagStaleProcessingDataSubjectRequests(
         data: {
           actorType: 'SYSTEM',
           actorId: DSAR_WATCHDOG_CRON_ID,
-          action: 'data_subject.watchdog_failed',
+          action: WATCHDOG_PROCESS_ACTION,
           entityType: 'DataSubjectRequest',
           entityId: row.id,
-          diff: {
-            from: 'PROCESSING',
-            to: 'FAILED',
-            code: 'ERR_JOB_004',
-            type: row.type,
-            ageMinutes,
-            reason:
-              'stale PROCESSING — watchdog does not complete; admin re-trigger required',
-          },
+          diff: processReceipt({ subjectEmail: row.subjectEmail, requestId: row.id, status: 'FAILED', reason: 'ERR_JOB_004', counts: { ageMinutes } }),
         },
       });
       return true;
@@ -145,7 +145,6 @@ export async function flagStaleProcessingDataSubjectRequests(
       context: {
         requestId: row.id,
         type: row.type,
-        subjectEmail: redactEmail(row.subjectEmail),
         requestedAt: row.requestedAt.toISOString(),
         ageMinutes,
       },

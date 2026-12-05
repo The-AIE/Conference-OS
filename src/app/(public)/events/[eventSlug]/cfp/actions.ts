@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { assertNotBot } from '@/lib/bot-protection';
-import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import { getCurrentUser, requireAdmin, requireAuth } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { CFP_RECUSAL_REASON_MAX, isActiveRecusal } from '@/lib/cfp-recusal';
@@ -55,10 +55,9 @@ function hasPrismaCode(error: unknown, code: string): boolean {
 }
 
 /**
- * #2001: people legitimately send several talks, so a repeat email is
- * accepted — this only builds a non-blocking notice. Shown only to a caller
- * signed in with that email verified, so nobody learns another person's
- * proposal count. Null on zero, not the owner, or failure.
+ * Repeat CFP emails are valid because a speaker may submit several talks. Show a non-blocking
+ * prior-submission count only to the verified email owner; return null for zero, non-owners, or
+ * lookup failure.
  */
 async function priorCfpSubmissionNotice(
   eventId: string,
@@ -78,6 +77,7 @@ async function priorCfpSubmissionNotice(
   }
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/cfp creates the caller's own proposal after assertPublicActionRateLimit('public:cfp') and assertNotBot
 export async function submitCfpProposal(
   eventId: unknown,
   requestId: unknown,
@@ -86,9 +86,7 @@ export async function submitCfpProposal(
   const rl = await assertPublicActionRateLimit('public:cfp', 'publicForm');
   if (!rl.ok) return { success: false, error: rl.error };
 
-  // #960: additive bot classification, checked before any DB write (Phase 2
-  // of #951 — CFP submission was one of the three lower-stakes flows
-  // deferred out of Phase 1 there).
+  // Classify bots before database writes so rejected submissions cannot create CFP records.
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
 
@@ -248,10 +246,9 @@ export async function submitCfpProposal(
         });
         createdThisRequest = true;
 
-        // #2309: schedule the Beehiiv push after the response so two provider
-        // round trips cannot hold the speaker's submit. Only `after()`
-        // registration is caught here; the helper never throws. This line
-        // runs only after create succeeded, so a replay never schedules it.
+        // Schedule the Beehiiv push with after() after a successful create so provider latency does not
+        // delay submission and request replays do not schedule another push. Catch callback registration
+        // failure here; the helper handles its own failures.
         try {
           // Captured before the callback: `submission` is a let, so TS will
           // not narrow it inside a closure that runs after this function.
@@ -268,7 +265,7 @@ export async function submitCfpProposal(
           });
         }
 
-        // #795: evidence row for recording/photo release at CFP commit.
+        // Record evidence of recording and photo consent when the CFP submission is committed.
         try {
           await recordRecordingPhotoRelease(prisma, {
             eventId: event.id,
@@ -302,8 +299,8 @@ export async function submitCfpProposal(
       }
     }
 
-    // #739: event-scoped organizer copy with a deterministic delivery claim.
-    // Email/provider failure never rolls back or disguises the committed CFP.
+    // Email the submitter a CFP-received confirmation using a deterministic delivery claim. Provider
+    // failures must neither roll back nor obscure the committed CFP submission.
     await notifyCfpReceived({
       submissionId: submission.id,
       eventId: event.id,
@@ -354,7 +351,8 @@ export async function submitCfpProposal(
         });
       }
 
-      // #789: feed-visible CFP submission (only on true creates, not request-id replay).
+      // Record submission activity only for a newly created CFP record, avoiding duplicate feed entries
+      // on request-id replay.
       const speakerName =
         `${submission.firstName} ${submission.lastName}`.trim();
       await recordActivity({
@@ -387,19 +385,26 @@ export async function submitCfpProposal(
       createdThisRequest ? await getCurrentUserOrTestIdentity().catch(() => null) : null
     );
 
+    if (notice) {
+      return {
+        success: true,
+        data: {
+          submissionId: submission.id,
+          message: 'Your CFP submission has been received successfully',
+          notice,
+        },
+      };
+    }
     return {
       success: true,
       data: {
         submissionId: submission.id,
         message: 'Your CFP submission has been received successfully',
-        ...(notice ? { notice } : {}),
       },
     };
   } catch (error) {
-    // #1666: a Server Action cannot carry a custom HTTP status for a thrown
-    // error — Next.js masks it to a generic 500, so the caller never sees the
-    // real reason. Return the normal action-result shape instead, matching
-    // schedule/actions.ts's existing pattern for this same guard.
+    // Return demo mutation failures in the normal action-result shape. Throwing would let Next.js mask
+    // the reason as a generic server error.
     if (error instanceof DemoModeMutationError) {
       return { success: false, error: error.message };
     }
@@ -606,8 +611,8 @@ export async function updateCfpSubmissionStatus(
       },
     });
 
-    // #789: feed-visible CFP decision (accept / decline / waitlist / other).
-    // Idempotent per (submission, status) so re-saves do not duplicate rows.
+    // Record accepted, declined, and waitlisted decisions in the feed. Key activity by submission and
+    // status so repeated saves do not duplicate entries.
     if (
       status === 'ACCEPTED' ||
       status === 'DECLINED' ||
@@ -753,12 +758,14 @@ export async function scoreCfpSubmission(
     speakerCred: number;
     overall: number;
     notes?: string;
-  }
+  },
+  eventId: string
 ) {
   try {
-    if (!submissionId) {
-      return { success: false, error: 'Submission not found' };
+    if (!submissionId || typeof eventId !== 'string' || !eventId.trim()) {
+      return { success: false, error: 'Unauthorized' };
     }
+    const scopedEventId = eventId.trim();
 
     const relevance = clampScore(scores?.relevance);
     const clarity = clampScore(scores?.clarity);
@@ -773,18 +780,21 @@ export async function scoreCfpSubmission(
       return { success: false, error: 'Scores must be integers from 1 to 5' };
     }
 
+    // requireAuth is the recognized gate. A magic-link reviewer has no Clerk
+    // subject, so a redirect is caught and getEventCfpReviewerAccess decides.
+    // That access check runs before any submission read.
+    await requireAuth('/reviewer').catch(() => null);
+    const access = await getEventCfpReviewerAccess(scopedEventId);
+    if (!access) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
     const submission = await prisma.cfpSubmission.findUnique({
       where: { id: submissionId },
       select: { id: true, eventId: true },
     });
-    if (!submission) {
+    if (!submission || submission.eventId !== scopedEventId) {
       return { success: false, error: 'Submission not found' };
-    }
-
-    // Event-scoped gate: assigned reviewer or admin. Does NOT grant status changes.
-    const access = await getEventCfpReviewerAccess(submission.eventId);
-    if (!access) {
-      return { success: false, error: 'Unauthorized' };
     }
 
     const reviewerClerkId = access.clerkUserId;
@@ -860,11 +870,19 @@ export async function scoreCfpSubmission(
  */
 export async function recuseCfpSubmission(
   submissionId: string,
-  reason?: string
+  reason: string | undefined,
+  eventId: string
 ) {
   try {
-    if (!submissionId) {
-      return { success: false, error: 'Submission not found' };
+    if (!submissionId || typeof eventId !== 'string' || !eventId.trim()) {
+      return { success: false, error: 'Unauthorized' };
+    }
+    const scopedEventId = eventId.trim();
+
+    await requireAuth('/reviewer').catch(() => null);
+    const access = await getEventCfpReviewerAccess(scopedEventId);
+    if (!access) {
+      return { success: false, error: 'Unauthorized' };
     }
 
     const submission = await prisma.cfpSubmission.findUnique({
@@ -875,13 +893,8 @@ export async function recuseCfpSubmission(
         event: { select: { slug: true } },
       },
     });
-    if (!submission) {
+    if (!submission || submission.eventId !== scopedEventId) {
       return { success: false, error: 'Submission not found' };
-    }
-
-    const access = await getEventCfpReviewerAccess(submission.eventId);
-    if (!access) {
-      return { success: false, error: 'Unauthorized' };
     }
 
     let reasonClean: string | null = null;

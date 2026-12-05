@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath, updateTag } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { ORG_ROOT_BRANDING_CACHE_TAG } from '@/lib/organization-root-branding';
 import {
   type OrganizationFieldErrors,
@@ -34,7 +34,7 @@ export interface SaveOrganizationResult {
 export async function saveOrganization(
   input: OrganizationFormInput
 ): Promise<SaveOrganizationResult> {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const errors = validateOrganizationInput(input);
   if (Object.keys(errors).length > 0) {
@@ -52,15 +52,9 @@ export async function saveOrganization(
       : null;
 
   try {
-    // Organization is a singleton with no DB-level uniqueness constraint of
-    // its own (it's identified by "the only row", not a natural key), so a
-    // plain find-then-create-or-update is racy under concurrent saves — two
-    // requests can each observe no row and both create one (#994).
-    // withSerializableRetry (src/lib/prisma-retry.ts, already used for this
-    // exact read-then-write shape by the first-run wizard's own identity
-    // save, src/app/setup/actions.ts) makes Postgres itself detect and
-    // reject the losing concurrent transaction instead of silently
-    // producing two Organization rows.
+    // Organization has no singleton uniqueness constraint, so concurrent first saves can both observe
+    // an empty table. withSerializableRetry lets PostgreSQL reject and retry the conflicting
+    // transaction instead of creating two rows.
     await withSerializableRetry(async (tx) => {
       const existing = await tx.organization.findFirst({ select: { id: true } });
 
@@ -102,8 +96,8 @@ export async function saveOrganization(
   revalidatePath('/');
   revalidatePath('/organizer/organization');
   revalidatePath('/organizer/support/sponsors');
-  // Root layout caches Organization.faviconUrl for <link rel="icon"> (#746).
-  // updateTag: Server Action read-your-own-writes (Next 16 cache API).
+  // Invalidate the root layout favicon cache with updateTag so this Server Action provides
+  // read-your-own-writes behavior.
   updateTag(ORG_ROOT_BRANDING_CACHE_TAG);
 
   return { ok: true };

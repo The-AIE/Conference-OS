@@ -8,13 +8,35 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 |---|---|---|---|---|
 | Unit (pure logic) | Vitest | `tests/unit/**` | every PR, <1s | 100% pass |
 | Spec suites (executable contracts) | Vitest `test.todo` → real | `tests/spec/**` | every PR | no `.only`; todo count must go DOWN in feature PRs |
-| Integration (routes/services + DB) | Vitest + Postgres (CI service container / Neon branch) | `tests/integration/**` — **planned; the directory does not exist yet.** DB-backed behavior is currently exercised by the seeded `build-e2e` job and by unit suites that fake Prisma. | every PR (once it exists) | pass |
+| Integration (routes/services + DB) | Vitest + throwaway PostgreSQL | `tests/integration/**/*.{test,integration}.ts` via `vitest.integration.config.ts` | every PR, CI job `integration` (no fast-lane skip) | pass; see "Integration layer" below |
 | E2E + accessibility | Playwright + axe-core (critical/serious = fail) | `tests/e2e/**` | every PR after build | pass |
 | Real-session authz matrix | Playwright + isolated Clerk test instance (`AUTHZ_REQUIRE_REAL_CLERK=1`) | `tests/e2e/authz-route-guard-matrix.spec.ts` | protected lane: schedule + workflow_dispatch + main push on auth paths (`.github/workflows/clerk-authz-matrix.yml`, env `clerk-authz-ci`) | pass; missing secrets fail the lane (never skip). Secret-free PR CI still skips authenticated rows — see `docs/runbooks/clerk-authz-ci.md` (#690) |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
 | Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds; B29 bar = `docs/runbooks/scale-acceptance-gate.md` + `tests/load/scale-acceptance.thresholds.json` (#452). Pagination criterion enforced by `scripts/scale-bar-check.mjs` + tests (issue #1048). |
 | Security | ZAP baseline + auth-matrix suite + IDOR sweep | Phase 9 | pre-ship + monthly | zero high findings |
 | Runtime | `/api/health` + `/organizer/health` (F-42) + bootstrap doctor | prod | continuous | alerting |
+
+## Integration layer
+
+`tests/helpers/postgres-harness.ts` starts a private PostgreSQL on `127.0.0.1` and a free port, creates `conference_os_test`, and applies `prisma/migrations` with `npx prisma migrate deploy`. It does not read `DATABASE_URL`, `DIRECT_URL`, or any other ambient datasource. `COS_REQUIRE_POSTGRES` is the exact string `1`, read when the suite is registered. Any other value, including `true`, does not require PostgreSQL.
+
+Local command (PostgreSQL server binaries required: `pg_config`, `initdb`, `pg_ctl`, `postgres`, `pg_isready`, and `createdb`, resolved through `pg_config --bindir`). On Debian or Ubuntu: `sudo apt-get update && sudo apt-get install -y postgresql-16`, then put that bindir on `PATH`. Without those binaries, run the command only in CI.
+
+```bash
+npm ci
+npx prisma generate
+COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
+```
+
+The integration config overrides `test.include`, runs one file at a time, and exits non-zero when Vitest collects zero tests or reports a skipped, todo, or pending test. A missing binary with `COS_REQUIRE_POSTGRES=1` fails the suite. The same variable unset skips the suite locally. CI sets `COS_REQUIRE_POSTGRES=1` in the `integration` job and installs PostgreSQL there. That job has `contents: read` only, no secrets, and no network database.
+
+The six `tests/unit/*-postgres.test.ts` suites (`contact-form-intake`, `crm-event-scope`, `crm-people-query`, `crm-sponsorship-workspace`, `people-email-match`, `verified-email-claim`) keep their own `initdb` bootstrap until they are migrated. Specs written after this layer use `COS_REQUIRE_POSTGRES`, not a per-suite variable.
+
+`tests/integration/volunteer-privacy.integration.ts`, `volunteer-program.integration.ts`, and `volunteer-purge.integration.ts` are standalone proof scripts. The integration config excludes them. Importing one calls `process.exit(1)` unless `DATABASE_URL` is that script's exact disposable proof URL (`volunteer_dev` at `127.0.0.1:56327`). Captured 2026-11-24:
+
+- `volunteer-privacy proof refused: DATABASE_URL is missing.`
+- `volunteer-program proof refused: DATABASE_URL is missing.`
+- `volunteer-purge proof refused: DATABASE_URL is not the disposable volunteer purge proof database.`
 
 ## Lighthouse CI stability
 
@@ -173,6 +195,31 @@ the checkout test to Stripe.
 - CI guard scripts under `scripts/` are themselves tested with `node:test`
   (`scripts/*.test.mjs`, run in the `quality` job). Adversarial fixtures for
   the sensors and Neon rehearsal workflows live in `tests/fixtures/`.
+- `scripts/check-source-comments.mjs` parses comments from changed
+  `src/**/*.{ts,tsx,js,mjs}` files. The trusted `pull_request_target` workflow
+  runs history mode after the existing sensors, with immutable base/head SHAs
+  and `GITHUB_TOKEN`. Comparison uses their merge-base, including when the base
+  branch has advanced independently. New issue/PR references must resolve in
+  this repository; foreign `owner/repo#N` references and review narration fail.
+  Lookups are deduplicated across files, limited to four concurrent requests,
+  and retry transient failures twice before failing closed.
+  The issues endpoint accepts PR numbers with `issues: read`; permission-denied
+  HTTP 403 responses fail closed with that guidance. Rate-limit 403, 429 and 5xx
+  responses retry with backoff and honor retry headers. HTTP 301 and 410 prove
+  the reference existed, without following a transfer or treating it as missing.
+  Cleanup branches also run `--mode cleanup` for malformed prose, full untracked
+  file scope, and TypeScript-parser comment-strip equivalence. Always pass
+  `--base`; add `--head` for committed comparisons, for example:
+  `node scripts/check-source-comments.mjs --base origin/main --head HEAD --mode cleanup`.
+  Both split guards preserve control comments (ESLint, TypeScript, coverage,
+  Prettier, bundler magic comments and pure annotations), including leading and
+  trailing trivia. The shared normalizer parses once and compares each directive's
+  verbatim text, token position and line attachment. Regression and mutation
+  coverage lives in `scripts/source-comment-directive-guard.test.mjs`.
+  `DSAR_HISTORY_BASELINE` is empty. Negative tests require all four retired
+  DSAR comment exceptions to remain ineligible for exemption by exact text,
+  path, and line. The CLI test rejects the retired watchdog review narration.
+  All comments undergo the normal history checks.
 
 ### Where CI runs each layer
 
@@ -229,7 +276,8 @@ fixtures in `tests/fixtures/verification-kit/`.
 
 ### Known gaps
 
-- `tests/integration/**` from the Layers table does not exist yet.
+- The six `tests/unit/*-postgres.test.ts` suites still bootstrap their own PostgreSQL instead of `tests/helpers/postgres-harness.ts`.
+- `tests/integration/volunteer-privacy.integration.ts`, `volunteer-program.integration.ts`, and `volunteer-purge.integration.ts` are excluded from `vitest.integration.config.ts`. They are proof scripts that exit on import unless `DATABASE_URL` is their exact disposable proof URL. See "Integration layer".
 - Coverage is not wired into CI (see "Coverage instrumentation").
 
 ## Quality audit (2026-09-16)
@@ -433,3 +481,27 @@ once. That coverage landed in #1725.
 | `src/inngest/hotel-deadline-reminders.ts` | N/A | One calendar-day match plus per-recipient `sendEmail` idempotency key; naturally no double-send. |
 | `src/inngest/session-reminders.ts` | N/A | One signup per function run; Inngest memoizes completed channel steps. |
 | `src/inngest/project-task-reminders.ts` | partial — catch-path release yes; process-death-before-catch no | Catch-path (`notify` throw restores `lastRemindedAt` from the stateful row; a retry sends once) is `tests/unit/project-task-reminders-scan.test.ts`. A true process death between the claim commit (~197–213) and the try/catch (~223–255) is not released. Inngest memoizes `stamp-now` (~271), so a retry with the same `now` is skipped by `maySendProjectReminder` until the next classification window. Tracked as #1755. |
+
+## Subject-export PostgreSQL proof
+
+`COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts tests/integration/data-subject-export.test.ts --reporter=verbose`
+runs the public exporter against migrated PostgreSQL with a one-connection application pool and a separate control connection. The existing CI `integration` job discovers this suite; it is not a standalone script excluded from Vitest. The shared harness creates a disposable loopback server without reading ambient database URLs; the suite creates `dsar_coverage_proof` on that server and validates it with `proofTarget` before migration. The harness requires `pg_config` on `PATH` and resolves `initdb`, `pg_ctl`, and `postgres` from its reported binary directory; CI installs PostgreSQL 16, but the harness does not enforce a major version.
+
+The database proof covers direct email, verified account, owned-parent, outgoing-edge, ordinary actor and historical receipt paths with synthetic rows. It compares exact per-model counts, JSON/CSV output, stored source rows and new keyed receipts, repeats the export, and commits a transfer plus insertion between snapshot discovery and hydration. It also checks live DSAR index validity/definitions and both natural and forced index plans on an analyzed newsletter table. The unit parity suite exercises all 52 personal model policies; the PostgreSQL proof uses representative models and does not claim every model or database locale was tested. The identity provider is substituted with fixed verified account evidence; provider networking is outside this proof.
+
+Foreign rows and strict/shared fields must not contribute foreign identifiers. Subject-authored text and JSON follow the declared verbatim policy, so the tests do not establish universal absence of third-party details from authored content. The artifact and operator guide disclose this limit.
+
+### Local production servers (#534)
+
+`npm start` / `next start` and `node verification/cli.mjs launch` require valid `SECRETS_ENCRYPTION_KEY`
+and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` before build and start. Playwright has no `webServer`;
+start the server before `npm run test:e2e`. For a disposable local database only, in the same shell:
+```bash
+export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export NEXTAUTH_SECRET="$(openssl rand -base64 32)"
+npm run build
+npm start
+```
+
+Existing encrypted data requires its original key; the verification launcher inherits configured values.
+`scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.

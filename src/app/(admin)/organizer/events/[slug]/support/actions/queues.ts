@@ -6,7 +6,7 @@
  */
 
 import type { SupportCasePriority } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { normalizeEmail } from '@/lib/support/parse';
 import { slugifySupportQueueName } from '@/lib/support/queue-slug';
@@ -31,7 +31,7 @@ export async function createSupportQueueAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -119,7 +119,7 @@ export async function updateSupportQueueAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (
@@ -201,7 +201,7 @@ export async function deleteSupportQueueAction(
   queueId: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -244,7 +244,7 @@ export async function ensureDefaultQueuesAction(
   slug: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -274,7 +274,7 @@ export async function setQueueCsatEnabledAction(
   csatEnabled: boolean
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -331,7 +331,7 @@ export async function setQueueCsatEnabledAction(
   }
 }
 
-// ── #891 tags / snooze / saved views / auto-ack settings ───────────────
+// Patch queue workflow settings for tags, snoozing, saved views, and automatic acknowledgments.
 
 async function patchQueueWorkflowConfig(
   eventId: string,
@@ -378,7 +378,7 @@ export async function setQueueAutoAckAction(
   input: { autoAckEnabled: boolean; autoAckTemplate: string }
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const qSlug = queueSlug.trim().toLowerCase();

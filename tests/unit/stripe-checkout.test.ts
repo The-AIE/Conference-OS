@@ -52,6 +52,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   process.env.STRIPE_SECRET_KEY = originalStripeKey;
   process.env.CONFIRMATION_TOKEN_SECRET = originalConfirmationSecret;
 });
@@ -98,7 +99,7 @@ function pendingRegistration(
     eventId: 'event-1',
     email: 'ada@example.com',
     status: overrides.status ?? 'PENDING',
-    createdAt: new Date('2026-07-19T04:00:00.000Z'),
+    createdAt: new Date(),
     inventoryExpiresAt: new Date(Date.now() + 45 * 60 * 1000),
     stripeCheckoutSessionId:
       overrides.stripeCheckoutSessionId === undefined
@@ -168,6 +169,75 @@ async function expectCheckoutSessionCreated(
   // #1329: every session-creation path asserts the charged unit_amount.
   expectSessionUnitAmount(expectedUnitAmount);
 }
+
+describe('Stripe checkout sale-window handoff (#523)', () => {
+  const reservedAt = new Date('2026-11-30T12:59:00.000Z');
+  const saleEndsAt = new Date('2026-11-30T13:00:00.000Z');
+  const inventoryExpiresAt = new Date('2026-11-30T13:45:00.000Z');
+
+  function heldRegistration() {
+    const registration = pendingRegistration();
+    return {
+      ...registration,
+      createdAt: reservedAt,
+      inventoryExpiresAt,
+      ticketType: {
+        ...registration.ticketType,
+        saleStartsAt: new Date('2026-11-30T12:00:00.000Z'),
+        saleEndsAt,
+      },
+    };
+  }
+
+  it('creates checkout after sales end for a hold reserved inside the window, with the original expiry and price', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T13:01:00.000Z'));
+    mocks.registrationFindUnique.mockResolvedValue(heldRegistration());
+
+    await expectCheckoutSessionCreated();
+
+    expect(mocks.sessionCreate.mock.calls[0][0].expires_at).toBe(
+      new Date('2026-11-30T13:35:00.000Z').getTime() / 1000
+    );
+    expect(mocks.registrationUpdateMany.mock.calls[0][0].data).toEqual({
+      stripeCheckoutSessionId: 'cs_test_1',
+    });
+  });
+
+  it('reuses an open session after sales end without extending the reservation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T13:20:00.000Z'));
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...heldRegistration(), stripeCheckoutSessionId: 'cs_existing',
+    });
+    mocks.sessionRetrieve.mockResolvedValue({
+      id: 'cs_existing', status: 'open', url: 'https://checkout.stripe.test/existing',
+    });
+
+    const response = await GET(checkoutRequest());
+
+    expect(response.headers.get('location')).toBe('https://checkout.stripe.test/existing');
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('still cancels an expired hold created inside the sale window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(inventoryExpiresAt);
+    mocks.registrationFindUnique.mockResolvedValue(heldRegistration());
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+
+    const response = await GET(checkoutRequest());
+
+    expect(new URL(response.headers.get('location')!).pathname).toBe('/events/my-event/register');
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'registration-1', status: 'PENDING' },
+      data: { status: 'CANCELLED' },
+    });
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionRetrieve).not.toHaveBeenCalled();
+  });
+});
 
 describe('Stripe checkout inventory handoff', () => {
   it('creates one fixed-expiry, metadata-complete idempotent session', async () => {
@@ -593,5 +663,23 @@ describe('Stripe checkout confirmation capability (#1904)', () => {
       'registration-1'
     );
     expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('transferred confirmation capabilities (#526)', () => {
+  it.each([false, true])('rejects stale checkout capabilities for a confirmed ticket (demo=%s)', async (demoMode) => {
+    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED', demoMode }), transferCount: 1 });
+    const response = await GET(checkoutRequest({ token: matchingToken() }));
+    expectFailClosedToRegister(response.headers.get('location')!);
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('preserves the generation in the current holder checkout redirect', async () => {
+    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED' }), transferCount: 1 });
+    const token = issueConfirmationToken('registration-1', 'my-event', undefined, undefined, undefined, 1)!;
+    const response = await GET(checkoutRequest({ token }));
+    const redirected = new URL(response.headers.get('location')!).searchParams.get('token')!;
+    expect(verifyConfirmationToken(redirected, 'my-event')?.tc).toBe(1);
   });
 });

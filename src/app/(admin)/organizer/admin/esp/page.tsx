@@ -5,7 +5,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import {
   getBeehiivApiKeyStatus,
@@ -23,17 +23,12 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for ESP (#728 / #658).
- *
- * Model after #658:
- * - Beehiiv (and similar) API keys remain deployment-global env vars.
- * - Provider binding (espProvider / espListId / espEnabled) and the optional
- *   webinar API key live on SiteIntegrationSettings (singleton), not per event.
- * - Event ESP pages are read-only status + per-event field mapping / sync.
- * - Access is site-admin only (`requireAdmin()`).
+ * Site admins manage the deployment-wide provider binding and optional webinar key in
+ * SiteIntegrationSettings, while provider API keys remain environment variables. Event pages expose
+ * status, field mapping, and sync controls.
  */
 export default async function AdminEspPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const apiKeyStatus = getBeehiivApiKeyStatus();
   const connectionStatus = getBeehiivEnvConnectionStatus();

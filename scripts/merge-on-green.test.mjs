@@ -21,7 +21,10 @@ import {
   REVIEW_EVIDENCE_CONTEXT,
   shouldRequestBranchUpdate,
   authorGate,
+  MAX_LINKED_ISSUES,
   TRUSTED_AUTHOR_ASSOCIATIONS,
+  TRUSTED_BOT_LOGINS,
+  linkedIssueNumbers,
   workflowMajorBumps,
 } from "./merge-on-green.mjs";
 import { evaluateReviewEvidence } from "./pr-review-evidence.mjs";
@@ -114,7 +117,18 @@ function decide(overrides = {}) {
     evidence: "evidence" in overrides ? overrides.evidence : { pass: true },
     ignoreStaleBase: overrides.ignoreStaleBase === true,
     authorPermission: overrides.authorPermission ?? null,
+    ownerLogin: "ownerLogin" in overrides ? overrides.ownerLogin : OWNER_LOGIN,
+    linkedIssues:
+      "linkedIssues" in overrides ? overrides.linkedIssues : ownerIssues(),
   });
+}
+
+// Owner direction (2026-11-12): unattended merges are for the owner's agents
+// working on issues the owner opened.
+const OWNER_LOGIN = "mrhinkle";
+
+function ownerIssues(overrides = {}) {
+  return [{ number: 29, author: OWNER_LOGIN, isPullRequest: false, ...overrides }];
 }
 
 function behindComparison() {
@@ -142,7 +156,7 @@ test("labels alone cannot authorize a merge: risk is recomputed from the files",
   }
 });
 
-test("schema risk merges on provider evidence with the schema capability; the owner is not required (D-014)", () => {
+test("schema risk merges on provider evidence with the schema capability; the owner is not required", () => {
   const classification = routineClassification({
     risk: "schema",
     schema: true,
@@ -163,7 +177,7 @@ test("schema risk merges on provider evidence with the schema capability; the ow
   });
   assert.equal(refused.merge, true);
   assert.match(refused.reason, /delegated by recomputed risk/);
-  // An owner attestation is still honoured when present (never required, D-014);
+  // An owner attestation is still honoured when present (never required);
   // a provider without the schema capability is refused below.
   const flagOnly = decide({
     classification: routineClassification({
@@ -251,7 +265,7 @@ test("delegated risk blocks provider evidence without proven implementer separat
   assert.match(blocked.reason, /independent provider|independence/);
 });
 
-test("an owner attestation on former owner-required risk is honoured though never required (D-014)", () => {
+test("an owner attestation on former owner-required risk is honoured though never required", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -630,7 +644,7 @@ test("ignoreStaleBase merges an otherwise eligible head that is behind", () => {
   assert.doesNotMatch(allowed.reason, /up to date with main/);
 });
 
-test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence (D-014)", () => {
+test("ignoreStaleBase does not bypass a non-routine classification that lacks its gate label or evidence", () => {
   const decision = decide({
     ignoreStaleBase: true,
     baseComparison: behindComparison(),
@@ -931,7 +945,7 @@ test("delegated Tier-C refuses stale-head evidence", () => {
   assert.match(decision.reason, /exact current head/);
 });
 
-test("sensitive Tier-C merges on independent delegated evidence (D-014)", () => {
+test("sensitive Tier-C merges on independent delegated evidence", () => {
   const decision = decide({
     classification: routineClassification({
       risk: "tier-c",
@@ -978,7 +992,7 @@ test("delegated Tier-C self-review remains blocked", () => {
   assert.match(decision.reason, /independent provider|independence/);
 });
 
-test("owner-gate labels on a routine head are informational, not holds (D-014)", () => {
+test("owner-gate labels on a routine head are informational, not holds", () => {
   for (const label of ["owner-gate-schema", "owner-gate-tierc", "owner-gate-major-bump"]) {
     const decision = decide({
       pullRequest: { labels: [{ name: "routine" }, { name: label }] },
@@ -1219,13 +1233,13 @@ test("an outsider's pull request from a branch in this repository does not merge
   }
 });
 
-test("a member or collaborator without write access does not merge", () => {
-  // MEMBER and COLLABORATOR do not imply write: an org member or a read-only
-  // collaborator can open a pull request from an existing agent branch.
+test("the owner's login without write access does not merge", () => {
+  // MEMBER does not imply write, so even the owner's account must also hold a
+  // writing repository role when the captain reads it.
   for (const authorPermission of ["read", "triage", "none", null, undefined]) {
     const decision = decide({
       pullRequest: {
-        user: { login: "teammate", type: "User" },
+        user: { login: OWNER_LOGIN, type: "User" },
         author_association: "MEMBER",
       },
       authorPermission,
@@ -1233,6 +1247,74 @@ test("a member or collaborator without write access does not merge", () => {
     assert.equal(decision.merge, false, String(authorPermission));
     assert.match(decision.reason, /not write or higher/);
   }
+});
+
+test("another person's pull request is merged by hand, whatever their role", () => {
+  for (const [author, authorPermission] of [
+    [{ user: { login: "teammate", type: "User" }, author_association: "MEMBER" }, "write"],
+    [{ user: { login: "helper", type: "User" }, author_association: "COLLABORATOR" }, "maintain"],
+    [{ user: { login: "co-owner", type: "User" }, author_association: "OWNER" }, "admin"],
+  ]) {
+    const decision = decide({ pullRequest: author, authorPermission });
+    assert.equal(decision.merge, false, JSON.stringify(author));
+    assert.match(decision.reason, /is not the owner \(mrhinkle\) or one of the owner's agent apps/);
+  }
+});
+
+test("apps that are not the owner's agents are merged by hand", () => {
+  for (const login of ["dependabot[bot]", "devin-ai-integration[bot]"]) {
+    const decision = decide({
+      pullRequest: { user: { login, type: "Bot" }, author_association: "NONE" },
+    });
+    assert.equal(decision.merge, false, login);
+    assert.match(decision.reason, /not on the trusted bot list/);
+  }
+});
+
+test("an unreadable owner login blocks a person's pull request", () => {
+  for (const ownerLogin of [null, "", undefined]) {
+    const decision = decide({
+      pullRequest: { user: { login: OWNER_LOGIN, type: "User" }, author_association: "OWNER" },
+      authorPermission: "admin",
+      ownerLogin,
+    });
+    assert.equal(decision.merge, false, String(ownerLogin));
+    assert.match(decision.reason, /owner login could not be read/);
+  }
+});
+
+test("the owner's agents merge only work on an issue the owner opened", () => {
+  const cases = [
+    [[], /not linked to an issue mrhinkle opened/],
+    [[{ number: 7, author: "stranger", isPullRequest: false }], /not linked to an issue mrhinkle opened/],
+    [[{ number: 8, author: OWNER_LOGIN, isPullRequest: true }], /not linked to an issue mrhinkle opened/],
+    [null, /linked issues could not be read/],
+  ];
+  for (const [linkedIssues, reason] of cases) {
+    const decision = decide({ linkedIssues });
+    assert.equal(decision.merge, false, JSON.stringify(linkedIssues));
+    assert.match(decision.reason, reason);
+  }
+  const mixed = decide({
+    linkedIssues: [
+      { number: 7, author: "stranger", isPullRequest: false },
+      ...ownerIssues(),
+    ],
+  });
+  assert.equal(mixed.merge, true, mixed.reason);
+});
+
+test("linked issues are read from closing keywords and Refs, same repository only", () => {
+  assert.deepEqual(
+    linkedIssueNumbers(
+      "Closes #29\nRefs #31 and fixes: #12.\nResolved #29 again.\nSee The-AIE/other#5, x#6, refs#4, #77."
+    ),
+    [29, 31, 12]
+  );
+  assert.deepEqual(linkedIssueNumbers(""), []);
+  assert.deepEqual(linkedIssueNumbers(null), []);
+  const many = Array.from({ length: 40 }, (_, i) => `Refs #${i + 1}`).join("\n");
+  assert.equal(linkedIssueNumbers(many).length, MAX_LINKED_ISSUES);
 });
 
 test("an installed app that is not on the trusted bot list does not merge", () => {
@@ -1250,13 +1332,13 @@ test("an installed app that is not on the trusted bot list does not merge", () =
   }
 });
 
-test("owners, members and collaborators with write, and trusted apps, may merge", () => {
+test("the owner and the owner's agent apps may merge", () => {
   for (const [author, authorPermission] of [
     [{ user: { login: "mrhinkle", type: "User" }, author_association: "OWNER" }, "admin"],
-    [{ user: { login: "teammate", type: "User" }, author_association: "member" }, "write"],
-    [{ user: { login: "helper", type: "User" }, author_association: "COLLABORATOR" }, "maintain"],
-    [{ user: { login: "dependabot[bot]", type: "Bot" }, author_association: "NONE" }, null],
+    [{ user: { login: "MrHinkle", type: "User" }, author_association: "member" }, "write"],
     [{ user: { login: "cos-agent-lanes[bot]", type: "Bot" }, author_association: "CONTRIBUTOR" }, null],
+    [{ user: { login: "aie-agent-lanes-grok[bot]", type: "Bot" }, author_association: "NONE" }, null],
+    [{ user: { login: "aie-agent-lanes-mini[bot]", type: "Bot" }, author_association: "NONE" }, null],
   ]) {
     const decision = decide({ pullRequest: author, authorPermission });
     assert.equal(decision.merge, true, `${JSON.stringify(author)}: ${decision.reason}`);
@@ -1266,6 +1348,11 @@ test("owners, members and collaborators with write, and trusted apps, may merge"
     "MEMBER",
     "OWNER",
   ]);
+  assert.deepEqual([...TRUSTED_BOT_LOGINS].sort(), [
+    "aie-agent-lanes-grok[bot]",
+    "aie-agent-lanes-mini[bot]",
+    "cos-agent-lanes[bot]",
+  ]);
 });
 
 test("the author gate runs before the expensive per-PR reads", async () => {
@@ -1273,23 +1360,29 @@ test("the author gate runs before the expensive per-PR reads", async () => {
   // one permission read), not the full status, check-run and compare sweep.
   const source = await readFile(SCRIPT_PATH, "utf8");
   const main = source.slice(source.indexOf("pullRequest = await ghJson("));
-  const identity = main.indexOf("authorGate(pullRequest, null, { requirePermission: false })");
+  const identity = main.indexOf("authorGate(pullRequest, null, { requirePermission: false, ownerLogin })");
   const permissionRead = main.indexOf("/permission`");
-  const gate = main.indexOf("authorGate(pullRequest, authorPermission)");
+  const gate = main.indexOf("authorGate(pullRequest, authorPermission, { ownerLogin })");
+  const issueRead = main.indexOf("/issues/${number}`");
+  const issueGate = main.indexOf("ownerIssueGate(linkedIssues, ownerLogin)");
   assert.ok(identity > 0, "main() does not run the identity gate");
   assert.ok(permissionRead > identity, "the permission read runs before forks and outsiders are refused");
   assert.ok(gate > permissionRead, "the permission gate runs before the permission is read");
+  assert.ok(issueRead > gate, "linked issues are read before the author gate passes");
+  assert.ok(issueGate > issueRead, "the owner-issue gate runs before the issues are read");
   for (const laterRead of ["baseTip(", "/status?per_page", "/check-runs?per_page", "/compare/"]) {
     const at = main.indexOf(laterRead);
-    assert.ok(at > gate, `${laterRead} runs before the author gate`);
+    assert.ok(at > issueGate, `${laterRead} runs before the author and owner-issue gates`);
   }
   // Identity-only mode refuses forks and unlisted apps, and passes a
   // same-repository member without asking for a permission yet.
   const fork = routinePullRequest({ head: { sha: HEAD_SHA, repo: { full_name: "x/y" } } });
   assert.equal(authorGate(fork, null, { requirePermission: false }).merge, false);
+  const owner = routinePullRequest({ user: { login: OWNER_LOGIN, type: "User" }, author_association: "MEMBER" });
+  assert.equal(authorGate(owner, null, { requirePermission: false, ownerLogin: OWNER_LOGIN }), null);
+  assert.equal(authorGate(owner, null, { ownerLogin: OWNER_LOGIN }).merge, false);
   const member = routinePullRequest({ user: { login: "teammate", type: "User" }, author_association: "MEMBER" });
-  assert.equal(authorGate(member, null, { requirePermission: false }), null);
-  assert.equal(authorGate(member, null).merge, false);
+  assert.equal(authorGate(member, null, { requirePermission: false, ownerLogin: OWNER_LOGIN }).merge, false);
   assert.equal(
     authorGate(routinePullRequest({ head: { sha: HEAD_SHA, repo: { full_name: "x/y" } } })).merge,
     false

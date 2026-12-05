@@ -9,7 +9,6 @@ import { useRouter } from 'next/navigation';
 import { Handshake, Pencil, Plus, Ticket, Trash2, X } from 'lucide-react';
 import type { CommunityPartnerRow } from '@/lib/community-partners';
 import type { CommunityPartnerFormInput } from '@/lib/community-partners-core';
-import type { PartnerDiscountCodeView } from '@/lib/partner-discount-codes-server';
 import PartnerManagePanel, { type PartnerPassesView } from './partner-manage-panel';
 import {
   createAllPartnerCodesAction,
@@ -19,7 +18,13 @@ import {
   addPartnerContactAction,
   updatePartnerContactAction,
   deletePartnerContactAction,
+  setPartnerDiscountCodeAction,
 } from './actions';
+import type { LinkableDiscountCode } from '@/lib/partner-discount-code-server';
+import {
+  formatPartnerDiscount,
+  type PartnerDiscountCodeView,
+} from '@/lib/partner-discount-code';
 import { HostedImageField } from '@/components/hosted-image-field';
 import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
 
@@ -76,6 +81,7 @@ export default function CommunityPartnersManager({
   slug,
   eventName,
   partners,
+  discountCodes = [],
   codes = {},
   passes = {},
   pagePaths = {},
@@ -84,11 +90,12 @@ export default function CommunityPartnersManager({
   slug: string;
   eventName: string;
   partners: CommunityPartnerRow[];
-  /** #27: linked community code per EventSponsor id. */
+  discountCodes?: LinkableDiscountCode[];
+  /** Linked code view (usage, status) per EventSponsor id; empty for demo viewers. */
   codes?: Record<string, PartnerDiscountCodeView>;
-  /** #27: staff-pass usage per EventSponsor id. */
+  /** Staff-pass usage per EventSponsor id. */
   passes?: Record<string, PartnerPassesView>;
-  /** #27: public partner page path per EventSponsor id. */
+  /** Public partner page path per EventSponsor id. */
   pagePaths?: Record<string, string>;
 }) {
   const router = useRouter();
@@ -102,7 +109,7 @@ export default function CommunityPartnersManager({
   const [bulkLines, setBulkLines] = useState<Array<{ name: string; outcome: string }> | null>(
     null
   );
-  const missingCodes = partners.filter((p) => !codes[p.eventSponsorId]).length;
+  const missingCodes = partners.filter((p) => !p.discountCodeId).length;
 
   const handleCreateAllCodes = () => {
     setError(null);
@@ -169,6 +176,19 @@ export default function CommunityPartnersManager({
       const result = await deleteCommunityPartnerAction(slug, p.id);
       if (!result.success) {
         setError(result.error ?? 'Delete failed');
+        return;
+      }
+      router.refresh();
+    });
+  };
+
+  const handleDiscountCodeChange = (p: CommunityPartnerRow, value: string) => {
+    if (!p.eventSponsorId) return;
+    setError(null);
+    startTransition(async () => {
+      const result = await setPartnerDiscountCodeAction(slug, p.eventSponsorId, value || null);
+      if (!result.success) {
+        setError(result.error ?? 'Could not update the discount code');
         return;
       }
       router.refresh();
@@ -385,7 +405,7 @@ export default function CommunityPartnersManager({
                   Remaining
                 </th>
                 <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
-                  Community code
+                  Discount code
                 </th>
                 <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
                   Primary contact
@@ -441,11 +461,23 @@ export default function CommunityPartnersManager({
                       {p.remaining}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-gray-200">
-                    {codes[p.eventSponsorId] ? (
-                      <span className="font-mono">{codes[p.eventSponsorId].code}</span>
-                    ) : (
-                      <span className="text-gray-500">None</span>
+                  <td className="px-4 py-3">
+                    <select
+                      value={p.discountCodeId ?? ''}
+                      onChange={(event) => handleDiscountCodeChange(p, event.target.value)}
+                      disabled={isPending || !p.eventSponsorId}
+                      aria-label={`Discount code for ${p.name}`}
+                      className="w-full min-w-[9rem] rounded-md border border-gray-600 bg-gray-900 px-2 py-1.5 text-sm text-gray-100 focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="">None</option>
+                      {discountCodes.map((code) => (
+                        <option key={code.id} value={code.id}>
+                          {code.code} ({formatPartnerDiscount(code)})
+                        </option>
+                      ))}
+                    </select>
+                    {discountCodes.length === 0 && (
+                      <p className="mt-1 text-xs text-gray-500">Create one below, or under Discount codes.</p>
                     )}
                     <button
                       type="button"
@@ -503,6 +535,7 @@ export default function CommunityPartnersManager({
                         partnerName={p.name}
                         eventSponsorId={p.eventSponsorId}
                         code={codes[p.eventSponsorId] ?? null}
+                        linked={Boolean(p.discountCodeId)}
                         passes={passes[p.eventSponsorId] ?? null}
                         pagePath={pagePaths[p.eventSponsorId] ?? null}
                       />

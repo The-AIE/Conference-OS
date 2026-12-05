@@ -44,7 +44,7 @@ describe("sitemap", () => {
     const routes = await sitemap();
 
     // Past events (COMPLETED) are public archives and must stay listed.
-    expect(mocks.eventFindMany.mock.calls[0][0].where.status).toEqual({
+    expect(mocks.eventFindMany.mock.calls[0][0].where.AND[1].status).toEqual({
       in: ["PUBLISHED", "COMPLETED"],
     });
 
@@ -72,6 +72,29 @@ describe("sitemap", () => {
     ]);
     expect(routes.every((r) => !r.url.includes("conference-os.com"))).toBe(
       true
+    );
+    expect(routes.filter((r) => r.url.endsWith("/directory"))).toEqual([]);
+  });
+
+  it("never emits a URL that ends in /directory", async () => {
+    process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
+    mocks.eventFindMany.mockResolvedValue([
+      {
+        slug: "example-conf-2027",
+        updatedAt: new Date("2026-07-18T12:00:00.000Z"),
+        cfpOpen: true,
+        scholarshipOpen: true,
+        ticketSaleOpen: true,
+        status: "PUBLISHED",
+        scheduleStatus: "PUBLISHED",
+        justificationConfig: { enabled: true },
+        _count: { faqItems: 2 },
+      },
+    ]);
+
+    const routes = await sitemap();
+    expect(routes.some((route) => route.url.endsWith("/directory"))).toBe(
+      false
     );
   });
 

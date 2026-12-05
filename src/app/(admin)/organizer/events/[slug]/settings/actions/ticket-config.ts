@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeExternalTicketUrl } from "@/lib/external-ticket";
@@ -28,7 +28,7 @@ export async function createTicketType(
     espTagId: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const roleFields = resolveTicketRoleFields({
     roleKind: data.roleKind,
@@ -83,7 +83,7 @@ export async function updateTicketType(
     espTagId: string | null;
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "ticketType", id: ticketTypeId });
 
   const roleFields =
     data.roleKind !== undefined || data.isVendor !== undefined
@@ -111,7 +111,7 @@ export async function updateTicketType(
 }
 
 export async function deleteTicketType(ticketTypeId: string) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "ticketType", id: ticketTypeId });
 
   const ticketType = await prisma.ticketType.delete({
     where: { id: ticketTypeId },
@@ -131,13 +131,13 @@ export async function updateEventTicketConfig(
     externalTicketUrl: string | null;
     ticketTransfersEnabled: boolean;
     /**
-     * #1399: accepted so a crafted POST cannot 400 on the old field, but
-     * never written. Enforcement uses refundTransferDeadlineInstant.
+     * Accept the legacy cutoff input for wire compatibility but never persist it. Enforce the canonical
+     * refundTransferDeadlineInstant instead.
      */
     ticketTransferCutoffAt?: Date | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   let externalTicketUrl: string | null;
   try {
@@ -148,8 +148,8 @@ export async function updateEventTicketConfig(
     );
   }
 
-  // #1399: ticketTransferCutoffAt is inert. Do not persist it even when
-  // present on the payload — the form is not a security boundary.
+  // ticketTransferCutoffAt is inert. Do not persist it even when a forged request supplies it,
+  // because form visibility is not a security boundary.
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {

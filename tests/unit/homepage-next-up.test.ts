@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -43,15 +45,15 @@ const LUNCH = {
 
 const FLAGSHIP = {
   eventType: "CONFERENCE",
-  name: "All Things AI 2027",
+  name: "Example Conf 2027",
   description: null,
   startDate: new Date("2027-04-18T13:00:00.000Z"),
   endDate: new Date("2027-04-20T21:00:00.000Z"),
   timezone: "America/New_York",
-  slug: "ata-2027",
+  slug: "example-conf-2027",
   scheduleStatus: null,
   status: "PUBLISHED",
-  venue: { name: "Convention Center", city: "Raleigh", state: "NC" },
+  venue: { name: "Convention Center", city: "Example City", state: "NC" },
 };
 
 function ctx(overrides: Partial<HomeRenderContext> = {}): HomeRenderContext {
@@ -168,11 +170,25 @@ describe("renderNextUp", () => {
     expect(out).toContain('src="https://cdn.example.test/keystone.jpg"');
   });
 
+  it("points an allowlisted data-URI banner at the cacheable image route", () => {
+    const dataUri = "data:image/png;base64,aGVsbG8=";
+    const out = html(
+      ctx({
+        sectionData: { nextUpEvent: { ...LUNCH, bannerUrl: dataUri } },
+      }),
+    );
+    expect(out).toContain('src="/api/events/keystone-kickoff/banner"');
+    expect(out).not.toContain("data:image/");
+    const remote = html(ctx());
+    expect(remote).toContain('src="https://cdn.example.test/keystone.jpg"');
+    expect(remote).not.toContain("/api/events/");
+  });
+
   it("puts the featured event beside it when the two differ", () => {
     const out = html(ctx());
     expect(out).toContain('data-testid="next-up-flagship"');
-    expect(out).toContain('href="/events/ata-2027"');
-    expect(out).toContain("All Things AI 2027");
+    expect(out).toContain('href="/events/example-conf-2027"');
+    expect(out).toContain("Example Conf 2027");
   });
 
   it("drops the companion card and the countdown when config hides them", () => {
@@ -273,12 +289,9 @@ describe("loadNextUpData", () => {
     mocks.eventFindFirst.mockResolvedValue(null);
     await loadNextUpData({ orgId: null, featuredEventId: null });
     const query = mocks.eventFindFirst.mock.calls[0][0];
-    expect(query.where.status).toBe("PUBLISHED");
-    expect(query.where.endDate.gte).toBeInstanceOf(Date);
-    expect(query.where.OR).toEqual([
-      { visibility: null },
-      { visibility: "PUBLIC" },
-    ]);
+    expect(query.where.AND).toEqual([publicEventListingWhere(), {
+      status: "PUBLISHED", endDate: { gte: expect.any(Date) },
+    }]);
     expect(query.orderBy).toEqual([{ startDate: "asc" }, { id: "asc" }]);
   });
 
@@ -333,8 +346,8 @@ describe("nextUpDateRange", () => {
 describe("homeHeroShowsFeaturedEvent", () => {
   it("counts only a renderable hero that keeps its next-event strip", async () => {
     const { homeHeroShowsFeaturedEvent } = await import("@/components/homepage/home-hero-config");
-    expect(homeHeroShowsFeaturedEvent({ headline: "All Things AI" })).toBe(true);
-    expect(homeHeroShowsFeaturedEvent({ headline: "All Things AI", showNextEvent: false })).toBe(false);
+    expect(homeHeroShowsFeaturedEvent({ headline: "Example Conf" })).toBe(true);
+    expect(homeHeroShowsFeaturedEvent({ headline: "Example Conf", showNextEvent: false })).toBe(false);
     expect(homeHeroShowsFeaturedEvent({ showNextEvent: true })).toBe(false);
   });
 });

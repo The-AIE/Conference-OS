@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -54,6 +54,7 @@ import MilestoneModal from './milestone-modal';
 import MilestoneSummaryStrip from './milestone-summary-strip';
 import ProjectTimeline from './project-timeline';
 import TaskDrawer from './task-drawer';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export interface TaskRow {
   id: string;
@@ -129,8 +130,8 @@ function TaskCard({
       }`}
     >
       <div className="flex items-start gap-2">
-        {/* Read-only viewers get no drag affordance. requireAdmin() would reject
-            the move too, but showing a handle that always fails is bad UX. */}
+        {/* Read-only viewers get no drag affordance. The move action would
+            reject them too, but showing a handle that always fails is bad UX. */}
         {!readOnly && (
           // Mouse/touch drag only (PointerSensor). Do not spread dnd-kit's
           // keyboard attributes: there is no KeyboardSensor, so they would
@@ -269,16 +270,8 @@ export default function ProjectBoardManager({
   plan: EventPlanViewModel | null;
 }) {
   const router = useRouter();
-  const [tasks, setTasks] = useState(initialTasks);
-  const [milestones, setMilestones] = useState(initialMilestones);
-  // Re-sync after every server refresh. useState only seeds on mount, and this
-  // component remains mounted across the router.refresh() calls below.
-  useEffect(() => {
-    setTasks(initialTasks);
-  }, [initialTasks]);
-  useEffect(() => {
-    setMilestones(initialMilestones);
-  }, [initialMilestones]);
+  const [tasks, setTasks] = useSyncedState(initialTasks);
+  const [milestones, setMilestones] = useSyncedState(initialMilestones);
 
   const [view, setView] = useState<'board' | 'list' | 'timeline' | 'plan'>('board');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
@@ -292,9 +285,8 @@ export default function ProjectBoardManager({
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
-  // #1443 Save-as-Playbook-template (reverse direction): capture a name, then
-  // the server action derives T-offset template items from this project's
-  // current tasks/milestones and persists a reusable ProjectTemplate.
+  // Capture a template name, then let the server derive reusable relative-date items from current
+  // tasks and milestones.
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateSaving, setTemplateSaving] = useState(false);
@@ -707,19 +699,9 @@ export default function ProjectBoardManager({
 
       {(selectedTask || creatingForStatus) && (
         <TaskDrawer
-          // #972 round 10 review, MEDIUM finding: without a key tied to the
-          // selected task, switching from task A to task B (or from an
-          // existing task to "create new") doesn't unmount TaskDrawer / its
-          // child TaskCollabPanel — React just re-renders the same instance
-          // with new props. TaskCollabPanel's own state (notes/attachments/
-          // in-flight `reload()`) never resets on that path, so the OLD
-          // task's collaboration data could stay visible after switching,
-          // and an in-flight load for the OLD task could resolve AFTER the
-          // switch and overwrite the panel with stale data for the WRONG
-          // task. Keying by the selected task's id (or a dedicated "new-*"
-          // key while creating) forces a fresh mount on every switch — the
-          // standard, cheap fix for this class of bug — so TaskCollabPanel
-          // always starts clean for whichever task is now selected.
+          // Key the drawer by selected task or new-task mode to force fresh collaboration state on every
+          // switch. Otherwise old notes, attachments, or an in-flight load could appear under the newly
+          // selected task.
           key={computeTaskDrawerKey(selectedTaskId, creatingForStatus)}
           slug={slug}
           eventId={eventId}

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   eventIntegrationUpsert: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
@@ -15,6 +16,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 // withSerializableRetry (src/lib/prisma-retry.ts) calls prisma.$transaction
@@ -256,7 +263,15 @@ describe("setEventIntegrationEnabledAction", () => {
     );
 
     expect(result).toEqual({ success: true, enabled: true });
-    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    // The export awaits requireEventPermission, then resolveEventForAdmin awaits it again.
+    // That permission guard is the first await, before the event read.
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo-event" },
       select: { id: true, slug: true },
@@ -329,6 +344,9 @@ describe("setEventIntegrationEnabledAction", () => {
     );
 
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
   });
@@ -463,6 +481,10 @@ describe("saveEventIntegrationConfigAction", () => {
     );
 
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
   });
 

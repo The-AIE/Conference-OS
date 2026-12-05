@@ -12,9 +12,8 @@ export interface LegalPageShellProps {
   /** ISO date string shown as "Last updated". Defaults to 2026-07-26. */
   lastUpdated?: string;
   /**
-   * When true (default), show the template notice and placeholder legend.
-   * Must be false for published install-specific documents (#1108) so a
-   * customer site never emits "this is a template" language.
+   * Show the template notice and placeholder legend by default. Disable them for published
+   * install-specific documents so the site does not mislabel its own terms as a template.
    */
   showTemplateNotice?: boolean;
   /**

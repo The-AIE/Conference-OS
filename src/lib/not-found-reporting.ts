@@ -4,11 +4,9 @@
  */
 
 /**
- * 404 hit reporting without a dedicated NotFoundHit table (#15).
- *
- * Schema is frozen for this tranche — we persist sampled hits as DomainEvent
- * rows (`http.not_found`) and surface aggregates on /organizer/health.
- * Client also emits a PostHog-compatible event name when posthog.js is present.
+ * Store sampled not-found hits as http.not_found DomainEvent rows because this schema tranche has
+ * no dedicated table, and aggregate them for organizer health. Also emit the compatible client
+ * analytics event when PostHog is present.
  */
 
 import 'server-only';

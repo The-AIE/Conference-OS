@@ -67,6 +67,8 @@ describe('ticket role helpers (#48)', () => {
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   ticketTypeCreate: vi.fn(),
   ticketTypeFindUnique: vi.fn(),
   ticketTypeFindMany: vi.fn(),
@@ -78,6 +80,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -179,7 +191,13 @@ describe('ticket type actions persist roleKind (#48)', () => {
       isVirtual: false,
     });
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.ticketTypeCreate.mock.invocationCallOrder[0],
+    );
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.ticketTypeCreate.mock.invocationCallOrder[0],
     );
@@ -211,6 +229,7 @@ describe('ticket type actions persist roleKind (#48)', () => {
       publishRemainingCount: true,
     });
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.ticketTypeUpdate).toHaveBeenCalledWith({
       where: { id: 'tt_1' },
       data: expect.objectContaining({ publishRemainingCount: true }),
@@ -219,6 +238,37 @@ describe('ticket type actions persist roleKind (#48)', () => {
       'public-ticket-remaining-counts',
       { expire: 0 },
     );
+  });
+
+  it('createTicketType deny runs no read or write', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await createTicketType({
+      eventId: 'event_1',
+      name: 'General Admission',
+      price: 10000,
+      quantity: 100,
+      isVirtual: false,
+    });
+    expect(result).toEqual({ error: 'Failed to create ticket type' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.ticketTypeFindMany).not.toHaveBeenCalled();
+    expect(mocks.ticketTypeCreate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('updateTicketType deny runs no read or write', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await updateTicketType({
+      id: 'tt_1',
+      publishRemainingCount: true,
+    });
+    expect(result).toEqual({ error: 'Failed to update ticket type' });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.ticketTypeFindUnique).not.toHaveBeenCalled();
+    expect(mocks.ticketTypeFindMany).not.toHaveBeenCalled();
+    expect(mocks.ticketTypeUpdate).not.toHaveBeenCalled();
   });
 
   it('createTicketType marks vendor role with isVendor true for class filters', async () => {

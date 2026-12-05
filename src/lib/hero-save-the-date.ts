@@ -4,17 +4,10 @@
  */
 
 /**
- * #2104: when the hero's primary button is this event's own save-the-date
- * page, the hero renders the inline block instead of that button.
- *
- * Inline only for an exact match:
- * - `/events/<slug>/save-the-date`
- * - the same path on `publicOrigin`, with no username, password, query, or hash
- *
- * A trailing slash, query, hash, different path, or different origin stays a
- * button. No CTA stays none. The caller passes whichever primary the hero
- * actually renders (pre-sale owner CTA or campaign-phase primary). Label is
- * not consulted — a register CTA does not match because its href does not.
+ * Replace the hero button with an inline save-the-date block only for the exact
+ * /events/<slug>/save-the-date path or its credential-free publicOrigin URL without query, hash, or
+ * trailing slash. Use the actual primary href rather than its label; other links remain buttons and
+ * absent CTAs remain absent.
  */
 
 import {

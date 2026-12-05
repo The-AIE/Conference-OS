@@ -5,7 +5,8 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin, getCurrentUser } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { setRevenueTarget } from '@/lib/services/revenue-dashboard';
@@ -18,10 +19,9 @@ interface ActionResult {
 }
 
 /**
- * #261: bind the target to the route's event. The client-supplied `eventId`
- * must match the event resolved from the route `slug`, and a
- * `ticket-type:<id>` stream must reference a ticket type that belongs to that
- * event — otherwise an admin of one event could write a target onto another.
+ * Require the supplied eventId to match the route slug and any ticket-type:<id> stream to belong to
+ * that event. Otherwise an administrator of one event could overwrite another event's revenue
+ * target.
  */
 export async function setRevenueTargetAction(
   slug: string,
@@ -30,7 +30,7 @@ export async function setRevenueTargetAction(
   targetCents: number
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     const user = await getCurrentUser();
 
     const event = await prisma.event.findUnique({

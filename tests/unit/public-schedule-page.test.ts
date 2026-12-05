@@ -11,6 +11,7 @@ vi.mock('@/lib/db', () => ({
   prisma: { event: { findUnique: mocks.eventFindUnique } },
 }));
 
+import { expectQueryReturnsEventStatus } from '../helpers/expect-event-query-returns-status';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import SchedulePage from '../../src/app/(public)/events/[eventSlug]/schedule/page';
 import ScheduleClient from '../../src/app/(public)/events/[eventSlug]/schedule/schedule-client';
@@ -23,6 +24,7 @@ describe('public schedule page gate', () => {
   it('renders the coming-soon state without serializing draft sessions', async () => {
     mocks.eventFindUnique.mockResolvedValue({
       name: 'Test Event',
+      status: 'PUBLISHED',
       scheduleStatus: 'DRAFT',
       timezone: 'America/New_York',
       tracks: [{
@@ -35,10 +37,18 @@ describe('public schedule page gate', () => {
     const result = (await SchedulePage({ params })) as ReactElement<{
       eventName: string;
       eventSlug: string;
+      status: string;
     }>;
 
     expect(result.type).toBe(ScheduleComingSoon);
-    expect(result.props).toEqual({ eventName: 'Test Event', eventSlug: 'test-event' });
+    expect(result.props).toEqual({
+      eventName: 'Test Event',
+      eventSlug: 'test-event',
+      status: 'PUBLISHED',
+    });
+    // #288: include, no top-level select, and no omit of status. A select or
+    // `omit: { status: true }` would drop the lifecycle status and hide the link.
+    expectQueryReturnsEventStatus(mocks.eventFindUnique.mock.calls[0]?.[0]);
   });
 
   it.each([null, 'PUBLISHED'] as const)('renders the schedule for %s state', async (status) => {

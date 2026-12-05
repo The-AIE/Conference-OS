@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   requireAdmin: vi.fn(),
+  requireAuth: vi.fn(),
   getEventCfpReviewerAccess: vi.fn(),
   cfpSubmissionFindUnique: vi.fn(),
   cfpSubmissionUpdate: vi.fn(),
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   getCurrentUser: mocks.getCurrentUser,
   requireAdmin: mocks.requireAdmin,
+  requireAuth: mocks.requireAuth,
 }));
 
 vi.mock('@/lib/cfp-reviewer-access', () => ({
@@ -423,6 +425,7 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
       overall: 5,
       notes: null,
     });
+    mocks.requireAuth.mockResolvedValue('user_rev');
   });
 
   it('lets an assigned reviewer upsert their own score', async () => {
@@ -438,7 +441,7 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
       speakerCred: 4,
       overall: 5,
       notes: 'Strong proposal',
-    });
+    }, 'event_1');
 
     expect(result.success).toBe(true);
     expect(mocks.cfpScoreUpsert).toHaveBeenCalledWith(
@@ -464,10 +467,11 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
         clarity: 3,
         speakerCred: 3,
         overall: 3,
-      })
+      }, 'event_1')
     ).resolves.toEqual({ success: false, error: 'Unauthorized' });
 
     expect(mocks.cfpScoreUpsert).not.toHaveBeenCalled();
+    expect(mocks.cfpSubmissionFindUnique).not.toHaveBeenCalled();
   });
 
   it('lets an admin score without a CfpReviewer row', async () => {
@@ -481,7 +485,7 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
       clarity: 5,
       speakerCred: 5,
       overall: 5,
-    });
+    }, 'event_1');
 
     expect(result.success).toBe(true);
     expect(mocks.cfpScoreUpsert).toHaveBeenCalledWith(
@@ -512,7 +516,7 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
         clarity: 4,
         speakerCred: 4,
         overall: 4,
-      })
+      }, 'event_1')
     ).resolves.toEqual({
       success: false,
       error:
@@ -537,10 +541,75 @@ describe('scoreCfpSubmission — assigned reviewer can score, not approve', () =
       clarity: 3,
       speakerCred: 3,
       overall: 3,
-    });
+    }, 'event_1');
 
     expect(result.success).toBe(true);
     expect(mocks.cfpScoreUpsert).toHaveBeenCalled();
+  });
+
+  it('does not read the submission when the reviewer gate denies, including a magic-link miss', async () => {
+    mocks.requireAuth.mockRejectedValue(new Error('NEXT_REDIRECT'));
+    mocks.getEventCfpReviewerAccess.mockResolvedValue(null);
+
+    await expect(
+      scoreCfpSubmission('sub_1', {
+        relevance: 3,
+        clarity: 3,
+        speakerCred: 3,
+        overall: 3,
+      }, 'event_1')
+    ).resolves.toEqual({ success: false, error: 'Unauthorized' });
+
+    expect(mocks.cfpSubmissionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.getEventCfpReviewerAccess).toHaveBeenCalledWith('event_1');
+  });
+
+  it('reads the submission only after reviewer access, and only for that event', async () => {
+    mocks.getEventCfpReviewerAccess.mockResolvedValue({
+      role: 'reviewer',
+      clerkUserId: 'user_rev',
+      reviewerId: 'cr_1',
+    });
+    mocks.cfpSubmissionFindUnique.mockResolvedValue({
+      id: 'sub_1',
+      eventId: 'event_other',
+    });
+
+    await expect(
+      scoreCfpSubmission('sub_1', {
+        relevance: 4,
+        clarity: 4,
+        speakerCred: 4,
+        overall: 4,
+      }, 'event_1')
+    ).resolves.toEqual({ success: false, error: 'Submission not found' });
+
+    expect(mocks.cfpScoreUpsert).not.toHaveBeenCalled();
+    expect(mocks.getEventCfpReviewerAccess.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.cfpSubmissionFindUnique.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('lets a magic-link reviewer score after requireAuth redirects', async () => {
+    mocks.requireAuth.mockRejectedValue(new Error('NEXT_REDIRECT'));
+    mocks.getEventCfpReviewerAccess.mockResolvedValue({
+      role: 'reviewer',
+      clerkUserId: 'ext_rev',
+      reviewerId: 'cr_magic',
+      via: 'magic',
+    });
+
+    const result = await scoreCfpSubmission('sub_1', {
+      relevance: 4,
+      clarity: 4,
+      speakerCred: 4,
+      overall: 4,
+    }, 'event_1');
+
+    expect(result.success).toBe(true);
+    expect(mocks.cfpSubmissionFindUnique.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.getEventCfpReviewerAccess.mock.invocationCallOrder[0]
+    );
   });
 });
 
@@ -570,7 +639,7 @@ describe('COI recusal actions', () => {
       reviewerId: 'cr_1',
     });
 
-    const result = await recuseCfpSubmission('sub_1', 'Co-author');
+    const result = await recuseCfpSubmission('sub_1', 'Co-author', 'event_1');
     expect(result.success).toBe(true);
     expect(mocks.cfpReviewRecusalUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -594,11 +663,12 @@ describe('COI recusal actions', () => {
 
   it('rejects recusal when not assigned', async () => {
     mocks.getEventCfpReviewerAccess.mockResolvedValue(null);
-    await expect(recuseCfpSubmission('sub_1')).resolves.toEqual({
+    await expect(recuseCfpSubmission('sub_1', undefined, 'event_1')).resolves.toEqual({
       success: false,
       error: 'Unauthorized',
     });
     expect(mocks.cfpReviewRecusalUpsert).not.toHaveBeenCalled();
+    expect(mocks.cfpSubmissionFindUnique).not.toHaveBeenCalled();
   });
 
   it('lets organizer clear an active recusal', async () => {

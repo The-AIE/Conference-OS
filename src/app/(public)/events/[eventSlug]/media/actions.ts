@@ -33,18 +33,20 @@ import type { MediaRegistration, Prisma } from '@prisma/client';
 const log = createLogger('media-registration');
 
 /**
- * Public media credential application (#791).
- * Rate-limited, honeypot + bot gate, no email in logs (PII #95).
+ * Accept public media credential applications behind rate limiting, a honeypot, and bot checks.
+ * Keep applicant email out of logs.
  */
+// server-action-guard: public — public page /events/[eventSlug]/media creates the caller's own registration after assertPublicActionRateLimit('public:media-registration-submit') and assertNotBot
 export async function submitMediaRegistration(
   eventSlug: string,
   data: MediaRegistrationFormData
 ): Promise<{
   success: boolean;
   applicationId?: string;
-  /** False when the application saved but the confirmation email failed to
-   * send (Resend/network issue) — lets the confirmation page avoid claiming
-   * an email went out when it didn't (#791 round 2 HIGH finding). */
+  /**
+   * False means the application was saved but its confirmation email failed. Let the confirmation
+   * page report that distinction without claiming delivery.
+   */
   emailSent?: boolean;
   error?: string;
 }> {
@@ -61,14 +63,13 @@ export async function submitMediaRegistration(
     return { success: false, error: bot.error };
   }
 
-  // Honeypot — pretend success so bots do not learn the trap (#499 pattern).
+  // Return apparent success for honeypot submissions so bots cannot distinguish the trap.
   if (typeof data.website === 'string' && data.website.length > 0) {
     return { success: true };
   }
 
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Return demo mutation failures in the action-result shape so Next.js does not mask their useful
+  // message as a generic server error.
   try {
     await assertNotDemoEventBySlug(eventSlug);
   } catch (error) {
@@ -94,8 +95,8 @@ export async function submitMediaRegistration(
         ? validated.portfolioUrl
         : null;
 
-    // #1248: optional sponsored press-credential slot on a media partner.
-    // Null/empty preserves the independent #791 journalist flow exactly.
+    // Optionally claim a sponsored press credential from a media partner. An absent sponsor ID follows
+    // the independent journalist application flow.
     const rawSponsorId =
       typeof validated.sponsoringEventSponsorId === 'string'
         ? validated.sponsoringEventSponsorId.trim()
@@ -171,13 +172,9 @@ export async function submitMediaRegistration(
     const safeEvent = escapeHtml(event.name);
     const safeOutlet = escapeHtml(validated.outlet);
 
-    // Confirmation email uses the applicant address for delivery only —
-    // never written to logs (error path below omits email). sendEmail()
-    // returns {success:false} rather than throwing on delivery failure —
-    // capture it so the caller can tell the confirmation page not to claim
-    // an email went out when it didn't (#791 round 2 HIGH finding). Never
-    // log the address itself (PII #95); the application id is enough to
-    // correlate.
+    // Use the applicant address only for delivery and correlate failures by application ID, never by
+    // email. Capture sendEmail()'s failure result so the confirmation page does not falsely claim
+    // delivery.
     const emailResult = await sendEmail({
       to: validated.email,
       subject: `Media application received: ${event.name}`,
@@ -198,7 +195,7 @@ export async function submitMediaRegistration(
       });
     }
 
-    // Activity payload: names/outlet only — no email field (PII #95 spirit).
+    // Include names and outlet in the activity payload, but omit the applicant email.
     await recordActivity({
       eventId: event.id,
       name: ACTIVITY_EVENT_NAMES.mediaApplicationSubmitted,
@@ -221,7 +218,7 @@ export async function submitMediaRegistration(
       emailSent: emailResult.success,
     };
   } catch (error) {
-    // Do not log request body or email — PII (#95).
+    // Keep request bodies and applicant email out of error logs to avoid exposing personal data.
     log.error('Error submitting media registration application');
     if (error instanceof z.ZodError) {
       return {
@@ -290,9 +287,8 @@ async function decideMediaRegistration(
 }
 
 /**
- * Organizer/admin only: revoke a press-kit token (#793).
- * Atomic compare-and-set: only an APPROVED, not-yet-revoked row flips.
- * The public resources page 404s the moment `revokedAt` is set.
+ * Restrict press-kit revocation to administrators. Atomically transition only approved, unrevoked
+ * records; public resources return 404 once revokedAt is set.
  */
 export async function revokeMediaRegistrationAccess(
   applicationId: string
@@ -381,9 +377,8 @@ export async function revokeMediaRegistrationAccess(
 }
 
 /**
- * Organizer/admin only: approve or deny a media application.
- * Approval creates a comped Registration on the chosen $0 / isComped
- * ticket type (#792).
+ * Restrict application approval and denial to administrators. Approval creates a comped
+ * registration using a selected ticket type that is both zero-price and isComped.
  */
 export async function updateMediaRegistrationStatus(
   applicationId: string,
@@ -436,15 +431,15 @@ export async function bulkUpdateMediaRegistrationStatus(
   error?: string;
   updatedCount?: number;
   errors?: string[];
-  /** Ids that actually transitioned — lets the caller reconcile its
-   * selection against a partial failure instead of assuming all-or-nothing
-   * (#791 round 2 MEDIUM finding). */
+  /**
+   * Return IDs that actually transitioned so the caller can reconcile its selection after partial
+   * failure.
+   */
   succeededIds?: string[];
-  /** Count of successful decisions whose notification email failed to
-   * send (round-3 review finding: the single-row path reports this
-   * honestly via `emailSent`, but the bulk path was discarding it and
-   * reporting an unqualified success even when every email silently
-   * failed). Absent/0 means no known email failures among the successes. */
+  /**
+   * Count successful decisions whose notification emails failed. Absent or zero means no known email
+   * failures among those successes.
+   */
   emailFailedCount?: number;
 }> {
   try {
@@ -525,16 +520,9 @@ export interface MediaRegistrationSearchResult {
 }
 
 /**
- * Organizer/admin only — POST-based server action backing the approval
- * queue's free-text search (#791 round 2 HIGH finding). The previous
- * implementation pushed the raw query — including when an organizer
- * searched by applicant email, itself PII (#95) — into `?q=` on the page
- * URL, where it lands in browser history and request telemetry outside
- * Sentry's request-body/header scrubbing (`src/lib/sentry/init.ts`, which
- * does not touch URLs). A Server Action call keeps the query in a POST
- * body instead, so it never appears in a URL at all. Mirrors the
- * status/sort/page validation in `page.tsx`'s server-rendered (no-search)
- * query.
+ * Use an administrator-only POST Server Action for free-text search so applicant emails stay out of
+ * URLs, browser history, and request URL telemetry. Validate status, sort, and pagination
+ * consistently with the server-rendered page query.
  */
 export async function searchMediaRegistrations(
   eventId: string,

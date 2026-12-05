@@ -65,7 +65,7 @@ describe('ticket remaining publication contract (#1832)', () => {
       ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 3],
       ['src/lib/eventbrite/write.ts', 1],
       ['src/app/api/v1/events/[slug]/route.ts', 1],
-      ['src/lib/mcp-tools/handlers.ts', 1],
+      ['src/lib/mcp-tools/handlers/events.ts', 1],
     ] as const;
 
     for (const [path, minimumCalls] of requiredInvocations) {

@@ -17,6 +17,9 @@ import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notif
 import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-notifications';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
+import { SCHOLARSHIP_LOCATION_CODES } from '@/lib/scholarship-location';
+import { escapeHtml } from '@/lib/safe-html';
+import { scholarshipDecisionTiming } from '@/lib/scholarship-program-info';
 import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
@@ -40,6 +43,9 @@ const scholarshipFormSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, 'Please enter a valid phone number'),
   organization: z.string().min(1, 'Organization is required'),
+  homeState: z.enum(SCHOLARSHIP_LOCATION_CODES, {
+    message: 'Please choose the state or country where you live',
+  }),
   category: z.enum([
     'UNDERREPRESENTED_IN_TECH',
     'VETERAN',
@@ -60,7 +66,7 @@ const scholarshipFormSchema = z.object({
   linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
   xHandle: z.string().optional(),
   referredBy: z.string().optional(),
-  // #27 — optional self-ID / employment; never required for submission
+  // Keep self-identification and employment fields optional for submission.
   selfIdGender: optionalSelfIdSchema,
   selfIdRaceEthnicity: optionalSelfIdSchema,
   selfIdDisability: optionalSelfIdSchema,
@@ -71,12 +77,13 @@ const scholarshipFormSchema = z.object({
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
 
+// server-action-guard: public — public page /events/[eventSlug]/scholarships creates the caller's own application after assertPublicActionRateLimit('public:scholarship-submit') and assertNotBot
 export async function submitScholarshipApplication(
   eventSlug: string,
   data: ScholarshipFormData
 ): Promise<{ success: boolean; applicationId?: string; error?: string }> {
-  // Rate limit before any DB/email work — blocks email-bombing via attacker-
-  // controlled recipient (#499 / #94).
+  // Rate-limit before database or email work to prevent email bombing through attacker-supplied
+  // recipients.
   const rl = await assertPublicActionRateLimit(
     'public:scholarship-submit',
     'publicBurst'
@@ -85,22 +92,19 @@ export async function submitScholarshipApplication(
     return { success: false, error: rl.error };
   }
 
-  // #963: additive bot classification, checked before any DB/email write.
+  // Classify bots before database writes or email delivery.
   const bot = await assertNotBot();
   if (!bot.ok) {
     return { success: false, error: bot.error };
   }
 
-  // Honeypot — a hidden field bots fill in but humans never see. Pretend
-  // success so bots don't learn the honeypot rejected them. (#499)
+  // Treat a filled hidden honeypot as a decoy success and stop before persistence or email delivery.
   if (typeof data.website === 'string' && data.website.length > 0) {
     return { success: true };
   }
 
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject demo-event mutations and return their reason through the normal action-result shape.
+  // Uncaught Server Action errors would be masked as generic server failures.
   try {
     await assertNotDemoEventBySlug(eventSlug);
   } catch (error) {
@@ -129,6 +133,13 @@ export async function submitScholarshipApplication(
 
     const validatedData = scholarshipFormSchema.parse(data);
 
+    let decisionTiming: string;
+    try {
+      decisionTiming = scholarshipDecisionTiming(eventSlug);
+    } catch {
+      return { success: false, error: 'Scholarship program information is unavailable.' };
+    }
+
     const application = await prisma.scholarshipApplication.create({
       data: {
         eventId: event.id,
@@ -137,6 +148,7 @@ export async function submitScholarshipApplication(
         email: validatedData.email,
         phone: validatedData.phone,
         organization: validatedData.organization,
+        homeState: validatedData.homeState,
         category: validatedData.category,
         categoryDetail: validatedData.categoryDetail || null,
         careerSituation: validatedData.careerSituation,
@@ -161,7 +173,7 @@ export async function submitScholarshipApplication(
     const confirmationHtml = `
       <h2>Thank You for Your Application!</h2>
       <p>Dear ${validatedData.firstName},</p>
-      <p>We've received your scholarship application for ${event.name}. Our team will review it carefully and get back to you within 5 business days.</p>
+      <p>We've received your scholarship application for ${event.name}. Our team will review it carefully. ${escapeHtml(decisionTiming)}</p>
       <p>Here's what we received:</p>
       <ul>
         <li><strong>Name:</strong> ${validatedData.firstName} ${validatedData.lastName}</li>
@@ -268,7 +280,7 @@ async function approveApplication(
         }
       }
 
-      // #2001: no second ticket for someone already registered on this email.
+      // Reject a second active ticket for an applicant already registered with this email.
       await assertNoActiveRegistration(application.eventId, application.email, tx);
 
       const reg = await createRegistrationInInventoryTransaction(tx, {

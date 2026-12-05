@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { AdsChannelToggleEspConflictError, resolveAdsChannelToggles, setAdsChannelToggle, type AdsChannelToggles } from "@/lib/site-integration-settings";
 import { isAdChannelId, requireOrganizerEventAccess } from "./_shared";
 
@@ -14,9 +14,8 @@ export type SetAdsChannelToggleResult =
   | { success: false; error: string };
 
 /**
- * Flip a deployment-wide paid-ad channel toggle (#1219).
- * Requires organizer access to the event context the UI is acting from.
- * Does not return credentials or account ids.
+ * Require organizer access to the event context before changing a deployment-wide paid-ad channel
+ * toggle. Return no credentials or account IDs.
  */
 
 export async function setPromotionAdsChannelToggle(input: {
@@ -63,6 +62,6 @@ export async function setPromotionAdsChannelToggle(input: {
 }
 
 export async function getPromotionAdsChannelToggles(): Promise<AdsChannelToggles> {
-  await requireAdmin();
+  await requireSiteAdmin();
   return resolveAdsChannelToggles();
 }

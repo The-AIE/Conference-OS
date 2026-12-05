@@ -5,7 +5,9 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
+import { ExportRowLimitError } from '@/lib/data-subject-rights/export-read';
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
 import { prisma } from '@/lib/db';
 import {
   eraseDataSubject,
@@ -25,15 +27,18 @@ export type ExportActionResult =
       csv: string;
       filenameBase: string;
     }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: 'EXPORT_ROW_LIMIT_EXCEEDED'; requestId?: string };
 
 export type EraseActionResult =
   | {
       success: true;
       requestId: string;
+      reason?: Awaited<ReturnType<typeof eraseDataSubject>>['reason'];
       alreadyErased: boolean;
       anonymizedEmail: string;
       registrationsUpdated: number;
+      volunteerProfilesUpdated: number;
+      volunteerBenefitGrantsUpdated: number;
     }
   | { success: false; error: string };
 
@@ -41,7 +46,7 @@ export async function exportDataSubjectAction(
   subjectEmailRaw: string
 ): Promise<ExportActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireSiteAdmin();
     const subjectEmail = normalizeSubjectEmail(subjectEmailRaw);
     if (!isValidSubjectEmail(subjectEmail)) {
       return { success: false, error: 'Enter a valid email address.' };
@@ -53,19 +58,24 @@ export async function exportDataSubjectAction(
     });
 
     revalidatePath(COMPLIANCE_PATH);
-    const safe = subjectEmail.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 64);
     return {
       success: true,
       requestId: result.requestId,
       alreadyEmpty: result.alreadyEmpty,
       json: result.json,
       csv: result.csv,
-      filenameBase: `dsar-export-${safe}-${result.requestId.slice(0, 8)}`,
+      filenameBase: 'dsar-export',
     };
-  } catch (err) {
+  } catch (error) {
+    if (error instanceof ExportRowLimitError) return {
+      success: false, code: 'EXPORT_ROW_LIMIT_EXCEEDED',
+      error: 'The export exceeded the 5,000-row limit and nothing was exported; fulfil the request with a database-side extract under the same ownership rules, or contact the maintainers.',
+    };
+    const requestId = error instanceof SubjectExportError ? error.requestId : undefined;
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Export failed',
+      error: `Export failed. No artifact was returned.${requestId ? ` Request ID: ${requestId}.` : ''}`,
+      ...(requestId ? { requestId } : {}),
     };
   }
 }
@@ -79,7 +89,7 @@ export async function eraseDataSubjectAction(
   confirmPhrase: string
 ): Promise<EraseActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireSiteAdmin();
     const subjectEmail = normalizeSubjectEmail(subjectEmailRaw);
     if (!isValidSubjectEmail(subjectEmail)) {
       return { success: false, error: 'Enter a valid email address.' };
@@ -103,9 +113,12 @@ export async function eraseDataSubjectAction(
     return {
       success: true,
       requestId: result.requestId,
+      reason: result.reason,
       alreadyErased: result.alreadyErased,
       anonymizedEmail: result.anonymizedEmail,
       registrationsUpdated: result.registrationsUpdated,
+      volunteerProfilesUpdated: result.volunteerProfilesUpdated,
+      volunteerBenefitGrantsUpdated: result.volunteerBenefitGrantsUpdated,
     };
   } catch (err) {
     return {

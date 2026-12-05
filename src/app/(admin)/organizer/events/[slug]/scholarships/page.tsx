@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import type { Prisma, ScholarshipCategory, ScholarshipStatus } from '@prisma/client';
 import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { aggregateSelfIdField } from '@/lib/scholarship-self-id';
+import { isScholarshipLocation } from '@/lib/scholarship-location';
 import ScholarshipManagementClient from './scholarships-client';
 
 interface ScholarshipsPageProps {
@@ -19,6 +20,7 @@ interface ScholarshipsPageProps {
   searchParams: Promise<{
     status?: string;
     category?: string;
+    location?: string;
     sort?: string;
     page?: string;
   }>;
@@ -30,7 +32,7 @@ export default async function ScholarshipsPage({
 }: ScholarshipsPageProps) {
   const { slug } = await params;
   await requireAdminOrDemoEvent(slug);
-  const { status, category, sort, page } = await searchParams;
+  const { status, category, location, sort, page } = await searchParams;
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, name: true, scholarshipDenialDiscountPercent: true },
@@ -43,6 +45,8 @@ export default async function ScholarshipsPage({
   // Get filter values
   const statusFilter = status || 'ALL';
   const categoryFilter = category || 'ALL';
+  // Unknown codes fall back to ALL rather than filtering to nothing.
+  const locationFilter = isScholarshipLocation(location) ? location : 'ALL';
   const sortBy = sort || 'createdAt_desc';
   const pageNum = parseInt(page || '1', 10);
   const pageSize = 20;
@@ -56,6 +60,10 @@ export default async function ScholarshipsPage({
 
   if (categoryFilter !== 'ALL') {
     where.category = categoryFilter as ScholarshipCategory;
+  }
+
+  if (locationFilter !== 'ALL') {
+    where.homeState = locationFilter;
   }
 
   // Get total count
@@ -137,8 +145,8 @@ export default async function ScholarshipsPage({
     approvedCount: o._count.scholarshipApplications,
   }));
 
-  // Aggregate self-ID / employment for organizer reporting only (#27).
-  // Uses full event set (not the current page filter) so counts stay stable.
+  // Aggregate optional self-ID and employment only for organizer reporting, using the full event set
+  // so filters do not change the totals.
   const selfIdRows = await prisma.scholarshipApplication.findMany({
     where: { eventId: event.id },
     select: {
@@ -186,6 +194,7 @@ export default async function ScholarshipsPage({
       currentFilters={{
         status: statusFilter,
         category: categoryFilter,
+        location: locationFilter,
         sort: sortBy,
       }}
       ticketTypes={ticketTypes}

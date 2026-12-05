@@ -7,7 +7,10 @@ export const dynamic = "force-dynamic";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { scholarshipProgramInfo } from "@/lib/scholarship-program-info";
+import {
+  scholarshipDecisionTiming,
+  scholarshipProgramInfo,
+} from "@/lib/scholarship-program-info";
 import {
   Users,
   Medal,
@@ -184,9 +187,7 @@ export default async function ScholarshipPage({
                 aria-hidden="true"
               />
               <span>
-                {eventSlug === "all-things-ai-2027"
-                  ? "Conference sessions; training workshop access depends on the scholarship awarded"
-                  : "Access to all sessions and workshops"}
+                {program?.workshopAccess ?? "Access to all sessions and workshops"}
               </span>
             </li>
             <li className="flex items-start">
@@ -217,8 +218,7 @@ export default async function ScholarshipPage({
                 When will I hear back about my application?
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm">
-                We review applications on a rolling basis and typically respond
-                within 5 business days. You&apos;ll receive updates via email.
+                {scholarshipDecisionTiming(eventSlug)}
               </p>
             </div>
             <div className="bg-white dark:bg-slate-800 rounded-lg p-6 border border-slate-200 dark:border-slate-700">

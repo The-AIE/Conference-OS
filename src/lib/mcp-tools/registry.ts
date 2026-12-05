@@ -15,6 +15,7 @@ import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
 import { whoami, getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 import { uploadEventImageTool } from "./upload-event-image";
+import { MCP_SESSION_SPEAKER_TOOLS } from "./session-speaker-tools";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -314,6 +315,8 @@ const REGISTRY: ToolDescriptor[] = [
       true
     ),
   },
+  // Register tools that add or remove individual speakers from a session lineup.
+  ...MCP_SESSION_SPEAKER_TOOLS,
 
   // ── event admin ──
   {
@@ -780,7 +783,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   },
 
-  // ── All Things AI site footer (#2283) — site-wide, cos_admin only ──
+  // Require cos_admin for sitewide footer tools.
   ...MCP_SITE_FOOTER_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -812,7 +815,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── CRM (#880) — thin wrappers over src/lib/crm/local.ts ──
+  // Register thin CRM wrappers over src/lib/crm/local.ts.
   ...MCP_CRM_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -827,7 +830,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Legal / policies (#2084) — event policies + org-wide legal docs ──
+  // Register event-policy and organization-wide legal-document tools.
   ...MCP_POLICY_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -845,7 +848,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Expenses / budget (#1188) — agents populate event P&L ──
+  // Register expense tools for populating event budgets.
   ...MCP_EXPENSE_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -862,7 +865,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Karma catalog (#1066) — agent-fulfillable community actions ──
+  // Register karma catalog tools for community actions.
   ...MCP_KARMA_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -877,7 +880,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Tenant design contract (#1152) — read-only resolved identity ──
+  // Expose the resolved tenant identity through read-only design-contract tools.
   ...MCP_DESIGN_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -892,7 +895,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Pinned-install updates (#1096) — status + promote, cos_admin only ──
+  // Require cos_admin for pinned-install status and promotion tools.
   ...MCP_INSTALL_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -923,9 +926,8 @@ export function toolsForRole(role: McpAuthContext["role"]): McpToolDefinition[] 
 }
 
 /**
- * The tools one principal may see and call: everything its role reaches,
- * plus any site content tool it can call with a scope (#21). Used by
- * tools/list so the list matches what tools/call allows.
+ * List tools reachable by the principal role or an authorized site-content scope so tools/list
+ * agrees with tools/call.
  */
 export function toolsForPrincipal(ctx: McpAuthContext): McpToolDefinition[] {
   return REGISTRY.filter(

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   transaction: vi.fn(),
   auditCreate: vi.fn(),
   upsert: vi.fn(),
@@ -13,6 +14,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/db', () => ({
   prisma: { $transaction: mocks.transaction },
 }));
@@ -40,6 +47,7 @@ describe('saveSiteAnnouncement', () => {
     await expect(saveSiteAnnouncement({ ...EMPTY_SITE_ANNOUNCEMENT, enabled: true, headline: 'x' })).rejects.toThrow(
       'NEXT_REDIRECT'
     );
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.revalidateTag).not.toHaveBeenCalled();
   });
@@ -56,9 +64,10 @@ describe('saveSiteAnnouncement', () => {
     const result = await saveSiteAnnouncement({
       ...EMPTY_SITE_ANNOUNCEMENT,
       enabled: true,
-      headline: 'All Things AI 2027',
+      headline: 'Example Conf 2027',
     });
-    expect(result).toMatchObject({ ok: true, announcement: { enabled: true, headline: 'All Things AI 2027' } });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(result).toMatchObject({ ok: true, announcement: { enabled: true, headline: 'Example Conf 2027' } });
     expect(mocks.upsert).toHaveBeenCalledOnce();
     expect(mocks.auditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ actorType: 'HUMAN', actorId: 'user_1', action: 'UPDATE_SITE_ANNOUNCEMENT' }),

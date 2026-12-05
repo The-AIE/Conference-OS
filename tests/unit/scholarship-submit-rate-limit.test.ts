@@ -7,7 +7,8 @@
  * #499 — rate limit + honeypot on scholarship application submission.
  * Covers the public server action (email-bombing vector) and the v1 API POST.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import programExample from '../../config/examples/scholarship-programs.example.json';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { _resetRateLimitForTests } from '@/lib/rate-limit';
 
@@ -81,6 +82,7 @@ const VALID_FORM = {
   email: 'victim@example.com',
   phone: '+15551234567',
   organization: 'Acme Corp',
+  homeState: 'NC',
   category: 'STUDENT' as const,
   careerSituation: 'A'.repeat(50),
   whyAttending: 'B'.repeat(50),
@@ -121,6 +123,8 @@ const paramsFor = (slug: string) => ({
 });
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL', '');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
   vi.clearAllMocks();
   _resetRateLimitForTests();
   mocks.assertNotBot.mockResolvedValue({ ok: true });
@@ -157,6 +161,88 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     expect(mocks.sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'victim@example.com' })
+    );
+    // No response-time promise in the confirmation email for an event
+    // without program timing.
+    const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
+    expect(html).not.toContain('business days');
+    expect(html).toContain("We&#39;ll email you when we&#39;ve made a decision.");
+    expect(mocks.scholarshipCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ homeState: 'NC' }),
+      })
+    );
+  });
+
+  it.each([undefined, '{', '{}', '{"example-conf-2027":{}}'])('production configuration %s refuses before persistence or delivery', async (raw) => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', raw);
+    mockIp('10.0.0.6');
+    const result = await submitScholarshipApplication('example-conf-2027', VALID_FORM);
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: false, error: 'Scholarship program information is unavailable.' });
+  });
+
+  it('tells a configured program its own award timing in the confirmation email', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify(programExample));
+    mockIp('10.0.0.4');
+    const result = await submitScholarshipApplication(
+      'example-conf-2027',
+      VALID_FORM,
+    );
+    expect(result).toEqual({ success: true, applicationId: 'app-1' });
+    expect(result.success).toBe(true);
+    expect(mocks.scholarshipCreate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: expect.objectContaining({ eventId: 'event-1', email: VALID_FORM.email, status: 'PENDING' }) }));
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
+    expect(html).toContain(
+      "We&#39;ll make the awards in 2027, most likely in early March, and we&#39;ll email you with our decision.",
+    );
+    expect(html).not.toContain('business days');
+    expect(html).not.toContain("We&#39;ll email you when we&#39;ve made a decision.");
+  });
+
+  it('escapes configured timing only at the email HTML boundary', async () => {
+    const timing = '<img src=x onerror="alert(1)"> & \'reply\' <scholarships@example.org>';
+    vi.stubEnv('SCHOLARSHIP_PROGRAMS_JSON', JSON.stringify({ 'test-event': {
+      ...programExample['example-conf-2027'], decisionTiming: timing,
+    } }));
+    mockIp('10.0.0.5');
+    expect((await submitScholarshipApplication('test-event', VALID_FORM)).success).toBe(true);
+    const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
+    expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &#39;reply&#39; &lt;scholarships@example.org&gt;');
+    expect(html).not.toContain(timing);
+    expect((await import('@/lib/scholarship-program-info')).scholarshipDecisionTiming('test-event')).toBe(timing);
+  });
+
+  it('requires a valid home state or OUTSIDE_US', async () => {
+    mockIp('10.0.0.3');
+    const { homeState: _omit, ...withoutLocation } = VALID_FORM;
+    void _omit;
+    const missing = await submitScholarshipApplication(
+      'test-event',
+      withoutLocation as typeof VALID_FORM
+    );
+    expect(missing.success).toBe(false);
+
+    const bogus = await submitScholarshipApplication('test-event', {
+      ...VALID_FORM,
+      homeState: 'Narnia',
+    });
+    expect(bogus.success).toBe(false);
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+
+    const abroad = await submitScholarshipApplication('test-event', {
+      ...VALID_FORM,
+      homeState: 'OUTSIDE_US',
+    });
+    expect(abroad.success).toBe(true);
+    expect(mocks.scholarshipCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ homeState: 'OUTSIDE_US' }),
+      })
     );
   });
 
@@ -285,3 +371,5 @@ describe('POST /api/v1/events/[slug]/scholarships rate limit + honeypot (#499)',
     expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());
