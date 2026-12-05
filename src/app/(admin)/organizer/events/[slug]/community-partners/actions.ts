@@ -340,25 +340,32 @@ export async function setPartnerDiscountCodeAction(
   }
 }
 
-/** Opt a partner in or out of putting its code in the partner page's Register link. */
+/**
+ * Opt a partner in or out of putting its code in the partner page's Register
+ * link. Publishing names the code whose warnings the organizer confirmed.
+ */
 export async function setPartnerCodePublishedAction(
   slug: string,
   eventSponsorId: string,
-  publish: boolean
+  publish: boolean,
+  expectedCode: string | null = null
 ): Promise<ActionResult> {
   try {
-    await requireEventPermission('event:manage', { eventSlug: slug });
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!eventSponsorId) {
       return { success: false, error: 'Community partner not found for this event.' };
     }
-    const { companyName } = await setPartnerCodePublished(
-      event.id,
+    const { companyName } = await setPartnerCodePublished({
+      eventId: event.id,
       eventSponsorId,
-      publish === true
-    );
+      publish: publish === true,
+      expectedCode: typeof expectedCode === 'string' ? expectedCode : null,
+      actorId,
+    });
     refresh(slug);
+    revalidatePath(`/sponsor/${eventSponsorId}`);
     refreshPartnerPages(slug, [{ eventSponsorId, name: companyName }]);
     return { success: true, id: eventSponsorId };
   } catch (error) {

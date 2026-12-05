@@ -176,6 +176,9 @@ export async function setPartnerDiscountCode(
           }
         }
 
+        if (readPartnerDiscountCodeId(current) !== discountCodeId) {
+          await unpublishPartnerCode(tx, es.id);
+        }
         const next = mergePartnerDiscountCodeId(current, discountCodeId);
         return { customBenefits: next, result: undefined };
       },
@@ -406,6 +409,7 @@ export async function createPartnerDiscountCode(input: {
             },
           },
         });
+        await unpublishPartnerCode(tx, es.id);
         return {
           customBenefits: mergePartnerDiscountCodeId(current, created.id),
           result: { status: "created", code },
@@ -466,27 +470,96 @@ export async function createMissingPartnerDiscountCodes(input: {
  * page's Register link. Scoped to `eventId`; refuses non-community partners.
  * Returns the partner's company name so callers can revalidate its page.
  */
-export async function setPartnerCodePublished(
-  eventId: string,
+/**
+ * A newly linked code has not been through the organizer's publish warnings,
+ * so any change of the linked code takes it off the partner page.
+ */
+async function unpublishPartnerCode(
+  tx: Prisma.TransactionClient,
   eventSponsorId: string,
-  publish: boolean,
-): Promise<{ companyName: string }> {
-  const es = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId, eventId },
-    select: {
-      id: true,
-      tier: { select: { name: true, price: true, kind: true } },
-      sponsor: { select: { companyName: true } },
-    },
+): Promise<void> {
+  await tx.eventSponsor.update({
+    where: { id: eventSponsorId },
+    data: { publishCodeOnPartnerPage: false },
   });
-  if (!es || !isCommunityPartnerTier(es.tier)) {
-    throw new PartnerDiscountLinkError("Community partner not found for this event.");
+}
+
+/**
+ * Turn the partner page's code on or off. Publishing names the code the
+ * organizer reviewed; it is refused if the linked code is no longer that one.
+ */
+export async function setPartnerCodePublished(input: {
+  eventId: string;
+  eventSponsorId: string;
+  publish: boolean;
+  /** Code string the organizer saw the warnings for. Required to publish. */
+  expectedCode: string | null;
+  actorId: string;
+}): Promise<{ companyName: string }> {
+  const { eventId, eventSponsorId, publish, actorId } = input;
+  try {
+    return await updateEventSponsorCustomBenefits(
+      eventId,
+      eventSponsorId,
+      async ({ current, eventSponsor: es, tx }) => {
+        if (!isCommunityPartnerTier(es.tier)) {
+          throw new PartnerDiscountLinkError("Community partner not found for this event.");
+        }
+        const linkedId = readPartnerDiscountCodeId(current);
+        const linked = linkedId
+          ? await tx.discountCode.findFirst({
+              where: { id: linkedId, eventId },
+              select: { code: true },
+            })
+          : null;
+        if (publish) {
+          if (!linked) {
+            throw new PartnerDiscountLinkError("Link a discount code before publishing it.");
+          }
+          if (!input.expectedCode || linked.code !== input.expectedCode) {
+            throw new PartnerDiscountLinkError(
+              "This partner's code changed. Reload, review the warnings, and try again.",
+            );
+          }
+        }
+        const updated = await tx.eventSponsor.update({
+          where: { id: es.id },
+          data: { publishCodeOnPartnerPage: publish },
+          select: { sponsor: { select: { companyName: true } } },
+        });
+        await tx.auditLog.create({
+          data: {
+            actorType: "HUMAN",
+            actorId,
+            action: publish
+              ? "event_sponsor.partner_code_publish"
+              : "event_sponsor.partner_code_unpublish",
+            entityType: "EventSponsor",
+            entityId: es.id,
+            diff: {
+              eventId,
+              publishCodeOnPartnerPage: publish,
+              code: linked?.code ?? null,
+            },
+          },
+        });
+        return {
+          customBenefits: mergePartnerDiscountCodeId(current, linkedId),
+          result: { companyName: updated.sponsor.companyName },
+        };
+      },
+    );
+  } catch (error) {
+    if (error instanceof EventSponsorCustomBenefitsNotFoundError) {
+      throw new PartnerDiscountLinkError("Community partner not found for this event.");
+    }
+    if (isSerializationConflict(error)) {
+      throw new PartnerDiscountLinkError(
+        "This partner changed at the same time. Reload and try again.",
+      );
+    }
+    throw error;
   }
-  await prisma.eventSponsor.update({
-    where: { id: es.id },
-    data: { publishCodeOnPartnerPage: publish },
-  });
-  return { companyName: es.sponsor.companyName };
 }
 
 /** Company name of one EventSponsor in `eventId`, or null. */

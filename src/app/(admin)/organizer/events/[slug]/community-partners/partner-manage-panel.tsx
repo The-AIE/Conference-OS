@@ -122,7 +122,7 @@ export default function PartnerManagePanel({
       return;
     }
     run(
-      () => setPartnerCodePublishedAction(slug, eventSponsorId, next),
+      () => setPartnerCodePublishedAction(slug, eventSponsorId, next, code?.code ?? null),
       next
         ? 'The partner page now applies the code.'
         : 'The partner page no longer shows the code.'

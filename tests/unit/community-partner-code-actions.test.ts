@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   createPartnerDiscountCode: vi.fn(),
   createMissingPartnerDiscountCodes: vi.fn(),
   setPartnerDiscountCode: vi.fn(),
+  setPartnerCodePublished: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
@@ -49,9 +50,11 @@ vi.mock('@/lib/partner-discount-code-server', async (importOriginal) => ({
   createPartnerDiscountCode: mocks.createPartnerDiscountCode,
   createMissingPartnerDiscountCodes: mocks.createMissingPartnerDiscountCodes,
   setPartnerDiscountCode: mocks.setPartnerDiscountCode,
+  setPartnerCodePublished: mocks.setPartnerCodePublished,
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 
+import { PartnerDiscountLinkError } from '../../src/lib/partner-discount-code-server';
 import {
   createAllPartnerCodesAction,
   createPartnerCodeAction,
@@ -60,7 +63,6 @@ import {
 } from '../../src/app/(admin)/organizer/events/[slug]/community-partners/actions';
 
 const SLUG = 'ata-2027';
-const COMMUNITY_TIER = { name: 'Community Partner', price: 0, kind: 'LEVEL' };
 const partnerOrg = (eventSponsorId: string | null, name = 'The Loading Dock') => ({
   id: 'org_1',
   name,
@@ -217,51 +219,49 @@ describe('createAllPartnerCodesAction', () => {
 describe('setPartnerCodePublishedAction', () => {
   it('touches no data when the caller lacks event management permission', async () => {
     mocks.requireEventPermission.mockRejectedValue(new Error('Forbidden'));
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true);
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'ECHO25');
     expect(result.success).toBe(false);
+    expect(mocks.setPartnerCodePublished).not.toHaveBeenCalled();
     expectNoDataAccess();
   });
 
-  it("refuses a sponsor outside the slug's event", async () => {
-    mocks.eventSponsorFindFirst.mockResolvedValue(null);
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_other', true);
-    expect(result).toEqual({ success: false, error: 'Community partner not found for this event.' });
-    expect(mocks.eventSponsorFindFirst.mock.calls[0][0].where).toEqual({
-      id: 'es_other',
-      eventId: 'event_1',
-    });
-    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
-  });
-
-  it('refuses a paid sponsor', async () => {
-    mocks.eventSponsorFindFirst.mockResolvedValue({
-      id: 'es_gold',
-      tier: { name: 'Gold', price: 500000, kind: 'LEVEL' },
-      sponsor: { companyName: 'Acme' },
-    });
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_gold', true);
-    expect(result.success).toBe(false);
-    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
-  });
-
-  it('writes the flag and revalidates the name-slug partner page', async () => {
-    mocks.eventSponsorFindFirst.mockResolvedValue({
-      id: 'es_1',
-      tier: COMMUNITY_TIER,
-      sponsor: { companyName: 'The Loading Dock' },
-    });
-    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true);
+  it("publishes for the slug's event as the caller, naming the reviewed code", async () => {
+    mocks.setPartnerCodePublished.mockResolvedValue({ companyName: 'The Loading Dock' });
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'LOADINGDOCK25');
     expect(result).toEqual({ success: true, id: 'es_1' });
-    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith({
-      where: { id: 'es_1' },
-      data: { publishCodeOnPartnerPage: true },
+    expect(mocks.setPartnerCodePublished).toHaveBeenCalledWith({
+      eventId: 'event_1',
+      eventSponsorId: 'es_1',
+      publish: true,
+      expectedCode: 'LOADINGDOCK25',
+      actorId: 'admin_1',
     });
     expect(revalidated()).toEqual(
       expect.arrayContaining([
+        `/organizer/events/${SLUG}/community-partners`,
+        '/sponsor/es_1',
         `/events/${SLUG}/partners/es_1`,
         `/events/${SLUG}/partners/the-loading-dock`,
       ])
     );
+  });
+
+  it('surfaces a refusal (for example, the code changed) and revalidates nothing', async () => {
+    mocks.setPartnerCodePublished.mockRejectedValue(
+      new PartnerDiscountLinkError("This partner's code changed. Reload, review the warnings, and try again.")
+    );
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', true, 'ECHO25');
+    expect(result).toEqual({
+      success: false,
+      error: "This partner's code changed. Reload, review the warnings, and try again.",
+    });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('hides unexpected errors behind a generic message', async () => {
+    mocks.setPartnerCodePublished.mockRejectedValue(new Error('db down: secret detail'));
+    const result = await setPartnerCodePublishedAction(SLUG, 'es_1', false);
+    expect(result).toEqual({ success: false, error: 'Failed to update the partner page setting' });
   });
 });
 

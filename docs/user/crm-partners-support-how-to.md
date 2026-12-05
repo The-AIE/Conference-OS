@@ -189,7 +189,9 @@ partner portal sponsors use.
    opens the page can then see and use the code, so the panel warns you, and
    warns again for capped codes and discounts of 50% or more. While the box is
    checked and the code is usable, the button reads **Register with 25% off**
-   and the page asks search engines not to index it. Demo events never show
+   and the page asks search engines not to index it. Linking a different code,
+   creating one, or unlinking it turns this off again, so each code's
+   warnings are reviewed before it goes public. Demo events never show
    the code. Partner pages have no Register button once the event is closed or
    when the event sells tickets on an external site.
 4. **Staff passes:** set the number here, or leave it blank to use the
