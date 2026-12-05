@@ -931,6 +931,8 @@ jobs:
             scripts/neon-rehearsal-resources.mjs
             scripts/neon-rehearsal-cow-guard.mjs
             scripts/lib/is-main.mjs
+            scripts/lib/operator-identifiers.mjs
+            scripts/lib/operator-identifiers-guard.mjs
             config/install-database-map.json
           sparse-checkout-cone-mode: false
 
