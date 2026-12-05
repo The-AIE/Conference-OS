@@ -469,8 +469,13 @@ describe("consent recorded at registration", () => {
 
     expect(mocks.consentCreate).not.toHaveBeenCalled();
     const lost = logMocks.error.mock.calls.find(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"));
-    expect(lost?.[2]).toMatchObject({ code: "BADGE_SCAN_OPT_OUT_LOST", eventId: "evt_1" });
-    expect(JSON.stringify(lost?.[2])).not.toContain("ada@example.com");
+    // The error's name only: never the error object, whose message can carry
+    // query details.
+    expect(lost).toHaveLength(2);
+    expect(lost?.[1]).toMatchObject({ code: "BADGE_SCAN_OPT_OUT_LOST", eventId: "evt_1", errorName: "Error" });
+    expect(lost?.[1]).toHaveProperty("registrationId");
+    expect(JSON.stringify(lost?.[1])).not.toContain("ada@example.com");
+    expect(JSON.stringify(lost?.[1])).not.toContain("Transaction already closed");
   });
 
   it("never records sharing on at registration over an earlier opt-out", async () => {
@@ -695,7 +700,13 @@ describe("consent recorded at registration", () => {
     await captureWithScanChoice(true, "reg_1");
 
     const lost = logMocks.error.mock.calls.find(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"));
-    expect(lost?.[2]).toMatchObject({ code: "BADGE_SCAN_OPT_OUT_LOST", eventId: "evt_1" });
+    expect(lost).toHaveLength(2);
+    expect(lost?.[1]).toMatchObject({
+      code: "BADGE_SCAN_OPT_OUT_LOST",
+      eventId: "evt_1",
+      registrationId: "reg_1",
+      errorName: "Error",
+    });
   });
 });
 

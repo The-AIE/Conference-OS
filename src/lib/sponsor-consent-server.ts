@@ -284,10 +284,12 @@ async function captureBadgeScanChoiceAfterRegistration(
           errorName: error instanceof Error ? error.name : 'unknown',
         });
       } else {
-        log.error('BADGE_SCAN_OPT_OUT_LOST: a badge-scan opt-out from registration was not recorded', error, {
+        log.error('BADGE_SCAN_OPT_OUT_LOST: a badge-scan opt-out from registration was not recorded', {
           code: 'BADGE_SCAN_OPT_OUT_LOST',
           eventId: input.eventId,
+          registrationId: input.registrationId ?? null,
           attendee: redactEmail(input.attendeeEmail),
+          errorName: error instanceof Error ? error.name : 'unknown',
         });
       }
       return queued ? 'queued' : 'lost';
