@@ -109,7 +109,16 @@ beforeEach(() => {
     mocks.calls.push("read registration");
     const last = mocks.registrationFindUnique.mock.results.at(-1);
     const reg = last ? await last.value : null;
-    return reg ? [{ eventId: reg.eventId, email: reg.email, transferredAt: reg.transferredAt }] : [];
+    return reg
+      ? [{
+          eventId: reg.eventId,
+          email: reg.email,
+          transferredAt: reg.transferredAt,
+          status: reg.status,
+          inventoryExpiresAt: reg.inventoryExpiresAt,
+          createdAt: reg.createdAt,
+        }]
+      : [];
   });
   mocks.verifiedOwners.mockResolvedValue([]);
   mocks.inngestSend.mockResolvedValue({ ids: ["evt_job_1"] });
@@ -672,6 +681,9 @@ describe("recordLostBadgeScanOptOut (the durable retry)", () => {
     email: "Ada@Example.com",
     clerkUserId: "user_ada",
     transferredAt: null,
+    status: "CONFIRMED",
+    inventoryExpiresAt: null,
+    createdAt: new Date("2026-11-24T17:59:00Z"),
     event: { name: "Example" },
     ...overrides,
   });
@@ -943,6 +955,7 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
   it("records no deferred grant when a transfer commits between the retry's first read and its lock (r4697804109)", async () => {
     mocks.registrationFindUnique.mockResolvedValue({
       eventId: "evt_1", email: "ada@example.com", clerkUserId: "user_ada", transferredAt: null, event: { name: "Example" },
+      status: "CONFIRMED", inventoryExpiresAt: null, createdAt: new Date("2026-11-24T17:59:00Z"),
     });
     // Under the lock, FOR SHARE: the badge now belongs to Grace.
     mocks.queryRaw.mockImplementation(async () => {
@@ -1121,6 +1134,9 @@ describe("retry holder digest and deferred grant (r4691120633, r4691119680)", ()
     email: "Ada@Example.com",
     clerkUserId: "user_ada",
     transferredAt: null,
+    status: "CONFIRMED",
+    inventoryExpiresAt: null,
+    createdAt: new Date("2026-11-24T17:59:00Z"),
     event: { name: "Example" },
     ...overrides,
   });
@@ -1241,5 +1257,98 @@ describe("retry holder digest and deferred grant (r4691120633, r4691119680)", ()
     const { sharingBefore: _reference, ...noReference } = withGrant.grantSponsorSharing;
     await expect(recordLostSponsorGrant({ ...withGrant, grantSponsorSharing: noReference })).resolves.toBe("superseded");
     expect(grants()).toEqual([]);
+  });
+
+  describe("a registration that no longer holds a ticket", () => {
+    const withGrant = {
+      ...job,
+      holderDigest: badgeScanOptOutHolderDigest("reg_1", "ada@example.com"),
+      grantSponsorSharing: { sponsorTierIds: "all" as const, sharingBefore: null },
+    };
+    const sponsorRows = () =>
+      mocks.consentCreate.mock.calls
+        .map((call) => call[0].data)
+        .filter((data: Record<string, unknown>) => data.purpose === "sponsor_data_sharing");
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    const minutesAhead = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+
+    it.each([
+      ["CANCELLED", { status: "CANCELLED" }],
+      ["DISPUTED", { status: "DISPUTED" }],
+      ["GROUP_RESERVED", { status: "GROUP_RESERVED" }],
+      ["PENDING past its hold", { status: "PENDING", createdAt: minutesAgo(90), inventoryExpiresAt: minutesAgo(30) }],
+      // A legacy PENDING row with no inventoryExpiresAt gets the 45-minute
+      // ceiling, not an open hold.
+      ["legacy PENDING with no expiry, created 50 minutes ago", { status: "PENDING", createdAt: minutesAgo(50), inventoryExpiresAt: null }],
+      // A far-off inventoryExpiresAt is still capped at 60 minutes from creation.
+      ["PENDING past the 60-minute cap", { status: "PENDING", createdAt: minutesAgo(61), inventoryExpiresAt: minutesAhead(60) }],
+    ])("records the opt-out but no deferred grant when the registration is %s", async (_label, state) => {
+      mocks.registrationFindUnique.mockResolvedValue(registration(state));
+      mocks.consentFindMany.mockResolvedValue([]);
+
+      await expect(recordLostBadgeScanOptOut(withGrant)).resolves.toBe("recorded");
+      expect(scanRows()).toEqual([expect.objectContaining({ granted: false })]);
+
+      await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("registration-inactive");
+      expect(sponsorRows()).toEqual([]);
+      expect(logMocks.warn).toHaveBeenCalledWith(
+        expect.stringContaining("no longer holds a ticket"),
+        expect.objectContaining({ code: "SPONSOR_GRANT_REGISTRATION_INACTIVE", registrationId: "reg_1" })
+      );
+    });
+
+    it.each([
+      ["CONFIRMED", { status: "CONFIRMED" }],
+      ["CHECKED_IN", { status: "CHECKED_IN" }],
+      ["PENDING within its hold", { status: "PENDING", createdAt: minutesAgo(10), inventoryExpiresAt: minutesAhead(50) }],
+    ])("records the deferred grant when the registration is %s", async (_label, state) => {
+      mocks.registrationFindUnique.mockResolvedValue(registration(state));
+      mocks.consentFindMany.mockResolvedValue([]);
+
+      await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("recorded");
+      expect(sponsorRows()).toEqual([expect.objectContaining({ granted: true })]);
+    });
+
+    it("records no grant when the registration is cancelled between the first read and the lock", async () => {
+      mocks.registrationFindUnique.mockResolvedValue(registration());
+      // Under the lock, FOR SHARE: the same holder, now cancelled.
+      mocks.queryRaw.mockImplementation(async () => {
+        mocks.calls.push("read registration");
+        return [{
+          eventId: "evt_1",
+          email: "Ada@Example.com",
+          transferredAt: null,
+          status: "CANCELLED",
+          inventoryExpiresAt: null,
+          createdAt: minutesAgo(10),
+        }];
+      });
+      mocks.consentFindMany.mockResolvedValue([]);
+
+      await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("registration-inactive");
+
+      expect(sponsorRows()).toEqual([]);
+      expect(mocks.calls.indexOf("lock")).toBeGreaterThanOrEqual(0);
+      expect(mocks.calls.indexOf("lock")).toBeLessThan(mocks.calls.indexOf("read registration"));
+      // The FOR SHARE read carries the fields the guard needs.
+      const sql = (mocks.queryRaw.mock.calls[0][0] as string[]).join("?");
+      expect(sql).toMatch(/"status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = \? FOR SHARE/);
+    });
+
+    it("still records the opt-out when the registration was cancelled after the first read", async () => {
+      mocks.registrationFindUnique.mockResolvedValue(registration());
+      mocks.queryRaw.mockResolvedValue([{
+        eventId: "evt_1",
+        email: "Ada@Example.com",
+        transferredAt: null,
+        status: "CANCELLED",
+        inventoryExpiresAt: null,
+        createdAt: minutesAgo(10),
+      }]);
+      mocks.consentFindMany.mockResolvedValue([]);
+
+      await expect(recordLostBadgeScanOptOut(withGrant)).resolves.toBe("recorded");
+      expect(scanRows()).toEqual([expect.objectContaining({ granted: false })]);
+    });
   });
 });

@@ -18,6 +18,7 @@ import { inngest } from '@/inngest/client';
 import { findIdsByEmail } from '@/lib/people/email-match';
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { actorVerifiedEmails, type VerifiedEmailSource } from '@/lib/identity/verified-emails';
+import { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 import {
   BADGE_SCAN_SHARING_PURPOSE,
   badgeScanChoiceSource,
@@ -478,8 +479,10 @@ async function recordSponsorGrantUnlessWithdrawn(
    */
   answersAfter?: Date | null,
   /** For a retry: why the badge's holder no longer allows the grant, read under the lock. */
-  holderUnderLock?: (tx: Prisma.TransactionClient) => Promise<'registration-gone' | 'holder-changed' | null>
-): Promise<'recorded' | 'withdrawn' | 'superseded' | 'registration-gone' | 'holder-changed'> {
+  holderUnderLock?: (
+    tx: Prisma.TransactionClient
+  ) => Promise<'registration-gone' | 'holder-changed' | 'registration-inactive' | null>
+): Promise<'recorded' | 'withdrawn' | 'superseded' | 'registration-gone' | 'holder-changed' | 'registration-inactive'> {
   // The sign-in check is a provider call, so it runs before the lock, and
   // only when a withdrawal is already on record. A withdrawal that first
   // appears inside the lock counts as unmatched.
@@ -732,7 +735,24 @@ export type LostSponsorGrantResult =
   | 'superseded'
   | 'holder-changed'
   | 'registration-gone'
+  | 'registration-inactive'
   | 'none';
+
+/** The registration fields that say whether it still holds a ticket. */
+type RetryRegistrationState = { status: string; inventoryExpiresAt: Date | null; createdAt: Date };
+
+/**
+ * Whether a deferred sponsor grant may still be written for this
+ * registration: a confirmed or checked-in ticket, or a PENDING one whose
+ * unpaid hold hasn't run out (effectiveInventoryExpiresAt, so a legacy row
+ * with no inventoryExpiresAt gets its 45-minute ceiling, not an open hold).
+ * Cancelled, disputed, reserved or expired registrations get no grant.
+ */
+function registrationActiveForGrant(registration: RetryRegistrationState, now = new Date()): boolean {
+  if (registration.status === 'CONFIRMED' || registration.status === 'CHECKED_IN') return true;
+  if (registration.status !== 'PENDING') return false;
+  return effectiveInventoryExpiresAt(registration).getTime() > now.getTime();
+}
 
 /**
  * The registration a retry acts for, or why it can't: gone or in another
@@ -752,6 +772,9 @@ async function loadRetryHolder(job: LostBadgeScanOptOut) {
       email: true,
       clerkUserId: true,
       transferredAt: true,
+      status: true,
+      inventoryExpiresAt: true,
+      createdAt: true,
       event: { select: { name: true } },
     },
   });
@@ -765,17 +788,34 @@ async function loadRetryHolder(job: LostBadgeScanOptOut) {
  * scan does: a transfer that committed after loadRetryHolder's read is seen,
  * and one that starts now waits until this commits (CodeRabbit r4689764415,
  * r4697804109). Null while the badge still has the holder the job was queued
- * for.
+ * for. With `requireActive` (the deferred grant), also 'registration-inactive'
+ * once the registration no longer holds a ticket; the FOR SHARE row lock
+ * keeps a cancellation or expiry sweep from committing until this does. An
+ * opt-out doesn't pass it: turning sharing off is recorded either way.
  */
 async function retryHolderChangedUnderLock(
   db: Prisma.TransactionClient | typeof prisma,
   job: LostBadgeScanOptOut,
   requestedAt: Date,
   registration: { email: string }
-): Promise<'registration-gone' | 'holder-changed' | null> {
+): Promise<'registration-gone' | 'holder-changed' | null>;
+async function retryHolderChangedUnderLock(
+  db: Prisma.TransactionClient | typeof prisma,
+  job: LostBadgeScanOptOut,
+  requestedAt: Date,
+  registration: { email: string },
+  requireActive: true
+): Promise<'registration-gone' | 'holder-changed' | 'registration-inactive' | null>;
+async function retryHolderChangedUnderLock(
+  db: Prisma.TransactionClient | typeof prisma,
+  job: LostBadgeScanOptOut,
+  requestedAt: Date,
+  registration: { email: string },
+  requireActive = false
+): Promise<'registration-gone' | 'holder-changed' | 'registration-inactive' | null> {
   const [holder] = await db.$queryRaw<
-    Array<{ eventId: string; email: string; transferredAt: Date | null }>
-  >`SELECT "eventId", "email", "transferredAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
+    Array<{ eventId: string; email: string; transferredAt: Date | null } & RetryRegistrationState>
+  >`SELECT "eventId", "email", "transferredAt", "status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
   if (!holder || holder.eventId !== job.eventId) return 'registration-gone';
   if (
     !sameOptOutHolder(job, requestedAt, holder) ||
@@ -783,6 +823,7 @@ async function retryHolderChangedUnderLock(
   ) {
     return 'holder-changed';
   }
+  if (requireActive && !registrationActiveForGrant(holder)) return 'registration-inactive';
   return null;
 }
 
@@ -797,15 +838,19 @@ async function retryHolderChangedUnderLock(
  * with the withdrawal's stamp across instance clocks, so the retry takes the
  * privacy-safe side for both (#329 r4691956936); the attendee can still turn
  * sharing on from the privacy page. Nothing is recorded once the badge has
- * another holder. A failed write throws, so the job retries it.
+ * another holder, or once the registration no longer holds a ticket
+ * (registrationActiveForGrant), checked before the lock and again under it;
+ * that outcome is final, and the attendee can still opt in from the privacy
+ * page. A failed write throws, so the job retries it.
  */
 export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<LostSponsorGrantResult> {
   if (!job.grantSponsorSharing) return 'none';
   const loaded = await loadRetryHolder(job);
   if (typeof loaded === 'string') return loaded;
   const { registration, requestedAt } = loaded;
+  if (!registrationActiveForGrant(registration)) return grantDroppedForInactiveRegistration(job);
   const { sharingBefore } = job.grantSponsorSharing;
-  return recordSponsorGrantUnlessWithdrawn(
+  const result = await recordSponsorGrantUnlessWithdrawn(
     // No account for the sign-in override: a withdrawal in force stands.
     { eventId: job.eventId, attendeeEmail: registration.email, clerkUserId: null },
     {
@@ -824,9 +869,20 @@ export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<
     // A sponsor-sharing answer after the reference is newer than this grant;
     // with no reference, any one is (r4695585866).
     typeof sharingBefore === 'string' ? new Date(sharingBefore) : null,
-    // The badge may have changed hands since loadRetryHolder read it.
-    (tx) => retryHolderChangedUnderLock(tx, job, requestedAt, registration)
+    // The badge may have changed hands, or the registration been cancelled or
+    // let expire, since loadRetryHolder read it.
+    (tx) => retryHolderChangedUnderLock(tx, job, requestedAt, registration, true)
   );
+  return result === 'registration-inactive' ? grantDroppedForInactiveRegistration(job) : result;
+}
+
+function grantDroppedForInactiveRegistration(job: LostBadgeScanOptOut): 'registration-inactive' {
+  log.warn('Sponsor consent grant not recorded: the registration no longer holds a ticket', {
+    code: 'SPONSOR_GRANT_REGISTRATION_INACTIVE',
+    registrationId: job.registrationId,
+    eventId: job.eventId,
+  });
+  return 'registration-inactive';
 }
 
 /** Load active sponsor tier ids for scope evidence at consent time. */
