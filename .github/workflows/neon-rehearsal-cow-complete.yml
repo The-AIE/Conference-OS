@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       database_url: ${{ steps.publish.outputs.database_url }}
+      run_attempt: ${{ steps.publish.outputs.run_attempt }}
       pre_apply_id: ${{ steps.pre_apply.outputs.artifact-id }}
       pre_apply_digest: ${{ steps.pre_apply.outputs.artifact-digest }}
     env:
@@ -233,7 +234,7 @@ jobs:
         id: publish
         if: inputs.operation == 'create'
         env:
-          CONFERENCEOS_DATABASE_IDENTIFIERS: ${{ secrets.CONFERENCEOS_DATABASE_IDENTIFIERS }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           PUBLISH_RECEIPT_PATH: ${{ runner.temp }}/rehearsal-publish-receipt.json
           INIT_RECEIPT_PATH: ${{ runner.temp }}/rehearsal-init-receipt.json
         run: |
@@ -273,6 +274,7 @@ jobs:
             }
           '
           node "${{ runner.temp }}/neon-rehearsal-resources.mjs" publish
+          echo "run_attempt=$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Upload rehearsal provision receipts
         if: always() && inputs.operation == 'create'
@@ -288,6 +290,7 @@ jobs:
 
   apply:
     outputs:
+      merge_sha: ${{ steps.overlay.outputs.merge_sha }}
       post_apply_id: ${{ steps.post_apply.outputs.artifact-id }}
       post_apply_digest: ${{ steps.post_apply.outputs.artifact-digest }}
       ledger_id: ${{ steps.ledger.outputs.artifact-id }}
@@ -301,6 +304,17 @@ jobs:
       DATABASE_URL: ${{ needs.provision.outputs.database_url }}
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
+      - name: Require current provision attempt
+        env:
+          PROVISION_ATTEMPT: ${{ needs.provision.outputs.run_attempt }}
+          CURRENT_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PROVISION_ATTEMPT" =~ ^[1-9][0-9]*$ || "$PROVISION_ATTEMPT" != "$CURRENT_ATTEMPT" ]]; then
+            echo "::error::Rehearsal child is from a different attempt; start a fresh full rehearsal with Re-run all jobs."
+            exit 1
+          fi
+
       - name: Decode throwaway DATABASE_URL
         run: |
           set -euo pipefail
@@ -361,6 +375,7 @@ jobs:
       - run: npm ci --ignore-scripts
 
       - name: Overlay PR migration SQL as data
+        id: overlay
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_FETCH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -381,6 +396,9 @@ jobs:
           fi
           git fetch --no-tags origin "refs/pull/${PR_NUMBER}/merge:refs/pr-merge"
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          MERGE_SHA=$(git rev-parse --verify "refs/pr-merge^{commit}")
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
           if ! git cat-file -e "refs/pr-merge:prisma/migrations" 2>/dev/null; then
             echo "::error::PR merge ref has no prisma/migrations; refusing to apply."
             exit 1
@@ -553,6 +571,17 @@ jobs:
       DATABASE_URL: ${{ needs.provision.outputs.database_url }}
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
+      - name: Require current provision attempt
+        env:
+          PROVISION_ATTEMPT: ${{ needs.provision.outputs.run_attempt }}
+          CURRENT_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PROVISION_ATTEMPT" =~ ^[1-9][0-9]*$ || "$PROVISION_ATTEMPT" != "$CURRENT_ATTEMPT" ]]; then
+            echo "::error::Rehearsal child is from a different attempt; start a fresh full rehearsal with Re-run all jobs."
+            exit 1
+          fi
+
       - name: Decode throwaway DATABASE_URL
         run: |
           set -euo pipefail
@@ -609,14 +638,28 @@ jobs:
             "${DEST}/lib/is-main.mjs"
           rm -rf trusted-verifiers
 
+      - name: Require attested PR commit
+        env:
+          MERGE_SHA: ${{ needs.apply.outputs.merge_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
+          ref: ${{ needs.apply.outputs.merge_sha }}
           # Frozen baseline guards read commits reachable from origin/main.
           # Fetch history while checkout holds its read-only token; do not
           # give PR test steps a token or persistent checkout credentials.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify attested PR checkout
+        env:
+          MERGE_SHA: ${{ needs.apply.outputs.merge_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse --verify HEAD)" == "$MERGE_SHA" ]] || exit 1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -688,6 +731,17 @@ jobs:
       DATABASE_URL: ${{ needs.provision.outputs.database_url }}
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
+      - name: Require current provision attempt
+        env:
+          PROVISION_ATTEMPT: ${{ needs.provision.outputs.run_attempt }}
+          CURRENT_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PROVISION_ATTEMPT" =~ ^[1-9][0-9]*$ || "$PROVISION_ATTEMPT" != "$CURRENT_ATTEMPT" ]]; then
+            echo "::error::Rehearsal child is from a different attempt; start a fresh full rehearsal with Re-run all jobs."
+            exit 1
+          fi
+
       - name: Decode throwaway DATABASE_URL
         run: |
           set -euo pipefail

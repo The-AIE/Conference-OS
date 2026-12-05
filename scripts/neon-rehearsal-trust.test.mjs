@@ -5203,7 +5203,9 @@ function assertCompleteStaging(doc, root = repoRoot) {
   }, "required private inventory interface");
   assert.deepEqual(triggerNames(doc.on), ["workflow_call"]);
   for (const [id, job] of Object.entries(doc.jobs)) {
-    const predecessor = realWorkflows["neon-rehearsal-cow-v2.yml"].jobs[id];
+    const predecessor = structuredClone(realWorkflows["neon-rehearsal-cow-v2.yml"].jobs[id]);
+    if (id === "provision") predecessor.outputs.run_attempt = "${{ steps.publish.outputs.run_attempt }}";
+    if (id === "apply") predecessor.outputs.merge_sha = "${{ steps.overlay.outputs.merge_sha }}";
     assert.deepEqual({ ...job, steps: undefined }, { ...predecessor, steps: undefined }, "preserve job permissions, runners and execution context");
     const actions = steps => steps.filter(step => step.uses).map(step => step.uses).sort();
     assert.deepEqual(actions(job.steps), actions(predecessor.steps), "preserve exact immutable action pins");
@@ -5258,7 +5260,9 @@ test("complete callee remains unreferenced and admits no lookalike inventory pat
 });
 
 test("complete closure parses transitive static imports and fails closed on unresolved or escaping imports", () => {
-  const root = mkdtempSync(join(tmpdir(), "complete-graph-"));
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), "complete-alias-")));
+  symlinkSync(parent, join(parent, "alias"));
+  const root = realpathSync(mkdtempSync(join(parent, "alias", "complete-graph-")));
   const put = (name, source) => { const path = join(root, "scripts", name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, source); };
   try {
     put("entry.mjs", 'import {\n value\n} from "./nested/child.mjs";\nimport "./side.mjs";\nexport * from "./export.mjs";\nawait import(`./dynamic.mjs`);');
@@ -5275,11 +5279,11 @@ test("complete closure parses transitive static imports and fails closed on unre
     rmSync(join(root, "scripts/leaf.mjs"));
     symlinkSync(join(root, "scripts/side.mjs"), join(root, "scripts/leaf.mjs"));
     assert.throws(() => trustedImportClosure(["scripts/entry.mjs"], root), /symlinks/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(parent, { recursive: true, force: true }); }
 });
 
 function withTrustedStaging(jobId, check) {
-  const root = mkdtempSync(join(tmpdir(), "complete-stage-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "complete-stage-")));
   const doc = realWorkflows[COMPLETE_CALLEE], files = completeStagingFiles(doc, jobId);
   const dest = join(root, "staged");
   mkdirSync(dest);
@@ -5433,4 +5437,80 @@ test("complete callee pin admits only its exact path and a full SHA without bypa
   const main = "4ee434012fd6a04b7865fd5d1b128891ad8468b4";
   execFileSync("git", ["merge-base", "--is-ancestor", main, "origin/main"], { cwd: repoRoot });
   assert.throws(() => assertPinnedCalleeMatchesTree({ uses: `${path}@${main}`, currentCallee: readFileSync(join(WORKFLOWS_DIR, COMPLETE_CALLEE)), cwd: repoRoot }), /not at that revision/, "unmerged content cannot pass a main-reachable pin");
+});
+
+const ATTEMPT_GUARD = 'set -euo pipefail\nif [[ ! "$PROVISION_ATTEMPT" =~ ^[1-9][0-9]*$ || "$PROVISION_ATTEMPT" != "$CURRENT_ATTEMPT" ]]; then\n  echo "::error::Rehearsal child is from a different attempt; start a fresh full rehearsal with Re-run all jobs."\n  exit 1\nfi\n';
+function assertCurrentAttempt(doc) {
+  assert.equal(doc.jobs.provision.outputs.run_attempt, "${{ steps.publish.outputs.run_attempt }}");
+  const publish = doc.jobs.provision.steps.find(step => step.id === "publish");
+  assert.equal(publish.env.RUN_ATTEMPT, "${{ github.run_attempt }}");
+  assert.ok(publish.run.endsWith('echo "run_attempt=$RUN_ATTEMPT" >> "$GITHUB_OUTPUT"\n'));
+  for (const id of ["apply", "rehearse", "verify"]) {
+    assert.deepEqual(doc.jobs[id].steps[0], { name: "Require current provision attempt", env: {
+      PROVISION_ATTEMPT: "${{ needs.provision.outputs.run_attempt }}", CURRENT_ATTEMPT: "${{ github.run_attempt }}",
+    }, run: ATTEMPT_GUARD });
+  }
+}
+test("complete callee refuses retained provision outputs on failed-job reruns before database or PR work", () => {
+  const original = realWorkflows[COMPLETE_CALLEE];
+  assertCurrentAttempt(original);
+  for (const id of ["apply", "rehearse", "verify"]) {
+    for (const [provision, current, accepted] of [["1", "1", true], ["1", "2", false], ["2", "2", true], ["", "2", false], ["bad", "2", false]]) {
+      const result = spawnSync("bash", ["-c", original.jobs[id].steps[0].run], { encoding: "utf8", env: { PATH: process.env.PATH, PROVISION_ATTEMPT: provision, CURRENT_ATTEMPT: current } });
+      assert.equal(result.status === 0, accepted, `${id}: retained success versus fresh full rerun`);
+      if (!accepted) assert.match(result.stdout, /start a fresh full rehearsal with Re-run all jobs/);
+    }
+    for (const mutate of [step => { step.run = "true"; }, step => { step.if = "false"; }, step => { step.env.PROVISION_ATTEMPT = "${{ github.run_attempt }}"; }]) {
+      const doc = structuredClone(original); mutate(doc.jobs[id].steps[0]); assert.throws(() => assertCurrentAttempt(doc));
+    }
+    const doc = structuredClone(original); doc.jobs[id].steps.reverse(); assert.throws(() => assertCurrentAttempt(doc));
+  }
+});
+function assertImmutableRehearsal(doc) {
+  assert.equal(doc.jobs.apply.outputs.merge_sha, "${{ steps.overlay.outputs.merge_sha }}");
+  const overlay = doc.jobs.apply.steps.find(step => step.id === "overlay");
+  assert.ok(overlay.run.includes('MERGE_SHA=$(git rev-parse --verify "refs/pr-merge^{commit}")\n[[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1\necho "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"\n'));
+  assert.equal(doc.jobs.apply.steps.filter(step => /git fetch/.test(step.run ?? "")).length, 1);
+  const steps = doc.jobs.rehearse.steps, checkout = steps.find(step => isPrCheckoutRef(step.with?.ref));
+  assert.equal(checkout.with.ref, "${{ needs.apply.outputs.merge_sha }}");
+  const index = steps.indexOf(checkout);
+  assert.deepEqual(steps[index - 1], { name: "Require attested PR commit", env: { MERGE_SHA: "${{ needs.apply.outputs.merge_sha }}" }, run: 'set -euo pipefail\n[[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1\n' });
+  assert.deepEqual(steps[index + 1], { name: "Verify attested PR checkout", env: { MERGE_SHA: "${{ needs.apply.outputs.merge_sha }}" }, run: 'set -euo pipefail\n[[ "$(git rev-parse --verify HEAD)" == "$MERGE_SHA" ]] || exit 1\n' });
+  assertLedgerAttestation(doc);
+}
+test("complete callee binds PR checkout to the validated apply commit and rejects mutable checkout mutations", () => {
+  const original = realWorkflows[COMPLETE_CALLEE]; assertImmutableRehearsal(original);
+  for (const ref of ["refs/pull/17/merge", "${{ github.event.pull_request.head.sha }}", "a".repeat(40)]) {
+    const doc = structuredClone(original); doc.jobs.rehearse.steps.find(step => isPrCheckoutRef(step.with?.ref)).with.ref = ref;
+    assert.throws(() => assertImmutableRehearsal(doc));
+  }
+  for (const name of ["Require attested PR commit", "Verify attested PR checkout"]) {
+    const doc = structuredClone(original); doc.jobs.rehearse.steps.find(step => step.name === name).run = "true";
+    assert.throws(() => assertImmutableRehearsal(doc));
+  }
+});
+
+test("complete attested SHA shell rejects absent, malformed and mismatched commits", () => {
+  const doc = realWorkflows[COMPLETE_CALLEE], root = realpathSync(mkdtempSync(join(tmpdir(), "complete-sha-")));
+  try {
+    // A local Git fixture supplies only an object ID; no fetch or PR code runs.
+    writeFileSync(join(root, "git"), '#!/bin/sh\nprintf "%s\\n" "$FIXTURE_SHA"\n', { mode: 0o700 });
+    const overlay = doc.jobs.apply.steps.find(step => step.id === "overlay").run;
+    const record = overlay.slice(overlay.indexOf("MERGE_SHA=$("), overlay.indexOf("if ! git cat-file"));
+    const before = doc.jobs.rehearse.steps.find(step => step.name === "Require attested PR commit").run;
+    const after = doc.jobs.rehearse.steps.find(step => step.name === "Verify attested PR checkout").run;
+    for (const sha of ["a".repeat(40), "", "main", "g".repeat(40), "a".repeat(41)]) {
+      const output = join(root, "output"); writeFileSync(output, "");
+      const env = { PATH: `${root}:${process.env.PATH}`, FIXTURE_SHA: sha, MERGE_SHA: sha, GITHUB_OUTPUT: output };
+      for (const run of [record, before]) {
+        const result = spawnSync("bash", ["-euc", run], { env, encoding: "utf8" });
+        assert.equal(result.status === 0, sha === "a".repeat(40));
+      }
+      assert.equal(readFileSync(output, "utf8"), sha === "a".repeat(40) ? `merge_sha=${sha}\n` : "");
+    }
+    for (const actual of ["a".repeat(40), "b".repeat(40)]) {
+      const result = spawnSync("bash", ["-c", after], { env: { PATH: `${root}:${process.env.PATH}`, FIXTURE_SHA: actual, MERGE_SHA: "a".repeat(40) } });
+      assert.equal(result.status === 0, actual === "a".repeat(40), "changed fetched commit must stop before PR work");
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

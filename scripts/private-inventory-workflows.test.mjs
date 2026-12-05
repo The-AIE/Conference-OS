@@ -79,7 +79,10 @@ const expectedSteps = {
   "neon-rehearsal-baseline-sync.yml": { "sync-baseline": ["Resolve schema-rehearsal-baseline and migrate deploy"] },
   "neon-rehearsal-cow.yml": rehearsalReaders,
   "neon-rehearsal-cow-v3.yml": rehearsalReaders,
-  "neon-rehearsal-cow-complete.yml": rehearsalReaders,
+  "neon-rehearsal-cow-complete.yml": {
+    provision: ["Create Neon COW branch off the clean rehearsal baseline", "Initialize rehearsal child from the trusted commit"],
+    cleanup: ["Delete Neon rehearsal branch"],
+  },
   "production-migrate.yml": {
     "apply-production-migrations": [
       "Assert install choice list matches the trusted map", "Resolve the install's controlled apply branch",
@@ -112,7 +115,7 @@ function assertReaderScope(name, document) {
 test("trusted readers receive the private inventory at step scope", () => {
   for (const name of Object.keys(expectedSteps)) assertReaderScope(name, workflow(name));
 });
-test("complete callee inventory admits only the exact file and four authenticated reader steps", () => {
+test("complete callee inventory admits only the exact file and three authenticated reader steps", () => {
   const name = "neon-rehearsal-cow-complete.yml", original = workflow(name);
   assertTrustedJobs(name, original);
   assertReaderScope(name, original);
@@ -124,7 +127,7 @@ test("complete callee inventory admits only the exact file and four authenticate
     doc.jobs[jobId].steps.unshift({ name: "Unapproved reader", env: { [INVENTORY_ENV]: PRIVATE_INVENTORY } });
     assert.throws(() => { assertTrustedJobs(name, doc); assertReaderScope(name, doc); });
   }
-  for (const [jobId, readers] of Object.entries(rehearsalReaders)) for (const reader of readers) {
+  for (const [jobId, readers] of Object.entries(expectedSteps[name])) for (const reader of readers) {
     const doc = structuredClone(original);
     delete stepByName(doc.jobs[jobId], reader).env[INVENTORY_ENV];
     assert.throws(() => assertReaderScope(name, doc));
@@ -354,4 +357,12 @@ test("fictional fixture and Vitest import from main plus the PR diff without the
       "tests/unit/status-route.test.ts", "tests/unit/resend.test.ts"],
     { cwd: isolated, env, encoding: "utf8", timeout: 180_000 }); assert.equal(focused.status, 0, focused.stdout + focused.stderr);
   } finally { rmSync(isolated, { recursive: true, force: true }); }
+});
+
+test("complete publisher cannot receive private operator inventory", () => {
+  const name = "neon-rehearsal-cow-complete.yml", doc = workflow(name);
+  const publish = stepByName(doc.jobs.provision, "Publish rehearsal database_url");
+  assert.equal(publish.env[INVENTORY_ENV], undefined);
+  publish.env[INVENTORY_ENV] = PRIVATE_INVENTORY;
+  assert.throws(() => assertReaderScope(name, doc), /approved reader-step path/);
 });
