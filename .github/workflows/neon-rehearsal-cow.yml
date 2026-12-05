@@ -178,7 +178,7 @@ jobs:
           exit 1
 
       - name: Check out trusted cow-guard
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # github.workflow_sha is the caller workflow commit (github context
           # is always the caller). job.workflow_sha / job.workflow_repository
@@ -190,33 +190,26 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Pin cow-guard and verifiers off the PR tree
         run: |
           set -euo pipefail
           DEST="${{ runner.temp }}"
-          cp scripts/neon-rehearsal-cow-guard.mjs "${DEST}/neon-rehearsal-cow-guard.mjs"
-          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
-          cp scripts/neon-rehearsal-rollback.mjs "${DEST}/neon-rehearsal-rollback.mjs"
-          cp scripts/neon-rehearsal-resources.mjs "${DEST}/neon-rehearsal-resources.mjs"
           mkdir -p "${DEST}/lib" "${DEST}/config"
+          cp scripts/neon-rehearsal-resources.mjs "${DEST}/neon-rehearsal-resources.mjs"
+          cp scripts/neon-rehearsal-cow-guard.mjs "${DEST}/neon-rehearsal-cow-guard.mjs"
           cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
+          cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"
           cp config/install-database-map.json "${DEST}/config/install-database-map.json"
-          chmod a-w \
-            "${DEST}/neon-rehearsal-cow-guard.mjs" \
-            "${DEST}/schema-diff-guard.mjs" \
-            "${DEST}/neon-rehearsal-rollback.mjs" \
-            "${DEST}/neon-rehearsal-resources.mjs" \
-            "${DEST}/lib/is-main.mjs" \
-            "${DEST}/config/install-database-map.json"
-          if [ -f scripts/lib/operator-identifiers.mjs ]; then
-            cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
-            chmod a-w "${DEST}/lib/operator-identifiers.mjs"
-          fi
+          cp scripts/neon-rehearsal-rollback.mjs "${DEST}/neon-rehearsal-rollback.mjs"
+          cp scripts/schema-diff-guard.mjs "${DEST}/schema-diff-guard.mjs"
+          cp scripts/lib/maintenance-database-policy.mjs "${DEST}/lib/maintenance-database-policy.mjs"
+          chmod a-w "${DEST}/neon-rehearsal-resources.mjs" "${DEST}/neon-rehearsal-cow-guard.mjs" "${DEST}/lib/is-main.mjs" "${DEST}/lib/operator-identifiers.mjs" "${DEST}/lib/operator-identifiers-guard.mjs" "${DEST}/config/install-database-map.json" "${DEST}/neon-rehearsal-rollback.mjs" "${DEST}/schema-diff-guard.mjs" "${DEST}/lib/maintenance-database-policy.mjs"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
 
       - name: Authenticate caller
         env:
@@ -985,7 +978,7 @@ jobs:
           fi
 
       - name: Check out trusted cow-guard
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ github.repository }}
           ref: ${{ github.workflow_sha }}
@@ -998,31 +991,26 @@ jobs:
             scripts/neon-rehearsal-cow-guard.mjs
             scripts/lib/is-main.mjs
             scripts/lib/operator-identifiers.mjs
+            scripts/lib/operator-identifiers-guard.mjs
             config/install-database-map.json
           sparse-checkout-cone-mode: false
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
 
       - name: Pin cow-guard off the PR tree
         run: |
           set -euo pipefail
           DEST="${{ runner.temp }}"
+          mkdir -p "${DEST}/lib" "${DEST}/config"
           cp scripts/neon-rehearsal-resources.mjs "${DEST}/neon-rehearsal-resources.mjs"
           cp scripts/neon-rehearsal-cow-guard.mjs "${DEST}/neon-rehearsal-cow-guard.mjs"
-          mkdir -p "${DEST}/lib" "${DEST}/config"
           cp scripts/lib/is-main.mjs "${DEST}/lib/is-main.mjs"
+          cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
+          cp scripts/lib/operator-identifiers-guard.mjs "${DEST}/lib/operator-identifiers-guard.mjs"
           cp config/install-database-map.json "${DEST}/config/install-database-map.json"
-          chmod a-w \
-            "${DEST}/neon-rehearsal-resources.mjs" \
-            "${DEST}/neon-rehearsal-cow-guard.mjs" \
-            "${DEST}/lib/is-main.mjs" \
-            "${DEST}/config/install-database-map.json"
-          if [ -f scripts/lib/operator-identifiers.mjs ]; then
-            cp scripts/lib/operator-identifiers.mjs "${DEST}/lib/operator-identifiers.mjs"
-            chmod a-w "${DEST}/lib/operator-identifiers.mjs"
-          fi
+          chmod a-w "${DEST}/neon-rehearsal-resources.mjs" "${DEST}/neon-rehearsal-cow-guard.mjs" "${DEST}/lib/is-main.mjs" "${DEST}/lib/operator-identifiers.mjs" "${DEST}/lib/operator-identifiers-guard.mjs" "${DEST}/config/install-database-map.json"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
 
       - name: Authenticate caller
         env:
