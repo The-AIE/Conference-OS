@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { describe } from "node:test";
 import { dump, load } from "js-yaml";
@@ -1803,6 +1803,89 @@ function chmodArguments(run) {
     .map(unquote);
 }
 
+function allChmodArguments(run) {
+  const lines = stripShellComments(run).split("\n");
+  const arguments_ = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/(^|\s)chmod\s+a-w(\s|$)/.test(lines[index])) continue;
+    const statement = [lines[index]];
+    while (lines[index]?.trimEnd().endsWith("\\")) {
+      index += 1;
+      statement.push(lines[index] ?? "");
+    }
+    arguments_.push(
+      ...statement
+        .join(" ")
+        .replace(/\\/g, " ")
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(unquote)
+        .slice(2)
+    );
+  }
+  return arguments_;
+}
+
+function operatorIdentifierImportClosure() {
+  const entry = join(repoRoot, "scripts/neon-rehearsal-resources.mjs");
+  const imports = (path) =>
+    [...readFileSync(path, "utf8").matchAll(/\bimport\s+(?:[^'"\n]*?\s+from\s+)?["'](\.[^"']+)["']/g)]
+      .map((match) => resolve(dirname(path), match[1]));
+  const pending = imports(entry).filter((path) =>
+    path.endsWith("/lib/operator-identifiers.mjs")
+  );
+  const closure = new Set();
+  while (pending.length > 0) {
+    const path = pending.pop();
+    if (!path || closure.has(path)) continue;
+    closure.add(path);
+    pending.push(...imports(path));
+  }
+  const paths = [...closure].map((path) => relative(repoRoot, path)).sort();
+  assert.ok(paths.length >= 2, "resources must have a transitive operator-identifier helper set");
+  return paths;
+}
+
+export function assertResourcesOperatorIdentifierHelpersPinned(doc) {
+  const helpers = operatorIdentifierImportClosure();
+  for (const jobId of ["provision", "cleanup"]) {
+    const steps = jobSteps(doc, jobId);
+    const pin = steps.find((step) =>
+      /^\s*cp scripts\/neon-rehearsal-resources\.mjs /m.test(stepRun(step))
+    );
+    assert.ok(pin, `${jobId} must pin the resources CLI`);
+    const run = stripShellComments(stepRun(pin));
+    const conditional = run.match(
+      /if \[ -f scripts\/lib\/operator-identifiers\.mjs \]; then[\s\S]*?^[ \t]*fi[ \t]*$/m
+    )?.[0];
+    assert.ok(
+      conditional,
+      `${jobId} must keep operator-identifier staging compatible with older trusted revisions`
+    );
+    const readonly = new Set(allChmodArguments(conditional));
+    for (const source of helpers) {
+      const destination = `\${DEST}/${source.replace(/^scripts\//, "")}`;
+      const copy = new RegExp(
+        `^\\s*cp ${source.replaceAll("/", "\\/")} "\\$\\{DEST\\}/${source.replace(/^scripts\//, "").replaceAll("/", "\\/")}"\\s*$`,
+        "m"
+      );
+      assert.match(conditional, copy, `${jobId} must copy ${source} beside the resources CLI`);
+      assert.ok(readonly.has(destination), `${jobId} must chmod a-w ${destination}`);
+    }
+
+    if (jobId === "cleanup") {
+      const sparse = steps
+        .map((step) => String(step?.with?.["sparse-checkout"] ?? ""))
+        .find((value) => value.includes("scripts/neon-rehearsal-resources.mjs"));
+      assert.ok(sparse, "cleanup must use a sparse checkout for the resources CLI");
+      const inventory = new Set(sparse.split("\n").map((line) => line.trim()).filter(Boolean));
+      for (const source of helpers) {
+        assert.ok(inventory.has(source), `cleanup sparse-checkout must include ${source}`);
+      }
+    }
+  }
+}
+
 /**
  * Every job that runs the pinned cow-guard must also pin the helper the
  * guard imports (./lib/is-main.mjs) and, when it uses a sparse checkout,
@@ -3368,6 +3451,72 @@ test("inventory: only allowlisted workflows read NEON_API_KEY or call the callee
 test("v2 inventory entry admits only the exact reusable workflow path", () => {
   const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
   assertNeonWorkflowInventory({ "neon-rehearsal-cow-v2.yml": v2 });
+});
+
+test("v2 stages the resources CLI operator-identifier import closure read-only", () => {
+  if (workflowName !== "neon-rehearsal-cow-v2.yml") return;
+  const v2 = realWorkflows["neon-rehearsal-cow-v2.yml"];
+  assertResourcesOperatorIdentifierHelpersPinned(v2);
+});
+
+test("v2 resources helper contract rejects incomplete staging inventories", () => {
+  if (workflowName !== "neon-rehearsal-cow-v2.yml") return;
+  const original = realWorkflows["neon-rehearsal-cow-v2.yml"];
+  const helpers = operatorIdentifierImportClosure();
+  for (const jobId of ["provision", "cleanup"]) {
+    for (const source of helpers) {
+      const destination = `\${DEST}/${source.replace(/^scripts\//, "")}`;
+      const noCopy = structuredClone(original);
+      const copyStep = jobSteps(noCopy, jobId).find((step) =>
+        stepRun(step).includes(`cp ${source} `)
+      );
+      assert.ok(copyStep, `mutation precondition: ${jobId} copies ${source}`);
+      copyStep.run = stepRun(copyStep)
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith(`cp ${source} `))
+        .join("\n");
+      assert.throws(
+        () => assertResourcesOperatorIdentifierHelpersPinned(noCopy),
+        /must copy/
+      );
+
+      const writable = structuredClone(original);
+      const chmodStep = jobSteps(writable, jobId).find((step) =>
+        stepRun(step).includes(`cp ${source} `)
+      );
+      assert.ok(chmodStep, `mutation precondition: ${jobId} protects ${source}`);
+      chmodStep.run = stepRun(chmodStep)
+        .split("\n")
+        .map((line) =>
+          line.includes("chmod a-w")
+            ? line.replaceAll(`"${destination}"`, "")
+            : line
+        )
+        .join("\n");
+      assert.throws(
+        () => assertResourcesOperatorIdentifierHelpersPinned(writable),
+        /must chmod a-w/
+      );
+
+      if (jobId === "cleanup") {
+        const noSparse = structuredClone(original);
+        const sparseStep = jobSteps(noSparse, jobId).find((step) =>
+          String(step?.with?.["sparse-checkout"] ?? "").includes(
+            "scripts/neon-rehearsal-resources.mjs"
+          )
+        );
+        assert.ok(sparseStep, "mutation precondition: cleanup has sparse inventory");
+        sparseStep.with["sparse-checkout"] = String(sparseStep.with["sparse-checkout"])
+          .split("\n")
+          .filter((line) => line.trim() !== source)
+          .join("\n");
+        assert.throws(
+          () => assertResourcesOperatorIdentifierHelpersPinned(noSparse),
+          /sparse-checkout must include/
+        );
+      }
+    }
+  }
 });
 
 test("v3 inventory entry admits only the exact additive workflow path", () => {
