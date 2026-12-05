@@ -38,6 +38,7 @@ import { issueAndSendContactVerification } from '@/lib/registration-verify-serve
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { readReferralCookieCode } from '@/lib/referral-click-server';
 import {
+  badgeScanReferenceAtSubmit,
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from '@/lib/sponsor-consent-server';
@@ -56,6 +57,7 @@ import {
 import { respondToDuplicateRegistration } from '@/lib/registrations/duplicate-response';
 import { headers } from 'next/headers';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
+import { eventNameForConsent } from '@/lib/consent-event-name';
 import {
   assertTermsAccepted,
   createTermsAcceptanceInTransaction,
@@ -81,6 +83,8 @@ interface CreateRegistrationInput {
   smsConsent?: boolean;
   /** Optional sponsor data-sharing consent starts unchecked. */
   sponsorDataSharingConsent?: boolean;
+  /** \"Don't share my details when sponsors scan my badge\" (badge scans share by default). */
+  badgeScanOptOut?: boolean;
   /**
    * Optional community invitation consent starts unchecked. Only explicit true records the
    * email-by-community CommPreference.
@@ -288,9 +292,19 @@ export async function createRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Classify bots before database writes.
+  // Classify bots before database writes and before any consent lock.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before any write. A badge-scan choice stamped
+  // after the reference was made after this submit, and consent capture dates a lost opt-out's retry
+  // from submittedAt.
+  const submittedAt = new Date();
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
 
   // Reject demo-event mutations before writes using the server-side demoMode flag rather than client
   // input. Return the normal action-result shape so Next.js does not mask the reason as a generic
@@ -539,18 +553,19 @@ export async function createRegistration(
     }
 
     // Capture sponsor consent after registration; evidence-capture failures must not invalidate the
-    // completed registration.
-    const eventForConsent = await prisma.event.findUnique({
-      where: { id: input.eventId },
-      select: { name: true },
-    });
+    // completed registration. The registration has committed, so nothing here may skip the capture: a
+    // failed event-name lookup falls back to generic wording.
     const tierScope = await loadEventSponsorTierScope(input.eventId);
     await captureSponsorConsentAfterRegistration({
       eventId: input.eventId,
-      eventName: eventForConsent?.name ?? 'this event',
+      eventName: await eventNameForConsent(input.eventId),
       attendeeEmail: email,
       clerkUserId: registration.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+      badgeScanOptOut: input.badgeScanOptOut,
+      registrationId: registration.id,
+      submittedAt,
+      choicesBefore,
       sponsorTierIds: tierScope,
     });
 
@@ -636,10 +651,18 @@ export async function requestInvoiceRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // Classify bots before creating invoice orders or reserving inventory. The client challenge for
-  // /register also requires this server-side enforcement.
+  // Classify bots before creating invoice orders, reserving inventory or taking a consent lock. The
+  // client challenge for /register also requires this server-side enforcement.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // Take the submit time and the badge-scan reference before any write, as createRegistration does.
+  const submittedAt = new Date();
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
 
   // Reject demo-event mutations and return their reason through the normal action-result shape.
   // Uncaught Server Action errors would be masked as generic server failures.
@@ -895,23 +918,18 @@ export async function requestInvoiceRegistration(
 
     // Capture consent evidence only on first creation; requestKey replays must not duplicate it.
     if (createdFresh) {
-      const eventForConsent = await prisma.event.findUnique({
-        where: { id: input.eventId },
-        select: { name: true },
-      });
+      // Use the account this insert wrote, not a lookup that can fail after the commit.
       const tierScope = await loadEventSponsorTierScope(input.eventId);
-      const reg = result.registrationId
-        ? await prisma.registration.findUnique({
-            where: { id: result.registrationId },
-            select: { clerkUserId: true },
-          })
-        : null;
       await captureSponsorConsentAfterRegistration({
         eventId: input.eventId,
-        eventName: eventForConsent?.name ?? 'this event',
+        eventName: await eventNameForConsent(input.eventId),
         attendeeEmail: email,
-        clerkUserId: reg?.clerkUserId,
+        clerkUserId: identity.clerkUserId,
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+        badgeScanOptOut: input.badgeScanOptOut,
+        registrationId: result.registrationId ?? null,
+        submittedAt,
+        choicesBefore,
         sponsorTierIds: tierScope,
       });
 
@@ -920,7 +938,7 @@ export async function requestInvoiceRegistration(
         attendeeEmail: email,
         communityInviteConsent: input.communityInviteConsent === true,
         phone: smsPreferences.value.phone,
-        clerkUserId: reg?.clerkUserId,
+        clerkUserId: identity.clerkUserId,
       });
     }
 

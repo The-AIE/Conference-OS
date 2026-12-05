@@ -8,6 +8,7 @@ import { UNPAID_ORDER_HOLD_NOTICE } from "@/lib/ticketing/inventory-policy";
 import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { BadgeScanChoice } from './badge-scan-choice';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
 import type { EventStatus } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
@@ -137,6 +138,8 @@ export default function RegisterClient({
   /** Keep optional sponsor data-sharing consent unchecked until explicitly selected. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
+  /** Badge scans share by default; checked means "don't share on scans". */
+  const [badgeScanOptOut, setBadgeScanOptOut] = useState(false);
   /** Keep optional community invitation consent unchecked until explicitly selected. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   /** Terms acceptance is required to register and starts unchecked. */
@@ -265,6 +268,7 @@ export default function RegisterClient({
       phone: phone.trim() || undefined,
       smsConsent,
       sponsorDataSharingConsent,
+      badgeScanOptOut,
       communityInviteConsent,
       termsAccepted,
       termsDocumentUpdatedAt,
@@ -528,6 +532,12 @@ export default function RegisterClient({
                 .
               </span>
             </label>
+            <BadgeScanChoice
+              eventName={event.name}
+              eventSlug={event.slug}
+              optOut={badgeScanOptOut}
+              onOptOutChange={setBadgeScanOptOut}
+            />
             <label className="mt-4 flex items-start gap-2 text-sm text-gray-600">
               <input
                 type="checkbox"

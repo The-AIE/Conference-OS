@@ -91,6 +91,47 @@ organizer to provide your own dietary or accessibility requirements. Account-lev
 karma, achievement badges, and communication preferences remain with their
 original identity.
 
+## Sharing your details with sponsors
+
+There are two separate choices, both on `/events/<event-slug>/privacy`.
+
+**Badge scans.** Letting a sponsor scan your badge at their booth shares your
+name, email, organization, and job title with that sponsor. The badge itself
+holds only a code. If you register on the event's site, this is on unless you
+turn it off, either with the "Don't share my details when sponsors scan my
+badge" box when you register or at any time, including after you check in, on
+the privacy page. Once it's off, later badge scans save nothing about you. If
+you never made a badge-scan choice but declined or withdrew sponsor sharing
+(below), scans stay off too until you turn them on. If you got your ticket
+another way, such as a transfer from someone else or an Eventbrite import, you
+weren't shown this choice, so scans share nothing until you turn them on from
+the privacy page, unless you had already agreed to share your details with
+this event's sponsors (below). A badge-scan choice you made always counts over
+all of that. Registering again with the box unchecked doesn't undo an earlier
+"Don't share". If saving your "Don't share" fails when you register, the event
+tries again in the background. To be sure, check the privacy page after you
+register and turn badge scans off there if they still show as on.
+
+The privacy page manages the registration under an email your account has
+verified (its main address or another one you've verified), so sign in with
+the account that has the email on your ticket. A ticket someone else bought
+for you is managed by you, not by the buyer.
+
+**Every sponsor, without a scan.** Separately, you can agree to let all of the
+event's sponsors receive those details without scanning your badge. This is
+optional and off unless you agree, at registration or on the privacy page, and
+you can withdraw it there at any time. Once you've withdrawn it there,
+checking the box when you register again turns it back on only if you're
+signed in with an account that has verified that email; otherwise use the
+privacy page. Registering again with the box unchecked doesn't change that.
+Leaving the box unchecked on an earlier registration, without withdrawing,
+doesn't stop you from checking it later.
+
+Both choices apply to the registration under your own email; turn sharing on
+by signing in with the email you registered with. If you bought tickets for
+other people, your choices don't change theirs: each person decides for the
+registration under their email.
+
 ## Use the schedule
 
 After publication, `/events/<event-slug>/schedule` lists public sessions. Use
