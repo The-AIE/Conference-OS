@@ -6,12 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
-const seam = vi.hoisted(() => ({ db: undefined as PrismaClient | undefined, stripe: {} as Record<string, unknown> }));
+const seam = vi.hoisted(() => ({ db: undefined as PrismaClient | undefined, stripe: {} as Record<string, unknown>, indexScans: false }));
 const transaction = new AsyncLocalStorage<boolean>();
+function signal() { let open!: () => void; const wait = new Promise<void>(resolve => { open = resolve; }); return { wait, open }; }
 vi.mock('@/lib/db', () => ({ get prisma() { return seam.db; } }));
 vi.mock('@/lib/stripe', () => ({ get stripe() { return seam.stripe; }, getStripe: () => seam.stripe }));
 vi.mock('next/cache', () => ({ revalidateTag: vi.fn(), revalidatePath: vi.fn() }));
@@ -20,11 +21,12 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({ notifySlackRegistrati
 vi.mock('@/lib/integrations/discord-notifications', () => ({ notifyDiscordRegistrationConfirmed: vi.fn() }));
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOriginal => ({
   ...await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>(),
-  runInventoryTransaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => runInventoryTransactionWithClient(seam.db!, tx => transaction.run(true, () => work(tx))),
+  runInventoryTransaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => runInventoryTransactionWithClient(seam.db!, async tx => { if (seam.indexScans) await tx.$executeRaw`SET LOCAL enable_seqscan = off`; return transaction.run(true, () => work(tx)); }),
 }));
 import { sendInvoiceWithStripe, cancelRegistration, markInvoicePaid } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
 import { deleteEvent } from '@/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle';
 import { GET } from '@/app/api/checkout/route';
+import { activePendingInventorySql } from '@/lib/ticketing/inventory-sql';
 import { POST } from '@/app/api/webhooks/stripe/route';
 
 describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
@@ -38,7 +40,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const refund = vi.fn(() => network(() => ({ id: 're_fixture', status: 'succeeded' })));
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
-    seam.db = getDb().client; keys.clear(); vi.clearAllMocks();
+    seam.db = getDb().client; seam.indexScans = false; keys.clear(); vi.clearAllMocks();
     vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'synthetic');
     seam.stripe = { customers: { create: vi.fn(() => network(() => ({ id: 'cus_fixture' }))) },
       invoices: { create, retrieve, voidInvoice, finalizeInvoice: vi.fn(() => network(() => { invoice.status = 'open'; return invoice; })), sendInvoice: vi.fn(() => network(() => invoice)) },
@@ -126,18 +128,65 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'This Stripe invoice is paid. Refund the payment instead of cancelling.' });
     expect(await f.snapshot()).toEqual(before);
   });
-  it('unexpected non-pending seats reuse rejected-payment-refund once with an audit record', async () => {
+  it.each(['cancelled', 'mixed', 'revoked'])('rejected %s seats release pending siblings and reuse rejected-payment-refund', async kind => {
     const f = await fixture(); await f.send();
-    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } });
+    if (kind === 'revoked') {
+      await f.db.groupOrder.create({ data: { requestKey: randomUUID(), eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, ticketOrderId: f.order.id, purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', quantity: 2, unitPriceCents: 1000, amountCents: 2000, paymentMethod: 'INVOICE', claimExpiresAt: now, seats: { create: f.order.registrations.map((r, i) => ({ registrationId: r.id, revokedAt: i ? null : now })) } } });
+    } else await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id, ...(kind === 'mixed' ? { id: f.order.registrations[0].id } : {}) }, data: { status: 'CANCELLED' } });
     const before = await f.snapshot(); invoice.status = 'paid';
-    for (let replay = 0; replay < 2; replay++) expect((await f.deliver('invoice.paid')).status).toBe(200);
-    const state = await f.snapshot(); expect(state.order).toEqual(before.order); expect(state.seats).toEqual(before.seats); expect(state.invoice).toEqual(before.invoice);
-    expect(state.occupied).toBe(0); expect(state.audit).toEqual([expect.objectContaining({ action: 'invoice.payment_rejected', diff: { refundStatus: 'succeeded' } })]);
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    const state = await f.snapshot(); expect(state.order).toMatchObject({ paymentStatus: 'CANCELLED' }); expect(state.invoice).toMatchObject({ status: 'VOID' });
+    for (const seat of state.seats) { const old = before.seats.find(r => r.id === seat.id)!; expect(seat).toMatchObject(old.status === 'PENDING' ? { status: 'CANCELLED', inventoryExpiresAt: null } : old); }
+    expect(state.occupied).toBe(0); expect(state.audit).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'invoice.payment_rejected', diff: { refundStatus: 'succeeded' } })]));
+    expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(state);
+    if (kind === 'revoked') expect(await f.db.groupOrder.findFirst({ where: { ticketOrderId: f.order.id } })).toMatchObject({ status: 'CANCELLED', paymentStatus: 'CANCELLED' });
     expect(refund).toHaveBeenCalledTimes(1);
     expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
     expect(await f.db.domainEvent.findFirstOrThrow({ where: { eventId: f.event.id } })).toMatchObject({ payload: expect.objectContaining({ refundStatus: 'succeeded' }) });
   });
 
+
+  it.each(['paid', 'cancel', 'delete'])('legacy Stripe invoice keeps its seats and protects %s', async mode => {
+    const f = await fixture(); await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: invoice.id } }); invoice.status = 'open';
+    vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000));
+    expect((await f.snapshot()).occupied).toBe(2);
+    expect(await f.db.$queryRaw(Prisma.sql`SELECT count(*)::int AS n FROM "Registration" r WHERE r."eventId" = ${f.event.id} AND (${activePendingInventorySql(new Date())})`)).toEqual([{ n: 2 }]);
+    expect(await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id })).toBe(0);
+    expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
+    if (mode === 'paid') { invoice.status = 'paid'; const before = await f.snapshot();
+      expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'This Stripe invoice is paid. Refund the payment instead of cancelling.' });
+      await expect(deleteEvent(f.event.id)).rejects.toThrow('Refund the payment'); expect(await f.snapshot()).toEqual(before);
+      expect((await f.deliver('invoice.paid')).status).toBe(200); const state = await f.snapshot();
+      for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CONFIRMED', stripePaymentId: 'pi_fixture', inventoryExpiresAt: null });
+      expect(state.order?.paymentStatus).toBe('PAID'); expect(state.invoice?.status).toBe('PAID'); expect(state.audit).toHaveLength(1);
+      expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(state);
+    } else { if (mode === 'cancel') expect(await cancelRegistration(f.order.registrations[0].id)).toHaveProperty('data'); else expect(await deleteEvent(f.event.id)).toEqual({ ok: true });
+      expect(voidInvoice).toHaveBeenCalledTimes(1); expect((await f.snapshot()).occupied).toBe(0); }
+  });
+  it('send crossing expiry retries when production card settlement takes capacity', async () => {
+    const f = await fixture(), writing = signal(), gate = signal(); let paused = false;
+    await f.db.ticketOrder.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ ...Object.fromEntries(Object.entries(f.order).filter(([key]) => !['id', 'invoice', 'registrations'].includes(key))), id: `padding-order-${f.order.id}-${i}`, requestKey: randomUUID() })) as Prisma.TicketOrderCreateManyInput[] });
+    await f.db.registration.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ id: `padding-${f.order.id}-${i}`, ticketOrderId: `padding-order-${f.order.id}-${i}`, eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Padding', lastName: 'Fixture', email: 'fixture@example.com', status: 'CANCELLED' as const })) });
+    const buyer = await f.db.registration.create({ data: { id: `zz-buyer-${f.order.id}`, eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'PENDING', createdAt: new Date(now.getTime() - 3600_000), inventoryExpiresAt: now } });
+    seam.db = f.db.$extends({ query: { registration: { updateMany: async ({ args, query }) => {
+      if (!paused && args.where?.ticketOrderId === f.order.id && args.data.inventoryExpiresAt) { paused = true; writing.open(); await gate.wait; }
+      return query(args);
+    } } } }) as unknown as PrismaClient;
+    seam.indexScans = true; const sending = f.send();
+    try { await Promise.race([writing.wait, sending.then(() => { throw new Error('Sender missed hold barrier'); })]); vi.setSystemTime(new Date(now.getTime() + 3600_001));
+      expect((await POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_boundary', payment_intent: 'pi_boundary', payment_status: 'paid', amount_total: 1000, metadata: { registrationId: buyer.id, eventId: f.event.id } } } }) }))).status).toBe(200);
+      gate.open(); expect(await sending).toEqual({ error: 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' });
+      expect(await f.db.registration.findUnique({ where: { id: buyer.id } })).toMatchObject({ status: 'CONFIRMED', stripePaymentId: 'pi_boundary' });
+      const state = await f.snapshot(); expect(state.occupied).toBe(1); expect(state.order).toMatchObject({ paymentMethod: 'INVOICE', stripeInvoiceId: null }); expect(state.invoice?.status).toBe('OUTSTANDING'); expect(state.audit).toEqual([]);
+      for (const seat of state.seats) expect(seat).toMatchObject({ status: 'PENDING', inventoryExpiresAt: new Date(now.getTime() + 3600_000) });
+      expect(create).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled();
+    } finally { gate.open(); await sending; }
+  });
+
+  it('send refuses unavailable capacity without calling Stripe', async () => {
+    const f = await fixture(); await f.db.ticketType.update({ where: { id: f.event.ticketTypes[0].id }, data: { quantity: 1 } }); const before = await f.snapshot();
+    expect(await f.send()).toEqual({ error: 'The invoice seats are no longer available.' }); expect(await f.snapshot()).toEqual(before); expect(create).not.toHaveBeenCalled();
+  });
   it('invoice registrations cannot enter card checkout or be expired by a checkout webhook', async () => {
     const f = await fixture(); await f.send(); const before = await f.snapshot();
     const response = await GET(new NextRequest(`http://localhost/api/checkout?registrationId=${f.order.registrations[0].id}&eventSlug=${f.event.slug}`));

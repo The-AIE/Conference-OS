@@ -11,7 +11,7 @@ import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
 import { getStripe } from "@/lib/stripe";
-import { hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { occupyingInventoryWhere, hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import { log, revalidateEventTickets } from "./_shared";
@@ -142,16 +142,25 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     const localInvoice = await runInventoryTransaction(async tx => {
       const invoice = await tx.ticketInvoice.findFirst({
         where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId, paymentStatus: 'PENDING' } },
-        include: { ticketOrder: { include: { registrations: true, event: { select: { name: true, slug: true } } } } },
+        include: { ticketOrder: { include: { registrations: { include: { ticketType: true } }, event: { select: { name: true, slug: true, totalCapacity: true } } } } },
       });
       if (!invoice) return null;
-      if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => !hasActiveInventoryReservation(row))) return 'expired';
+      if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => row.status !== 'PENDING' || (!invoice.ticketOrder.stripeInvoiceId && !hasActiveInventoryReservation(row)))) return 'expired';
+      const rows = invoice.ticketOrder.registrations, now = new Date();
+      // Occupancy reads create the reverse SSI dependency when another payment wins at expiry.
+      for (const row of rows) {
+        const where = { ...occupyingInventoryWhere({ ticketTypeId: row.ticketTypeId }, now), id: { notIn: rows.map(r => r.id) } };
+        if (await tx.registration.count({ where }) + rows.filter(r => r.ticketTypeId === row.ticketTypeId).length > row.ticketType.quantity) return 'capacity';
+      }
+      const capacity = invoice.ticketOrder.event.totalCapacity;
+      if (capacity != null && await tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { notIn: rows.map(r => r.id) } } }) + rows.length > capacity) return 'capacity';
       await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
       // STRIPE + PENDING + no provider id is the durable Stripe-issuing state.
       await tx.ticketOrder.update({ where: { id: invoice.ticketOrderId }, data: { paymentMethod: 'STRIPE' } });
       return invoice;
     });
     if (!localInvoice) return { error: 'Outstanding invoice not found' };
+    if (localInvoice === 'capacity') return { error: 'The invoice seats are no longer available.' };
     if (localInvoice === 'expired') return { error: 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' };
 
     const stripe = getStripe();

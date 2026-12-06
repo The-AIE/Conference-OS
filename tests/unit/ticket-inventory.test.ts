@@ -303,7 +303,7 @@ describe('ticket inventory timing', () => {
         eventId: 'event-1',
         status: 'PENDING',
         NOT: { ticketOrderId: null, groupSeat: null },
-        AND: [{ OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }],
+        AND: [{ NOT: { ticketOrder: { OR: [{ paymentMethod: 'STRIPE' }, { stripeInvoiceId: { not: null } }], invoice: { status: 'OUTSTANDING' } } } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }],
         OR: [
           { inventoryExpiresAt: { lte: now } },
           { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },
@@ -417,6 +417,7 @@ describe('derived inventory counts', () => {
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
             OR: [
+              { ticketOrder: { OR: [{ paymentMethod: 'STRIPE' }, { stripeInvoiceId: { not: null } }], invoice: { status: 'OUTSTANDING' } } },
               { createdAt: { gt: new Date(0) }, inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL },
               { inventoryExpiresAt: { gt: now }, createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') } },
               {

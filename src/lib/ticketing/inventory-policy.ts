@@ -4,6 +4,11 @@
  */
 // A ceiling for local unpaid holds; sent Stripe invoices retain their seats.
 export const STRIPE_INVOICE_OPEN_HOLD_UNTIL = new Date('9999-12-31T23:59:59.999Z');
+// Existing invoices were stored with paymentMethod INVOICE; their provider id also owns seats.
+export const STRIPE_INVOICE_ORDER_WHERE = {
+  OR: [{ paymentMethod: 'STRIPE' as const }, { stripeInvoiceId: { not: null } }],
+  invoice: { status: 'OUTSTANDING' as const },
+};
 // Single-card checkout retains its shorter Stripe deadline and webhook grace.
 export const UNPAID_ORDER_HOLD_MINUTES = 60;
 export const UNPAID_ORDER_HOLD_MS = UNPAID_ORDER_HOLD_MINUTES * 60 * 1000;

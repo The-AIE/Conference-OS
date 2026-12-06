@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { STRIPE_INVOICE_ORDER_WHERE } from '@/lib/ticketing/inventory-policy';
 import { voidStripeInvoiceForOrder, assertInvoiceCancellationReady } from '@/lib/payments/ticket-invoice';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 
@@ -101,7 +102,7 @@ async function eventHasPreservedVolunteerRecords(
 export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   await requireEventPermission("event:manage", { eventId });
 
-  const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, paymentMethod: 'STRIPE', invoice: { status: 'OUTSTANDING' } }, select: { id: true } });
+  const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
   const voided = new Map<string, string | null>();
   for (const order of invoiceOrders) voided.set(order.id, await voidStripeInvoiceForOrder(order.id));
 
@@ -117,7 +118,7 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
         if (await eventHasPreservedVolunteerRecords(tx, eventId)) {
           throw new VolunteerRecordsPreventDeletion();
         }
-        const issuing = await tx.ticketOrder.findMany({ where: { eventId, paymentMethod: 'STRIPE', invoice: { status: 'OUTSTANDING' } }, select: { id: true } });
+        const issuing = await tx.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
         for (const order of issuing) await assertInvoiceCancellationReady(tx, order.id, voided.get(order.id) ?? null);
         const attachments = await tx.projectTaskAttachment.findMany({
           where: { task: { eventId } },

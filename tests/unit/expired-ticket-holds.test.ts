@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readFileSync } from 'node:fs';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ updateMany: vi.fn(), invalidate: vi.fn(), eventFindMany: vi.fn().mockResolvedValue([{ id: "event-524" }]) }));
@@ -24,7 +25,7 @@ it("schedules bounded pending cleanup every five minutes and invalidates only re
   expect(await (expiredTicketHolds as unknown as Sweep).fn({ step })).toEqual({ released: 2 });
   expect(await (expiredTicketHolds as unknown as Sweep).fn({ step })).toEqual({ released: 0 });
   expect(mocks.updateMany).toHaveBeenCalledWith({
-    where: { eventId: "event-524", NOT: { ticketOrderId: null, groupSeat: null }, status: "PENDING", AND: [{ OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }], OR: [
+    where: { eventId: "event-524", NOT: { ticketOrderId: null, groupSeat: null }, status: "PENDING", AND: [{ NOT: { ticketOrder: { OR: [{ paymentMethod: 'STRIPE' }, { stripeInvoiceId: { not: null } }], invoice: { status: 'OUTSTANDING' } } } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }], OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: new Date("2026-12-01T11:00:00Z") } },
       { inventoryExpiresAt: null, createdAt: { lte: new Date("2026-12-01T11:15:00Z") } },
@@ -49,4 +50,10 @@ it('pages the sweep and scopes every write to one event (#524)', async () => {
 it('pins the full cancellation message without promising an unverified refund (#524)', () => {
   expect(CANCELLED_GROUP_PAYMENT_NOTICE).toBe('This group order is cancelled and its seats are not confirmed. If you paid, contact the organizer to check whether your refund has succeeded, is pending, or needs manual reconciliation.');
   expect(inventoryHoldCutoffs(new Date('2026-12-01T12:00:00Z'))).toEqual({ unpaidHoldCutoff: new Date('2026-12-01T11:00:00Z'), legacyHoldCutoff: new Date('2026-12-01T11:15:00Z') });
+});
+
+it('pins the Stripe invoice hold guide', () => {
+  const guide = readFileSync('docs/user/organizer.md', 'utf8');
+  expect(guide).toContain('A sent Stripe invoice holds its seats until it is paid, voided, or marked uncollectible.');
+  expect(guide).toContain('Cancelling those seats requires Stripe to confirm the invoice is void; if it is paid, refund the payment instead.');
 });
