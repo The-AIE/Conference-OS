@@ -114,10 +114,16 @@ export function buildTimestamp(minutesAgo, now = new Date()) {
 
 // neonctl 2.22.0 utils/formats.js: seconds, optional milliseconds, explicit zone.
 // Preserve the literal accepted value; never rebuild an incident restore point.
+export const RESTORE_POINT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:[+-]\d{2}:\d{2}|Z)$/;
+function isTimestamp(value) {
+  if (typeof value !== "string" || !RESTORE_POINT_RE.test(value) ||
+      !Number.isFinite(Date.parse(value))) return false;
+  // Check the written calendar date independently of the offset's UTC day shift.
+  const date = value.slice(0, 10);
+  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+}
 export function validateRestorePoint(value, now = new Date()) {
-  if (typeof value !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?([+-]\d{2}:\d{2}|Z)$/.test(value) ||
-      !Number.isFinite(Date.parse(value))) {
+  if (!isTimestamp(value)) {
     throw new Error("Restore point must be a neonctl timestamp with seconds and an explicit timezone");
   }
   if (Date.parse(value) > now.getTime() - 60_000) {
@@ -138,11 +144,12 @@ export function parentSpec(parent, timestampIso) {
 // Classify untrusted CLI errors; never copy arbitrary payloads or identifiers.
 function commandFailure(err) {
   const text = safeErrorText(`${err?.code ?? ""} ${err?.stderr ?? ""} ${err?.message ?? ""}`, 4000);
-  if (/401|403|unauthorized|forbidden|authentication/i.test(text)) return "authentication or authorization failed";
-  if (/404|not found/i.test(text)) return "branch or project not found";
-  if (/429|rate.?limit/i.test(text)) return "rate limit exceeded";
+  const status = text.match(/\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?:[ -]code)?)\s*[:=]?\s*(\d{3})\b/i)?.[1];
+  if (["401", "403"].includes(status) || /unauthorized|forbidden|authentication/i.test(text)) return "authentication or authorization failed";
+  if (status === "404" || /not found/i.test(text)) return "branch or project not found";
+  if (status === "429" || /rate.?limit/i.test(text)) return "rate limit exceeded";
   if (/ETIMEDOUT|timed? ?out|timeout/i.test(text)) return "request timeout";
-  if (/history window/i.test(text)) return "timestamp is outside history window";
+  if (/history (?:retention )?window/i.test(text)) return "timestamp is outside history window";
   return "command failed (details withheld)";
 }
 function neonctl(args, execFn = execFileSync) {
@@ -231,6 +238,9 @@ export function restorePitrBranch({ projectId, nameOrId, parentId, timestampIso 
   ], execFn), { projectId, id: nameOrId });
 }
 
+const BENIGN_COMPUTE_ACTIONS = new Set(["start_compute", "suspend_compute", "restart_compute"]);
+const benignTerminal = op => ["skipped", "cancelled"].includes(op.status) && BENIGN_COMPUTE_ACTIONS.has(op.action);
+
 function branchOperations(projectId, branchId, execFn) {
   const raw = neonctl(["operations", "list", "--project-id", projectId, "--limit", "1000", "--output", "json"], execFn);
   let operations;
@@ -245,7 +255,7 @@ function branchOperations(projectId, branchId, execFn) {
     throw new Error("Neon returned incomplete or malformed operations");
   }
   if (new Set(matching.map(op => op.id)).size !== matching.length) throw new Error("Neon returned ambiguous operations");
-  if (matching.some(op => ["failed", "error", "cancelled", "skipped"].includes(op.status))) {
+  if (matching.some(op => ["failed", "error", "cancelled", "skipped"].includes(op.status) && !benignTerminal(op))) {
     throw new Error("Neon child operation failed");
   }
   return matching;
@@ -261,12 +271,12 @@ export function waitBranchReady(
       "branches", "get", nameOrId, "--project-id", projectId, "--output", "json",
     ], execFn), { projectId, id: nameOrId, name });
     assertCreatedChild(branch, { id: nameOrId, name, parentId, parentName });
-    const operations = branchOperations(projectId, nameOrId, execFn);
-    const completed = operations.length > 0 && operations.every(op => op.status === "finished");
-    const newOperation = !previousOperationIds || operations.some(op => !previousOperationIds.includes(op.id));
-    const restored = !timestampIso || Date.parse(branch.parent_timestamp) === Date.parse(timestampIso);
-    if ((branch.current_state ?? branch.state) === "ready" && completed && newOperation && restored) {
-      return { ...branch, operationIds: operations.map(op => op.id) };
+    const restored = !timestampIso || (isTimestamp(branch.parent_timestamp) && Date.parse(branch.parent_timestamp) === Date.parse(timestampIso));
+    if ((branch.current_state ?? branch.state) === "ready" && restored) {
+      const operations = branchOperations(projectId, nameOrId, execFn);
+      const completed = operations.length > 0 && operations.every(op => op.status === "finished" || benignTerminal(op));
+      const newOperation = operations.some(op => op.status === "finished" && !previousOperationIds?.includes(op.id));
+      if (completed && newOperation) return { ...branch, operationIds: operations.map(op => op.id) };
     }
     sleepFn(delayMs);
   }
@@ -379,20 +389,21 @@ export async function runDrill(opts, deps = {}) {
       execFn,
     );
     const identity = { id: created.id, name, parentId: resolvedParent.id, parentName: resolvedParent.name };
-    assertCreatedChild(created, identity);
-    if (created.id === opts.parent) throw new Error("Neon child cannot be the selected parent");
+    // Preserve a parsed id even if the later disposable-child proof fails.
     receipt.branchId = created.id;
     receipt.steps.push({ step: "created", id: created.id, name: created.name });
 
     const branchRef = created.id;
     let failure = null;
     let verified = false;
+    let proven = false;
 
     try {
+      assertCreatedChild(created, identity);
+      proven = true;
       const readyOptions = { projectId: opts.projectId, nameOrId: branchRef, ...identity };
       const createdReady = waitBranchReady(readyOptions, execFn, sleepFn);
       receipt.steps.push({ step: "create-ready", state: createdReady.current_state ?? createdReady.state });
-      assertCreatedChild(createdReady, identity);
       const restored = restorePitrBranch(
         {
           projectId: opts.projectId,
@@ -428,6 +439,7 @@ export async function runDrill(opts, deps = {}) {
         const probe = probeConnection(cs, execFn);
         receipt.steps.push({ step: "connect", ...probe });
       }
+      renderReceipt(receipt); // A retained child must have a safely renderable receipt.
       verified = true;
     } catch (err) {
       failure = err;
@@ -437,9 +449,22 @@ export async function runDrill(opts, deps = {}) {
       });
     }
 
-    // Retain only a fully verified restore. Every failure cleans the proven child.
+    // A failed create assertion permits only a read by the returned id. Cleanup
+    // still requires the exact generated name and selected parent, never a guess.
+    if (!proven) {
+      try {
+        const observed = parseBranchResponse(neonctl([
+          "branches", "get", branchRef, "--project-id", opts.projectId, "--output", "json",
+        ], execFn), { projectId: opts.projectId, id: branchRef });
+        assertCreatedChild(observed, identity);
+        proven = true;
+      } catch (err) {
+        receipt.steps.push({ step: "cleanup-refused", error: safeErrorText(err.message, 300) });
+      }
+    }
+    // Retain only a fully verified restore. Delete only a proven disposable id.
     const shouldDelete = !opts.keep || !verified;
-    if (shouldDelete) {
+    if (shouldDelete && proven) {
       try {
         deleteBranch(
           { projectId: opts.projectId, nameOrId: branchRef },
@@ -455,7 +480,7 @@ export async function runDrill(opts, deps = {}) {
         });
         if (!failure) failure = delErr;
       }
-    } else {
+    } else if (!shouldDelete) {
       receipt.steps.push({ step: "kept", branch: branchRef });
     }
 
@@ -476,18 +501,26 @@ export async function runDrill(opts, deps = {}) {
   }
 }
 
+const INTERNAL_ERRORS = new Set([
+  "Neon child not ready after bounded operation/state checks",
+  "Neon child operation failed",
+  "Neon returned ambiguous branch data",
+  "Neon restore target is not the proven disposable child",
+]);
+
 /** Render only the receipt vocabulary; withhold unexpected metadata, never dump it. */
 export function renderReceipt(receipt) {
-  const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  const timestamp = RESTORE_POINT_RE;
   const identifier = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,119}$/;
-  const branchName = /^[a-zA-Z0-9_.-]{1,120}$/;
+  const branchName = /^[a-zA-Z0-9_./-]{1,120}$/;
+  const parent = new RegExp(`^${branchName.source.slice(1, -1)}(?:@${timestamp.source.slice(1, -1)})?$`);
   const strings = {
     startedAt: timestamp, finishedAt: timestamp, restorePoint: timestamp,
     branchName: /^pitr-drill-\d{8}T\d{6}Z$/, branchId: /^br-[a-zA-Z0-9-]{1,120}$/,
-    projectId: identifier, parent: /^[a-zA-Z0-9_.-]{1,120}(?:@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2}))?$/,
+    projectId: identifier, parent,
     id: /^br-[a-zA-Z0-9-]{1,120}$/, parentId: /^br-[a-zA-Z0-9-]{1,120}$/,
     branch: /^br-[a-zA-Z0-9-]{1,120}$/, name: branchName,
-    step: /^(?:plan|dry-run|resolved-parent|create|created|create-ready|restored|ready|connect|error|deleted-after-error|deleted|delete-failed|kept)$/,
+    step: /^(?:plan|dry-run|resolved-parent|create|created|create-ready|restored|ready|connect|error|deleted-after-error|deleted|delete-failed|cleanup-refused|kept)$/,
     state: /^ready$/, method: /^(?:psql|skipped-no-psql)$/,
     note: /^(?:no branch create\/delete performed|psql not installed; branch ready is sufficient)$/,
   };
@@ -498,7 +531,9 @@ export function renderReceipt(receipt) {
       return value;
     }
     if (key === "steps") return Array.isArray(value) && value.length <= 30 ? value : reject();
-    if (key === "error") return commandFailure({ message: value });
+    if (key === "error") return INTERNAL_ERRORS.has(value) ? value : commandFailure({ message: value });
+    if (["startedAt", "finishedAt", "restorePoint"].includes(key) && !isTimestamp(value)) return reject();
+    if (key === "parent" && typeof value === "string" && value.includes("@") && !isTimestamp(value.split("@")[1])) return reject();
     if (value === undefined) return value;
     if (strings[key] && typeof value === "string" && strings[key].test(value)) return value;
     if (["dryRun", "ok"].includes(key) && typeof value === "boolean") return value;
@@ -511,13 +546,13 @@ export function renderReceipt(receipt) {
   return safe;
 }
 
-/** Failure-only fallback: branchId is assigned only after disposable-child proof. */
+/** Failure-only fallback: preserve the returned id and its cleanup outcome. */
 export function renderFailureReceipt(receipt) {
   try { return renderReceipt(receipt); }
   catch {
     // Never salvage arbitrary metadata or infer an id from a name/parent.
     const cleanup = receipt?.steps?.at(-1)?.step;
-    if (receipt?.branchId && ["deleted", "deleted-after-error", "delete-failed", "kept"].includes(cleanup)) {
+    if (receipt?.branchId && ["deleted", "deleted-after-error", "delete-failed", "cleanup-refused", "kept"].includes(cleanup)) {
       try { return renderReceipt({ branchId: receipt.branchId, steps: [{ step: cleanup }] }); }
       catch { /* Withhold an invalid or oversized identity as well. */ }
     }

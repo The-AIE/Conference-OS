@@ -127,7 +127,7 @@ for (const bad of [
   { ...child, parent_id: child.id }, { ...child, parent_id: undefined }, [child, child],
 ]) {
   test(`unproven child never reaches restore or deletion: ${JSON.stringify(bad)}`, async () => {
-    const { result, calls } = fakeRun({ override: (_cmd, args) => args[1] === "create" ? JSON.stringify(bad) : undefined });
+    const { result, calls } = fakeRun({ override: (_cmd, args) => ["create", "get"].includes(args[1]) && args[2] !== parent.name ? JSON.stringify(bad) : undefined });
     await assert.rejects(result, /Neon|child/);
     assert.equal(calls.some(c => ["restore", "delete"].includes(c[2])), false);
   });
@@ -417,7 +417,7 @@ test("incident missing private map fails before Node, neonctl, or receipt creati
   assert.doesNotMatch(shell.stdout, /UNEXPECTED/);
 });
 
-for (const parentName of ["main_pre_restore", "release.candidate", parent.id]) {
+for (const parentName of ["main_pre_restore", "release.candidate", "preview/foo", parent.id]) {
   test(`CLI preserves proven cleanup identity for legal names and receipt fallback: ${parentName}`, async () => {
     const logs = [];
     const original = { log: console.log, error: console.error };
@@ -443,10 +443,10 @@ for (const parentName of ["main_pre_restore", "release.candidate", parent.id]) {
 }
 
 test("receipt names accept bounded underscores and dots but reject unsafe names and metadata", () => {
-  for (const value of ["main_pre_restore", "release.candidate", "a".repeat(120)]) {
+  for (const value of ["main_pre_restore", "release.candidate", "path/name", "a".repeat(120)]) {
     for (const key of ["parent", "name"]) assert.equal(JSON.parse(drill.renderReceipt({ [key]: value }))[key], value);
   }
-  for (const value of ["operator=fixture-person", "two names", "path/name", "https://fixture.invalid", "a".repeat(121)]) {
+  for (const value of ["operator=fixture-person", "two names", "https://fixture.invalid", "a".repeat(121)]) {
     for (const key of ["parent", "name"]) assert.throws(() => drill.renderReceipt({ [key]: value }), /Receipt withheld/);
   }
 });
@@ -529,3 +529,19 @@ for (const shellName of ["bash", ...(zshAvailable ? ["zsh"] : [])]) {
     });
   }
 }
+
+
+test("CLI keep success with slash-bearing parent prints retained child id", async () => {
+  const logs = [];
+  const original = { log: console.log, error: console.error };
+  try {
+    console.log = console.error = value => logs.push(value);
+    const { result, calls } = fakeRun({ main: true, keep: true, parentName: "preview/foo" });
+    assert.equal(await result, 0);
+    assert.equal(calls.some(c => c[2] === "delete"), false);
+  } finally { console.log = original.log; console.error = original.error; }
+  const receipt = JSON.parse(logs.find(line => line.startsWith("{")));
+  assert.equal(receipt.branchId, child.id);
+  assert.equal(receipt.parent, "preview/foo");
+  assert.equal(receipt.steps.at(-1).step, "kept");
+});

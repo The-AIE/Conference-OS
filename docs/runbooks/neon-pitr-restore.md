@@ -190,8 +190,13 @@ connection-string <branchId> --project-id <projectId> --database-name neondb
 --pooled`. Never probe or promote a child from a failed run.
 
 On failure after a proven create, cleanup automatically deletes that immutable
-child id, even with `keep: true`. If full receipt rendering fails, the failure receipt retains only the proven
-`branchId` and cleanup outcome; use the privately configured project id. If the
+child id, even with `keep: true`. A parsed create id is recorded before identity
+assertions. If those assertions fail, a fresh read by that id must prove the
+expected child name and selected parent before cleanup can delete it. Otherwise,
+`cleanup-refused` records the refusal: the returned id is for reconciliation, not
+permission to delete. If full receipt rendering fails, the failure receipt retains
+only the returned `branchId` and cleanup outcome; use the privately configured
+project id. If the
 receipt says `delete-failed`, retry
 `neonctl branches delete <branchId> --project-id <projectId>` using that receipt.
 If create returned ambiguous output or timed out before an identity was proven,
@@ -208,14 +213,21 @@ without another target lookup. Create uses only that id at head; restore alone
 applies the timestamp. A non-default-parent fake-execution regression pins both
 commands. Neither command can fall back to the project default parent.
 
-Readiness additionally requires completed child operations from neonctl's
-`operations list`; missing operations or a saturated 1,000-operation page fail
-closed after bounded checks (a saturated page fails immediately). The drill never
-accepts pre-restore `ready` alone as proof of recovery. The API permits operations
-without `branch_id` and restores without `parent_timestamp`; this drill deliberately
-refuses unscoped operations immediately and times out if the requested restored
-timestamp cannot be confirmed. These conservative failures require operator
-reconciliation; they do not authorize a probe or retention of an unverified child.
+Readiness polls the child's branch state with bounded checks, then lists up to
+1,000 project operations once per phase when the branch is ready (and the restored
+timestamp matches). It filters to the exact child id before validating operations;
+unrelated and unscoped rows are ignored, even on a saturated page. Missing child
+operations, pending operations, or no new operation after restore are retried within
+the same bounded checks. Duplicate child operation ids and malformed child rows
+fail immediately. Child operations with failed/error status always fail; skipped
+or cancelled operations are accepted only for known compute lifecycle actions
+(start_compute, suspend_compute, restart_compute). A skipped or cancelled create,
+restore, or unknown action fails. Pre-restore ready state alone never proves
+recovery: the requested parent_timestamp and new completed child operations must
+both be confirmed before probing or retention. If operations are still pending,
+operation listings repeat only while branch state and timestamp are ready. Missing
+proof times out and requires operator reconciliation; it never authorizes a probe
+or retention of an unverified child.
 JSON output preserves the full API objects; the CLI table column lists do not
 limit fields returned by `--output json`.
 
