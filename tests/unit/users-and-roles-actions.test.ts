@@ -194,7 +194,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   inMemoryClaims();
   // requireSiteAdmin resolves the admin's user id (requireRole), as main's
-  // guard tests set it (#396).
+  // guard tests set it.
   mocks.requireSiteAdmin.mockResolvedValue("user_admin");
   mocks.requireAdminApi.mockResolvedValue(null);
   mocks.getCurrentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
@@ -210,7 +210,7 @@ beforeEach(() => {
   mocks.findUserIdsWithVerifiedEmail.mockImplementation(async (email: string) =>
     email.startsWith("bob@") ? ["user_bob"] : ["user_ada"]
   );
-  // The signed-in admin reads as a site admin (the post-revoke re-read, #345);
+  // The signed-in admin reads as a site admin (the post-revoke re-read);
   // any other id reads as Ada.
   mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : ADA));
   mocks.scanSiteAccessAccounts.mockResolvedValue({
@@ -247,8 +247,7 @@ beforeEach(() => {
   mocks.listActiveAccessMembershipsFor.mockImplementation(
     async ({ userId, emails }: { userId: string | null; emails: string[] }) => {
       const keys = new Set(emails.map((email) => email.trim().toLowerCase()));
-      // Only a write that changed the row (count > 0) took it out of ACTIVE
-      // (CodeRabbit r4697201395).
+      // Only a write that changed the row (count > 0) took it out of ACTIVE.
       const removed = new Set(
         mocks.memberUpdateMany.mock.calls
           .filter((_call, index) => {
@@ -592,7 +591,7 @@ describe("site admin revocation guards", () => {
   });
 
   it("gives up without writing when the lease is over a minute old by the time it would write", async () => {
-    // CodeRabbit r4685683879: a holder that stalls after taking the lease
+    // a holder that stalls after taking the lease
     // must not send its Clerk write once another revoke could have taken the
     // lease over. Here the actor re-read takes two minutes.
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -620,7 +619,7 @@ describe("site admin revocation guards", () => {
   });
 
   it("gives the write a deadline one minute after the lease was taken, and refuses when it passes", async () => {
-    // CodeRabbit r4685820786: setUserSiteAdmin reads the target before it
+    // setUserSiteAdmin reads the target before it
     // writes, so the deadline also goes to it, to check after that read.
     const take = mocks.claimCreateMany.getMockImplementation()!;
     let claimedAt = 0;
@@ -745,7 +744,7 @@ describe("site admin revocation guards", () => {
   });
 
   it("keeps the lease when a failed write still reads as admin, since it can land later", async () => {
-    // Behavior changed in review (Codex r4684314360): a write that failed in
+    // A write that failed in
     // transit can be applied after the re-read, so the role still showing
     // settles nothing.
     mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
@@ -875,7 +874,7 @@ describe("event team access from Users & roles", () => {
   });
 
   it("audits the role a role change actually replaced when it changed between the read and the write", async () => {
-    // CodeRabbit r4684411209: ADMIN when read, REVIEWER by the time of the
+    // ADMIN when read, REVIEWER by the time of the
     // write. The first write misses on the role, the row is re-read, and the
     // audit records REVIEWER.
     mocks.memberFindFirst
@@ -1037,14 +1036,14 @@ describe("MCP access and audit durability", () => {
 
     expect(result).toMatchObject({ success: true });
     // The state now, not "already off": a grant landing between the read and
-    // the clear is cleared too (CodeRabbit r4696390795).
+    // the clear is cleared too.
     expect(result.success && result.message).toBe("MCP access is off for Ada.");
     // The clear is always written (a grant after the read is revoked by it),
-    // so it is audited, with what the read showed (CodeRabbit r4683030614).
+    // so it is audited, with what the read showed.
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
     expect(mocks.auditCreate.mock.calls[0][0].data.diff).toMatchObject({ previousMcpAdmin: false });
     // The flag was still cleared, so afterWrite drops the cached access
-    // (directory and connector) as for any change (CodeRabbit r4681800809);
+    // (directory and connector) as for any change;
     // earlier this path skipped it.
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
@@ -1278,8 +1277,7 @@ describe("delete a person from Users & roles", () => {
     expect(result.success === false && result.error).toMatch(/Nothing was changed\. Try again\./);
     expect(auditActions()).toEqual([]);
     // A read failure isn't a possibly-landed write: no settlement re-read of
-    // the target, and Delete stops before the MCP and membership steps
-    // (CodeRabbit r4684411220).
+    // the target, and Delete stops before the MCP and membership steps.
     expect(mocks.getAccessAccount.mock.calls.filter(([id]) => id === "user_bob")).toHaveLength(2);
     expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
     expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
@@ -1830,14 +1828,14 @@ describe("delete a person from Users & roles", () => {
 
     expect(result).toMatchObject({ success: true });
     expect(result.success && result.message).toMatch(/1 event role/);
-    // Behavior changed in review (Codex r4683689059): invitations follow the
+    // Invitations follow the
     // address only when one account has verified it, checked with Clerk.
     expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith("bob@example.com");
   });
 
   it("still removes an invitation that linked to the person being deleted since it was read", async () => {
     // Bob loaded the event between the membership read and the removal, and
-    // sign-in linked his invitation to his own account (Codex r4684025332).
+    // sign-in linked his invitation to his own account.
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
     const invitation = activeMembership("evt_example_conf", "bob@example.com", null);
     mocks.listActiveAccessMemberships.mockResolvedValue([invitation]);
@@ -2135,7 +2133,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("audits the role the removal actually removed when it changed between the read and the write", async () => {
-    // CodeRabbit r4684411192: ADMIN when read, REVIEWER by the time of the
+    // ADMIN when read, REVIEWER by the time of the
     // write. The role is in the write's predicate, so the first write misses,
     // the row is re-read, and the second write removes REVIEWER.
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
@@ -2154,13 +2152,12 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("leaves an invitation in place when its address changes hands during the account writes", async () => {
-    // CodeRabbit r4684411142: Bob owns bob@example.com when the targets are
+    // Bob owns bob@example.com when the targets are
     // read; by the time the site-admin and MCP writes finish, another account
     // has verified it too. The invitation is not removed, and says why.
     // Hold the MCP write open, and have the second ownership lookup record
     // whether that write had finished when it ran: the recheck must wait for
-    // the write to finish, not just to start (CodeRabbit r4685348967 and
-    // review 6046793981).
+    // the write to finish, not just to start.
     const mcpWrite = Promise.withResolvers<void>();
     const setMcp = mocks.setUserMcpAdmin.getMockImplementation()!;
     let mcpWriteStarted = false;
@@ -2197,7 +2194,7 @@ describe("delete a person from Users & roles", () => {
     const result = await pending;
 
     // Selection, the check after the account writes, and Delete's final read
-    // for roles still Bob's (CodeRabbit r4696390820).
+    // for roles still Bob's.
     expect(ownerReads).toBe(3);
     expect(sawWriteDone).toEqual([true, true]);
 
@@ -2361,8 +2358,7 @@ describe("delete a person from Users & roles", () => {
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
     // The owner lookup keeps failing, so Delete's final read fails too: it
-    // reports what it removed and what it left, and doesn't claim it finished
-    // (CodeRabbit r4697201329).
+    // reports what it removed and what it left, and doesn't claim it finished.
     expect(result.success).toBe(false);
     expect(removedIds()).toEqual([linked.memberId]);
     expect(result.success === false && result.error).toMatch(/the final check for roles still theirs failed/);
@@ -2371,7 +2367,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("still removes an invitation the account linked during the writes, even when its address changed hands", async () => {
-    // CodeRabbit r4685348947: Bob signs in and links the invitation while the
+    // Bob signs in and links the invitation while the
     // account writes run, and by the recheck another account has verified
     // bob@example.com too. The row is Bob's now, so Delete removes it, and
     // only while it stays linked to Bob.
@@ -2415,7 +2411,7 @@ describe("delete a person from Users & roles", () => {
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
     // The final read for roles still Bob's fails the same way, so Delete
-    // doesn't report itself finished (CodeRabbit r4697201329).
+    // doesn't report itself finished.
     expect(result.success).toBe(false);
     expect(membershipReads).toBe(3);
     expect(result.success === false && result.error).toMatch(/the final check for roles still theirs failed/);
@@ -2426,7 +2422,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("lists the roles it set aside when a later removal fails", async () => {
-    // CodeRabbit review 6045881021: the recheck sets Bob's invitation aside,
+    // The recheck sets Bob's invitation aside,
     // then the removal of his linked role fails. The failure says which role
     // failed and that the invitation is still there.
     let ownerReads = 0;
@@ -2459,7 +2455,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("says it couldn't confirm the owner, not that the address is shared, when the lookup returns someone else", async () => {
-    // CodeRabbit r4684411155: the account read says bob@example.com, the
+    // the account read says bob@example.com, the
     // owner lookup returns only Carol.
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
     mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_carol"]);
@@ -2482,7 +2478,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("lists each role it left in place beside its own address", async () => {
-    // CodeRabbit r4684411167: an invitation-only row shown with two
+    // an invitation-only row shown with two
     // addresses, each with a role since linked to another account.
     mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
       id: where.id,
@@ -2506,7 +2502,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("validates the request with Zod before reading anything", async () => {
-    // Codex r4684713466. Unconfirmed (or no request) is refused as
+    // Unconfirmed (or no request) is refused as
     // unconfirmed; a malformed person is refused as no person.
     const refusals = await Promise.all([
       actions.deletePersonAccessAction(undefined as never),
@@ -2729,7 +2725,7 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("runs the site-admin gate before reading or changing anything", async () => {
-    // Like every other Users & roles action since #396, a refused gate is
+    // Like every other Users & roles action since the listed gate, a refused gate is
     // Forbidden, not a thrown redirect, and nothing is read or changed.
     mocks.requireSiteAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
 

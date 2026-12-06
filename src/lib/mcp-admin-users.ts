@@ -285,7 +285,7 @@ export async function getAccessAccount(userId: string): Promise<AccessAccount | 
  * `writeBy` (epoch ms) is checked after the account read, immediately before
  * the write: once it has passed, nothing is sent (reason "deadline"). The
  * serialized revocation uses it so a request that stalled on that read can't
- * write after its lease could have been taken over (CodeRabbit r4685820786).
+ * write after its lease could have been taken over.
  */
 export async function setUserSiteAdmin(
   userId: string,

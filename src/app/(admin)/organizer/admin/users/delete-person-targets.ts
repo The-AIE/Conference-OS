@@ -24,7 +24,7 @@ export type DeleteMemberships = {
   /**
    * Roles Delete had already handled that the final read found active and
    * still this person's: another admin added them back during the deletion.
-   * Reported, not removed again (Codex r4696888330).
+   * Reported, not removed again.
    */
   restored?: AccessMembership[];
 };
@@ -98,19 +98,17 @@ export async function currentDeleteMemberships(
  * Before an invitation is dropped for its address, its current link is read
  * again: one that this account has linked since (it signed in) is this
  * account's role whatever its address now says, so it stays a target, and
- * the write then requires that link (CodeRabbit r4685348947). If that read
+ * the write then requires that link. If that read
  * fails, the invitation is left in place and reported like the rest.
  *
  * An invitation selection set aside for its address (shared, or not
  * confirmed as this account's) is read again the same way: if this account
- * has linked it since, it becomes a target and its write requires that link
- * (CodeRabbit r4690880186). Still unlinked, or linked to someone else, it
+ * has linked it since, it becomes a target and its write requires that link. Still unlinked, or linked to someone else, it
  * stays in place and reported.
  *
  * `only` limits the check to those invitations: once a removal has run,
  * Delete checks the invitations still to go again before removing the next
- * one, since another account can verify the address meanwhile (CodeRabbit
- * r4690444991, r4690880179).
+ * one, since another account can verify the address meanwhile.
  */
 export async function recheckInvitationOwner(
   userId: string,
@@ -122,8 +120,7 @@ export async function recheckInvitationOwner(
   );
   // Invitations selection set aside (an address shared or not confirmed as
   // this account's): one this account has linked since is its role now, so
-  // it becomes a target whose write requires that link (CodeRabbit
-  // r4690880186). Checked once, after the account writes.
+  // it becomes a target whose write requires that link. Checked once, after the account writes.
   const setAside = only
     ? []
     : [...found.sharedEmail, ...found.unconfirmedEmail].filter((membership) => membership.userId === null);
@@ -171,8 +168,7 @@ export async function recheckInvitationOwner(
  * Whether the acting admin has verified any of these invitation addresses:
  * they may have since the page loaded, which makes an invitation-only row
  * their own, so Delete refuses it. An address nobody has verified stays
- * removable. "unread" when an owner lookup fails, which Delete also refuses
- * (CodeRabbit r4696390811).
+ * removable. "unread" when an owner lookup fails, which Delete also refuses.
  */
 export async function addressesVerifiedBy(
   actorId: string,
@@ -191,7 +187,7 @@ export async function addressesVerifiedBy(
 /**
  * For an invitation-only Delete, just before an unlinked row is removed: why
  * it must not be, if the acting admin has verified its address by now (or
- * that can't be read), else null (CodeRabbit r4697201314).
+ * that can't be read), else null.
  */
 export async function ownInvitationError(actorId: string, membership: AccessMembership): Promise<string | null> {
   const own = await addressesVerifiedBy(actorId, [accessEmailKey(membership.email)]);
@@ -206,8 +202,7 @@ export async function ownInvitationError(actorId: string, membership: AccessMemb
  * its address that they have linked since, or a role granted during the
  * request), and an unlinked invitation at the primary address the account
  * has verified by now when it is the one account that verified it, including
- * an address that changed during the request (CodeRabbit r4696390820, review
- * 6059547773). Each joins `found.targets` (and leaves the reported lists) and
+ * an address that changed during the request. Each joins `found.targets` (and leaves the reported lists) and
  * is returned for Delete to remove under the same guards. An invitation at
  * that address that isn't this account's alone is reported instead. Null
  * when a read fails: nothing changes, and Delete stops with a message saying
@@ -235,10 +230,8 @@ export async function lateDeleteTargets(
     return null;
   }
   // A role a check set aside, or found linked to someone else, was never
-  // removed, so it is looked at again like any other (CodeRabbit
-  // r4696788926, r4696899826). One handled earlier and active again was
-  // added back by another admin: reported, not removed again (Codex
-  // r4696888330). Reported roles the read no longer finds are gone, and the
+  // removed, so it is looked at again like any other. One handled earlier and active again was
+  // added back by another admin: reported, not removed again. Reported roles the read no longer finds are gone, and the
   // rest are reported for what the read shows now (r4697201345).
   const lists = [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere];
   const revisit = new Set(lists.flat().map((membership) => membership.memberId));

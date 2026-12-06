@@ -344,7 +344,7 @@ export async function setSiteAdminAction(input: {
 
 /**
  * Clear site admin, one revocation at a time so two admins revoking each other
- * can't leave none (#345), and audit only a real revocation.
+ * can't leave none, and audit only a real revocation.
  */
 async function revokeSiteAdminWithAudit(
   actor: SiteAdminActor,
@@ -553,8 +553,8 @@ export async function deletePersonAccessAction(input: {
   emails?: string[];
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
-  // The listed gate first (#355), as main's other Users & roles actions
-  // take it (#396): a non-admin gets Forbidden before anything is read.
+  // The listed gate first, as main's other Users & roles actions
+  // take it: a non-admin gets Forbidden before anything is read.
   const siteAdminId = await requireSiteAdmin().catch(() => null);
   if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
@@ -576,7 +576,7 @@ export async function deletePersonAccessAction(input: {
   if (userId && actor.actorId === userId) {
     return failure("You can't delete your own access. Ask another site admin to do it.");
   }
-  // An invitation-only row can be the actor's own (CodeRabbit r4696390811).
+  // An invitation-only row can be the actor's own.
   const own = userId ? false : await addressesVerifiedBy(actor.actorId, invitationKeys);
   if (own === "unread") return failure("Couldn't confirm whose invitations these are, so nothing was changed. Try again.");
   if (own) return failure("You can't delete your own access. Ask another site admin to do it.");
@@ -624,7 +624,7 @@ export async function deletePersonAccessAction(input: {
       : note || wrote || done.length > 0 ? "" : " Nothing was changed.";
     // Roles already set aside (another account's, or an address Delete
     // couldn't confirm) are listed too, apart from the failed one, so the
-    // operator knows they are still there (CodeRabbit review 6045881021).
+    // operator knows they are still there.
     return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already}${leftInPlaceNote(found, who)} Try again.`);
   };
   const unknownNote = (what: string) => ` Whether ${what} was removed is unknown; check their access.`;
@@ -687,7 +687,7 @@ export async function deletePersonAccessAction(input: {
   // Whether the address check is stale: a removal ran, or the final read added
   // rows, since it was last read. Before an unlinked invitation then, every
   // invitation still to go is checked again; one set aside is never removed
-  // later (CodeRabbit r4690444991, r4690880179, r4697776100).
+  // later.
   let ownerCheckStale = false;
   const selected = [...targets];
   const currentTarget = (membership: AccessMembership) =>

@@ -165,7 +165,7 @@ describe("one shared event-team write path", () => {
 
   it("both surfaces pass the row id the page showed, so the exact row is removed", async () => {
     // One call per surface, checked right after each, so a surface that
-    // returns before forwarding fails here (CodeRabbit r4696390832). The
+    // returns before forwarding fails here. The
     // helper is mocked; its own row removal is tested in mcp-admin-users and
     // the Users & roles suite.
     await removeTeamMemberAction("example-conf-2027", "evt_example", "Todd@example.com", "mem_todd");

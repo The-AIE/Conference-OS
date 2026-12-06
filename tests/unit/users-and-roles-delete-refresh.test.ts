@@ -315,7 +315,7 @@ describe("Users & roles delete", () => {
     finishDelete({ success: true, message: "Deleted Pat Example from Users & roles." });
 
     // Pat's rows are on screen and the empty Find can't replace them, so
-    // they are what the refresh re-runs (CodeRabbit r4684276430).
+    // they are what the refresh re-runs.
     await waitFor(() => expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", " ", "pat"]));
     await act(async () => {
       finishEmpty({ success: false, error: "Enter an email or name." });

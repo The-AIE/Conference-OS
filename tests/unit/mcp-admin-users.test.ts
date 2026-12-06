@@ -437,7 +437,7 @@ describe("metadata writes preserve every other publicMetadata key", () => {
   });
 
   it("sends nothing when the caller's writeBy passes while the account is read", async () => {
-    // CodeRabbit r4685820786: the deadline is checked after the read, right
+    // the deadline is checked after the read, right
     // before the write, so a read that stalls can't lead to a late write.
     clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
     const writeBy = Date.now() + 1_000;
@@ -518,7 +518,7 @@ describe("metadata writes preserve every other publicMetadata key", () => {
   });
 
   it("reports whether MCP was on, and still writes the clear when the flag read as off", async () => {
-    // Behavior changed in review (CodeRabbit r4681800889): skipping the write
+    // Skipping the write
     // when the read showed "off" let a grant landing after that read survive
     // a reported turn-off.
     clerk.users = [

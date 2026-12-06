@@ -14,7 +14,7 @@ import { getAccessAccount, setUserSiteAdmin } from "@/lib/mcp-admin-users";
  * One lease row in the claim ledger (IdempotencyClaim) for every site-admin
  * revocation made from Users & roles. It is committed on its own, not inside
  * a transaction, so no transaction timeout can release it while a Clerk
- * write is still in flight (#345).
+ * write is still in flight.
  */
 const LEASE_SCOPE = "users-and-roles.site-admin-revocation";
 const LEASE_KEY = "lease";
@@ -24,8 +24,7 @@ const LEASE_KEY = "lease";
  * write from a request that died has landed or failed within 15 minutes. It
  * is far longer than any request here can run, but Clerk offers no
  * conditional write or documented bound on when an accepted write applies,
- * so a write still in flight after takeover could land late (CodeRabbit
- * r4684730253). The guide's known limits say so too.
+ * so a write still in flight after takeover could land late. The guide's known limits say so too.
  */
 export const REVOCATION_LEASE_TTL_MS = 15 * 60 * 1000;
 /**
@@ -34,8 +33,7 @@ export const REVOCATION_LEASE_TTL_MS = 15 * 60 * 1000;
  * write (setUserSiteAdmin's `writeBy`). A request that stalled after taking
  * the lease gives up instead of writing after another request may have taken
  * the lease over. This narrows the gap the TTL assumption covers to a write
- * already sent; it can't close it, because Clerk has no conditional write
- * (CodeRabbit r4685683879, r4685820786).
+ * already sent; it can't close it, because Clerk has no conditional write.
  */
 export const REVOCATION_WRITE_DEADLINE_MS = 60 * 1000;
 const TOO_SLOW = "This change took too long to start, so nothing was changed. Try again.";
@@ -50,8 +48,8 @@ export type SerializedRevocation =
   | { ok: false; error: string; outcome: "refused" | "unknown" };
 
 /**
- * Clear site admin from `userId` for `actorId`, one revocation at a time
- * (#345). Clerk holds the role, so no database transaction can cover the
+ * Clear site admin from `userId` for `actorId`, one revocation at a time.
+ * Clerk holds the role, so no database transaction can cover the
  * write; instead every Users & roles revocation must hold the lease while it
  * re-checks the actor and writes.
  *
