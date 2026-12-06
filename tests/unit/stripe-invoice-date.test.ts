@@ -15,8 +15,14 @@ it('uses Stripe seconds and extends only issued invoice holds', () => {
   const registration = { createdAt, inventoryExpiresAt: due };
   expect(due.toISOString()).toBe('2027-01-15T08:00:00.000Z');
   expect(effectiveInventoryExpiresAt(registration).getTime()).toBe(createdAt.getTime() + 3600_000);
-  expect(effectiveInventoryExpiresAt({ ...registration, ticketOrder: { stripeInvoiceId: 'in_issued' } })).toEqual(due);
+  expect(effectiveInventoryExpiresAt({ ...registration, ticketOrder: { stripeInvoiceId: 'issued:in_issued' } })).toEqual(due);
 });
 it.each(['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'])('recognizes authenticated invoice lifecycle %s', type => {
   expect(isKnownStripeWebhookEventType(type)).toBe(true);
+});
+it('caps a two-hour-old legacy draft despite a stored thirty-day expiry (#525 fix1)', () => {
+  const createdAt = new Date('2026-12-06T00:00:00Z');
+  const inventoryExpiresAt = new Date(createdAt.getTime() + 30 * 86400_000);
+  expect(effectiveInventoryExpiresAt({ createdAt, inventoryExpiresAt, ticketOrder: { stripeInvoiceId: 'in_legacy' } }))
+    .toEqual(new Date(createdAt.getTime() + 3600_000));
 });

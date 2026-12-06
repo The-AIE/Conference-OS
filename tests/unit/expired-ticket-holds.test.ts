@@ -23,7 +23,7 @@ it("schedules bounded pending cleanup every five minutes and invalidates only re
   expect(await (expiredTicketHolds as unknown as Sweep).fn({ step })).toEqual({ released: 2 });
   expect(await (expiredTicketHolds as unknown as Sweep).fn({ step })).toEqual({ released: 0 });
   expect(mocks.updateMany).toHaveBeenCalledWith({
-    where: { eventId: "event-524", NOT: { ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } }, AND: [{ NOT: { ticketOrderId: null, groupSeat: null } }], status: "PENDING", OR: [
+    where: { eventId: "event-524", NOT: { ticketOrder: { stripeInvoiceId: { not: null, startsWith: 'issued:' } }, inventoryExpiresAt: { not: null, gt: now } }, AND: [{ NOT: { ticketOrderId: null, groupSeat: null } }], status: "PENDING", OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: new Date("2026-12-01T11:00:00Z") } },
       { inventoryExpiresAt: null, createdAt: { lte: new Date("2026-12-01T11:15:00Z") } },

@@ -34,6 +34,8 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/stripe', () => ({
   stripe: {
+    paymentIntents: { retrieve: async () => ({ latest_charge: 'ch_invoice' }) },
+    charges: { retrieve: async () => ({ amount: 1000, amount_refunded: 0, refunded: false }) },
     refunds: {
       create: mocks.refundsCreate,
       retrieve: mocks.refundsRetrieve,

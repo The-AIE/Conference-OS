@@ -24,7 +24,8 @@ export function effectiveInventoryExpiresAt(registration: {
   ticketOrder?: { stripeInvoiceId?: string | null } | null;
   inventoryExpiresAt: Date | null;
 }): Date {
-  if (registration.ticketOrder?.stripeInvoiceId && registration.inventoryExpiresAt) return registration.inventoryExpiresAt;
+  // Only the serializable successful-open issuance path writes this durable marker.
+  if (registration.ticketOrder?.stripeInvoiceId?.startsWith('issued:') && registration.inventoryExpiresAt) return registration.inventoryExpiresAt;
   const createdAt = registration.createdAt.getTime();
   return new Date(Math.min(
     registration.inventoryExpiresAt?.getTime() ?? createdAt + LEGACY_PENDING_HOLD_MS,

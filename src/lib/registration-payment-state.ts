@@ -133,6 +133,7 @@ export type PaymentAuditRecord = {
 };
 
 export type PaymentStateStore = {
+  deferLifecycle?(paymentIntentId: string, event: StripeEventLike): Promise<void>;
   findByPaymentIntent(paymentIntentId: string): Promise<LiveRegistration[]>;
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
   createAudit(entry: PaymentAuditRecord): Promise<void>;
@@ -416,10 +417,17 @@ function auditLogCreateData(entry: PaymentAuditRecord) {
   };
 }
 
-export function createPrismaPaymentStateStore(): PaymentStateStore {
+export function createPrismaPaymentStateStore(transaction?: Prisma.TransactionClient): PaymentStateStore {
+  const db = transaction ?? prisma;
+  const atomic = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> => transaction ? work(transaction) : runInventoryTransactionWithClient(prisma, work);
   return {
+    async deferLifecycle(paymentIntentId, event) {
+      await db.auditLog.upsert({ where: { id: `deferred:${event.id}` }, update: {}, create: {
+        id: `deferred:${event.id}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'payment.lifecycle_deferred', entityType: 'StripePayment', entityId: paymentIntentId, diff: { id: event.id, type: event.type, data: { object: { id: eventObjectId(event.data.object) } } },
+      } });
+    },
     async findPendingRefund(stripeRefundId) {
-      const row = await prisma.pendingRefund.findUnique({
+      const row = await db.pendingRefund.findUnique({
         where: { stripeRefundId },
         select: {
           stripeRefundId: true,
@@ -433,7 +441,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
     },
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
       const resolvedAt = new Date();
-      return prisma.$transaction(async (tx) => {
+      return atomic(async (tx) => {
         const pending = await tx.pendingRefund.findUnique({
           where: { stripeRefundId },
           select: {
@@ -477,7 +485,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async findByPaymentIntent(paymentIntentId) {
-      return prisma.registration.findMany({
+      return db.registration.findMany({
         where: { stripePaymentId: paymentIntentId },
         select: {
           id: true,
@@ -489,18 +497,18 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async updateStatus(id, status) {
-      await prisma.registration.update({
+      await db.registration.update({
         where: { id },
         data: { status },
       });
     },
     async createAudit(entry) {
-      await prisma.auditLog.create({
+      await db.auditLog.create({
         data: auditLogCreateData(entry),
       });
     },
     async applyTransition({ id, status, audit }) {
-      return runInventoryTransactionWithClient(prisma, async (tx) => {
+      return atomic(async (tx) => {
         const current = await tx.registration.findUniqueOrThrow({ where: { id } });
         const restoring = audit.action === 'registration.refund_failed' ||
           (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won');
@@ -532,7 +540,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async findAudits(query) {
-      const rows = await prisma.auditLog.findMany({
+      const rows = await db.auditLog.findMany({
         where: {
           entityType: 'Registration',
           ...(query.entityId ? { entityId: query.entityId } : {}),
@@ -832,6 +840,7 @@ async function applyRefundState(
 
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {
+    await ctx.store.deferLifecycle?.(paymentIntentId, ctx.event);
     log.warn('No registrations for Stripe payment intent', {
       code: 'PAY_EXTERNAL_REFUND',
       stripeEventId: ctx.event.id,
@@ -997,6 +1006,7 @@ async function applyDisputeState(
 
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {
+    await ctx.store.deferLifecycle?.(paymentIntentId, ctx.event);
     log.warn('No registrations for disputed payment intent', {
       code: 'PAY_DISPUTE',
       stripeEventId: ctx.event.id,
@@ -1076,6 +1086,7 @@ export async function handlePaymentLifecycleEvent(input: {
   store?: PaymentStateStore;
   stripe?: StripeCanonicalReader;
   idempotencyStore?: IdempotencyStore;
+  transaction?: Prisma.TransactionClient;
 }): Promise<PaymentLifecycleResult> {
   if (!isPaymentLifecycleEventType(input.event.type)) {
     return { handled: false, replayed: false, transitions: [], audits: 0 };
@@ -1084,7 +1095,8 @@ export async function handlePaymentLifecycleEvent(input: {
   const store = input.store ?? createPrismaPaymentStateStore();
   const reader = input.stripe ?? createStripeCanonicalReader();
 
-  return withIdempotency(
+  const deduplicate: typeof withIdempotency = input.transaction ? async (_options, work) => work() : withIdempotency;
+  return deduplicate(
     {
       scope: STRIPE_WEBHOOK_IDEMPOTENCY_SCOPE,
       key: input.event.id,
@@ -1095,6 +1107,7 @@ export async function handlePaymentLifecycleEvent(input: {
       ...(input.idempotencyStore ? { store: input.idempotencyStore } : {}),
     },
     async () => {
+      if (!input.store) return runInventoryTransactionWithClient(prisma, tx => handlePaymentLifecycleEvent({ ...input, transaction: tx, store: createPrismaPaymentStateStore(tx) }));
       const ctx: ApplyContext = {
         event: input.event,
         store,
@@ -1143,4 +1156,22 @@ export async function handlePaymentLifecycleEvent(input: {
       };
     }
   );
+}
+
+// The deferred-event predicate and identity writes participate in the same serializable decision.
+export async function reconcileInvoicePayment(tx: Prisma.TransactionClient, paymentIntentId: string, event: StripeEventLike) {
+  const deferred = await tx.auditLog.findMany({ where: { entityType: 'StripePayment', entityId: paymentIntentId, action: 'payment.lifecycle_deferred' } });
+  const store = createPrismaPaymentStateStore(tx), reader = createStripeCanonicalReader();
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId), chargeId = stripeObjectId(intent.latest_charge);
+  if (!chargeId) throw new Error('Invoice charge cannot be verified');
+  const charge = await reader.retrieveCharge(chargeId);
+  if (stripeObjectId(charge.payment_intent) !== paymentIntentId) throw new Error('Invoice charge does not match payment');
+  const ctx: ApplyContext = { event, store, transitions: [] };
+  await applyRefundState(ctx, charge, newestRefund(charge));
+  if (charge.disputed) {
+    const disputes = await stripe.disputes.list({ charge: chargeId, limit: 100 });
+    if (disputes.has_more || !disputes.data.length) throw new Error('Invoice dispute cannot be verified');
+    for (const dispute of disputes.data) await applyDisputeState(ctx, await reader.retrieveDispute(dispute.id), charge);
+  }
+  for (const row of deferred) await handlePaymentLifecycleEvent({ event: row.diff as unknown as StripeEventLike, store, transaction: tx });
 }

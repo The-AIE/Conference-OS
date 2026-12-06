@@ -9,7 +9,7 @@ import { ACTIVITY_EVENT_NAMES, activityRowId, capturedPaymentRejectedSummary } f
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import { createLogger } from '@/lib/logger';
-import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state';
+import { chargeIsFullyRefunded, createPrismaPaymentStateStore, createStripeCanonicalReader, stripeObjectId } from '@/lib/registration-payment-state';
 
 const log = createLogger('stripe-webhook');
 
@@ -50,8 +50,8 @@ export function rejectedActivityKey(
  * Refund captured payments when fulfillment is rejected, using a stable idempotency scope per
  * PaymentIntent so webhook retries cannot duplicate refunds and a different payment can still be
  * refunded. Return succeeded, pending, or failed honestly; persist reconciliation for non-success
- * outcomes, and never turn a pending refund into a false confirmation or a non-2xx Stripe retry
- * loop.
+ * outcomes without confirming tickets. Failure to persist reconciliation fails the webhook so
+ * the provider retries the same idempotency key.
  */
 export type RefundOutcome = 'succeeded' | 'pending' | 'failed';
 
@@ -66,8 +66,8 @@ export type RefundReconciliationSubject = {
 /**
  * Upsert a durable reconciliation row keyed by the Stripe refund ID for every refund that is not
  * synchronously successful, preserving any later state already written by a webhook. Retry failed
- * writes and log exhausted retries loudly for manual recovery, but do not fail the original
- * webhook: Stripe would replay its cached refund result rather than repair the missing row.
+ * writes; fail the webhook when persistence is exhausted so the same provider idempotency key
+ * can recover the refund and its reconciliation record on retry.
  */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -75,7 +75,7 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Retry transient reconciliation-row write failures, then log a generic reconciliation failure
- * without payment or subject identifiers instead of failing the original Stripe webhook.
+ * without payment or subject identifiers, then fail the original Stripe webhook for retry.
  */
 async function persistPendingRefund(input: {
   stripeRefundId: string;
@@ -107,7 +107,7 @@ async function persistPendingRefund(input: {
         continue;
       }
       log.error(
-        'Failed to persist pending-refund reconciliation row after retries -- reconciliation for this refund is now LOST unless manually recreated',
+        'Pending-refund persistence exhausted; webhook retry required',
         undefined,
         {
           code: 'ERR_PAY_LOG_PENDING_REFUND_PERSIST_FAILED',
@@ -115,6 +115,7 @@ async function persistPendingRefund(input: {
           attempts,
         }
       );
+      throw new Error('Pending refund reconciliation could not be persisted');
     }
   }
 }
@@ -225,6 +226,11 @@ export async function refundCapturedPayment(
   if (await prisma.pendingRefund.findFirst({
     where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' }, select: { id: true },
   })) return reconcileOutcome('succeeded');
+  if (session.invoiceId) {
+    const intent = await stripe.paymentIntents.retrieve(paymentIntent), chargeId = stripeObjectId(intent.latest_charge);
+    if (!chargeId) throw new Error('Invoice refund charge cannot be verified');
+    if (chargeIsFullyRefunded(await createStripeCanonicalReader().retrieveCharge(chargeId))) return reconcileOutcome('succeeded');
+  }
   let refundReturned = false;
   try {
     const refund = await stripe.refunds.create(

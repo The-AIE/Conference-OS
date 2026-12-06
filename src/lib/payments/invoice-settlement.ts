@@ -12,6 +12,7 @@ import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remai
 import { revalidatePath } from 'next/cache';
 import { stripe } from '@/lib/stripe';
 import type Stripe from 'stripe';
+import { reconcileInvoicePayment } from '@/lib/registration-payment-state';
 import { refundCapturedPayment } from './rejected-payment-refund';
 
 // The organizer action and signed webhook share one serializable capacity decision.
@@ -20,12 +21,12 @@ export async function settleTicketInvoice(invoiceId: string, eventId: string, op
   try {
     const result = await runInventoryTransaction(async (tx) => {
       const invoice = await tx.ticketInvoice.findFirst({
-        where: { id: invoiceId, ticketOrder: { eventId, ...(operation.stripeInvoiceId && !operation.dueAt ? { stripeInvoiceId: operation.stripeInvoiceId } : {}) } },
+        where: { id: invoiceId, ticketOrder: { eventId, ...(operation.stripeInvoiceId && !operation.dueAt ? { stripeInvoiceId: { in: [operation.stripeInvoiceId, `issued:${operation.stripeInvoiceId}`] } } : {}) } },
         include: {
           ticketOrder: {
             include: {
               groupOrder: true,
-              event: { select: { slug: true, totalCapacity: true } },
+              event: { select: { slug: true, totalCapacity: true, demoMode: true } },
               registrations: { include: { ticketType: true, groupSeat: { select: { revokedAt: true } } } },
             },
           },
@@ -35,32 +36,39 @@ export async function settleTicketInvoice(invoiceId: string, eventId: string, op
       const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
       if (!registrations.length) throw new Error('Invoice has no registrations');
       const cancel = async () => {
-        const released = await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId, status: { in: ['PENDING', 'CANCELLED'] } }, data: { status: 'CANCELLED', inventoryExpiresAt: null } });
+        const released = await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED', inventoryExpiresAt: null } });
         await tx.ticketInvoice.update({ where: { id: invoice.id }, data: { status: 'VOID', voidedAt: new Date() } });
         await tx.ticketOrder.update({ where: { id: invoice.ticketOrderId }, data: { paymentStatus: 'CANCELLED' } });
         await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED', paymentStatus: 'CANCELLED' } });
         if (invoice.status !== 'VOID') await tx.auditLog.create({ data: { actorType: operation.actorId ? 'HUMAN' : 'SYSTEM', actorId: operation.actorId ?? 'stripe', action: 'invoice.void', entityType: 'TicketInvoice', entityId: invoice.id, diff: { eventId, stripeEventId: operation.stripeEventId ?? null } } });
         return released.count > 0;
       };
-      // Commit cancellation before refund I/O; retries reuse the durable payment-scoped refund key.
+      // Cancellation and the retryable refund obligation commit together before provider I/O.
       const rejected = async () => {
         await cancel();
-        return { alreadyPaid: false, error: 'Invoice seats cannot be confirmed', refundAmountCents: invoice.amountCents, refundSubject: {
+        const refundSubject = {
           kind: invoice.ticketOrder.groupOrder ? 'GROUP_ORDER' as const : 'REGISTRATION' as const,
           id: invoice.ticketOrder.groupOrder?.id ?? registrations[0].id, eventId, reason: 'invoice_unfulfillable',
-        } };
+        };
+        await tx.pendingRefund.upsert({
+          where: { stripeRefundId: `uncreated:invoice-${invoiceId}-${operation.paymentIntentId}` }, update: {},
+          create: { stripeRefundId: `uncreated:invoice-${invoiceId}-${operation.paymentIntentId}`, paymentIntentId: operation.paymentIntentId!, subjectKind: refundSubject.kind, subjectId: refundSubject.id, eventId, status: 'FAILED', lastError: 'Refund creation could not be confirmed. Retry the original payment webhook with the same refund idempotency key; manual reconciliation is required until resolved.' },
+        });
+        return { alreadyPaid: false, error: 'Invoice seats cannot be confirmed', refundAmountCents: invoice.amountCents, refundSubject };
       };
       if (invoice.status === 'PAID') {
         if (operation.paymentIntentId) await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId, stripePaymentId: null }, data: { stripePaymentId: operation.paymentIntentId } });
         if (operation.paymentIntentId) await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId, stripePaymentId: null }, data: { stripePaymentId: operation.paymentIntentId } });
+        if (operation.paymentIntentId) await reconcileInvoicePayment(tx, operation.paymentIntentId, { id: operation.stripeEventId!, type: 'invoice.paid', data: { object: { id: operation.stripeInvoiceId } } });
         return {
           slug: invoice.ticketOrder.event.slug,
           eventId,
           ticketOrderId: invoice.ticketOrderId,
-          registrationCount: invoice.ticketOrder.registrations.length,
+          registrationCount: await tx.registration.count({ where: { ticketOrderId: invoice.ticketOrderId, status: { in: ['CONFIRMED', 'GROUP_RESERVED'] } } }),
           alreadyPaid: true,
         };
       }
+      if (operation.paymentIntentId && invoice.ticketOrder.event.demoMode) return rejected();
       if (operation.terminal) return { alreadyPaid: true, changed: invoice.status !== 'VOID' && await cancel() };
       if (invoice.status === 'VOID' || invoice.ticketOrder.paymentStatus === 'CANCELLED') {
         if (operation.paymentIntentId) return rejected();
@@ -69,6 +77,7 @@ export async function settleTicketInvoice(invoiceId: string, eventId: string, op
       if (operation.dueAt && registrations.some(row => row.status !== 'PENDING')) throw new Error('Only held invoice seats can be sent');
 
       const now = new Date();
+      if (operation.dueAt && operation.dueAt <= now) throw new Error('Invoice due date has passed');
       try {
         for (const registration of registrations) {
           const explicitlyCancelled = operation.paymentIntentId && registration.status === 'CANCELLED' &&
@@ -102,12 +111,12 @@ export async function settleTicketInvoice(invoiceId: string, eventId: string, op
       for (const registration of registrations) {
         await tx.registration.update({
           where: { id: registration.id },
-          data: operation.dueAt ? { inventoryExpiresAt: new Date(Math.max(operation.dueAt.getTime(), registration.inventoryExpiresAt?.getTime() ?? 0)) } : { status: 'CONFIRMED', inventoryExpiresAt: null, ...(operation.paymentIntentId ? { stripePaymentId: operation.paymentIntentId } : {}) },
+          data: operation.dueAt ? { inventoryExpiresAt: operation.dueAt } : { status: 'CONFIRMED', inventoryExpiresAt: null, ...(operation.paymentIntentId ? { stripePaymentId: operation.paymentIntentId } : {}) },
         });
       }
       if (operation.dueAt) {
         await tx.ticketInvoice.update({ where: { id: invoice.id }, data: { dueAt: operation.dueAt } });
-        await tx.ticketOrder.update({ where: { id: invoice.ticketOrderId }, data: { dueAt: operation.dueAt, stripeInvoiceId: operation.stripeInvoiceId } });
+        await tx.ticketOrder.update({ where: { id: invoice.ticketOrderId }, data: { dueAt: operation.dueAt, stripeInvoiceId: `issued:${operation.stripeInvoiceId}` } });
         return { alreadyPaid: true, changed: true };
       }
       await tx.ticketInvoice.update({
@@ -126,12 +135,13 @@ export async function settleTicketInvoice(invoiceId: string, eventId: string, op
         where: { ticketOrderId: invoice.ticketOrderId, groupSeat: { isNot: null } },
         data: { status: 'GROUP_RESERVED' },
       });
+      if (operation.paymentIntentId) await reconcileInvoicePayment(tx, operation.paymentIntentId, { id: operation.stripeEventId!, type: 'invoice.paid', data: { object: { id: operation.stripeInvoiceId } } });
       await tx.auditLog.create({ data: { actorType: operation.actorId ? 'HUMAN' : 'SYSTEM', actorId: operation.actorId ?? 'stripe', action: 'invoice.paid', entityType: 'TicketInvoice', entityId: invoice.id, diff: { eventId, stripeEventId: operation.stripeEventId ?? null } } });
       return {
         slug: invoice.ticketOrder.event.slug,
         eventId,
         ticketOrderId: invoice.ticketOrderId,
-        registrationCount: invoice.ticketOrder.registrations.length,
+        registrationCount: await tx.registration.count({ where: { ticketOrderId: invoice.ticketOrderId, status: { in: ['CONFIRMED', 'GROUP_RESERVED'] } } }),
         alreadyPaid: false,
       };
     });
@@ -151,7 +161,7 @@ export async function settleTicketInvoice(invoiceId: string, eventId: string, op
         registrationCount: result.registrationCount,
       });
     }
-    if (result.alreadyPaid && operation.paymentIntentId) {
+    if (result.alreadyPaid && operation.paymentIntentId && result.registrationCount > 0) {
       await retryFailedSlackRegistrationConfirmation({ eventId, sourceKey: `ticket-order:${result.ticketOrderId}` });
       await retryFailedDiscordRegistrationConfirmation({ eventId, sourceKey: `ticket-order:${result.ticketOrderId}` });
     }
@@ -187,7 +197,7 @@ export async function handleStripeInvoiceEvent(event: Stripe.Event) {
   const local = await prisma.ticketInvoice.findFirst({ where: { id: ticketInvoiceId, ticketOrderId, ticketOrder: { eventId } }, include: { ticketOrder: { select: { stripeInvoiceId: true } } } });
   if (!local) return;
   if (!local.ticketOrder.stripeInvoiceId) throw new Error('Invoice issuance is not recorded yet');
-  if (local.ticketOrder.stripeInvoiceId !== invoice.id) return;
+  if (local.ticketOrder.stripeInvoiceId.replace(/^issued:/, '') !== invoice.id) return;
   const operation: InvoiceOperation = { stripeInvoiceId: invoice.id, stripeEventId: event.id };
   if (invoice.status === 'paid') {
     const payments = await stripe.invoicePayments.list({ invoice: invoice.id, status: 'paid', limit: 2 });

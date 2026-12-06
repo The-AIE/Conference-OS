@@ -108,6 +108,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
 }
 
 export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) {
+  let invoiceToVoid: string | undefined;
   try {
     await requireEventPermission('event:manage', { eventId });
     if (!process.env.STRIPE_SECRET_KEY) return { error: 'Stripe is not configured' };
@@ -125,7 +126,8 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       metadata: { ticketOrderId: localInvoice.ticketOrderId, eventId },
     }, { idempotencyKey: `conference-os-invoice-customer-${localInvoice.ticketOrderId}` });
 
-    let stripeInvoiceId = localInvoice.ticketOrder.stripeInvoiceId;
+    let stripeInvoiceId = localInvoice.ticketOrder.stripeInvoiceId?.replace(/^issued:/, '');
+    invoiceToVoid = stripeInvoiceId;
     if (!stripeInvoiceId) {
       const created = await stripe.invoices.create({
         customer: customer.id,
@@ -135,6 +137,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         metadata: { ticketInvoiceId: localInvoice.id, ticketOrderId: localInvoice.ticketOrderId, eventId },
       }, { idempotencyKey: `conference-os-invoice-${localInvoice.id}` });
       stripeInvoiceId = created.id;
+      invoiceToVoid = stripeInvoiceId;
       await recordStripeInvoiceDraft(invoiceId, eventId, stripeInvoiceId);
     }
 
@@ -163,9 +166,14 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     }
     if (stripeInvoice.status !== 'open') throw new Error('Invoice is not open');
     await settleTicketInvoice(invoiceId, eventId, { stripeInvoiceId, dueAt: stripeInvoiceDueAt(stripeInvoice.due_date) });
+    invoiceToVoid = undefined;
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
     return { data: { stripeInvoiceId, hostedInvoiceUrl: stripeInvoice.hosted_invoice_url } };
   } catch {
+    if (invoiceToVoid) {
+      const provider = getStripe(), current = await provider.invoices.retrieve(invoiceToVoid);
+      if (current.status === 'open') await provider.invoices.voidInvoice(invoiceToVoid, {}, { idempotencyKey: `conference-os-invoice-void-${invoiceId}` });
+    }
     log.error('Stripe invoice issuance failed');
     return { error: 'Failed to create Stripe invoice' };
   }

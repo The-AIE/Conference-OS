@@ -82,7 +82,7 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    OR: [{ ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } }, ...pendingHoldWindows(now).map(window => ({
+    OR: [{ ticketOrder: { stripeInvoiceId: { not: null, startsWith: 'issued:' } }, inventoryExpiresAt: { not: null, gt: now } }, ...pendingHoldWindows(now).map(window => ({
       createdAt: { gt: window.createdAfter },
       inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
     }))],
@@ -109,7 +109,7 @@ export function expiredPendingWhere(
   return {
     ...scope,
     status: 'PENDING',
-    NOT: { ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } },
+    NOT: { ticketOrder: { stripeInvoiceId: { not: null, startsWith: 'issued:' } }, inventoryExpiresAt: { not: null, gt: now } },
     OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: inventoryHoldCutoffs(now).unpaidHoldCutoff } },
