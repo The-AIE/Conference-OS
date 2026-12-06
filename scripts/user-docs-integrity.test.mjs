@@ -227,3 +227,57 @@ test("the screenshot manifest is complete and matches the image directory", asyn
     );
   }
 });
+
+test("the self-hosting rehearsal pins database identity and operator safety", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+
+  const requiredClaims = [
+    "Production baseline is PostgreSQL 16; PostgreSQL 15+ is supported only for local development.",
+    "only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution.",
+    "Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.",
+    "DATABASE_URL='postgresql://127.0.0.1:55432/conference_os_local' npm run seed:demo",
+    "The implemented success line is exactly `Clerk import boundary: PASS`.",
+    "../runbooks/rate-limiting.md#trusted-client-ip",
+    "include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`",
+    "The complete URL includes the exact database path and percent-encoded username and password",
+    "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from \"./scripts/migration-ledger-renames.mjs\"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);'",
+    "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" npx prisma migrate deploy",
+    "systemctl --user restart conference-os",
+    "VERCEL_GIT_COMMIT_SHA takes precedence over SOURCE_COMMIT",
+    "does not prove which database the service uses",
+    "SOURCE_EVENT_COUNT=",
+    "env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL=\"$RESTORE_DATABASE_URL\" SOURCE_COMMIT=\"$EXPECTED_COMMIT\" npm start -- -p 3101",
+    "dropdb --maintenance-db=\"$PRODUCTION_DATABASE_URL\" conference_os_restore_test",
+    "Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file.",
+    "SECRETS_ENCRYPTION_KEY",
+    "COMM_PREFERENCE_TOKEN_SECRET",
+    "TEST_MODE_SECRET",
+  ];
+
+  for (const claim of requiredClaims) {
+    assert.ok(guide.includes(claim), `self-hosting guide must pin: ${claim}`);
+  }
+
+  assert.ok(
+    guide.indexOf("npm ci") < guide.indexOf("npx prisma migrate deploy"),
+    "locked dependencies must be installed before Prisma runs",
+  );
+  assert.doesNotMatch(
+    guide,
+    /^\d+\. `npm run seed:demo`$/m,
+    "the demo seed must never rely on dotenv loading",
+  );
+  assert.doesNotMatch(
+    guide,
+    /^\d+\. `unset DATABASE_URL`$/m,
+    "unsetting the shell variable does not override Next.js environment files",
+  );
+  assert.doesNotMatch(
+    guide,
+    /clerk-import-boundary: OK/,
+    "the documented auth-boundary output must match the script",
+  );
+});

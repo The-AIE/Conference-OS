@@ -1,160 +1,175 @@
 # Minimal self-hosting rehearsal
 
-ConferenceOS requires Node.js 22 and PostgreSQL 16. Replace every uppercase placeholder below with the value for your installation before running a command.
+ConferenceOS requires Node.js 22. Production baseline is PostgreSQL 16; PostgreSQL 15+ is supported only for local development. Replace every uppercase placeholder with an installation-specific value before running a command.
 
 ## 1. Local PostgreSQL without administrator rights
 
-Any PostgreSQL 16 database works. This local rehearsal uses PostgreSQL client programs on `PATH`, a POSIX shell on Linux or macOS, a data directory owned by your user, and the deliberately non-default loopback port `55432`.
+This rehearsal requires PostgreSQL 16 client/server programs on `PATH` and a POSIX shell on Linux or macOS. It keeps the trust-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
 
 ### Trusted client addresses and reverse proxies
 
-This rehearsal binds PostgreSQL to loopback; for the app, leave `VERCEL` unset when self-hosting and set `TRUSTED_PROXY_HOPS` only to the exact number of trusted proxies that append the real socket peer.
+Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exact number of trusted proxies that append the real socket peer, and only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution. Follow the [rate-limiting proxy rule](../runbooks/rate-limiting.md#trusted-client-ip).
 
-1. `initdb -D "$PWD/.postgres-data" -A trust`
+1. `npm ci`
 
-   A new PostgreSQL cluster should be initialized under `.postgres-data` without requiring an administrator account; use it only for local rehearsal.
+   Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.
 
-2. `pg_ctl -D "$PWD/.postgres-data" -l "$PWD/.postgres.log" -o "-h 127.0.0.1 -p 55432" start`
+2. `LOCAL_PG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/conference-os-pg.XXXXXX")" && chmod 700 "$LOCAL_PG_DIR"`
 
-   PostgreSQL should report that the server started on loopback port `55432`.
+   Keep this shell open for the remaining local steps. Never move the trust-authenticated cluster into the repository or commit it.
 
-3. `createdb -h 127.0.0.1 -p 55432 conference_os_local`
+3. `initdb -D "$LOCAL_PG_DIR/data" -A trust`
 
-   The command should create the unambiguous local database `conference_os_local`.
+4. `pg_ctl -D "$LOCAL_PG_DIR/data" -l "$LOCAL_PG_DIR/postgres.log" -o "-h 127.0.0.1 -p 55432" start`
 
-4. `cp .env.example .env`
+5. `createdb -h 127.0.0.1 -p 55432 conference_os_local`
 
-   A gitignored `.env` should be created from the repository template.
+6. `cp .env.example .env`
 
-5. `vi .env`
+7. Edit `.env` and set `DATABASE_URL="postgresql://127.0.0.1:55432/conference_os_local"`, `NEXT_PUBLIC_APP_URL`, and the other required settings from `.env.example`.
 
-   Save `.env` with `DATABASE_URL="postgresql://127.0.0.1:55432/conference_os_local"` and the other required settings from `.env.example`.
+8. `unset DATABASE_URL && npx prisma migrate deploy`
 
-6. `unset DATABASE_URL`
-
-   The current shell should no longer be able to override the database selected in `.env`.
-
-7. `npx prisma migrate deploy`
-
-   Prisma should read `.env` and apply the repository's committed migrations to `conference_os_local`.
+   Prisma loads `.env` through `prisma.config.ts` and applies the committed migrations to `conference_os_local`. The commands below that need a database do not all load `.env`, so they receive an explicit URL.
 
 ## 2. Sign-in and sample data
 
 ### Authentication and roles
 
-Organizer sign-in requires Clerk keys: a real installation uses a production Clerk instance, while Clerk development keys are only for local and demo use. The account-free Demo Mode is a read-only preview and does not provide organizer access.
+A real installation uses a matched Clerk Production instance (`pk_live_` and `sk_live_`), not development keys. Set `NEXT_PUBLIC_APP_ENV=production`; without the temporary `ALLOW_CLERK_TEST_KEYS=1` override, that marker makes the application refuse Clerk development keys. Account-free Demo Mode is a read-only preview and does not provide organizer access.
 
 ### Seeding a database you control
 
-1. `npm run seed:demo`
+1. `DATABASE_URL='postgresql://127.0.0.1:55432/conference_os_local' npm run seed:demo`
 
-   The existing demo seeder should populate the isolated database selected in `.env`, including the `conferenceos-demo` event, without creating a Clerk administrator account.
+   The demo seeder receives the exact loopback rehearsal URL and populates only its fictional `conferenceos-demo` event; it does not create a Clerk administrator. A remote disposable database must first satisfy the stamping rules in [Deployment](../DEPLOYMENT.md#production-refuses-disposable-databases-295); never stamp or seed production.
 
-2.
+2. `npm run auth:boundary:check`
 
-   ```bash
-   npm run auth:boundary:check
-   ```
+   The implemented success line is exactly `Clerk import boundary: PASS`.
 
-   The repository's authentication boundary check should report `clerk-import-boundary: OK`.
+Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` before removing its temporary directory.
 
 ## 3. Upgrade a self-hosted install
 
 ### Upgrade discipline
 
-Use the real production database name in every database command; never rehearse an upgrade against a database whose identity you have not checked. The service name below is an example for a user-level systemd installation.
+The commands below use Bash and a Linux-specific `systemctl --user` service named `conference-os`; adapt the service-manager commands on other platforms. The unit must read a protected environment file outside the checkout. That file must retain the complete production `DATABASE_URL`, all configured keys, and the other runtime settings. Do not print or paste its contents into logs.
 
-1. `systemctl --user stop conference-os`
+For any remote PostgreSQL URL, require TLS identity verification: include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`, using the system or private CA that actually signs the server certificate. A URL may omit TLS only for the loopback-only local rehearsal. The complete URL includes the exact database path and percent-encoded username and password; the examples keep it in `PRODUCTION_DATABASE_URL` without displaying it.
 
-   The application service should be stopped before the backup and migration.
+The shared maintenance policy serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Its Node clients verify the certificate chain and the URL's DNS name or IP address, while its Prisma subprocesses translate validated URLs to `sslmode=require&sslaccept=strict`, so no separate Prisma URL is required. That policy does not configure standalone `psql`, `pg_dump`, `createdb`, `pg_restore`, or `dropdb`; those commands still require the complete protected URL described above.
 
-2. `pg_dump -Fc --dbname='postgresql://USER@HOST:PORT/DATABASE' --file=conference-os-before-upgrade.dump`
+1. Load the unit's complete protected URL into `PRODUCTION_DATABASE_URL` using the installation's secret manager, then verify its identity without logging the URL:
 
-   A custom-format backup of the explicitly named production database should be written to `conference-os-before-upgrade.dump`.
+   ```bash
+   test "$(psql --dbname="$PRODUCTION_DATABASE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
+   SOURCE_EVENT_COUNT="$(psql --dbname="$PRODUCTION_DATABASE_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')"
+   test -n "$SOURCE_EVENT_COUNT"
+   ```
 
-3. `git fetch --tags origin`
+2. Stop the managed service and prove no other server can mask the later check:
 
-   Git should fetch current commits and release tags without changing the checked-out revision.
+   ```bash
+   systemctl --user stop conference-os
+   ! curl --silent --fail --max-time 2 http://127.0.0.1:3000/api/status
+   ```
 
-4. `git checkout --detach RELEASE_TAG_OR_COMMIT`
+3. Create a uniquely named, protected backup from that same URL:
 
-   `HEAD` should now identify the exact reviewed release tag or full commit you intend to run.
+   ```bash
+   UPGRADE_BACKUP="conference-os-before-upgrade-$(date -u +%Y%m%dT%H%M%SZ).dump"
+   pg_dump -Fc --dbname="$PRODUCTION_DATABASE_URL" --file="$UPGRADE_BACKUP"
+   chmod 600 "$UPGRADE_BACKUP"
+   ```
 
-5. `npm ci`
+4. Check out the reviewed release and install its locked dependencies:
 
-   The dependencies locked by that revision should be installed.
+   ```bash
+   git fetch --tags origin
+   git checkout --detach RELEASE_TAG_OR_COMMIT
+   npm ci
+   EXPECTED_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')"
+   ```
 
-6. `DATABASE_URL='postgresql://USER@HOST:PORT/DATABASE' npx prisma migrate deploy`
+5. Run the repository's migration-ledger preflight, then deploy committed migrations to the same complete protected URL:
 
-   Prisma should apply only committed migrations to the same explicitly named database that you backed up; this is the repository's self-hosted migration command.
+   ```bash
+   DATABASE_URL="$PRODUCTION_DATABASE_URL" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);'
+   DATABASE_URL="$PRODUCTION_DATABASE_URL" npx prisma migrate deploy
+   ```
 
-7. `SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')" npm run build`
+   The preflight safely reconciles the two historical volunteer migration directory names before Prisma decides what is pending. Do not replace this sequence with `prisma db push`.
 
-   The production build should complete for the checked-out commit.
+6. Build with the same database selection:
 
-8. `SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')" npm start`
+   ```bash
+   DATABASE_URL="$PRODUCTION_DATABASE_URL" SOURCE_COMMIT="$EXPECTED_COMMIT" npm run build
+   ```
 
-   The production server should start with `SOURCE_COMMIT`, the non-Vercel runtime setting added for self-hosted commit reporting, set to a full 40-character commit SHA; run the next check in another terminal.
+7. In the managed unit's protected environment file, keep `DATABASE_URL` equal to `PRODUCTION_DATABASE_URL`, preserve every configured key named below, set `SOURCE_COMMIT` to `EXPECTED_COMMIT`, and remove `VERCEL_GIT_COMMIT_SHA`. Then return the managed service to operation:
 
-9. `curl -sS http://127.0.0.1:3000/api/status`
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user restart conference-os
+   systemctl --user is-active --quiet conference-os
+   ```
 
-   The JSON `commitSha` should equal the full commit from `git rev-parse`, and
-   `version` should be its first seven characters; `SOURCE_COMMIT` is
-   operator-supplied metadata and must also be set by a service manager when it
-   starts the app.
+8. Query the selected database separately, then check the managed service:
+
+   ```bash
+   test "$(psql --dbname="$PRODUCTION_DATABASE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
+   curl -sS http://127.0.0.1:3000/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected and .version == ($expected[0:7])'
+   ```
+
+   `VERCEL_GIT_COMMIT_SHA takes precedence over SOURCE_COMMIT`, which is why it must be absent for this self-hosted check. The status response confirms operator-supplied commit metadata; it does not prove which database the service uses. Database identity comes from the protected managed-service configuration and the explicit `psql` check.
 
 ## 4. Back up and restore
 
 ### Database and schema safety
 
-Restore into a new database so the rehearsal cannot overwrite the source. Use the same custom-format backup procedure for regular backups.
+Use a separate database and an isolated foreground port. Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file. These steps reuse the source backup and `SOURCE_EVENT_COUNT` recorded above; for a standalone restore drill, record the source count before `pg_dump` in the same way.
 
-The shared maintenance database policy serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer; Node clients verify the certificate chain and the URL's DNS name or IP address, while Prisma subprocesses translate validated URLs to `sslmode=require&sslaccept=strict`, so no separate Prisma URL is required.
+1. Create the empty restore database through the protected source connection, then load a separate complete URL for it into `RESTORE_DATABASE_URL`. It must carry the same remote TLS verification and credentials while naming only `conference_os_restore_test`.
 
-1. `pg_dump -Fc --dbname='postgresql://USER@HOST:PORT/SOURCE_DATABASE' --file=conference-os-restore-test.dump`
+   ```bash
+   createdb --maintenance-db="$PRODUCTION_DATABASE_URL" conference_os_restore_test
+   test "$(psql --dbname="$RESTORE_DATABASE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test'
+   ```
 
-   A custom-format backup should be created from the explicitly named source
-   database.
+2. Restore and verify the source row count against that explicit target:
 
-2. `createdb --host=HOST --port=PORT --username=USER conference_os_restore_test`
+   ```bash
+   pg_restore --no-owner --no-privileges --dbname="$RESTORE_DATABASE_URL" "$UPGRADE_BACKUP"
+   test "$(psql --dbname="$RESTORE_DATABASE_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')" = "$SOURCE_EVENT_COUNT"
+   ```
 
-   A separate, empty database named `conference_os_restore_test` should be
-   created on the intended PostgreSQL server.
+3. Prove the isolated port is unused, then start a foreground verification server explicitly bound to the restore URL:
 
-3. `pg_restore --no-owner --no-privileges --dbname='postgresql://USER@HOST:PORT/conference_os_restore_test' conference-os-restore-test.dump`
+   ```bash
+   ! curl --silent --fail --max-time 2 http://127.0.0.1:3101/api/status
+   env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL="$RESTORE_DATABASE_URL" SOURCE_COMMIT="$EXPECTED_COMMIT" npm start -- -p 3101
+   ```
 
-   The backup should restore into only `conference_os_restore_test`, without
-   copying ownership or privilege grants.
+   Shell `DATABASE_URL` overrides every Next.js environment file. Run the next checks in another terminal that has the same non-secret `EXPECTED_COMMIT`; the first terminal remains attached to the isolated server.
 
-4. `vi .env`
+4. Check commit metadata and a public event known to exist in the backup:
 
-   Save `.env` with
-   `DATABASE_URL="postgresql://USER@HOST:PORT/conference_os_restore_test"`,
-   explicitly naming the restored database.
+   ```bash
+   curl -sS http://127.0.0.1:3101/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected'
+   curl --fail --head http://127.0.0.1:3101/events/KNOWN_PUBLIC_SLUG
+   ```
 
-5. `unset DATABASE_URL`
+5. Stop the foreground server with Ctrl-C, confirm port `3101` no longer answers, and only then remove the explicit test target:
 
-   The exported shell variable should be absent: the app reads `.env`, but an
-   exported shell `DATABASE_URL` overrides it.
+   ```bash
+   ! curl --silent --fail --max-time 2 http://127.0.0.1:3101/api/status
+   dropdb --maintenance-db="$PRODUCTION_DATABASE_URL" conference_os_restore_test
+   unset RESTORE_DATABASE_URL
+   ```
 
-6. `SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')" npm start`
-
-   The app should start against the restored database selected in `.env`; run the remaining checks in another terminal.
-
-7. `psql --dbname='postgresql://USER@HOST:PORT/conference_os_restore_test' --command='SELECT count(*) FROM "Event";'`
-
-   The event count should match the source database's known pre-backup count.
-
-8. `curl -I http://127.0.0.1:3000/events/KNOWN_PUBLIC_SLUG`
-
-   A public event slug known to exist in the backup should return a successful
-   page response from the restored installation.
-
-When you are done and have stopped the restored app, drop the test database with
-`dropdb --host=HOST --port=PORT --username=USER conference_os_restore_test`; confirm the target name before doing so.
+The production checkout and managed-service configuration were never changed by this restore rehearsal, so cleanup cannot leave them pointing at the dropped database.
 
 ## 5. Preserve keys
 
-Retain the exact `SECRETS_ENCRYPTION_KEY` and signing secret (`NEXTAUTH_SECRET`
-or `CLERK_SECRET_KEY`) across every upgrade and restore; see the
-[break-glass key guidance](../runbooks/break-glass.md#2-secrets_encryption_key-is-the-true-single-point-of-failure).
+Across every upgrade and restore, retain the exact values of `SECRETS_ENCRYPTION_KEY` and every configured signing fallback: `NEXTAUTH_SECRET`, `CLERK_SECRET_KEY`, `CONFIRMATION_TOKEN_SECRET`, `EVENT_ACCESS_SECRET`, `COMM_PREFERENCE_TOKEN_SECRET`, `TEST_MODE_SECRET`, and any other configured feature-specific signing secret. Losing or rotating a fallback can invalidate existing ciphertext, links, sessions, or capabilities. See the [break-glass key guidance](../runbooks/break-glass.md#2-secrets_encryption_key-is-the-true-single-point-of-failure).
