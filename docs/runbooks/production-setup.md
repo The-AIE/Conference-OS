@@ -8,10 +8,13 @@ domains or provider bindings. Separately, the recorded 1.0 release decision
 says the project with that label serves the `dev.conferenceos.io` demo from
 `release`, with a scoped Clerk development-key exception. This production
 setup runbook requires live Clerk keys and therefore must not be applied to
-that served-demo target. Before using it, resolve and verify a distinct
-real/canonical production target from the provider; stop if the target is
-unknown or appears to have both roles. See [DEPLOYMENT.md](../DEPLOYMENT.md) for
-the deployment safety contract.
+that served-demo target. If a Vercel project already exists, resolve and verify
+it with the provider as the distinct intended real/canonical production target
+before using this runbook. If none exists, the Deploy Button below may create
+one; resolve and verify the new project as that distinct intended target before
+any target-specific configuration or deployment action. Stop if the resolved
+target is unknown or appears to have both roles. See
+[DEPLOYMENT.md](../DEPLOYMENT.md) for the deployment safety contract.
 
 ## 0. Prerequisites
 

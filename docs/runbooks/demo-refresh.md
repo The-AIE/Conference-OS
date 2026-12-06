@@ -15,11 +15,14 @@ credentials, migrate, purge, or seed based on the recorded release context or
 the install-map label alone.
 
 The remaining procedures are retained only for the active compatibility
-install. Before using any of them, an operator must resolve the exact team,
-project, domain, branch, environment scope, and database from authoritative
-provider settings; verify that the target is a deliberately isolated
-compatibility install; compare its resolved database fingerprint against every
-protected install fingerprint; and record authorization for that exact target.
+install. Before creating a Neon resource, an operator must resolve the exact
+team, Vercel project, domain, intended Neon project and branch, and environment
+scope from authoritative provider settings; verify that the target is a
+deliberately isolated compatibility install; and record authorization for that
+exact target. An existing resource also requires its resolved database
+fingerprint to be compared with every protected-install fingerprint before any
+use. For a new resource, make the same comparison once its endpoint fingerprint
+exists and before any migration, purge, seed, or other use of its `DATABASE_URL`.
 An unknown value, an `@operator/` placeholder, a protected fingerprint match,
 or any claim that the target is `dev.conferenceos.io` is a hard stop before the
 first hosted or destructive action.
