@@ -3,13 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { getCurrentUser, requireAuth } from "@/lib/auth";
 import {
-  decideRedeem,
   isPartnerOnboardingWizardEnabled,
 } from "@/lib/partner-onboarding-core";
-import { loadOnboardingWizard } from "@/lib/partner-onboarding-server";
+import { requireBoundInvite } from "@/lib/partner-onboarding-server";
 import PartnerOnboardingWizard from "./wizard-client";
 
 export const dynamic = "force-dynamic";
@@ -34,33 +33,17 @@ export default async function PartnerOnboardingWizardPage({ params }: PageProps)
   const user = await getCurrentUser();
   if (!user) redirect("/sign-in");
 
-  const invite = await loadOnboardingWizard(inviteId);
-  if (!invite) notFound();
-
-  const decision = decideRedeem({
-    invite: {
-      status: invite.status,
-      email: invite.email,
-      sponsorId: invite.sponsorId,
-      expiresAt: invite.expiresAt,
-    },
-    sessionEmail: user.email,
-    sessionPresent: true,
-    now: new Date(),
-    ticketPresented: false,
-  });
-  if (!decision.ok) {
+  const access = await requireBoundInvite(inviteId, user);
+  if (!access.ok) {
     return (
       <main className="mx-auto w-full max-w-lg flex-1 px-4 py-16">
         <h1 className="text-2xl font-bold text-gray-900">Invitation unavailable</h1>
-        <p className="mt-3 text-sm text-gray-700">{decision.message}</p>
+        <p className="mt-3 text-sm text-gray-700">{access.error}</p>
       </main>
     );
   }
 
-  if (user.role !== "sponsor" && user.role !== "admin") {
-    redirect("/unauthorized");
-  }
+  const { invite } = access;
 
   return (
     <PartnerOnboardingWizard

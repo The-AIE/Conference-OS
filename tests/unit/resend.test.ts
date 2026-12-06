@@ -3,15 +3,19 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type * as LoggerModule from "@/lib/logger";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
   send: vi.fn(),
   findUnique: vi.fn().mockResolvedValue(null),
   findCase: vi.fn(), transaction: vi.fn(),
   create: vi.fn().mockResolvedValue({ id: "message-1" }),
   waitForResendSendSlot: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: mocks.error }) }));
 
 vi.mock('@/lib/db', () => ({ prisma: {
   supportCaseMessage: { findUnique: mocks.findUnique, create: mocks.create },
@@ -242,4 +246,12 @@ it('sends event integration and inbound auto-ack senders without a default', asy
   process.env.RESEND_API_KEY = 'test-key'; delete process.env.RESEND_FROM_EMAIL; vi.stubEnv('SUPPORT_FROM_EMAIL', ''); mocks.findCase.mockResolvedValue({ id: 'case-1', number: 1, subject: 'Help', fromEmail: 'a@example.com', messages: [],
     queue: { name: 'Support', inboundAddress: sender }, event: { name: 'Example' } }); mocks.transaction.mockClear(); mocks.transaction.mockResolvedValue({ id: 'msg-1', messageId: 'outbound-1' }); mocks.send.mockResolvedValue({ data: { id: 'email-1' }, error: null }); const { sendSupportCaseReply } = await import('@/lib/support/outbound'); const result = await sendSupportCaseReply({ caseId: 'case-1', eventId: 'event-1', body: 'Reply', actorClerkId: 'actor-1' }); expect(result.ok).toBe(sender.includes('EXAMPLE-MAIL')); if (result.ok) expect(mocks.send.mock.lastCall?.[0].headers['Message-ID']).toBe('<support-case-1-0101010101010101@example-mail.org>');
   else { expect(mocks.send).not.toHaveBeenCalled(); expect(mocks.transaction).not.toHaveBeenCalled(); } vi.unstubAllEnvs();
+});
+
+it("delivery failures never log provider payloads or recipient identifiers", async () => {
+  process.env.RESEND_API_KEY = "local-test-only";
+  mocks.error.mockClear();
+  mocks.send.mockRejectedValue(new Error("ada@example.com private sign-in URL"));
+  expect(await sendEmail({ to: "ada@example.com", subject: "Onboarding", html: "private" })).toMatchObject({ success: false });
+  expect(mocks.error.mock.calls).toEqual([["Failed to send email", undefined, { code: "ERR_EMAIL_002" }]]);
 });
