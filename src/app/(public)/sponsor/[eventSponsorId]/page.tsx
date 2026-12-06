@@ -28,7 +28,11 @@ import {
   SPONSOR_LEADS_DEFAULT_PAGE_SIZE,
 } from "@/lib/booth-lead-capture";
 import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
-import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
+import {
+  getEventSponsorPagePaths,
+  getPartnerPagePaths,
+  loadPartnerDiscountCodeView,
+} from "@/lib/partner-discount-code-server";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
@@ -66,6 +70,7 @@ export default async function SponsorshipDetailPage({
       eventId: true,
       sponsorId: true,
       customBenefits: true,
+      publishCodeOnPartnerPage: true,
       logoUrl: true,
       paid: true,
       event: {
@@ -360,6 +365,25 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
+  const boothPath = demoPreview
+    ? `/events/${es.event.slug}/sponsors/${es.id}`
+    : ((await getEventSponsorPagePaths(es.event.id, es.event.slug, "sponsors")).get(es.id) ??
+      `/events/${es.event.slug}/sponsors/${es.id}`);
+
+  // Share the partner page only when the organizer has it apply the code;
+  // otherwise share a registration link carrying it. Demo preview shows a
+  // masked code, so it gets neither.
+  const shareCode = partnerDiscount && !demoPreview;
+  const partnerPagePath =
+    shareCode && es.publishCodeOnPartnerPage
+      ? ((await getPartnerPagePaths(es.event.id, es.event.slug)).get(es.id) ??
+        `/events/${es.event.slug}/partners/${es.id}`)
+      : null;
+  const registerLinkPath =
+    shareCode && !partnerPagePath
+      ? `/events/${es.event.slug}/register?code=${encodeURIComponent(partnerDiscount.code)}`
+      : null;
+
   // Client boundary: project only fields SponsorDashboard renders. Demo
   // preview does not prove sponsor ownership, so payment state and unpublished
   // virtual-booth drafts are omitted; comp usage uses only the tier default.
@@ -457,6 +481,9 @@ export default async function SponsorshipDetailPage({
         }))}
         successChecklist={successChecklist}
         partnerDiscount={partnerDiscount}
+        partnerPagePath={partnerPagePath}
+        registerLinkPath={registerLinkPath}
+        boothPath={boothPath}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel

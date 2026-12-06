@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   ticketTypeFindMany: vi.fn(),
   eventSponsorFindFirst: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
+  eventSponsorFindMany: vi.fn(),
+  getCompTicketUsageByEvent: vi.fn(),
   txEventSponsorFindUnique: vi.fn(),
   eventSponsorFindFirstOrThrow: vi.fn(),
   eventSponsorUpdate: vi.fn(),
@@ -54,6 +56,7 @@ vi.mock("@/lib/db", () => ({
     eventSponsor: {
       findFirst: mocks.eventSponsorFindFirst,
       findUnique: mocks.eventSponsorFindUnique,
+      findMany: mocks.eventSponsorFindMany,
       findFirstOrThrow: mocks.eventSponsorFindFirstOrThrow,
       update: mocks.eventSponsorUpdate,
     },
@@ -107,6 +110,7 @@ vi.mock("@/lib/services/sponsorship-read", async (importOriginal) => {
   >();
   return {
     ...actual,
+    getCompTicketUsageByEvent: mocks.getCompTicketUsageByEvent,
     activeBoothFor: vi.fn(() => null),
     listBoothsForSponsor: vi.fn(async () => []),
   };
@@ -135,11 +139,18 @@ vi.mock("../../src/app/(admin)/organizer/events/[slug]/community-partners/commun
 import {
   MASKED_DISCOUNT_CODE,
   PARTNER_DISCOUNT_CODE_KEY,
+  discountCodeParamError,
   formatPartnerDiscount,
   mergePartnerDiscountCodeId,
+  normalizeDiscountCodeParam,
+  partnerCodePublishWarnings,
+  partnerRegisterCta,
   readPartnerDiscountCodeId,
+  type PartnerDiscountCodeView,
   shapePartnerDiscountCode,
+  suggestPartnerDiscountCode,
 } from "@/lib/partner-discount-code";
+import { uniquePartnerPaths } from "@/lib/sponsor-public-path";
 import {
   loadPartnerDiscountCodeView,
   setPartnerDiscountCode,
@@ -182,6 +193,8 @@ beforeEach(() => {
   mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.requireAdminOrDemoEvent.mockResolvedValue({ mode: "admin", readOnly: false });
   mocks.listCommunityPartners.mockResolvedValue([]);
+  mocks.eventSponsorFindMany.mockResolvedValue([]);
+  mocks.getCompTicketUsageByEvent.mockResolvedValue(new Map());
   mocks.sponsorCompTicketFindMany.mockResolvedValue([]);
   mocks.registrationFindMany.mockResolvedValue([]);
   mocks.eventSponsorUpdate.mockResolvedValue({});
@@ -257,6 +270,44 @@ describe("shapePartnerDiscountCode", () => {
     expect(view.validFromLabel).toBe("Now");
     expect(view.isBeforeSales).toBe(false);
     expect(view.isActive).toBe(true);
+  });
+
+  it("offers the partner page link only for an active, unmasked code", () => {
+    const active = shapePartnerDiscountCode(code25, { ...opts, ticketSalesOpen: true })!;
+    const path = "/events/ata-2027/partners/echo";
+    const html = renderToStaticMarkup(
+      createElement(PartnerDiscountCodePanel, { discount: active, partnerPagePath: path })
+    );
+    expect(html).toContain(path);
+    expect(html).toContain("Copy partner page link");
+
+    const beforeSales = shapePartnerDiscountCode(code25, opts)!;
+    expect(
+      renderToStaticMarkup(
+        createElement(PartnerDiscountCodePanel, { discount: beforeSales, partnerPagePath: path })
+      )
+    ).not.toContain(path);
+
+    const masked = shapePartnerDiscountCode(
+      { ...code25, code: MASKED_DISCOUNT_CODE },
+      { ...opts, ticketSalesOpen: true }
+    )!;
+    expect(
+      renderToStaticMarkup(
+        createElement(PartnerDiscountCodePanel, { discount: masked, partnerPagePath: path })
+      )
+    ).not.toContain(path);
+  });
+
+  it("shares a registration link, not a partner page claim, when the page does not apply the code", () => {
+    const active = shapePartnerDiscountCode(code25, { ...opts, ticketSalesOpen: true })!;
+    const link = "/events/ata-2027/register?code=ECHO25";
+    const html = renderToStaticMarkup(
+      createElement(PartnerDiscountCodePanel, { discount: active, registerLinkPath: link })
+    );
+    expect(html).toContain(link);
+    expect(html).toContain("Copy registration link");
+    expect(html).not.toContain("partner page gets the discount");
   });
 
   it("describes a closed event sale switch without claiming ticket-type enforcement", () => {
@@ -578,13 +629,110 @@ describe("organizer community partners demo surface", () => {
     ]);
     expect(JSON.stringify(props)).not.toContain("SECRET25");
   });
+
+  it("gives demo viewers no per-partner code views, even with a linked listing", async () => {
+    mocks.requireAdminOrDemoEvent.mockResolvedValue({ mode: "demo", readOnly: true });
+    mocks.listCommunityPartners.mockResolvedValue([
+      { id: "org_1", eventSponsorId: "es_1", name: "Echo", discountCodeId: "dc_secret" },
+    ]);
+    mocks.eventSponsorFindMany.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+      "customBenefits" in args.select
+        ? [{ id: "es_1", customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: "dc_secret" } }]
+        : [{ id: "es_1", sponsor: { companyName: "Echo" } }]
+    );
+
+    const element = await CommunityPartnersPage({ params: Promise.resolve({ slug: "ata-2027" }) });
+    const props = (element as { props: { codes: Record<string, unknown>; pagePaths: Record<string, string> } }).props;
+    expect(props.codes).toEqual({});
+    expect(props.pagePaths).toEqual({ es_1: "/events/ata-2027/partners/echo" });
+    expect(mocks.discountCodeFindMany).not.toHaveBeenCalled();
+    const selects = mocks.eventSponsorFindMany.mock.calls.map(
+      (call) => (call[0] as { select: Record<string, unknown> }).select
+    );
+    expect(selects.some((select) => "customBenefits" in select)).toBe(false);
+  });
+
+  it("shows demo viewers pass counts at the level default only, with no override or live usage", async () => {
+    mocks.requireAdminOrDemoEvent.mockResolvedValue({ mode: "demo", readOnly: true });
+    mocks.listCommunityPartners.mockResolvedValue([
+      { id: "org_1", eventSponsorId: "es_1", name: "Echo", discountCodeId: null },
+    ]);
+    mocks.getCompTicketUsageByEvent.mockResolvedValue(
+      new Map([
+        ["es_1", { allotment: 7, claimed: 5, used: 3, remaining: 2, tierTicketsIncluded: 2, overrideAllotment: 7 }],
+      ])
+    );
+
+    const element = await CommunityPartnersPage({ params: Promise.resolve({ slug: "ata-2027" }) });
+    const props = (element as { props: { passes: Record<string, unknown>; publishCode: Record<string, boolean> } }).props;
+    expect(props.passes.es_1).toEqual({
+      allotment: 2,
+      claimed: 0,
+      used: 0,
+      remaining: 2,
+      tierTicketsIncluded: 2,
+      overrideAllotment: null,
+    });
+    expect(props.publishCode).toEqual({});
+  });
+
+  it("gives an organizer live pass usage, the override, and the publish setting with warnings", async () => {
+    mocks.listCommunityPartners.mockResolvedValue([
+      { id: "org_1", eventSponsorId: "es_1", name: "Echo", discountCodeId: "dc_echo" },
+    ]);
+    mocks.eventSponsorFindMany.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+      "customBenefits" in args.select
+        ? [{ id: "es_1", customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: "dc_echo" }, publishCodeOnPartnerPage: true }]
+        : [{ id: "es_1", sponsor: { companyName: "Echo" } }]
+    );
+    mocks.discountCodeFindMany.mockImplementation(async (args: { where: { id?: unknown } }) =>
+      args.where.id
+        ? [{ id: "dc_echo", ...code25, discountPercent: 60, maxUses: 10, _count: { registrations: 3 } }]
+        : []
+    );
+    const usage = { allotment: 7, claimed: 5, used: 3, remaining: 2, tierTicketsIncluded: 2, overrideAllotment: 7 };
+    mocks.getCompTicketUsageByEvent.mockResolvedValue(new Map([["es_1", usage]]));
+
+    const element = await CommunityPartnersPage({ params: Promise.resolve({ slug: "ata-2027" }) });
+    const props = (element as {
+      props: {
+        passes: Record<string, unknown>;
+        publishCode: Record<string, boolean>;
+        publishWarnings: Record<string, string[]>;
+      };
+    }).props;
+    expect(props.passes.es_1).toEqual(usage);
+    expect(props.publishCode).toEqual({ es_1: true });
+    expect(props.publishWarnings.es_1).toHaveLength(3);
+  });
+
+  it("gives an organizer each partner's code view with usage", async () => {
+    mocks.listCommunityPartners.mockResolvedValue([
+      { id: "org_1", eventSponsorId: "es_1", name: "Echo", discountCodeId: "dc_echo" },
+    ]);
+    mocks.eventSponsorFindMany.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+      "customBenefits" in args.select
+        ? [{ id: "es_1", customBenefits: { [PARTNER_DISCOUNT_CODE_KEY]: "dc_echo" } }]
+        : [{ id: "es_1", sponsor: { companyName: "Echo" } }]
+    );
+    mocks.discountCodeFindMany.mockImplementation(async (args: { where: { id?: unknown } }) =>
+      args.where.id
+        ? [{ id: "dc_echo", ...code25, _count: { registrations: 3 } }]
+        : [{ id: "dc_echo", code: "ECHO25", discountPercent: 25, discountAmount: null }]
+    );
+
+    const element = await CommunityPartnersPage({ params: Promise.resolve({ slug: "ata-2027" }) });
+    const props = (element as { props: { codes: Record<string, { code: string; redemptionLabel: string }> } }).props;
+    expect(props.codes.es_1).toMatchObject({ code: "ECHO25", redemptionLabel: "3 redeemed" });
+  });
 });
 
 describe("setPartnerDiscountCodeAction (organizer server action)", () => {
   it("requires event management permission and scopes to the slug's event", async () => {
     mocks.eventSponsorFindFirst
       .mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER })
-      .mockResolvedValueOnce(null);
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ sponsor: { companyName: "Echo" } });
     mocks.discountCodeFindFirst.mockResolvedValue({ id: "dc_1" });
 
     const result = await setPartnerDiscountCodeAction("ata-2027", "es_1", "dc_1");
@@ -617,12 +765,13 @@ describe("setPartnerDiscountCodeAction (organizer server action)", () => {
 });
 
 describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", () => {
-  function eventSponsorRow(id: string, sponsorId: string, codeId: string | null) {
+  function eventSponsorRow(id: string, sponsorId: string, codeId: string | null, publish = true) {
     return {
       id,
       eventId: "event_1",
       sponsorId,
       customBenefits: codeId ? { partnerDiscountCodeId: codeId } : null,
+      publishCodeOnPartnerPage: publish,
       logoUrl: null,
       event: {
         id: "event_1",
@@ -665,6 +814,37 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
     expect(mocks.discountCodeFindFirst).toHaveBeenCalledTimes(1);
     expect(mocks.discountCodeFindFirst.mock.calls[0][0].where).toEqual({ id: "dc_echo", eventId: "event_1" });
     expect((props.partnerDiscount as { code: string }).code).toBe("ECHO25");
+    expect(props.partnerPagePath).toBe("/events/ata-2027/partners/es_echo");
+    expect(props.registerLinkPath).toBeNull();
+  });
+
+  it("shares a registration link instead of the partner page when the page does not apply the code", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
+    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo", false));
+    mocks.discountCodeFindFirst.mockResolvedValue(code25);
+
+    const props = await render("es_echo");
+    expect(props.partnerPagePath).toBeNull();
+    expect(props.registerLinkPath).toBe("/events/ata-2027/register?code=ECHO25");
+  });
+
+  it("links the owning partner to their name-slug partner page when it is unique", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
+    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
+    mocks.discountCodeFindFirst.mockResolvedValue(code25);
+    mocks.eventSponsorFindMany.mockResolvedValue([
+      { id: "es_echo", sponsor: { companyName: "Echo" } },
+      { id: "es_other", sponsor: { companyName: "Other" } },
+    ]);
+
+    const props = await render("es_echo");
+    expect(mocks.eventSponsorFindMany.mock.calls[0][0].where).toEqual({ eventId: "event_1" });
+    expect(props.partnerPagePath).toBe("/events/ata-2027/partners/echo");
+    expect(props.boothPath).toBe("/events/ata-2027/sponsors/echo");
   });
 
   it("redirects a signed-in user from a different partner before any code is read", async () => {
@@ -704,6 +884,8 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
 
     const props = await render("es_echo");
     expect(props.partnerDiscount).toBeNull();
+    expect(props.partnerPagePath).toBeNull();
+    expect(props.registerLinkPath).toBeNull();
     expect(mocks.discountCodeFindFirst).not.toHaveBeenCalled();
   });
 
@@ -717,5 +899,152 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
     expect(mocks.discountCodeFindFirst.mock.calls[0][0].where).toEqual({ id: "dc_demo", eventId: "event_1" });
     expect((props.partnerDiscount as { code: string }).code).toBe(MASKED_DISCOUNT_CODE);
     expect(JSON.stringify(props.partnerDiscount)).not.toContain("DEMO25");
+    expect(props.partnerPagePath).toBeNull();
+    expect(props.registerLinkPath).toBeNull();
+    expect(props.boothPath).toBe("/events/ata-2027/sponsors/es_demo");
+    expect(mocks.eventSponsorFindMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("partnerRegisterCta", () => {
+  const view = (overrides: Partial<PartnerDiscountCodeView> = {}) =>
+    ({
+      ...shapePartnerDiscountCode(
+        { ...code25, maxUses: null },
+        { now: NOW, ticketSalesOpen: true, timeZone: "America/New_York" }
+      ),
+      ...overrides,
+    }) as PartnerDiscountCodeView;
+  const base = { eventSlug: "ata-2027", registrationOpen: true, publishCode: true };
+
+  it("puts an active code in the link only when publishing is on", () => {
+    expect(partnerRegisterCta({ ...base, code: view() })).toEqual({
+      href: "/events/ata-2027/register?code=ECHO25",
+      label: "Register with 25% off",
+      carriesCode: true,
+    });
+    expect(partnerRegisterCta({ ...base, publishCode: false, code: view() })).toEqual({
+      href: "/events/ata-2027/register",
+      label: "Register",
+      carriesCode: false,
+    });
+  });
+
+  it("falls back to plain Register for inactive, masked, or missing codes", () => {
+    for (const code of [view({ isActive: false }), view({ isMasked: true }), null]) {
+      expect(partnerRegisterCta({ ...base, code })).toMatchObject({ carriesCode: false, label: "Register" });
+    }
+  });
+
+  it("offers no button when registration is not open here", () => {
+    expect(partnerRegisterCta({ ...base, registrationOpen: false, code: view() })).toBeNull();
+  });
+});
+
+describe("partnerCodePublishWarnings", () => {
+  it("always warns that the code becomes public", () => {
+    const warnings = partnerCodePublishWarnings({ discountPercent: 25, maxUses: null });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("Anyone who opens the partner page");
+  });
+
+  it("adds a line for capped codes and for high discounts", () => {
+    const warnings = partnerCodePublishWarnings({ discountPercent: 50, maxUses: 1 });
+    expect(warnings).toHaveLength(3);
+    expect(warnings[1]).toContain("capped at 1 use.");
+    expect(warnings[2]).toContain("50% off");
+    expect(partnerCodePublishWarnings({ discountPercent: 49, maxUses: null })).toHaveLength(1);
+  });
+});
+
+describe("suggestPartnerDiscountCode", () => {
+  it("builds ORGNAME25 from partner names", () => {
+    const cases: Array<[string, string]> = [
+      ["CED", "CED25"],
+      ["The Loading Dock", "LOADINGDOCK25"],
+      ["Carolina Women+ in Tech", "CAROLINAWOMENINTECH25"],
+      ["RIoT", "RIOT25"],
+      ["  Café Société  ", "CAFESOCIETE25"],
+    ];
+    for (const [name, code] of cases) {
+      expect(suggestPartnerDiscountCode(name)).toBe(code);
+    }
+  });
+
+  it("uses the given percent and caps the name part at 40 characters", () => {
+    expect(suggestPartnerDiscountCode("A".repeat(60), 30)).toBe(`${"A".repeat(40)}30`);
+  });
+
+  it("returns null when the name has no letters or digits", () => {
+    expect(suggestPartnerDiscountCode("+++")).toBeNull();
+    expect(suggestPartnerDiscountCode("   ")).toBeNull();
+  });
+});
+
+describe("normalizeDiscountCodeParam (?code= on /register)", () => {
+  it("trims and uppercases a plausible code", () => {
+    expect(normalizeDiscountCodeParam(" ced25 ")).toBe("CED25");
+    expect(normalizeDiscountCodeParam(["riot25", "other"])).toBe("RIOT25");
+    expect(normalizeDiscountCodeParam("early-bird_2")).toBe("EARLY-BIRD_2");
+  });
+
+  it("ignores anything that is not a code shape", () => {
+    expect(normalizeDiscountCodeParam(null)).toBeNull();
+    expect(normalizeDiscountCodeParam(undefined)).toBeNull();
+    expect(normalizeDiscountCodeParam("")).toBeNull();
+    expect(normalizeDiscountCodeParam("<script>")).toBeNull();
+    expect(normalizeDiscountCodeParam("CED 25")).toBeNull();
+    expect(normalizeDiscountCodeParam("A".repeat(65))).toBeNull();
+  });
+});
+
+describe("discountCodeParamError (malformed ?code= on /register)", () => {
+  it("reports a code-shaped param that is not a valid code", () => {
+    const message = "The discount code in your link didn't work. Type your code below and apply it.";
+    expect(discountCodeParamError("CED 25")).toBe(message);
+    expect(discountCodeParamError(["<script>"])).toBe(message);
+    expect(discountCodeParamError("A".repeat(65))).toBe(message);
+  });
+
+  it("says nothing when there is no code or the code looks valid", () => {
+    expect(discountCodeParamError(null)).toBeNull();
+    expect(discountCodeParamError(undefined)).toBeNull();
+    expect(discountCodeParamError("   ")).toBeNull();
+    expect(discountCodeParamError("ced25")).toBeNull();
+  });
+});
+
+describe("uniquePartnerPaths", () => {
+  it("uses the name slug only when no other event sponsor shares it", () => {
+    const paths = uniquePartnerPaths("ata-2027", [
+      { id: "es_ced", companyName: "CED" },
+      { id: "es_a1", companyName: "Acme Inc." },
+      { id: "es_a2", companyName: "Acme-Inc" },
+    ]);
+    expect(paths.get("es_ced")).toBe("/events/ata-2027/partners/ced");
+    // Two names that slugify alike fall back to their ids, so neither link
+    // can open the other organization's page or code.
+    expect(paths.get("es_a1")).toBe("/events/ata-2027/partners/es_a1");
+    expect(paths.get("es_a2")).toBe("/events/ata-2027/partners/es_a2");
+  });
+
+  it("never uses a name slug that the page would resolve as another sponsor's id", () => {
+    const victimId = "cmx9p4vgk0005g2jsb4bc3upc";
+    const paths = uniquePartnerPaths("ata-2027", [
+      { id: victimId, companyName: "Echo" },
+      // A unique name whose slug is exactly the other sponsor's id.
+      { id: "cattacker00000000000000001", companyName: victimId.toUpperCase() },
+      // CUID-shaped but matching no id: the resolver would still try it as an id first.
+      { id: "es_shape", companyName: "Cabcdefghijklmnopqrstuvwxyz" },
+      { id: "es_plain", companyName: "Plain Org" },
+    ]);
+    expect(paths.get("cattacker00000000000000001")).toBe(
+      "/events/ata-2027/partners/cattacker00000000000000001"
+    );
+    expect(paths.get("es_shape")).toBe("/events/ata-2027/partners/es_shape");
+    expect(paths.get(victimId)).toBe("/events/ata-2027/partners/echo");
+    expect(paths.get("es_plain")).toBe("/events/ata-2027/partners/plain-org");
+    const segments = [...paths.values()].map((path) => path.split("/").pop());
+    expect(segments.filter((segment) => segment === victimId)).toEqual([]);
   });
 });

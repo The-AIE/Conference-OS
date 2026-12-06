@@ -1650,6 +1650,8 @@ model EventSponsor {
   ctaDescription   String?
   ctaUrl           String?
   ctaLabel         String?
+  /// #27: put the linked community code in the public partner page's Register link. Off by default.
+  publishCodeOnPartnerPage Boolean @default(false)
   /// #1248: individual press apps linked to this partner's sponsored slots.
   sponsoredMediaRegistrations MediaRegistration[]
   /// #1248: applications that were approved into this EventSponsor row.

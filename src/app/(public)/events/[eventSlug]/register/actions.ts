@@ -46,6 +46,7 @@ import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { settleWithin } from '@/lib/settle-within';
 import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
@@ -234,18 +235,49 @@ function discountedPrice(
   return applyDiscountCents(price, discount);
 }
 
+type ValidateDiscountCodeResult = {
+  data?: Pick<DiscountCode, 'id' | 'discountPercent' | 'discountAmount'>;
+  error?: string;
+};
+
+/**
+ * A code check answers within this server-side deadline (below the form's own
+ * 15s wait). Server Actions run one at a time in the browser, so a check that
+ * never answered would hold registration behind it.
+ */
+const VALIDATE_DISCOUNT_DEADLINE_MS = 8_000;
+const VALIDATE_DISCOUNT_TIMEOUT_ERROR =
+  "We couldn't check that code. Try again, or register without it.";
+
 // server-action-guard: public — /events/[eventSlug]/register rate-limits public:register-validate-discount (publicBurst)
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
-): Promise<{
-  data?: Pick<DiscountCode, 'id' | 'discountPercent' | 'discountAmount'>;
-  error?: string;
-}> {
+): Promise<ValidateDiscountCodeResult> {
+  return settleWithin(
+    (signal) => checkDiscountCode(input, signal),
+    VALIDATE_DISCOUNT_DEADLINE_MS,
+    { error: VALIDATE_DISCOUNT_TIMEOUT_ERROR },
+    {
+      onTimeout: () =>
+        log.warn('validateDiscountCode timed out', {
+          eventId: input.eventId,
+          deadlineMs: VALIDATE_DISCOUNT_DEADLINE_MS,
+        }),
+    }
+  );
+}
+
+async function checkDiscountCode(
+  input: ValidateDiscountCodeInput,
+  signal: AbortSignal
+): Promise<ValidateDiscountCodeResult> {
   const rl = await assertPublicActionRateLimit(
     'public:register-validate-discount',
     'publicBurst'
   );
   if (!rl.ok) return { error: rl.error };
+  // The caller already answered; a slow limiter must not start the lookup.
+  if (signal.aborted) return { error: VALIDATE_DISCOUNT_TIMEOUT_ERROR };
 
   try {
     const discountCode = await assertDiscountUsable(prisma, {

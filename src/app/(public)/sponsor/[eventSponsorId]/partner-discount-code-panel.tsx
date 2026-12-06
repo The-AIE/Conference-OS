@@ -14,12 +14,23 @@ import type { PartnerDiscountCodeView } from "@/lib/partner-discount-code";
  */
 export default function PartnerDiscountCodePanel({
   discount,
+  partnerPagePath = null,
+  registerLinkPath = null,
 }: {
   discount: PartnerDiscountCodeView;
+  /** Public partner page, set only when its Register button applies this code. */
+  partnerPagePath?: string | null;
+  /** Registration link carrying the code, shared when the partner page does not apply it. */
+  registerLinkPath?: string | null;
 }) {
+  const sharePath = partnerPagePath ?? registerLinkPath;
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
+  const [linkStatus, setLinkStatus] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const [linkText, setLinkText] = useState("");
 
   const copy = async () => {
     try {
@@ -29,6 +40,19 @@ export default function PartnerDiscountCodePanel({
       setCopyStatus("failed");
     }
   };
+
+  const copyLink = async () => {
+    if (!sharePath) return;
+    const url = `${window.location.origin}${sharePath}`;
+    setLinkText(url);
+    try {
+      await navigator.clipboard.writeText(url);
+      setLinkStatus("copied");
+    } catch {
+      setLinkStatus("failed");
+    }
+  };
+  const showPageLink = Boolean(sharePath) && discount.isActive && !discount.isMasked;
 
   const badge = discount.isExpired
     ? { label: "Expired", className: "bg-red-100 text-red-800" }
@@ -94,6 +118,50 @@ export default function PartnerDiscountCodePanel({
               : ""}
         </span>
       </div>
+
+      {showPageLink ? (
+        <div className="mt-4">
+          <p className="text-sm text-gray-600">
+            {partnerPagePath
+              ? "Anyone who registers from your partner page gets the discount automatically."
+              : "Share this link with your members. It opens registration with your code applied."}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <code
+              className="min-w-0 break-all rounded-md border border-gray-300 bg-gray-50 px-3 py-2 font-mono text-sm text-gray-900"
+              data-testid="partner-page-path"
+            >
+              {sharePath}
+            </code>
+            <button
+              type="button"
+              onClick={copyLink}
+              aria-label={partnerPagePath ? "Copy partner page link" : "Copy registration link"}
+              className="rounded-md border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50"
+            >
+              {linkStatus === "copied" ? "Copied" : "Copy link"}
+            </button>
+            <span
+              role="status"
+              aria-live="polite"
+              className="text-xs text-gray-600"
+            >
+              {linkStatus === "copied" ? (
+                "Link copied to clipboard."
+              ) : linkStatus === "failed" ? (
+                <>
+                  Could not copy. Select and copy:{" "}
+                  <span className="select-all break-all font-mono text-gray-900">
+                    {linkText}
+                  </span>
+                </>
+              ) : (
+                ""
+              )}
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
         <div>

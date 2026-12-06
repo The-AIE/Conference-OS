@@ -167,6 +167,44 @@ event partners. Use **Partners → Vendors** for operational suppliers.
 Partner, vendor, and sponsor roles are distinct. Do not promote one into
 another merely to obtain a portal or public placement.
 
+### Community partner codes, passes, and portal
+
+Each community partner can have its own discount code for their members
+(`ORGNAME25` by default), a public partner page, staff passes, and the same
+partner portal sponsors use.
+
+1. Open **Community Partners** and choose **Code, passes & portal** on a row.
+2. **Community code:** accept or edit the suggested code, then choose
+   **Create code**. It is 25% off, has no use limit, and doesn't expire, and it
+   also shows up in Discount Codes. To create codes for every partner that
+   doesn't have one, choose **Create 25% codes for N partners**. A name that is
+   already taken is skipped and reported, never reused. To use a code that
+   already exists instead, pick it in the row's **Discount code** column.
+3. **Partner page:** `/events/<event>/partners/<partner-name>`. By default its
+   **Register** button is plain and the code stays private: the partner
+   shares it with their members from the portal, or as a link like
+   `/events/<event>/register?code=CED25`, which opens registration with the
+   code applied. To put the code in the partner page's button instead, check
+   **Apply the code from the partner page's Register button**. Anyone who
+   opens the page can then see and use the code, so the panel warns you, and
+   warns again for capped codes and discounts of 50% or more. While the box is
+   checked and the code is usable, the button reads **Register with 25% off**
+   and the page asks search engines not to index it. Linking a different code,
+   creating one, or unlinking it turns this off again, so each code's
+   warnings are reviewed before it goes public. Demo events never show
+   the code. Partner pages have no Register button once the event is closed or
+   when the event sells tickets on an external site.
+4. **Staff passes:** set the number here, or leave it blank to use the
+   Community Partner level's default. The partner makes claim links for them
+   in their portal.
+5. **Partner portal:** choose **Invite to portal** to email the primary
+   contact. The portal shows the partner's code and a link to share: the
+   partner page when its button applies the code, otherwise the registration
+   link.
+
+The benefit checklist and booth details stay on the partner's card in
+**Sponsorship → Sponsors**.
+
 ## Configure support queues and routing
 
 Support is an event-scoped inbound work system. Provider and Google Workspace

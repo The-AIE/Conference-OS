@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import type { ReactNode } from "react";
+import { cache, type ReactNode } from "react";
+import type { Metadata } from "next";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -26,14 +27,37 @@ import { eventPageTitle } from "@/lib/page-title";
 import { looksLikeCuid } from "@/lib/sponsor-public-path";
 import { isPublicEventSponsor } from "@/lib/public-sponsors";
 import { slugify } from "@/lib/slug";
+import { partnerKindForTier } from "@/lib/community-partners-core";
+import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
+import {
+  partnerRegisterCta,
+  type PartnerRegisterCta,
+} from "@/lib/partner-discount-code";
+import {
+  hasExternalTicketConfigured,
+  isEventRegistrationClosed,
+} from "@/lib/external-ticket";
 /* eslint-disable @next/next/no-img-element */
 
-async function resolveEventSponsor(eventSlug: string, segment: string) {
+const PUBLIC_EVENT_SELECT = {
+  name: true,
+  slug: true,
+  seedBatch: true,
+  demoMode: true,
+  status: true,
+  endDate: true,
+  externalTicketUrl: true,
+} as const;
+
+const resolveEventSponsor = cache(async function resolveEventSponsor(
+  eventSlug: string,
+  segment: string,
+) {
   if (looksLikeCuid(segment)) {
     const byId = await prisma.eventSponsor.findUnique({
       where: { id: segment },
       include: {
-        event: { select: { name: true, slug: true, seedBatch: true, demoMode: true } },
+        event: { select: PUBLIC_EVENT_SELECT },
         sponsor: {
           select: {
             companyName: true,
@@ -44,7 +68,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
             xHandle: true,
           },
         },
-        tier: { select: { name: true, kind: true } },
+        tier: { select: { name: true, kind: true, price: true } },
         virtualBooth: {
           include: {
             offers: { orderBy: { displayOrder: "asc" } },
@@ -73,7 +97,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
   const candidates = await prisma.eventSponsor.findMany({
     where: { eventId: event.id },
     include: {
-      event: { select: { name: true, slug: true, seedBatch: true, demoMode: true } },
+      event: { select: PUBLIC_EVENT_SELECT },
       sponsor: {
         select: {
           companyName: true,
@@ -84,7 +108,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
           xHandle: true,
         },
       },
-      tier: { select: { name: true, kind: true } },
+      tier: { select: { name: true, kind: true, price: true } },
       virtualBooth: {
         include: {
           offers: { orderBy: { displayOrder: "asc" } },
@@ -95,27 +119,67 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
   });
 
   // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
-  return (
-    candidates.find(
-      (es) =>
-        slugify(es.sponsor.companyName) === segment && isPublicEventSponsor(es)
-    ) ?? null
+  // A slug shared by two public sponsors names neither, so it never opens the wrong one.
+  const matches = candidates.filter(
+    (es) => slugify(es.sponsor.companyName) === segment && isPublicEventSponsor(es)
   );
+  return matches.length === 1 ? matches[0] : null;
+});
+
+type ResolvedEventSponsor = NonNullable<
+  Awaited<ReturnType<typeof resolveEventSponsor>>
+>;
+
+/**
+ * Community and media partners get the sponsor booth page plus a Register
+ * button. The code is read only when the organizer opted this partner in to
+ * publishing it, and never for demo events (their portal preview is masked).
+ */
+async function loadPartnerRegisterCta(
+  es: ResolvedEventSponsor,
+  eventSlug: string,
+): Promise<PartnerRegisterCta | null> {
+  const registrationOpen =
+    !isEventRegistrationClosed({
+      status: es.event.status,
+      endDate: es.event.endDate,
+    }) && !hasExternalTicketConfigured(es.event.externalTicketUrl);
+  const publishCode =
+    registrationOpen && es.publishCodeOnPartnerPage && !es.event.demoMode;
+  const code = publishCode ? await loadPartnerDiscountCodeView(es) : null;
+  return partnerRegisterCta({ eventSlug, registrationOpen, publishCode, code });
 }
+
+const partnerPageView = cache(async function partnerPageView(
+  eventSlug: string,
+  segment: string,
+) {
+  const es = await resolveEventSponsor(eventSlug, segment);
+  if (!es) return null;
+  const isPartner = Boolean(partnerKindForTier(es.tier));
+  const registerCta = isPartner
+    ? await loadPartnerRegisterCta(es, eventSlug)
+    : null;
+  return { es, isPartner, registerCta };
+});
 
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ eventSlug: string; eventSponsorId: string }>;
-}) {
+}): Promise<Metadata> {
   const { eventSlug, eventSponsorId } = await params;
-  const es = await resolveEventSponsor(eventSlug, eventSponsorId);
-  if (!es) return { title: "Sponsor Not Found" };
+  const view = await partnerPageView(eventSlug, eventSponsorId);
+  if (!view) return { title: "Sponsor Not Found" };
+  const { es, registerCta } = view;
   return {
     title: eventPageTitle(es.sponsor.companyName, es.event.name),
     description:
       es.sponsor.description ||
       `${es.sponsor.companyName} at ${es.event.name}`,
+    ...(registerCta?.carriesCode
+      ? { robots: { index: false, follow: false } }
+      : {}),
   };
 }
 
@@ -131,16 +195,31 @@ export default async function SponsorDetailPage({
   params: Promise<{ eventSlug: string; eventSponsorId: string }>;
 }) {
   const { eventSlug, eventSponsorId } = await params;
-  const es = await resolveEventSponsor(eventSlug, eventSponsorId);
-  if (!es) notFound();
+  const view = await partnerPageView(eventSlug, eventSponsorId);
+  if (!view) notFound();
+  const { es, isPartner, registerCta } = view;
 
   const booth = toPublicSponsorBoothView(es);
   // Strip placeholder websites before any CTA renders.
   booth.website = publicWebsiteUrl(booth.website, es.event);
-  return <PublicSponsorBooth booth={booth} />;
+  return (
+    <PublicSponsorBooth
+      booth={booth}
+      isPartner={isPartner}
+      registerCta={registerCta}
+    />
+  );
 }
 
-function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
+function PublicSponsorBooth({
+  booth,
+  isPartner,
+  registerCta,
+}: {
+  booth: PublicSponsorBoothView;
+  isPartner: boolean;
+  registerCta: PartnerRegisterCta | null;
+}) {
   const embed = booth.videoUrl ? toVideoEmbedUrl(booth.videoUrl) : null;
   const images = booth.assets.filter((a) => a.kind === "IMAGE");
   const files = booth.assets.filter((a) => a.kind !== "IMAGE");
@@ -149,8 +228,9 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
       ? booth.xHandle
       : `https://x.com/${booth.xHandle.replace(/^@/, "")}`
     : null;
-  const tierLabel =
-    booth.tierKind === "ORGANIZING"
+  const tierLabel = isPartner
+    ? booth.tierName
+    : booth.tierKind === "ORGANIZING"
       ? "Organizing Sponsor"
       : booth.tierKind === "MEDIA"
         ? booth.tierName || "Media Partner"
@@ -166,10 +246,10 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
   return (
     <div className="container mx-auto max-w-4xl px-4 py-12">
       <Link
-        href={`/events/${booth.eventSlug}/sponsors`}
+        href={`/events/${booth.eventSlug}/${isPartner ? "partners" : "sponsors"}`}
         className="text-sm text-primary hover:underline"
       >
-        ← All sponsors
+        {isPartner ? "← All partners" : "← All sponsors"}
       </Link>
 
       {/* ── Hero ─────────────────────────────────────────── */}
@@ -242,8 +322,17 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
                   </div>
                 )}
               </div>
-              {booth.website && (
-                <div className="mt-5">
+              {(booth.website || registerCta) && (
+                <div className="mt-5 flex flex-wrap gap-3">
+                  {registerCta && (
+                    <Link
+                      href={registerCta.href}
+                      className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
+                    >
+                      {registerCta.label}
+                    </Link>
+                  )}
+                  {booth.website && (
                   <a
                     href={booth.website}
                     target="_blank"
@@ -253,6 +342,7 @@ function PublicSponsorBooth({ booth }: { booth: PublicSponsorBoothView }) {
                     Visit website
                     <ExternalLink className="h-4 w-4" />
                   </a>
+                  )}
                 </div>
               )}
             </div>

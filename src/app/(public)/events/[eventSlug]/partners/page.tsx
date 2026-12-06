@@ -9,6 +9,7 @@ import { Handshake } from 'lucide-react';
 import { eventPageTitle } from '@/lib/page-title';
 import { listPublicPartnersByKind } from '@/lib/community-partners';
 import { mapPartnersForPublicPage } from '@/lib/public-partners';
+import { getPartnerPagePaths } from '@/lib/partner-discount-code-server';
 import {
   PARTNER_GROUP_BLURB,
   PARTNER_GROUP_LABEL,
@@ -51,7 +52,10 @@ export default async function PartnersPage({
   });
   if (!event) notFound();
 
-  const rawByKind = await listPublicPartnersByKind(event.id);
+  const [rawByKind, pagePaths] = await Promise.all([
+    listPublicPartnersByKind(event.id),
+    getPartnerPagePaths(event.id, eventSlug),
+  ]);
   const groups = PARTNER_KINDS.map((kind) => ({
     kind,
     label: PARTNER_GROUP_LABEL[kind],
@@ -140,26 +144,19 @@ export default async function PartnersPage({
                   </>
                 );
 
+                // #27: each card opens the partner's own page.
                 return (
                   <li key={partner.id}>
-                    {partner.website ? (
-                      <a
-                        href={partner.website}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`${className} transition-shadow hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-500`}
-                        title={partner.companyName}
-                      >
-                        {inner}
-                      </a>
-                    ) : (
-                      <div
-                        className={className}
-                        title={partner.companyName}
-                      >
-                        {inner}
-                      </div>
-                    )}
+                    <Link
+                      href={
+                        pagePaths.get(partner.id) ??
+                        `/events/${eventSlug}/partners/${partner.id}`
+                      }
+                      className={`${className} transition-shadow hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-500`}
+                      title={partner.companyName}
+                    >
+                      {inner}
+                    </Link>
                   </li>
                 );
               })}

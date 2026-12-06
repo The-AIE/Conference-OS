@@ -168,3 +168,120 @@ export function shapePartnerDiscountCode(
         : `${uses} redeemed`,
   };
 }
+
+/** Default community discount for codes created from Community Partners. */
+export const DEFAULT_PARTNER_DISCOUNT_PERCENT = 25;
+
+const CODE_BODY_MAX = 40;
+const PARAM_MAX = 64;
+const PARAM_SHAPE = /^[A-Z0-9_-]+$/;
+
+/**
+ * Suggested code for a partner: letters and digits from the name, a leading
+ * "The" dropped, then the percent. "The Loading Dock" + 25 → LOADINGDOCK25.
+ * Returns null when the name has no usable characters.
+ */
+export function suggestPartnerDiscountCode(
+  name: string,
+  percent: number = DEFAULT_PARTNER_DISCOUNT_PERCENT,
+): string | null {
+  const body = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .replace(/^the\s+/i, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, CODE_BODY_MAX);
+  if (!body) return null;
+  const pct = Math.max(0, Math.min(100, Math.floor(percent)));
+  return `${body}${pct}`;
+}
+
+/**
+ * Normalize a `?code=` query value for the registration page. Returns null for
+ * anything that isn't a plausible code, so junk is ignored rather than echoed.
+ */
+export function normalizeDiscountCodeParam(
+  raw: string | string[] | null | undefined,
+): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string") return null;
+  const code = value.trim().toUpperCase();
+  if (!code || code.length > PARAM_MAX || !PARAM_SHAPE.test(code)) return null;
+  return code;
+}
+
+/**
+ * The message to show when a link carries a `?code=` that isn't a code
+ * shape (e.g. `CED%2025`). Null when there is no code or it looks valid.
+ * Nothing is applied either way, so registration continues at full price.
+ */
+export function discountCodeParamError(
+  raw: string | string[] | null | undefined,
+): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string" || !value.trim()) return null;
+  if (normalizeDiscountCodeParam(value)) return null;
+  return "The discount code in your link didn't work. Type your code below and apply it.";
+}
+
+export type PartnerRegisterCta = {
+  href: string;
+  label: string;
+  /** True when `href` carries the code, so the page must not be indexed. */
+  carriesCode: boolean;
+};
+
+/**
+ * The public partner page's Register button. Null when the page should not
+ * offer registration here (event closed, or tickets sold elsewhere). The code
+ * goes into the link only when the organizer opted this partner in and the
+ * code would be accepted right now; otherwise partners share it from the
+ * portal and the button is a plain Register link.
+ */
+export function partnerRegisterCta(input: {
+  eventSlug: string;
+  registrationOpen: boolean;
+  publishCode: boolean;
+  code: PartnerDiscountCodeView | null;
+}): PartnerRegisterCta | null {
+  if (!input.registrationOpen) return null;
+  const registerPath = `/events/${input.eventSlug}/register`;
+  const { code } = input;
+  if (input.publishCode && code?.isActive && !code.isMasked) {
+    return {
+      href: `${registerPath}?code=${encodeURIComponent(code.code)}`,
+      label: `Register with ${code.discountLabel}`,
+      carriesCode: true,
+    };
+  }
+  return { href: registerPath, label: "Register", carriesCode: false };
+}
+
+/** Percent at or above which a published code is called out as high-value. */
+export const HIGH_DISCOUNT_PERCENT = 50;
+
+/**
+ * What an organizer should know before putting a code on a public page. The
+ * first line always applies; capped and high-discount codes add a line each.
+ */
+export function partnerCodePublishWarnings(code: {
+  discountPercent: number | null;
+  maxUses: number | null;
+}): string[] {
+  const warnings = [
+    "Anyone who opens the partner page can see and use this code, not just the partner's members. Search engines are asked not to index the page, but links get shared.",
+  ];
+  if (code.maxUses != null) {
+    warnings.push(
+      `This code is capped at ${code.maxUses} use${code.maxUses === 1 ? "" : "s"}. People outside the partner's community can use them up first.`,
+    );
+  }
+  if (code.discountPercent != null && code.discountPercent >= HIGH_DISCOUNT_PERCENT) {
+    warnings.push(
+      `At ${code.discountPercent}% off, every registration through a leaked link costs real revenue.`,
+    );
+  }
+  return warnings;
+}

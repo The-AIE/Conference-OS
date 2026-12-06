@@ -27,7 +27,6 @@ import {
   type CompPassPartnerStatus,
 } from '@/lib/sponsor-comp-passes';
 import type { PartnerDiscountCodeView } from '@/lib/partner-discount-code';
-import { publicSponsorPath } from '@/lib/sponsor-public-path';
 import type { SuccessChecklist } from '@/lib/success-checklists';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
 import {
@@ -173,6 +172,12 @@ interface Props {
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
   partnerDiscount?: PartnerDiscountCodeView | null;
+  /** Public partner page, set only when it applies the code; null in demo preview. */
+  partnerPagePath?: string | null;
+  /** Registration link carrying the code when the partner page does not apply it. */
+  registerLinkPath?: string | null;
+  /** Public booth page; never a name slug another sponsor could resolve to. */
+  boothPath: string;
 }
 
 const dollars = (cents: number) =>
@@ -189,6 +194,9 @@ export default function SponsorDashboard({
   compUsage,
   ticketTypes,
   partnerDiscount = null,
+  partnerPagePath = null,
+  registerLinkPath = null,
+  boothPath,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -284,7 +292,7 @@ export default function SponsorDashboard({
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
 
-      {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} /> : null}
+      {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} partnerPagePath={partnerPagePath} registerLinkPath={registerLinkPath} /> : null}
 
       {successChecklist ? (
         <div className="mt-8">
@@ -561,7 +569,7 @@ export default function SponsorDashboard({
             <Monitor className="h-5 w-5 text-[#0055FF]" /> Virtual tradeshow booth
           </h2>
           <Link
-            href={publicSponsorPath(es.event.slug, es.sponsor.companyName)}
+            href={boothPath}
             target="_blank"
             className="flex items-center gap-1 text-sm text-[#0055FF] hover:underline"
           >

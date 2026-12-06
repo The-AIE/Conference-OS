@@ -3,13 +3,18 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import Link from "next/link";
-import { publicSponsorPath } from "@/lib/sponsor-public-path";
+import { uniqueSponsorPaths } from "@/lib/sponsor-public-path";
 import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
 import { type EventLandingSectionsProps } from "./_shared";
 
 export function SponsorsSection(props: EventLandingSectionsProps) {
   const { eventSlug, sponsorsByTier, communityPartners = [] } = props;
   if (sponsorsByTier.length === 0 && communityPartners.length === 0) return null;
+  // Every public sponsor the booth resolver could match, not just the paid row.
+  const sponsorPaths = uniqueSponsorPaths(eventSlug, [
+    ...sponsorsByTier.map((es) => ({ id: es.id, companyName: es.sponsor.companyName })),
+    ...communityPartners.map((partner) => ({ id: partner.id, companyName: partner.companyName })),
+  ]);
   return (
     <>
       {sponsorsByTier.length > 0 && (
@@ -38,7 +43,7 @@ export function SponsorsSection(props: EventLandingSectionsProps) {
                     logoUrl: es.logoUrl || es.sponsor.logoUrl,
                     companyName: es.sponsor.companyName,
                   });
-                  const href = publicSponsorPath(eventSlug, es.sponsor.companyName);
+                  const href = sponsorPaths.get(es.id) ?? `/events/${eventSlug}/sponsors/${es.id}`;
                   return (
                     <li key={es.id} className="shrink-0">
                       <Link
