@@ -27,14 +27,17 @@ it("schedules bounded pending cleanup every five minutes and invalidates only re
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: new Date("2026-12-01T11:00:00Z") } },
       { inventoryExpiresAt: null, createdAt: { lte: new Date("2026-12-01T11:15:00Z") } },
-    ] },
+    ], AND: [{ NOT: {
+      inventoryExpiresAt: { gt: now },
+      ticketOrder: { is: { stripeInvoiceId: { not: null }, paymentStatus: "PENDING" } },
+    } }] },
     data: { status: "CANCELLED" },
   });
   expect(mocks.invalidate).toHaveBeenCalledTimes(1);
 });
 it("pins the full purchaser and organizer hold notice to the policy", () => {
   expect(UNPAID_ORDER_HOLD_MINUTES).toBe(60);
-  expect(UNPAID_ORDER_HOLD_NOTICE).toBe("Unpaid invoice and group orders hold seats for up to 60 minutes. Invoice payment terms do not extend the hold. After it expires, ticket confirmation depends on availability.");
+  expect(UNPAID_ORDER_HOLD_NOTICE).toBe("Unpaid invoice and group orders hold seats for up to 60 minutes. Invoice payment terms do not extend the hold unless the organizer sends the invoice through Stripe; then seats stay held until 7 days after the Stripe due date. After it expires, ticket confirmation depends on availability.");
 });
 it('pages the sweep and scopes every write to one event (#524)', async () => {
   mocks.eventFindMany.mockResolvedValueOnce(Array.from({ length: 100 }, (_, id) => ({ id: `event-${id}` }))).mockResolvedValueOnce([{ id: 'last-event' }]);
