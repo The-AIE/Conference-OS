@@ -418,7 +418,10 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
   const serviceRestartOffset = guide.indexOf(
     "systemctl --user restart conference-os",
   );
-  const restoreOffset = guide.indexOf("pg_restore --exit-on-error");
+  const restoreOffset = guide.indexOf(
+    "pg_restore --exit-on-error",
+    guide.indexOf("## 4. Back up and restore"),
+  );
   assert.notEqual(
     dumpFailureOffset,
     -1,

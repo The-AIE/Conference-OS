@@ -84,9 +84,74 @@ Use the existing-data path only for a fixture database you have verified is disp
 
 Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` before removing its private temporary directory, which also removes both local password files.
 
+## Upgrade and restore a local install
+
+1. Stop the development server with Ctrl-C before changing the checkout or database.
+
+2. Load the local settings, create a private backup directory outside the checkout, and write a custom-format dump:
+
+   ```bash
+   set -a; . ./.env; set +a
+   test -n "$DATABASE_URL" || exit 1
+   install -d -m 700 ../conference-os-local-backup || exit 1
+   pg_dump --format=custom --dbname="$DATABASE_URL" --file=../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
+   ```
+
+3. Fetch and check out the target commit, install its locked dependencies, and load the same local settings:
+
+   ```bash
+   git fetch origin || exit 1
+   git checkout --detach TARGET_COMMIT || exit 1
+   npm ci || exit 1
+   set -a; . ./.env; set +a
+   test -n "$DATABASE_URL" || exit 1
+   ```
+
+   `npm run seed` and `npm run bootstrap` do not load `.env` themselves; the explicit shell export above supplies their settings.
+
+4. Deploy the committed migrations, start the upgraded development server, and verify its commit and the existing demo registration. Run the first three commands in one terminal:
+
+   ```bash
+   npx prisma migrate deploy || exit 1
+   EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
+   SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev
+   ```
+
+   Then run these checks from a second terminal in the same checkout:
+
+   ```bash
+   set -a; . ./.env; set +a
+   EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
+   curl -sS http://127.0.0.1:3111/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
+   test "$(psql --dbname="$DATABASE_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
+   ```
+
+5. Stop the upgraded development server with Ctrl-C, restore the dump into a separate local database, and start the application against that restore on port `3112`:
+
+   ```bash
+   createdb --maintenance-db="$DATABASE_URL" conference_os_restore_test || exit 1
+   LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"
+   test "$(psql --dbname="$LOCAL_RESTORE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test' || exit 1
+   pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
+   SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112
+   ```
+
+   In a second terminal, derive the same restore URL, confirm the running commit and seeded registration, then stop the restore server with Ctrl-C before dropping only the restore database:
+
+   ```bash
+   set -a; . ./.env; set +a
+   EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
+   LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"
+   curl -sS http://127.0.0.1:3112/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
+   test "$(psql --dbname="$LOCAL_RESTORE_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
+   dropdb --maintenance-db="$DATABASE_URL" conference_os_restore_test || exit 1
+   ```
+
+6. The following managed-production section is for a service-managed production installation and does not apply to this local path.
+
 ## 3. Upgrade a self-hosted install
 
-### Upgrade discipline
+### Managed production upgrade discipline
 
 The commands below use Bash and a Linux-specific `systemctl --user` service named `conference-os`; adapt the service-manager commands on other platforms. The unit must read a protected environment file outside the checkout. That file must retain the complete production `DATABASE_URL`, all configured keys, and the other runtime settings. Do not print or paste its contents into logs.
 
