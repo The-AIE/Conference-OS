@@ -141,7 +141,7 @@ export type PartnerOnboardingPorts = {
     }
   ) => Promise<void>;
   findInvite: (id: string) => Promise<(InviteRow & { eventId: string | null }) | null>;
-  bindSponsorClerkUser: (sponsorId: string, clerkUserId: string) => Promise<void>;
+  redeemInvite: (invite: InviteRow, clerkUserId: string) => Promise<boolean>;
   sendExistingUserEmail: (input: {
     inviteId: string;
     to: string;
@@ -359,11 +359,7 @@ export async function redeemPartnerOnboardingInviteWith(
     inviteId: invite.id,
     sponsorId: invite.sponsorId,
   });
-  await ports.bindSponsorClerkUser(invite.sponsorId, input.sessionUserId);
-  await ports.markStatus(invite.id, "REDEEMED", {
-    redeemedAt: now,
-    clerkUserId: input.sessionUserId,
-  });
+  if (!await ports.redeemInvite(invite, input.sessionUserId)) return fail("invite_revoked");
 
   if (invite.clerkInvitationId) {
     await ports.clerk.revokeInvitation(invite.clerkInvitationId);
@@ -535,11 +531,24 @@ export function createPrismaPartnerOnboardingPorts(
         eventId: row.eventSponsor?.eventId ?? null,
       };
     },
-    async bindSponsorClerkUser(sponsorId, clerkUserId) {
-      await prisma.sponsor.updateMany({
-        where: { id: sponsorId, clerkUserId: null },
-        data: { clerkUserId },
-      });
+    async redeemInvite(invite, clerkUserId) {
+      return prisma.$transaction(async (tx) => {
+        const current = await tx.partnerOnboardingInvite.findUnique({
+          where: { id: invite.id }, include: { sponsor: { include: { contacts: true } } },
+        });
+        const now = new Date();
+        if (!current || current.status !== "PENDING" || current.revokedAt || current.completedAt ||
+            current.wizardStep === "complete" || !(current.expiresAt > now) ||
+            current.sponsorId !== invite.sponsorId || current.email !== invite.email ||
+            !emailIsOnSponsorRecord(current.email, current.sponsor, current.sponsor.contacts)) return false;
+        await tx.sponsor.updateMany({
+          where: { id: current.sponsorId, clerkUserId: null }, data: { clerkUserId },
+        });
+        await tx.partnerOnboardingInvite.update({
+          where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId },
+        });
+        return true;
+      }, { isolationLevel: "Serializable" });
     },
     async sendExistingUserEmail(input) {
       const delivery = await sendEmail({
@@ -642,13 +651,13 @@ export async function saveWizardStep(
   });
 }
 
-export async function authorizePartnerLogoUpload(eventId: string, userId: string, email?: string | null) {
+export async function authorizePartnerLogoUpload(eventId: string, userId: string, email: string | null | undefined, role: IdentityActor["role"]) {
   const invites = await prisma.partnerOnboardingInvite.findMany({
     where: { clerkUserId: userId, status: "REDEEMED", eventSponsor: { eventId } },
     select: { id: true },
   });
   for (const invite of invites) {
-    const access = await requireBoundInvite(invite.id, { id: userId, email: email ?? undefined, role: "sponsor" });
+    const access = await requireBoundInvite(invite.id, { id: userId, email: email ?? undefined, role });
     if (access.ok && access.invite.eventSponsor?.eventId === eventId) {
       return { id: invite.id, sponsorId: access.invite.sponsorId };
     }

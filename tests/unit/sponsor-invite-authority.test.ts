@@ -5,15 +5,15 @@
 import type * as ResendModule from "@/lib/resend";
 import type * as LoggerModule from "@/lib/logger";
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: { partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites }, sponsor: { findFirst: m.find, update: m.update } } }));
+const m = vi.hoisted(() => ({ find: vi.fn(), update: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), send: vi.fn(), error: vi.fn(), activity: vi.fn(), invite: vi.fn(), invites: vi.fn(), transaction: vi.fn(), sponsor: vi.fn(), bind: vi.fn(), redeem: vi.fn() }));
+vi.mock("@/lib/db", () => ({ prisma: { $transaction: m.transaction, partnerOnboardingInvite: { findUnique: m.invite, findMany: m.invites, update: m.redeem }, sponsor: { findFirst: m.find, update: m.update, findUnique: m.sponsor, updateMany: m.bind } } }));
 vi.mock("@clerk/backend", () => ({ createClerkClient: () => ({ users: { getUser: m.getUser, updateUser: m.updateUser } }) }));
 vi.mock("@/lib/resend", async (original) => ({ ...await original<typeof ResendModule>(), sendEmail: m.send }));
 vi.mock("@/lib/logger", async (original) => ({ ...await original<typeof LoggerModule>(), createLogger: () => ({ error: m.error }) }));
 vi.mock("@/lib/activity-write-server", () => ({ recordActivity: m.activity }));
 import { sponsorForUser } from "@/lib/services/sponsorship";
 import { createClerkInvitations } from "@/lib/identity/clerk-invitations";
-import { authorizePartnerLogoUpload, createPrismaPartnerOnboardingPorts, issuePartnerOnboardingInviteWith } from "@/lib/partner-onboarding-server";
+import { authorizePartnerLogoUpload, createPrismaPartnerOnboardingPorts, issuePartnerOnboardingInviteWith, redeemPartnerOnboardingInviteWith } from "@/lib/partner-onboarding-server";
 beforeEach(() => vi.clearAllMocks());
 it("contact email alone cannot acquire sponsor portal or disclosure authority", async () => {
   m.find.mockResolvedValueOnce(null).mockResolvedValue({ id: "sponsor", clerkUserId: null, contacts: [{ email: "added@example.com" }] });
@@ -61,14 +61,59 @@ it("issuance errors and durable activity omit identifiers and provider errors", 
   expect(m.activity.mock.calls.map(([input]) => input.summary)).toEqual(["Onboarding invite sent", "Onboarding invite redeemed"]);
 });
 
-it.each(["PENDING", "EXPIRED", "REVOKED", "complete", "removed", "wrong-event", "valid"])("logo upload enforces the grant: %s", async (state) => {
+it.each(["PENDING", "EXPIRED", "REVOKED", "complete", "removed", "wrong-event", "valid", "attendee", "speaker", "reviewer", "promoter", "checkin"])("logo upload enforces the grant: %s", async (state) => {
   m.invites.mockResolvedValue([{ id: "invite" }]);
   m.invite.mockResolvedValue({ id: "invite", status: ["PENDING", "EXPIRED", "REVOKED"].includes(state) ? state : "REDEEMED", clerkUserId: "actor", email: "ada@example.com", expiresAt: new Date("2099-01-01"), wizardStep: state, sponsorId: "sponsor", eventSponsorId: "es",
     sponsor: { id: "sponsor", contactEmail: state === "removed" ? "new@example.com" : "ada@example.com", contacts: [] }, eventSponsor: { id: "es", sponsorId: "sponsor", eventId: state === "wrong-event" ? "other" : "event" } });
-  expect(await authorizePartnerLogoUpload("event", "actor", "ada@example.com")).toEqual(state === "valid" ? { id: "invite", sponsorId: "sponsor" } : null);
+  expect(await authorizePartnerLogoUpload("event", "actor", "ada@example.com", ["attendee", "speaker", "reviewer", "promoter", "checkin"].includes(state) ? state : "sponsor")).toEqual(state === "valid" ? { id: "invite", sponsorId: "sponsor" } : null);
 });
 
 it("a skipped or failed delivery is not reported as a sent invitation", async () => {
   m.send.mockResolvedValue({ success: false });
   await expect(createPrismaPartnerOnboardingPorts().sendExistingUserEmail({ inviteId: "invite", to: "ada@example.com", companyName: "Partner", eventName: null, signInUrl: "https://example.invalid/redeem" })).rejects.toThrow("Onboarding email unavailable");
+});
+
+it.each(["valid", "removed", "revoked", "expired", "completed", "write-failure"])("redemption revalidates and commits atomically after provider work: %s", async (state) => {
+  let committed = {
+    sponsor: { id: "sponsor", companyName: "Partner", contactEmail: "ada@example.com", contacts: [{ email: "ada@example.com" }], clerkUserId: null as string | null },
+    invite: { id: "invite", sponsorId: "sponsor", email: "ada@example.com", status: "PENDING", clerkUserId: null as string | null, expiresAt: new Date("2099-01-01"), revokedAt: null, completedAt: null, wizardStep: "profile" },
+  };
+  let inTransaction = false;
+  let bindingWritten = false;
+  m.invite.mockImplementation(async () => { expect(inTransaction).toBe(false); return structuredClone(committed.invite); });
+  m.sponsor.mockImplementation(async () => { expect(inTransaction).toBe(false); return structuredClone(committed.sponsor); });
+  m.bind.mockImplementation(async ({ data }) => { Object.assign(committed.sponsor, data); return { count: 1 }; });
+  m.redeem.mockImplementation(async ({ data }) => { if (state === "write-failure") throw new Error("write failed"); Object.assign(committed.invite, data); });
+  m.transaction.mockImplementation(async (run, options) => {
+    expect(options).toEqual({ isolationLevel: "Serializable" });
+    const staged = structuredClone(committed);
+    inTransaction = true;
+    try {
+      const result = await run({
+        partnerOnboardingInvite: { findUnique: async () => ({ ...staged.invite, sponsor: staged.sponsor }), update: async ({ data }: { data: object }) => { if (state === "write-failure") throw new Error("write failed"); Object.assign(staged.invite, data); } },
+        sponsor: { updateMany: async ({ data }: { data: object }) => { bindingWritten = true; Object.assign(staged.sponsor, data); return { count: 1 }; } },
+      });
+      committed = staged;
+      return result;
+    } finally { inTransaction = false; }
+  });
+  const ports = createPrismaPartnerOnboardingPorts({ clerk: { ensureSponsorRole: async () => {
+    expect(inTransaction).toBe(false);
+    await Promise.resolve(); // Contact removal commits while the provider call is pending.
+    if (state === "removed") committed.sponsor.contacts = [{ email: "replacement@example.com" }];
+    if (state === "revoked") committed.invite.status = "REVOKED";
+    if (state === "expired") committed.invite.expiresAt = new Date(0);
+    if (state === "completed") committed.invite.wizardStep = "complete";
+  } } as never });
+  const result = await redeemPartnerOnboardingInviteWith(ports, { inviteId: "invite", sessionUserId: "actor", sessionEmail: "ada@example.com", ticketPresented: false, role: "sponsor" }).catch((error) => { expect(state).toBe("write-failure"); expect(error.message).toBe("write failed"); return { ok: false }; });
+  expect(result.ok).toBe(state === "valid");
+  expect(committed.sponsor.clerkUserId).toBe(state === "valid" ? "actor" : null);
+  expect(committed.invite.clerkUserId).toBe(state === "valid" ? "actor" : null);
+  expect(committed.invite.status).toBe(state === "valid" ? "REDEEMED" : state === "revoked" ? "REVOKED" : "PENDING");
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+  expect(bindingWritten).toBe(state === "valid" || state === "write-failure");
+  expect(m.bind).not.toHaveBeenCalled();
+  expect(m.redeem).not.toHaveBeenCalled();
+  m.find.mockImplementation(async ({ where }) => committed.sponsor.clerkUserId === where.clerkUserId ? committed.sponsor : null);
+  expect(Boolean(await sponsorForUser("actor", "ada@example.com"))).toBe(state === "valid");
 });

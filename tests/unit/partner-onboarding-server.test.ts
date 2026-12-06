@@ -162,7 +162,10 @@ function memoryPorts(opts?: {
       const row = invites.find((i) => i.id === id);
       return row ? { ...row, eventId: "evt_1" } : null;
     },
-    async bindSponsorClerkUser() {},
+    async redeemInvite(invite, clerkUserId) {
+      await ports.markStatus(invite.id, "REDEEMED", { redeemedAt: now, clerkUserId });
+      return true;
+    },
     async sendExistingUserEmail(input) {
       emails.push({ to: input.to, signInUrl: input.signInUrl });
     },

@@ -187,7 +187,8 @@ describe('eventImage UploadThing route (#1099)', () => {
       expect(mocks.authorizePartnerLogoUpload).toHaveBeenCalledWith(
         EVENT.id,
         'user_sponsor_1',
-        'ada@partner.test'
+        'ada@partner.test',
+        'sponsor'
       );
     });
 
