@@ -95,7 +95,9 @@ email, search for the person and use **Make admin** on the right row.
 - **Delete someone from Users & roles.** Choose **Delete** under their name and
   confirm. This removes their site admin, MCP access, and every event role that
   gives them access, including an invitation addressed to their verified
-  email when theirs is the only account that has verified it. Event roles are checked again when you confirm, so a role someone
+  email when theirs is the only account that has verified it. MCP access is
+  always turned off, even if it showed as off, so the message says "MCP access
+  is off" rather than that there was nothing to remove. Event roles are checked again when you confirm, so a role someone
   added after the page loaded is removed too. A role addressed to their email
   but linked to a different account is left in place, and so is an
   invitation to an address more than one account has verified, or one Delete

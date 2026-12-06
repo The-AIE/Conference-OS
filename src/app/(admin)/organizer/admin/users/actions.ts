@@ -623,6 +623,12 @@ export async function deletePersonAccessAction(input: {
   // Whether this request wrote, or may have written, anything: caches are
   // dropped then, and "Nothing was changed" is said only when it didn't.
   let wrote = false;
+  // The MCP clear wrote, but MCP read as off before it. A grant landing in
+  // between was cleared too, so the clear is reported as the state now
+  // rather than as nothing removed.
+  let mcpCleared = false;
+  const mcpOffNote = (completed: string[]) =>
+    mcpCleared && !completed.includes("MCP access") ? " MCP access is off." : "";
   const stopped = (what: string, error: string, completed: string[] = done, note = ""): UsersAndRolesResult => {
     if (wrote || done.length > 0) afterWrite(touchedPaths);
     const reason = /[.!?]$/.test(error.trim()) ? error.trim() : `${error.trim()}.`;
@@ -632,7 +638,9 @@ export async function deletePersonAccessAction(input: {
     // Roles already set aside (another account's, or an address Delete
     // couldn't confirm) are listed too, apart from the failed one, so the
     // operator knows they are still there.
-    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already}${leftInPlaceNote(found, who)} Try again.`);
+    return failure(
+      `Couldn't remove ${what} for ${who}: ${reason}${note}${already}${mcpOffNote(completed)}${leftInPlaceNote(found, who)} Try again.`
+    );
   };
   const unknownNote = (what: string) => ` Whether ${what} was removed is unknown; check their access.`;
 
@@ -661,7 +669,8 @@ export async function deletePersonAccessAction(input: {
       return stopped("MCP access", result.error, done, unknown ? unknownNote("MCP access") : "");
     }
     wrote = true;
-    // Always written, so always audited; reported only if it read as on.
+    // Always written, so always audited; listed as removed if it read as on,
+    // and reported as off otherwise.
     await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
       mcpAdmin: false,
       previousMcpAdmin: result.previousMcpAdmin === true,
@@ -671,6 +680,8 @@ export async function deletePersonAccessAction(input: {
     if (result.previousMcpAdmin) {
       mcpRevoked = true;
       done.push("MCP access");
+    } else {
+      mcpCleared = true;
     }
     // The MCP call returns the account's current metadata. A site-admin grant
     // that landed after our read shows here; stop rather than report a
@@ -780,9 +791,12 @@ export async function deletePersonAccessAction(input: {
   afterWrite(touchedPaths);
   const leftNote = leftInPlaceNote(found, who);
   if (done.length === 0) {
-    // The MCP clear always writes, so don't claim the access was already off.
-    const mcp = account ? " MCP access is off." : "";
-    return { success: true, message: `${who} had no access left to remove.${mcp}${leftNote}` };
+    // An account's MCP clear always writes, and may have removed a grant
+    // made after the read, so it never says there was no access to remove.
+    const message = mcpCleared
+      ? `MCP access is off for ${who}, and no other access was left to remove.`
+      : `${who} had no access left to remove.`;
+    return { success: true, message: `${message}${leftNote}` };
   }
 
   const parts: string[] = [];
@@ -791,7 +805,7 @@ export async function deletePersonAccessAction(input: {
   if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
   return {
     success: true,
-    message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}). Their sign-in account was not deleted.${leftNote}`,
+    message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}).${mcpOffNote(done)} Their sign-in account was not deleted.${leftNote}`,
   };
 }
 

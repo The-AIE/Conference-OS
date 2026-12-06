@@ -1285,7 +1285,7 @@ describe("delete a person from Users & roles", () => {
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED", "MCP_ADMIN_DISABLED"]);
   });
 
-  it("audits the MCP clear but doesn't report MCP access for an account whose flag read as off", async () => {
+  it("audits the MCP clear but doesn't list MCP access as removed for an account whose flag read as off", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
     mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
 
@@ -1294,8 +1294,12 @@ describe("delete a person from Users & roles", () => {
       confirmed: true,
     });
 
-    expect(result).toMatchObject({ success: true });
-    expect(result.success && result.message).not.toMatch(/MCP access/);
+    // The clear is reported as the state now, never as an MCP grant removed.
+    expect(result).toEqual({
+      success: true,
+      message:
+        "Deleted Bob from Users & roles (removed 1 event role). MCP access is off. Their sign-in account was not deleted.",
+    });
     expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED", "EVENT_MEMBER_REMOVED"]);
     expect(mocks.auditCreate.mock.calls[0][0].data.diff).toMatchObject({ previousMcpAdmin: false });
@@ -1862,7 +1866,7 @@ describe("delete a person from Users & roles", () => {
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
     expect(result).toMatchObject({ success: true });
-    expect(result.success && result.message).toMatch(/had no access left to remove/);
+    expect(result.success && result.message).toMatch(/MCP access is off for Bob, and no other access was left to remove/);
     expect(result.success && result.message).toMatch(/Left in place: the Event evt_example_conf role/);
     expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
   });
@@ -1991,8 +1995,50 @@ describe("delete a person from Users & roles", () => {
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
-    expect(result).toEqual({ success: true, message: "Bob had no access left to remove. MCP access is off." });
+    expect(result).toEqual({
+      success: true,
+      message: "MCP access is off for Bob, and no other access was left to remove.",
+    });
+    expect(result.success && result.message).not.toMatch(/no access left to remove/);
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
+  });
+
+  it("keeps 'no access left to remove' for an invitation-only row, where nothing is cleared", async () => {
+    mocks.listActiveAccessMemberships.mockResolvedValue([]);
+
+    const result = await actions.deletePersonAccessAction({ emails: ["bob@example.com"], confirmed: true });
+
+    expect(result).toEqual({ success: true, message: "bob@example.com had no access left to remove." });
+    expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
+  });
+
+  it("reports MCP access as off beside what it removed when the clear wrote but MCP read as off", async () => {
+    mocks.getAccessAccount.mockImplementation(async (id: string) =>
+      id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: "admin", mcpAdmin: false }
+    );
+    mocks.listActiveAccessMemberships.mockResolvedValue([]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toEqual({
+      success: true,
+      message:
+        "Deleted Bob from Users & roles (removed site admin). MCP access is off. Their sign-in account was not deleted.",
+    });
+  });
+
+  it("reports MCP access as off when a later step stops, since the clear already wrote", async () => {
+    mocks.getAccessAccount.mockImplementation(async (id: string) =>
+      id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: "admin", mcpAdmin: false }
+    );
+    mocks.memberUpdateMany.mockRejectedValue(new Error("db down"));
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    const error = result.success === false ? result.error : "";
+    expect(error).toMatch(/Already removed: site admin\. MCP access is off\./);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED", "MCP_ADMIN_DISABLED"]);
   });
 
   it("treats a role another admin removed mid-delete as gone and carries on with the rest", async () => {
