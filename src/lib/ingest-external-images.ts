@@ -22,7 +22,6 @@ import { fileURLToPath } from 'node:url';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { verifyKey } from '@uploadthing/shared';
 import * as Micro from 'effect/Micro';
-import { Agent, Dispatcher1Wrapper } from 'undici';
 import { UTApi, UTFile } from 'uploadthing/server';
 import { overriddenByDisposableStamp } from '@/lib/disposable-database-stamp';
 import { isProductionDatabaseHost } from '@/lib/database-url';
@@ -31,6 +30,7 @@ import {
   isAllowedEventImageContentType,
 } from '@/lib/event-image-upload';
 import { createLogger } from '@/lib/logger';
+import { Agent, Dispatcher1Wrapper } from '@/lib/ingest-undici';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import {
   PROJECT_ATTACHMENT_MAX_BYTES,

@@ -14,7 +14,9 @@
  */
 
 import http from 'node:http';
+import { execFile } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createPinnedDispatcher,
@@ -55,4 +57,33 @@ describe('createPinnedDispatcher with the runtime global fetch', () => {
       await dispatcher.close();
     }
   });
+});
+
+describe('ingest import in an isolated Node process', () => {
+  it.each(['proxy', 'no-prior', 'unprotected-control'])(
+    'preserves the process egress boundary: %s',
+    async (mode) => {
+      const closedProxy = http.createServer();
+      await new Promise<void>((resolve) => closedProxy.listen(0, '127.0.0.1', resolve));
+      const proxyPort = (closedProxy.address() as AddressInfo).port;
+      await new Promise<void>((resolve) => closedProxy.close(() => resolve()));
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        '--import', 'tsx', 'tests/fixtures/ingest-dispatcher-process.mjs', mode,
+      ], {
+        // Do not inherit credentials, proxy bypasses, or Node preload hooks.
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: 'test',
+          ...(mode === 'no-prior' ? {} : { NODE_USE_ENV_PROXY: '1' }),
+          HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+          HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+          NO_PROXY: '',
+        },
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      expect(stdout.trim()).toBe(`passed: ${mode}`);
+    },
+    25_000,
+  );
 });
