@@ -785,7 +785,7 @@ describe("site admin revocation guards", () => {
       error:
         "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
     });
-    expect(auditActions()).toEqual([]);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKE_UNCONFIRMED"]);
     expect(claimTable.row?.status).toBe("CLAIMED");
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
@@ -825,7 +825,13 @@ describe("site admin revocation guards", () => {
       error:
         "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
     });
-    expect(auditActions()).toEqual([]);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKE_UNCONFIRMED"]);
+    expect(mocks.auditCreate.mock.calls[0][0].data).toMatchObject({
+      actorId: "user_admin",
+      entityId: "user_bob",
+      diff: { outcome: "unknown" },
+    });
+    expect(mocks.auditCreate.mock.calls[0][0].data.diff).not.toHaveProperty("role");
     // The write may have landed, so cached access is dropped, and the lease
     // stays held so no other revocation can race a late write.
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
@@ -2770,6 +2776,16 @@ describe("delete a person from Users & roles", () => {
     expect(error).not.toMatch(/Nothing was changed|clerk 503/);
     expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+    // Audited as unconfirmed, with who attempted it and from where, never as a revocation.
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditCreate.mock.calls[0][0].data).toEqual({
+      actorType: "HUMAN",
+      actorId: "user_admin",
+      action: "SITE_ADMIN_REVOKE_UNCONFIRMED",
+      entityType: "clerk_user",
+      entityId: "user_bob",
+      diff: { outcome: "unknown", source: "delete-person" },
+    });
   });
 
   it("runs the site-admin gate before reading or changing anything", async () => {

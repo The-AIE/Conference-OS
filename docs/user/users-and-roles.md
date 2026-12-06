@@ -84,9 +84,11 @@ email, search for the person and use **Make admin** on the right row.
   the same moment, the first goes through and the second changes nothing and
   says so, so the site keeps a site admin. If the identity provider doesn't
   confirm a revoke, the page checks the account again. If it still can't
-  tell, the message asks you to check the person's site admin status, and
-  other site admin removals are paused for up to 15 minutes to give a late
-  change time to land. The pause doesn't rule out a change that lands even
+  tell, the message asks you to check the person's site admin status, the
+  audit log records the attempt as unconfirmed (who tried it, and on whom),
+  and other site admin removals are paused for up to 15 minutes to give a
+  late change time to land. If the identity provider refuses a revoke because
+  it is busy, nothing changed: try again in a minute. The pause doesn't rule out a change that lands even
   later; see the known limits below.
 - **Turn MCP access on or off.** Use the **On/Off** switch in the MCP column.
   The change takes effect immediately and does not affect normal sign-in.

@@ -344,7 +344,9 @@ export async function setSiteAdminAction(input: {
 
 /**
  * Clear site admin, one revocation at a time so two admins revoking each other
- * can't leave none, and audit only a real revocation.
+ * can't leave none. A real revocation is audited as SITE_ADMIN_REVOKED; a
+ * write whose outcome is unknown as SITE_ADMIN_REVOKE_UNCONFIRMED, which
+ * records who attempted it without claiming the role changed.
  */
 async function revokeSiteAdminWithAudit(
   actor: SiteAdminActor,
@@ -353,7 +355,12 @@ async function revokeSiteAdminWithAudit(
 ): Promise<{ ok: true; account: AccessAccount; revoked: boolean } | { ok: false; error: string; unknown: boolean }> {
   const result = await revokeSiteAdminSerialized({ actorId: actor.actorId, userId });
   if (!result.ok) {
-    if (result.outcome === "unknown") afterWrite(); // the write may have landed
+    if (result.outcome === "unknown") {
+      await writeAudit(actor, "SITE_ADMIN_REVOKE_UNCONFIRMED", "clerk_user", userId, {
+        outcome: "unknown", ...extraDiff,
+      });
+      afterWrite(); // the write may have landed
+    }
     return { ok: false, error: result.error, unknown: result.outcome === "unknown" };
   }
   const revoked = result.previousRole === SITE_ADMIN_ROLE;
