@@ -509,8 +509,8 @@ test("the local rehearsal authenticates from initialization onward", async () =>
   );
   assert.match(
     guide,
-    /printf '127\.0\.0\.1:55432:postgres:conference_os:%s\\n'[^\n]*\n\s*printf '127\.0\.0\.1:55432:conference_os_local:conference_os:%s\\n'/,
-    "the password file must authenticate both maintenance and target databases narrowly",
+    /printf '127\.0\.0\.1:55432:\*:conference_os:%s\\n'/,
+    "the password file must authenticate maintenance and restore databases",
   );
   assert.match(
     guide,
@@ -544,9 +544,12 @@ test("the local upgrade fails closed before database operations", async () => {
   );
   assert.match(
     guide,
-    /conference_os_restore_test:conference_os:%s\\n'[\s\S]*## Upgrade and restore a local install/,
+    /127\.0\.0\.1:55432:\*:conference_os:%s\\n'[\s\S]*## Upgrade and restore a local install/,
     "the protected password file must authenticate the restore database before the upgrade",
   );
+  assert.ok(procedure.includes("git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1"));
+  assert.ok(procedure.includes("An existing cluster needs the same `*` database entry in its local password file."));
+  assert.ok(procedure.includes("npx next dev -p 3112 --hostname 127.0.0.1"));
   assert.match(procedure, /Restore database already exists; inspect it or run the recovery block before retrying/);
   assert.doesNotMatch(
     procedure,

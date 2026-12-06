@@ -27,9 +27,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
    install -m 600 /dev/null "$LOCAL_PGPASSFILE"
    LOCAL_PG_PASSWORD="$(openssl rand -hex 32)"
    printf '%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PG_PASSWORD_FILE"
-   printf '127.0.0.1:55432:postgres:conference_os:%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PGPASSFILE"
-   printf '127.0.0.1:55432:conference_os_local:conference_os:%s\n' "$LOCAL_PG_PASSWORD" >> "$LOCAL_PGPASSFILE"
-   printf '127.0.0.1:55432:conference_os_restore_test:conference_os:%s\n' "$LOCAL_PG_PASSWORD" >> "$LOCAL_PGPASSFILE"
+   printf '127.0.0.1:55432:*:conference_os:%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PGPASSFILE"
    initdb -D "$LOCAL_PG_DIR/data" -A scram-sha-256 --pwfile="$LOCAL_PG_PASSWORD_FILE" --username=conference_os
    export PGPASSFILE="$LOCAL_PGPASSFILE"
    LOCAL_DATABASE_URL="postgresql://conference_os:${LOCAL_PG_PASSWORD}@127.0.0.1:55432/conference_os_local"
@@ -107,7 +105,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 3. Preserve Next.js's generated `AGENTS.md` update, fetch and check out the target commit, install its locked dependencies, and load the same local settings:
 
    ```bash
-   git stash push -m "local upgrade generated AGENTS.md" -- AGENTS.md || exit 1
+   git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1
    git fetch origin || exit 1
    git checkout --detach TARGET_COMMIT || exit 1
    npm ci || exit 1
@@ -147,6 +145,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 
 5. Stop the upgraded development server with Ctrl-C, restore the dump into a separate local database, and start the application against that restore on port `3112`:
 
+   An existing cluster needs the same `*` database entry in its local password file.
+
    ```bash
    unset DATABASE_URL
    set -a
@@ -161,7 +161,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"
    test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test' || exit 1
    pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
-   SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112
+   SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1
    ```
 
    In a second terminal, confirm the running commit and restored registration while port `3112` is live:
