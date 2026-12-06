@@ -29,6 +29,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
    printf '%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PG_PASSWORD_FILE"
    printf '127.0.0.1:55432:postgres:conference_os:%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PGPASSFILE"
    printf '127.0.0.1:55432:conference_os_local:conference_os:%s\n' "$LOCAL_PG_PASSWORD" >> "$LOCAL_PGPASSFILE"
+   printf '127.0.0.1:55432:conference_os_restore_test:conference_os:%s\n' "$LOCAL_PG_PASSWORD" >> "$LOCAL_PGPASSFILE"
    initdb -D "$LOCAL_PG_DIR/data" -A scram-sha-256 --pwfile="$LOCAL_PG_PASSWORD_FILE" --username=conference_os
    export PGPASSFILE="$LOCAL_PGPASSFILE"
    LOCAL_DATABASE_URL="postgresql://conference_os:${LOCAL_PG_PASSWORD}@127.0.0.1:55432/conference_os_local"
@@ -91,7 +92,11 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 2. Load the local settings, create a private backup directory outside the checkout, and write a custom-format dump:
 
    ```bash
-   set -a; . ./.env; set +a
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
@@ -106,8 +111,11 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    git fetch origin || exit 1
    git checkout --detach TARGET_COMMIT || exit 1
    npm ci || exit 1
-   set -a; . ./.env; set +a
-   test -n "$DATABASE_URL" || exit 1
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   test -n "${DATABASE_URL:-}" || exit 1
    ```
 
    `npm run seed` and `npm run bootstrap` do not load `.env` themselves; the explicit shell export above supplies their settings.
@@ -124,17 +132,31 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    Then run these checks from a second terminal in the same checkout:
 
    ```bash
-   set -a; . ./.env; set +a
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
    test -r "$PGPASSFILE" || exit 1
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
-   curl -sS http://127.0.0.1:3111/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
+   STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3111/api/status)" || exit 1
+   printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
    test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
    ```
 
 5. Stop the upgraded development server with Ctrl-C, restore the dump into a separate local database, and start the application against that restore on port `3112`:
 
    ```bash
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   test -n "${DATABASE_URL:-}" || exit 1
+   LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
+   LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
+   test -r "$PGPASSFILE" || exit 1
+   if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = 'conference_os_restore_test';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi
    createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
    LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"
    test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test' || exit 1
@@ -145,19 +167,31 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    In a second terminal, confirm the running commit and restored registration while port `3112` is live:
 
    ```bash
-   set -a; . ./.env; set +a
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"
    test -r "$PGPASSFILE" || exit 1
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
-   curl -sS http://127.0.0.1:3112/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
+   STATUS_JSON="$(curl --fail --silent --show-error http://127.0.0.1:3112/api/status)" || exit 1
+   printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
    test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
    ```
 
-   After both checks succeed, return to the restore-server terminal and stop it with Ctrl-C. Wait for that command to exit, then run this cleanup block in the second terminal. It first confirms port `3112` is closed and then drops exactly the disposable restore database:
+   After both checks succeed, return to the restore-server terminal and stop it with Ctrl-C. Wait for that command to exit, then run this cleanup block in the second terminal. It first confirms port `3112` is closed and then drops exactly the disposable restore database. After a failed restore, inspect the partial restore and use this same recovery block before retrying step 5; it never drops `conference_os_local`:
 
    ```bash
    node --input-type=module -e 'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));' || exit 1
+   unset DATABASE_URL
+   set -a
+   . ./.env || { set +a; exit 1; }
+   set +a
+   test -n "${DATABASE_URL:-}" || exit 1
    LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"
+   test -r "$PGPASSFILE" || exit 1
+   test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_local' || exit 1
    dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1
    ```
 
