@@ -2,7 +2,7 @@
 
 ConferenceOS is a self-hosted application for teams that run conferences. It gives the people choosing talks, selling tickets and working the door one place to run the event. Attendees get a public site with the program, speakers and registration. One installation can host several events for the same organization.
 
-[Watch the 69-second tour](public/help/media/1.0/conferenceos-demo.mp4?raw=1) · [Try the read-only organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Install locally](#install-locally) · [Run your first conference](docs/user/first-conference.md)
+[Watch the 69-second tour](public/help/media/1.0/conferenceos-demo.mp4?raw=1) · [Try the read-only organizer demo](https://dev.conferenceos.io/demo-preview?event=ai-space-jam) · [Install locally](#install-locally) · [Run your first conference](docs/user/first-conference.md)
 
 ## Why ConferenceOS exists
 
@@ -37,7 +37,7 @@ The recording uses fictional AI Space Jam data in read-only Demo Mode. It follow
 
 | If you want to… | Start here |
 | --- | --- |
-| Evaluate the product | [Visit the project demo](https://dev.conferenceos.io/) or [preview the organizer workspace](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) for fictional AI Space Jam. Choose **Continue to read-only demo** or [see the same event as an attendee](https://demo.conferenceos.io/events/ai-space-jam). |
+| Evaluate the product | [Visit the project demo](https://dev.conferenceos.io/) or [preview the organizer workspace](https://dev.conferenceos.io/demo-preview?event=ai-space-jam) for fictional AI Space Jam. Choose **Continue to read-only demo** or [see the same event as an attendee](https://dev.conferenceos.io/events/ai-space-jam). |
 | Set up a conference | Follow the [first conference walkthrough](docs/user/first-conference.md), then use the [organizer handbook](docs/user/organizer.md) as a reference. |
 | Find a guide for your role | The [user handbook](docs/user/README.md) links to guides for reviewers, speakers, attendees, sponsors, staff, volunteers and promoters. |
 | Install or upgrade an instance | [Start a local installation](#install-locally). For a shared installation, use the [self-hosting guide](docs/user/self-hosting.md) and [deployment runbook](docs/DEPLOYMENT.md). |
@@ -50,7 +50,7 @@ Organizers can run the event in the web console. A compatible assistant connects
 
 ## Install locally
 
-Use Git, the current Node.js 22.x patch release with its bundled npm, and PostgreSQL 16 with its command-line tools. This path starts with an empty local database and ends with the public site running on your machine. It requires no hosted service account. To explore a populated event right away, open the [AI Space Jam sample](https://demo.conferenceos.io/events/ai-space-jam).
+Use Git, the current Node.js 22.x patch release with its bundled npm, and PostgreSQL 16 with its command-line tools. This path starts with an empty local database and ends with the public site running on your machine. It requires no hosted service account. To explore a populated event right away, open the [AI Space Jam sample](https://dev.conferenceos.io/events/ai-space-jam).
 
 **1. Get the code and install the locked dependencies.**
 
@@ -67,11 +67,12 @@ createuser --pwprompt conferenceos_dev
 createdb --owner=conferenceos_dev conferenceos_local
 ```
 
-In the repository root, create a private `.env` file with these two lines. Replace `YOUR_LOCAL_PASSWORD` with the password you chose, URL-encoding any reserved characters. The example assumes PostgreSQL listens on its default local port. The [environment reference](.env.example) lists the optional integrations.
+In the repository root, create a private `.env` file with these three lines. Replace `YOUR_LOCAL_PASSWORD` with the password you chose, URL-encoding any reserved characters. The example assumes PostgreSQL listens on its default local port and uses the repository's fictional database-safety inventory. The [environment reference](.env.example) lists the optional integrations.
 
 ```dotenv
 DATABASE_URL="postgresql://conferenceos_dev:YOUR_LOCAL_PASSWORD@127.0.0.1:5432/conferenceos_local"
 NEXT_PUBLIC_APP_URL="http://localhost:3111"
+CONFERENCEOS_DATABASE_IDENTIFIERS='{"orgId":"org-example-00000000","canonicalProductionProject":"example-prod-1234","canonicalPreviewProject":"example-preview-1234","pinnedProject":"example-pinned-1234","demoProductionProject":"example-demo-1234","demoPreviewProject":"example-demo-preview-1234","canonicalProductionEndpoint":"ep-example-prod","pinnedProductionEndpoint":"ep-example-pinned","demoProductionEndpoint":"ep-example-demo","canonicalProductionName":"example-production"}'
 ```
 
 **3. Apply the schema, check the database and start the app.** Confirm the target is your new local database before running the migrations.
