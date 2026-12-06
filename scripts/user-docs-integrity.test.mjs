@@ -4,9 +4,11 @@
  */
 
 import assert from "node:assert/strict";
-import { access, readFile, readdir } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 
 import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
@@ -230,7 +232,7 @@ test("the screenshot manifest is complete and matches the image directory", asyn
   }
 });
 
-test("the self-hosting rehearsal pins database identity and operator safety", async () => {
+test("the self-hosting rehearsal pins database identity and operator safety", async (t) => {
   const guide = await readFile(
     path.join(userDocsRoot, "self-hosting.md"),
     "utf8",
@@ -302,14 +304,21 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "the Prisma child must not receive the raw libpq URL",
   );
 
+  const caDirectory = await mkdtemp(path.join(tmpdir(), "cos-user-docs-tls-"));
+  t.after(() => rm(caDirectory, { recursive: true, force: true }));
+  const caPath = path.join(caDirectory, "production-ca.pem");
+  await writeFile(caPath, rootCertificates[0]);
+  const protectedProductionUrl = new URL(
+    "postgresql://operator:password@database.example/conference_os",
+  );
+  protectedProductionUrl.searchParams.set("sslmode", "verify-full");
+  protectedProductionUrl.searchParams.set("sslrootcert", caPath);
   const translatedPrismaUrl = new URL(
-    prismaDatabaseUrl(
-      "postgresql://operator:password@database.example/conference_os?sslmode=verify-full&sslrootcert=%2Fetc%2Fconference-os%2Fproduction-ca.pem",
-    ),
+    prismaDatabaseUrl(protectedProductionUrl.toString()),
   );
   assert.equal(translatedPrismaUrl.searchParams.get("sslmode"), "require");
   assert.equal(translatedPrismaUrl.searchParams.get("sslaccept"), "strict");
-  assert.equal(translatedPrismaUrl.searchParams.get("sslcert"), "/etc/conference-os/production-ca.pem");
+  assert.equal(translatedPrismaUrl.searchParams.get("sslcert"), caPath);
   assert.notEqual(translatedPrismaUrl.searchParams.get("sslmode"), "verify-full");
 
   const restoreServerCommand = guide.match(

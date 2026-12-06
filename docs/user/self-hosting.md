@@ -116,14 +116,18 @@ The shared maintenance policy serves the migration ledger, rehearsal rollback, D
    EXPECTED_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')"
    ```
 
-5. Run the repository's migration-ledger preflight, then deploy committed migrations to the same complete protected URL:
+5. Run the repository's migration-ledger preflight, then translate that same complete protected URL through the repository's Prisma maintenance policy before deploying committed migrations:
 
    ```bash
    DATABASE_URL="$PRODUCTION_DATABASE_URL" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);'
-   DATABASE_URL="$PRODUCTION_DATABASE_URL" npx prisma migrate deploy
+   PRISMA_DATABASE_URL="$(
+     DATABASE_URL="$PRODUCTION_DATABASE_URL" node --input-type=module -e 'import { prismaDatabaseUrl } from "./scripts/lib/maintenance-database-policy.mjs"; process.stdout.write(prismaDatabaseUrl(process.env.DATABASE_URL));'
+   )"
+   DATABASE_URL="$PRISMA_DATABASE_URL" npx prisma migrate deploy
+   unset PRISMA_DATABASE_URL
    ```
 
-   The preflight safely reconciles the two historical volunteer migration directory names before Prisma decides what is pending. Do not replace this sequence with `prisma db push`.
+   The preflight safely reconciles the two historical volunteer migration directory names before Prisma decides what is pending. The policy preserves strict certificate and hostname verification for Prisma by translating libpq's `sslmode=verify-full` and private CA setting to Prisma's required `sslmode=require`, `sslaccept=strict`, and `sslcert` parameters. The complete URLs remain in environment or shell variables rather than command arguments or output. Do not pass the raw production URL to the Prisma child, and do not replace this sequence with `prisma db push`.
 
 6. Build with the same database selection:
 
@@ -168,14 +172,14 @@ Use a separate database and an isolated foreground port. Do not edit `.env`, `.e
    test "$(psql --dbname="$RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')" = "$SOURCE_EVENT_COUNT"
    ```
 
-3. Prove the isolated port is unused, then start a foreground verification server explicitly bound to the restore URL:
+3. Prove the isolated port is unused, then start a foreground verification server on IPv4 loopback with the restore database selection:
 
    ```bash
    ! curl --silent --fail --max-time 2 http://127.0.0.1:3101/api/status
-   env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL="$RESTORE_DATABASE_URL" SOURCE_COMMIT="$EXPECTED_COMMIT" npm start -- -p 3101
+   env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL="$RESTORE_DATABASE_URL" SOURCE_COMMIT="$EXPECTED_COMMIT" npm start -- -p 3101 --hostname 127.0.0.1
    ```
 
-   Shell `DATABASE_URL` overrides every Next.js environment file. Run the next checks in another terminal that has the same non-secret `EXPECTED_COMMIT`; the first terminal remains attached to the isolated server.
+   `--hostname 127.0.0.1` prevents the restored-data server from listening on non-loopback interfaces. Shell `DATABASE_URL` overrides every Next.js environment file. Run the next checks in another terminal that has the same non-secret `EXPECTED_COMMIT`; the first terminal remains attached to the isolated server.
 
 4. Check commit metadata and a public event known to exist in the backup:
 
