@@ -63,8 +63,13 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
       await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED' } });
       return { alreadyPaid: false, error: ticketSoldOut ? `"${registration.ticketType.name}" is sold out` : 'This event has reached its total capacity' };
     }
+    // Local settlement must consume each reacquired discount use before checking the next seat.
+    if (!stripePaymentId) await tx.registration.update({
+      where: { id: registration.id },
+      data: { status: 'CONFIRMED', inventoryExpiresAt: null },
+    });
   }
-  for (const registration of registrations) {
+  if (stripePaymentId) for (const registration of registrations) {
     await tx.registration.update({
       where: { id: registration.id },
       data: { status: 'CONFIRMED', inventoryExpiresAt: null, ...(stripePaymentId ? { stripePaymentId } : {}) },

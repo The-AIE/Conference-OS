@@ -66,6 +66,26 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       audit: await db.auditLog.findMany({ where: { entityId: { in: [order.id, order.invoice!.id, ...order.registrations.map(r => r.id)] } }, orderBy: { id: 'asc' } }) });
     return { db, event, order, send, deliver, snapshot };
   }
+  it.each(['expired', 'cancelled'] as const)('local invoice reacquires %s discount uses sequentially and rolls back on the limit', async kind => {
+    const f = await fixture();
+    await f.db.event.update({ where: { id: f.event.id }, data: { totalCapacity: 3 } });
+    await f.db.ticketType.update({ where: { id: f.event.ticketTypes[0].id }, data: { quantity: 3 } });
+    const discount = await f.db.discountCode.create({ data: { eventId: f.event.id, code: randomUUID(), discountPercent: 10, maxUses: 2 } });
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: {
+      discountCodeId: discount.id, status: kind === 'cancelled' ? 'CANCELLED' : 'PENDING', inventoryExpiresAt: now,
+    } });
+    const external = await f.db.registration.create({ data: {
+      eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, discountCodeId: discount.id,
+      firstName: 'External', lastName: 'Buyer', email: 'test@example.com', status: 'CONFIRMED',
+    } });
+    const before = await f.snapshot();
+    const result = await markInvoicePaid(f.order.invoice!.id, f.event.id);
+    expect(await f.db.registration.count({ where: { discountCodeId: discount.id, ...occupyingInventoryWhere({}, now) } })).toBe(1);
+    expect(result).toEqual({ error: 'This discount code has reached its usage limit' });
+    expect(await f.snapshot()).toEqual(before);
+    expect(await f.db.registration.findUnique({ where: { id: external.id } })).toEqual(external);
+    for (const group of Object.values(seam.stripe)) for (const call of Object.values(group as object)) if (vi.isMockFunction(call)) expect(call).not.toHaveBeenCalled();
+  });
   it('payment on day 35 confirms held seats and stores PaymentIntent; paid replay is a no-op', async () => {
     const f = await fixture(); expect(await f.send()).toHaveProperty('data');
     vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000));
