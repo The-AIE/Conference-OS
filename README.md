@@ -80,7 +80,7 @@ CONFERENCEOS_DATABASE_IDENTIFIERS='{"orgId":"org-example-00000000","canonicalPro
 ```sh
 npx prisma migrate deploy
 node --env-file=.env --import tsx scripts/bootstrap.ts
-npm run dev -- --hostname 127.0.0.1
+SOURCE_COMMIT="$(git rev-parse HEAD)" npm run dev -- --hostname 127.0.0.1
 ```
 
 The bootstrap check should print **Database reachable** and **Schema present (0 events)** on a fresh install. Open [the local homepage](http://localhost:3111). In a second terminal, `curl -fsS http://localhost:3111/api/health` should return `{"ok":true,"status":"healthy"}`.

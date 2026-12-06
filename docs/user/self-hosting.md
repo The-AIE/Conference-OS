@@ -18,7 +18,13 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
    Keep this shell open for the remaining local steps. Never move the password-authenticated cluster into the repository or commit it.
 
-3. Generate a credential without displaying it, protect both password files before populating them, and require SCRAM authentication from initialization onward:
+3. Debian and Ubuntu may install PostgreSQL server programs outside `PATH`. Add the directory reported by the installed client tools before running `initdb`:
+
+   ```bash
+   export PATH="$(pg_config --bindir):$PATH"
+   ```
+
+   Generate a credential without displaying it, protect both password files before populating them, and require SCRAM authentication from initialization onward:
 
    ```bash
    LOCAL_PG_PASSWORD_FILE="$LOCAL_PG_DIR/initdb-password"
@@ -42,7 +48,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
 6. `cp .env.example .env`
 
-7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Set `PGPASSFILE="ABSOLUTE_PATH_TO_LOCAL_PGPASSFILE"` to the protected file created in step 3 so every maintenance terminal can authenticate without putting the password in client arguments. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. Do not display the password while transferring it, and never commit `.env`.
+7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Set `PGPASSFILE="ABSOLUTE_PATH_TO_LOCAL_PGPASSFILE"` to the protected file created in step 3 so every maintenance terminal can authenticate without putting the password in client arguments. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. For an account-free installation, blank the copied fictional values for `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, and `RESEND_API_KEY`. Do not display the password while transferring it, and never commit `.env`.
 
 8. `unset DATABASE_URL && npx prisma migrate deploy`
 
