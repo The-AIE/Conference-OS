@@ -189,7 +189,6 @@ export async function sendEmail({
     if (result.error) {
       log.error('Resend rejected email delivery', undefined, {
         code: 'ERR_EMAIL_002',
-        providerError: result.error.name,
       });
       return {
         success: false as const,
@@ -198,8 +197,8 @@ export async function sendEmail({
       };
     }
     return { success: true as const, data: result.data };
-  } catch (error) {
-    log.error('Failed to send email', error, { code: 'ERR_EMAIL_002' });
+  } catch {
+    log.error('Failed to send email', undefined, { code: 'ERR_EMAIL_002' });
     return {
       success: false as const,
       error: ERROR_CODES.ERR_EMAIL_002.message,

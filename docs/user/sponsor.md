@@ -102,3 +102,9 @@ not upload attendee exports to unapproved AI or advertising systems.
 Contact the organizer for missing benefits, an incorrect level or payment
 state, booth inventory, pass allocation, or portal access. Do not request
 sitewide organizer access or attempt to reuse another sponsor's URL.
+
+### Onboarding access
+
+An onboarding link works only for the account that redeemed it, while its email remains a current sponsor contact. The link expires after 24 hours and stops working when onboarding is completed or the organizer revokes it. Removing or replacing a sponsor contact revokes that contact's usable onboarding links. Ask the organizer for a new invitation if needed.
+
+Removing a linked contact also clears its stored portal account binding. Adding a contact does not grant sponsor portal or attendee export access. Portal access requires an explicitly linked account whose email remains on the sponsor contact record.

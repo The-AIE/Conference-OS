@@ -11,6 +11,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
@@ -1307,38 +1308,16 @@ export async function removeSponsorFromEvent(eventId: string, eventSponsorId: st
 
 /**
  * Not event-scoped: Sponsor is a company record shared across events, and linking a Clerk account
- * must work before the caller has chosen an event. Grant portal access through a linked account, a
- * matching contact email that can establish the link, or organizer authorization checked by the
- * caller.
+ * must work before the caller has chosen an event. Require an explicit persisted account binding
+ * and a current contact email; contact creation alone never grants portal or disclosure access.
  */
 export async function sponsorForUser(clerkUserId: string, email?: string | null) {
-  let sponsor = await prisma.sponsor.findFirst({
+  if (!clerkUserId || !email) return null;
+  const sponsor = await prisma.sponsor.findFirst({
     where: { clerkUserId },
     include: { contacts: true },
   });
-  if (!sponsor && email) {
-    sponsor = await prisma.sponsor.findFirst({
-      where: {
-        OR: [
-          { contactEmail: { equals: email, mode: "insensitive" } },
-          {
-            contacts: {
-              some: { email: { equals: email, mode: "insensitive" } },
-            },
-          },
-        ],
-      },
-      include: { contacts: true },
-    });
-    if (sponsor && !sponsor.clerkUserId) {
-      sponsor = await prisma.sponsor.update({
-        where: { id: sponsor.id },
-        data: { clerkUserId },
-        include: { contacts: true },
-      });
-    }
-  }
-  return sponsor;
+  return sponsor && emailIsOnSponsorRecord(email, sponsor, sponsor.contacts) ? sponsor : null;
 }
 
 // Issue sponsor comp-ticket allotments and claim links through the restricted sponsor flow.
