@@ -19,9 +19,12 @@ export const metadata = {
  * Provide a check-in event picker for CHECKIN staff, administrators, and demo staff previews
  * without opening the general organizer workspace.
  */
-export default async function CheckinIndexPage() {
+export default async function CheckinIndexPage({ searchParams }: { searchParams?: Promise<{ notAssigned?: string }> } = {}) {
   const access = await requireCheckinAdminOrDemoSession('/checkin');
   const demoOnly = access.mode === 'demo';
+  if ((await searchParams)?.notAssigned === '1') {
+    return <main className="p-8"><h1>Not assigned to this event</h1><p>Ask an organizer to assign your user ID to this event.</p><Link href="/checkin">All events</Link></main>;
+  }
 
   // Upcoming + recent events only — kiosk should not dump the full catalog.
   // Demo preview lists demoMode events regardless of the narrow window so

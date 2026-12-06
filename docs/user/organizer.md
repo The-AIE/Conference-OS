@@ -231,6 +231,17 @@ acceptance history. A saved program also blocks deleting the event. Do not
 delete profiles or waiver evidence to remove an event.
 
 Give onsite staff the narrow `checkin` role when they need only `/checkin`.
+A global administrator must also open the event’s **Check-in** page and use
+**Check-in staff assignments** to assign the staff member’s immutable user ID
+from the identity provider. Enter the same ID and choose **Revoke** to remove
+access for that event. Email addresses are not assignment identifiers.
+After upgrading, existing install-wide check-in staff must be assigned per
+event; otherwise they receive “Not assigned to this event”.
+
+Check-in assignments and their actor IDs are retained as access-control audit
+configuration during subject erasure and are excluded from subject export.
+Revoke check-in access explicitly using the event’s assignment control.
+
 Test QR scanning and manual lookup, document exception handling, and keep an
 organizer available for payment, inventory, transfer, badge, and identity
 questions. See the [staff guide](./staff.md) and

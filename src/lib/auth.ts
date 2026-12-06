@@ -197,13 +197,35 @@ export async function requireAdmin() {
  * Allow check-in staff and admins only for check-in pages and mutations. This gate does not confer
  * general organizer access.
  */
-export async function requireCheckinOrAdmin(returnPath?: string) {
+export async function requireCheckinOrAdmin(returnPath?: string, eventId?: string) {
   const result = await requireOkIdentity(returnPath);
   const userRole = actorFromResolution(result)?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
     redirect("/unauthorized");
   }
+  if (eventId !== undefined && !(await hasCheckinAssignment(result, eventId))) {
+    redirect("/checkin?notAssigned=1");
+  }
   return result.subject;
+}
+
+async function hasCheckinAssignment(result: IdentityResolution, eventId: string) {
+  const actor = actorFromResolution(result);
+  if (actor?.role === "admin") return true;
+  if (!actor || actor.role !== "checkin" || !eventId) return false;
+  try {
+    const { prisma } = await import("@/lib/db");
+    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true } });
+    if (!event) return false;
+    const assignment = await prisma.eventCheckinAssignment.findUnique({
+      where: { eventId_userId: { eventId: event.id, userId: actor.id } },
+      select: { active: true },
+    });
+    return assignment?.active === true;
+  } catch {
+    // Database errors can contain identity parameters; never propagate those details.
+    throw new Error("Unable to verify check-in assignment");
+  }
 }
 
 /**
@@ -379,12 +401,18 @@ async function requireOkIdentityApi(): Promise<
   return { error: null, result };
 }
 
-export async function requireCheckinOrAdminApi(): Promise<NextResponse | null> {
+export async function requireCheckinOrAdminApi(eventId?: string): Promise<NextResponse | null> {
   const gate = await requireOkIdentityApi();
   if (gate.error) return gate.error;
   const userRole = actorFromResolution(gate.result)?.role;
   if (userRole !== "checkin" && userRole !== "admin") {
     return errorResponse("ERR_AUTH_002");
+  }
+  if (eventId !== undefined && !(await hasCheckinAssignment(gate.result, eventId))) {
+    return errorResponse("ERR_AUTH_002", {
+      message: "Not assigned to this event",
+      extra: { success: false, message: "Not assigned to this event" },
+    });
   }
   return null;
 }

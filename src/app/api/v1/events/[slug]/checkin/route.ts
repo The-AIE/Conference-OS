@@ -131,6 +131,10 @@ export async function POST(
         { status: 404 }
       );
     }
+    if (authorization.kind === 'organizer') {
+      const authError = await requireCheckinOrAdminApi(event.id);
+      if (authError) return authError;
+    }
     if (!apiKeyCanAccessEvent(authorization, event.id)) {
       return NextResponse.json(
         { success: false, message: 'API key is not authorized for this event' },

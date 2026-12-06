@@ -149,7 +149,7 @@ describe('organizer check-in wrapper source (#363)', () => {
     expect(fns.map((fn) => fn.name)).toEqual([...WRAPPER_NAMES]);
     for (const fn of fns) {
       const statement = firstAwaitStatement(functionBody(fn.body)).trim();
-      expect(statement, fn.name).toBe('await requireCheckinOrAdmin()');
+      expect(statement, fn.name).toBe('await requireCheckinOrAdmin(undefined, eventId ?? "")');
     }
   });
 });

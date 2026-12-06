@@ -294,6 +294,9 @@ describe("checkRegistryCompleteness", () => {
       ["ApiKey", "createdBy", "credential"],
       ["McpOAuthAuthorizationCode", "clerkUserId", "credential"],
       ["EventMember", "userId", "credential"],
+      ["EventCheckinAssignment", "userId", "credential"],
+      ["EventCheckinAssignment", "createdBy", "immutable"],
+      ["EventCheckinAssignment", "revokedBy", "immutable"],
       ["Sponsor", "clerkUserId", "credential"],
       ["PartnerOnboardingInvite", "clerkUserId", "credential"],
       ["AuditLog", "actorId", "immutable"],
@@ -346,4 +349,11 @@ describe("checkRegistryCompleteness", () => {
       JSON_FIELD_CLASSIFICATION["SupportSavedView.filtersJson"]?.classification,
     ).toBe("identity-bearing");
   });
+});
+
+// A unique check-in credential must not relax the guard for other credentials.
+it("requires collision handling for other unique credentials", () => {
+  const mutated = schemaText.replace(/(model EventMember \{[\s\S]*?\n\s+userId\s+String\??)/, "$1 @unique");
+  expect(mutated).not.toBe(schemaText);
+  expect(checkRegistryCompleteness(mutated)).toContain("EventMember.userId is part of a unique key but policy is credential; expected unique-collapse");
 });

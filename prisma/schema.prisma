@@ -5698,3 +5698,17 @@ model DisposableDatabaseStamp {
   stampedBy String?
   createdAt DateTime @default(now())
 }
+
+// Current check-in grant; identity is never changed by assignment/revocation.
+model EventCheckinAssignment {
+  id        String   @id @default(cuid())
+  eventId   String
+  userId    String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  createdBy String
+  revokedAt DateTime?
+  revokedBy String?
+
+  @@unique([eventId, userId])
+}

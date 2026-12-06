@@ -162,14 +162,14 @@ export const ERASE_MODELS = [
   'VolunteerProfile',
   'VolunteerBenefitGrant',
 ] as const;
-
 export const LEDGER_MODELS = ['DataSubjectRequest'] as const;
-
 /**
  * Real limits of this erasure. The schema test requires this list to stay
  * non-empty and each entry to say what is not erased.
  */
+const CHECKIN_ASSIGNMENT_RETENTION = 'CONFIG: Event check-in assignments retain immutable staff and organizer actor IDs as access-control and audit configuration. Subject erasure and export leave these grants unchanged; organizers revoke access explicitly.';
 export const KNOWN_LIMITS = [
+  CHECKIN_ASSIGNMENT_RETENTION,
   'Export reads use one RepeatableRead database snapshot with a 60-second timeout, so ownership checks and dependent rows describe the same point in time. Concurrent erasure confirmations for the same email compete for a unique keyed claim. Terminal states release it; a retry retires claims idle for more than 15 minutes as FAILED with an audit receipt before proceeding. Already-existing requests with older plaintext subjects are checked too. Older app versions do not populate the claim: pause erasure and export entry points and drain old invocations before rollout or rollback; mixed-version concurrency is not protected.',
   'Sponsor is a linked/multi-person row — #421. It is a company record: clerkUserId binds the first onboarding invite redeemer, who may differ from the embedded contact. Sponsor is neither erased nor exported.',
   'Clerk accounts and copies held by Stripe, Beehiiv, Resend, or any other processor outside this database are not erased.',
@@ -195,12 +195,11 @@ export const KNOWN_LIMITS = [
   'Free-text and JSON phone matching preserves compact ASCII + and %2B/%2b country-prefix boundaries unless preceded by ASCII token glue. Run-level foreign-number protection requires an ASCII + or %2B/%2b directly attached to an all-ASCII first digit group. Spaced pluses, full-width ＋ and mixed-width calling-code groups cannot suppress a following subject span. Unsupported codes and four-or-more-digit first groups cannot hide a subject span that the original ASCII matcher erases. Ambiguous short groups such as + 2 and + 12 cannot hide a following subject span. Spaced pluses do not gain protection from preceding whitespace, punctuation, symbols, private-use characters, letters, marks or controls (including BOM). Full-width digits, hyphens, periods and parentheses, Unicode hyphen, en dash and minus sign are recognized in free text and JSON; whole-column lookup still uses ASCII digits. ASCII spans retain their original boundaries beside full-width digits and every recognized Unicode separator. Unicode punctuation joins complete digit groups without discarding intervening full-width groups: subject 1234567 leaves ５５５－123－4567 and ５５５．123．4567 unchanged. Original ASCII matches remain eligible across width transitions and Unicode punctuation: subject 1234567 turns +44 ５５５ 123 4567 into +44 ５５５ [redacted]. Foreign-number protection is evaluated once per candidate within its tokenizer view and cannot suppress a match in the original ASCII view. A following ASCII subject remains eligible even after a supported, unsupported, short, zero, or four-or-more-digit prefix. A glued full-width plus keeps subject digits eligible after ASCII token glue, including full-width subject digits. Foreign-prefix protection ends at raw digit 15 within each view; candidates ending after it still use the existing boundary rules. Longer all-full-width groups remain intact. Subject 5551234567 leaves +44 555 123 4567 and %2B44 555 123 4567 unchanged, including after a line break; spaced plus prefixes do not protect the local span. Spaced prefixes remain outside replacement spans: + 1 555 123 4567 becomes + [redacted]. A spaced plus attached to any non-whitespace text does not suppress a following subject phone. Line breaks do not join a prefix to its digits or join digit groups, avoiding combinations across unrelated lines; review multiline values separately. Such a group blocks subsequent starts only while its digits through the candidate end total at most 15; beyond that, whitespace or parentheses permit subsequent starts. Leading 00 is canonicalized within a tested span but never blocks subsequent starts. Erasure recall takes priority: subject 5551234567 redacts the local span in 0044 555 123 4567 but leaves +44 555 123 4567 unchanged. NANP leading 1 is the exception: +1 555 123 4567, +15551234567, 1-555-123-4567, 1 555 123 4567, 1 (555) 123-4567, and %2B15551234567 all match subject 5551234567; subject +15551234567 or %2B15551234567 also matches 555-123-4567, while bare subject 15551234567 does not. A literal (0) group directly after an explicit country-code group is optional for matching: both the international sequence without that zero and the literal sequence including it can match. Thus +44 (0) 20 7946 0958 matches 442079460958 or 4402079460958, including spaced or full-width plus forms. Whole-column phone lookup compares canonical digits with only the same NANP leading-1 equivalence. Whole-column phone lookup does not recognize extensions: 555-123-4567x2 does not match subject 5551234567. In free text and JSON only, numeric attached x/ext phone extensions accept ASCII and full-width digits and are redacted with the base number: 555-123-4567x２ becomes [redacted]. Spaced extensions are not consumed: 555-123-4567 x5551234567 becomes [redacted] x5551234567 and retains the second copy. Free text cannot distinguish an extension from an identically shaped product code: SKU 1234567x2 is redacted for subject phone 1234567. Full-width letters bound ASCII subject spans but remain token glue around folded full-width digit spans, preserving full-width alphanumeric identifiers. Full-width extension letters are not consumed. ASCII token boundaries, including hash and underscore, remain unchanged.',
   'Ordinary AuditLog and DomainEvent rows require an exact actorId match. Ordinary staff logs remain unchanged when only entityId or payload mentions the subject. Allowlisted data_subject process receipts are the exception: matching subject emails in receipt fields are discovered and rewritten even when the actor is staff. Tracked in https://github.com/The-AIE/Conference-OS/issues/421.',
 ] as const;
-
 function linkedRow(because: string): string {
   return `linked/multi-person row — #421. ${because}`;
 }
-
 export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
+  EventCheckinAssignment: CHECKIN_ASSIGNMENT_RETENTION,
   PageView: linkedRow('Browser-scoped telemetry can span multiple people on a shared device. A registration attributionVisitorId does not establish exclusive ownership; erasure and export leave the telemetry unchanged.'),
   TicketInvoice: 'LINKED: invoice sequence and issue metadata belong to retained financial evidence. Its accessToken is a bearer capability retained with that shared invoice, so existing invoice links remain usable after subject erasure. A ticket order can contain different purchaser and billing parties; its relation alone does not establish single-person ownership, and rotating the capability would revoke access for those other parties. The token is excluded from subject export.',
   WebhookSubscription: 'CONFIG: eventNames lists subscribed domain-event types, not personal names; the endpoint and signing secret configure shared delivery and are excluded from subject erasure and export.',
@@ -320,9 +319,9 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
     'One inbound row names both the sender and the recipient, so erasure and export leave the row unchanged.',
   ),
 };
-
 /** Field-level decisions for token detection; new fields do not inherit these exceptions. */
 export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
+  "EventCheckinAssignment.userId": CHECKIN_ASSIGNMENT_RETENTION,
   'Broadcast.emailSent': 'CONFIG: Aggregate email delivery count for the broadcast, with no individual recipient identity.',
   'Broadcast.smsSent': 'CONFIG: Aggregate SMS delivery count for the broadcast, with no individual recipient identity.',
   'SponsorTier.emailMailings': 'CONFIG: Number of promotional mailings included in a sponsorship tier, not recipient contact data.',
@@ -384,10 +383,11 @@ export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
   'Session.speakerLinkedin': 'OWNED: The verified primary speaker owns this social profile within a LINKED session; the column policy clears and exports it without touching shared program content.',
   'SupportCaseMessage.resendEmailId': 'LINKED: This provider message identifier belongs to a shared support conversation, not a mailbox address; it is retained with the message and excluded from subject export.',
 };
-
-
 /** Retained person references and broad-detector false positives, classified per column. */
 export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
+  "EventCheckinAssignment.userId": CHECKIN_ASSIGNMENT_RETENTION,
+  "EventCheckinAssignment.createdBy": CHECKIN_ASSIGNMENT_RETENTION,
+  "EventCheckinAssignment.revokedBy": CHECKIN_ASSIGNMENT_RETENTION,
   'Registration.ticketOrderId': 'OWNED/retained-link: registration keeps its purchase association; the order can include a different billing party and is not an identity anchor.',
   'GroupOrder.ticketOrderId': 'OWNED/retained-link: group purchase retains its payment order association for accounting; the relation does not expand person ownership.',
   'TicketInvoice.ticketOrderId': PII_EXEMPTIONS.TicketInvoice!,
