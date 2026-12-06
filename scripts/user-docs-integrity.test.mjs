@@ -4,10 +4,14 @@
  */
 
 import assert from "node:assert/strict";
-import { access, readFile, readdir } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
+
+import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -226,4 +230,383 @@ test("the screenshot manifest is complete and matches the image directory", asyn
       new RegExp(`public/help/images/1\\.0/${image.replace(".", "\\.")}`),
     );
   }
+});
+
+test("the self-hosting rehearsal pins database identity and operator safety", async (t) => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+
+  const requiredClaims = [
+    "Production baseline is PostgreSQL 16; PostgreSQL 15+ is supported only for local development.",
+    "only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution.",
+    "Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.",
+    'CONFERENCEOS_DATABASE_IDENTIFIERS="$(tr -d \'\\n\' < config/database-identifiers.example.json)" DATABASE_URL="$LOCAL_DATABASE_URL" npm run seed:demo',
+    "The normal stamp path requires no rows in the counted event, registration, ticket-order, virtual-registration, or CRM-contact tables; use it while the disposable database is new and empty.",
+    "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable",
+    "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --status",
+    "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --remove",
+    "Use the existing-data path only for a fixture database you have verified is disposable.",
+    "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --existing-data --confirm-target DISPOSABLE_DATABASE_HOST",
+    "A restored, branched, or otherwise copied stamp does not count when its connection target differs.",
+    "Stamping refuses protected or known production hosts, `VERCEL_ENV=production`, and ambiguous connection targets; a stamp cannot override those refusals.",
+    "The implemented success line is exactly `Clerk import boundary: PASS`.",
+    "../runbooks/rate-limiting.md#trusted-client-ip",
+    "include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`",
+    "The complete application URL includes the exact database path and percent-encoded username and password",
+    "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from \"./scripts/migration-ledger-renames.mjs\"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);'",
+    "systemctl --user restart conference-os",
+    "VERCEL_GIT_COMMIT_SHA takes precedence over SOURCE_COMMIT",
+    "does not prove which database the service uses",
+    "SOURCE_EVENT_COUNT=",
+    "dropdb --maintenance-db=\"$PRODUCTION_LIBPQ_URL\" conference_os_restore_test",
+    "Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file.",
+    "SECRETS_ENCRYPTION_KEY",
+    "COMM_PREFERENCE_TOKEN_SECRET",
+    "TEST_MODE_SECRET",
+  ];
+
+  for (const claim of requiredClaims) {
+    assert.ok(guide.includes(claim), `self-hosting guide must pin: ${claim}`);
+  }
+
+  const npmCiOffset = guide.indexOf("npm ci");
+  const prismaDeployOffset = guide.indexOf("npx prisma migrate deploy");
+  assert.notEqual(npmCiOffset, -1, "the self-hosting guide must include npm ci");
+  assert.notEqual(
+    prismaDeployOffset,
+    -1,
+    "the self-hosting guide must include Prisma migration deployment",
+  );
+  assert.ok(
+    npmCiOffset < prismaDeployOffset,
+    "locked dependencies must be installed before Prisma runs",
+  );
+
+  const migrationProcedure = guide.match(
+    /5\. Run the repository's migration-ledger preflight[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+  assert.ok(migrationProcedure, "the production migration procedure must exist");
+  assert.match(
+    migrationProcedure,
+    /PRISMA_DATABASE_URL="\$\(\n\s+DATABASE_URL="\$PRODUCTION_DATABASE_URL" node --input-type=module -e 'import \{ prismaDatabaseUrl \} from "\.\/scripts\/lib\/maintenance-database-policy\.mjs"; process\.stdout\.write\(prismaDatabaseUrl\(process\.env\.DATABASE_URL\)\);'\n\s*\)"/,
+    "the migration procedure must derive Prisma's URL with the maintenance policy",
+  );
+  assert.match(
+    migrationProcedure,
+    /DATABASE_URL="\$PRISMA_DATABASE_URL" npx prisma migrate deploy/,
+    "the Prisma child must receive only the maintenance-policy URL",
+  );
+  assert.doesNotMatch(
+    migrationProcedure,
+    /DATABASE_URL="\$PRODUCTION_DATABASE_URL" npx prisma migrate deploy/,
+    "the Prisma child must not receive the raw libpq URL",
+  );
+
+  const caDirectory = await mkdtemp(path.join(tmpdir(), "cos-user-docs-tls-"));
+  t.after(() => rm(caDirectory, { recursive: true, force: true }));
+  const caPath = path.join(caDirectory, "production-ca.pem");
+  await writeFile(caPath, rootCertificates[0]);
+  const protectedProductionUrl = new URL(
+    "postgresql://operator:password@database.example/conference_os",
+  );
+  protectedProductionUrl.searchParams.set("sslmode", "verify-full");
+  protectedProductionUrl.searchParams.set("sslrootcert", caPath);
+  const translatedPrismaUrl = new URL(
+    prismaDatabaseUrl(protectedProductionUrl.toString()),
+  );
+  assert.equal(translatedPrismaUrl.searchParams.get("sslmode"), "require");
+  assert.equal(translatedPrismaUrl.searchParams.get("sslaccept"), "strict");
+  assert.equal(translatedPrismaUrl.searchParams.get("sslcert"), caPath);
+  assert.notEqual(translatedPrismaUrl.searchParams.get("sslmode"), "verify-full");
+
+  const restoreServerCommand = guide.match(
+    /3\. Prove the isolated port is unused[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+  assert.ok(restoreServerCommand, "the restored-data server procedure must exist");
+  assert.match(
+    restoreServerCommand,
+    /npm start -- -p 3101 --hostname 127\.0\.0\.1/,
+    "the restored-data server must listen only on IPv4 loopback",
+  );
+
+  const serviceStopOffset = guide.indexOf(
+    "systemctl --user stop conference-os",
+  );
+  const sourceCountOffset = guide.indexOf('SOURCE_EVENT_COUNT="$(psql');
+  const dumpOffset = guide.indexOf("pg_dump -Fc");
+  const archiveProtectionOffset = guide.indexOf(
+    'chmod 700 "$UPGRADE_BACKUP_DIR"',
+  );
+  assert.notEqual(serviceStopOffset, -1, "the upgrade must stop its writer");
+  assert.notEqual(sourceCountOffset, -1, "the upgrade must archive a source count");
+  assert.notEqual(dumpOffset, -1, "the upgrade must create a PostgreSQL dump");
+  assert.notEqual(
+    archiveProtectionOffset,
+    -1,
+    "the backup directory must be private before archive creation",
+  );
+  assert.ok(
+    serviceStopOffset < sourceCountOffset && sourceCountOffset < dumpOffset,
+    "the writer must stop before the archived count and dump are captured",
+  );
+  assert.ok(
+    archiveProtectionOffset < dumpOffset,
+    "archive permissions must be restrictive before pg_dump creates the file",
+  );
+
+  const upgradeDisciplineOffset = guide.indexOf("## 3. Upgrade a self-hosted install");
+  const passwordFileProtectionOffset = guide.indexOf(
+    'install -m 600 /dev/null "$PGPASSFILE"',
+    upgradeDisciplineOffset,
+  );
+  const passwordFileExportOffset = guide.indexOf(
+    "export PGPASSFILE",
+    upgradeDisciplineOffset,
+  );
+  const firstStandaloneClientOffset = guide.indexOf(
+    'psql --dbname="$PRODUCTION_LIBPQ_URL"',
+    upgradeDisciplineOffset,
+  );
+  assert.notEqual(
+    passwordFileProtectionOffset,
+    -1,
+    "the libpq password file must be created with restrictive permissions",
+  );
+  assert.notEqual(
+    passwordFileExportOffset,
+    -1,
+    "standalone PostgreSQL clients must be directed to the protected password file",
+  );
+  assert.notEqual(
+    firstStandaloneClientOffset,
+    -1,
+    "standalone PostgreSQL clients must use a password-free connection URL",
+  );
+  assert.ok(
+    passwordFileProtectionOffset < passwordFileExportOffset &&
+      passwordFileExportOffset < firstStandaloneClientOffset,
+    "the protected password file must be active before any standalone client runs",
+  );
+  assert.doesNotMatch(
+    guide,
+    /(?:psql|pg_dump|createdb|pg_restore|dropdb)[^\n]*(?:PRODUCTION|RESTORE)_DATABASE_URL/,
+    "standalone PostgreSQL client argv must not contain a complete URL with a password",
+  );
+  for (const command of [
+    'psql --dbname="$PRODUCTION_LIBPQ_URL"',
+    'pg_dump -Fc --dbname="$PRODUCTION_LIBPQ_URL"',
+    'createdb --maintenance-db="$PRODUCTION_LIBPQ_URL"',
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$RESTORE_LIBPQ_URL"',
+    'dropdb --maintenance-db="$PRODUCTION_LIBPQ_URL"',
+  ]) {
+    assert.ok(
+      guide.includes(command),
+      `standalone PostgreSQL client must use protected libpq auth: ${command}`,
+    );
+  }
+
+  const dumpFailureOffset = guide.indexOf('rm -f -- "$UPGRADE_BACKUP"');
+  const checkoutOffset = guide.indexOf("git checkout --detach RELEASE_TAG_OR_COMMIT");
+  const upgradeNpmCiOffset = guide.indexOf("npm ci", dumpOffset);
+  const upgradePrismaDeployOffset = guide.indexOf(
+    "npx prisma migrate deploy",
+    dumpOffset,
+  );
+  const buildOffset = guide.indexOf("npm run build", dumpOffset);
+  const serviceRestartOffset = guide.indexOf(
+    "systemctl --user restart conference-os",
+  );
+  const restoreOffset = guide.indexOf("pg_restore --exit-on-error");
+  assert.notEqual(
+    dumpFailureOffset,
+    -1,
+    "a failed dump must remove its partial archive and terminate the procedure",
+  );
+  assert.ok(
+    dumpOffset < dumpFailureOffset,
+    "pg_dump must be directly guarded by the documented failure boundary",
+  );
+  for (const [name, offset] of [
+    ["release checkout", checkoutOffset],
+    ["dependency installation", upgradeNpmCiOffset],
+    ["migration", upgradePrismaDeployOffset],
+    ["build", buildOffset],
+    ["service restart", serviceRestartOffset],
+    ["restore", restoreOffset],
+  ]) {
+    assert.notEqual(offset, -1, `the self-hosting guide must include ${name}`);
+    assert.ok(dumpFailureOffset < offset, `dump success must precede ${name}`);
+  }
+
+  const restoreValidationOffset = guide.indexOf(
+    'psql --dbname="$RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT count(*) FROM "Event";\'',
+  );
+  const restoreServerOffset = guide.indexOf(
+    'env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL="$RESTORE_DATABASE_URL"',
+  );
+  assert.notEqual(
+    restoreOffset,
+    -1,
+    "the restore must stop on its first PostgreSQL restore error",
+  );
+  assert.notEqual(
+    restoreValidationOffset,
+    -1,
+    "the restored source count must be validated through the password-free URL",
+  );
+  assert.notEqual(
+    restoreServerOffset,
+    -1,
+    "the isolated verification server command must remain documented",
+  );
+  assert.ok(
+    restoreOffset < restoreValidationOffset &&
+      restoreValidationOffset < restoreServerOffset,
+    "restore success must precede validation and isolated server startup",
+  );
+  assert.doesNotMatch(
+    guide,
+    /^\d+\. `npm run seed:demo`$/m,
+    "the demo seed must never rely on dotenv loading",
+  );
+  assert.doesNotMatch(
+    guide,
+    /^\d+\. `unset DATABASE_URL`$/m,
+    "unsetting the shell variable does not override Next.js environment files",
+  );
+  assert.doesNotMatch(
+    guide,
+    /clerk-import-boundary: OK/,
+    "the documented auth-boundary output must match the script",
+  );
+});
+
+test("the local rehearsal authenticates from initialization onward", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    guide,
+    /initdb[^\n]*-A\s+trust/,
+    "the disposable cluster must never enable trust authentication",
+  );
+  assert.match(
+    guide,
+    /initdb[^\n]*-A\s+scram-sha-256[^\n]*--pwfile="\$LOCAL_PG_PASSWORD_FILE"/,
+    "initdb must enable password authentication using a protected password file",
+  );
+  assert.match(
+    guide,
+    /install -m 600 \/dev\/null "\$LOCAL_PG_PASSWORD_FILE"/,
+    "the initialization credential file must be private before it is populated",
+  );
+  assert.match(
+    guide,
+    /printf '127\.0\.0\.1:55432:postgres:conference_os:%s\\n'[^\n]*\n\s*printf '127\.0\.0\.1:55432:conference_os_local:conference_os:%s\\n'/,
+    "the password file must authenticate both maintenance and target databases narrowly",
+  );
+  assert.match(
+    guide,
+    /pg_ctl[^\n]*-o "-h 127\.0\.0\.1 -p 55432 -k \\\"\$LOCAL_PG_DIR\\\"" start/,
+    "the unprivileged cluster must place its socket in the private local directory",
+  );
+  assert.match(
+    guide,
+    /DATABASE_URL="postgresql:\/\/conference_os:LOCAL_DATABASE_PASSWORD@127\.0\.0\.1:55432\/conference_os_local"/,
+    "the .env example must authenticate consistently with the local cluster",
+  );
+  assert.doesNotMatch(
+    guide,
+    /(?:initdb|createdb|psql|pg_ctl)[^\n]*\$LOCAL_PG_PASSWORD(?:\s|$)/,
+    "the local database password must not be exposed in a client argument",
+  );
+});
+
+test("the upgrade proves the managed writer is inactive and its listener is absent", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+  const shutdownProcedure = guide.match(
+    /2\. Enter a maintenance window[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+
+  assert.ok(shutdownProcedure, "the managed-service shutdown procedure must exist");
+  assert.match(
+    shutdownProcedure,
+    /systemctl --user stop conference-os \|\| \{[^}]*exit 1; \}[\s\S]*LoadState --value\)" = loaded/,
+    "the stop command must succeed and the named unit must be loaded",
+  );
+  assert.match(
+    shutdownProcedure,
+    /systemctl --user show conference-os --property=ActiveState --value/,
+    "the service manager must report the named unit's state",
+  );
+  assert.match(
+    shutdownProcedure,
+    /test[^\n]*= inactive \|\| \{[^}]*exit 1; \}/,
+    "only an explicit inactive state may pass the service-manager check",
+  );
+  assert.match(
+    shutdownProcedure,
+    /if ss -H -ltn 'sport = :3000' \| grep -q \.; then[\s\S]*?exit 1[\s\S]*?fi/,
+    "a remaining listener on the known local port must abort the upgrade",
+  );
+  assert.doesNotMatch(
+    shutdownProcedure,
+    /!\s*curl/,
+    "a curl failure must not be treated as proof that the writer stopped",
+  );
+});
+
+test("the upgrade backup is one fail-closed identity and dump transaction", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+  const backupProcedure = guide.match(
+    /3\. While all writers remain stopped[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+
+  assert.ok(backupProcedure, "the production backup procedure must exist");
+  assert.match(
+    backupProcedure,
+    /try \{[^\n]*new URL\(process\.env\.PRODUCTION_DATABASE_URL\)[^\n]*\} catch \{ process\.exit\(1\); \}/,
+    "malformed production URLs must fail without exposing the thrown input",
+  );
+  assert.match(
+    backupProcedure,
+    /\{[\s\S]*PRODUCTION_DATABASE_URL[\s\S]*PRODUCTION_LIBPQ_URL[\s\S]*current_database\(\)[\s\S]*SOURCE_EVENT_COUNT="\$\(psql[\s\S]*test -n "\$SOURCE_EVENT_COUNT"[\s\S]*pg_dump -Fc[\s\S]*\} \|\| \{[\s\S]*rm -f -- "\$UPGRADE_BACKUP"[\s\S]*exit 1;[\s\S]*\}/,
+    "identity, count, and dump must share one abort boundary that removes a partial archive",
+  );
+  assert.match(
+    backupProcedure,
+    /pathname: url\.pathname[\s\S]*JSON\.stringify\(target\(applicationUrl\)\) === JSON\.stringify\(target\(libpqUrl\)\)/,
+    "the protected and password-free URLs must select the same exact target",
+  );
+  for (const component of ["protocol", "username", "hostname", "port", "pathname", "searchParams"]) {
+    assert.ok(
+      backupProcedure.includes(component),
+      `URL target comparison must include ${component}`,
+    );
+  }
+  assert.doesNotMatch(
+    backupProcedure,
+    /(?:console\.|process\.(?:stdout|stderr))|echo[^\n]*(?:PRODUCTION_DATABASE_URL|PRODUCTION_LIBPQ_URL)/,
+    "the target comparison must not print either secret-bearing value",
+  );
+  assert.doesNotMatch(
+    backupProcedure,
+    /^test[^\n]*current_database[\s\S]*^SOURCE_EVENT_COUNT=.*\n^test -n[\s\S]*^pg_dump/m,
+    "backup prerequisites must not return to an unguarded interactive sequence",
+  );
+  assert.match(
+    guide,
+    /test "\$\(psql --dbname="\$RESTORE_LIBPQ_URL"[^\n]*current_database\(\);'\)" = 'conference_os_restore_test' \|\| \{[^}]*exit 1; \}/,
+    "restore identity query failure or mismatch must abort before pg_restore",
+  );
 });
