@@ -19,7 +19,7 @@
  *
  * Usage:
  *   npm run neon:restore-drill
- *   node scripts/neon-restore-drill.mjs --keep   # leave drill branch for inspection
+ *   node scripts/neon-restore-drill.mjs --keep   # retain only after successful verification; delete on failure
  *   node scripts/neon-restore-drill.mjs --minutes-ago 15
  *
  * Exit 0 on success, 1 on failure.
@@ -110,6 +110,20 @@ export function assertSafeTarget(opts) {
 export function buildTimestamp(minutesAgo, now = new Date()) {
   const ms = now.getTime() - minutesAgo * 60_000;
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+// neonctl 2.22.0 utils/formats.js: seconds, optional milliseconds, explicit zone.
+// Preserve the literal accepted value; never rebuild an incident restore point.
+export function validateRestorePoint(value, now = new Date()) {
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?([+-]\d{2}:\d{2}|Z)$/.test(value) ||
+      !Number.isFinite(Date.parse(value))) {
+    throw new Error("Restore point must be a neonctl timestamp with seconds and an explicit timezone");
+  }
+  if (Date.parse(value) > now.getTime() - 60_000) {
+    throw new Error("Restore point must be at least one minute in the past");
+  }
+  return value;
 }
 
 export function buildDrillBranchName(now = new Date()) {
@@ -317,7 +331,9 @@ export async function runDrill(opts, deps = {}) {
   assertSafeTarget(opts);
 
   const now = deps.now ?? new Date();
-  const timestampIso = buildTimestamp(opts.minutesAgo, now);
+  const timestampIso = Object.hasOwn(opts, "restorePoint")
+    ? validateRestorePoint(opts.restorePoint, now)
+    : buildTimestamp(opts.minutesAgo, now);
   const name = buildDrillBranchName(now);
 
   const receipt = {
@@ -458,7 +474,41 @@ export async function runDrill(opts, deps = {}) {
   }
 }
 
-export async function main(argv = process.argv.slice(2)) {
+/** Render only the receipt vocabulary; withhold unexpected metadata, never dump it. */
+export function renderReceipt(receipt) {
+  const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  const identifier = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,119}$/;
+  const strings = {
+    startedAt: timestamp, finishedAt: timestamp, restorePoint: timestamp,
+    branchName: /^pitr-drill-\d{8}T\d{6}Z$/, branchId: /^br-[a-zA-Z0-9-]{1,120}$/,
+    projectId: identifier, parent: /^[a-zA-Z0-9-]{1,120}(?:@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2}))?$/,
+    id: /^br-[a-zA-Z0-9-]{1,120}$/, parentId: /^br-[a-zA-Z0-9-]{1,120}$/,
+    branch: /^br-[a-zA-Z0-9-]{1,120}$/, name: identifier,
+    step: /^(?:plan|dry-run|resolved-parent|create|created|create-ready|restored|ready|connect|error|deleted-after-error|deleted|delete-failed|kept)$/,
+    state: /^ready$/, method: /^(?:psql|skipped-no-psql)$/,
+    note: /^(?:no branch create\/delete performed|psql not installed; branch ready is sufficient)$/,
+  };
+  const reject = () => { throw new Error("Receipt withheld: unsafe or oversized data"); };
+  const rendered = JSON.stringify(receipt, (key, value) => {
+    if (key === "" || /^\d+$/.test(key)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return reject();
+      return value;
+    }
+    if (key === "steps") return Array.isArray(value) && value.length <= 30 ? value : reject();
+    if (key === "error") return commandFailure({ message: value });
+    if (value === undefined) return value;
+    if (strings[key] && typeof value === "string" && strings[key].test(value)) return value;
+    if (["dryRun", "ok"].includes(key) && typeof value === "boolean") return value;
+    if (key === "logicalSize" && typeof value === "number" && Number.isFinite(value)) return value;
+    return reject();
+  }, 2);
+  if (typeof rendered !== "string" || rendered.length > 12000) reject();
+  const safe = safeErrorText(rendered, 12000);
+  if (safe !== rendered) reject();
+  return safe;
+}
+
+export async function main(argv = process.argv.slice(2), deps = {}) {
   let opts;
   try {
     opts = parseArgs(argv);
@@ -493,7 +543,7 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
 
   if (!opts.dryRun) {
     try {
-      execFileSync("neonctl", ["--version"], {
+      (deps.execFn ?? execFileSync)("neonctl", ["--version"], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 10_000,
@@ -508,11 +558,11 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
   console.log(`  project: ${opts.projectId}`);
   console.log(`  parent:  ${opts.parent}`);
   console.log(`  point:   ${opts.minutesAgo} minutes ago`);
-  console.log(`  cleanup: ${opts.dryRun ? "n/a (dry-run)" : opts.keep ? "KEEP branch" : "delete branch after"}\n`);
+  console.log(`  cleanup: ${opts.dryRun ? "n/a (dry-run)" : opts.keep ? "retain only after successful verification; delete on failure" : "delete branch after"}\n`);
 
   try {
-    const receipt = await runDrill(opts);
-    console.log(JSON.stringify(receipt, null, 2));
+    const receipt = await runDrill(opts, deps);
+    console.log(renderReceipt(receipt));
     if (opts.dryRun) {
       console.log("\n✓ Dry-run OK — safety gates passed; no Neon mutation performed.");
       console.log("  Re-run without --dry-run to execute the nonprod drill.\n");
@@ -523,7 +573,10 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
     return 0;
   } catch (err) {
     console.error(`\n✗ Drill failed: ${safeErrorText((err).message ?? err)}`);
-    if ((err).stderr) console.error(safeErrorText((err).stderr));
+    if (err.receipt) {
+      try { console.error(renderReceipt(err.receipt)); }
+      catch { console.error("Receipt withheld: unsafe or oversized data"); }
+    }
     console.error("  See docs/runbooks/neon-pitr-restore.md\n");
     return 1;
   }

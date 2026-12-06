@@ -141,7 +141,13 @@ inspection** before rewriting production.
 
 Run from the repository root with Node.js and neonctl 2.22.0. The subshell keeps
 fail-fast settings and failures out of the operator shell. A private receipt file
-is announced before work begins and survives the subshell for cleanup/review.
+is announced after the required private map check and survives the subshell for
+cleanup/review. Set `CONFERENCEOS_DATABASE_IDENTIFIERS` privately before pasting;
+its value is never printed. `RESTORE_POINT` must include seconds and an explicit
+`Z` or `±HH:MM` timezone, with optional three-digit milliseconds, and be at least
+one minute in the past. The exact accepted string is passed to restore and its
+instant (including milliseconds) is verified. Date-only and timezone-less values
+are refused before create. `--minutes-ago` remains the normal drill clock.
 
 ```bash
 (
@@ -149,26 +155,25 @@ set -euo pipefail
 # NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
 : "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the canonical production project id}"
 [[ "$NEON_PROJECT_ID" != example-* ]] || { echo "refusing example- project sentinel" >&2; exit 1; }
-export NEON_PROJECT_ID
+: "${CONFERENCEOS_DATABASE_IDENTIFIERS:?set the private runtime identifier map before running recovery}"
+export CONFERENCEOS_DATABASE_IDENTIFIERS NEON_PROJECT_ID
 export RESTORE_POINT="2026-07-20T18:00:00Z" # replace with the intended incident time
 RECOVERY_RECEIPT="$(mktemp ./neon-recovery.XXXXXX)"
 export RECOVERY_RECEIPT
 echo "Recovery receipt (private; retain even on failure): $RECOVERY_RECEIPT"
 node --input-type=module <<'NODE'
 import { writeFileSync } from "node:fs";
-import { runDrill, safeErrorText } from "./scripts/neon-restore-drill.mjs";
+import { runDrill, renderReceipt, safeErrorText } from "./scripts/neon-restore-drill.mjs";
 const now = new Date();
-const minutesAgo = (now.getTime() - Date.parse(process.env.RESTORE_POINT)) / 60_000;
-if (!Number.isFinite(minutesAgo) || minutesAgo < 1) throw new Error("Restore point must be at least one minute in the past");
 try {
   const receipt = await runDrill({
-    projectId: process.env.NEON_PROJECT_ID, parent: "main", minutesAgo,
+    projectId: process.env.NEON_PROJECT_ID, parent: "main", restorePoint: process.env.RESTORE_POINT,
     allowProdBranch: true, keep: true, skipConnect: true,
   }, { now });
-  writeFileSync(process.env.RECOVERY_RECEIPT, JSON.stringify(receipt, null, 2), { mode: 0o600 });
+  writeFileSync(process.env.RECOVERY_RECEIPT, renderReceipt(receipt), { mode: 0o600 });
   console.log("Disposable child restored and verified; read the private receipt for its id.");
 } catch (error) {
-  if (error.receipt) writeFileSync(process.env.RECOVERY_RECEIPT, JSON.stringify(error.receipt, null, 2), { mode: 0o600 });
+  if (error.receipt) writeFileSync(process.env.RECOVERY_RECEIPT, renderReceipt(error.receipt), { mode: 0o600 });
   console.error(safeErrorText(error.message));
   process.exitCode = 1;
 }

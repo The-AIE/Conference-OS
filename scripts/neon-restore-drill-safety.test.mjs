@@ -5,7 +5,8 @@
 import "../tests/fixtures/operator-identifiers.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import * as drill from "./neon-restore-drill.mjs";
 
@@ -18,11 +19,12 @@ const child = { id: "br-child", name, parent_id: parent.id, project_id: projectI
 const opts = { projectId, parent: parent.name, minutesAgo: 5, skipConnect: false };
 const shapes = [v => v, v => ({ branch: v }), v => [v], v => [{ branch: v }]];
 
-function fakeRun({ shape = shapes[0], override = () => undefined, keep = false } = {}) {
+function fakeRun({ shape = shapes[0], override = () => undefined, keep = false, restorePoint, main = false } = {}) {
   const calls = [];
   let restored = false;
   const execFn = (cmd, args) => {
     calls.push([cmd, ...args]);
+    if (args[0] === "--version") return "2.22.0";
     const replacement = override(cmd, args, calls);
     if (replacement !== undefined) return replacement;
     if (args[0] === "operations") return JSON.stringify([
@@ -33,14 +35,17 @@ function fakeRun({ shape = shapes[0], override = () => undefined, keep = false }
     if (args[1] === "create") return JSON.stringify(shape(child));
     if (args[1] === "restore") restored = true;
     if (["get", "restore"].includes(args[1])) return JSON.stringify(shape({
-      ...child, ...(restored ? { parent_timestamp: timestampIso } : {}),
+      ...child, ...(restored ? { parent_timestamp: restorePoint ?? timestampIso } : {}),
     }));
     if (args[1] === "delete") return "{}";
     if (args[0] === "connection-string") return "postgresql://fixture/db";
     if (cmd === "psql") return "1";
     throw new Error("unexpected fake command");
   };
-  return { calls, result: drill.runDrill({ ...opts, keep }, { execFn, now, sleepFn: () => {} }) };
+  const deps = { execFn, now, sleepFn: () => {} };
+  return { calls, result: main
+    ? drill.main(["--project-id", projectId, "--parent", parent.name, ...(keep ? ["--keep"] : [])], deps)
+    : drill.runDrill({ ...opts, keep, ...(restorePoint === undefined ? {} : { restorePoint }) }, deps) };
 }
 
 for (const [index, shape] of shapes.entries()) {
@@ -209,16 +214,44 @@ test("cleanup failure preserves the proven immutable identity and is attempted o
 });
 
 test("incident failure announces a persistent receipt and leaves the operator shell alive", () => {
-  const shell = spawnSync("bash", ["--noprofile", "--norc"], {
-    input: `mktemp() { echo ./fixture-recovery-receipt; }\nnode() { cat >/dev/null; echo SIMULATED-FAILURE >&2; return 1; }\nexport NEON_PROJECT_ID=fixture-project\n${incident}\necho OPERATOR-SHELL-ALIVE\n`,
-    encoding: "utf8", env: { PATH: process.env.PATH },
-  });
-  assert.equal(shell.status, 0);
-  assert.match(shell.stdout, /Recovery receipt \(private; retain even on failure\): .\/fixture-recovery-receipt/);
-  assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
-  assert.match(shell.stderr, /SIMULATED-FAILURE/);
-  assert.match(incident, /if \(error.receipt\) writeFileSync\(process.env.RECOVERY_RECEIPT/);
-  assert.match(runbook, /neonctl branches delete <branchId> --project-id <projectId>/);
+  const dir = mkdtempSync(join(process.cwd(), ".incident-receipt-"));
+  const receiptPath = join(dir, "receipt.json");
+  const loader = join(dir, "fake-loader.mjs");
+  // Replace runDrill independently of its source signature, while executing
+  // the literal heredoc and the real receipt renderer and writeFileSync path.
+  writeFileSync(loader, `
+    export async function load(url, context, nextLoad) {
+      if (!url.endsWith('/scripts/neon-restore-drill.mjs')) return nextLoad(url, context);
+      return { format: 'module', shortCircuit: true, source: \`
+        export { renderReceipt, safeErrorText } from \${JSON.stringify(url + '?actual')};
+        export async function runDrill(opts) {
+          if (opts.restorePoint !== '2026-07-20T18:00:00Z') throw new Error('Literal restore point was not passed');
+          const error = new Error('SIMULATED-FAILURE');
+          error.receipt = { branchName: 'pitr-drill-20260723T120000Z', branchId: 'br-child',
+            steps: [{ step: 'delete-failed', error: 'postgresql://fixture.invalid/db https://fixture.invalid/private fixture.invalid operator=fixture-person' }] };
+          throw error;
+        }
+      \` };
+    }
+  `);
+  try {
+    const shell = spawnSync("bash", ["--noprofile", "--norc"], {
+      input: `mktemp() { echo "$FAKE_RECEIPT"; }\nexport NEON_PROJECT_ID=fixture-project\n${incident}\necho OPERATOR-SHELL-ALIVE\n`,
+      encoding: "utf8", env: { PATH: process.env.PATH, FAKE_RECEIPT: receiptPath,
+        NODE_OPTIONS: `--no-warnings --experimental-loader=${loader}`,
+        CONFERENCEOS_DATABASE_IDENTIFIERS: process.env.CONFERENCEOS_DATABASE_IDENTIFIERS },
+    });
+    assert.equal(shell.status, 0);
+    assert.ok(shell.stdout.includes(`Recovery receipt (private; retain even on failure): ${receiptPath}`));
+    assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
+    assert.match(shell.stderr, /SIMULATED-FAILURE/);
+    const saved = readFileSync(receiptPath, "utf8");
+    assert.equal(JSON.parse(saved).branchId, child.id);
+    assert.equal(JSON.parse(saved).steps.at(-1).step, "delete-failed");
+    assert.doesNotMatch(saved, /fixture\.invalid|fixture-person|https:/);
+    assert.match(incident, /if \(error.receipt\) writeFileSync\(process.env.RECOVERY_RECEIPT/);
+    assert.match(runbook, /neonctl branches delete <branchId> --project-id <projectId>/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("help and success text describe the complete child-only lifecycle", async () => {
@@ -294,3 +327,77 @@ for (const changed of [{ name: "other-child" }, { parent_id: "br-other-parent" }
     assert.deepEqual(afterRestore.map(c => c.slice(1, 4)), [["branches", "delete", child.id]]);
   });
 }
+
+for (const restorePoint of ["2026-07-23T11:55:00.123Z", "2026-07-23T11:55:00Z", "2026-07-23T13:55:00.123+02:00"]) {
+  test(`explicit restore point round-trips unchanged: ${restorePoint}`, async () => {
+    const { result, calls } = fakeRun({ restorePoint });
+    const receipt = await result;
+    assert.equal(receipt.restorePoint, restorePoint);
+    assert.equal(receipt.steps.find(s => s.step === "restored").restorePoint, restorePoint);
+    assert.equal(calls.find(c => c[2] === "restore")[4], `${parent.id}@${restorePoint}`);
+    assert.equal(receipt.ok, true);
+  });
+}
+for (const restorePoint of ["2026-07-23", "2026-07-23T11:55:00", "2026-07-23T11:55:00.12Z", "", "2026-07-23T12:00:00Z"]) {
+  test(`invalid explicit restore point fails before any command: ${restorePoint}`, async () => {
+    const { result, calls } = fakeRun({ restorePoint });
+    await assert.rejects(result, { message: restorePoint === "2026-07-23T12:00:00Z"
+      ? "Restore point must be at least one minute in the past"
+      : "Restore point must be a neonctl timestamp with seconds and an explicit timezone" });
+    assert.deepEqual(calls, []);
+  });
+}
+test("millisecond mismatch cannot verify or retain the child", async () => {
+  const { result, calls } = fakeRun({ keep: true, restorePoint: "2026-07-23T11:55:00.123Z", override: (_cmd, args) => {
+    if (args[1] === "get" && args[2] === child.id) return JSON.stringify({ ...child, parent_timestamp: timestampIso });
+  } });
+  await assert.rejects(result, /not ready/);
+  assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+  assert.equal(calls.some(c => c[1] === "connection-string"), false);
+});
+
+for (const deleteFails of [false, true]) {
+  test(`CLI keep failure reports proven cleanup outcome with no sensitive output: ${deleteFails}`, async () => {
+    const logs = [];
+    const original = { log: console.log, error: console.error };
+    let calls;
+    try {
+      console.log = console.error = value => logs.push(value);
+      const run = fakeRun({ main: true, keep: true, override: (_cmd, args) => {
+        if (args[1] === "restore" || (deleteFails && args[1] === "delete")) {
+          throw new Error("postgresql://fixture.invalid/db https://fixture.invalid/private fixture.invalid operator=fixture-person password=fixture-value");
+        }
+      } });
+      calls = run.calls;
+      assert.equal(await run.result, 1);
+    } finally { console.log = original.log; console.error = original.error; }
+    const output = logs.join("\n");
+    assert.match(output, /br-child/);
+    assert.match(output, new RegExp(name));
+    assert.match(output, new RegExp(deleteFails ? "delete-failed" : "deleted-after-error"));
+    assert.doesNotMatch(output, /KEEP branch|fixture\.invalid|fixture-person|fixture-value/);
+    assert.ok(logs.includes("  cleanup: retain only after successful verification; delete on failure\n"));
+    assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+  });
+}
+
+test("receipt renderer refuses unexpected payloads rather than leaking them", () => {
+  for (const bad of [
+    { branchId: "fixture.invalid" }, { branchName: "operator=fixture-person" },
+    { steps: [{ step: "delete-failed", host: "fixture.invalid" }] },
+    { steps: ["fixture.invalid"] }, { steps: [{ step: "x".repeat(13000) }] },
+  ]) {
+    assert.throws(() => drill.renderReceipt(bad), { message: "Receipt withheld: unsafe or oversized data" });
+  }
+});
+
+test("incident missing private map fails before Node, neonctl, or receipt creation", () => {
+  const shell = spawnSync("bash", ["--noprofile", "--norc"], {
+    input: `neonctl() { echo UNEXPECTED-NEON; }\nnode() { echo UNEXPECTED-NODE; }\nmktemp() { echo UNEXPECTED-TEMP; }\nexport NEON_PROJECT_ID=fixture-project\n${incident}\necho OPERATOR-SHELL-ALIVE\n`,
+    encoding: "utf8", env: { PATH: process.env.PATH },
+  });
+  assert.equal(shell.status, 0);
+  assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
+  assert.match(shell.stderr, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+  assert.doesNotMatch(shell.stdout, /UNEXPECTED/);
+});
