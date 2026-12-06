@@ -5,6 +5,7 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
+import { handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import {
@@ -151,6 +152,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         paidAmountCents: true,
         stripeCheckoutSessionId: true,
         ticketTypeId: true,
+        ticketOrderId: true,
         discountCodeId: true,
         createdAt: true,
         inventoryExpiresAt: true,
@@ -162,6 +164,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
     if (!registration || registration.eventId !== eventId) {
       throw new Error('Checkout Session does not match a registration');
     }
+    if (registration.ticketOrderId) throw new Error('Invoice registrations must settle through the invoice');
     if (registration.status === 'CONFIRMED') {
       if (registration.stripePaymentId !== stripePaymentId) {
         throw new Error('Registration was confirmed by a different payment');
@@ -382,6 +385,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       },
     });
     if (!order || order.eventId !== eventId) throw new Error('Checkout Session does not match a group order');
+    if (order.ticketOrderId) throw new Error('Invoice groups must settle through the invoice');
     if (order.paymentStatus === 'PAID') {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
       return { order, newlyConfirmed: false };
@@ -561,6 +565,11 @@ export async function POST(request: NextRequest) {
         code: 'ERR_PAY_003',
       });
       return errorResponse('ERR_PAY_003');
+    }
+
+    if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type) && (event.data.object as Stripe.Invoice).metadata?.ticketInvoiceId) {
+      await handleTicketInvoiceEvent(event);
+      return NextResponse.json({ received: true });
     }
 
     if (isPaymentLifecycleEventType(event.type)) {
@@ -992,11 +1001,11 @@ export async function POST(request: NextRequest) {
           // Seats first: the seat predicate reads the pre-expiry order.
           await tx.registration.updateMany({
             where: {
-              status: 'PENDING',
+              status: 'PENDING', ticketOrderId: null,
               groupSeat: {
                 groupOrderId,
                 groupOrder: {
-                  status: 'PENDING',
+                  status: 'PENDING', ticketOrderId: null,
                   OR: [
                     { stripeCheckoutSessionId: session.id },
                     { stripeCheckoutSessionId: null },
@@ -1009,7 +1018,7 @@ export async function POST(request: NextRequest) {
           await tx.groupOrder.updateMany({
             where: {
               id: groupOrderId,
-              status: 'PENDING',
+              status: 'PENDING', ticketOrderId: null,
               OR: [
                 { stripeCheckoutSessionId: session.id },
                 { stripeCheckoutSessionId: null },
@@ -1025,7 +1034,7 @@ export async function POST(request: NextRequest) {
         const cancelled = await prisma.registration.updateMany({
           where: {
             id: registrationId,
-            status: 'PENDING',
+            status: 'PENDING', ticketOrderId: null,
             OR: [
               { stripeCheckoutSessionId: session.id },
               { stripeCheckoutSessionId: null },

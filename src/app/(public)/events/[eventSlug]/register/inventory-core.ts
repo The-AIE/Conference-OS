@@ -10,7 +10,7 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
-import { UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+import { STRIPE_INVOICE_OPEN_HOLD_UNTIL, UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
 
 export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 
@@ -83,7 +83,7 @@ export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
     status: 'PENDING',
     OR: pendingHoldWindows(now).map(window => ({
       createdAt: { gt: window.createdAfter },
-      inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
+      inventoryExpiresAt: window.expiresAt ?? (window.expiresAfter ? { gt: window.expiresAfter } : null),
     })),
   };
 }
@@ -108,6 +108,7 @@ export function expiredPendingWhere(
   return {
     ...scope,
     status: 'PENDING',
+    AND: [{ OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }],
     OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: inventoryHoldCutoffs(now).unpaidHoldCutoff } },

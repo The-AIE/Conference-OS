@@ -22,7 +22,9 @@ vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOrig
   ...await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>(),
   runInventoryTransaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => runInventoryTransactionWithClient(seam.db!, tx => transaction.run(true, () => work(tx))),
 }));
-import { sendInvoiceWithStripe, cancelRegistration } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
+import { sendInvoiceWithStripe, cancelRegistration, markInvoicePaid } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
+import { deleteEvent } from '@/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle';
+import { GET } from '@/app/api/checkout/route';
 import { POST } from '@/app/api/webhooks/stripe/route';
 
 describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
@@ -30,9 +32,9 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   let invoice: { id: string; status: string; metadata: { ticketInvoiceId: string }; payments: { data: { payment: { type: string; payment_intent: string } }[] } };
   const keys = new Set<string>();
   const network = <T>(work: () => T) => { expect(transaction.getStore()).not.toBe(true); return work(); };
-  const create = vi.fn((_data: unknown, options: { idempotencyKey: string }) => network(() => { keys.add(options.idempotencyKey); return invoice; }));
+  const create = vi.fn(async (_data: unknown, options: { idempotencyKey: string }) => network(() => { keys.add(options.idempotencyKey); return invoice; }));
   const retrieve = vi.fn(() => network(() => invoice));
-  const voidInvoice = vi.fn(() => network(() => { if (invoice.status === 'paid') throw new Error('Already paid'); invoice.status = 'void'; return invoice; }));
+  const voidInvoice = vi.fn(async () => network(() => { if (invoice.status === 'paid') throw new Error('Already paid'); invoice.status = 'void'; return invoice; }));
   const refund = vi.fn(() => network(() => ({ id: 're_fixture', status: 'succeeded' })));
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
@@ -100,4 +102,63 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'This Stripe invoice is paid. Refund the payment instead of cancelling.' });
     expect(await f.snapshot()).toEqual(before); expect(voidInvoice).not.toHaveBeenCalled();
   });
+  it('provider failure retains the issuing hold and retry completes safely', async () => {
+    const f = await fixture(); create.mockRejectedValueOnce(new Error('Synthetic unavailable'));
+    expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' });
+    vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000));
+    expect(await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id })).toBe(0);
+    expect((await f.snapshot()).occupied).toBe(2);
+    expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'The Stripe invoice is still being issued. Retry sending it before cancelling.' });
+    expect(await f.send()).toHaveProperty('data'); expect(voidInvoice).not.toHaveBeenCalled();
+    expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
+  });
+  it('organizer cancellation voids before releasing every invoice seat', async () => {
+    const f = await fixture(); await f.send();
+    voidInvoice.mockImplementationOnce(async () => { expect((await f.snapshot()).occupied).toBe(2); invoice.status = 'void'; return invoice; });
+    expect(await cancelRegistration(f.order.registrations[0].id)).toHaveProperty('data');
+    const state = await f.snapshot(); expect(state.occupied).toBe(0); expect(state.invoice).toMatchObject({ status: 'VOID' });
+    expect(state.order).toMatchObject({ paymentStatus: 'CANCELLED' });
+    for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CANCELLED', inventoryExpiresAt: null });
+  });
+  it('payment winning the void race refuses local cancellation', async () => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot();
+    voidInvoice.mockImplementationOnce(() => { invoice.status = 'paid'; throw new Error('Payment won'); });
+    expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'This Stripe invoice is paid. Refund the payment instead of cancelling.' });
+    expect(await f.snapshot()).toEqual(before);
+  });
+  it('unexpected non-pending seats reuse rejected-payment-refund once with an audit record', async () => {
+    const f = await fixture(); await f.send();
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } });
+    const before = await f.snapshot(); invoice.status = 'paid';
+    for (let replay = 0; replay < 2; replay++) expect((await f.deliver('invoice.paid')).status).toBe(200);
+    const state = await f.snapshot(); expect(state.order).toEqual(before.order); expect(state.seats).toEqual(before.seats); expect(state.invoice).toEqual(before.invoice);
+    expect(state.occupied).toBe(0); expect(state.audit).toEqual([expect.objectContaining({ action: 'invoice.payment_rejected', diff: { refundStatus: 'succeeded' } })]);
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+    expect(await f.db.domainEvent.findFirstOrThrow({ where: { eventId: f.event.id } })).toMatchObject({ payload: expect.objectContaining({ refundStatus: 'succeeded' }) });
+  });
+
+  it('invoice registrations cannot enter card checkout or be expired by a checkout webhook', async () => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot();
+    const response = await GET(new NextRequest(`http://localhost/api/checkout?registrationId=${f.order.registrations[0].id}&eventSlug=${f.event.slug}`));
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('Use the invoice to pay for this registration. (ERR_REG_002)');
+    expect((await POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ type: 'checkout.session.expired', data: { object: { id: 'cs_fixture', metadata: { registrationId: f.order.registrations[0].id } } } }) }))).status).toBe(200);
+    expect(await f.snapshot()).toEqual(before);
+  });
+  it('group invoice payment confirms every reserved seat and its order', async () => {
+    const f = await fixture();
+    const group = await f.db.groupOrder.create({ data: { requestKey: randomUUID(), eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, ticketOrderId: f.order.id,
+      purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', quantity: 2, unitPriceCents: 1000, amountCents: 2000, paymentMethod: 'INVOICE', claimExpiresAt: now,
+      seats: { create: f.order.registrations.map(row => ({ registrationId: row.id })) } } });
+    await f.send(); invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200);
+    expect(await f.db.groupOrder.findUnique({ where: { id: group.id } })).toMatchObject({ status: 'ACTIVE', paymentStatus: 'PAID' });
+    for (const seat of (await f.snapshot()).seats) expect(seat).toMatchObject({ status: 'GROUP_RESERVED', stripePaymentId: 'pi_fixture', inventoryExpiresAt: null });
+  });
+  it('event deletion voids open invoices before deleting their registrations', async () => {
+    const f = await fixture(); await f.send();
+    voidInvoice.mockImplementationOnce(async () => { expect((await f.snapshot()).occupied).toBe(2); invoice.status = 'void'; return invoice; });
+    expect(await deleteEvent(f.event.id)).toEqual({ ok: true }); expect(voidInvoice).toHaveBeenCalledTimes(1);
+    expect(await f.db.event.findUnique({ where: { id: f.event.id } })).toBeNull(); expect((await f.snapshot()).seats).toEqual([]);
+  });
+
 }, { runChild: input => new Promise(resolve => execFile('setsid', [input.command, ...input.args], { cwd: input.cwd, env: input.env, timeout: input.timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? 1 : 0, stdout, stderr, timedOut: Boolean(error?.killed) }))) });

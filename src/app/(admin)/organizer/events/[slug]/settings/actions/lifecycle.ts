@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { voidStripeInvoiceForOrder, assertInvoiceCancellationReady } from '@/lib/payments/ticket-invoice';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 import { Prisma, type EventVisibility } from "@prisma/client";
@@ -100,6 +101,10 @@ async function eventHasPreservedVolunteerRecords(
 export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   await requireEventPermission("event:manage", { eventId });
 
+  const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, paymentMethod: 'STRIPE', invoice: { status: 'OUTSTANDING' } }, select: { id: true } });
+  const voided = new Map<string, string | null>();
+  for (const order of invoiceOrders) voided.set(order.id, await voidStripeInvoiceForOrder(order.id));
+
   // Collect all attachment keys and delete the event in one SERIALIZABLE transaction so racing upload
   // inserts cannot lose their cleanup keys; allow a bounded 30 seconds for the cascade while
   // retaining the normal connection wait limit. Check preserved volunteer records inside that
@@ -112,6 +117,8 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
         if (await eventHasPreservedVolunteerRecords(tx, eventId)) {
           throw new VolunteerRecordsPreventDeletion();
         }
+        const issuing = await tx.ticketOrder.findMany({ where: { eventId, paymentMethod: 'STRIPE', invoice: { status: 'OUTSTANDING' } }, select: { id: true } });
+        for (const order of issuing) await assertInvoiceCancellationReady(tx, order.id, voided.get(order.id) ?? null);
         const attachments = await tx.projectTaskAttachment.findMany({
           where: { task: { eventId } },
           select: { fileKey: true },
@@ -170,6 +177,7 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
     where: {
       eventId,
       status: 'PENDING',
+      ticketOrderId: null,
       stripeCheckoutSessionId: { not: null },
       groupSeat: null,
     },
@@ -221,6 +229,7 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
     where: {
       eventId,
       status: 'PENDING',
+      ticketOrderId: null,
       stripeCheckoutSessionId: { not: null },
     },
     select: { id: true, stripeCheckoutSessionId: true },
