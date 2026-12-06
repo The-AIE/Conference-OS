@@ -92,14 +92,14 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 
    ```bash
    set -a; . ./.env; set +a
-   test -n "$DATABASE_URL" || exit 1
    install -d -m 700 ../conference-os-local-backup || exit 1
    pg_dump --format=custom --dbname="$DATABASE_URL" --file=../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1
    ```
 
-3. Fetch and check out the target commit, install its locked dependencies, and load the same local settings:
+3. Preserve Next.js's generated `AGENTS.md` update, fetch and check out the target commit, install its locked dependencies, and load the same local settings:
 
    ```bash
+   git stash push -m "local upgrade generated AGENTS.md" -- AGENTS.md || exit 1
    git fetch origin || exit 1
    git checkout --detach TARGET_COMMIT || exit 1
    npm ci || exit 1
