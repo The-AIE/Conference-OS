@@ -10,7 +10,7 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
-import { UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+import { UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows, type StripeInvoiceHoldOrder } from '@/lib/ticketing/inventory-policy';
 
 export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 
@@ -69,6 +69,7 @@ export function hasActiveInventoryReservation(
     status: string;
     createdAt: Date;
     inventoryExpiresAt: Date | null;
+    ticketOrder?: StripeInvoiceHoldOrder;
   },
   now: Date = new Date()
 ): boolean {
@@ -78,13 +79,25 @@ export function hasActiveInventoryReservation(
   );
 }
 
+// Mirrors holdsUntilStripeInvoiceDue for queries: a sent Stripe invoice is
+// exempt from the unpaid-order ceiling until its own stored expiry.
+function stripeInvoiceHoldWhere(now: Date) {
+  return {
+    inventoryExpiresAt: { gt: now },
+    ticketOrder: { is: { stripeInvoiceId: { not: null }, paymentStatus: 'PENDING' as const } },
+  } satisfies Prisma.RegistrationWhereInput;
+}
+
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    OR: pendingHoldWindows(now).map(window => ({
-      createdAt: { gt: window.createdAfter },
-      inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
-    })),
+    OR: [
+      ...pendingHoldWindows(now).map(window => ({
+        createdAt: { gt: window.createdAfter },
+        inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
+      })),
+      stripeInvoiceHoldWhere(now),
+    ],
   };
 }
 
@@ -116,6 +129,8 @@ export function expiredPendingWhere(
         createdAt: { lte: inventoryHoldCutoffs(now).legacyHoldCutoff },
       },
     ],
+    // AND keeps this clause from colliding with callers that spread a NOT.
+    AND: [{ NOT: stripeInvoiceHoldWhere(now) }],
   };
 }
 

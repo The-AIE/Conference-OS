@@ -111,9 +111,29 @@ describe('ticket remaining publication contract (#1832)', () => {
       registrations.indexOf('export async function sendInvoiceWithStripe'),
     );
 
-    expect(action).toContain("data: { status: 'CONFIRMED'");
+    const settlement = source('src/lib/payments/stripe-invoice-settlement.ts');
+    const settle = settlement.slice(
+      settlement.indexOf('export async function settleTicketInvoiceInTransaction'),
+      settlement.indexOf('export type StripeInvoiceHoldSnapshot'),
+    );
+
+    expect(action).toContain('settleTicketInvoiceInTransaction(tx,');
+    expect(settle).toContain("data: { status: 'CONFIRMED'");
     expect(action).toMatch(
       /const result = await runInventoryTransaction\([\s\S]*?\}\);\s*if \(!result\.alreadyPaid\) invalidatePublicTicketRemainingCounts\(\);/,
     );
+  });
+
+  it('orders Stripe invoice-paid invalidation after the committed transaction result (#525)', () => {
+    const webhook = source('src/lib/payments/stripe-invoice-webhook.ts');
+    const settle = webhook.slice(
+      webhook.indexOf('async function settlePaidInvoice'),
+      webhook.indexOf('export async function handleStripeInvoiceEvent'),
+    );
+
+    expect(settle).toMatch(
+      /const result = await runInventoryTransaction\([\s\S]*?\);\s*const notification[\s\S]*?if \('error' in result\) \{\s*invalidatePublicTicketRemainingCounts\(\);/,
+    );
+    expect(settle).toMatch(/if \(result\.alreadyPaid\) \{[\s\S]*?return \{ ok: true \};\s*\}\s*invalidatePublicTicketRemainingCounts\(\);/);
   });
 });

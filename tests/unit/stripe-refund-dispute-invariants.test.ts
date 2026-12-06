@@ -806,16 +806,18 @@ describe('I5 — out-of-order safety', () => {
 });
 
 describe('I6 — unknown events are ignored loudly', () => {
-  it('does not classify invoice.paid as a known or lifecycle type', () => {
-    expect(isKnownStripeWebhookEventType('invoice.paid')).toBe(false);
-    expect(isPaymentLifecycleEventType('invoice.paid')).toBe(false);
+  it('does not classify an unhandled invoice event as a known or lifecycle type', () => {
+    expect(isKnownStripeWebhookEventType('invoice.payment_succeeded')).toBe(false);
+    expect(isPaymentLifecycleEventType('invoice.payment_succeeded')).toBe(false);
     expect(isKnownStripeWebhookEventType('charge.refunded')).toBe(true);
+    expect(isKnownStripeWebhookEventType('invoice.paid')).toBe(true);
+    expect(isPaymentLifecycleEventType('invoice.paid')).toBe(false);
   });
 
   it('violates I6 if an unknown event type returns 500 or is silently dropped without a log', async () => {
     routeMocks.constructEvent.mockReturnValue({
       id: 'evt_unknown',
-      type: 'invoice.paid',
+      type: 'invoice.payment_succeeded',
       data: { object: { id: 'in_1' } },
     });
     const response = await POST(
@@ -829,7 +831,7 @@ describe('I6 — unknown events are ignored loudly', () => {
     expect(routeMocks.logWarn).toHaveBeenCalledWith(
       'Ignoring unhandled Stripe event type',
       expect.objectContaining({
-        eventType: 'invoice.paid',
+        eventType: 'invoice.payment_succeeded',
         eventId: 'evt_unknown',
       })
     );

@@ -15,7 +15,7 @@ const log = createLogger('stripe-webhook');
 
 // route.ts keeps its own paymentIntentId for the confirm functions.
 // Duplicated here so refundCapturedPayment's body takes no new parameter.
-function paymentIntentId(session: Stripe.Checkout.Session): string | null {
+function paymentIntentId(session: CapturedPayment): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
   return session.payment_intent?.id ?? null;
 }
@@ -25,6 +25,9 @@ function paymentIntentId(session: Stripe.Checkout.Session): string | null {
  * or a retry of that same PaymentIntent). A distinct PaymentIntent, including
  * a lost null-claim that still sees no stored identity, gets its own suffix.
  */
+/** The captured payment: a Checkout Session, or a paid Stripe invoice by its ID. */
+export type CapturedPayment = Pick<Stripe.Checkout.Session, 'id' | 'payment_intent' | 'amount_total'>;
+
 export function rejectedRefundScope(
   rowScope: string,
   useLegacyKey: boolean,
@@ -158,7 +161,7 @@ async function closeOutIfAlreadyResolved(
 }
 
 export async function refundCapturedPayment(
-  session: Stripe.Checkout.Session,
+  session: CapturedPayment,
   idempotencyScope: string,
   subject: RefundReconciliationSubject
 ): Promise<RefundOutcome> {

@@ -310,6 +310,10 @@ describe('ticket inventory timing', () => {
             createdAt: { lte: legacyCutoff },
           },
         ],
+        AND: [{ NOT: {
+          inventoryExpiresAt: { gt: now },
+          ticketOrder: { is: { stripeInvoiceId: { not: null }, paymentStatus: 'PENDING' } },
+        } }],
       },
       data: { status: 'CANCELLED' },
     });
@@ -419,6 +423,10 @@ describe('derived inventory counts', () => {
               {
                 inventoryExpiresAt: null,
                 createdAt: { gt: new Date('2026-07-19T03:15:00.000Z') },
+              },
+              {
+                inventoryExpiresAt: { gt: now },
+                ticketOrder: { is: { stripeInvoiceId: { not: null }, paymentStatus: 'PENDING' } },
               },
             ],
           },

@@ -44,6 +44,8 @@ import {
 } from '@/lib/payments/rejected-payment-refund';
 import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
+import { isStripeInvoiceEventType } from '@/lib/payments/stripe-invoice-settlement';
+import { handleStripeInvoiceEvent } from '@/lib/payments/stripe-invoice-webhook';
 
 const log = createLogger('stripe-webhook');
 
@@ -577,6 +579,25 @@ export async function POST(request: NextRequest) {
         });
         return errorResponse('ERR_API_004', {
           message: 'Failed to apply payment lifecycle event',
+        });
+      }
+      return NextResponse.json({ received: true });
+    }
+
+    if (isStripeInvoiceEventType(event.type)) {
+      let applied: { ok: boolean } | undefined;
+      try {
+        applied = await handleStripeInvoiceEvent(event);
+      } catch (error) {
+        log.error('Failed to apply Stripe invoice event', error, {
+          code: 'ERR_API_004',
+          eventType: event.type,
+          eventId: event.id,
+        });
+      }
+      if (!applied?.ok) {
+        return errorResponse('ERR_API_004', {
+          message: 'Failed to apply invoice event',
         });
       }
       return NextResponse.json({ received: true });

@@ -24,6 +24,7 @@ import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventS
 import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
+import { STRIPE_INVOICE_EVENT_TYPES } from '@/lib/payments/stripe-invoice-settlement';
 import { createLogger } from '@/lib/logger';
 
 const log = createLogger('stripe-payment-lifecycle');
@@ -52,6 +53,7 @@ const LIFECYCLE_TYPE_SET = new Set<string>(PAYMENT_LIFECYCLE_EVENT_TYPES);
 const KNOWN_TYPE_SET = new Set<string>([
   ...CHECKOUT_STRIPE_EVENT_TYPES,
   ...PAYMENT_LIFECYCLE_EVENT_TYPES,
+  ...STRIPE_INVOICE_EVENT_TYPES,
 ]);
 
 /** Paid statuses that still represent a held ticket. */
