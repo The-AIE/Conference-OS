@@ -1,0 +1,16 @@
+name: Feature request
+description: Propose a change that solves a real problem
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this change solve?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What outcome should the change produce?
+    validations:
+      required: true
