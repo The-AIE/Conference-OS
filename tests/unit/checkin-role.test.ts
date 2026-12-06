@@ -196,5 +196,12 @@ describe('CHECKIN role (#5)', () => {
     expect(actions).toContain('requireEventCheckinAccess(eventId)');
     expect(actions).not.toContain('requireCheckinOrAdmin');
     expect(actions).not.toMatch(/requireAdmin\(\)/);
+
+    const access = readFileSync(
+      join(process.cwd(), 'src/lib/checkin-access.ts'),
+      'utf8'
+    );
+    expect(access).toContain('matchCheckinMembership');
+    expect(access).not.toContain('insensitive');
   });
 });

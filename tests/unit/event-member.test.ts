@@ -1059,6 +1059,14 @@ describe("general upsert/softRemove EventMember (#970 Production Hub team page)"
   });
 });
 
+it("picks CHECKIN when it is the only event role", async () => {
+  const { pickHighestEventMemberRole } = await freshMember();
+  expect(pickHighestEventMemberRole(["CHECKIN"])).toBe("CHECKIN");
+  expect(pickHighestEventMemberRole([])).toBeNull();
+  expect(pickHighestEventMemberRole(["CHECKIN", "REVIEWER"])).toBe("REVIEWER");
+  expect(pickHighestEventMemberRole(["ADMIN", "CHECKIN"])).toBe("ADMIN");
+});
+
 it("private demos never grant member-layout, action-page, or read-action preview access (#528)", async () => {
   mocks.auth.mockResolvedValue({ userId: null });
   mocks.eventFindUnique.mockResolvedValue({ id: "private", demoMode: true, visibility: "PRIVATE" });

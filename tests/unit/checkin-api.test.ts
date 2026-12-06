@@ -212,6 +212,110 @@ describe('check-in batch API authentication', () => {
     );
   });
 
+  it('omits attendee email for CHECKIN when the scan has no QR code', async () => {
+    mocks.resolveCurrentIdentity.mockResolvedValue({
+      status: 'ok',
+      subject: 'user_door',
+      actor: {
+        id: 'user_door',
+        email: 'door@example.com',
+        verifiedEmails: ['door@example.com'],
+        firstName: null,
+        lastName: null,
+        imageUrl: null,
+        role: 'checkin',
+      },
+    });
+    mocks.memberFindMany.mockResolvedValue([
+      {
+        id: 'em_1',
+        role: 'CHECKIN',
+        status: 'ACTIVE',
+        userId: 'user_door',
+        email: 'door@example.com',
+      },
+    ]);
+    mocks.reconcileBatch.mockResolvedValue([
+      {
+        clientScanId: 'scan-1',
+        status: 'checked_in',
+        message: 'Attendee checked in successfully.',
+        attendee: {
+          id: 'reg_1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          email: 'ada@example.com',
+          avatarUrl: null,
+          ticketTypeName: 'General',
+          status: 'CHECKED_IN',
+          checkInAt: '2026-07-19T15:00:00.000Z',
+        },
+      },
+    ]);
+
+    const response = await post(
+      batchRequest([
+        {
+          clientScanId: 'scan-1',
+          registrationId: 'reg_1',
+          scannedAt: '2026-07-19T15:00:00.000Z',
+        },
+      ]),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.data.results[0].attendee.email).toBe('');
+  });
+
+  it('keeps attendee email for CHECKIN when the scan includes a QR code', async () => {
+    mocks.resolveCurrentIdentity.mockResolvedValue({
+      status: 'ok',
+      subject: 'user_door',
+      actor: {
+        id: 'user_door',
+        email: 'door@example.com',
+        verifiedEmails: ['door@example.com'],
+        firstName: null,
+        lastName: null,
+        imageUrl: null,
+        role: 'checkin',
+      },
+    });
+    mocks.memberFindMany.mockResolvedValue([
+      {
+        id: 'em_1',
+        role: 'CHECKIN',
+        status: 'ACTIVE',
+        userId: 'user_door',
+        email: 'door@example.com',
+      },
+    ]);
+    mocks.reconcileBatch.mockResolvedValue([
+      {
+        clientScanId: 'scan-1',
+        status: 'checked_in',
+        message: 'Attendee checked in successfully.',
+        attendee: {
+          id: 'reg_1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          email: 'ada@example.com',
+          avatarUrl: null,
+          ticketTypeName: 'General',
+          status: 'CHECKED_IN',
+          checkInAt: '2026-07-19T15:00:00.000Z',
+        },
+      },
+    ]);
+
+    const response = await post(batchRequest());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.data.results[0].attendee.email).toBe('ada@example.com');
+  });
+
   it('rejects oversized batches instead of partially applying them', async () => {
     const response = await post(
       batchRequest(Array.from({ length: MAX_CHECK_IN_BATCH_SIZE + 1 }, () => ({})))

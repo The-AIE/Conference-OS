@@ -10,6 +10,10 @@ import { prisma } from '@/lib/db';
 import { validateApiKey, type ApiAuthResult } from '@/lib/api-auth';
 import { resolveCurrentIdentity } from '@/lib/auth';
 import { requireEventCheckinAccessApi } from '@/lib/checkin-access';
+import {
+  redactCheckinAttendeeEmail,
+  type CheckinAudience,
+} from '@/lib/checkin-event-role';
 import { errorResponse } from '@/lib/errors';
 import type { IdentityResolution } from '@/lib/identity/types';
 import { reconcileCheckInBatch, reconcileCheckInScan } from '@/lib/checkin-reconciliation';
@@ -102,13 +106,43 @@ function apiKeyCanAccessEvent(
   );
 }
 
-function legacyResponse(result: CheckInScanResult): NextResponse<CheckInResponse> {
+function presentedQrCode(scan: unknown): string | undefined {
+  if (!scan || typeof scan !== 'object') return undefined;
+  const value = (scan as { qrCode?: unknown }).qrCode;
+  return typeof value === 'string' ? value : undefined;
+}
+
+function redactScanResult(
+  audience: CheckinAudience,
+  scan: unknown,
+  result: CheckInScanResult,
+): CheckInScanResult {
+  if (!result.attendee) return result;
+  return {
+    ...result,
+    attendee: redactCheckinAttendeeEmail(audience, presentedQrCode(scan), result.attendee),
+  };
+}
+
+function legacyResponse(
+  result: CheckInScanResult,
+  audience: CheckinAudience | null,
+  qrCode: unknown,
+): NextResponse<CheckInResponse> {
+  const attendee =
+    result.attendee && audience
+      ? redactCheckinAttendeeEmail(
+          audience,
+          typeof qrCode === 'string' ? qrCode : undefined,
+          result.attendee,
+        )
+      : result.attendee;
   if (result.status === 'checked_in' || result.status === 'already_checked_in') {
     return NextResponse.json(
       {
         success: true,
         message: result.message,
-        data: result.attendee!,
+        data: attendee!,
       },
       { status: 200 }
     );
@@ -146,9 +180,11 @@ export async function POST(
         { status: 403 }
       );
     }
+    let checkinAudience: CheckinAudience | null = null;
     if (authorization.kind === 'organizer') {
-      const denied = await requireEventCheckinAccessApi(event.id, authorization.identity);
-      if (denied) return denied;
+      const gate = await requireEventCheckinAccessApi(event.id, authorization.identity);
+      if (gate instanceof NextResponse) return gate;
+      checkinAudience = gate.audience;
     }
 
     const parsed = await parseBody(checkInBodySchema, request, {
@@ -171,7 +207,14 @@ export async function POST(
         );
       }
 
-      const results = await reconcileCheckInBatch(event.id, parsed.scans);
+      const reconciled = await reconcileCheckInBatch(event.id, parsed.scans);
+      const scans = parsed.scans;
+      const audience = checkinAudience;
+      const results = audience
+        ? reconciled.map((result, index) =>
+            redactScanResult(audience, scans[index], result),
+          )
+        : reconciled;
       return NextResponse.json(
         {
           success: true,
@@ -205,7 +248,7 @@ export async function POST(
       qrCode: parsed.qrCode as string | undefined,
       registrationId: parsed.registrationId as string | undefined,
     });
-    return legacyResponse(result);
+    return legacyResponse(result, checkinAudience, parsed.qrCode);
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
     log.error('Check-in API error:', error);

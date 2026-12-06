@@ -18,8 +18,10 @@ import type { IdentityResolution } from "@/lib/identity/types";
 import {
   checkinPickerEventIds,
   decideEventCheckinAccess,
+  matchCheckinMembership,
   planInstallCheckinMigration,
   projectCheckinSearchHit,
+  redactCheckinAttendeeEmail,
   type CheckinSearchRow,
 } from "@/lib/checkin-event-role";
 
@@ -124,7 +126,7 @@ describe("event check-in role scoping (#531)", () => {
     ).toEqual({ ok: false, reason: "forbidden" });
   });
 
-  it("denies a membership that belongs to a different event", () => {
+  it("denies access when the event has no active membership", () => {
     const decision = decideEventCheckinAccess({
       eventId: "event_b",
       identity: identity("checkin"),
@@ -272,6 +274,86 @@ describe("install-wide check-in migration safe default (#531)", () => {
         ],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("check-in membership matching (#531)", () => {
+  const door = {
+    id: "em_door",
+    role: "CHECKIN",
+    status: "ACTIVE",
+    userId: null,
+    email: "door@example.com",
+  };
+
+  it("matches a normalized address and does not treat underscore as a wildcard", () => {
+    expect(
+      matchCheckinMembership({
+        userId: "user_door",
+        email: "Door@Example.com",
+        rows: [door],
+      }),
+    ).toEqual({
+      membership: { role: "CHECKIN", status: "ACTIVE" },
+      linkMemberId: "em_door",
+    });
+    expect(
+      matchCheckinMembership({
+        userId: "user_other",
+        email: "a_b@example.com",
+        rows: [{ ...door, email: "axb@example.com" }],
+      }).membership,
+    ).toBeNull();
+  });
+
+  it("does not bind the caller onto a role that cannot check in", () => {
+    expect(
+      matchCheckinMembership({
+        userId: "user_door",
+        email: "door@example.com",
+        rows: [{ ...door, role: "REVIEWER" }],
+      }),
+    ).toEqual({
+      membership: { role: "REVIEWER", status: "ACTIVE" },
+      linkMemberId: null,
+    });
+  });
+
+  it("links only the granting row when a reviewer row also matches the user id", () => {
+    const selected = matchCheckinMembership({
+      userId: "user_door",
+      email: "door@example.com",
+      rows: [
+        {
+          id: "em_review",
+          role: "REVIEWER",
+          status: "ACTIVE",
+          userId: "user_door",
+          email: "other@example.com",
+        },
+        door,
+      ],
+    });
+    expect(selected.membership).toEqual({ role: "CHECKIN", status: "ACTIVE" });
+    expect(selected.linkMemberId).toBe("em_door");
+  });
+});
+
+describe("check-in confirmation email (#531)", () => {
+  const attendee = { id: "reg_ada", email: "ada@example.com" };
+
+  it("hides email from CHECKIN when the scan did not present a QR code", () => {
+    expect(redactCheckinAttendeeEmail("checkin", undefined, attendee).email).toBe("");
+    expect(redactCheckinAttendeeEmail("checkin", "  ", attendee).email).toBe("");
+    expect(redactCheckinAttendeeEmail("checkin", "qr-ada", attendee).email).toBe(
+      "ada@example.com",
+    );
+  });
+
+  it("keeps email for an organizer audience", () => {
+    expect(redactCheckinAttendeeEmail("organizer", undefined, attendee).email).toBe(
+      "ada@example.com",
+    );
   });
 });
 

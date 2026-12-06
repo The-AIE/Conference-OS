@@ -50,7 +50,8 @@ Keep the kiosk attended, lock or sign out when leaving, and show only the
 minimum attendee information needed for check-in. A name search shows the
 attendee's name, ticket, and status. It does not show their email address or
 QR code. Those appear when the scan or typed query is that attendee's full
-QR code. Do not export registrations, change ticket inventory, or request
+QR code. Checking that person in from the name result does not add the email
+address to the confirmation. Do not export registrations, change ticket inventory, or request
 organizer privileges to solve an onsite exception.
 
 ## Demo Mode

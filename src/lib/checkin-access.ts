@@ -22,8 +22,10 @@ import type { IdentityResolution } from "@/lib/identity/types";
 import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
 import {
   decideEventCheckinAccess,
+  matchCheckinMembership,
   type CheckinAudience,
   type CheckinDecision,
+  type CheckinMemberRow,
   type CheckinMembershipSnapshot,
 } from "@/lib/checkin-event-role";
 
@@ -32,51 +34,31 @@ export type CheckinGrant = {
   userId: string;
 };
 
-type MemberRow = CheckinMembershipSnapshot & {
-  id: string;
-  userId: string | null;
-};
-
-function chooseMembership(rows: readonly MemberRow[]): MemberRow | null {
-  const active = rows.filter((row) => row.status === "ACTIVE");
-  return (
-    active.find((row) => row.role === "OWNER" || row.role === "ADMIN") ??
-    active.find((row) => row.role === "CHECKIN") ??
-    active[0] ??
-    null
-  );
-}
-
 async function loadEventMembership(
   eventId: string,
   userId: string,
   email: string | undefined,
 ): Promise<CheckinMembershipSnapshot | null> {
-  const normalized = normalizeEmailAddress(email);
-  const orFilters: Array<
-    { userId: string } | { email: { equals: string; mode: "insensitive" } }
-  > = [{ userId }];
-  if (normalized) {
-    orFilters.push({ email: { equals: normalized, mode: "insensitive" } });
-  }
-
   const rows = await prisma.eventMember.findMany({
-    where: { eventId, status: "ACTIVE", OR: orFilters },
-    select: { id: true, role: true, status: true, userId: true },
+    where: { eventId, status: "ACTIVE" },
+    select: { id: true, role: true, status: true, userId: true, email: true },
   });
-  for (const row of rows) {
-    if (row.userId === userId) continue;
+  const selected = matchCheckinMembership({
+    userId,
+    email,
+    rows: rows as CheckinMemberRow[],
+  });
+  if (selected.linkMemberId) {
     try {
       await prisma.eventMember.update({
-        where: { id: row.id },
+        where: { id: selected.linkMemberId },
         data: { userId },
       });
     } catch {
       // Non-fatal; this request still uses the matched row.
     }
   }
-  const chosen = chooseMembership(rows);
-  return chosen ? { role: chosen.role, status: chosen.status } : null;
+  return selected.membership;
 }
 
 export async function listAssignedCheckinEventIds(
@@ -84,21 +66,19 @@ export async function listAssignedCheckinEventIds(
   email: string | undefined,
 ): Promise<string[]> {
   const normalized = normalizeEmailAddress(email);
-  const orFilters: Array<
-    { userId: string } | { email: { equals: string; mode: "insensitive" } }
-  > = [{ userId }];
-  if (normalized) {
-    orFilters.push({ email: { equals: normalized, mode: "insensitive" } });
-  }
   const rows = await prisma.eventMember.findMany({
     where: {
       status: "ACTIVE",
       role: { in: ["OWNER", "ADMIN", "CHECKIN"] },
-      OR: orFilters,
     },
-    select: { eventId: true },
+    select: { eventId: true, userId: true, email: true },
   });
-  return [...new Set(rows.map((row) => row.eventId))];
+  const ids = rows.flatMap((row) => {
+    if (row.userId === userId) return [row.eventId];
+    const stored = normalizeEmailAddress(row.email);
+    return normalized && stored === normalized ? [row.eventId] : [];
+  });
+  return [...new Set(ids)];
 }
 
 export async function resolveEventCheckinAccess(
@@ -148,13 +128,18 @@ export async function requireEventCheckinAccess(
   redirect("/unauthorized");
 }
 
-/** API twin of requireEventCheckinAccess. Null means the caller may proceed. */
+/**
+ * API twin of requireEventCheckinAccess. A grant means the caller may
+ * proceed. A NextResponse is the denial.
+ */
 export async function requireEventCheckinAccessApi(
   eventId: string,
   identity?: IdentityResolution,
-): Promise<NextResponse | null> {
+): Promise<NextResponse | CheckinGrant> {
   const decision = await resolveEventCheckinAccess(eventId, identity);
-  if (decision.ok) return null;
+  if (decision.ok) {
+    return { audience: decision.audience, userId: decision.userId };
+  }
   if (decision.reason === "unconfigured" || decision.reason === "transient") {
     return errorResponse("ERR_AUTH_003");
   }

@@ -80,7 +80,9 @@ export function pickHighestEventMemberRole(
 ): EventMemberRole | null {
   if (roles.length === 0) return null;
   let best: EventMemberRole | null = null;
-  let bestRank = 0;
+  // CHECKIN ranks at 0. A sentinel of 0 would skip that role when it is the
+  // only candidate.
+  let bestRank = -1;
   for (const role of roles) {
     if (!isEventMemberRole(role)) continue;
     const rank = ROLE_RANK[role];

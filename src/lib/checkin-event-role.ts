@@ -29,6 +29,45 @@ export type CheckinMembershipSnapshot = {
   status: string;
 };
 
+export type CheckinMemberRow = CheckinMembershipSnapshot & {
+  id: string;
+  userId: string | null;
+  email: string;
+};
+
+/**
+ * Pick the caller's row with literal normalized email equality.
+ * Prisma `equals` + `mode: "insensitive"` compiles to ILIKE, where `_` and
+ * `%` in an address are wildcards. A REVIEWER row is never linked: writing
+ * the caller's user id onto a role that cannot check in would make a later
+ * user-id lookup succeed for the wrong grant.
+ */
+export function matchCheckinMembership(input: {
+  userId: string;
+  email: string | undefined;
+  rows: readonly CheckinMemberRow[];
+}): { membership: CheckinMembershipSnapshot | null; linkMemberId: string | null } {
+  const normalized = normalizeEmailAddress(input.email);
+  const matched = input.rows.filter((row) => {
+    if (row.status !== "ACTIVE") return false;
+    if (row.userId === input.userId) return true;
+    const stored = normalizeEmailAddress(row.email);
+    return Boolean(normalized && stored && stored === normalized);
+  });
+  const chosen =
+    matched.find((row) => row.role === "OWNER" || row.role === "ADMIN") ??
+    matched.find((row) => row.role === "CHECKIN") ??
+    matched[0] ??
+    null;
+  if (!chosen) return { membership: null, linkMemberId: null };
+  const grants =
+    chosen.role === "OWNER" || chosen.role === "ADMIN" || chosen.role === "CHECKIN";
+  return {
+    membership: { role: chosen.role, status: chosen.status },
+    linkMemberId: grants && chosen.userId !== input.userId ? chosen.id : null,
+  };
+}
+
 /**
  * Decide whether this identity may check in `eventId`.
  * Site admins may. ACTIVE OWNER and ADMIN may, and see organizer fields.
@@ -129,6 +168,23 @@ export function projectCheckinSearchHit(
     email: audience === "organizer" || matchedQr ? row.email : null,
     qrCode: matchedQr ? row.qrCode : null,
   };
+}
+
+/**
+ * CHECKIN confirmation cards keep email only when this scan presented a QR
+ * code. A name-search check-in uses the registration id and must not put the
+ * address back into the response. Organizer audiences keep it.
+ */
+export function redactCheckinAttendeeEmail<T extends { email: string }>(
+  audience: CheckinAudience,
+  presentedQrCode: string | null | undefined,
+  attendee: T,
+): T {
+  if (audience === "organizer") return attendee;
+  if (typeof presentedQrCode === "string" && presentedQrCode.trim().length > 0) {
+    return attendee;
+  }
+  return { ...attendee, email: "" };
 }
 
 export type InstallCheckinAccount = {
