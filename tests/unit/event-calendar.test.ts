@@ -17,6 +17,7 @@ import {
   googleCalendarUrl,
   outlookCalendarUrl,
 } from '../../src/lib/event-calendar';
+import { formatEventDateRange } from '../../src/lib/format-time';
 import { parseIcsEvents } from '../../src/lib/meetup';
 import { isPublicRouteFallback } from '../../src/middleware';
 
@@ -42,22 +43,22 @@ const EXAMPLE_CONF = {
 const ORIGIN = 'https://events.example.org';
 
 describe('calendar days', () => {
-  // The site renders event dates with date-fns `format` in the server process
-  // timezone (UTC on Vercel; vitest pins TZ=UTC). The calendar must print the
-  // same days — hero: 'MMMM d, yyyy', directory card: 'MMM d, yyyy'.
-  const siteDay = (d: Date) => format(d, 'yyyy-MM-dd');
-
+  // The site renders event dates in the event's own timezone (#147), through
+  // `eventDisplayDays`; vitest pins TZ=UTC, the zone where reading the server
+  // clock instead shows the wrong day. The calendar must print the same days
+  // as the hero ('MMMM d, yyyy') and directory card ('MMM d, yyyy').
   it('uses the same calendar day the event hero and directory card show', () => {
-    for (const iso of [
-      '2027-04-18T12:00:00.000Z',
-      '2027-04-19T01:30:00.000Z',
-      '2027-05-01T00:00:00.000Z',
-      '2027-05-01T23:59:59.999Z',
-    ]) {
+    for (const [iso, day, heroLabel] of [
+      ['2027-04-18T12:00:00.000Z', '2027-04-18', 'April 18, 2027'],
+      // 9:30 PM EDT on April 18: the UTC day (April 19) is the wrong one.
+      ['2027-04-19T01:30:00.000Z', '2027-04-18', 'April 18, 2027'],
+      // Midnight UTC on both ends is a date-only save: its UTC day stands.
+      ['2027-05-01T00:00:00.000Z', '2027-05-01', 'May 1, 2027'],
+      ['2027-05-01T23:59:59.999Z', '2027-05-01', 'May 1, 2027'],
+    ] as const) {
       const d = new Date(iso);
-      expect(eventCalendarDays({ startDate: d, endDate: d, timezone: 'America/New_York' }).start).toBe(
-        siteDay(d)
-      );
+      expect(eventCalendarDays({ startDate: d, endDate: d, timezone: 'America/New_York' }).start).toBe(day);
+      expect(formatEventDateRange(d, d, 'America/New_York')).toBe(heroLabel);
     }
   });
 
@@ -78,12 +79,29 @@ describe('calendar days', () => {
     expect(new URL(outlookCalendarUrl(entry, 'outlook.live.com')).searchParams.get('startdt')).toBe('2027-05-01');
   });
 
-  it('ignores the timezone field entirely (one rule for every event)', () => {
+  it('reads each day in the event timezone', () => {
     const d = new Date('2027-04-19T01:30:00.000Z');
-    const a = eventCalendarDays({ startDate: d, endDate: d, timezone: 'America/Los_Angeles' });
-    const b = eventCalendarDays({ startDate: d, endDate: d, timezone: 'Asia/Tokyo' });
-    expect(a).toEqual(b);
-    expect(a.start).toBe('2027-04-19');
+    expect(eventCalendarDays({ startDate: d, endDate: d, timezone: 'America/Los_Angeles' }).start).toBe(
+      '2027-04-18'
+    );
+    expect(eventCalendarDays({ startDate: d, endDate: d, timezone: 'Asia/Tokyo' }).start).toBe('2027-04-19');
+    // An invalid stored zone keeps the UTC day the site showed before.
+    expect(eventCalendarDays({ startDate: d, endDate: d, timezone: 'Not/AZone' }).start).toBe('2027-04-19');
+  });
+
+  it('keeps an evening event whose end crosses midnight UTC on one all-day date', () => {
+    // Dec 15, 2026, 6:00–8:30 PM ET, stored 23:00Z → 01:30Z the next UTC day.
+    const social = {
+      ...EXAMPLE_CONF,
+      startDate: new Date('2026-12-15T23:00:00.000Z'),
+      endDate: new Date('2026-12-16T01:30:00.000Z'),
+    };
+    const days = eventCalendarDays(social);
+    expect(days).toEqual({ start: '2026-12-15', endInclusive: '2026-12-15', endExclusive: '2026-12-16' });
+    expect(formatCalendarDaysLabel(days)).toBe('December 15, 2026');
+    const ics = buildEventIcs(eventCalendarEntry(social, ORIGIN));
+    expect(ics).toContain('\r\nDTSTART;VALUE=DATE:20261215\r\n');
+    expect(ics).toContain('\r\nDTEND;VALUE=DATE:20261216\r\n');
   });
 
   it('makes the end exclusive (day after the last day)', () => {

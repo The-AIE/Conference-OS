@@ -4,7 +4,7 @@
  */
 
 import Link from 'next/link';
-import { format } from 'date-fns';
+import { eventCalendarDays, formatCalendarDaysLabel } from '@/lib/event-calendar';
 import { ArrowUpRight, Calendar, MapPin } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CompanyMarquee } from '@/components/company-marquee';
@@ -183,9 +183,8 @@ export function renderFeaturedEventHero(
             >
               <span className="inline-flex items-center gap-2">
                 <Calendar className="h-4 w-4 shrink-0 text-[#66AAFF]" />
-                {format(new Date(ctx.featured.startDate), 'MMMM d')}
-                {'–'}
-                {format(new Date(ctx.featured.endDate), 'd, yyyy')}
+                {/* Event-local days, the same ones the event page and calendar links show (#147). */}
+                {formatCalendarDaysLabel(eventCalendarDays(ctx.featured))}
               </span>
               {ctx.featured.venue && (
                 <span className="inline-flex items-center gap-2">

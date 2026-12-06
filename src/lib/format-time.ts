@@ -8,6 +8,12 @@
  * timezone so server and client render identically.
  */
 
+import {
+  calendarDateInTimeZone,
+  formatCalendarDateLong,
+  type CalendarDate,
+} from '@/lib/ticket-refund-deadline';
+
 export function tzTime(date: Date | string, timeZone: string): string {
   return new Intl.DateTimeFormat('en-US', {
     hour: 'numeric',
@@ -133,4 +139,115 @@ export function toDateTimeLocalValue(
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
     `T${pad(date.getHours())}:${pad(date.getMinutes())}`
   );
+}
+
+function isUtcMidnight(date: Date): boolean {
+  return (
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0
+  );
+}
+
+function utcCalendarDate(date: Date): CalendarDate {
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  };
+}
+
+function compareCalendarDates(a: CalendarDate, b: CalendarDate): number {
+  return a.year - b.year || a.month - b.month || a.day - b.day;
+}
+
+export type EventDisplayDays = { start: CalendarDate; end: CalendarDate };
+
+/**
+ * The calendar days an event runs on, for public display (#147, display
+ * half). Each boundary is read in the event's own timezone, never the
+ * server's, so an evening event whose end crosses midnight UTC stays on one
+ * local day: Dec 15, 6:00–8:30 PM ET is stored 23:00Z → 01:30Z, and shows as
+ * December 15 rather than December 15 – December 16.
+ *
+ * Two fallbacks keep today's rows on the day they already show:
+ * - Date-only rows. Event Details, the new-event form and bare `YYYY-MM-DD`
+ *   REST/MCP writes store each date as midnight UTC (#147). When both
+ *   boundaries sit exactly on midnight UTC, that UTC day is the organizer's
+ *   day, and reading it in a zone west of UTC would show the day before, so
+ *   the UTC calendar day is used. A timed event whose start and end both fall
+ *   exactly on midnight UTC (7 PM EST to 7 PM EST on a later day) is read the
+ *   same way; that collision is accepted.
+ * - An empty or invalid stored zone falls back to the UTC calendar day.
+ *
+ * A missing or unparseable end is treated as the start, and the end never
+ * precedes the start. Returns null only when the start is unparseable.
+ */
+export function eventDisplayDays(
+  start: Date | string,
+  end: Date | string | null | undefined,
+  timeZone: string | null | undefined
+): EventDisplayDays | null {
+  const startDate = new Date(start);
+  if (Number.isNaN(startDate.getTime())) return null;
+  const parsedEnd = end ? new Date(end) : startDate;
+  const endDate = Number.isNaN(parsedEnd.getTime()) ? startDate : parsedEnd;
+
+  const dateOnly = isUtcMidnight(startDate) && isUtcMidnight(endDate);
+  const zone = dateOnly ? null : timeZone;
+  const localStart = zone ? calendarDateInTimeZone(startDate, zone) : null;
+  const localEnd = zone ? calendarDateInTimeZone(endDate, zone) : null;
+  const days =
+    localStart && localEnd
+      ? { start: localStart, end: localEnd }
+      : { start: utcCalendarDate(startDate), end: utcCalendarDate(endDate) };
+  if (compareCalendarDates(days.end, days.start) < 0) days.end = days.start;
+  return days;
+}
+
+/**
+ * Local midnight of a calendar day in the runtime's own zone: the Date to
+ * hand date-fns `format` (which reads the runtime zone) so a server in UTC and
+ * a browser anywhere print the same day.
+ */
+export function calendarDateForFormat(date: CalendarDate): Date {
+  return new Date(date.year, date.month - 1, date.day);
+}
+
+/**
+ * `eventDisplayDays` as Dates ready for date-fns `format`. An unparseable
+ * start comes back as-is, so callers keep their current behavior for it.
+ */
+export function eventDisplayDates(
+  start: Date | string,
+  end: Date | string | null | undefined,
+  timeZone: string | null | undefined
+): { start: Date; end: Date } {
+  const days = eventDisplayDays(start, end, timeZone);
+  if (!days) {
+    const raw = new Date(start);
+    return { start: raw, end: raw };
+  }
+  return {
+    start: calendarDateForFormat(days.start),
+    end: calendarDateForFormat(days.end),
+  };
+}
+
+/**
+ * Event landing hero and Date card label: "December 15, 2026" for one local
+ * day, "April 18, 2027 – April 20, 2027" across days. Null for an
+ * unparseable start.
+ */
+export function formatEventDateRange(
+  start: Date | string,
+  end: Date | string | null | undefined,
+  timeZone: string | null | undefined
+): string | null {
+  const days = eventDisplayDays(start, end, timeZone);
+  if (!days) return null;
+  const first = formatCalendarDateLong(days.start);
+  const last = formatCalendarDateLong(days.end);
+  return first === last ? first : `${first} – ${last}`;
 }

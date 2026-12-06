@@ -27,6 +27,10 @@ Common public paths include:
 The header may show only the features the organizer has enabled. A missing link
 does not necessarily mean the URL is broken.
 
+Event dates on the event page, event cards and add-to-calendar links are the
+event's local calendar days in its configured timezone, so an evening event
+shows a single day even when it ends after midnight UTC.
+
 ## Register
 
 1. Open `/events/<event-slug>/register`.

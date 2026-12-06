@@ -16,6 +16,8 @@ import {
   type NavLink,
 } from '@/lib/public-event-nav';
 import type { PublicBrandPayload } from '@/lib/public-brand';
+import { eventDisplayDays } from '@/lib/format-time';
+import type { CalendarDate } from '@/lib/ticket-refund-deadline';
 
 /** The event the events bar is about: its identity line links to its page. */
 export type PublicFamilyEvent = {
@@ -77,6 +79,21 @@ function calendarParts(date: Date, timeZone: string) {
   return { year: part('year'), month: part('month'), day: part('day') };
 }
 
+/** Bar parts of an event-local calendar day ("Apr", "18", "2027"). */
+function barParts(date: CalendarDate) {
+  return calendarParts(new Date(Date.UTC(date.year, date.month - 1, date.day, 12)), 'UTC');
+}
+
+function isValidTimeZone(zone: string | null | undefined): zone is string {
+  if (!zone) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Compact range for the identity line: "Apr 18–21", "Apr 30 – May 2", and
  * years only when the range crosses one. Read in the event's timezone, never
@@ -88,19 +105,13 @@ export function formatEventBarDates(
   timeZone?: string | null
 ): string | null {
   if (!start) return null;
-  const startDate = new Date(start);
-  if (Number.isNaN(startDate.getTime())) return null;
-  const parsedEnd = end ? new Date(end) : startDate;
-  const endDate = Number.isNaN(parsedEnd.getTime()) ? startDate : parsedEnd;
-  let a: ReturnType<typeof calendarParts>;
-  let b: ReturnType<typeof calendarParts>;
-  try {
-    a = calendarParts(startDate, timeZone || FALLBACK_TIME_ZONE);
-    b = calendarParts(endDate, timeZone || FALLBACK_TIME_ZONE);
-  } catch {
-    a = calendarParts(startDate, FALLBACK_TIME_ZONE);
-    b = calendarParts(endDate, FALLBACK_TIME_ZONE);
-  }
+  // Same local days as the event hero and directory card (#147): the event's
+  // zone, with date-only rows (midnight UTC) kept on their UTC day.
+  const zone = isValidTimeZone(timeZone) ? timeZone : FALLBACK_TIME_ZONE;
+  const days = eventDisplayDays(start, end, zone);
+  if (!days) return null;
+  const a = barParts(days.start);
+  const b = barParts(days.end);
   if (a.year !== b.year) {
     return `${a.month} ${a.day}, ${a.year} – ${b.month} ${b.day}, ${b.year}`;
   }

@@ -14,6 +14,7 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
 import { format } from 'date-fns';
+import { eventDisplayDates } from '@/lib/format-time';
 import { Calendar, MapPin, Mic, Users, ArrowRight, Archive, ExternalLink, PlayCircle } from 'lucide-react';
 import { fetchDisplayMeetupEvents, MEETUP_GROUP_URL } from '@/lib/meetup';
 import { formatEventCardStatsLine } from '@/lib/public-availability-messaging';
@@ -93,6 +94,8 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
     // their own — send those to the original recap/listing instead of an
     // empty in-app event page. Native ConferenceOS events always link in.
     const isUpcoming = event.status === 'PUBLISHED' && event.endDate >= now;
+    // Card dates are the event's local days, not the server's UTC days (#147).
+    const days = eventDisplayDates(event.startDate, event.endDate, event.timezone);
     // A past virtual event that is one YouTube recording (Meetup lunch and
     // learns, src/lib/meetup-recordings): the card leads to its own
     // recording-first event page, not the multi-session /recap list.
@@ -208,8 +211,8 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
           <div className="flex items-center gap-2 text-sm text-gray-400">
             <Calendar className="h-4 w-4 text-nebula-400" />
             {recordingId
-              ? formatCardDateRange(new Date(event.startDate), new Date(event.endDate), format)
-              : `${format(new Date(event.startDate), 'MMM d, yyyy')} – ${format(new Date(event.endDate), 'MMM d, yyyy')}`}
+              ? formatCardDateRange(days.start, days.end, format)
+              : `${format(days.start, 'MMM d, yyyy')} – ${format(days.end, 'MMM d, yyyy')}`}
           </div>
           {locationLabel && (
             <div className="flex items-center gap-2 text-sm text-gray-400">
