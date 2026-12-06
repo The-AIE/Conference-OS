@@ -27,6 +27,7 @@ import {
 import { ACTIVITY_EVENT_NAMES, capturedPaymentRejectedSummary } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
 import { refundCapturedPayment, rejectedRefundScope } from '@/lib/payments/rejected-payment-refund';
+import { handlePaymentLifecycleEvent } from '@/lib/registration-payment-state';
 import {
   releaseStripeInvoiceHoldInTransaction,
   settleTicketInvoiceInTransaction,
@@ -116,15 +117,59 @@ async function releaseReversedHold(local: LocalInvoice): Promise<void> {
   if (released > 0) invalidatePublicTicketRemainingCounts();
 }
 
-/** A charge refunded or disputed before settlement must not confirm tickets. */
-async function paymentReversed(paymentIntentId: string): Promise<{ refundedCents: number; disputed: boolean } | null> {
+type PaymentReversal = { chargeId: string; refundedCents: number; disputed: boolean };
+
+async function paymentReversal(paymentIntentId: string): Promise<PaymentReversal | null> {
   const intent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
   const charge = intent.latest_charge;
   if (!charge || typeof charge === 'string') return null;
   if (charge.amount_refunded > 0 || charge.disputed) {
-    return { refundedCents: charge.amount_refunded, disputed: charge.disputed };
+    return { chargeId: charge.id, refundedCents: charge.amount_refunded, disputed: charge.disputed };
   }
   return null;
+}
+
+const CLOSED_DISPUTE_STATUSES = new Set(['won', 'lost', 'warning_closed']);
+
+/**
+ * Refund and dispute events that arrive before settlement links the PaymentIntent find no ticket
+ * and are acknowledged. Re-read the charge after every settlement and replay any reversal through
+ * the lifecycle handler, which dedupes on the synthetic event id.
+ */
+async function applyReversalAfterSettlement(event: ReconcileSource, payment: TicketInvoicePayment): Promise<boolean> {
+  if (!payment.paymentIntentId) return false;
+  const reversal = await paymentReversal(payment.paymentIntentId);
+  if (!reversal) return false;
+  const lifecycleEvents: StripeEventLike[] = [];
+  if (reversal.refundedCents > 0) {
+    lifecycleEvents.push({
+      id: `invoice-settlement:${reversal.chargeId}:refunded:${reversal.refundedCents}`,
+      type: 'charge.refunded',
+      data: { object: { id: reversal.chargeId } },
+    });
+  }
+  if (reversal.disputed) {
+    const dispute = (await stripe.disputes.list({ charge: reversal.chargeId, limit: 1 })).data[0];
+    if (dispute) {
+      const closed = CLOSED_DISPUTE_STATUSES.has(dispute.status);
+      lifecycleEvents.push({
+        id: `invoice-settlement:${dispute.id}:${closed ? 'closed' : 'created'}`,
+        type: closed ? 'charge.dispute.closed' : 'charge.dispute.created',
+        data: { object: { id: dispute.id } },
+      });
+    }
+  }
+  log.warn('Stripe invoice payment was reversed around settlement; applying the reversal to its tickets', {
+    stripeEventId: event.id,
+    stripeInvoiceId: payment.stripeInvoiceId,
+    stripePaymentId: payment.paymentIntentId,
+    ...reversal,
+  });
+  for (const lifecycleEvent of lifecycleEvents) {
+    const applied = await handlePaymentLifecycleEvent({ event: lifecycleEvent });
+    if (applied.transitions.length > 0) invalidatePublicTicketRemainingCounts();
+  }
+  return true;
 }
 
 async function settlePaidInvoice(
@@ -159,7 +204,7 @@ async function settlePaidInvoice(
     return { ok: true, needsReview: true };
   }
   if (local.status === 'OUTSTANDING' && payment.paymentIntentId) {
-    const reversal = await paymentReversed(payment.paymentIntentId);
+    const reversal = await paymentReversal(payment.paymentIntentId);
     if (reversal) {
       await releaseReversedHold(local);
       log.error('Stripe invoice payment was refunded or disputed before settlement; tickets not confirmed', undefined, {
@@ -181,6 +226,7 @@ async function settlePaidInvoice(
     return { ...refunded, settlement: result };
   }
   if (result.alreadyPaid) {
+    await applyReversalAfterSettlement(event, payment);
     if (result.registrationCount > 0) {
       await retryFailedSlackRegistrationConfirmation(notification);
       await retryFailedDiscordRegistrationConfirmation(notification);
@@ -193,6 +239,7 @@ async function settlePaidInvoice(
     stripeInvoiceId: payment.stripeInvoiceId,
     ticketOrderId: result.ticketOrderId,
   });
+  if (await applyReversalAfterSettlement(event, payment)) return { ok: true, settlement: result, needsReview: true };
   if (result.registrationCount > 0) {
     await notifySlackRegistrationConfirmed(notification);
     await notifyDiscordRegistrationConfirmed(notification);

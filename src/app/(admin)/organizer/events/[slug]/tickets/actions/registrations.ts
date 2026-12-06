@@ -125,14 +125,14 @@ export async function markInvoicePaid(
   try {
     await requireEventPermission('event:manage', { eventId });
     if (!eventId) return { error: 'Event is required' };
-    let result = await settleInvoiceManually(invoiceId, eventId, false);
+    let result = await settleInvoiceManually(invoiceId, eventId);
     if ('error' in result && result.stripeInvoiceId) {
       const linked = await reconcileStripeLinkedInvoice(result.stripeInvoiceId, invoiceId);
       if (linked !== 'unsent') {
         revalidatePath(`/organizer/events/${result.slug}/tickets`);
         return linked;
       }
-      result = await settleInvoiceManually(invoiceId, eventId, true);
+      result = await settleInvoiceManually(invoiceId, eventId);
     }
     if ('error' in result) return { error: result.error };
     if (!result.alreadyPaid && result.registrationCount > 0) {
@@ -155,9 +155,9 @@ export async function markInvoicePaid(
   }
 }
 
-async function settleInvoiceManually(invoiceId: string, eventId: string, allowUnsentStripeInvoice: boolean) {
+async function settleInvoiceManually(invoiceId: string, eventId: string) {
   const result = await runInventoryTransaction(async (tx) => {
-    return settleTicketInvoiceInTransaction(tx, { invoiceId, eventId, now: new Date(), allowUnsentStripeInvoice });
+    return settleTicketInvoiceInTransaction(tx, { invoiceId, eventId, now: new Date() });
   });
   if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
   return result;
@@ -175,7 +175,21 @@ async function reconcileStripeLinkedInvoice(
     log.error('Could not check the Stripe invoice before marking it paid:', error instanceof Error ? error.message : 'unknown');
     return { error: 'Could not check the invoice in Stripe. Try again.' };
   }
-  if (reconciled.stripeStatus === 'draft') return 'unsent';
+  if (reconciled.stripeStatus === 'draft') {
+    // Deleting the draft is what stops a concurrent Send via Stripe from finalizing it; Stripe
+    // refuses to delete an invoice that was finalized first.
+    try {
+      await getStripe().invoices.del(stripeInvoiceId);
+    } catch (error) {
+      log.warn('Could not delete the unsent Stripe invoice before marking it paid', {
+        stripeInvoiceId,
+        reason: error instanceof Error ? error.message : 'unknown',
+      });
+      return { error: 'This invoice is being sent through Stripe. Refresh and try again.' };
+    }
+    await prisma.ticketOrder.updateMany({ where: { stripeInvoiceId }, data: { stripeInvoiceId: null } });
+    return 'unsent';
+  }
   if (reconciled.stripeStatus === 'void') return { error: 'Voided invoices cannot be paid' };
   if (reconciled.stripeStatus !== 'paid') return { error: STRIPE_LINKED_MANUAL_PAYMENT_ERROR };
   const settlement = reconciled.settlement;

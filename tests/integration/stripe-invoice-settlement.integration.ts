@@ -27,6 +27,8 @@ const seam = vi.hoisted(() => ({
   failSend: false,
   failFinalize: false,
   charges: new Map<string, { amount_refunded: number; disputed: boolean }>(),
+  onChargeRead: undefined as ((paymentIntentId: string) => void) | undefined,
+  beforeDelete: undefined as ((id: string) => void) | undefined,
   onSend: undefined as ((id: string) => Promise<void>) | undefined,
   refunds: new Map<string, { id: string; status: string; payment_intent: string }>(),
   notifySlack: vi.fn(),
@@ -64,6 +66,12 @@ const fakeStripe = vi.hoisted(() => {
         invoice.due_date = Math.floor(Date.now() / 1000) + invoice.days_until_due * 86_400;
         return copy(invoice);
       },
+      del: async (id: string) => {
+        seam.beforeDelete?.(id);
+        if (find(id).status !== 'draft') throw new Error('You can only delete draft invoices.');
+        seam.invoices.delete(id);
+        return { id, object: 'invoice', deleted: true };
+      },
       sendInvoice: async (id: string) => {
         seam.calls.push('invoices.sendInvoice');
         if (seam.failSend) throw new Error('synthetic send outage');
@@ -78,10 +86,21 @@ const fakeStripe = vi.hoisted(() => {
       },
     },
     paymentIntents: {
-      retrieve: async (id: string) => ({
-        id, object: 'payment_intent',
-        latest_charge: { id: `ch_${id}`, object: 'charge', ...(seam.charges.get(id) ?? { amount_refunded: 0, disputed: false }) },
-      }),
+      retrieve: async (id: string) => {
+        const intent = {
+          id, object: 'payment_intent',
+          latest_charge: { id: `ch_${id}`, object: 'charge', ...(seam.charges.get(id) ?? { amount_refunded: 0, disputed: false }) },
+        };
+        seam.onChargeRead?.(id);
+        return intent;
+      },
+    },
+    charges: {
+      retrieve: async (id: string) => {
+        const paymentIntent = id.replace(/^ch_/, '');
+        const state = seam.charges.get(paymentIntent) ?? { amount_refunded: 0, disputed: false };
+        return { id, amount: 1000, ...state, refunded: state.amount_refunded >= 1000, payment_intent: paymentIntent, refunds: { data: [] } };
+      },
     },
     refunds: {
       create: async (params: { payment_intent: string }, options: { idempotencyKey: string }) => {
@@ -151,6 +170,8 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
     seam.failSend = false;
     seam.failFinalize = false;
     seam.charges.clear();
+    seam.onChargeRead = undefined;
+    seam.beforeDelete = undefined;
     seam.onSend = undefined;
     for (const mock of [seam.notifySlack, seam.notifyDiscord, seam.retrySlack, seam.retryDiscord]) mock.mockReset();
     process.env.STRIPE_SECRET_KEY = 'synthetic';
@@ -419,9 +440,46 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
     expect((await f.registrations()).map((row) => [row.status, row.inventoryExpiresAt])).toEqual([['CANCELLED', at(0, 3_600_000)]]);
     expect(await f.occupied(at(10))).toBe(0);
 
-    // The customer never received the draft, so a payment recorded by the organizer still settles.
+    // The customer never received the draft, so a payment recorded by the organizer still settles
+    // once the draft is deleted, and a later send can no longer finalize it.
     expect(await markInvoicePaid(f.invoiceId, f.event.id)).toHaveProperty('data');
     expect((await f.registrations()).map((row) => row.status)).toEqual(['CONFIRMED']);
+    expect(seam.invoices.has(stripeInvoiceId!)).toBe(false);
+    expect((await f.localOrder()).stripeInvoiceId).toBeNull();
+    seam.failFinalize = false;
+    expect((await f.send()).result).toEqual({ error: 'Outstanding invoice not found' });
+  });
+
+  it('refuses a manual payment when a concurrent send finalizes the draft first', async () => {
+    const f = await fixture();
+    seam.failFinalize = true;
+    const { stripeInvoiceId } = await f.send();
+    seam.failFinalize = false;
+    seam.beforeDelete = (id) => {
+      const invoice = seam.invoices.get(id)!;
+      invoice.status = 'open';
+      invoice.due_date = Math.floor(Date.now() / 1000) + 30 * 86_400;
+    };
+    expect(await markInvoicePaid(f.invoiceId, f.event.id)).toEqual({ error: 'This invoice is being sent through Stripe. Refresh and try again.' });
+    expect(await f.localInvoice()).toMatchObject({ status: 'OUTSTANDING' });
+    expect((await f.localOrder()).stripeInvoiceId).toBe(stripeInvoiceId);
+    expect(seam.invoices.get(stripeInvoiceId!)!.status).toBe('open');
+  });
+
+  it('applies a refund that Stripe processed while the payment was being settled', async () => {
+    const f = await fixture();
+    const { stripeInvoiceId } = await f.send();
+    const paymentIntent = payInStripe(stripeInvoiceId!);
+    seam.onChargeRead = (id) => {
+      seam.charges.set(id, { amount_refunded: 1000, disputed: false });
+      seam.onChargeRead = undefined;
+    };
+    expect((await deliver('invoice.paid', stripeInvoiceId!)).status).toBe(200);
+    expect((await f.registrations()).map((row) => [row.status, row.stripePaymentId])).toEqual([['CANCELLED', paymentIntent]]);
+    expect(seam.notifySlack).not.toHaveBeenCalled();
+    expect((await deliver('invoice.paid', stripeInvoiceId!)).status).toBe(200);
+    expect((await f.registrations()).map((row) => row.status)).toEqual(['CANCELLED']);
+    expect(seam.refunds.size).toBe(0);
   });
 
   it('keeps and aligns the hold when Stripe may have sent the invoice before the call failed', async () => {

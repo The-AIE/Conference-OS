@@ -165,8 +165,7 @@ function rejectionSubject(invoice: SettlementInvoice, eventId: string): TicketIn
  * restored rolls back or cancels the order and leaves the invoice outstanding. With `payment`,
  * Stripe already holds the money, so an unavailable seat commits a rejection (seats cancelled,
  * invoice voided) that the caller must refund. Manual settlement of a Stripe-linked invoice is
- * refused unless the caller has confirmed with Stripe that it was never sent, because the
- * customer could still pay it there.
+ * refused because the customer could still pay it there.
  */
 export async function settleTicketInvoiceInTransaction(
   tx: Prisma.TransactionClient,
@@ -175,7 +174,6 @@ export async function settleTicketInvoiceInTransaction(
     eventId?: string;
     now: Date;
     payment?: TicketInvoicePayment;
-    allowUnsentStripeInvoice?: boolean;
   }
 ): Promise<TicketInvoiceSettlement> {
   const invoice = await tx.ticketInvoice.findFirst({
@@ -200,7 +198,7 @@ export async function settleTicketInvoiceInTransaction(
       rejection: { reason: 'already_cancelled', subject: rejectionSubject(invoice, eventId) },
     };
   }
-  if (!payment && order.stripeInvoiceId && !input.allowUnsentStripeInvoice) {
+  if (!payment && order.stripeInvoiceId) {
     return {
       ...summary, alreadyPaid: false, stripeInvoiceId: order.stripeInvoiceId,
       error: 'This invoice was sent through Stripe',
