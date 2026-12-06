@@ -193,6 +193,65 @@ describe("version-matched help corpus", () => {
     expect(exampleQuote?.[1].match(/<p>/g)).toHaveLength(8);
   });
 
+  it("pins the account-free self-hosting rehearsal commands and success proof", async () => {
+    const selfHosting = await readHelpGuide("self-hosting");
+    const content = selfHosting?.content ?? "";
+
+    expect(content).toContain(`export POSTGRES_BIN="$(pg_config --bindir)"
+   test -x "$POSTGRES_BIN/initdb"
+   test -x "$POSTGRES_BIN/pg_ctl"
+   test -x "$POSTGRES_BIN/createdb"
+   export PGDATA="$PWD/.postgres-data"
+   export PGPORT=55432
+   export PGUSER="$(id -un)"
+   "$POSTGRES_BIN/initdb" --pgdata="$PGDATA" --auth-local=trust --auth-host=trust
+   "$POSTGRES_BIN/pg_ctl" --pgdata="$PGDATA" --log="$PGDATA/server.log" \\
+     --options="-p $PGPORT -h 127.0.0.1" start
+   "$POSTGRES_BIN/createdb" --host=127.0.0.1 --port="$PGPORT" conferenceos
+   export DATABASE_URL="postgresql://$PGUSER@127.0.0.1:$PGPORT/conferenceos"`);
+    expect(content).toContain(`unset DATABASE_URL DIRECT_URL
+   npx prisma generate
+   npx prisma migrate deploy`);
+    expect(content).toContain(
+      `env -i PATH="$PATH" node --env-file=.env --import tsx scripts/seed-demo.ts`,
+    );
+    expect(content).toContain(`unset DATABASE_URL DIRECT_URL
+   npm run dev`);
+    expect(content).toContain(`export LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export LOCAL_REHEARSAL_NEXTAUTH_SECRET="$(openssl rand -base64 32)"`);
+    expect(content).toContain(`SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \\
+NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \\
+PORT=3112 npm start`);
+    expect(content).toContain(`curl --fail --show-error --silent --output /dev/null \\
+  http://localhost:3112/events/conferenceos-demo
+curl --fail --show-error --silent --output /dev/null \\
+  http://localhost:3112/events/conferenceos-demo/schedule
+psql "$RESTORE_DATABASE_URL" --command='SELECT
+  (SELECT count(*) FROM "Event") AS events,
+  (SELECT count(*) FROM "Session") AS sessions,
+  (SELECT count(*) FROM "TicketType") AS ticket_types;'`);
+    expect(content).toContain(
+      "Those two public routes plus nonzero counts for all three non-PII fixture tables\nare the complete account-free success proof.",
+    );
+    expect(content).toContain(
+      "Organizer sign-in is an additional\ncheck only when Clerk is already configured; it is not part of this\nprovider-free rehearsal.",
+    );
+    expect(content).toContain(`export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export NEXTAUTH_SECRET="$(openssl rand -base64 32)"
+npm run bootstrap`);
+    expect(content).toContain(`curl --fail --show-error --silent --output /dev/null \\
+  http://localhost:3111/events/conferenceos-demo
+curl --fail --show-error --silent --output /dev/null \\
+  http://localhost:3111/events/conferenceos-demo/schedule
+psql "$DATABASE_URL" --command='SELECT
+  (SELECT count(*) FROM "Event") AS events,
+  (SELECT count(*) FROM "Session") AS sessions,
+  (SELECT count(*) FROM "TicketType") AS ticket_types;'`);
+    expect(content).toContain(
+      "Both public routes must succeed and all three non-PII fixture counts must be\n   nonzero. That is the complete provider-free success criterion.",
+    );
+  });
+
   it("renders every corpus backtick only inside code markup", async () => {
     for (const guide of HELP_GUIDES) {
       const source = await readHelpGuide(guide.slug);

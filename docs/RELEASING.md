@@ -8,10 +8,11 @@ Lightweight release process (the near-term / Phase A scope of #293). This
 document remains the authoritative runbook for cutting releases, hotfixes,
 freeze windows, and rollback on the canonical production deployment.
 
-For the owner-approved #325 topology, `release` serves the ConferenceOS demo at
-`dev.conferenceos.io` through Vercel project `conference-os-vercel`.
-`events.allthingsai.org` is an independent production installation on
-`conference-os-ata`; its pin and promotion procedure is separate. The
+For the owner-approved #325 topology, `release` serves the ConferenceOS demo
+through install-map project `conference-os-vercel`. Install-map project
+`conference-os-ata` is an independent production installation; its pin and
+promotion procedure is separate. Authorized operators obtain each served
+origin from its hosting project; real origins are not committed here. The
 install-map key `conference-os-demo` is retained only for historical/operator
 maintenance and database-safety compatibility, not as the current served demo
 Vercel project.

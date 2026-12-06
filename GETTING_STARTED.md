@@ -196,7 +196,9 @@ entry point; it does not depend on a concurrent loader change being merged.
 
 ### Required to boot (level `required`)
 
-Exactly two. With just these, the app starts and public pages render.
+For local development, exactly two. With just these, the development server
+starts and public pages render. Production and preview also require the signing
+and encryption material listed below.
 
 | Variable | Service | Where to Find |
 |----------|---------|---------------|

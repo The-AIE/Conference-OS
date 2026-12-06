@@ -42,8 +42,8 @@ upgrades.”
 | **Local** | Developer machine | Local or verified nonprod URL only | `npm run build` does **not** apply schema |
 | **Preview / PR** | Vercel Preview deployment per branch | `the nonproduction resource named in the committed install map` | Schema may apply via `scripts/build.mjs` + `migrate deploy` against **nonprod** |
 | **Staging (F-44)** | Named Preview / staging behavior (`NEXT_PUBLIC_APP_ENV`) | Same nonprod resource family | Isolated from Production credentials; remaining F-44 gaps: staging-safe payments/SMS, fuller journey coverage |
-| **Canonical Production** | `conference-os-vercel` from `release`; serves the demo at `dev.conferenceos.io` | Canonical Production Neon | Canonical release pin |
-| **ATA Production** | Independent `conference-os-ata`; serves `events.allthingsai.org` | Independent install database | Uses its own pin/promotion path |
+| **Canonical Production** | Install-map project `conference-os-vercel` from `release`; serves the shop-window demo (operators read the origin from the hosting project) | Canonical Production Neon | Canonical release pin |
+| **ATA Production** | Independent install-map project `conference-os-ata`; operators read its origin from the hosting project | Independent install database | Uses its own pin/promotion path |
 
 ### Current infrastructure facts operators must remember
 

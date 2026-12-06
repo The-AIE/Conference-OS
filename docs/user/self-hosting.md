@@ -39,29 +39,46 @@ Keep the original key when restoring encrypted data.
    port:
 
    ```bash
+   export POSTGRES_BIN="$(pg_config --bindir)"
+   test -x "$POSTGRES_BIN/initdb"
+   test -x "$POSTGRES_BIN/pg_ctl"
+   test -x "$POSTGRES_BIN/createdb"
    export PGDATA="$PWD/.postgres-data"
    export PGPORT=55432
    export PGUSER="$(id -un)"
-   initdb --pgdata="$PGDATA" --auth-local=trust --auth-host=trust
-   pg_ctl --pgdata="$PGDATA" --log="$PGDATA/server.log" \
+   "$POSTGRES_BIN/initdb" --pgdata="$PGDATA" --auth-local=trust --auth-host=trust
+   "$POSTGRES_BIN/pg_ctl" --pgdata="$PGDATA" --log="$PGDATA/server.log" \
      --options="-p $PGPORT -h 127.0.0.1" start
-   createdb --host=127.0.0.1 --port="$PGPORT" conferenceos
+   "$POSTGRES_BIN/createdb" --host=127.0.0.1 --port="$PGPORT" conferenceos
    export DATABASE_URL="postgresql://$PGUSER@127.0.0.1:$PGPORT/conferenceos"
    ```
 
+   `pg_config --bindir` locates the versioned server binary directory used by
+   packaged PostgreSQL installations even when server commands are not on
+   `PATH`. Confirm `pg_config --version` reports PostgreSQL 16 before continuing.
    The exported localhost URL matches that cluster and needs no remote TLS
    flags. Host trust is confined to the loopback-only listener in this local
    example. Stop this user-owned cluster later with
-   `pg_ctl --pgdata="$PGDATA" stop`.
+   `"$POSTGRES_BIN/pg_ctl" --pgdata="$PGDATA" stop`.
 2. Run `npm ci`.
 3. Copy `.env.example` to `.env` and set `DATABASE_URL` and
    `NEXT_PUBLIC_APP_URL=http://localhost:3111`. Organizer sign-in requires
    matching Clerk publishable and secret keys. Use Clerk development keys only
    for local/demo work; a real production installation uses production Clerk
    keys for its deployment domain.
-4. Run `npx prisma generate`.
-5. Run `npx prisma migrate deploy` to apply the committed migrations.
-6. Optionally load fictional sample data only into the isolated local database:
+4. Clear inherited datasource overrides, then generate the Prisma client and
+   apply committed migrations. Prisma loads the now-authoritative `.env`:
+
+   ```bash
+   unset DATABASE_URL DIRECT_URL
+   npx prisma generate
+   npx prisma migrate deploy
+   ```
+
+   Keep those variables unset for the remaining local steps. If the shell URL
+   and `.env` URL differed, this prevents migration, seed, and development from
+   silently using different databases.
+5. Optionally load fictional sample data only into the isolated local database:
 
    ```bash
    env -i PATH="$PATH" node --env-file=.env --import tsx scripts/seed-demo.ts
@@ -74,7 +91,13 @@ Keep the original key when restoring encrypted data.
 
    If that database is not on `localhost`, stamp it first while it is still
    empty (see [Seeding a database you control](#seeding-a-database-you-control)).
-7. Run `npm run dev` and open `http://localhost:3111`.
+6. Start the development server with the same `.env` authority and open
+   `http://localhost:3111`:
+
+   ```bash
+   unset DATABASE_URL DIRECT_URL
+   npm run dev
+   ```
 
 The sample command prints final row counts for ticket types, registrations,
 CFP submissions, sponsors, sessions, and the other fixture groups. Treat a
@@ -425,20 +448,51 @@ restore again into a newly emptied database.
 First validate the dump with a separate checkout at the exact source revision
 recorded with the backup. This checks that the recovered database can run the
 code that created it; it is not yet an upgrade rehearsal. Install that
-checkout's locked dependencies before building, copy the source instance's
-non-database runtime configuration into the process environment, and use one
-validation origin consistently for build and start. The repository's
-`postinstall` step generates the matching Prisma client during `npm ci`:
+checkout's locked dependencies before building and use one validation origin
+consistently for build and start. The repository's `postinstall` step generates
+the matching Prisma client during `npm ci`.
+
+Production-mode build and `npm start` require `SECRETS_ENCRYPTION_KEY` and
+signing material even when no external provider is configured. For this
+account-free local rehearsal only, generate throwaway values and keep them in
+the current shell. Never deploy these values or substitute them for the source
+instance's recoverable encryption and signing keys:
 
 ```bash
 npm ci
+export LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export LOCAL_REHEARSAL_NEXTAUTH_SECRET="$(openssl rand -base64 32)"
 DATABASE_URL="$RESTORE_DATABASE_URL" \
 NEXT_PUBLIC_APP_URL='http://localhost:3112' \
+SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \
+NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \
   npm run build
 DATABASE_URL="$RESTORE_DATABASE_URL" \
 NEXT_PUBLIC_APP_URL='http://localhost:3112' \
+SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \
+NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \
 PORT=3112 npm start
 ```
+
+While that process runs, use another shell with the same
+`RESTORE_DATABASE_URL` export to complete the account-free source revision
+proof:
+
+```bash
+curl --fail --show-error --silent --output /dev/null \
+  http://localhost:3112/events/conferenceos-demo
+curl --fail --show-error --silent --output /dev/null \
+  http://localhost:3112/events/conferenceos-demo/schedule
+psql "$RESTORE_DATABASE_URL" --command='SELECT
+  (SELECT count(*) FROM "Event") AS events,
+  (SELECT count(*) FROM "Session") AS sessions,
+  (SELECT count(*) FROM "TicketType") AS ticket_types;'
+```
+
+Those two public routes plus nonzero counts for all three non-PII fixture tables
+are the complete account-free success proof. Organizer sign-in is an additional
+check only when Clerk is already configured; it is not part of this
+provider-free rehearsal.
 
 After the source-revision validation passes, stop that validation process and
 use a separate checkout at the candidate revision. Restore a fresh empty copy
@@ -453,25 +507,28 @@ npm ci
 DATABASE_URL="$RESTORE_DATABASE_URL" npx prisma migrate deploy
 DATABASE_URL="$RESTORE_DATABASE_URL" \
 NEXT_PUBLIC_APP_URL='http://localhost:3112' \
+SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \
+NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \
   npm run build
 DATABASE_URL="$RESTORE_DATABASE_URL" \
 NEXT_PUBLIC_APP_URL='http://localhost:3112' \
+SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \
+NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \
 PORT=3112 npm start
 ```
 
 Never run the rehearsal migration command against `SOURCE_DATABASE_URL`.
+Repeat the same two `curl` commands and non-PII count query against the running
+candidate. Exercise a changed public workflow only in the candidate stage.
 
-Carry over the exact `SECRETS_ENCRYPTION_KEY`; replacing it makes encrypted
-integration credentials and registration answers unreadable. Carry over
-`DATA_SUBJECT_ERASURE_KEY` when the source uses it. Clerk roles live in Clerk,
-not in this database: either use the source Clerk application and allow the
-restore origin, or use a separate Clerk application and repeat
-[the first-admin step](../../GETTING_STARTED.md#5-configure-clerk-roles).
-For both stages, use the restored app to sign in, open the public event and
-schedule, and inspect a known synthetic registration without contacting
-attendees or payment providers. Exercise the changed workflow only in the
-candidate stage. Keep the real source instance running against the source
-database throughout this off-to-the-side validation.
+A production-equivalent recovery test instead carries over the exact
+`SECRETS_ENCRYPTION_KEY`; replacing it makes encrypted integration credentials
+and registration answers unreadable. Carry over `DATA_SUBJECT_ERASURE_KEY` when
+the source uses it. If Clerk is already configured for the restore origin, an
+organizer may additionally sign in and inspect a known synthetic registration
+without contacting attendees or payment providers. Do not add Clerk solely for
+this account-free proof. Keep the real source instance running against the
+source database throughout this off-to-the-side validation.
 
 ## Upgrade discipline
 
@@ -539,13 +596,20 @@ npx prisma generate
 
 6. Compare the candidate `.env.example` with the saved runtime configuration.
    Preserve existing encryption and signing keys, add newly required settings,
-   and export that configuration into the current shell. For a provider-free
-   local rehearsal, validate the development contract:
+   and export that configuration into the current shell. A production restart
+   must retain those production values. For a provider-free local rehearsal,
+   generate throwaway local-only boot values and validate the development
+   contract:
 
 ```bash
+export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export NEXTAUTH_SECRET="$(openssl rand -base64 32)"
 npm run bootstrap
 ```
 
+   These values satisfy the unchanged production boot guard used by
+   `npm run build` and `npm start`; they are not production configuration and
+   must never replace recoverable deployed keys.
    A deployed production restart instead uses `npm run bootstrap -- --prod`.
    That flag intentionally requires the full production key set and live-key
    forms; it is not the provider-free local rehearsal mode.
@@ -560,9 +624,25 @@ npm run build
    production configuration. For the documented local rehearsal URL, use
    `PORT=3111 npm start`.
 9. In the same checkout used by that process, confirm
-   `git rev-parse HEAD`, run `npx prisma migrate status`, and verify the public
-   event page, organizer sign-in, the changed workflow, and configured
-   providers. Off Vercel, `/api/status` can fall back to the package version;
+   `git rev-parse HEAD`, run `npx prisma migrate status`, and complete the
+   account-free success proof from a second shell with the same `DATABASE_URL`:
+
+```bash
+curl --fail --show-error --silent --output /dev/null \
+  http://localhost:3111/events/conferenceos-demo
+curl --fail --show-error --silent --output /dev/null \
+  http://localhost:3111/events/conferenceos-demo/schedule
+psql "$DATABASE_URL" --command='SELECT
+  (SELECT count(*) FROM "Event") AS events,
+  (SELECT count(*) FROM "Session") AS sessions,
+  (SELECT count(*) FROM "TicketType") AS ticket_types;'
+```
+
+   Both public routes must succeed and all three non-PII fixture counts must be
+   nonzero. That is the complete provider-free success criterion. Organizer
+   sign-in, protected workflows, and configured providers are additional checks
+   only when Clerk and those providers are already configured. Off Vercel,
+   `/api/status` can fall back to the package version;
    the checkout plus a confirmed process restart is therefore weaker evidence
    than a build-embedded SHA. Record that limitation with the rehearsal.
 

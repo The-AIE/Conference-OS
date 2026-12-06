@@ -3,10 +3,11 @@
 Audience: a human operator **or an AI agent** standing up Conference OS from scratch. Follow top to bottom; every step is verifiable. Validate at any point with `npm run bootstrap` (add `-- --prod` to enforce production requirements, including live-mode Clerk and Stripe key prefixes). Security posture (TLS, Clerk live keys, secrets encryption key, DB isolation, security headers): `npm run harden` (add `-- --prod` for production grading, `-- --json` for agents, `-- --fix` for self-owned process-local auto-fixes only). Site Admin → Site hardening runs the same report on demand. Variable reference: `.env.example`.
 
 Current canonical shape: Vercel project `conference-os-vercel` deploys the
-`release` branch to the demo at `dev.conferenceos.io`; `main` produces an
-Integration Preview. `events.allthingsai.org` is an independent production
-install on `conference-os-ata`. The team slug is not stored here; read it from
-the Vercel project and do not guess it. Neon safety identifiers come from the
+`release` branch to the shop-window demo; `main` produces an Integration
+Preview. Vercel project `conference-os-ata` is an independent production
+install. Authorized operators obtain each served origin from its hosting
+project. The team slug is not stored here; read it from the Vercel project and
+do not guess it. Neon safety identifiers come from the
 committed install map, whose historical `conference-os-demo` key is not the
 current served demo project. See [DEPLOYMENT.md](../DEPLOYMENT.md) for the
 deployment behavior and safety contract.

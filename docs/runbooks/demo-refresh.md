@@ -2,10 +2,10 @@
 
 This runbook preserves the historical/operator-only maintenance procedure for
 the `conference-os-demo` install-map fixture. It is not the current served demo
-deployment. Under the owner-approved #325 topology, `dev.conferenceos.io` is
-served by `conference-os-vercel` from `release`, while
-`events.allthingsai.org` is an independent production install on
-`conference-os-ata`.
+deployment. Under the owner-approved #325 topology, install-map project
+`conference-os-vercel` serves the shop-window demo from `release`, while
+install-map project `conference-os-ata` is an independent production install.
+Authorized operators obtain both served origins from the hosting projects.
 
 Do not use these historical commands to deploy or rebind the served demo. The
 fixture's Neon identifiers remain documented because database-safety guards,
@@ -90,7 +90,7 @@ Do not deploy, migrate, or seed an ambiguous target.
 ## Historical fixture revision procedure
 
 Use this section only for explicitly authorized maintenance of the historical
-fixture, never to operate `dev.conferenceos.io`.
+fixture, never to operate the served shop-window demo.
 
 1. Choose a commit that is already known good on ConferenceOS `main` after the
    intended Mercury merges **and that matches the migration set already applied

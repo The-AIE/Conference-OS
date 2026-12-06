@@ -8,13 +8,16 @@ provider without treating the map as a domain binding.
 
 The owner-approved served topology for #325 is:
 
-- `dev.conferenceos.io` is the ConferenceOS demo, served by Vercel project
-  `conference-os-vercel` from the `release` branch.
-- `events.allthingsai.org` is an independent production installation served by
-  Vercel project `conference-os-ata`.
+- install-map project `conference-os-vercel` serves the ConferenceOS
+  shop-window demo from the `release` branch.
+- install-map project `conference-os-ata` serves an independent production
+  installation with its own pin and promotion path.
 - `conference-os-demo` is a historical/operator-only install-map key retained
   for database protection and maintenance compatibility. It is not the current
   Vercel project serving the ConferenceOS demo.
+
+Authorized operators obtain each served origin from the corresponding hosting
+project. Real operator and customer origins are not committed to this repository.
 
 For a first deployment or an upgrade you operate yourself, start with
 [`user/self-hosting.md`](./user/self-hosting.md). [`RELEASING.md`](./RELEASING.md)
@@ -28,7 +31,7 @@ Optional integrations are enabled only when their documented variables are prese
 Committed migrations under `prisma/migrations/` are the source of truth. Run `npx prisma migrate deploy` directly only against nonproduction databases; Production uses the reviewed `production-migrate` workflow.
 Do not use `prisma db push`. `scripts/build.mjs` performs additive schema checks and applies committed migrations only where environment policy permits. Production databases registered in `config/install-database-map.json` refuse build-time apply. Missing pending migration alone is logged for a protected Production build; non-additive drift and destructive SQL still fail, and Preview or Development builds pointed at protected hosts refuse.
 ## Deployment variable inventory
-`.env.example` is the canonical inventory. Deployment safety additionally uses `EXPECTED_DATABASE_HOST` (required in Production and optional elsewhere), `PROTECTED_DATABASE_HOSTS` (optional additional production fingerprints that cannot remove install-map fingerprints), and `DEMO_DATABASE_HOST_MARKER` (read the historical demo fixture's `neon.production.endpointFingerprint` from committed `config/install-database-map.json`, then supply it to `scripts/seed-ai-space-jam.ts`; never commit the host or URL). This lookup preserves a safety boundary; it does not identify the Vercel project serving `dev.conferenceos.io`.
+`.env.example` is the canonical inventory. Deployment safety additionally uses `EXPECTED_DATABASE_HOST` (required in Production and optional elsewhere), `PROTECTED_DATABASE_HOSTS` (optional additional production fingerprints that cannot remove install-map fingerprints), and `DEMO_DATABASE_HOST_MARKER` (read the historical demo fixture's `neon.production.endpointFingerprint` from committed `config/install-database-map.json`, then supply it to `scripts/seed-ai-space-jam.ts`; never commit the host or URL). This lookup preserves a safety boundary; it does not identify the served demo project.
 If binding fails, verify the environment and resolved URL. Never weaken the check or copy Production values into nonproduction.
 ### Production refuses disposable databases (#295)
 
@@ -255,8 +258,9 @@ or change Production authentication, customer identities, or data.
 
 ## Served demo and historical demo fixture
 
-The served shop-window demo is `dev.conferenceos.io` on
-`conference-os-vercel`, built from `release`. Do not create, reconnect, or
+The served shop-window demo is on install-map project
+`conference-os-vercel`, built from `release`. Authorized operators read its
+served origin from that hosting project. Do not create, reconnect, or
 attach the demo domain to a project merely because its name or install-map key
 contains `demo`.
 
@@ -301,7 +305,7 @@ Run `node scripts/ata-preview-rule.mjs` after changing either fixture. Its optio
 
 The historical maintenance procedure remains in
 [`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md) for fixture and
-safety context. It is not the deployment path for `dev.conferenceos.io`.
+safety context. It is not the deployment path for the served demo.
 `ata/*` rehearsals **do** build on ATA (#1477).
 
 ### Historical demo database-safety lookups
