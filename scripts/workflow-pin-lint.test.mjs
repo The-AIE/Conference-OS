@@ -424,7 +424,8 @@ test("5 parser finds both live pins in neon-schema-rehearsal.yml (real file + co
   assert.deepEqual(realPins.map((pin) => pin.uses).sort(), [...expectedUses].sort());
   for (const pin of realPins) {
     assert.match(pin.sha, FULL_SHA_RE);
-    assert.equal(pin.workflowPath, ".github/workflows/neon-rehearsal-cow-v2.yml");
+    assert.equal(pin.sha, "4045280c36ce1f080a55cf70aef9a1e39fabebc4");
+    assert.equal(pin.workflowPath, ".github/workflows/neon-rehearsal-cow-complete.yml");
     assert.ok(pin.line > 0);
   }
 
