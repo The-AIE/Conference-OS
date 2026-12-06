@@ -18,16 +18,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
    Keep this shell open for the remaining local steps. Never move the password-authenticated cluster into the repository or commit it.
 
-3. Debian and Ubuntu install PostgreSQL 16 server programs outside `PATH`. Select that version's directory and stop if required tools are absent:
-
-   ```bash
-   PG16_BINDIR=/usr/lib/postgresql/16/bin
-   if [ ! -x "$PG16_BINDIR/initdb" ] || [ ! -x "$PG16_BINDIR/pg_ctl" ]; then
-     printf 'PostgreSQL 16 server tools missing; install postgresql-16 (expected %s).\n' "$PG16_BINDIR" >&2
-     exit 1
-   fi
-   export PATH="$PG16_BINDIR${PATH:+:$PATH}"
-   ```
+3. **Note:** If `initdb` is not found (common on Debian/Ubuntu, where server programs are not on `PATH`), run `export PATH="$(pg_config --bindir):$PATH"` and retry.
 
    Generate a credential without displaying it, protect both password files before populating them, and require SCRAM authentication from initialization onward:
 
