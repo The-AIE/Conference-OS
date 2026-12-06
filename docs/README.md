@@ -36,9 +36,10 @@ repository's public tracker; use a full URL when the prose intends a clickable l
 ### If you are a person setting this up
 | Goal | Read |
 |---|---|
-| Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
+| Run the app locally | [Local setup](../GETTING_STARTED.md) |
+| Prepare and rehearse your first conference | [First conference walkthrough](user/first-conference.md) |
 | How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
-| What the product does | [root README feature summary](../README.md#features) |
+| What the product does | [root README summary of who uses it](../README.md#who-uses-it) |
 | Operate a live event | [`user/`](./user/) |
 | Walk one feature end to end | [`feature-walkthroughs/`](./feature-walkthroughs/) |
 | Integrate with the HTTP/API surface | [`api/`](./api/) (OpenAPI: `GET /api/docs?manifest=openapi`) |
