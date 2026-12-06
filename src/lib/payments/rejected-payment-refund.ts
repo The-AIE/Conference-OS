@@ -13,9 +13,13 @@ import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state'
 
 const log = createLogger('stripe-webhook');
 
+type CapturedPayment = Pick<Stripe.Checkout.Session, 'payment_intent'> &
+  Partial<Pick<Stripe.Checkout.Session, 'amount_total'>> &
+  ({ id: string; invoiceId?: never } | { invoiceId: string; id?: never });
+
 // route.ts keeps its own paymentIntentId for the confirm functions.
 // Duplicated here so refundCapturedPayment's body takes no new parameter.
-function paymentIntentId(session: Stripe.Checkout.Session): string | null {
+function paymentIntentId(session: CapturedPayment): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
   return session.payment_intent?.id ?? null;
 }
@@ -70,8 +74,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Retry transient reconciliation-row write failures, then log enough refund data for manual
- * recovery instead of failing the original Stripe webhook.
+ * Retry transient reconciliation-row write failures, then log a generic reconciliation failure
+ * without payment or subject identifiers instead of failing the original Stripe webhook.
  */
 async function persistPendingRefund(input: {
   stripeRefundId: string;
@@ -97,23 +101,17 @@ async function persistPendingRefund(input: {
         update: {},
       });
       return;
-    } catch (err) {
+    } catch {
       if (attempt < attempts) {
         await sleep(200 * attempt);
         continue;
       }
       log.error(
         'Failed to persist pending-refund reconciliation row after retries -- reconciliation for this refund is now LOST unless manually recreated',
-        err,
+        undefined,
         {
           code: 'ERR_PAY_LOG_PENDING_REFUND_PERSIST_FAILED',
-          stripeRefundId: input.stripeRefundId,
-          paymentIntent: input.paymentIntentId,
-          subjectKind: input.subject.kind,
-          subjectId: input.subject.id,
-          eventId: input.subject.eventId,
           status: input.status,
-          lastError: input.lastError ?? undefined,
           attempts,
         }
       );
@@ -147,18 +145,18 @@ async function closeOutIfAlreadyResolved(
     // Still pending/requires_action -- nothing to do; the ordinary
     // refund.updated webhook path closes it out from here.
     return null;
-  } catch (err) {
+  } catch {
     log.error(
       'Failed to re-check refund status immediately after persisting PendingRefund',
-      err,
-      { code: 'ERR_PAY_LOG_PENDING_REFUND_RECHECK_FAILED', stripeRefundId: refund.id }
+      undefined,
+      { code: 'ERR_PAY_LOG_PENDING_REFUND_RECHECK_FAILED' }
     );
     return null;
   }
 }
 
 export async function refundCapturedPayment(
-  session: Stripe.Checkout.Session,
+  session: CapturedPayment,
   idempotencyScope: string,
   subject: RefundReconciliationSubject
 ): Promise<RefundOutcome> {
@@ -167,7 +165,6 @@ export async function refundCapturedPayment(
     // No PaymentIntent means nothing was captured to refund (treat as settled).
     log.warn('Captured-payment reject had no payment intent to refund', {
       code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
-      sessionId: session.id,
     });
     return 'succeeded';
   }
@@ -211,7 +208,7 @@ export async function refundCapturedPayment(
         ...(subject.reason ? { reason: subject.reason } : {}),
         ...(subject.kind === 'REGISTRATION' ? { registrationId: subject.id, paidAmountCents: session.amount_total } : { groupOrderId: subject.id }),
         subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
-        stripePaymentId: paymentIntent, sessionId: session.id,
+        stripePaymentId: paymentIntent, ...(session.invoiceId ? { stripeInvoiceId: session.invoiceId } : { sessionId: session.id }),
         ...(currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) ? currentPayload : {}),
         code: outcome === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
         refundStatus: outcome, summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', outcome),
@@ -240,9 +237,6 @@ export async function refundCapturedPayment(
     if (refund.status === 'failed' || refund.status === 'canceled') {
       log.error('Stripe rejected the refund for a captured payment', undefined, {
         code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
-        sessionId: session.id,
-        paymentIntent,
-        refundId: refund.id,
         refundStatus: refund.status,
       });
       await persistPendingRefund({
@@ -258,9 +252,6 @@ export async function refundCapturedPayment(
       refund.status === 'succeeded' ? 'succeeded' : 'pending';
     log.info('Refund initiated for rejected captured payment', {
       code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
-      sessionId: session.id,
-      paymentIntent,
-      refundId: refund.id,
       refundStatus: refund.status,
     });
     if (outcome === 'pending') {
@@ -282,10 +273,8 @@ export async function refundCapturedPayment(
     // A persistence failure after a provider response must retry; it must not
     // be recorded as a failed refund creation or overwrite the known outcome.
     if (refundReturned) throw err;
-    log.error('Failed to create refund for a captured payment', err, {
+    log.error('Failed to create refund for a captured payment', undefined, {
       code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
-      sessionId: session.id,
-      paymentIntent,
     });
     return reconcileOutcome('failed');
   }

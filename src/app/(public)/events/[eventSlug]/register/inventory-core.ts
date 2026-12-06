@@ -68,6 +68,7 @@ export function hasActiveInventoryReservation(
   registration: {
     status: string;
     createdAt: Date;
+    ticketOrder?: { stripeInvoiceId?: string | null } | null;
     inventoryExpiresAt: Date | null;
   },
   now: Date = new Date()
@@ -81,10 +82,10 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    OR: pendingHoldWindows(now).map(window => ({
+    OR: [{ ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } }, ...pendingHoldWindows(now).map(window => ({
       createdAt: { gt: window.createdAfter },
       inventoryExpiresAt: window.expiresAfter ? { gt: window.expiresAfter } : null,
-    })),
+    }))],
   };
 }
 
@@ -108,6 +109,7 @@ export function expiredPendingWhere(
   return {
     ...scope,
     status: 'PENDING',
+    NOT: { ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } },
     OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: inventoryHoldCutoffs(now).unpaidHoldCutoff } },
@@ -132,7 +134,7 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   const result = await tx.registration.updateMany({
     // Expired single-card PENDING rows are non-occupying but recoverable.
     // CANCELLED remains reserved for explicit/demo cancellation.
-    where: { ...expiredPendingWhere(scope, now), NOT: { ticketOrderId: null, groupSeat: null } },
+    where: { ...expiredPendingWhere(scope, now), AND: [{ NOT: { ticketOrderId: null, groupSeat: null } }] },
     data: { status: 'CANCELLED' },
   });
   return result.count;

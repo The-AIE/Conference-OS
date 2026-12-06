@@ -11,5 +11,5 @@ export function activePendingInventorySql(now: Date) {
     (r."createdAt" > ${window.createdAfter} AND ${window.expiresAfter
       ? Prisma.sql`r."inventoryExpiresAt" > ${window.expiresAfter}`
       : Prisma.sql`r."inventoryExpiresAt" IS NULL`})`);
-  return Prisma.sql`r.status::text = 'PENDING' AND (${Prisma.join(windows, ' OR ')})`;
+  return Prisma.sql`r.status::text = 'PENDING' AND (${Prisma.join(windows, ' OR ')} OR (r."inventoryExpiresAt" > ${now} AND EXISTS (SELECT 1 FROM "TicketOrder" o WHERE o.id = r."ticketOrderId" AND o."stripeInvoiceId" IS NOT NULL)))`;
 }

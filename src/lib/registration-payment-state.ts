@@ -36,6 +36,8 @@ export const CHECKOUT_STRIPE_EVENT_TYPES = [
   'payment_intent.payment_failed',
 ] as const;
 
+export const INVOICE_STRIPE_EVENT_TYPES = ['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'] as const;
+
 export const PAYMENT_LIFECYCLE_EVENT_TYPES = [
   'charge.refunded',
   'refund.created',
@@ -51,6 +53,7 @@ export type PaymentLifecycleEventType =
 const LIFECYCLE_TYPE_SET = new Set<string>(PAYMENT_LIFECYCLE_EVENT_TYPES);
 const KNOWN_TYPE_SET = new Set<string>([
   ...CHECKOUT_STRIPE_EVENT_TYPES,
+  ...INVOICE_STRIPE_EVENT_TYPES,
   ...PAYMENT_LIFECYCLE_EVENT_TYPES,
 ]);
 

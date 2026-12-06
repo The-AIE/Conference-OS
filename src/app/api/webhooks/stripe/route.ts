@@ -5,6 +5,8 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
+import { handleStripeInvoiceEvent } from '@/lib/payments/invoice-settlement';
+import { captureException } from '@/lib/sentry/capture';
 import { prisma } from '@/lib/db';
 import { stripe } from '@/lib/stripe';
 import {
@@ -34,6 +36,7 @@ import { checkAllInPricingInvariant } from '@/lib/all-in-pricing';
 import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
 import {
   handlePaymentLifecycleEvent,
+  INVOICE_STRIPE_EVENT_TYPES,
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
 } from '@/lib/registration-payment-state';
@@ -561,6 +564,15 @@ export async function POST(request: NextRequest) {
         code: 'ERR_PAY_003',
       });
       return errorResponse('ERR_PAY_003');
+    }
+
+    if ((INVOICE_STRIPE_EVENT_TYPES as readonly string[]).includes(event.type)) {
+      try { await handleStripeInvoiceEvent(event); } catch {
+        log.error('Stripe invoice settlement failed');
+        await captureException(new Error('Stripe invoice settlement failed'));
+        return errorResponse('ERR_API_004');
+      }
+      return NextResponse.json({ received: true });
     }
 
     if (isPaymentLifecycleEventType(event.type)) {

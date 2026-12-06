@@ -12,16 +12,18 @@ import type {
 } from '@/lib/payments/rejected-payment-refund';
 
 const mocks = vi.hoisted(() => ({
-  refundsCreate: vi.fn(),
+  activityCreate: vi.fn(), log: vi.fn(), refundsCreate: vi.fn(),
   refundsRetrieve: vi.fn(),
   pendingRefundUpsert: vi.fn(),
   pendingRefundUpdateMany: vi.fn(),
 }));
 
+vi.mock('@/lib/logger', async importOriginal => ({ ...await importOriginal<Record<string, unknown>>(), createLogger: () => ({ info: mocks.log, warn: mocks.log, error: mocks.log, debug: mocks.log }) }));
+
 vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
-    domainEvent: { findUnique: async () => null, createMany: async () => ({ count: 1 }) },
+    domainEvent: { findUnique: async () => null, createMany: mocks.activityCreate },
     pendingRefund: {
       findFirst: async () => null, findUnique: async () => null, deleteMany: async () => ({ count: 0 }),
       upsert: mocks.pendingRefundUpsert,
@@ -57,6 +59,7 @@ function paidSession(): Stripe.Checkout.Session {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.activityCreate.mockResolvedValue({ count: 1 });
   pendingRefundRows.length = 0;
   mocks.pendingRefundUpdateMany.mockImplementation(async ({ where, data }: { where: MemoryRow; data: MemoryRow }) => {
     const matches = pendingRefundRows.filter(row => row.stripeRefundId === where.stripeRefundId && row.status === where.status);
@@ -281,4 +284,18 @@ describe('refundCapturedPayment', () => {
       { idempotencyKey: 'conference-os-refund-group-order-9' }
     );
   });
+});
+
+it('records invoice refund identity without inventing a checkout session (#525)', async () => {
+  await refundCapturedPayment({ invoiceId: 'in_invoice', payment_intent: 'pi_invoice', amount_total: 1000 }, 'invoice-refund', subject);
+  const written = JSON.stringify(mocks.activityCreate.mock.calls);
+  expect(written).toContain('"stripeInvoiceId":"in_invoice"');
+  expect(written).not.toContain('"sessionId"');
+});
+it.each(['succeeded', 'pending', 'failed'])('keeps refund %s logs free of payment and subject identifiers (#525)', async status => {
+  mocks.refundsCreate.mockResolvedValue({ id: 're_private', status });
+  await refundCapturedPayment(paidSession(), 'registration-1', subject);
+  expect(mocks.log).toHaveBeenCalled();
+  const logged = JSON.stringify(mocks.log.mock.calls);
+  for (const identifier of ['pi_test_1', 'cs_test_1', 're_private', subject.id, subject.eventId]) expect(logged).not.toContain(identifier);
 });

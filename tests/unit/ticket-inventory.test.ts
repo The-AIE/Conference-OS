@@ -301,7 +301,8 @@ describe('ticket inventory timing', () => {
       where: {
         eventId: 'event-1',
         status: 'PENDING',
-        NOT: { ticketOrderId: null, groupSeat: null },
+        NOT: { ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } },
+        AND: [{ NOT: { ticketOrderId: null, groupSeat: null } }],
         OR: [
           { inventoryExpiresAt: { lte: now } },
           { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },
@@ -415,6 +416,7 @@ describe('derived inventory counts', () => {
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
             OR: [
+              { ticketOrder: { stripeInvoiceId: { not: null } }, inventoryExpiresAt: { gt: now } },
               { inventoryExpiresAt: { gt: now }, createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') } },
               {
                 inventoryExpiresAt: null,

@@ -365,7 +365,7 @@ describe('authz part 3 guard position (#367)', () => {
     assertGuarded(source);
     const mutated = replaceExport(source, 'markInvoicePaid', (body) =>
       body.replace(
-        /await requireEventPermission\('event:manage', \{ eventId \}\);\n/,
+        /(?:const actorId = )?await requireEventPermission\('event:manage', \{ eventId \}\);\n/,
         '',
       ),
     );

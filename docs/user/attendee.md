@@ -54,7 +54,7 @@ If ticket options are unavailable, check the published sale dates or contact
 the organizer. Repeated refreshes do not create inventory, and a registration
 is not confirmed until ConferenceOS shows a successful result.
 
-Unpaid invoice and group orders reserve seats for up to 60 minutes. The invoice payment deadline does not extend that reservation. After the hold expires, ticket confirmation depends on availability; contact the organizer before paying an old invoice. Paid group seats remain reserved for invitees, subject to the claim deadline.
+Unpaid invoice and group orders reserve seats for up to 60 minutes. Successfully sending a Stripe invoice extends eligible seats through its Stripe due date; unsent invoices retain the 60-minute hold. After the hold expires, ticket confirmation depends on availability; contact the organizer before paying an old invoice. Paid group seats remain reserved for invitees, subject to the claim deadline.
 
 ## Verify contact details
 
@@ -255,3 +255,5 @@ A captured group card payment is settled as a whole order. If all seats and any 
 Opening a new group card checkout requires at least 32 minutes left on the hold (Stripe requires 30 minutes, plus a transport margin). An existing open checkout can be reopened until the hold expires; refusing a new checkout does not release a valid hold.
 
 For invoices, the organizer's **Mark paid** action rechecks released seats and discount uses. If either is unavailable, it leaves the invoice outstanding and explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.
+
+Stripe invoice payments confirm every seat together after capacity, released-discount, and revocation checks. If any seat cannot be fulfilled, the whole order is cancelled and its captured payment is submitted for an idempotent refund; pending or failed refunds remain visible for reconciliation. Voided or uncollectible invoices release unpaid seats without reversing paid tickets.

@@ -62,7 +62,8 @@ describe('ticket remaining publication contract (#1832)', () => {
       ['src/app/api/checkout/route.ts', 1],
       ['src/app/api/checkout/group/route.ts', 1],
       ['src/app/api/webhooks/stripe/route.ts', 2],
-      ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 3],
+      ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 2],
+      ['src/lib/payments/invoice-settlement.ts', 1],
       ['src/lib/eventbrite/write.ts', 1],
       ['src/app/api/v1/events/[slug]/route.ts', 1],
       ['src/lib/mcp-tools/handlers/events.ts', 1],
@@ -106,14 +107,17 @@ describe('ticket remaining publication contract (#1832)', () => {
     const registrations = source(
       'src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts',
     );
-    const action = registrations.slice(
-      registrations.indexOf('export async function markInvoicePaid'),
-      registrations.indexOf('export async function sendInvoiceWithStripe'),
-    );
+    expect(registrations).toContain('return await settleTicketInvoice(invoiceId, eventId, { actorId })');
+    assertInvoicePublication(source('src/lib/payments/invoice-settlement.ts'));
 
-    expect(action).toContain("data: { status: 'CONFIRMED'");
-    expect(action).toMatch(
-      /const result = await runInventoryTransaction\([\s\S]*?\}\);\s*if \(!result\.alreadyPaid\) invalidatePublicTicketRemainingCounts\(\);/,
-    );
   });
+});
+
+function assertInvoicePublication(action: string) {
+  expect(action).toMatch(/data: operation\.dueAt[\s\S]*?: \{ status: 'CONFIRMED'/);
+  expect(action).toMatch(/const result = await runInventoryTransaction\([\s\S]*?\}\);\s*if \(!result\.alreadyPaid \|\| \('changed' in result && result\.changed\)\) invalidatePublicTicketRemainingCounts\(\);/);
+}
+it('detects removal of invoice settlement cache publication (#525)', () => {
+  const original = source('src/lib/payments/invoice-settlement.ts');
+  expect(() => assertInvoicePublication(original.replace('invalidatePublicTicketRemainingCounts();', ''))).toThrow();
 });

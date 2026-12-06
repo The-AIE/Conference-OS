@@ -4,16 +4,14 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
+import { recordStripeInvoiceDraft, settleTicketInvoice, stripeInvoiceDueAt } from '@/lib/payments/invoice-settlement';
 import { prisma } from "@/lib/db";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
 import { getStripe } from "@/lib/stripe";
-import { hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, occupyingInventoryWhere, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
-import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
-import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
+import { cleanupExpiredPendingRegistrations, runInventoryTransaction } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { log, revalidateEventTickets } from "./_shared";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -102,99 +100,9 @@ export async function cancelRegistration(registrationId: string) {
 
 export async function markInvoicePaid(invoiceId: string, eventId: string) {
   try {
-    await requireEventPermission('event:manage', { eventId });
-    const result = await runInventoryTransaction(async (tx) => {
-      const invoice = await tx.ticketInvoice.findFirst({
-        where: { id: invoiceId, ticketOrder: { eventId } },
-        include: {
-          ticketOrder: {
-            include: {
-              event: { select: { slug: true, totalCapacity: true } },
-              registrations: { include: { ticketType: true, groupSeat: { select: { revokedAt: true } } } },
-            },
-          },
-        },
-      });
-      if (!invoice) throw new Error('Invoice not found');
-      if (invoice.status === 'PAID') {
-        return {
-          slug: invoice.ticketOrder.event.slug,
-          eventId,
-          ticketOrderId: invoice.ticketOrderId,
-          registrationCount: invoice.ticketOrder.registrations.length,
-          alreadyPaid: true,
-        };
-      }
-      if (invoice.status === 'VOID') throw new Error('Voided invoices cannot be paid');
-
-      const now = new Date();
-      const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
-      for (const registration of registrations) {
-        if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
-        const reservationExpired =
-          registration.status === 'CANCELLED' ||
-          (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));
-        if (reservationExpired) {
-          await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
-        }
-        // Read occupancy even for active holds so expiry races cause serializable retries.
-        const [ticketOccupied, eventOccupied] = await Promise.all([
-          tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { notIn: orderIds } } }),
-          invoice.ticketOrder.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { notIn: orderIds } } }),
-        ]);
-        const ticketSoldOut = ticketOccupied + registrations.filter(row => row.ticketTypeId === registration.ticketTypeId).length > registration.ticketType.quantity;
-        if (ticketSoldOut || (invoice.ticketOrder.event.totalCapacity != null && eventOccupied + registrations.length > invoice.ticketOrder.event.totalCapacity)) {
-          await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED', inventoryExpiresAt: null } });
-          await tx.groupOrder.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { status: 'CANCELLED' } });
-          return { alreadyPaid: false, error: ticketSoldOut ? `"${registration.ticketType.name}" is sold out` : 'This event has reached its total capacity' };
-        }
-        await tx.registration.update({
-          where: { id: registration.id },
-          data: { status: 'CONFIRMED', inventoryExpiresAt: null },
-        });
-      }
-      await tx.ticketInvoice.update({
-        where: { id: invoice.id },
-        data: { status: 'PAID', paidAt: now },
-      });
-      await tx.ticketOrder.update({
-        where: { id: invoice.ticketOrderId },
-        data: { paymentStatus: 'PAID', paidAt: now },
-      });
-      await tx.groupOrder.updateMany({
-        where: { ticketOrderId: invoice.ticketOrderId },
-        data: { paymentStatus: 'PAID', status: 'ACTIVE', paidAt: now },
-      });
-      await tx.registration.updateMany({
-        where: { ticketOrderId: invoice.ticketOrderId, groupSeat: { isNot: null } },
-        data: { status: 'GROUP_RESERVED' },
-      });
-      return {
-        slug: invoice.ticketOrder.event.slug,
-        eventId,
-        ticketOrderId: invoice.ticketOrderId,
-        registrationCount: invoice.ticketOrder.registrations.length,
-        alreadyPaid: false,
-      };
-    });
-    if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
-    if ('error' in result) return { error: result.error };
-    if (!result.alreadyPaid && result.registrationCount > 0) {
-      await notifySlackRegistrationConfirmed({
-        eventId: result.eventId,
-        sourceKey: `ticket-order:${result.ticketOrderId}`,
-        registrationCount: result.registrationCount,
-      });
-      await notifyDiscordRegistrationConfirmed({
-        eventId: result.eventId,
-        sourceKey: `ticket-order:${result.ticketOrderId}`,
-        registrationCount: result.registrationCount,
-      });
-    }
-    revalidatePath(`/organizer/events/${result.slug}/tickets`);
-    return { data: result };
+    const actorId = await requireEventPermission('event:manage', { eventId });
+    return await settleTicketInvoice(invoiceId, eventId, { actorId });
   } catch (error) {
-    if (error instanceof TicketInventoryError || error instanceof DiscountNotUsableError) return { error: error.message };
     return { error: error instanceof Error ? error.message : 'Failed to mark invoice paid' };
   }
 }
@@ -204,7 +112,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     await requireEventPermission('event:manage', { eventId });
     if (!process.env.STRIPE_SECRET_KEY) return { error: 'Stripe is not configured' };
     const localInvoice = await prisma.ticketInvoice.findFirst({
-      where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId } },
+      where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId, paymentStatus: 'PENDING', registrations: { every: { status: 'PENDING' } } } },
       include: { ticketOrder: { include: { event: { select: { name: true, slug: true } } } } },
     });
     if (!localInvoice) return { error: 'Outstanding invoice not found' };
@@ -227,14 +135,12 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         metadata: { ticketInvoiceId: localInvoice.id, ticketOrderId: localInvoice.ticketOrderId, eventId },
       }, { idempotencyKey: `conference-os-invoice-${localInvoice.id}` });
       stripeInvoiceId = created.id;
-      await prisma.ticketOrder.update({
-        where: { id: localInvoice.ticketOrderId },
-        data: { stripeInvoiceId },
-      });
+      await recordStripeInvoiceDraft(invoiceId, eventId, stripeInvoiceId);
     }
 
     let stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
     if (stripeInvoice.status === 'draft') {
+      await recordStripeInvoiceDraft(invoiceId, eventId, stripeInvoiceId);
       await stripe.invoiceItems.create({
         customer: customer.id,
         invoice: stripeInvoiceId,
@@ -255,10 +161,12 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         { idempotencyKey: `conference-os-invoice-send-${localInvoice.id}` }
       );
     }
+    if (stripeInvoice.status !== 'open') throw new Error('Invoice is not open');
+    await settleTicketInvoice(invoiceId, eventId, { stripeInvoiceId, dueAt: stripeInvoiceDueAt(stripeInvoice.due_date) });
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
     return { data: { stripeInvoiceId, hostedInvoiceUrl: stripeInvoice.hosted_invoice_url } };
-  } catch (error) {
-    log.error('Stripe invoice error:', error instanceof Error ? error.message : 'unknown');
+  } catch {
+    log.error('Stripe invoice issuance failed');
     return { error: 'Failed to create Stripe invoice' };
   }
 }
