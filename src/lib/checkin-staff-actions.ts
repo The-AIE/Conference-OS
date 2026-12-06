@@ -91,8 +91,8 @@ export async function searchAttendees(
         qrCode: reg.qrCode,
       }),
     );
-  } catch (error) {
-    log.error('searchAttendees error:', error);
+  } catch {
+    log.error('searchAttendees error:');
     throw new Error('Failed to search attendees');
   }
 }
@@ -112,11 +112,8 @@ export async function checkInAttendee(
     if (result.status !== 'checked_in' && result.status !== 'already_checked_in') {
       throw new Error(result.message);
     }
-  } catch (error) {
-    log.error('checkInAttendee error:', error);
-    if (error instanceof Error) {
-      throw error;
-    }
+  } catch {
+    log.error('checkInAttendee error:');
     throw new Error('Failed to check in attendee');
   }
 }
@@ -151,11 +148,8 @@ export async function undoCheckIn(
     if (updated.count !== 1) {
       throw new Error('Registration changed before the check-in could be undone');
     }
-  } catch (error) {
-    log.error('undoCheckIn error:', error);
-    if (error instanceof Error) {
-      throw error;
-    }
+  } catch {
+    log.error('undoCheckIn error:');
     throw new Error('Failed to undo check-in');
   }
 }
@@ -188,8 +182,8 @@ export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
       remaining,
       percentage,
     };
-  } catch (error) {
-    log.error('getCheckInStats error:', error);
+  } catch {
+    log.error('getCheckInStats error:');
     throw new Error('Failed to get check-in stats');
   }
 }
@@ -229,8 +223,8 @@ export async function lookupByQrCode(
       checkInAt: registration.checkInAt,
       qrCode: registration.qrCode,
     });
-  } catch (error) {
-    log.error('lookupByQrCode error:', error);
+  } catch {
+    log.error('lookupByQrCode error:');
     throw new Error('Failed to lookup QR code');
   }
 }

@@ -59,6 +59,10 @@ vi.mock('@/lib/db', () => ({
     event: { findUnique: mocks.eventFindUnique },
     eventMember: {
       findFirst: mocks.eventMemberFindFirst,
+      findMany: async (args: unknown) => {
+        const row = await mocks.eventMemberFindFirst(args);
+        return row ? [row] : [];
+      },
       update: mocks.eventMemberUpdate,
     },
     project: { findFirst: mocks.projectFindFirst },
@@ -264,4 +268,14 @@ describe('Production Hub milestone actions — real event-scoped authorization (
     expect(result).toEqual({ success: false, error: 'Not authorized for this event' });
     expect(mocks.projectTaskUpdate).not.toHaveBeenCalled();
   });
+  it.each(['CHECKIN', 'wrong-event', 'unassigned'])('denies %s through the real project authorization chain', async (role) => {
+    actAsEventOwnerNonAdmin();
+    mocks.eventMemberFindFirst.mockImplementation(async ({ where }: { where: { eventId: string } }) =>
+      role === 'unassigned' || (role === 'wrong-event' && where.eventId !== 'event_other') ? null :
+        { id: 'member', role: role === 'wrong-event' ? 'OWNER' : role, userId: 'user_owner', status: 'ACTIVE', email: 'owner@example.com' });
+    const result = await createMilestoneAction('acme-2027', 'event_1', 'project_1', { name: 'Milestone', dueAt: '', status: 'OPEN' });
+    expect(result).toEqual({ success: false, error: 'Not authorized for this event' });
+    expect(mocks.projectMilestoneCreate).not.toHaveBeenCalled();
+  });
+
 });

@@ -179,6 +179,7 @@ describe('CHECKIN role (#5)', () => {
     );
     expect(index).toContain('resolveCheckinIndexAccess');
     expect(index).toContain('checkinPickerEventIds');
+    expect(index).toContain('You are not assigned to check in any event. Ask an organizer for an event assignment.');
 
     const middleware = readFileSync(
       join(process.cwd(), 'src/lib/middleware/routes.ts'),

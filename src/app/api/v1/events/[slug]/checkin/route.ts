@@ -26,6 +26,7 @@ import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 const log = createLogger("slug-checkin-route");
 
 const checkInBodySchema = z.object({
+  eventId: z.string().optional(),
   scans: z.unknown().optional(),
   qrCode: z.unknown().optional(),
   registrationId: z.unknown().optional(),
@@ -192,6 +193,10 @@ export async function POST(
     });
     if (parsed instanceof Response) return parsed as NextResponse;
 
+    if (parsed.eventId !== undefined && parsed.eventId !== event.id) {
+      return errorResponse("ERR_AUTH_002");
+    }
+
     if (parsed.scans !== undefined) {
       if (
         !Array.isArray(parsed.scans) ||
@@ -251,7 +256,7 @@ export async function POST(
     return legacyResponse(result, checkinAudience, parsed.qrCode);
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    log.error('Check-in API error:', error);
+    log.error('Check-in API failed');
     return NextResponse.json(
       { success: false, message: 'Internal server error' },
       { status: 500 }
@@ -309,7 +314,7 @@ export async function GET(
     );
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    log.error('Check-in stats API error:', error);
+    log.error('Check-in stats API failed');
     return NextResponse.json(
       { success: false, message: 'Internal server error' },
       { status: 500 }

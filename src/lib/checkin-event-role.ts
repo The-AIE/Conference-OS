@@ -44,6 +44,7 @@ export function membershipRowMatchesCaller(
   row: { userId: string | null; email: string },
   caller: { userId: string; email: string | undefined },
 ): boolean {
+  if (row.userId != null && row.userId !== caller.userId) return false;
   const normalized = normalizeEmailAddress(caller.email);
   const stored = normalizeEmailAddress(row.email);
   if (normalized && stored && stored === normalized) return true;

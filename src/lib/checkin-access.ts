@@ -69,6 +69,7 @@ async function loadEventMembership(
         eventId,
         status: "ACTIVE",
         role: chosen.role,
+        email: chosen.email,
         OR: [{ userId }, { userId: null }],
       },
       data: { userId },

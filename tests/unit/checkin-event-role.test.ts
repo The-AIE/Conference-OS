@@ -323,6 +323,13 @@ describe("check-in membership matching (#531)", () => {
     ).toBeNull();
   });
 
+  it("rejects a matching email already linked to a different immutable user", () => {
+    expect(membershipRowMatchesCaller(
+      { userId: "other_user", email: "door@example.com" },
+      { userId: "user_door", email: "door@example.com" },
+    )).toBe(false);
+  });
+
   it("does not bind the caller onto a role that cannot check in", () => {
     expect(
       matchCheckinMembership({

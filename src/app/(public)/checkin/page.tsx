@@ -86,7 +86,9 @@ export default async function CheckinIndexPage() {
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 text-gray-300">
             {demoOnly
               ? 'No demo events are enabled for staff preview.'
-              : 'No events in the current check-in window. Ask an organizer if you expected an event here.'}
+              : access.mode === 'staff' && access.eventIds.length === 0
+                ? 'You are not assigned to check in any event. Ask an organizer for an event assignment.'
+                : 'No events in the current check-in window. Ask an organizer if you expected an event here.'}
           </div>
         ) : (
           <ul className="space-y-3">

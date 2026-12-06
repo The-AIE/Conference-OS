@@ -329,4 +329,27 @@ describe('check-in batch API authentication', () => {
     expect(response.status).toBe(400);
     expect(mocks.reconcileBatch).not.toHaveBeenCalled();
   });
+  it.each(['batch', 'single'])('rejects a %s body event id that disagrees with the resolved event', async (mode) => {
+    const response = await post(new NextRequest('http://localhost/api/v1/events/event-one/checkin', {
+      method: 'POST', headers: { origin: 'http://localhost', 'content-type': 'application/json' },
+      body: JSON.stringify({ eventId: 'other-event', ...(mode === 'batch' ? { scans: [{}] } : { registrationId: 'reg-1' }) }),
+    }));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: 'You do not have permission to perform this action' });
+    expect(mocks.reconcileBatch).not.toHaveBeenCalled();
+    expect(mocks.reconcileSingle).not.toHaveBeenCalled();
+  });
+
+  it.each(['REVOKED', 'REMOVED', 'missing', 'different-user', 'different-email'])('denies %s membership before registration writes', async (state) => {
+    mocks.resolveCurrentIdentity.mockResolvedValue({ status: 'ok', subject: 'staff', actor: { id: 'staff', role: 'checkin', email: 'staff@example.com' } });
+    mocks.memberFindMany.mockResolvedValue(state === 'missing' ? [] : [{ id: 'member', role: 'CHECKIN',
+      status: ['REVOKED', 'REMOVED'].includes(state) ? state : 'ACTIVE',
+      userId: state === 'different-user' ? 'another' : 'staff',
+      email: state === 'different-email' ? 'another@example.com' : 'staff@example.com' }]);
+    const response = await post(batchRequest());
+    expect(response.status).toBe(403);
+    expect(mocks.reconcileBatch).not.toHaveBeenCalled();
+    expect(mocks.reconcileSingle).not.toHaveBeenCalled();
+  });
+
 });

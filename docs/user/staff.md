@@ -14,7 +14,8 @@ events and remains read-only._
 
 1. Sign in with the account the organizer assigned as Check-in on this event.
 2. Open `/checkin` and choose that event. Events you are not assigned to are
-   not listed.
+   not listed. If no events are assigned, the picker says so and asks you to
+   contact an organizer for an event assignment.
 3. Confirm the event name and date before scanning anyone.
 4. Test the scanner or camera permission and one organizer-approved test
    registration before the live queue begins.
