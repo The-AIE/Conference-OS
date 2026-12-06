@@ -250,7 +250,7 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "The implemented success line is exactly `Clerk import boundary: PASS`.",
     "../runbooks/rate-limiting.md#trusted-client-ip",
     "include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`",
-    "The complete URL includes the exact database path and percent-encoded username and password",
+    "The complete application URL includes the exact database path and percent-encoded username and password",
     "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from \"./scripts/migration-ledger-renames.mjs\"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);'",
     "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" npx prisma migrate deploy",
     "systemctl --user restart conference-os",
@@ -258,7 +258,7 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "does not prove which database the service uses",
     "SOURCE_EVENT_COUNT=",
     "env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL=\"$RESTORE_DATABASE_URL\" SOURCE_COMMIT=\"$EXPECTED_COMMIT\" npm start -- -p 3101",
-    "dropdb --maintenance-db=\"$PRODUCTION_DATABASE_URL\" conference_os_restore_test",
+    "dropdb --maintenance-db=\"$PRODUCTION_LIBPQ_URL\" conference_os_restore_test",
     "Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file.",
     "SECRETS_ENCRYPTION_KEY",
     "COMM_PREFERENCE_TOKEN_SECRET",
@@ -269,9 +269,147 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     assert.ok(guide.includes(claim), `self-hosting guide must pin: ${claim}`);
   }
 
+  const npmCiOffset = guide.indexOf("npm ci");
+  const prismaDeployOffset = guide.indexOf("npx prisma migrate deploy");
+  assert.notEqual(npmCiOffset, -1, "the self-hosting guide must include npm ci");
+  assert.notEqual(
+    prismaDeployOffset,
+    -1,
+    "the self-hosting guide must include Prisma migration deployment",
+  );
   assert.ok(
-    guide.indexOf("npm ci") < guide.indexOf("npx prisma migrate deploy"),
+    npmCiOffset < prismaDeployOffset,
     "locked dependencies must be installed before Prisma runs",
+  );
+
+  const serviceStopOffset = guide.indexOf(
+    "systemctl --user stop conference-os",
+  );
+  const sourceCountOffset = guide.indexOf('SOURCE_EVENT_COUNT="$(psql');
+  const dumpOffset = guide.indexOf("pg_dump -Fc");
+  const archiveProtectionOffset = guide.indexOf(
+    'chmod 700 "$UPGRADE_BACKUP_DIR"',
+  );
+  assert.notEqual(serviceStopOffset, -1, "the upgrade must stop its writer");
+  assert.notEqual(sourceCountOffset, -1, "the upgrade must archive a source count");
+  assert.notEqual(dumpOffset, -1, "the upgrade must create a PostgreSQL dump");
+  assert.notEqual(
+    archiveProtectionOffset,
+    -1,
+    "the backup directory must be private before archive creation",
+  );
+  assert.ok(
+    serviceStopOffset < sourceCountOffset && sourceCountOffset < dumpOffset,
+    "the writer must stop before the archived count and dump are captured",
+  );
+  assert.ok(
+    archiveProtectionOffset < dumpOffset,
+    "archive permissions must be restrictive before pg_dump creates the file",
+  );
+
+  const passwordFileProtectionOffset = guide.indexOf(
+    'install -m 600 /dev/null "$PGPASSFILE"',
+  );
+  const passwordFileExportOffset = guide.indexOf("export PGPASSFILE");
+  const firstStandaloneClientOffset = guide.indexOf('psql --dbname="$PRODUCTION_LIBPQ_URL"');
+  assert.notEqual(
+    passwordFileProtectionOffset,
+    -1,
+    "the libpq password file must be created with restrictive permissions",
+  );
+  assert.notEqual(
+    passwordFileExportOffset,
+    -1,
+    "standalone PostgreSQL clients must be directed to the protected password file",
+  );
+  assert.notEqual(
+    firstStandaloneClientOffset,
+    -1,
+    "standalone PostgreSQL clients must use a password-free connection URL",
+  );
+  assert.ok(
+    passwordFileProtectionOffset < passwordFileExportOffset &&
+      passwordFileExportOffset < firstStandaloneClientOffset,
+    "the protected password file must be active before any standalone client runs",
+  );
+  assert.doesNotMatch(
+    guide,
+    /(?:psql|pg_dump|createdb|pg_restore|dropdb)[^\n]*(?:PRODUCTION|RESTORE)_DATABASE_URL/,
+    "standalone PostgreSQL client argv must not contain a complete URL with a password",
+  );
+  for (const command of [
+    'psql --dbname="$PRODUCTION_LIBPQ_URL"',
+    'pg_dump -Fc --dbname="$PRODUCTION_LIBPQ_URL"',
+    'createdb --maintenance-db="$PRODUCTION_LIBPQ_URL"',
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$RESTORE_LIBPQ_URL"',
+    'dropdb --maintenance-db="$PRODUCTION_LIBPQ_URL"',
+  ]) {
+    assert.ok(
+      guide.includes(command),
+      `standalone PostgreSQL client must use protected libpq auth: ${command}`,
+    );
+  }
+
+  const dumpFailureOffset = guide.indexOf(
+    '|| { rm -f "$UPGRADE_BACKUP"; echo "Backup failed; stop the upgrade." >&2; exit 1; }',
+  );
+  const checkoutOffset = guide.indexOf("git checkout --detach RELEASE_TAG_OR_COMMIT");
+  const upgradeNpmCiOffset = guide.indexOf("npm ci", dumpOffset);
+  const upgradePrismaDeployOffset = guide.indexOf(
+    "npx prisma migrate deploy",
+    dumpOffset,
+  );
+  const buildOffset = guide.indexOf("npm run build", dumpOffset);
+  const serviceRestartOffset = guide.indexOf(
+    "systemctl --user restart conference-os",
+  );
+  const restoreOffset = guide.indexOf("pg_restore --exit-on-error");
+  assert.notEqual(
+    dumpFailureOffset,
+    -1,
+    "a failed dump must remove its partial archive and terminate the procedure",
+  );
+  assert.ok(
+    dumpOffset < dumpFailureOffset,
+    "pg_dump must be directly guarded by the documented failure boundary",
+  );
+  for (const [name, offset] of [
+    ["release checkout", checkoutOffset],
+    ["dependency installation", upgradeNpmCiOffset],
+    ["migration", upgradePrismaDeployOffset],
+    ["build", buildOffset],
+    ["service restart", serviceRestartOffset],
+    ["restore", restoreOffset],
+  ]) {
+    assert.notEqual(offset, -1, `the self-hosting guide must include ${name}`);
+    assert.ok(dumpFailureOffset < offset, `dump success must precede ${name}`);
+  }
+
+  const restoreValidationOffset = guide.indexOf(
+    'psql --dbname="$RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT count(*) FROM "Event";\'',
+  );
+  const restoreServerOffset = guide.indexOf(
+    'env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL="$RESTORE_DATABASE_URL"',
+  );
+  assert.notEqual(
+    restoreOffset,
+    -1,
+    "the restore must stop on its first PostgreSQL restore error",
+  );
+  assert.notEqual(
+    restoreValidationOffset,
+    -1,
+    "the restored source count must be validated through the password-free URL",
+  );
+  assert.notEqual(
+    restoreServerOffset,
+    -1,
+    "the isolated verification server command must remain documented",
+  );
+  assert.ok(
+    restoreOffset < restoreValidationOffset &&
+      restoreValidationOffset < restoreServerOffset,
+    "restore success must precede validation and isolated server startup",
   );
   assert.doesNotMatch(
     guide,

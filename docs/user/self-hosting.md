@@ -73,31 +73,38 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 
 The commands below use Bash and a Linux-specific `systemctl --user` service named `conference-os`; adapt the service-manager commands on other platforms. The unit must read a protected environment file outside the checkout. That file must retain the complete production `DATABASE_URL`, all configured keys, and the other runtime settings. Do not print or paste its contents into logs.
 
-For any remote PostgreSQL URL, require TLS identity verification: include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`, using the system or private CA that actually signs the server certificate. A URL may omit TLS only for the loopback-only local rehearsal. The complete URL includes the exact database path and percent-encoded username and password; the examples keep it in `PRODUCTION_DATABASE_URL` without displaying it.
+For any remote PostgreSQL URL, require TLS identity verification: include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`, using the system or private CA that actually signs the server certificate. A URL may omit TLS only for the loopback-only local rehearsal. The complete application URL includes the exact database path and percent-encoded username and password; the examples keep it in `PRODUCTION_DATABASE_URL` without displaying it. The standalone PostgreSQL clients instead use a password-free URL with the same exact database, username, host, port, and TLS options, plus a protected libpq password file. Never print either the complete URL or password-file contents, paste them into logs, enable shell tracing, or put a password in a command argument.
 
-The shared maintenance policy serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Its Node clients verify the certificate chain and the URL's DNS name or IP address, while its Prisma subprocesses translate validated URLs to `sslmode=require&sslaccept=strict`, so no separate Prisma URL is required. That policy does not configure standalone `psql`, `pg_dump`, `createdb`, `pg_restore`, or `dropdb`; those commands still require the complete protected URL described above.
+The shared maintenance policy serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Its Node clients verify the certificate chain and the URL's DNS name or IP address, while its Prisma subprocesses translate validated URLs to `sslmode=require&sslaccept=strict`, so no separate Prisma URL is required. That policy does not configure standalone `psql`, `pg_dump`, `createdb`, `pg_restore`, or `dropdb`; configure their libpq password-file authentication explicitly as described below.
 
-1. Load the unit's complete protected URL into `PRODUCTION_DATABASE_URL` using the installation's secret manager, then verify its identity without logging the URL:
+1. Load the unit's complete protected URL into `PRODUCTION_DATABASE_URL` using the installation's secret manager. Set `PRODUCTION_LIBPQ_URL` to the password-free form of that URL, preserving the exact production database path and `sslmode=verify-full` identity-verification options. Create the password file with restrictive permissions before the secret manager writes the matching `hostname:port:database:username:password` record. In password-file fields, escape `:` as `\:` and `\` as `\\`; do not URL-encode those fields.
 
    ```bash
-   test "$(psql --dbname="$PRODUCTION_DATABASE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
-   SOURCE_EVENT_COUNT="$(psql --dbname="$PRODUCTION_DATABASE_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')"
-   test -n "$SOURCE_EVENT_COUNT"
+   LIBPQ_AUTH_DIR="$(mktemp -d "${TMPDIR:-/tmp}/conference-os-libpq.XXXXXX")"
+   chmod 700 "$LIBPQ_AUTH_DIR"
+   PGPASSFILE="$LIBPQ_AUTH_DIR/pgpass"
+   install -m 600 /dev/null "$PGPASSFILE"
+   # Populate PGPASSFILE from the secret manager without printing its contents.
+   export PGPASSFILE
    ```
 
-2. Stop the managed service and prove no other server can mask the later check:
+2. Enter a maintenance window. Stop the managed service, background workers, scheduled jobs, and every other process that can write to this database. Confirm no writer remains before continuing; the commands below assume `conference-os` is the only HTTP service.
 
    ```bash
    systemctl --user stop conference-os
    ! curl --silent --fail --max-time 2 http://127.0.0.1:3000/api/status
    ```
 
-3. Create a uniquely named, protected backup from that same URL:
+3. While all writers remain stopped, verify the exact source database, record its event count, and create the backup. A private directory protects the archive from the instant `pg_dump` creates it. The failure guard removes a partial archive and exits the shell; do not check out, install, migrate, build, or restart anything unless `pg_dump` exits zero.
 
    ```bash
-   UPGRADE_BACKUP="conference-os-before-upgrade-$(date -u +%Y%m%dT%H%M%SZ).dump"
-   pg_dump -Fc --dbname="$PRODUCTION_DATABASE_URL" --file="$UPGRADE_BACKUP"
-   chmod 600 "$UPGRADE_BACKUP"
+   test "$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
+   SOURCE_EVENT_COUNT="$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')"
+   test -n "$SOURCE_EVENT_COUNT"
+   UPGRADE_BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/conference-os-backup.XXXXXX")"
+   chmod 700 "$UPGRADE_BACKUP_DIR"
+   UPGRADE_BACKUP="$UPGRADE_BACKUP_DIR/conference-os-before-upgrade-$(date -u +%Y%m%dT%H%M%SZ).dump"
+   pg_dump -Fc --dbname="$PRODUCTION_LIBPQ_URL" --file="$UPGRADE_BACKUP" || { rm -f "$UPGRADE_BACKUP"; echo "Backup failed; stop the upgrade." >&2; exit 1; }
    ```
 
 4. Check out the reviewed release and install its locked dependencies:
@@ -135,7 +142,7 @@ The shared maintenance policy serves the migration ledger, rehearsal rollback, D
 8. Query the selected database separately, then check the managed service:
 
    ```bash
-   test "$(psql --dbname="$PRODUCTION_DATABASE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
+   test "$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
    curl -sS http://127.0.0.1:3000/api/status | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected and .version == ($expected[0:7])'
    ```
 
@@ -145,20 +152,20 @@ The shared maintenance policy serves the migration ledger, rehearsal rollback, D
 
 ### Database and schema safety
 
-Use a separate database and an isolated foreground port. Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file. These steps reuse the source backup and `SOURCE_EVENT_COUNT` recorded above; for a standalone restore drill, record the source count before `pg_dump` in the same way.
+Use a separate database and an isolated foreground port. Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file. These steps reuse the source backup and `SOURCE_EVENT_COUNT` archived while every writer was stopped above, so validation compares the restore with that archived source state. For a standalone restore drill, first quiesce every writer, then record the count and run `pg_dump` in that order while they remain stopped.
 
-1. Create the empty restore database through the protected source connection, then load a separate complete URL for it into `RESTORE_DATABASE_URL`. It must carry the same remote TLS verification and credentials while naming only `conference_os_restore_test`.
+1. Create the empty restore database through the protected source connection. Add an exact `conference_os_restore_test` record to the already protected `PGPASSFILE`, then set `RESTORE_LIBPQ_URL` to a password-free URL with the same remote TLS verification while naming only `conference_os_restore_test`. Load a separate complete application URL for that database into `RESTORE_DATABASE_URL` for the isolated server; do not pass it to a standalone PostgreSQL client.
 
    ```bash
-   createdb --maintenance-db="$PRODUCTION_DATABASE_URL" conference_os_restore_test
-   test "$(psql --dbname="$RESTORE_DATABASE_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test'
+   createdb --maintenance-db="$PRODUCTION_LIBPQ_URL" conference_os_restore_test
+   test "$(psql --dbname="$RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'conference_os_restore_test'
    ```
 
-2. Restore and verify the source row count against that explicit target:
+2. Restore and verify the archived source row count against that explicit target. `--exit-on-error` and the failure guard stop at the first restore error and exit before row-count validation or server startup.
 
    ```bash
-   pg_restore --no-owner --no-privileges --dbname="$RESTORE_DATABASE_URL" "$UPGRADE_BACKUP"
-   test "$(psql --dbname="$RESTORE_DATABASE_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')" = "$SOURCE_EVENT_COUNT"
+   pg_restore --exit-on-error --no-owner --no-privileges --dbname="$RESTORE_LIBPQ_URL" "$UPGRADE_BACKUP" || { echo "Restore failed; do not validate or start the server." >&2; exit 1; }
+   test "$(psql --dbname="$RESTORE_LIBPQ_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')" = "$SOURCE_EVENT_COUNT"
    ```
 
 3. Prove the isolated port is unused, then start a foreground verification server explicitly bound to the restore URL:
@@ -181,7 +188,8 @@ Use a separate database and an isolated foreground port. Do not edit `.env`, `.e
 
    ```bash
    ! curl --silent --fail --max-time 2 http://127.0.0.1:3101/api/status
-   dropdb --maintenance-db="$PRODUCTION_DATABASE_URL" conference_os_restore_test
+   dropdb --maintenance-db="$PRODUCTION_LIBPQ_URL" conference_os_restore_test
+   unset RESTORE_LIBPQ_URL
    unset RESTORE_DATABASE_URL
    ```
 
