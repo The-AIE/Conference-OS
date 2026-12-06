@@ -2109,3 +2109,10 @@ it('rejects unreviewed retained-reason imports and re-exports', () => {
     }
   }
 });
+
+it('classifies only the declared check-in grant and audit identifiers', () => {
+  const reason = 'CONFIG: Event check-in assignments retain immutable staff and organizer actor IDs as access-control and audit configuration. Subject erasure and export leave these grants unchanged; organizers revoke access explicitly.';
+  expect(PII_EXEMPTIONS.EventCheckinAssignment).toBe(reason);
+  expect(KNOWN_LIMITS).toContain(reason);
+  expect(() => classify('model EventCheckinAssignment {\n id String @id\n userId String\n unexpectedUserId String\n}')).toThrow(/EventCheckinAssignment.unexpectedUserId: unclassified person reference/);
+});

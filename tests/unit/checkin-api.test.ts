@@ -75,7 +75,9 @@ describe('check-in batch API authentication', () => {
 
     expect(response.status).toBe(200);
     expect(body.data.summary).toEqual({ checkedIn: 1, duplicates: 0, conflicts: 0 });
-    expect(mocks.requireCheckinOrAdminApi).toHaveBeenCalledOnce();
+    expect(mocks.requireCheckinOrAdminApi).toHaveBeenCalledTimes(2);
+    expect(mocks.requireCheckinOrAdminApi).toHaveBeenNthCalledWith(1);
+    expect(mocks.requireCheckinOrAdminApi).toHaveBeenNthCalledWith(2, 'event-1');
     expect(mocks.validateApiKey).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).toHaveBeenCalledWith('event-1', expect.any(Array));
   });

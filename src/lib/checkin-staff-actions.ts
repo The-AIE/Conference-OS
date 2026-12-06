@@ -39,7 +39,7 @@ export async function searchAttendees(
   eventId: string,
   query: string
 ): Promise<SearchResult[]> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   if (!query.trim()) {
     return [];
@@ -97,7 +97,7 @@ export async function checkInAttendee(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   try {
     const result = await reconcileCheckInScan(eventId, {
@@ -121,7 +121,7 @@ export async function undoCheckIn(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   try {
     const registration = await prisma.registration.findFirst({
@@ -157,7 +157,7 @@ export async function undoCheckIn(
 }
 
 export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   try {
     const [total, checkedIn] = await Promise.all([
@@ -194,7 +194,7 @@ export async function lookupByQrCode(
   eventId: string,
   qrCode: string
 ): Promise<SearchResult | null> {
-  await requireCheckinOrAdmin();
+  await requireCheckinOrAdmin(undefined, eventId ?? "");
 
   if (!qrCode.trim()) {
     return null;
