@@ -235,13 +235,15 @@ function branchOperations(projectId, branchId, execFn) {
   const raw = neonctl(["operations", "list", "--project-id", projectId, "--limit", "1000", "--output", "json"], execFn);
   let operations;
   try { operations = JSON.parse(raw); } catch { throw new Error("Neon returned invalid operations JSON"); }
-  // A saturated page cannot establish that all operations were observed.
-  if (!Array.isArray(operations) || operations.length >= 1000 || operations.some(op =>
-    !op || typeof op.id !== "string" || !op.id || typeof op.branch_id !== "string" ||
+  if (!Array.isArray(operations)) throw new Error("Neon returned incomplete or malformed operations");
+  // Real projects return project-level operations with no branch_id (for example
+  // epc_sync) and routinely fill the 1000-row page, newest first. Only this
+  // child's operations are evidence, so validate those and ignore the rest.
+  const matching = operations.filter(op => op && op.branch_id === branchId);
+  if (matching.some(op => typeof op.id !== "string" || !op.id ||
     !["scheduling", "running", "finished", "failed", "error", "cancelling", "cancelled", "skipped"].includes(op.status))) {
     throw new Error("Neon returned incomplete or malformed operations");
   }
-  const matching = operations.filter(op => op.branch_id === branchId);
   if (new Set(matching.map(op => op.id)).size !== matching.length) throw new Error("Neon returned ambiguous operations");
   if (matching.some(op => ["failed", "error", "cancelled", "skipped"].includes(op.status))) {
     throw new Error("Neon child operation failed");

@@ -303,26 +303,36 @@ test("unproven creation failure retains the attempted child name without authori
   assert.equal(calls.some(c => ["restore", "delete"].includes(c[2])), false);
 });
 
-for (const condition of ["unscoped operation", "saturated operations page", "empty restore timestamp"]) {
-  test(`unverifiable API state fails closed: ${condition}`, async () => {
-    let restored = false;
-    const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
-      if (args[1] === "restore") restored = true;
-      if (args[0] === "operations" && condition === "unscoped operation") {
-        return JSON.stringify([{ id: "op-unscoped", status: "finished" }]);
-      }
-      if (args[0] === "operations" && condition === "saturated operations page") {
-        return JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ id: `op-${i}`, branch_id: child.id, status: "finished" })));
-      }
-      if (condition === "empty restore timestamp" && restored && args[1] === "get") {
-        return JSON.stringify(child);
-      }
-    } });
-    await assert.rejects(result);
-    assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
-    assert.equal(calls.some(c => c[1] === "connection-string"), false);
-  });
-}
+test("full operations page tolerates unrelated unscoped rows and selects child operations", async () => {
+  let restored = false;
+  const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
+    if (args[1] === "restore") restored = true;
+    if (args[0] === "operations") {
+      const childOperations = [
+        { id: "op-create", branch_id: child.id, status: "finished" },
+        ...(restored ? [{ id: "op-restore", branch_id: child.id, status: "finished" }] : []),
+      ];
+      return JSON.stringify([
+        ...childOperations,
+        ...Array.from({ length: 1000 - childOperations.length }, (_, i) => ({ id: `op-project-${i}`, status: "finished" })),
+      ]);
+    }
+  } });
+  assert.equal((await result).ok, true);
+  assert.ok(calls.some(c => c[0] === "psql"));
+  assert.equal(calls.some(c => c[2] === "delete"), false);
+});
+
+test("unverifiable API state fails closed: empty restore timestamp", async () => {
+  let restored = false;
+  const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
+    if (args[1] === "restore") restored = true;
+    if (restored && args[1] === "get") return JSON.stringify(child);
+  } });
+  await assert.rejects(result);
+  assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+  assert.equal(calls.some(c => c[1] === "connection-string"), false);
+});
 
 for (const changed of [{ name: "other-child" }, { parent_id: "br-other-parent" }]) {
   test(`restore acknowledgement must match the proven child: ${JSON.stringify(changed)}`, async () => {
@@ -483,11 +493,11 @@ for (const branchId of ["br-foreign", child.id]) {
   });
 }
 
-test("unknown operation status remains malformed even on a foreign branch", async () => {
+test("malformed operation for the immutable child remains rejected", async () => {
   const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
     if (args[0] === "operations") return JSON.stringify([
       { id: "op-create", branch_id: child.id, status: "finished" },
-      { id: "op-unknown", branch_id: "br-foreign", status: "unknown" },
+      { id: "op-unknown", branch_id: child.id, status: "unknown" },
     ]);
   } });
   await assert.rejects(result, { message: "Neon returned incomplete or malformed operations" });
