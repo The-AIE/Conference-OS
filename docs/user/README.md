@@ -11,6 +11,8 @@ creating a login or receiving write access._
 
 ## Choose your guide
 
+If this is your first event, follow the [first conference walkthrough](./first-conference.md) from draft setup through a test check-in.
+
 | Role or task                  | Start here                                                    | Typical entry point                    | Access model                                                          |
 | ----------------------------- | ------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------- |
 | Event owner or organizer      | [Organizer guide](./organizer.md)                             | `/organizer/events`                    | Signed-in admin or event member with event-management permission      |

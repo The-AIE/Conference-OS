@@ -11,6 +11,7 @@ const inlineTokenPattern =
 
 const inAppHelpFiles = new Map([
   ["readme", "handbook"],
+  ["first-conference", "first-conference"],
   ["organizer", "organizer"],
   ["event-setup-how-to", "event-setup"],
   ["program-how-to", "program-operations"],
