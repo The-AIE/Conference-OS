@@ -36,6 +36,14 @@ export const HELP_GUIDES = [
     file: "README.md",
   },
   {
+    slug: "first-conference",
+    title: "Run your first conference",
+    audience: "New organizers",
+    summary:
+      "Create a draft event, review a proposal, publish a session and rehearse check-in.",
+    file: "first-conference.md",
+  },
+  {
     slug: "organizer",
     title: "Organizer guide",
     audience: "Event organizers",
