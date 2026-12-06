@@ -9,6 +9,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
+
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -252,12 +254,10 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "include `sslmode=verify-full&sslrootcert=/absolute/path/to/trusted-ca.pem`",
     "The complete application URL includes the exact database path and percent-encoded username and password",
     "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from \"./scripts/migration-ledger-renames.mjs\"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);'",
-    "DATABASE_URL=\"$PRODUCTION_DATABASE_URL\" npx prisma migrate deploy",
     "systemctl --user restart conference-os",
     "VERCEL_GIT_COMMIT_SHA takes precedence over SOURCE_COMMIT",
     "does not prove which database the service uses",
     "SOURCE_EVENT_COUNT=",
-    "env -u VERCEL_GIT_COMMIT_SHA DATABASE_URL=\"$RESTORE_DATABASE_URL\" SOURCE_COMMIT=\"$EXPECTED_COMMIT\" npm start -- -p 3101",
     "dropdb --maintenance-db=\"$PRODUCTION_LIBPQ_URL\" conference_os_restore_test",
     "Do not edit `.env`, `.env.local`, `.env.production`, or the managed service's protected environment file.",
     "SECRETS_ENCRYPTION_KEY",
@@ -280,6 +280,46 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
   assert.ok(
     npmCiOffset < prismaDeployOffset,
     "locked dependencies must be installed before Prisma runs",
+  );
+
+  const migrationProcedure = guide.match(
+    /5\. Run the repository's migration-ledger preflight[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+  assert.ok(migrationProcedure, "the production migration procedure must exist");
+  assert.match(
+    migrationProcedure,
+    /PRISMA_DATABASE_URL="\$\(\n\s+DATABASE_URL="\$PRODUCTION_DATABASE_URL" node --input-type=module -e 'import \{ prismaDatabaseUrl \} from "\.\/scripts\/lib\/maintenance-database-policy\.mjs"; process\.stdout\.write\(prismaDatabaseUrl\(process\.env\.DATABASE_URL\)\);'\n\s*\)"/,
+    "the migration procedure must derive Prisma's URL with the maintenance policy",
+  );
+  assert.match(
+    migrationProcedure,
+    /DATABASE_URL="\$PRISMA_DATABASE_URL" npx prisma migrate deploy/,
+    "the Prisma child must receive only the maintenance-policy URL",
+  );
+  assert.doesNotMatch(
+    migrationProcedure,
+    /DATABASE_URL="\$PRODUCTION_DATABASE_URL" npx prisma migrate deploy/,
+    "the Prisma child must not receive the raw libpq URL",
+  );
+
+  const translatedPrismaUrl = new URL(
+    prismaDatabaseUrl(
+      "postgresql://operator:password@database.example/conference_os?sslmode=verify-full&sslrootcert=%2Fetc%2Fconference-os%2Fproduction-ca.pem",
+    ),
+  );
+  assert.equal(translatedPrismaUrl.searchParams.get("sslmode"), "require");
+  assert.equal(translatedPrismaUrl.searchParams.get("sslaccept"), "strict");
+  assert.equal(translatedPrismaUrl.searchParams.get("sslcert"), "/etc/conference-os/production-ca.pem");
+  assert.notEqual(translatedPrismaUrl.searchParams.get("sslmode"), "verify-full");
+
+  const restoreServerCommand = guide.match(
+    /3\. Prove the isolated port is unused[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+  assert.ok(restoreServerCommand, "the restored-data server procedure must exist");
+  assert.match(
+    restoreServerCommand,
+    /npm start -- -p 3101 --hostname 127\.0\.0\.1/,
+    "the restored-data server must listen only on IPv4 loopback",
   );
 
   const serviceStopOffset = guide.indexOf(
