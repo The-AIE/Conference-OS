@@ -418,7 +418,10 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
   const serviceRestartOffset = guide.indexOf(
     "systemctl --user restart conference-os",
   );
-  const restoreOffset = guide.indexOf("pg_restore --exit-on-error");
+  const restoreOffset = guide.indexOf(
+    "pg_restore --exit-on-error",
+    guide.indexOf("## 4. Back up and restore"),
+  );
   assert.notEqual(
     dumpFailureOffset,
     -1,
@@ -506,8 +509,8 @@ test("the local rehearsal authenticates from initialization onward", async () =>
   );
   assert.match(
     guide,
-    /printf '127\.0\.0\.1:55432:postgres:conference_os:%s\\n'[^\n]*\n\s*printf '127\.0\.0\.1:55432:conference_os_local:conference_os:%s\\n'/,
-    "the password file must authenticate both maintenance and target databases narrowly",
+    /printf '127\.0\.0\.1:55432:\*:conference_os:%s\\n'/,
+    "the password file must authenticate maintenance and restore databases",
   );
   assert.match(
     guide,
@@ -523,6 +526,35 @@ test("the local rehearsal authenticates from initialization onward", async () =>
     guide,
     /(?:initdb|createdb|psql|pg_ctl)[^\n]*\$LOCAL_PG_PASSWORD(?:\s|$)/,
     "the local database password must not be exposed in a client argument",
+  );
+});
+
+test("the local upgrade fails closed before database operations", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const procedure = guide.match(/## Upgrade and restore a local install([\s\S]*?)## 3\. Upgrade a self-hosted install/)?.[1];
+  assert.ok(procedure, "the local upgrade procedure must exist");
+  const loads = procedure.match(/\. \.\/\.env/g) ?? [];
+  const guardedLoads = procedure.match(/unset DATABASE_URL\n   set -a\n   \. \.\/\.env \|\| \{ set \+a; exit 1; \}\n   set \+a\n   test -n "\$\{DATABASE_URL:-\}" \|\| exit 1/g) ?? [];
+  assert.equal(guardedLoads.length, loads.length, "every .env load must replace and validate DATABASE_URL");
+  assert.equal(loads.length, 6, "every local upgrade phase must reload .env safely");
+  assert.equal(
+    procedure.match(/curl --fail --silent --show-error[^\n]*\/api\/status/g)?.length,
+    2,
+    "both status checks must reject HTTP errors",
+  );
+  assert.match(
+    guide,
+    /127\.0\.0\.1:55432:\*:conference_os:%s\\n'[\s\S]*## Upgrade and restore a local install/,
+    "the protected password file must authenticate the restore database before the upgrade",
+  );
+  assert.ok(procedure.includes("git diff --quiet -- AGENTS.md || git stash push -- AGENTS.md || exit 1"));
+  assert.ok(procedure.includes("An existing cluster needs the same `*` database entry in its local password file."));
+  assert.ok(procedure.includes("npx next dev -p 3112 --hostname 127.0.0.1"));
+  assert.match(procedure, /Restore database already exists; inspect it or run the recovery block before retrying/);
+  assert.doesNotMatch(
+    procedure,
+    /(?:psql|pg_dump|createdb|pg_restore|dropdb)[^\n]*DATABASE_URL/,
+    "standalone clients must not receive the password-bearing application URL",
   );
 });
 
