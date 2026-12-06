@@ -102,6 +102,9 @@ async function eventHasPreservedVolunteerRecords(
 export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   await requireEventPermission("event:manage", { eventId });
 
+  if (await eventHasPreservedVolunteerRecords(prisma, eventId)) {
+    return { ok: false, code: 'volunteer_records', message: VOLUNTEER_RECORDS_BLOCK_DELETE };
+  }
   const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
   const voided = new Map<string, string | null>();
   for (const order of invoiceOrders) voided.set(order.id, await voidStripeInvoiceForOrder(order.id));

@@ -25,7 +25,7 @@ it("schedules bounded pending cleanup every five minutes and invalidates only re
   expect(await (expiredTicketHolds as unknown as Sweep).fn({ step })).toEqual({ released: 2 });
   expect(await (expiredTicketHolds as unknown as Sweep).fn({ step })).toEqual({ released: 0 });
   expect(mocks.updateMany).toHaveBeenCalledWith({
-    where: { eventId: "event-524", NOT: { ticketOrderId: null, groupSeat: null }, status: "PENDING", AND: [{ NOT: { ticketOrder: { OR: [{ paymentMethod: 'STRIPE' }, { stripeInvoiceId: { not: null } }], invoice: { status: 'OUTSTANDING' } } } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }], OR: [
+    where: { eventId: "event-524", NOT: { ticketOrderId: null, groupSeat: null }, status: "PENDING", AND: [{ NOT: { ticketOrder: { stripeInvoiceId: { not: null }, invoice: { status: 'OUTSTANDING' } } } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }], OR: [
       { inventoryExpiresAt: { lte: now } },
       { createdAt: { lte: new Date("2026-12-01T11:00:00Z") } },
       { inventoryExpiresAt: null, createdAt: { lte: new Date("2026-12-01T11:15:00Z") } },
@@ -54,6 +54,6 @@ it('pins the full cancellation message without promising an unverified refund (#
 
 it('pins the Stripe invoice hold guide', () => {
   const guide = readFileSync('docs/user/organizer.md', 'utf8');
-  expect(guide).toContain('A sent Stripe invoice holds its seats until it is paid, voided, or marked uncollectible.');
-  expect(guide).toContain('Cancelling those seats requires Stripe to confirm the invoice is void; if it is paid, refund the payment instead.');
+  expect(guide).toContain('Once a Stripe invoice ID is bound to the order, its seats stay held until payment or provider cancellation. A failure before binding keeps the original 60-minute hold and allows local payment or cancellation. A failure during finalization or sending keeps the bound hold for retry or cancellation. Cancelling bound seats first deletes a draft or voids an open or uncollectible invoice; if it is paid, refund the payment instead.');
+  expect(guide).toContain('Cancelling bound seats first deletes a draft or voids an open or uncollectible invoice; if it is paid, refund the payment instead.');
 });

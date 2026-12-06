@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type Stripe from 'stripe';
+import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
 import { refundCapturedPayment } from './rejected-payment-refund';
@@ -38,7 +39,7 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
     await cancelInvoiceInTransaction(tx, invoice.id, 'invoice.reservation_cancelled');
     return { alreadyPaid: false, rejected: invoice };
   }
-  if (!stripePaymentId && (invoice.ticketOrder.paymentMethod === 'STRIPE' || invoice.ticketOrder.stripeInvoiceId)) throw new Error('Stripe determines whether this invoice is paid.');
+  if (!stripePaymentId && invoice.ticketOrder.stripeInvoiceId) throw new Error('Stripe determines whether this invoice is paid.');
   if (invoice.status === 'VOID') throw new Error('Voided invoices cannot be paid');
 
   const now = new Date();
@@ -111,16 +112,21 @@ const ISSUING_CANCELLATION_ERROR = 'The Stripe invoice is still being issued. Re
 /** Provider calls finish before any local cancellation transaction starts. */
 export async function voidStripeInvoiceForOrder(ticketOrderId: string) {
   const order = await prisma.ticketOrder.findUnique({ where: { id: ticketOrderId } });
-  if (!order || (order.paymentMethod !== 'STRIPE' && !order.stripeInvoiceId)) return null;
-  if (!order.stripeInvoiceId) throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
+  if (!order?.stripeInvoiceId) return null;
   const stripe = getStripe();
   let invoice = await stripe.invoices.retrieve(order.stripeInvoiceId);
-  if (invoice.status === 'open') {
+  if (invoice.id !== order.stripeInvoiceId) throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
+  if (invoice.status === 'draft') {
+    const deleted = await stripe.invoices.del(invoice.id);
+    if (!deleted.deleted || deleted.id !== order.stripeInvoiceId) throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
+    return deleted.id;
+  }
+  if (invoice.status === 'open' || invoice.status === 'uncollectible') {
     try { invoice = await stripe.invoices.voidInvoice(invoice.id); }
     catch { invoice = await stripe.invoices.retrieve(invoice.id); } // Payment may have won the race.
   }
   if (invoice.status === 'paid') throw new StripeInvoiceCancellationError(PAID_CANCELLATION_ERROR);
-  if (invoice.status !== 'void') throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
+  if (invoice.id !== order.stripeInvoiceId || invoice.status !== 'void') throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
   return invoice.id;
 }
 
@@ -136,25 +142,59 @@ export async function cancelInvoiceInTransaction(tx: Prisma.TransactionClient, i
 
 export async function assertInvoiceCancellationReady(tx: Prisma.TransactionClient, ticketOrderId: string, voidedId: string | null) {
   const order = await tx.ticketOrder.findUnique({ where: { id: ticketOrderId }, include: { invoice: true } });
-  if (!order || (order.paymentMethod !== 'STRIPE' && !order.stripeInvoiceId)) return;
+  if (!order?.stripeInvoiceId) return;
   if (order.paymentStatus === 'PAID') throw new StripeInvoiceCancellationError(PAID_CANCELLATION_ERROR);
   if (!voidedId || order.stripeInvoiceId !== voidedId) throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
   if (order.invoice) await cancelInvoiceInTransaction(tx, order.invoice.id);
 }
 
+const log = createLogger('ticket-invoice');
+function rejectEvidence(reason: string) {
+  log.warn('Ticket invoice evidence rejected', { reason });
+}
+
 export async function handleTicketInvoiceEvent(event: Stripe.Event) {
   const delivered = event.data.object as Stripe.Invoice;
-  if (!delivered.metadata?.ticketInvoiceId) return;
-  if (event.type !== 'invoice.paid') {
-    await runInventoryTransaction(tx => cancelInvoiceInTransaction(tx, delivered.metadata!.ticketInvoiceId));
+  const local = await prisma.ticketInvoice.findFirst({
+    where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
+  });
+  if (!local) return rejectEvidence('unbound_invoice');
+  const invoice = await stripe.invoices.retrieve(delivered.id, { expand: ['payments'] });
+  if (invoice.id !== delivered.id) return rejectEvidence('provider_identity');
+  for (const metadata of [delivered.metadata, invoice.metadata]) {
+    if (metadata && ((metadata.ticketInvoiceId !== undefined && metadata.ticketInvoiceId !== local.id) ||
+      (metadata.ticketOrderId !== undefined && metadata.ticketOrderId !== local.ticketOrderId) ||
+      (metadata.eventId !== undefined && metadata.eventId !== local.ticketOrder.eventId))) return rejectEvidence('metadata_mismatch');
+  }
+  if (invoice.status !== 'paid') {
+    if (event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
+    if (invoice.status === 'void' || invoice.status === 'uncollectible') await runInventoryTransaction(async tx => {
+      const order = await tx.ticketOrder.findUnique({ where: { id: local.ticketOrderId } });
+      if (order?.stripeInvoiceId === invoice.id && order.paymentStatus !== 'PAID') await cancelInvoiceInTransaction(tx, local.id);
+    });
     return;
   }
-  const invoice = await stripe.invoices.retrieve(delivered.id, { expand: ['payments'] });
-  if (invoice.status !== 'paid' || !invoice.metadata?.ticketInvoiceId) return;
-  const payment = invoice.payments?.data.find(row => row.payment.type === 'payment_intent')?.payment.payment_intent;
-  if (!payment) throw new Error('Paid Stripe invoice has no PaymentIntent');
-  const intent = await stripe.paymentIntents.retrieve(typeof payment === 'string' ? payment : payment.id);
-  const result = await runInventoryTransaction(tx => markInvoicePaidInTransaction(tx, invoice.metadata!.ticketInvoiceId, undefined, intent.id));
+  if (invoice.currency !== local.currency || invoice.amount_paid !== local.amountCents ||
+    invoice.amount_paid !== invoice.amount_due) return rejectEvidence('invoice_amount_or_currency');
+  const payments = invoice.payments;
+  if (!payments || payments.has_more !== false || payments.data.length !== 1) return rejectEvidence('payment_count');
+  const payment = payments.data[0];
+  if (payment.status !== 'paid' || payment.amount_paid !== local.amountCents || payment.currency !== local.currency ||
+    payment.payment.type !== 'payment_intent' || !payment.payment.payment_intent) return rejectEvidence('payment_evidence');
+  const paymentId = typeof payment.payment.payment_intent === 'string' ? payment.payment.payment_intent : payment.payment.payment_intent.id;
+  const intent = await stripe.paymentIntents.retrieve(paymentId);
+  if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
+    intent.amount_received !== local.amountCents || intent.currency !== local.currency) return rejectEvidence('intent_evidence');
+  const result = await runInventoryTransaction(async tx => {
+    const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
+    if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
+      current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
+    if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
+      rejectEvidence('payment_identity'); return null;
+    }
+    return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+  });
+  if (!result) return;
   if ('rejected' in result && result.rejected) {
     const order = result.rejected.ticketOrder;
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };

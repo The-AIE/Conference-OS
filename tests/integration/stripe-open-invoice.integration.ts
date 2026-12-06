@@ -5,22 +5,32 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi, type Mock } from 'vitest';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import type Stripe from 'stripe';
+import type * as LoggerModule from '@/lib/logger';
+import type * as RetryModule from '@/lib/prisma-retry';
+import type * as InventoryModule from '@/app/(public)/events/[eventSlug]/register/inventory';
+type ProviderMock = Mock<(...args: unknown[]) => Promise<unknown>>;
 import { NextRequest } from 'next/server';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
-const seam = vi.hoisted(() => ({ db: undefined as PrismaClient | undefined, stripe: {} as Record<string, unknown>, indexScans: false }));
+const seam = vi.hoisted(() => ({ db: undefined as PrismaClient | undefined, stripe: {} as Record<string, unknown>, indexScans: false, audit: vi.fn() }));
 const transaction = new AsyncLocalStorage<boolean>();
 function signal() { let open!: () => void; const wait = new Promise<void>(resolve => { open = resolve; }); return { wait, open }; }
+vi.mock('@/lib/logger', async importOriginal => ({ ...await importOriginal<typeof LoggerModule>(), createLogger: () => ({ info: vi.fn(), warn: seam.audit, error: vi.fn() }) }));
 vi.mock('@/lib/db', () => ({ get prisma() { return seam.db; } }));
 vi.mock('@/lib/stripe', () => ({ get stripe() { return seam.stripe; }, getStripe: () => seam.stripe }));
 vi.mock('next/cache', () => ({ revalidateTag: vi.fn(), revalidatePath: vi.fn() }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: async () => 'organizer', requireSiteAdmin: async () => 'organizer' }));
 vi.mock('@/lib/integrations/slack-notifications', () => ({ notifySlackRegistrationConfirmed: vi.fn() }));
 vi.mock('@/lib/integrations/discord-notifications', () => ({ notifyDiscordRegistrationConfirmed: vi.fn() }));
+vi.mock('@/lib/prisma-retry', async importOriginal => {
+  const original = await importOriginal<typeof RetryModule>();
+  return { ...original, withSerializableRetry: <T>(work: (tx: Prisma.TransactionClient) => Promise<T>, options?: Parameters<typeof original.withSerializableRetry>[1]) => original.withSerializableRetry(tx => transaction.run(true, () => work(tx)), options) };
+});
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOriginal => ({
-  ...await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>(),
+  ...await importOriginal<typeof InventoryModule>(),
   runInventoryTransaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => runInventoryTransactionWithClient(seam.db!, async tx => { if (seam.indexScans) await tx.$executeRaw`SET LOCAL enable_seqscan = off`; return transaction.run(true, () => work(tx)); }),
 }));
 import { sendInvoiceWithStripe, cancelRegistration, markInvoicePaid } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
@@ -31,21 +41,23 @@ import { POST } from '@/app/api/webhooks/stripe/route';
 
 describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const now = new Date('2026-12-06T12:00:00Z');
-  let invoice: { id: string; status: string; metadata: { ticketInvoiceId: string }; payments: { data: { payment: { type: string; payment_intent: string } }[] } };
+  let invoice: Pick<Stripe.Invoice, 'id' | 'status' | 'currency' | 'amount_paid' | 'amount_due'> & { metadata: Stripe.Metadata; payments: { has_more: boolean; data: Pick<Stripe.InvoicePayment, 'status' | 'amount_paid' | 'currency' | 'payment'>[] } };
+  let intent: Stripe.PaymentIntent;
   const keys = new Set<string>();
   const network = <T>(work: () => T) => { expect(transaction.getStore()).not.toBe(true); return work(); };
   const create = vi.fn(async (_data: unknown, options: { idempotencyKey: string }) => network(() => { keys.add(options.idempotencyKey); return invoice; }));
   const retrieve = vi.fn(() => network(() => invoice));
   const voidInvoice = vi.fn(async () => network(() => { if (invoice.status === 'paid') throw new Error('Already paid'); invoice.status = 'void'; return invoice; }));
+  const del = vi.fn(() => network(() => ({ id: invoice.id, deleted: true })));
   const refund = vi.fn(() => network(() => ({ id: 're_fixture', status: 'succeeded' })));
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
     seam.db = getDb().client; seam.indexScans = false; keys.clear(); vi.clearAllMocks();
     vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'synthetic');
     seam.stripe = { customers: { create: vi.fn(() => network(() => ({ id: 'cus_fixture' }))) },
-      invoices: { create, retrieve, voidInvoice, finalizeInvoice: vi.fn(() => network(() => { invoice.status = 'open'; return invoice; })), sendInvoice: vi.fn(() => network(() => invoice)) },
+      invoices: { create, retrieve, voidInvoice, del, finalizeInvoice: vi.fn(() => network(() => { invoice.status = 'open'; return invoice; })), sendInvoice: vi.fn(() => network(() => invoice)) },
       invoiceItems: { create: vi.fn(() => network(() => ({}))) },
-      paymentIntents: { retrieve: vi.fn(() => network(() => ({ id: 'pi_fixture', status: 'succeeded' }))) },
+      paymentIntents: { retrieve: vi.fn(() => network(() => intent)) },
       refunds: { create: refund }, webhooks: { constructEvent: (body: string) => JSON.parse(body) } };
   });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
@@ -57,15 +69,94 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', billingCompany: 'Test', billingContactName: 'Test Buyer', billingEmail: 'test@example.com', billingAddress: 'Test', amountCents: 2000, dueAt: now,
       invoice: { create: { number: randomUUID(), amountCents: 2000, dueAt: now } },
       registrations: { create: [0, 1].map(() => ({ eventId: event.id, ticketTypeId: event.ticketTypes[0].id, firstName: 'Test', lastName: 'Buyer', email: 'test@example.com', status: 'PENDING' as const, createdAt: now, inventoryExpiresAt: new Date(now.getTime() + 3600_000) })) } }, include: { invoice: true, registrations: true } });
-    invoice = { id: `in_${order.id}`, status: 'draft', metadata: { ticketInvoiceId: order.invoice!.id }, payments: { data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] } };
+    invoice = { id: `in_${order.id}`, status: 'draft', currency: 'usd', amount_paid: 2000, amount_due: 2000, metadata: { ticketInvoiceId: order.invoice!.id, ticketOrderId: order.id, eventId: event.id }, payments: { has_more: false, data: [{ status: 'paid', amount_paid: 2000, currency: 'usd', payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] } };
+    intent = { id: 'pi_fixture', status: 'succeeded', amount: 2000, amount_received: 2000, currency: 'usd' } as Stripe.PaymentIntent;
     const send = () => sendInvoiceWithStripe(order.invoice!.id, event.id);
-    const deliver = (type: string) => POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ id: `evt_${type}_${order.id}`, type, data: { object: invoice } }) }));
+    const deliver = (type: string, delivered = invoice) => POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ id: `evt_${type}_${order.id}`, type, data: { object: delivered } }) }));
     const snapshot = async () => ({ order: await db.ticketOrder.findUnique({ where: { id: order.id } }), invoice: await db.ticketInvoice.findUnique({ where: { id: order.invoice!.id } }),
       seats: await db.registration.findMany({ where: { ticketOrderId: order.id }, orderBy: { id: 'asc' } }),
       occupied: await db.registration.count({ where: occupyingInventoryWhere({ eventId: event.id }) }),
       audit: await db.auditLog.findMany({ where: { entityId: { in: [order.id, order.invoice!.id, ...order.registrations.map(r => r.id)] } }, orderBy: { id: 'asc' } }) });
     return { db, event, order, send, deliver, snapshot };
   }
+
+  it.each(['delivered metadata', 'empty metadata', 'retrieved metadata', 'order metadata', 'event metadata', 'unbound', 'retrieved id', 'different payment', 'invoice amount', 'currency', 'amount due', 'partial', 'multiple', 'credit', 'out of band', 'intent amount', 'intent currency', 'unsuccessful', 'uncaptured', 'incomplete list', 'pending payment', 'missing amount', 'missing currency', 'missing status', 'open'])(
+    'provider evidence fails closed: %s', async kind => {
+      const f = await fixture(); await f.send(); invoice.status = 'paid';
+      const delivered = structuredClone(invoice);
+      if (kind === 'delivered metadata') delivered.metadata.ticketInvoiceId = 'unrelated';
+      if (kind === 'empty metadata') invoice.metadata.ticketInvoiceId = '';
+      if (kind === 'retrieved metadata') invoice.metadata.ticketInvoiceId = 'unrelated';
+      if (kind === 'order metadata') invoice.metadata.ticketOrderId = 'unrelated';
+      if (kind === 'event metadata') invoice.metadata.eventId = 'unrelated';
+      if (kind === 'unbound') await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: null } });
+      if (kind === 'retrieved id') invoice.id = 'in_unrelated';
+      if (kind === 'different payment') { await f.deliver('invoice.paid'); intent.id = 'pi_other'; invoice.payments!.data[0].payment.payment_intent = intent.id; }
+      if (kind === 'invoice amount') invoice.amount_paid = 1000;
+      if (kind === 'currency') invoice.currency = 'eur';
+      if (kind === 'amount due') invoice.amount_due = 3000;
+      if (kind === 'partial') invoice.payments!.data[0].amount_paid = 1000;
+      if (kind === 'multiple') invoice.payments!.data.push(structuredClone(invoice.payments!.data[0]));
+      if (kind === 'credit') invoice.payments!.data = [];
+      if (kind === 'out of band') invoice.payments!.data[0].payment = { type: 'payment_record' };
+      if (kind === 'intent amount') intent.amount = 1000;
+      if (kind === 'intent currency') intent.currency = 'eur';
+      if (kind === 'unsuccessful') intent.status = 'processing';
+      if (kind === 'uncaptured') intent.amount_received = 0;
+      if (kind === 'incomplete list') invoice.payments!.has_more = true;
+      if (kind === 'pending payment') invoice.payments!.data[0].status = 'open';
+      if (kind === 'missing amount') Reflect.deleteProperty(intent, 'amount');
+      if (kind === 'missing currency') Reflect.deleteProperty(invoice, 'currency');
+      if (kind === 'missing status') Reflect.deleteProperty(intent, 'status');
+      if (kind === 'open') invoice.status = 'open';
+      const before = await f.snapshot(); seam.audit.mockClear();
+      expect((await f.deliver('invoice.paid', delivered)).status).toBe(200);
+      expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
+      expect(seam.audit).toHaveBeenCalledWith('Ticket invoice evidence rejected', { reason: expect.any(String) });
+      expect(JSON.stringify(seam.audit.mock.calls)).not.toContain(f.order.id);
+    });
+  it.each(['paid', 'open', 'draft'] as const)('stale terminal delivery uses current %s state', async status => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot();
+    const delivered = { ...invoice, status: 'uncollectible' as const }; invoice.status = status;
+    expect((await f.deliver('invoice.marked_uncollectible', delivered)).status).toBe(200);
+    const after = await f.snapshot();
+    if (status === 'paid') { expect(after.invoice?.status).toBe('PAID'); for (const seat of after.seats) expect(seat.status).toBe('CONFIRMED'); }
+    else expect(after).toEqual(before);
+    expect((await f.deliver('invoice.marked_uncollectible', delivered)).status).toBe(200); expect(await f.snapshot()).toEqual(after);
+  });
+  it('a paid local order is monotonic even if current provider state is terminal', async () => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid'; await f.deliver('invoice.paid'); const before = await f.snapshot();
+    invoice.status = 'void'; expect((await f.deliver('invoice.voided')).status).toBe(200); expect(await f.snapshot()).toEqual(before);
+  });
+  it('metadata cannot redirect a bound payment into another local order', async () => {
+    const other = await fixture(), f = await fixture(); await f.send(); invoice.status = 'paid';
+    invoice.metadata.ticketInvoiceId = other.order.invoice!.id; invoice.metadata.ticketOrderId = other.order.id;
+    const before = await f.snapshot(), otherBefore = await other.snapshot();
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    expect(await f.snapshot()).toEqual(before); expect(await other.snapshot()).toEqual(otherBefore);
+  });
+  it('exact bound payment without metadata settles and replays', async () => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid'; invoice.metadata = {};
+    expect((await f.deliver('invoice.paid')).status).toBe(200); const after = await f.snapshot();
+    expect(after.invoice?.status).toBe('PAID'); expect(after.audit).toHaveLength(1);
+    expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(after);
+  });
+  it('settlement rechecks local amount after provider retrieval', async () => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid';
+    (seam.stripe.paymentIntents as { retrieve: ProviderMock }).retrieve.mockImplementationOnce(async () => {
+      await f.db.ticketInvoice.update({ where: { id: f.order.invoice!.id }, data: { amountCents: 3000 } }); return intent;
+    });
+    expect((await f.deliver('invoice.paid')).status).toBe(200); const after = await f.snapshot();
+    expect(after.invoice?.status).toBe('OUTSTANDING'); expect(after.audit).toEqual([]);
+    for (const seat of after.seats) expect(seat.status).toBe('PENDING');
+  });
+  it.each(['settle', 'cancel', 'expire'] as const)('an unbound Stripe method order can %s locally', async mode => {
+    const f = await fixture(); await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { paymentMethod: 'STRIPE' } });
+    if (mode === 'settle') { expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data'); expect((await f.snapshot()).invoice?.status).toBe('PAID'); }
+    if (mode === 'cancel') { expect(await cancelRegistration(f.order.registrations[0].id)).toHaveProperty('data'); expect((await f.snapshot()).seats.find(r => r.id === f.order.registrations[0].id)?.status).toBe('CANCELLED'); }
+    if (mode === 'expire') { vi.setSystemTime(new Date(now.getTime() + 3600_001)); expect(await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id })).toBe(2); expect((await f.snapshot()).occupied).toBe(0); }
+    for (const group of Object.values(seam.stripe)) for (const call of Object.values(group as object)) if (vi.isMockFunction(call)) expect(call).not.toHaveBeenCalled();
+  });
   it.each(['expired', 'cancelled'] as const)('local invoice reacquires %s discount uses sequentially and rolls back on the limit', async kind => {
     const f = await fixture();
     await f.db.event.update({ where: { id: f.event.id }, data: { totalCapacity: 3 } });
@@ -124,15 +215,47 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'This Stripe invoice is paid. Refund the payment instead of cancelling.' });
     expect(await f.snapshot()).toEqual(before); expect(voidInvoice).not.toHaveBeenCalled();
   });
-  it('provider failure retains the issuing hold and retry completes safely', async () => {
-    const f = await fixture(); create.mockRejectedValueOnce(new Error('Synthetic unavailable'));
+  it.each(['customer', 'invoice', 'item', 'timeout'] as const)('pre-binding %s failure preserves bounded local settlement', async stage => {
+    const f = await fixture(), before = await f.snapshot();
+    const api = seam.stripe as unknown as { customers: { create: typeof create }; invoiceItems: { create: typeof create } };
+    const failing = stage === 'customer' ? api.customers.create : stage === 'item' ? api.invoiceItems.create : create;
+    const providerCreate = create.getMockImplementation()!;
+    failing.mockImplementationOnce(async (data, options) => { expect(await f.snapshot()).toEqual(before); if (stage === 'timeout') await providerCreate(data, options); throw new Error('Synthetic unavailable'); });
+    expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' }); expect(await f.snapshot()).toEqual(before);
+    expect(invoice.status).toBe('draft'); if (stage === 'timeout') expect([...keys]).toEqual([`conference-os-invoice-${f.order.invoice!.id}`]); expect(voidInvoice).not.toHaveBeenCalled();
+    expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data');
+    expect((await f.snapshot()).invoice?.status).toBe('PAID');
+  });
+  it.each(['finalizeInvoice', 'sendInvoice'] as const)('%s failure retains bound hold and same-id retry succeeds', async stage => {
+    const f = await fixture(); const api = seam.stripe.invoices as Record<string, ProviderMock>;
+    api[stage].mockImplementationOnce(async () => { const state = await f.snapshot(); expect(state.order?.stripeInvoiceId).toBe(invoice.id);
+      for (const seat of state.seats) expect(seat.inventoryExpiresAt?.getUTCFullYear()).toBe(9999); throw new Error('Synthetic unavailable'); });
     expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' });
-    vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000));
-    expect(await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id })).toBe(0);
-    expect((await f.snapshot()).occupied).toBe(2);
-    expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'The Stripe invoice is still being issued. Retry sending it before cancelling.' });
-    expect(await f.send()).toHaveProperty('data'); expect(voidInvoice).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000)); expect((await f.snapshot()).occupied).toBe(2);
+    expect(await f.send()).toHaveProperty('data'); expect(create).toHaveBeenCalledTimes(1); expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
+  });
+  it.each(['lapsed', 'cancelled', 'paid', 'different id', 'delete failure'] as const)('binding refuses %s race and deletes only the new draft', async race => {
+    const f = await fixture(); let raced: Awaited<ReturnType<typeof f.snapshot>>;
+    const api = seam.stripe.invoiceItems as { create: ProviderMock };
+    api.create.mockImplementationOnce(async () => {
+      expect((await f.snapshot()).order?.stripeInvoiceId).toBeNull();
+      if (race === 'lapsed' || race === 'delete failure') vi.setSystemTime(new Date(now.getTime() + 3600_001));
+      if (race === 'cancelled') expect(await cancelRegistration(f.order.registrations[0].id)).toHaveProperty('data');
+      if (race === 'paid') expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data');
+      if (race === 'different id') await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: 'in_other' } });
+      raced = await f.snapshot(); return {};
+    });
+    if (race === 'delete failure') del.mockRejectedValueOnce(new Error('Synthetic unavailable'));
+    expect(await f.send()).toHaveProperty('error'); expect(await f.snapshot()).toEqual(raced!);
+    expect(del).toHaveBeenCalledWith(invoice.id); expect(voidInvoice).not.toHaveBeenCalled();
+    expect((seam.stripe.invoices as Record<string, unknown>).finalizeInvoice).not.toHaveBeenCalled();
+  });
+  it.each(['draft', 'uncollectible'] as const)('organizer cancellation terminates current %s before local release', async status => {
+    const f = await fixture(); await f.send(); invoice.status = status;
+    expect(await cancelRegistration(f.order.registrations[0].id)).toHaveProperty('data');
+    expect((await f.snapshot()).occupied).toBe(0); expect((await f.snapshot()).invoice?.status).toBe('VOID');
+    expect(status === 'draft' ? del : voidInvoice).toHaveBeenCalledTimes(1);
   });
   it('organizer cancellation voids before releasing every invoice seat', async () => {
     const f = await fixture(); await f.send();
@@ -141,6 +264,15 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     const state = await f.snapshot(); expect(state.occupied).toBe(0); expect(state.invoice).toMatchObject({ status: 'VOID' });
     expect(state.order).toMatchObject({ paymentStatus: 'CANCELLED' });
     for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CANCELLED', inventoryExpiresAt: null });
+  });
+  it.each(['delete failure', 'delete unconfirmed', 'void failure', 'void unconfirmed'] as const)('provider cancellation %s preserves local state', async failure => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot();
+    if (failure.startsWith('delete')) invoice.status = 'draft';
+    if (failure === 'delete failure') del.mockRejectedValueOnce(new Error('Synthetic unavailable'));
+    if (failure === 'delete unconfirmed') del.mockReturnValueOnce({ id: invoice.id, deleted: false });
+    if (failure === 'void failure') voidInvoice.mockRejectedValueOnce(new Error('Synthetic unavailable'));
+    if (failure === 'void unconfirmed') voidInvoice.mockResolvedValueOnce(invoice);
+    expect(await cancelRegistration(f.order.registrations[0].id)).toHaveProperty('error'); expect(await f.snapshot()).toEqual(before);
   });
   it('payment winning the void race refuses local cancellation', async () => {
     const f = await fixture(); await f.send(); const before = await f.snapshot();
@@ -199,7 +331,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       expect(await f.db.registration.findUnique({ where: { id: buyer.id } })).toMatchObject({ status: 'CONFIRMED', stripePaymentId: 'pi_boundary' });
       const state = await f.snapshot(); expect(state.occupied).toBe(1); expect(state.order).toMatchObject({ paymentMethod: 'INVOICE', stripeInvoiceId: null }); expect(state.invoice?.status).toBe('OUTSTANDING'); expect(state.audit).toEqual([]);
       for (const seat of state.seats) expect(seat).toMatchObject({ status: 'PENDING', inventoryExpiresAt: new Date(now.getTime() + 3600_000) });
-      expect(create).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledTimes(1); expect(del).toHaveBeenCalledWith(invoice.id); expect(voidInvoice).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled();
     } finally { gate.open(); await sending; }
   });
 
@@ -222,6 +354,17 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     await f.send(); invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200);
     expect(await f.db.groupOrder.findUnique({ where: { id: group.id } })).toMatchObject({ status: 'ACTIVE', paymentStatus: 'PAID' });
     for (const seat of (await f.snapshot()).seats) expect(seat).toMatchObject({ status: 'GROUP_RESERVED', stripePaymentId: 'pi_fixture', inventoryExpiresAt: null });
+  });
+  it.each(['preflight', 'race'] as const)('event deletion preserves volunteer records at %s', async phase => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot();
+    const preserve = () => f.db.volunteerProgram.create({ data: { eventId: f.event.id } });
+    if (phase === 'preflight') await preserve();
+    else voidInvoice.mockImplementationOnce(async () => { await preserve(); invoice.status = 'void'; return invoice; });
+    expect(await deleteEvent(f.event.id)).toEqual({ ok: false, code: 'volunteer_records',
+      message: 'This event cannot be deleted because volunteer program records are preserved. A saved program, profile, waiver version, acceptance, or benefit grant stays with the event. Disabling applications does not remove those records.' });
+    expect(await f.snapshot()).toEqual(before); expect(del).not.toHaveBeenCalled();
+    expect(voidInvoice).toHaveBeenCalledTimes(phase === 'preflight' ? 0 : 1);
+    expect(await f.db.event.findUnique({ where: { id: f.event.id } })).toMatchObject({ id: f.event.id });
   });
   it('event deletion voids open invoices before deleting their registrations', async () => {
     const f = await fixture(); await f.send();

@@ -139,7 +139,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
   try {
     await requireEventPermission('event:manage', { eventId });
     if (!process.env.STRIPE_SECRET_KEY) return { error: 'Stripe is not configured' };
-    const localInvoice = await runInventoryTransaction(async tx => {
+    const readEligibleInvoice = async (tx: Prisma.TransactionClient) => {
       const invoice = await tx.ticketInvoice.findFirst({
         where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId, paymentStatus: 'PENDING' } },
         include: { ticketOrder: { include: { registrations: { include: { ticketType: true } }, event: { select: { name: true, slug: true, totalCapacity: true } } } } },
@@ -154,11 +154,9 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       }
       const capacity = invoice.ticketOrder.event.totalCapacity;
       if (capacity != null && await tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { notIn: rows.map(r => r.id) } } }) + rows.length > capacity) return 'capacity';
-      await tx.registration.updateMany({ where: { ticketOrderId: invoice.ticketOrderId }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
-      // STRIPE + PENDING + no provider id is the durable Stripe-issuing state.
-      await tx.ticketOrder.update({ where: { id: invoice.ticketOrderId }, data: { paymentMethod: 'STRIPE' } });
       return invoice;
-    });
+    };
+    const localInvoice = await readEligibleInvoice(prisma);
     if (!localInvoice) return { error: 'Outstanding invoice not found' };
     if (localInvoice === 'capacity') return { error: 'The invoice seats are no longer available.' };
     if (localInvoice === 'expired') return { error: 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' };
@@ -176,15 +174,13 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       const created = await stripe.invoices.create({
         customer: customer.id,
         collection_method: 'send_invoice',
+        auto_advance: false,
         days_until_due: 30,
         description: `${localInvoice.ticketOrder.event.name} registration`,
         metadata: { ticketInvoiceId: localInvoice.id, ticketOrderId: localInvoice.ticketOrderId, eventId },
       }, { idempotencyKey: `conference-os-invoice-${localInvoice.id}` });
       stripeInvoiceId = created.id;
-      await prisma.ticketOrder.updateMany({
-        where: { id: localInvoice.ticketOrderId, stripeInvoiceId: null, paymentMethod: 'STRIPE' },
-        data: { stripeInvoiceId },
-      });
+
     }
 
     let stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
@@ -196,6 +192,23 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         currency: localInvoice.currency,
         description: `${localInvoice.ticketOrder.event.name} registration (${localInvoice.number})`,
       }, { idempotencyKey: `conference-os-invoice-item-${localInvoice.id}` });
+    }
+    const binding = await runInventoryTransaction(async tx => {
+      const current = await readEligibleInvoice(tx);
+      if (!current || typeof current === 'string') return current ?? 'unavailable';
+      if (current.ticketOrder.stripeInvoiceId && current.ticketOrder.stripeInvoiceId !== stripeInvoiceId) return 'conflict';
+      if (current.amountCents !== localInvoice.amountCents || current.currency !== localInvoice.currency) return 'conflict';
+      if (!current.ticketOrder.stripeInvoiceId && stripeInvoice.status !== 'draft') return 'conflict';
+      await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId, paymentMethod: 'STRIPE' } });
+      await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
+      return 'bound';
+    });
+    if (binding !== 'bound') {
+      // Only drafts can be deleted. Never void a payable invoice from the sender.
+      if (stripeInvoice.status === 'draft') await stripe.invoices.del(stripeInvoiceId);
+      return { error: binding === 'expired' ? 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' : 'Failed to create Stripe invoice' };
+    }
+    if (stripeInvoice.status === 'draft') {
       stripeInvoice = await stripe.invoices.finalizeInvoice(
         stripeInvoiceId,
         {},
@@ -211,8 +224,8 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     }
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
     return { data: { stripeInvoiceId, hostedInvoiceUrl: stripeInvoice.hosted_invoice_url } };
-  } catch (error) {
-    log.error('Stripe invoice error:', error instanceof Error ? error.message : 'unknown');
+  } catch {
+    log.error('Stripe invoice operation failed');
     return { error: 'Failed to create Stripe invoice' };
   }
 }

@@ -567,7 +567,7 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_PAY_003');
     }
 
-    if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type) && (event.data.object as Stripe.Invoice).metadata?.ticketInvoiceId) {
+    if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type)) {
       await handleTicketInvoiceEvent(event);
       return NextResponse.json({ received: true });
     }

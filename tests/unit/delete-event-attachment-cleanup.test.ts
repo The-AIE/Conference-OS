@@ -66,6 +66,11 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    volunteerProgram: { findUnique: mocks.programFindUnique },
+    volunteerProfile: { findFirst: mocks.profileFindFirst },
+    volunteerWaiverVersion: { findFirst: mocks.versionFindFirst },
+    volunteerWaiverAcceptance: { findFirst: mocks.acceptanceFindFirst },
+    volunteerBenefitGrant: { findFirst: mocks.grantFindFirst },
     ticketOrder: { findMany: async () => [] },
     // Real `withSerializableRetry` (unmocked) calls prisma.$transaction(fn,
     // {isolationLevel, ...}); running `fn` against a single shared mock tx

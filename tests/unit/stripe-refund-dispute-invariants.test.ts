@@ -815,7 +815,7 @@ describe('I6 — unknown events are ignored loudly', () => {
   it('violates I6 if an unknown event type returns 500 or is silently dropped without a log', async () => {
     routeMocks.constructEvent.mockReturnValue({
       id: 'evt_unknown',
-      type: 'invoice.paid',
+      type: 'invoice.created',
       data: { object: { id: 'in_1' } },
     });
     const response = await POST(
@@ -829,7 +829,7 @@ describe('I6 — unknown events are ignored loudly', () => {
     expect(routeMocks.logWarn).toHaveBeenCalledWith(
       'Ignoring unhandled Stripe event type',
       expect.objectContaining({
-        eventType: 'invoice.paid',
+        eventType: 'invoice.created',
         eventId: 'evt_unknown',
       })
     );
