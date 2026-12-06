@@ -18,7 +18,7 @@ The project is preparing for its 1.0 open-source release under the AGPL.
 
 The recording uses fictional AI Space Jam data in read-only Demo Mode. It follows the proposal queue and blind review, then shows the organizer schedule check and the published agenda. The video includes English narration and captions.
 
-## Who uses it
+## Features
 
 | Who | A job they can finish |
 | --- | --- |
