@@ -1,362 +1,160 @@
-# Self-hosting guide
+# Minimal self-hosting rehearsal
 
-ConferenceOS is a Next.js application backed by PostgreSQL through Prisma. This
-guide summarizes the user-facing operating boundary. The repository deployment
-and schema contract remains [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md)
-and the production runbook remains
-[`docs/runbooks/production-setup.md`](../runbooks/production-setup.md).
+ConferenceOS requires Node.js 22 and PostgreSQL 16. Replace every uppercase placeholder below with the value for your installation before running a command.
 
-## Core requirements
+## 1. Local PostgreSQL without administrator rights
 
-The bootstrap contract requires:
+Any PostgreSQL 16 database works. This local rehearsal uses PostgreSQL client programs on `PATH`, a POSIX shell on Linux or macOS, a data directory owned by your user, and the deliberately non-default loopback port `55432`.
 
-- `DATABASE_URL` for an isolated PostgreSQL database; and
-- `NEXT_PUBLIC_APP_URL` for the installation's canonical HTTPS origin.
+### Trusted client addresses and reverse proxies
 
-Protected pages require valid Clerk configuration. In production,
-`SECRETS_ENCRYPTION_KEY` and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` are hard boot requirements. This includes self-hosted `NODE_ENV=production`; preview requires the same signing configuration as production. Exact Vercel preview/development retain optional encryption keys unless `NEXT_PUBLIC_APP_ENV=production`. Generate separate random keys with `openssl rand -base64 32`. Preserve the encryption key with recoverable backups. Missing signing material stops Node boot and capability issuance; `CONFIRMATION_TOKEN_SECRET` and `EVENT_ACCESS_SECRET` optionally override NEXTAUTH_SECRET, then CLERK_SECRET_KEY. `COMM_PREFERENCE_TOKEN_SECRET` falls back only to CLERK_SECRET_KEY; without either, preference tokens are disabled.
-For local development only, `NODE_ENV=development npm run dev` permits missing keys with no `VERCEL_ENV` or with `VERCEL_ENV=development`, unless `NEXT_PUBLIC_APP_ENV=production`. Configured encryption keys must always be valid; `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY` cannot bypass production checks. See [key requirements and legacy limitations](../runbooks/field-encryption.md#registration-answer-row-binding-534).
+This rehearsal binds PostgreSQL to loopback; for the app, leave `VERCEL` unset when self-hosting and set `TRUSTED_PROXY_HOPS` only to the exact number of trusted proxies that append the real socket peer.
 
-Stripe, Resend,
-Anthropic, Slack, ESP, webinar, ads, UploadThing, SMS, and other provider
-integrations are optional and must degrade safely when unset.
+1. `initdb -D "$PWD/.postgres-data" -A trust`
 
-Without valid Clerk keys, protected routes fail closed to `/setup-required`.
-Without live Stripe configuration, do not present the installation as accepting
-real payments.
+   A new PostgreSQL cluster should be initialized under `.postgres-data` without requiring an administrator account; use it only for local rehearsal.
 
-Answer reports and special-needs rosters display `[unreadable answer — contact
-organizer]` for malformed writer-envelope ciphertext. Missing or invalid encryption keys and
-row authentication failures stop the report instead of hiding answers. Legacy prefix text is preserved.
-Keep the original key when restoring encrypted data.
+2. `pg_ctl -D "$PWD/.postgres-data" -l "$PWD/.postgres.log" -o "-h 127.0.0.1 -p 55432" start`
 
-## Install locally
+   PostgreSQL should report that the server started on loopback port `55432`.
 
-1. Use the repository-supported Node.js version.
-2. Create a PostgreSQL database that is isolated from Preview and production.
-3. Copy the documented environment template and set only local values.
-4. Run `npm ci`.
-5. Run `npx prisma generate`.
-6. Apply committed migrations using the repository's approved local procedure.
-7. Optionally run `npm run seed:demo` only against the isolated local database.
-   If that database is not on `localhost`, stamp it first while it is still
-   empty (see [Seeding a database you control](#seeding-a-database-you-control)).
-8. Run `npm run dev` and open `http://localhost:3111`.
+3. `createdb -h 127.0.0.1 -p 55432 conference_os_local`
 
-Demo Mode can be opened with `/?demo=1` when the database contains a demo-mode
-event. It provides fictional, read-only role previews and is useful for
-verifying the interface without creating privileged accounts.
+   The command should create the unambiguous local database `conference_os_local`.
 
-## Trusted client addresses and reverse proxies
+4. `cp .env.example .env`
 
-Rate limits, abuse counters, event password attempts, embed CIDR checks, and
-request-derived audit/consent addresses use one resolver. On Vercel (`VERCEL=1`),
-it reads only the platform-overwritten `x-vercel-forwarded-for` header. Do not
-set `VERCEL=1` on a self-hosted server: callers there can forge that header.
+   A gitignored `.env` should be created from the repository template.
 
-For self-hosting, `TRUSTED_PROXY_HOPS` is the exact number of trusted reverse
-proxies between the visitor and Next.js. It defaults to `0`. A positive value
-selects that position from the **right** of `X-Forwarded-For`; for two proxies,
-`forged-prefix, visitor, proxy-one` selects `visitor`. Each proxy must append
-its actual socket peer, and the public edge can instead overwrite the incoming
-header. Restrict access to the origin to that chain. Do not configure a hop
-count when a caller can bypass a proxy, use a shorter path, or supply the
-selected entry. `x-real-ip`, `cf-connecting-ip`, and `Forwarded` are never used.
+5. `vi .env`
 
-For one nginx proxy on the same machine, bind Next.js to loopback with
-`npm start -- --hostname 127.0.0.1`, set `TRUSTED_PROXY_HOPS=1`, and use the
-following location inside your TLS-enabled nginx server block. `$remote_addr`
-is nginx's socket peer; do not configure nginx's real-IP module to trust
-arbitrary caller headers. Keep port 3000 inaccessible externally.
+   Save `.env` with `DATABASE_URL="postgresql://127.0.0.1:55432/conference_os_local"` and the other required settings from `.env.example`.
 
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Proto $scheme;
-}
-```
+6. `unset DATABASE_URL`
 
-Without a proxy, the resolver uses the transport socket when the calling
-adapter supplies it. Next.js App Router's Request and `headers()` APIs expose
-no socket, so `next start` with `TRUSTED_PROXY_HOPS=0` cannot distinguish client
-addresses: clients share the `unknown` limiter bucket within each endpoint quota.
-Requests, including anonymous bug reports, remain usable until that shared limit
-is reached; an unknown address alone does not cause a 503. IP audit/consent fields
-are omitted, and CIDR-only embeds deny access. Use the proxy configuration above
-when distinct per-client limits are needed. Invalid hop counts, malformed
-addresses, missing platform headers, and incomplete proxy chains also fail
-closed to an unknown address; they never fall back to caller-supplied headers.
+   The current shell should no longer be able to override the database selected in `.env`.
 
-Ticket-transfer emails use only the origin of `NEXT_PUBLIC_APP_URL`. Set it to
-the installation's canonical HTTP(S) URL (HTTPS in production). If it is absent
-or invalid, the transfer-link action returns `Could not create a safe transfer
-link`, writes no transfer token, and sends no email. Request `Host` and
-forwarded-host headers cannot repair missing configuration.
+7. `npx prisma migrate deploy`
 
-## Validate before deployment
+   Prisma should read `.env` and apply the repository's committed migrations to `conference_os_local`.
 
-Run the repository's current gates, including:
+## 2. Sign-in and sample data
 
-```bash
-npx prisma generate
-npm run typecheck:ci
-npm test
-npm run lint
-npm run auth:boundary:check
-git diff --check
-npm run build
-```
+### Authentication and roles
 
-Also test these stories against the intended deployment and database:
-
-- signed-out public event home, schedule, speakers, sponsors, policies, and
-  registration states;
-- `/setup-required` behavior when authentication is intentionally absent;
-- signed-in organizer and role-scoped access when Clerk is configured;
-- one approved test registration in the same Stripe mode intended for launch;
-- optional-provider unavailable states and, when configured, provider delivery;
-- Demo Mode read-only behavior and server-side mutation rejection.
-
-## Database and schema safety
-
-- Never guess or copy a production database URL into local, Preview, or demo.
-- Never run seeds, resets, destructive migrations, or load tests against a
-  shared or production database.
-- Local `npm run build` does not authorize or apply a production schema change.
-- The Vercel build wrapper has a guarded additive-only schema path followed by
-  `prisma migrate deploy`. Read the deployment record before relying on it.
-- Never bypass the guarded path with an ad hoc production migration, and never
-  reintroduce `prisma db push`.
-- Schema, data migration, branch promotion, and production apply are separate
-  owner-controlled decisions even when code review and CI are green.
+Organizer sign-in requires Clerk keys: a real installation uses a production Clerk instance, while Clerk development keys are only for local and demo use. The account-free Demo Mode is a read-only preview and does not provide organizer access.
 
 ### Seeding a database you control
 
-`npm run seed`, `npm run seed:demo`, and the purge scripts delete data, so they
-refuse any database they cannot prove is disposable. Only local hosts are safe
-by default: `localhost`, `*.localhost`, `127.0.0.1`, `0.0.0.0`, and IPv6 loopback
-(`::1` / `[::1]`). No remote endpoint is safe because of a constant or an
-install-map preview entry. Every other disposable database needs a matching
-stamp, unless the caller's explicit per-run force override is used:
+1. `npm run seed:demo`
 
-```bash
-# DATABASE_URL points at a new, empty database you own
-npx prisma migrate deploy
-npm run db:stamp-disposable              # refuses if any counted table has rows
-npm run seed                             # now allowed for this database
-npm run db:stamp-disposable -- --status  # check
-npm run db:stamp-disposable -- --remove  # take the stamp off
-```
+   The existing demo seeder should populate the isolated database selected in `.env`, including the `conferenceos-demo` event, without creating a Clerk administrator account.
 
-- The stamp is a row in the database itself, bound to the host you stamped it
-  through. A copy of the database (a restore or a Neon branch) has a different
-  host, so the copied stamp does not authorize seeding. Seed with the same host
-  form you stamped with (a Neon pooler host and its direct host are different
-  hosts).
-- Stamping refuses a host listed in `PROTECTED_DATABASE_HOSTS`, a known
-  production host, an ambiguous connection string, `VERCEL_ENV=production`, or
-  a database that already holds events, registrations, ticket orders,
-  virtual registrations, or CRM contacts. Only the existing-data override below
-  bypasses the row-count refusal. Prefer stamping before seeding.
-- `PROTECTED_DATABASE_HOSTS` only ever adds protection. Nothing in the
-  environment can mark a database disposable.
-- Never stamp a database you will run production on. A stamp lets the seed
-  delete everything in it.
-- `SEED_FORCE=1` still overrides every check for one run. Use it only when you
-  are certain the target is disposable.
+2.
 
-The field-encryption, Slack-webhook-encryption, and site-integration-settings
-backfills, the virtual-registration deduplicator, live external-image ingestion,
-and the rate-limit-key verifier also accept a matching stamp. Missing,
-unreadable, or copied stamps do not authorize work. The three backfills use
-`BACKFILL_FORCE=1`, the deduplicator uses `DEDUP_FORCE=1`, and live external-image
-ingestion uses `--allow-protected-db` as their single-run overrides. The
-rate-limit verifier has no host override: it still requires
-`RATE_LIMIT_VERIFY_NONPROD=1`, refuses
-production runtimes, and separately requires `RATE_LIMIT_VERIFY_SEEDED_DB=1`
-when Event rows exist; neither flag bypasses its host/stamp guard.
+   ```bash
+   npm run auth:boundary:check
+   ```
 
-#### Existing fixture databases (operator only)
+   The repository's authentication boundary check should report `clerk-import-boundary: OK`.
 
-An operator may stamp an already-seeded nonproduction fixture database with
-`--existing-data` and `--confirm-target <host>` (or `--confirm-target=<host>`). Never stamp a database you will
-run production on. This override permits future seed and purge runs to delete data;
-it does not bypass production, protected-host, or ambiguous-URL checks.
+## 3. Upgrade a self-hosted install
 
-First verify `DATABASE_URL` identifies the intended fixture database and record
-its host, database name, and `--status` output in an operator-controlled run log.
-Use the exact normalized host printed by the command when confirmation is
-missing. Confirmation is the host only; the operator must check the database
-name in the printed target before running. Confirmation-mismatch refusals,
-existing-row-count refusals, and successful stamps print the serialized full
-target. The full target still comes from the existing `DATABASE_URL` parser,
-including its `PGPORT` fallback. The port,
-database, and selectors remain part of the persisted stamp target.
-For example, for a fixture database whose normalized host is `fixtures.example`:
+### Upgrade discipline
 
-```bash
-npm run db:stamp-disposable -- --existing-data --confirm-target fixtures.example
-npm run db:stamp-disposable -- --status
-```
+Use the real production database name in every database command; never rehearse an upgrade against a database whose identity you have not checked. The service name below is an example for a user-level systemd installation.
 
-The confirmation is compared byte-for-byte: added spaces, case changes, a port,
-a URL, or the serialized target tuple are not accepted. Both flags may appear
-only once and cannot be combined with `--status` or `--remove`. Unknown arguments
-are refused. `--confirm-target` alone is refused. Environment variables such as
-`SEED_FORCE=1` or `STAMP_EXISTING_DATA=1` do not enable this stamping override.
+1. `systemctl --user stop conference-os`
 
-On success the command prints nonzero counts for events, registrations, ticket
-orders, virtual registrations, and CRM contacts (or reports no rows in those
-tables). It records the operator with an `(existing-data)` suffix, or just
-`(existing-data)` when no operator name is available. `--status` displays that
-persisted value. Stamping again replaces the singleton stamp's target, operator,
-and timestamp, including a stale stamp copied from another target.
+   The application service should be stopped before the backup and migration.
 
-Reverting the CLI change does not revoke stamps already written. To roll back,
-use each exact database recorded in the run log, run
-`npm run db:stamp-disposable -- --remove`, and verify that
-`npm run db:stamp-disposable -- --status` reports `Not stamped` for each one.
+2. `pg_dump -Fc --dbname='postgresql://USER@HOST:PORT/DATABASE' --file=conference-os-before-upgrade.dump`
 
-For the canonical project, the database bound to the Vercel **Production**
-environment is persistent and must never be stamped, including when it serves
-demo data. There is no demo exemption. Disposable seeds, purges, and rehearsals
-belong on a separate staging database that is never bound to Production.
-That database was provisioned and stamped by the owner on 2026-11-30, with its
-schema applied. The owner confirmed that it is not the Production binding and
-that the served database remains unstamped (PR #497, owner coordination note).
-No environment variable was changed. Reverify the target and its separation
-from Production before disposable work.
+   A custom-format backup of the explicitly named production database should be written to `conference-os-before-upgrade.dump`.
 
-Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
-`DisposableDatabaseStamp` row before `next build`, even if its target differs
-from the current URL. There is no exemption variable. Preview and Development
-skip this database read; local `npm run build` does not run it.
+3. `git fetch --tags origin`
 
-The dependency-neutral `scripts/lib/maintenance-database-policy.mjs` serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer. Connection-opening consumers validate the full target; `sslForDatabaseUrl` selects TLS without target defaults or certificate-file I/O. DSAR validation runs only for prefixes with DSAR indexes. Node clients verify the certificate chain and the URL's DNS name or IP address for remote defaults and explicit `prefer`, `require`, or `verify-full`, including loopback, without plaintext fallback. Omitted modes keep loopback non-TLS. Explicit Node `verify-ca` checks only the chain; `disable` disables TLS. Malformed targets, conflicting/duplicate parameters and identity bypasses refuse. Every `database` query parameter is rejected, including empty or matching values; the pathname is the sole database identity. `sslaccept=strict` and `uselibpqcompat=false` are accepted and stripped before pg; `uselibpqcompat=true` requires `verify-full` (the initializer still refuses it). Credentials, including reserved characters and literal percent escapes, round-trip.
+   Git should fetch current commits and release tags without changing the checked-out revision.
 
-Private CAs use a readable PEM file with `sslmode=verify-full&sslrootcert=<path>`; relative paths resolve before Prisma runs. Node also accepts roots with `verify-ca` and uses its default trust store for absent roots or `sslrootcert=system`. Node supports `postgres` or `direct` TLS negotiation, defaulting from `PGSSLNEGOTIATION`; `PGSSLMODE` cannot override policy. Client certificates are unsupported. Production's stricter single-root, target and environment restrictions below remain.
+4. `git checkout --detach RELEASE_TAG_OR_COMMIT`
 
-Build, production apply, initialization and rollback Prisma subprocesses translate URLs to `sslmode=require&sslaccept=strict`, mapping private roots to Prisma's `sslcert`. They refuse remote non-TLS, chain-only TLS, direct negotiation and ambiguous inputs before database work; local non-TLS development remains supported. Supply the original URL: no separate Prisma URL is required. Node and Prisma trust stores may differ; supply the same private CA when needed by both.
+   `HEAD` should now identify the exact reviewed release tag or full commit you intend to run.
 
-The production rule has three outcomes: a successful read with no stamp proceeds;
-a successful read with any stamp refuses; every other outcome refuses with a
-fixed, secret-free failure code. There is no warning-and-continue path and no
-stamp-read retry. A missing stamp table always refuses, including on an empty
-database. Apply the committed stamp-table migration through the appropriate
-migration workflow before building; catalog emptiness is not a stamp read.
+5. `npm ci`
 
-Production requires an explicit database path and authority user, consistent
-host/user sources and an authority port (or the default 5432). A query port must
-equal that authority/default port. The public schema and explicit
-`sslmode=verify-full` are required. Weaker or omitted TLS modes refuse, including
-`require` and `verify-ca`. Certificate-chain and
-hostname checks also apply to `localhost`. IP-literal Production hosts refuse
-with `STAMP_TLS_READ_FAILED` because the application driver does not verify
-their identity consistently with the stamp reader and Prisma CLI. Use a DNS
-hostname covered by the certificate. A private CA file must contain exactly one
-valid, nonempty PEM certificate; certificate bundles refuse with the fixed
-`STAMP_TLS_READ_FAILED` code before schema work because the stamp client and
-Prisma CLI do not consume bundles consistently. Production refuses
-`sslrootcert=system` with
-`STAMP_TLS_READ_FAILED`; omit `sslrootcert` to use each client's default trust
-store. TLS negotiation must be omitted or `sslnegotiation=postgres`; `direct`
-refuses with the same code because Prisma CLI does not support it.
-Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
-`NODE_TLS_REJECT_UNAUTHORIZED=0` refuse so the stamp reader cannot silently check
-a different target or trust policy from the application and migrations. Accepted
-connection targets use the application's `pg` parser. Reserved escapes in the
-database path (such as `%2F`) and multi-segment paths refuse because application
-and migration parsers can disagree; ordinary encoded spaces remain supported.
-For production schema commands only, the build translates `verify-full` into
-Prisma CLI's `sslmode=require&sslaccept=strict` and maps a validated
-single-certificate private `sslrootcert` file to its `sslcert` parameter. This
-prevents plaintext fallback and verifies
-both the certificate chain and hostname. The application retains the original
-URL. Accepted TLS parameters are `sslmode=verify-full`, an optional private
-`sslrootcert` file, and optional `sslnegotiation=postgres`.
+   The dependencies locked by that revision should be installed.
 
-Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
-`STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,
-`STAMP_PARAMETER_UNSUPPORTED`, `DATABASE_URL_TARGET_AMBIGUOUS`,
-`STAMP_TABLE_MISSING`, `STAMP_CLIENT_LOAD_FAILED`, or `STAMP_READ_FAILED`.
-A found stamp reports `STAMPED_DATABASE_REFUSAL`. Connection refusal, reset or
-clean closure at any stage, authentication, permission, certificate, and unknown
-read failures all stop before schema work. The attempt has 10-second driver
-limits and a 15-second overall deadline, followed by at most one second of
-cleanup. Only a conclusive unstamped result logs
-`[disposable-stamp] Production database has no disposable stamp.`
+6. `DATABASE_URL='postgresql://USER@HOST:PORT/DATABASE' npx prisma migrate deploy`
 
-A refusal caused by finding a stamp means that the Production binding or its
-stamp violates the policy. The owner verifies the actual target and its matching
-`EXPECTED_DATABASE_HOST`. If Production points at a disposable target, the
-owner repoints it to the persistent, unstamped served database. If the intended
-persistent database was stamped in error, only the owner may remove that stamp
-after verifying the target and data-safety decision, then redeploy:
+   Prisma should apply only committed migrations to the same explicitly named database that you backed up; this is the repository's self-hosted migration command.
 
-```bash
-DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
-```
+7. `SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')" npm run build`
 
-Replace the placeholder privately. The build never removes a stamp for you.
-Rollback is the immediate mitigation for a blocked production deployment;
-stamp removal requires owner approval and is not an automatic rollback step.
+   The production build should complete for the checked-out commit.
 
-Any refusal other than `STAMPED_DATABASE_REFUSAL` leaves stamp status unknown.
-Correct the reported failure and rerun the build; only the no-stamp log marker
-records a successful read with no stamp row.
+8. `SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')" npm start`
 
-## Authentication and roles
+   The production server should start with `SOURCE_COMMIT`, the non-Vercel runtime setting added for self-hosted commit reporting, set to a full 40-character commit SHA; run the next check in another terminal.
 
-Configure Clerk for the exact deployment domain. Use site admin only for
-sitewide administration; use event membership, reviewer invitations, sponsor
-associations, the `checkin` role, promoter access, and scoped MCP keys for
-narrow jobs. Test denial paths as carefully as successful access.
+9. `curl -sS http://127.0.0.1:3000/api/status`
 
-## Optional integrations
+   The JSON `commitSha` should equal the full commit from `git rev-parse`, and
+   `version` should be its first seven characters; `SOURCE_COMMIT` is
+   operator-supplied metadata and must also be set by a service manager when it
+   starts the app.
 
-Configure each provider independently and test its unavailable state before
-testing the live path. In particular:
+## 4. Back up and restore
 
-- Stripe controls hosted payment checkout and webhooks.
-- Resend controls transactional email and invitations.
-- Clerk controls accounts and protected routes.
-- Inngest runs durable scheduled and background work.
-- Webinar, ESP, ads, Slack, SMS, AI, and upload providers add specific features
-  without becoming core boot requirements.
+### Database and schema safety
 
-Never copy credentials into documentation, screenshots, issue comments, logs,
-or agent prompts. Provider and DNS mutations remain owner-controlled.
+Restore into a new database so the rehearsal cannot overwrite the source. Use the same custom-format backup procedure for regular backups.
 
-## Backups, monitoring, and recovery
+The shared maintenance database policy serves the migration ledger, rehearsal rollback, DSAR index verifier, disposable-stamp guard, and rehearsal initializer; Node clients verify the certificate chain and the URL's DNS name or IP address, while Prisma subprocesses translate validated URLs to `sslmode=require&sslaccept=strict`, so no separate Prisma URL is required.
 
-Before launch, document database backups and restore testing, provider alerting,
-deployment rollback, incident contacts, and a break-glass path. Verify the
-hosted application, not only the deployment status. A green build does not
-prove that domains, migrations, icons, authentication, webhooks, or external
-providers work end to end.
+1. `pg_dump -Fc --dbname='postgresql://USER@HOST:PORT/SOURCE_DATABASE' --file=conference-os-restore-test.dump`
 
-## Upgrade discipline
+   A custom-format backup should be created from the explicitly named source
+   database.
 
-Read the release diff, back up the database, test against an isolated copy, run
-the full validation suite, and rehearse applicable migrations before updating a
-production branch. After deployment, verify the live SHA, migrations, public
-routes, protected access, and required providers before announcing success.
+2. `createdb --host=HOST --port=PORT --username=USER conference_os_restore_test`
 
-## Private infrastructure inventory
+   A separate, empty database named `conference_os_restore_test` should be
+   created on the intended PostgreSQL server.
 
-Keep `CONFERENCEOS_DATABASE_IDENTIFIERS` outside git; follow the [fictional example](../../config/database-identifiers.example.json). Valid slots are required for protected operations and nonlocal Preview/Development, not production imports or loopback. Bare Node scripts do not load `.env`. Committed topology, branch policy and production protection cannot be bypassed by examples or stamps; extra protected hosts only restrict.
+3. `pg_restore --no-owner --no-privileges --dbname='postgresql://USER@HOST:PORT/conference_os_restore_test' conference-os-restore-test.dump`
 
-Set `VERCEL_TEAM_ID` for hosting checks and `NEXT_PUBLIC_APP_URL` for public links. [Email setup](../runbooks/email-deliverability.md) requires a verified sender: `RESEND_FROM_EMAIL` for defaults, or explicit event/support senders with `RESEND_API_KEY`. Invalid/reserved senders refuse delivery; the unconfigured default is `example.invalid`.
+   The backup should restore into only `conference_os_restore_test`, without
+   copying ownership or privilege grants.
 
-Set event-keyed `SCHOLARSHIP_PROGRAMS_JSON` per the [example](../../config/examples/scholarship-programs.example.json). Missing/invalid production entries, including `workshopAccess`, fail closed with "Scholarship program information is unavailable." Local/test may use generic copy.
+4. `vi .env`
 
-### Outbound bot contact
+   Save `.env` with
+   `DATABASE_URL="postgresql://USER@HOST:PORT/conference_os_restore_test"`,
+   explicitly naming the restored database.
 
-The link checker and Meetup GraphQL/iCal clients include a contact URL in their
-User-Agent only when `NEXT_PUBLIC_APP_URL` is an explicit valid HTTP(S) origin.
-Set it to your install's public origin without credentials, a path, query, or
-fragment. If it is absent or invalid, requests retain their product/version
-identifier and omit the contact URL. Hosting aliases and the public URL helper's
-fallback are not used as bot contacts.
+5. `unset DATABASE_URL`
+
+   The exported shell variable should be absent: the app reads `.env`, but an
+   exported shell `DATABASE_URL` overrides it.
+
+6. `SOURCE_COMMIT="$(git rev-parse --verify 'HEAD^{commit}')" npm start`
+
+   The app should start against the restored database selected in `.env`; run the remaining checks in another terminal.
+
+7. `psql --dbname='postgresql://USER@HOST:PORT/conference_os_restore_test' --command='SELECT count(*) FROM "Event";'`
+
+   The event count should match the source database's known pre-backup count.
+
+8. `curl -I http://127.0.0.1:3000/events/KNOWN_PUBLIC_SLUG`
+
+   A public event slug known to exist in the backup should return a successful
+   page response from the restored installation.
+
+When you are done and have stopped the restored app, drop the test database with
+`dropdb --host=HOST --port=PORT --username=USER conference_os_restore_test`; confirm the target name before doing so.
+
+## 5. Preserve keys
+
+Retain the exact `SECRETS_ENCRYPTION_KEY` and signing secret (`NEXTAUTH_SECRET`
+or `CLERK_SECRET_KEY`) across every upgrade and restore; see the
+[break-glass key guidance](../runbooks/break-glass.md#2-secrets_encryption_key-is-the-true-single-point-of-failure).
