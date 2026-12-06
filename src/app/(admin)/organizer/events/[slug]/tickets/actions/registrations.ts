@@ -22,7 +22,9 @@ import {
   restoreStripeInvoiceHoldInTransaction,
   settleTicketInvoiceInTransaction,
   type StripeInvoiceHoldSnapshot,
+  type TicketInvoiceSettlement,
 } from '@/lib/payments/stripe-invoice-settlement';
+import { reconcileStripeInvoice, type StripeInvoiceReconciliation } from '@/lib/payments/stripe-invoice-webhook';
 import { stripeInvoiceHoldExpiresAt } from '@/lib/ticketing/inventory-policy';
 
 const STRIPE_INVOICE_DAYS_UNTIL_DUE = 30;
@@ -111,13 +113,27 @@ export async function cancelRegistration(registrationId: string) {
   }
 }
 
-export async function markInvoicePaid(invoiceId: string, eventId: string) {
+const STRIPE_LINKED_MANUAL_PAYMENT_ERROR =
+  'This invoice was sent through Stripe, so the customer can still pay it there. If they paid outside Stripe, mark the Stripe invoice paid out of band; ConferenceOS confirms the order when Stripe reports it paid.';
+const STRIPE_PAYMENT_NEEDS_REVIEW_ERROR =
+  'Stripe reports this invoice paid, but the payment needs manual reconciliation. Check the payment logs before confirming tickets.';
+
+export async function markInvoicePaid(
+  invoiceId: string,
+  eventId: string
+): Promise<{ data?: TicketInvoiceSettlement; error?: string }> {
   try {
     await requireEventPermission('event:manage', { eventId });
-    const result = await runInventoryTransaction(async (tx) => {
-      return settleTicketInvoiceInTransaction(tx, { invoiceId, eventId, now: new Date() });
-    });
-    if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
+    if (!eventId) return { error: 'Event is required' };
+    let result = await settleInvoiceManually(invoiceId, eventId, false);
+    if ('error' in result && result.stripeInvoiceId) {
+      const linked = await reconcileStripeLinkedInvoice(result.stripeInvoiceId, invoiceId);
+      if (linked !== 'unsent') {
+        revalidatePath(`/organizer/events/${result.slug}/tickets`);
+        return linked;
+      }
+      result = await settleInvoiceManually(invoiceId, eventId, true);
+    }
     if ('error' in result) return { error: result.error };
     if (!result.alreadyPaid && result.registrationCount > 0) {
       await notifySlackRegistrationConfirmed({
@@ -137,6 +153,37 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
     if (error instanceof TicketInventoryError || error instanceof DiscountNotUsableError) return { error: error.message };
     return { error: error instanceof Error ? error.message : 'Failed to mark invoice paid' };
   }
+}
+
+async function settleInvoiceManually(invoiceId: string, eventId: string, allowUnsentStripeInvoice: boolean) {
+  const result = await runInventoryTransaction(async (tx) => {
+    return settleTicketInvoiceInTransaction(tx, { invoiceId, eventId, now: new Date(), allowUnsentStripeInvoice });
+  });
+  if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
+  return result;
+}
+
+/** Let Stripe decide a linked invoice: apply its payment, or refuse a manual one it could duplicate. */
+async function reconcileStripeLinkedInvoice(
+  stripeInvoiceId: string,
+  invoiceId: string
+): Promise<'unsent' | { data: TicketInvoiceSettlement } | { error: string }> {
+  let reconciled: StripeInvoiceReconciliation;
+  try {
+    reconciled = await reconcileStripeInvoice(stripeInvoiceId, { id: `organizer-mark-paid:${invoiceId}`, type: 'organizer.mark_paid' });
+  } catch (error) {
+    log.error('Could not check the Stripe invoice before marking it paid:', error instanceof Error ? error.message : 'unknown');
+    return { error: 'Could not check the invoice in Stripe. Try again.' };
+  }
+  if (reconciled.stripeStatus === 'draft') return 'unsent';
+  if (reconciled.stripeStatus === 'void') return { error: 'Voided invoices cannot be paid' };
+  if (reconciled.stripeStatus !== 'paid') return { error: STRIPE_LINKED_MANUAL_PAYMENT_ERROR };
+  const settlement = reconciled.settlement;
+  if (!settlement || reconciled.needsReview) return { error: STRIPE_PAYMENT_NEEDS_REVIEW_ERROR };
+  if ('error' in settlement) {
+    return { error: `${settlement.error}. The order was cancelled and a refund of the Stripe payment was requested.` };
+  }
+  return { data: settlement };
 }
 
 export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) {
@@ -212,14 +259,32 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         );
       }
     } catch (error) {
-      if (heldSeats) {
-        const previous = heldSeats;
-        try {
-          await runInventoryTransaction((tx) => restoreStripeInvoiceHoldInTransaction(tx, { previous, until: provisionalHoldUntil }));
-          invalidatePublicTicketRemainingCounts();
-        } catch (restoreError) {
-          log.error('Failed to release the seat hold for an unsent Stripe invoice:', restoreError instanceof Error ? restoreError.message : 'unknown');
+      if (!heldSeats) throw error;
+      // A failed or timed-out call does not prove Stripe did not send the invoice; only a draft
+      // invoice is certainly unsent, so any other outcome keeps the seats held.
+      const current = await stripe.invoices.retrieve(stripeInvoiceId).catch(() => null);
+      if (current?.status !== 'draft') {
+        log.error('Stripe invoice send outcome is uncertain; keeping the seat hold', undefined, {
+          code: 'ERR_PAY_INVOICE_SEND_UNCERTAIN',
+          stripeInvoiceId,
+          invoiceStatus: current?.status ?? null,
+          reason: error instanceof Error ? error.message : 'unknown',
+        });
+        if (current?.status === 'open' && current.due_date) {
+          const dueAt = new Date(current.due_date * 1000);
+          await runInventoryTransaction((tx) => alignStripeInvoiceHoldInTransaction(tx, {
+            invoiceId: localInvoice.id, ticketOrderId: localInvoice.ticketOrderId, dueAt,
+          }));
         }
+        revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
+        return { error: 'Stripe may have sent this invoice, so its seats stay held. Check the invoice in Stripe; void it there to release the seats.' };
+      }
+      const previous = heldSeats;
+      try {
+        await runInventoryTransaction((tx) => restoreStripeInvoiceHoldInTransaction(tx, { previous, until: provisionalHoldUntil }));
+        invalidatePublicTicketRemainingCounts();
+      } catch (restoreError) {
+        log.error('Failed to release the seat hold for an unsent Stripe invoice:', restoreError instanceof Error ? restoreError.message : 'unknown');
       }
       throw error;
     }

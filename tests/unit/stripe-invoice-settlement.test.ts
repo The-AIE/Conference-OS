@@ -100,12 +100,22 @@ describe('Stripe invoice payment extraction (#525)', () => {
         { status: 'canceled', payment: { type: 'payment_intent', payment_intent: 'pi_old' } },
         { status: 'paid', payment: { type: 'payment_intent', payment_intent: { id: 'pi_paid' } } },
       ] },
-    })).toEqual({ stripeInvoiceId: 'in_525', paymentIntentId: 'pi_paid', amountPaidCents: 1000, currency: 'usd' });
+    })).toEqual({ stripeInvoiceId: 'in_525', paymentIntentId: 'pi_paid', amountPaidCents: 1000, currency: 'usd', paidPaymentCount: 1 });
+  });
+
+  it('counts every captured payment so split payments can be routed to reconciliation', () => {
+    expect(stripeInvoicePayment({
+      id: 'in_525', amount_paid: 1000, currency: 'usd',
+      payments: { data: [
+        { status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_part_1' } },
+        { status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_part_2' } },
+      ] },
+    })).toMatchObject({ paymentIntentId: 'pi_part_1', paidPaymentCount: 2 });
   });
 
   it('reports an out-of-band payment without a payment intent', () => {
     expect(stripeInvoicePayment({ id: 'in_525', amount_paid: 0, currency: 'usd', payments: { data: [] } }))
-      .toEqual({ stripeInvoiceId: 'in_525', paymentIntentId: null, amountPaidCents: 0, currency: 'usd' });
+      .toEqual({ stripeInvoiceId: 'in_525', paymentIntentId: null, amountPaidCents: 0, currency: 'usd', paidPaymentCount: 0 });
   });
 });
 

@@ -34,6 +34,8 @@ export type TicketInvoicePayment = {
   paymentIntentId: string | null;
   amountPaidCents: number;
   currency: string;
+  /** Stripe payments that captured money on this invoice; only one can be linked and refunded. */
+  paidPaymentCount: number;
 };
 
 type StripeInvoiceLike = {
@@ -50,15 +52,14 @@ type StripeInvoiceLike = {
 
 /** Read the captured PaymentIntent from an invoice retrieved with `expand: ['payments']`. */
 export function stripeInvoicePayment(invoice: StripeInvoiceLike): TicketInvoicePayment {
-  const paid = invoice.payments?.data.find(
-    (payment) => payment.status === 'paid' && payment.payment.payment_intent
-  );
-  const intent = paid?.payment.payment_intent;
+  const paid = invoice.payments?.data.filter((payment) => payment.status === 'paid') ?? [];
+  const intent = paid.find((payment) => payment.payment.payment_intent)?.payment.payment_intent;
   return {
     stripeInvoiceId: invoice.id,
     paymentIntentId: typeof intent === 'string' ? intent : intent?.id ?? null,
     amountPaidCents: invoice.amount_paid,
     currency: invoice.currency,
+    paidPaymentCount: paid.length,
   };
 }
 
@@ -82,7 +83,12 @@ type SettlementSummary = {
 
 export type TicketInvoiceSettlement =
   | SettlementSummary
-  | (SettlementSummary & { error: string; rejection?: TicketInvoiceRejection });
+  | (SettlementSummary & {
+      error: string;
+      rejection?: TicketInvoiceRejection;
+      /** Manual settlement refused because the invoice is linked to this Stripe invoice. */
+      stripeInvoiceId?: string;
+    });
 
 const invoiceSettlementInclude = {
   ticketOrder: {
@@ -124,6 +130,29 @@ function reservationExpired(registration: SettlementRegistration, invoice: Settl
     (registration.status === 'PENDING' && !hasActiveInventoryReservation({ ...registration, ticketOrder: invoice.ticketOrder }, now));
 }
 
+/** Seats sharing a code are checked together so their combined uses respect `maxUses`. */
+async function lapsedDiscountError(
+  tx: Prisma.TransactionClient,
+  invoice: SettlementInvoice,
+  eventId: string,
+  now: Date
+): Promise<DiscountNotUsableError | null> {
+  const seatsByCode = new Map<string, number>();
+  for (const registration of invoice.ticketOrder.registrations) {
+    if (!registration.discountCodeId || !reservationExpired(registration, invoice, now)) continue;
+    seatsByCode.set(registration.discountCodeId, (seatsByCode.get(registration.discountCodeId) ?? 0) + 1);
+  }
+  for (const [discountCodeId, seats] of seatsByCode) {
+    try {
+      await assertDiscountUsable(tx, { eventId, discountCodeId, seats, now });
+    } catch (error) {
+      if (error instanceof DiscountNotUsableError) return error;
+      throw error;
+    }
+  }
+  return null;
+}
+
 function rejectionSubject(invoice: SettlementInvoice, eventId: string): TicketInvoiceRejection['subject'] {
   const groupOrderId = invoice.ticketOrder.groupOrder?.id;
   return groupOrderId
@@ -135,11 +164,19 @@ function rejectionSubject(invoice: SettlementInvoice, eventId: string): TicketIn
  * Without `payment`, this records an organizer's manual settlement: a seat that cannot be
  * restored rolls back or cancels the order and leaves the invoice outstanding. With `payment`,
  * Stripe already holds the money, so an unavailable seat commits a rejection (seats cancelled,
- * invoice voided) that the caller must refund.
+ * invoice voided) that the caller must refund. Manual settlement of a Stripe-linked invoice is
+ * refused unless the caller has confirmed with Stripe that it was never sent, because the
+ * customer could still pay it there.
  */
 export async function settleTicketInvoiceInTransaction(
   tx: Prisma.TransactionClient,
-  input: { invoiceId: string; eventId?: string; now: Date; payment?: TicketInvoicePayment }
+  input: {
+    invoiceId: string;
+    eventId?: string;
+    now: Date;
+    payment?: TicketInvoicePayment;
+    allowUnsentStripeInvoice?: boolean;
+  }
 ): Promise<TicketInvoiceSettlement> {
   const invoice = await tx.ticketInvoice.findFirst({
     where: { id: input.invoiceId, ...(input.eventId ? { ticketOrder: { eventId: input.eventId } } : {}) },
@@ -163,27 +200,30 @@ export async function settleTicketInvoiceInTransaction(
       rejection: { reason: 'already_cancelled', subject: rejectionSubject(invoice, eventId) },
     };
   }
+  if (!payment && order.stripeInvoiceId && !input.allowUnsentStripeInvoice) {
+    return {
+      ...summary, alreadyPaid: false, stripeInvoiceId: order.stripeInvoiceId,
+      error: 'This invoice was sent through Stripe',
+    };
+  }
 
   const paymentIntentId = payment?.paymentIntentId ?? null;
   const paidAmountCents = paymentIntentId && !order.groupOrder && order.registrations.length === 1
     ? payment!.amountPaidCents
     : undefined;
   let rejection: { reason: TicketInvoiceRejectReason; error: string } | null = null;
-  for (const registration of order.registrations) {
-    if (registration.groupSeat?.revokedAt) {
-      if (!payment) throw new Error('An invoice seat has been revoked');
-      rejection = { reason: 'already_cancelled', error: 'An invoice seat has been revoked' };
-      break;
+  if (order.registrations.some((registration) => registration.groupSeat?.revokedAt)) {
+    if (!payment) throw new Error('An invoice seat has been revoked');
+    rejection = { reason: 'already_cancelled', error: 'An invoice seat has been revoked' };
+  }
+  if (!rejection) {
+    const discountError = await lapsedDiscountError(tx, invoice, eventId, now);
+    if (discountError) {
+      if (!payment) throw discountError;
+      rejection = { reason: 'discount_unavailable', error: discountError.message };
     }
-    if (reservationExpired(registration, invoice, now)) {
-      try {
-        await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
-      } catch (error) {
-        if (!payment || !(error instanceof DiscountNotUsableError)) throw error;
-        rejection = { reason: 'discount_unavailable', error: error.message };
-        break;
-      }
-    }
+  }
+  for (const registration of rejection ? [] : order.registrations) {
     const capacityError = await orderCapacityError(tx, invoice, registration, eventId, now);
     if (capacityError) {
       if (!payment) {
@@ -255,14 +295,10 @@ export async function reserveStripeInvoiceHoldInTransaction(
     if (registration.status !== 'PENDING' && registration.status !== 'CANCELLED') {
       return { ok: false, error: 'Invoice seats are no longer awaiting payment' };
     }
-    if (reservationExpired(registration, invoice, input.now)) {
-      try {
-        await assertDiscountUsable(tx, { eventId: input.eventId, discountCodeId: registration.discountCodeId, now: input.now });
-      } catch (error) {
-        if (error instanceof DiscountNotUsableError) return { ok: false, error: error.message };
-        throw error;
-      }
-    }
+  }
+  const discountError = await lapsedDiscountError(tx, invoice, input.eventId, input.now);
+  if (discountError) return { ok: false, error: discountError.message };
+  for (const registration of invoice.ticketOrder.registrations) {
     const capacityError = await orderCapacityError(tx, invoice, registration, input.eventId, input.now);
     if (capacityError) return { ok: false, error: capacityError };
   }

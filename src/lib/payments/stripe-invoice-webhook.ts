@@ -7,7 +7,8 @@
  * Apply Stripe hosted-invoice events to ticket orders. Every delivery retrieves the current
  * invoice and acts on its status rather than the event type, so duplicate and out-of-order
  * deliveries converge: a paid invoice settles once, and a stale void or uncollectible event
- * cannot undo a payment.
+ * cannot undo a payment. The organizer's Mark paid action reconciles a Stripe-linked invoice
+ * through the same entry point.
  */
 
 import { prisma } from '@/lib/db';
@@ -33,11 +34,24 @@ import {
   voidTicketInvoiceInTransaction,
   type TicketInvoicePayment,
   type TicketInvoiceRejection,
+  type TicketInvoiceSettlement,
 } from '@/lib/payments/stripe-invoice-settlement';
 
 const log = createLogger('stripe-webhook');
 
 type StripeEventLike = { id: string; type: string; data: { object: unknown } };
+
+/** `sourceId` is the Stripe event id, or a synthetic id when an organizer triggers reconciliation. */
+type ReconcileSource = { id: string; type: string };
+
+export type StripeInvoiceReconciliation = {
+  ok: boolean;
+  /** The canonical Stripe status, or null when the invoice is not linked to a ticket order. */
+  stripeStatus: string | null;
+  settlement?: TicketInvoiceSettlement;
+  /** Money moved in Stripe but the order was left for manual reconciliation. */
+  needsReview?: true;
+};
 
 function eventObjectId(object: unknown): string | null {
   if (!object || typeof object !== 'object' || !('id' in object)) return null;
@@ -45,7 +59,7 @@ function eventObjectId(object: unknown): string | null {
 }
 
 async function refundRejectedInvoicePayment(
-  event: StripeEventLike,
+  event: ReconcileSource,
   payment: TicketInvoicePayment,
   rejection: TicketInvoiceRejection
 ): Promise<{ ok: boolean }> {
@@ -95,13 +109,44 @@ async function refundRejectedInvoicePayment(
   return { ok: true };
 }
 
+type LocalInvoice = { ticketOrderId: string; invoiceId: string; status: string; amountCents: number; currency: string };
+
+async function releaseReversedHold(local: LocalInvoice): Promise<void> {
+  const released = await runInventoryTransaction((tx) => releaseStripeInvoiceHoldInTransaction(tx, { ticketOrderId: local.ticketOrderId }));
+  if (released > 0) invalidatePublicTicketRemainingCounts();
+}
+
+/** A charge refunded or disputed before settlement must not confirm tickets. */
+async function paymentReversed(paymentIntentId: string): Promise<{ refundedCents: number; disputed: boolean } | null> {
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
+  const charge = intent.latest_charge;
+  if (!charge || typeof charge === 'string') return null;
+  if (charge.amount_refunded > 0 || charge.disputed) {
+    return { refundedCents: charge.amount_refunded, disputed: charge.disputed };
+  }
+  return null;
+}
+
 async function settlePaidInvoice(
-  event: StripeEventLike,
+  event: ReconcileSource,
   payment: TicketInvoicePayment,
-  local: { invoiceId: string; amountCents: number; currency: string }
-): Promise<{ ok: boolean }> {
-  if (payment.currency !== local.currency || payment.amountPaidCents < local.amountCents) {
-    log.error('Stripe invoice payment does not cover the ticket invoice; left outstanding for organizer review', undefined, {
+  local: LocalInvoice
+): Promise<Omit<StripeInvoiceReconciliation, 'stripeStatus'>> {
+  const reviewFields = {
+    stripeEventId: event.id,
+    stripeInvoiceId: payment.stripeInvoiceId,
+    ticketInvoiceId: local.invoiceId,
+  };
+  if (local.status === 'OUTSTANDING' && payment.paidPaymentCount > 1) {
+    log.error('Stripe invoice was paid by several payments; left outstanding for manual reconciliation', undefined, {
+      code: 'ERR_PAY_INVOICE_MULTIPLE_PAYMENTS',
+      ...reviewFields,
+      paidPaymentCount: payment.paidPaymentCount,
+    });
+    return { ok: true, needsReview: true };
+  }
+  if (payment.currency !== local.currency || payment.amountPaidCents !== local.amountCents) {
+    log.error('Stripe invoice payment does not match the ticket invoice; left outstanding for organizer review', undefined, {
       code: 'ERR_PAY_INVOICE_AMOUNT_MISMATCH',
       stripeEventId: event.id,
       stripeInvoiceId: payment.stripeInvoiceId,
@@ -111,7 +156,20 @@ async function settlePaidInvoice(
       currency: payment.currency,
       expectedCurrency: local.currency,
     });
-    return { ok: true };
+    return { ok: true, needsReview: true };
+  }
+  if (local.status === 'OUTSTANDING' && payment.paymentIntentId) {
+    const reversal = await paymentReversed(payment.paymentIntentId);
+    if (reversal) {
+      await releaseReversedHold(local);
+      log.error('Stripe invoice payment was refunded or disputed before settlement; tickets not confirmed', undefined, {
+        code: 'ERR_PAY_INVOICE_REVERSED_BEFORE_SETTLEMENT',
+        ...reviewFields,
+        stripePaymentId: payment.paymentIntentId,
+        ...reversal,
+      });
+      return { ok: true, needsReview: true };
+    }
   }
   const result = await runInventoryTransaction((tx) =>
     settleTicketInvoiceInTransaction(tx, { invoiceId: local.invoiceId, now: new Date(), payment })
@@ -119,14 +177,15 @@ async function settlePaidInvoice(
   const notification = { eventId: result.eventId, sourceKey: `ticket-order:${result.ticketOrderId}`, registrationCount: result.registrationCount };
   if ('error' in result) {
     invalidatePublicTicketRemainingCounts();
-    return result.rejection ? refundRejectedInvoicePayment(event, payment, result.rejection) : { ok: true };
+    const refunded = result.rejection ? await refundRejectedInvoicePayment(event, payment, result.rejection) : { ok: true };
+    return { ...refunded, settlement: result };
   }
   if (result.alreadyPaid) {
     if (result.registrationCount > 0) {
       await retryFailedSlackRegistrationConfirmation(notification);
       await retryFailedDiscordRegistrationConfirmation(notification);
     }
-    return { ok: true };
+    return { ok: true, settlement: result };
   }
   invalidatePublicTicketRemainingCounts();
   log.info('Ticket invoice settled by Stripe payment', {
@@ -138,7 +197,7 @@ async function settlePaidInvoice(
     await notifySlackRegistrationConfirmed(notification);
     await notifyDiscordRegistrationConfirmed(notification);
   }
-  return { ok: true };
+  return { ok: true, settlement: result };
 }
 
 export async function handleStripeInvoiceEvent(event: StripeEventLike): Promise<{ ok: boolean }> {
@@ -147,10 +206,19 @@ export async function handleStripeInvoiceEvent(event: StripeEventLike): Promise<
     log.warn('Invoice event missing object id', { stripeEventId: event.id, eventType: event.type });
     return { ok: true };
   }
-  const invoice = await stripe.invoices.retrieve(objectId, { expand: ['payments'] });
+  const { ok } = await reconcileStripeInvoice(objectId, event);
+  return { ok };
+}
+
+/** Bring a ticket order in line with the current state of its Stripe invoice. */
+export async function reconcileStripeInvoice(
+  stripeInvoiceId: string,
+  event: ReconcileSource
+): Promise<StripeInvoiceReconciliation> {
+  const invoice = await stripe.invoices.retrieve(stripeInvoiceId, { expand: ['payments'] });
   const order = await prisma.ticketOrder.findFirst({
     where: { stripeInvoiceId: invoice.id },
-    select: { id: true, invoice: { select: { id: true, amountCents: true, currency: true } } },
+    select: { id: true, invoice: { select: { id: true, status: true, amountCents: true, currency: true } } },
   });
   if (!order?.invoice) {
     log.warn('Ignoring Stripe invoice that is not linked to a ticket order', {
@@ -158,7 +226,7 @@ export async function handleStripeInvoiceEvent(event: StripeEventLike): Promise<
       eventType: event.type,
       stripeInvoiceId: invoice.id,
     });
-    return { ok: true };
+    return { ok: true, stripeStatus: null };
   }
   const metadataInvoiceId = invoice.metadata?.ticketInvoiceId;
   if (metadataInvoiceId && metadataInvoiceId !== order.invoice.id) {
@@ -169,15 +237,19 @@ export async function handleStripeInvoiceEvent(event: StripeEventLike): Promise<
       ticketInvoiceId: order.invoice.id,
       metadataInvoiceId,
     });
-    return { ok: true };
+    return { ok: true, stripeStatus: null };
   }
 
+  const stripeStatus = invoice.status ?? 'unknown';
   if (invoice.status === 'paid') {
-    return settlePaidInvoice(event, stripeInvoicePayment(invoice), {
+    const settled = await settlePaidInvoice(event, stripeInvoicePayment(invoice), {
+      ticketOrderId: order.id,
       invoiceId: order.invoice.id,
+      status: order.invoice.status,
       amountCents: order.invoice.amountCents,
       currency: order.invoice.currency,
     });
+    return { ...settled, stripeStatus };
   }
   if (invoice.status === 'void' || invoice.status === 'uncollectible') {
     const released = await runInventoryTransaction((tx) => invoice.status === 'void'
@@ -190,7 +262,7 @@ export async function handleStripeInvoiceEvent(event: StripeEventLike): Promise<
       invoiceStatus: invoice.status,
       released,
     });
-    return { ok: true };
+    return { ok: true, stripeStatus };
   }
   log.info('Stripe invoice event needs no ticket change', {
     stripeEventId: event.id,
@@ -198,5 +270,5 @@ export async function handleStripeInvoiceEvent(event: StripeEventLike): Promise<
     stripeInvoiceId: invoice.id,
     invoiceStatus: invoice.status,
   });
-  return { ok: true };
+  return { ok: true, stripeStatus };
 }

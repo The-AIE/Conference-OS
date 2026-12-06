@@ -25,6 +25,8 @@ const seam = vi.hoisted(() => ({
   invoices: new Map<string, FakeInvoice>(),
   calls: [] as string[],
   failSend: false,
+  failFinalize: false,
+  charges: new Map<string, { amount_refunded: number; disputed: boolean }>(),
   onSend: undefined as ((id: string) => Promise<void>) | undefined,
   refunds: new Map<string, { id: string; status: string; payment_intent: string }>(),
   notifySlack: vi.fn(),
@@ -56,6 +58,7 @@ const fakeStripe = vi.hoisted(() => {
       retrieve: async (id: string) => copy(find(id)),
       finalizeInvoice: async (id: string) => {
         seam.calls.push('invoices.finalizeInvoice');
+        if (seam.failFinalize) throw new Error('synthetic finalize outage');
         const invoice = find(id);
         invoice.status = 'open';
         invoice.due_date = Math.floor(Date.now() / 1000) + invoice.days_until_due * 86_400;
@@ -73,6 +76,12 @@ const fakeStripe = vi.hoisted(() => {
         find(params.invoice).amount_due += params.amount;
         return { id: `ii_${params.invoice}` };
       },
+    },
+    paymentIntents: {
+      retrieve: async (id: string) => ({
+        id, object: 'payment_intent',
+        latest_charge: { id: `ch_${id}`, object: 'charge', ...(seam.charges.get(id) ?? { amount_refunded: 0, disputed: false }) },
+      }),
     },
     refunds: {
       create: async (params: { payment_intent: string }, options: { idempotencyKey: string }) => {
@@ -140,6 +149,8 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
     seam.refunds.clear();
     seam.calls = [];
     seam.failSend = false;
+    seam.failFinalize = false;
+    seam.charges.clear();
     seam.onSend = undefined;
     for (const mock of [seam.notifySlack, seam.notifyDiscord, seam.retrySlack, seam.retryDiscord]) mock.mockReset();
     process.env.STRIPE_SECRET_KEY = 'synthetic';
@@ -152,7 +163,7 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
     vi.setSystemTime(now);
   }
 
-  async function fixture(options: { capacity?: number; seats?: number; group?: boolean } = {}) {
+  async function fixture(options: { capacity?: number; seats?: number; group?: boolean; discountMaxUses?: number } = {}) {
     const db = getDb().client;
     const capacity = options.capacity ?? 1, seats = options.seats ?? 1;
     const event = await db.event.create({
@@ -163,6 +174,9 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
       include: { ticketTypes: true },
     });
     const ticketTypeId = event.ticketTypes[0].id;
+    const discountCode = options.discountMaxUses == null ? null : await db.discountCode.create({
+      data: { eventId: event.id, code: `CODE-${randomUUID()}`, discountPercent: 10, maxUses: options.discountMaxUses },
+    });
     const ticketOrder = await db.ticketOrder.create({
       data: {
         requestKey: randomUUID(), eventId: event.id, purchaserFirstName: 'Ada', purchaserLastName: 'Buyer',
@@ -184,6 +198,7 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
         data: {
           eventId: event.id, ticketTypeId, ticketOrderId: ticketOrder.id, firstName: 'Ada', lastName: `Seat ${index}`,
           email: `seat-${index}@example.com`, status: 'PENDING', createdAt: DAY_0, inventoryExpiresAt: at(0, 3_600_000),
+          ...(discountCode ? { discountCodeId: discountCode.id } : {}),
           ...(groupOrder ? { groupSeat: { create: { groupOrderId: groupOrder.id } } } : {}),
         },
       });
@@ -207,7 +222,7 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
       const order = await localOrder();
       return { result, stripeInvoiceId: order.stripeInvoiceId };
     };
-    return { db, event, ticketTypeId, ticketOrder, groupOrder, invoiceId, registrations, localInvoice, localOrder, occupied, occupiedSql, competingBuyer, send };
+    return { db, event, ticketTypeId, discountCode, ticketOrder, groupOrder, invoiceId, registrations, localInvoice, localOrder, occupied, occupiedSql, competingBuyer, send };
   }
 
   it('aligns the local due date and inventory hold with the Stripe due date when the invoice is sent', async () => {
@@ -296,7 +311,10 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
     const f = await fixture();
     const { stripeInvoiceId } = await f.send();
     payInStripe(stripeInvoiceId!);
+    // The stale event re-reads the paid invoice, so it settles instead of releasing the seat.
     expect((await deliver(type, stripeInvoiceId!)).status).toBe(200);
+    expect((await f.registrations()).map((row) => row.status)).toEqual(['CONFIRMED']);
+    expect(await f.localInvoice()).toMatchObject({ status: 'PAID' });
     expect((await deliver('invoice.paid', stripeInvoiceId!)).status).toBe(200);
     expect((await f.registrations()).map((row) => row.status)).toEqual(['CONFIRMED']);
     expect(await f.localInvoice()).toMatchObject({ status: 'PAID' });
@@ -390,15 +408,105 @@ describeWithPostgres('Stripe invoice settlement and due-date holds (#525)', (get
     expect((await f.localInvoice()).dueAt).toEqual(at(30));
   });
 
-  it('restores the previous hold when Stripe fails to send the invoice', async () => {
+  it('restores the previous hold when Stripe certainly did not send the invoice', async () => {
+    const f = await fixture();
+    setNow(at(10));
+    await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id }, at(10));
+    seam.failFinalize = true;
+    const { result, stripeInvoiceId } = await f.send();
+    expect(result).toEqual({ error: 'Failed to create Stripe invoice' });
+    expect(seam.invoices.get(stripeInvoiceId!)!.status).toBe('draft');
+    expect((await f.registrations()).map((row) => [row.status, row.inventoryExpiresAt])).toEqual([['CANCELLED', at(0, 3_600_000)]]);
+    expect(await f.occupied(at(10))).toBe(0);
+
+    // The customer never received the draft, so a payment recorded by the organizer still settles.
+    expect(await markInvoicePaid(f.invoiceId, f.event.id)).toHaveProperty('data');
+    expect((await f.registrations()).map((row) => row.status)).toEqual(['CONFIRMED']);
+  });
+
+  it('keeps and aligns the hold when Stripe may have sent the invoice before the call failed', async () => {
     const f = await fixture();
     setNow(at(10));
     await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id }, at(10));
     seam.failSend = true;
-    const { result } = await f.send();
-    expect(result).toEqual({ error: 'Failed to create Stripe invoice' });
-    expect((await f.registrations()).map((row) => [row.status, row.inventoryExpiresAt])).toEqual([['CANCELLED', at(0, 3_600_000)]]);
-    expect(await f.occupied(at(10))).toBe(0);
+    const { result, stripeInvoiceId } = await f.send();
+    expect(result).toEqual({ error: 'Stripe may have sent this invoice, so its seats stay held. Check the invoice in Stripe; void it there to release the seats.' });
+    const stripeDue = new Date(seam.invoices.get(stripeInvoiceId!)!.due_date! * 1000);
+    expect((await f.registrations()).map((row) => [row.status, row.inventoryExpiresAt]))
+      .toEqual([['PENDING', new Date(stripeDue.getTime() + STRIPE_INVOICE_SETTLEMENT_GRACE_MS)]]);
+    expect((await f.localInvoice()).dueAt).toEqual(stripeDue);
+    expect(await f.occupied(at(35))).toBe(1);
+    await expect(f.competingBuyer(at(35))).rejects.toMatchObject({ code: 'TICKET_SOLD_OUT' });
+  });
+
+  it('refuses a manual payment while the customer can still pay the Stripe invoice, then applies the Stripe payment', async () => {
+    const f = await fixture();
+    const { stripeInvoiceId } = await f.send();
+    const refused = await markInvoicePaid(f.invoiceId, f.event.id);
+    expect(refused.error).toMatch(/^This invoice was sent through Stripe/);
+    expect((await f.registrations()).map((row) => row.status)).toEqual(['PENDING']);
+    expect(await f.localInvoice()).toMatchObject({ status: 'OUTSTANDING' });
+
+    const paymentIntent = payInStripe(stripeInvoiceId!);
+    expect(await markInvoicePaid(f.invoiceId, f.event.id)).toMatchObject({ data: { ticketOrderId: f.ticketOrder.id, alreadyPaid: false } });
+    expect((await f.registrations()).map((row) => [row.status, row.stripePaymentId])).toEqual([['CONFIRMED', paymentIntent]]);
+    expect((await deliver('invoice.paid', stripeInvoiceId!)).status).toBe(200);
+    expect(seam.notifySlack).toHaveBeenCalledTimes(1);
+    expect(seam.refunds.size).toBe(0);
+  });
+
+  it('rejects an empty event id before settling', async () => {
+    const f = await fixture();
+    expect(await markInvoicePaid(f.invoiceId, '')).toEqual({ error: 'Event is required' });
+    expect(await f.localInvoice()).toMatchObject({ status: 'OUTSTANDING' });
+  });
+
+  it('does not confirm tickets for a payment refunded before invoice.paid arrived', async () => {
+    const f = await fixture();
+    const { stripeInvoiceId } = await f.send();
+    const paymentIntent = payInStripe(stripeInvoiceId!);
+    seam.charges.set(paymentIntent, { amount_refunded: 1000, disputed: false });
+    for (let attempt = 0; attempt < 2; attempt++) expect((await deliver('invoice.paid', stripeInvoiceId!)).status).toBe(200);
+    expect((await f.registrations()).map((row) => [row.status, row.stripePaymentId])).toEqual([['CANCELLED', null]]);
+    expect(await f.localInvoice()).toMatchObject({ status: 'OUTSTANDING' });
+    expect(await f.occupied(new Date())).toBe(0);
+    expect(seam.notifySlack).not.toHaveBeenCalled();
+    expect(seam.refunds.size).toBe(0);
+  });
+
+  it.each([
+    ['an overpaid invoice', (invoice: FakeInvoice) => { invoice.amount_paid = invoice.amount_due + 500; }],
+    ['an invoice paid by several payments', (invoice: FakeInvoice) => {
+      invoice.payments.data = [
+        { status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_part_1' } },
+        { status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_part_2' } },
+      ];
+    }],
+  ])('leaves %s outstanding, still held, for manual reconciliation', async (_label, mutate) => {
+    const f = await fixture();
+    const { stripeInvoiceId } = await f.send();
+    payInStripe(stripeInvoiceId!);
+    mutate(seam.invoices.get(stripeInvoiceId!)!);
+    expect((await deliver('invoice.paid', stripeInvoiceId!)).status).toBe(200);
+    expect((await f.registrations()).map((row) => row.status)).toEqual(['PENDING']);
+    expect(await f.localInvoice()).toMatchObject({ status: 'OUTSTANDING' });
+    expect(await f.occupied(new Date())).toBe(1);
+    expect(seam.notifySlack).not.toHaveBeenCalled();
+    expect(seam.refunds.size).toBe(0);
+    expect((await markInvoicePaid(f.invoiceId, f.event.id)).error).toMatch(/needs manual reconciliation/);
+  });
+
+  it('counts every lapsed seat that shares a discount code against its remaining uses', async () => {
+    const f = await fixture({ capacity: 3, seats: 2, discountMaxUses: 2 });
+    setNow(at(10));
+    expect(await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id }, at(10))).toBe(2);
+    await f.db.registration.create({
+      data: { eventId: f.event.id, ticketTypeId: f.ticketTypeId, discountCodeId: f.discountCode!.id, firstName: 'Other', lastName: 'Buyer', email: 'other@example.com', status: 'CONFIRMED' },
+    });
+    expect((await f.send()).result).toEqual({ error: 'Discount code does not have enough uses remaining' });
+    expect(seam.calls).not.toContain('invoices.sendInvoice');
+    expect(await markInvoicePaid(f.invoiceId, f.event.id)).toEqual({ error: 'Discount code does not have enough uses remaining' });
+    expect((await f.registrations()).map((row) => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
   });
 
   it('acknowledges invoice events for invoices that ConferenceOS did not create', async () => {

@@ -134,6 +134,6 @@ describe('ticket remaining publication contract (#1832)', () => {
     expect(settle).toMatch(
       /const result = await runInventoryTransaction\([\s\S]*?\);\s*const notification[\s\S]*?if \('error' in result\) \{\s*invalidatePublicTicketRemainingCounts\(\);/,
     );
-    expect(settle).toMatch(/if \(result\.alreadyPaid\) \{[\s\S]*?return \{ ok: true \};\s*\}\s*invalidatePublicTicketRemainingCounts\(\);/);
+    expect(settle).toMatch(/if \(result\.alreadyPaid\) \{[\s\S]*?return \{ ok: true, settlement: result \};\s*\}\s*invalidatePublicTicketRemainingCounts\(\);/);
   });
 });
