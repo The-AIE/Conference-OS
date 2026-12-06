@@ -238,12 +238,12 @@ function branchOperations(projectId, branchId, execFn) {
   // A saturated page cannot establish that all operations were observed.
   if (!Array.isArray(operations) || operations.length >= 1000 || operations.some(op =>
     !op || typeof op.id !== "string" || !op.id || typeof op.branch_id !== "string" ||
-    !["scheduling", "running", "finished", "failed", "cancelling", "cancelled", "skipped"].includes(op.status))) {
+    !["scheduling", "running", "finished", "failed", "error", "cancelling", "cancelled", "skipped"].includes(op.status))) {
     throw new Error("Neon returned incomplete or malformed operations");
   }
   const matching = operations.filter(op => op.branch_id === branchId);
   if (new Set(matching.map(op => op.id)).size !== matching.length) throw new Error("Neon returned ambiguous operations");
-  if (matching.some(op => ["failed", "cancelled", "skipped"].includes(op.status))) {
+  if (matching.some(op => ["failed", "error", "cancelled", "skipped"].includes(op.status))) {
     throw new Error("Neon child operation failed");
   }
   return matching;
@@ -478,12 +478,13 @@ export async function runDrill(opts, deps = {}) {
 export function renderReceipt(receipt) {
   const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
   const identifier = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,119}$/;
+  const branchName = /^[a-zA-Z0-9_.-]{1,120}$/;
   const strings = {
     startedAt: timestamp, finishedAt: timestamp, restorePoint: timestamp,
     branchName: /^pitr-drill-\d{8}T\d{6}Z$/, branchId: /^br-[a-zA-Z0-9-]{1,120}$/,
-    projectId: identifier, parent: /^[a-zA-Z0-9-]{1,120}(?:@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2}))?$/,
+    projectId: identifier, parent: /^[a-zA-Z0-9_.-]{1,120}(?:@\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2}))?$/,
     id: /^br-[a-zA-Z0-9-]{1,120}$/, parentId: /^br-[a-zA-Z0-9-]{1,120}$/,
-    branch: /^br-[a-zA-Z0-9-]{1,120}$/, name: identifier,
+    branch: /^br-[a-zA-Z0-9-]{1,120}$/, name: branchName,
     step: /^(?:plan|dry-run|resolved-parent|create|created|create-ready|restored|ready|connect|error|deleted-after-error|deleted|delete-failed|kept)$/,
     state: /^ready$/, method: /^(?:psql|skipped-no-psql)$/,
     note: /^(?:no branch create\/delete performed|psql not installed; branch ready is sufficient)$/,
@@ -506,6 +507,20 @@ export function renderReceipt(receipt) {
   const safe = safeErrorText(rendered, 12000);
   if (safe !== rendered) reject();
   return safe;
+}
+
+/** Failure-only fallback: branchId is assigned only after disposable-child proof. */
+export function renderFailureReceipt(receipt) {
+  try { return renderReceipt(receipt); }
+  catch {
+    // Never salvage arbitrary metadata or infer an id from a name/parent.
+    const cleanup = receipt?.steps?.at(-1)?.step;
+    if (receipt?.branchId && ["deleted", "deleted-after-error", "delete-failed", "kept"].includes(cleanup)) {
+      try { return renderReceipt({ branchId: receipt.branchId, steps: [{ step: cleanup }] }); }
+      catch { /* Withhold an invalid or oversized identity as well. */ }
+    }
+    return "Receipt withheld: unsafe or oversized data";
+  }
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -574,8 +589,7 @@ Runbook: docs/runbooks/neon-pitr-restore.md`);
   } catch (err) {
     console.error(`\n✗ Drill failed: ${safeErrorText((err).message ?? err)}`);
     if (err.receipt) {
-      try { console.error(renderReceipt(err.receipt)); }
-      catch { console.error("Receipt withheld: unsafe or oversized data"); }
+      console.error(renderFailureReceipt(err.receipt));
     }
     console.error("  See docs/runbooks/neon-pitr-restore.md\n");
     return 1;

@@ -19,7 +19,9 @@ const child = { id: "br-child", name, parent_id: parent.id, project_id: projectI
 const opts = { projectId, parent: parent.name, minutesAgo: 5, skipConnect: false };
 const shapes = [v => v, v => ({ branch: v }), v => [v], v => [{ branch: v }]];
 
-function fakeRun({ shape = shapes[0], override = () => undefined, keep = false, restorePoint, main = false } = {}) {
+function fakeRun({ shape = shapes[0], override = () => undefined, keep = false, restorePoint, main = false, parentName = parent.name, childId = child.id } = {}) {
+  const selectedParent = { ...parent, name: parentName };
+  const createdChild = { ...child, id: childId };
   const calls = [];
   let restored = false;
   const execFn = (cmd, args) => {
@@ -28,14 +30,14 @@ function fakeRun({ shape = shapes[0], override = () => undefined, keep = false, 
     const replacement = override(cmd, args, calls);
     if (replacement !== undefined) return replacement;
     if (args[0] === "operations") return JSON.stringify([
-      { id: "op-create", branch_id: child.id, status: "finished" },
-      ...(restored ? [{ id: "op-restore", branch_id: child.id, status: "finished" }] : []),
+      { id: "op-create", branch_id: createdChild.id, status: "finished" },
+      ...(restored ? [{ id: "op-restore", branch_id: createdChild.id, status: "finished" }] : []),
     ]);
-    if (args[1] === "get" && args[2] === parent.name) return JSON.stringify(shape(parent));
-    if (args[1] === "create") return JSON.stringify(shape(child));
+    if (args[1] === "get" && args[2] === selectedParent.name) return JSON.stringify(shape(selectedParent));
+    if (args[1] === "create") return JSON.stringify(shape(createdChild));
     if (args[1] === "restore") restored = true;
     if (["get", "restore"].includes(args[1])) return JSON.stringify(shape({
-      ...child, ...(restored ? { parent_timestamp: restorePoint ?? timestampIso } : {}),
+      ...createdChild, ...(restored ? { parent_timestamp: restorePoint ?? timestampIso } : {}),
     }));
     if (args[1] === "delete") return "{}";
     if (args[0] === "connection-string") return "postgresql://fixture/db";
@@ -44,8 +46,8 @@ function fakeRun({ shape = shapes[0], override = () => undefined, keep = false, 
   };
   const deps = { execFn, now, sleepFn: () => {} };
   return { calls, result: main
-    ? drill.main(["--project-id", projectId, "--parent", parent.name, ...(keep ? ["--keep"] : [])], deps)
-    : drill.runDrill({ ...opts, keep, ...(restorePoint === undefined ? {} : { restorePoint }) }, deps) };
+    ? drill.main(["--project-id", projectId, "--parent", parentName, ...(keep ? ["--keep"] : [])], deps)
+    : drill.runDrill({ ...opts, parent: parentName, keep, ...(restorePoint === undefined ? {} : { restorePoint }) }, deps) };
 }
 
 for (const [index, shape] of shapes.entries()) {
@@ -213,6 +215,7 @@ test("cleanup failure preserves the proven immutable identity and is attempted o
   assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
 });
 
+for (const receiptName of ["main_pre_restore", "release.candidate", "operator=fixture-person"]) {
 test("incident failure announces a persistent receipt and leaves the operator shell alive", () => {
   const dir = mkdtempSync(join(process.cwd(), ".incident-receipt-"));
   const receiptPath = join(dir, "receipt.json");
@@ -223,11 +226,11 @@ test("incident failure announces a persistent receipt and leaves the operator sh
     export async function load(url, context, nextLoad) {
       if (!url.endsWith('/scripts/neon-restore-drill.mjs')) return nextLoad(url, context);
       return { format: 'module', shortCircuit: true, source: \`
-        export { renderReceipt, safeErrorText } from \${JSON.stringify(url + '?actual')};
+        export { renderReceipt, renderFailureReceipt, safeErrorText } from \${JSON.stringify(url + '?actual')};
         export async function runDrill(opts) {
           if (opts.restorePoint !== '2026-07-20T18:00:00Z') throw new Error('Literal restore point was not passed');
           const error = new Error('SIMULATED-FAILURE');
-          error.receipt = { branchName: 'pitr-drill-20260723T120000Z', branchId: 'br-child',
+          error.receipt = { parent: ${JSON.stringify(receiptName)}, branchName: 'pitr-drill-20260723T120000Z', branchId: 'br-child-proof',
             steps: [{ step: 'delete-failed', error: 'postgresql://fixture.invalid/db https://fixture.invalid/private fixture.invalid operator=fixture-person' }] };
           throw error;
         }
@@ -246,13 +249,15 @@ test("incident failure announces a persistent receipt and leaves the operator sh
     assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
     assert.match(shell.stderr, /SIMULATED-FAILURE/);
     const saved = readFileSync(receiptPath, "utf8");
-    assert.equal(JSON.parse(saved).branchId, child.id);
+    assert.equal(JSON.parse(saved).branchId, "br-child-proof");
     assert.equal(JSON.parse(saved).steps.at(-1).step, "delete-failed");
     assert.doesNotMatch(saved, /fixture\.invalid|fixture-person|https:/);
     assert.match(incident, /if \(error.receipt\) writeFileSync\(process.env.RECOVERY_RECEIPT/);
     assert.match(runbook, /neonctl branches delete <branchId> --project-id <projectId>/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+}
 
 test("help and success text describe the complete child-only lifecycle", async () => {
   const logs = [];
@@ -401,3 +406,116 @@ test("incident missing private map fails before Node, neonctl, or receipt creati
   assert.match(shell.stderr, /CONFERENCEOS_DATABASE_IDENTIFIERS/);
   assert.doesNotMatch(shell.stdout, /UNEXPECTED/);
 });
+
+for (const parentName of ["main_pre_restore", "release.candidate", parent.id]) {
+  test(`CLI preserves proven cleanup identity for legal names and receipt fallback: ${parentName}`, async () => {
+    const logs = [];
+    const original = { log: console.log, error: console.error };
+    const sensitive = "https://fixture.invalid/private token=fixture-value operator=fixture-person";
+    let calls;
+    try {
+      console.log = console.error = value => logs.push(value);
+      const run = fakeRun({ main: true, keep: true, parentName, childId: "br-child-proof", override: (_cmd, args) => {
+        if (parentName === parent.id && args[1] === "get" && args[2] === parent.id) {
+          return JSON.stringify({ ...parent, name: sensitive });
+        }
+        if (["restore", "delete"].includes(args[1])) throw new Error(sensitive);
+      } });
+      calls = run.calls;
+      assert.equal(await run.result, 1);
+    } finally { console.log = original.log; console.error = original.error; }
+    const output = logs.join("\n");
+    assert.match(output, /br-child-proof/);
+    assert.match(output, /delete-failed/);
+    assert.doesNotMatch(output, /fixture\.invalid|fixture-person|fixture-value|https:/);
+    assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), ["br-child-proof"]);
+  });
+}
+
+test("receipt names accept bounded underscores and dots but reject unsafe names and metadata", () => {
+  for (const value of ["main_pre_restore", "release.candidate", "a".repeat(120)]) {
+    for (const key of ["parent", "name"]) assert.equal(JSON.parse(drill.renderReceipt({ [key]: value }))[key], value);
+  }
+  for (const value of ["operator=fixture-person", "two names", "path/name", "https://fixture.invalid", "a".repeat(121)]) {
+    for (const key of ["parent", "name"]) assert.throws(() => drill.renderReceipt({ [key]: value }), /Receipt withheld/);
+  }
+});
+
+test("failure receipt fallback emits only bounded proven identity and cleanup outcome", async () => {
+  const { result } = fakeRun({ override: (_cmd, args) => {
+    if (["restore", "delete"].includes(args[1])) throw new Error("simulated failure");
+  } });
+  await assert.rejects(result, err => {
+    const receipt = { ...err.receipt, unexpected: "https://fixture.invalid token=fixture-value operator=fixture-person" };
+    assert.deepEqual(JSON.parse(drill.renderFailureReceipt(receipt)), {
+      branchId: child.id, steps: [{ step: "delete-failed" }],
+    });
+    for (const branchId of [undefined, parent.name, "br-" + "x".repeat(121), "https://fixture.invalid"]) {
+      assert.equal(drill.renderFailureReceipt({ ...receipt, branchId }), "Receipt withheld: unsafe or oversized data");
+    }
+    assert.equal(drill.renderFailureReceipt({ ...receipt, steps: [{ step: "created" }] }), "Receipt withheld: unsafe or oversized data");
+    return true;
+  });
+});
+
+for (const branchId of ["br-foreign", child.id]) {
+  test(`documented error operation is scoped to immutable child: ${branchId}`, async () => {
+    let restored = false;
+    const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
+      if (args[1] === "restore") restored = true;
+      if (args[0] === "operations") return JSON.stringify([
+        { id: "op-create", branch_id: child.id, status: "finished" },
+        ...(restored ? [{ id: "op-restore", branch_id: child.id, status: "finished" }] : []),
+        { id: "op-error", branch_id: branchId, status: "error" },
+      ]);
+    } });
+    if (branchId === child.id) {
+      await assert.rejects(result, { message: "Neon child operation failed" });
+      assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+      assert.equal(calls.some(c => c[2] === "restore" || c[1] === "connection-string" || c[0] === "psql"), false);
+    } else {
+      const receipt = await result;
+      assert.equal(receipt.ok, true);
+      assert.equal(receipt.steps.at(-1).step, "kept");
+      assert.ok(calls.some(c => c[0] === "psql"));
+      assert.equal(calls.some(c => c[2] === "delete"), false);
+    }
+  });
+}
+
+test("unknown operation status remains malformed even on a foreign branch", async () => {
+  const { result, calls } = fakeRun({ keep: true, override: (_cmd, args) => {
+    if (args[0] === "operations") return JSON.stringify([
+      { id: "op-create", branch_id: child.id, status: "finished" },
+      { id: "op-unknown", branch_id: "br-foreign", status: "unknown" },
+    ]);
+  } });
+  await assert.rejects(result, { message: "Neon returned incomplete or malformed operations" });
+  assert.deepEqual(calls.filter(c => c[2] === "delete").map(c => c[3]), [child.id]);
+  assert.equal(calls.some(c => c[1] === "connection-string" || c[0] === "psql"), false);
+});
+
+test("incident sentinel uses a portable case and in-place restore quotes its source", () => {
+  assert.match(incident, /case "\$NEON_PROJECT_ID" in\s*example-\*\) echo "refusing example- project sentinel" >&2; exit 1 ;;\s*esac/);
+  assert.doesNotMatch(incident, /\[\[.*example-\*/);
+  assert.match(runbook.split("### Option 2")[1], /neonctl branches restore main "\^self@2026-07-20T18:00:00Z"/);
+});
+
+const zshAvailable = !spawnSync("zsh", ["-f", "-c", "exit 0"]).error;
+for (const shellName of ["bash", ...(zshAvailable ? ["zsh"] : [])]) {
+  for (const project of ["fixture-project", "example-preview-1234"]) {
+    test(`${shellName} incident refuses missing map or example project before any execution: ${project}`, () => {
+      const dir = mkdtempSync(join(process.cwd(), ".incident-shell-"));
+      try {
+        const shell = spawnSync(shellName, shellName === "zsh" ? ["-f"] : ["--noprofile", "--norc"], {
+          cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH },
+          input: `node() { echo UNEXPECTED-NODE; }\nneonctl() { echo UNEXPECTED-NEON; }\nmktemp() { echo UNEXPECTED-TEMP; }\nexport NEON_PROJECT_ID=${project}\n${incident}\necho OPERATOR-SHELL-ALIVE\n`,
+        });
+        assert.equal(shell.status, 0);
+        assert.match(shell.stdout, /OPERATOR-SHELL-ALIVE/);
+        assert.match(shell.stderr, project.startsWith("example-") ? /refusing example- project sentinel/ : /CONFERENCEOS_DATABASE_IDENTIFIERS/);
+        assert.doesNotMatch(shell.stdout + shell.stderr, /no matches found|UNEXPECTED/);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+  }
+}

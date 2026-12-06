@@ -154,7 +154,9 @@ are refused before create. `--minutes-ago` remains the normal drill clock.
 set -euo pipefail
 # NEON_PROJECT_ID = canonical neon.production.projectId from the runtime map.
 : "${NEON_PROJECT_ID:?set NEON_PROJECT_ID to the canonical production project id}"
-[[ "$NEON_PROJECT_ID" != example-* ]] || { echo "refusing example- project sentinel" >&2; exit 1; }
+case "$NEON_PROJECT_ID" in
+  example-*) echo "refusing example- project sentinel" >&2; exit 1 ;;
+esac
 : "${CONFERENCEOS_DATABASE_IDENTIFIERS:?set the private runtime identifier map before running recovery}"
 export CONFERENCEOS_DATABASE_IDENTIFIERS NEON_PROJECT_ID
 export RESTORE_POINT="2026-07-20T18:00:00Z" # replace with the intended incident time
@@ -163,7 +165,7 @@ export RECOVERY_RECEIPT
 echo "Recovery receipt (private; retain even on failure): $RECOVERY_RECEIPT"
 node --input-type=module <<'NODE'
 import { writeFileSync } from "node:fs";
-import { runDrill, renderReceipt, safeErrorText } from "./scripts/neon-restore-drill.mjs";
+import { runDrill, renderReceipt, renderFailureReceipt, safeErrorText } from "./scripts/neon-restore-drill.mjs";
 const now = new Date();
 try {
   const receipt = await runDrill({
@@ -173,7 +175,7 @@ try {
   writeFileSync(process.env.RECOVERY_RECEIPT, renderReceipt(receipt), { mode: 0o600 });
   console.log("Disposable child restored and verified; read the private receipt for its id.");
 } catch (error) {
-  if (error.receipt) writeFileSync(process.env.RECOVERY_RECEIPT, renderReceipt(error.receipt), { mode: 0o600 });
+  if (error.receipt) writeFileSync(process.env.RECOVERY_RECEIPT, renderFailureReceipt(error.receipt), { mode: 0o600 });
   console.error(safeErrorText(error.message));
   process.exitCode = 1;
 }
@@ -188,7 +190,9 @@ connection-string <branchId> --project-id <projectId> --database-name neondb
 --pooled`. Never probe or promote a child from a failed run.
 
 On failure after a proven create, cleanup automatically deletes that immutable
-child id, even with `keep: true`. If the receipt says `delete-failed`, retry
+child id, even with `keep: true`. If full receipt rendering fails, the failure receipt retains only the proven
+`branchId` and cleanup outcome; use the privately configured project id. If the
+receipt says `delete-failed`, retry
 `neonctl branches delete <branchId> --project-id <projectId>` using that receipt.
 If create returned ambiguous output or timed out before an identity was proven,
 no automatic restore/delete is safe: inspect the project's branches and reconcile
@@ -228,7 +232,7 @@ This rewrites the production branch timeline. Preserve the bad head under a
 name first:
 
 ```bash
-neonctl branches restore main ^self@2026-07-20T18:00:00Z \
+neonctl branches restore main "^self@2026-07-20T18:00:00Z" \
   --project-id "$NEON_PROJECT_ID" \
   --preserve-under-name "main_pre_restore_$(date -u +%Y%m%dT%H%MZ)"
 ```
