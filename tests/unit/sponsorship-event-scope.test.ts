@@ -522,9 +522,8 @@ describe("sponsorship export census (#411)", () => {
     expect(source).toContain("where: { claimTokenHash: tokenHash, eventId: event.id }");
     expect(source).toContain(
       "Not event-scoped: Sponsor is a company record shared across events, and linking a Clerk account\n" +
-        " * must work before the caller has chosen an event. Grant portal access through a linked account, a\n" +
-        " * matching contact email that can establish the link, or organizer authorization checked by the\n" +
-        " * caller."
+        " * must work before the caller has chosen an event. Require an explicit persisted account binding\n" +
+        " * and a current contact email; contact creation alone never grants portal or disclosure access."
     );
   });
 });
