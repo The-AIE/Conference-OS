@@ -171,13 +171,16 @@ async function acquireLease(requestHash: string): Promise<Lease | null> {
 async function tryAcquireLease(requestHash: string): Promise<Lease | null> {
   const claimedAt = new Date();
   try {
-    // First use: inserting the row is taking the lease.
-    return await prismaIdempotencyStore.createClaim({
+    // First use: inserting the row is taking the lease. The insert's readback
+    // is a separate query, so a request delayed past the TTL can read a row
+    // another request has since taken over; the claim time tells them apart.
+    const lease = await prismaIdempotencyStore.createClaim({
       scope: LEASE_SCOPE,
       idempotencyKey: LEASE_KEY,
       requestHash,
       claimedAt,
     });
+    return lease.claimedAt.getTime() === claimedAt.getTime() ? lease : null;
   } catch (error) {
     if ((error as { code?: unknown })?.code !== "P2002") throw error;
   }

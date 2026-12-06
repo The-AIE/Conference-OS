@@ -692,6 +692,34 @@ describe("site admin revocation guards", () => {
     }
   });
 
+  it("doesn't treat a lease another request took over before the insert's readback as its own", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      const insert = mocks.claimCreateMany.getMockImplementation()!;
+      mocks.claimCreateMany.mockImplementationOnce(async (...args: unknown[]) => {
+        const inserted = await insert(...(args as [never]));
+        // This request stalls past the TTL; another takes the row over first.
+        Object.assign(claimTable.row!, { requestHash: "other", claimedAt: new Date(Date.now() + 16 * 60 * 1000) });
+        return inserted;
+      });
+
+      const pending = actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+      await vi.advanceTimersByTimeAsync(6_000);
+      const result = await pending;
+
+      expect(result).toEqual({
+        success: false,
+        error:
+          "Another site admin change is still running or couldn't be confirmed, so nothing was changed. Try again in a few minutes.",
+      });
+      expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+      // The other request's lease is untouched: not released by this one.
+      expect(claimTable.row).toMatchObject({ requestHash: "other", status: "CLAIMED" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("takes over a lease left unreleased past its TTL", async () => {
     claimTable.row = {
       id: "claim_old", scope: "users-and-roles.site-admin-revocation", idempotencyKey: "lease",
