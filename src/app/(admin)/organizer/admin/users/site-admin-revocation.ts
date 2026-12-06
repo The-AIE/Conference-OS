@@ -116,7 +116,8 @@ async function revokeHoldingLease(
   if (result.ok) return result;
   if (result.reason === "deadline") return refused(TOO_SLOW);
   // Only a failed write can have landed; every other failure (the account
-  // couldn't be read first, Clerk not configured, bad input) sent nothing.
+  // couldn't be read first, Clerk not configured, bad input, Clerk rejected
+  // the request) applied nothing, so the lease is released.
   if (result.reason !== "write-failed") return refused(result.error);
   return resolveFailedWrite(input.userId);
 }

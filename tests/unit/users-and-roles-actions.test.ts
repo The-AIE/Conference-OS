@@ -762,6 +762,26 @@ describe("site admin revocation guards", () => {
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
+  it("releases the lease at once when Clerk rate-limits the write, since nothing was applied", async () => {
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: false,
+      error: "The account service is busy and refused the change, so nothing was changed. Try again in a minute.",
+      reason: "rejected",
+    });
+    mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : BOB));
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result).toEqual({
+      success: false,
+      error: "The account service is busy and refused the change, so nothing was changed. Try again in a minute.",
+    });
+    expect(claimTable.row?.status).toBe("COMPLETED");
+    expect(auditActions()).toEqual([]);
+    // No settling re-read of the target: the rejection is already definitive.
+    expect(mocks.getAccessAccount.mock.calls.map(([id]) => id)).toEqual(["user_admin"]);
+  });
+
   it("reports an unknown outcome, drops cached access and keeps the lease when neither the write nor its re-read is confirmed", async () => {
     mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
     let actorReads = 0;

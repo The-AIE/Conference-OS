@@ -62,6 +62,7 @@ import {
   searchAccessAccounts,
   ACCOUNT_READ_FAILED,
   ACCOUNT_WRITE_FAILED,
+  ACCOUNT_WRITE_RATE_LIMITED,
   setUserMcpAdmin,
   setUserSiteAdmin,
   toAccessAccount,
@@ -501,6 +502,29 @@ describe("metadata writes preserve every other publicMetadata key", () => {
 
     expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" });
     expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" });
+  });
+
+  it("reports Clerk's 429 as a rejection that wasn't applied, for both setters", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin", mcpAdmin: true } })];
+    clerk.updateUserMetadata.mockRejectedValue(
+      Object.assign(new Error("Too Many Requests"), { status: 429, retryAfter: 10 })
+    );
+
+    const site = await setUserSiteAdmin("user_00001", false);
+    const mcp = await setUserMcpAdmin("user_00001", false);
+
+    expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" });
+    expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", mcpAdmin: true });
+  });
+
+  it("keeps a 5xx or a lost response as a write that may have landed", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
+    clerk.updateUserMetadata.mockRejectedValueOnce(Object.assign(new Error("Bad Gateway"), { status: 502 }));
+    clerk.updateUserMetadata.mockRejectedValueOnce(new TypeError("fetch failed"));
+
+    await expect(setUserSiteAdmin("user_00001", false)).resolves.toMatchObject({ reason: "write-failed" });
+    await expect(setUserSiteAdmin("user_00001", false)).resolves.toMatchObject({ reason: "write-failed" });
   });
 
   it("reports a failed read before the write as nothing sent, for both setters", async () => {

@@ -53,9 +53,10 @@ export type AccessAccountWriteResult =
       /**
        * Why it failed, for callers to branch on (never the message):
        * "write-failed" is the only one where the write may have landed;
+       * "rejected" means Clerk refused the request outright, so it can't have;
        * "deadline" means the caller's `writeBy` passed before anything was sent.
        */
-      reason: "not-configured" | "invalid" | "read-failed" | "write-failed" | "deadline";
+      reason: "not-configured" | "invalid" | "read-failed" | "write-failed" | "rejected" | "deadline";
     };
 
 /**
@@ -63,6 +64,21 @@ export type AccessAccountWriteResult =
  * configured.") are returned as they are, since retrying can't fix them.
  */
 export const ACCOUNT_WRITE_FAILED = "The account service didn't accept the change.";
+/** Clerk rate-limited the write (HTTP 429), so it was not applied. */
+export const ACCOUNT_WRITE_RATE_LIMITED =
+  "The account service is busy and refused the change, so nothing was changed. Try again in a minute.";
+
+/**
+ * A failed metadata write. Clerk's 429 rejects the request before it is
+ * applied, so that one is definitive; any other failure, including a lost
+ * response, may still have landed.
+ */
+function writeFailure(err: unknown): Extract<AccessAccountWriteResult, { ok: false }> {
+  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+  return status === 429
+    ? { ok: false, error: ACCOUNT_WRITE_RATE_LIMITED, reason: "rejected" }
+    : { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
+}
 /** The account couldn't be read before writing, so no write was sent. */
 export const ACCOUNT_READ_FAILED = "Couldn't read that account, so nothing was changed.";
 
@@ -322,7 +338,7 @@ export async function setUserSiteAdmin(
   } catch (err) {
     // The provider's message goes to the log, never to the page (AGENTS.md).
     logError("Clerk site admin update failed", err, { scope: "mcp-admin-users" });
-    return { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
+    return writeFailure(err);
   }
 }
 
@@ -360,6 +376,6 @@ export async function setUserMcpAdmin(
     return { ok: true, account, previousRole: account.role, previousMcpAdmin };
   } catch (err) {
     logError("Clerk MCP access update failed", err, { scope: "mcp-admin-users" });
-    return { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
+    return writeFailure(err);
   }
 }
