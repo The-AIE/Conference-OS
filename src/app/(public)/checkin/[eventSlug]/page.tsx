@@ -5,7 +5,8 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
-import { isClerkConfigured, requireCheckinOrAdmin } from '@/lib/auth';
+import { isClerkConfigured } from '@/lib/auth';
+import { requireEventCheckinAccess } from '@/lib/checkin-access';
 import CheckInApp from '@/app/(admin)/organizer/events/[slug]/checkin/checkin-app';
 
 export const dynamic = 'force-dynamic';
@@ -20,8 +21,9 @@ interface CheckinEventPageProps {
 }
 
 /**
- * Share the organizer CheckInApp with the onsite kiosk while restricting the page to CHECKIN staff
- * and admins. This gate does not grant CHECKIN staff access to general /organizer pages.
+ * Share the organizer CheckInApp with the onsite kiosk. Access is the
+ * caller's CHECKIN, OWNER, or ADMIN membership on this event, or site admin.
+ * A global checkin role with no membership on this event is denied.
  */
 export default async function CheckinEventPage({ params }: CheckinEventPageProps) {
   if (!isClerkConfigured) {
@@ -29,8 +31,6 @@ export default async function CheckinEventPage({ params }: CheckinEventPageProps
   }
 
   const { eventSlug } = await params;
-  await requireCheckinOrAdmin(`/checkin/${eventSlug}`);
-
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: {
@@ -45,6 +45,8 @@ export default async function CheckinEventPage({ params }: CheckinEventPageProps
   if (!event) {
     notFound();
   }
+
+  await requireEventCheckinAccess(event.id, `/checkin/${eventSlug}`);
 
   return (
     <div className="min-h-screen bg-gray-900 text-white">

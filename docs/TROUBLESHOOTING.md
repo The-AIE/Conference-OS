@@ -23,7 +23,7 @@ Those products should consume the same codes.
 | Code | Meaning | Common causes | Resolution |
 |------|---------|---------------|------------|
 | `ERR_AUTH_001` | Not signed in | Missing session cookie; expired Clerk session; API called without auth | Sign in again; confirm `CLERK_*` keys match the instance; for API clients send a valid session |
-| `ERR_AUTH_002` | Forbidden / wrong role | User lacks `admin` / `checkin` / event scope | Grant role in Clerk `publicMetadata.role`; confirm the route’s gate (`requireAdmin`, `requireCheckinOrAdmin`) |
+| `ERR_AUTH_002` | Forbidden / wrong role | User lacks `admin` / event scope, or check-in is not assigned on this event | Grant the role in Clerk `publicMetadata.role` or an event membership; check-in needs site admin or an ACTIVE OWNER, ADMIN, or CHECKIN membership on that event (`requireAdmin`, `requireEventCheckinAccess`) |
 | `ERR_AUTH_003` | Auth provider not configured | Placeholder or missing Clerk keys | Set real `CLERK_SECRET_KEY` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`; open `/setup-required` until fixed |
 | `ERR_AUTH_004` | Invalid/expired session | Clock skew; revoked session; bad token | Re-authenticate; check Clerk Dashboard sessions |
 

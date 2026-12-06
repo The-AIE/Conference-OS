@@ -1,8 +1,9 @@
 # Check-in staff guide
 
-Check-in staff use a narrow onsite surface. The `checkin` role can open the
-event picker and check-in desk; it does not grant the general organizer
-workspace.
+Check-in staff use a narrow onsite surface. An organizer assigns the
+Check-in role on a specific event. That assignment opens the desk for that
+event only. It does not grant the general organizer workspace, and it does
+not open any other event.
 
 ![ConferenceOS check-in staff event picker](../../public/help/images/1.0/staff-checkin.jpg)
 
@@ -11,8 +12,9 @@ events and remains read-only._
 
 ## Before doors open
 
-1. Sign in with the account the organizer assigned the `checkin` role.
-2. Open `/checkin` and choose the correct event.
+1. Sign in with the account the organizer assigned as Check-in on this event.
+2. Open `/checkin` and choose that event. Events you are not assigned to are
+   not listed.
 3. Confirm the event name and date before scanning anyone.
 4. Test the scanner or camera permission and one organizer-approved test
    registration before the live queue begins.
@@ -45,9 +47,11 @@ events and remains read-only._
 ## Privacy and security
 
 Keep the kiosk attended, lock or sign out when leaving, and show only the
-minimum attendee information needed for check-in. Do not export registrations,
-change ticket inventory, or request organizer privileges to solve an onsite
-exception.
+minimum attendee information needed for check-in. A name search shows the
+attendee's name, ticket, and status. It does not show their email address or
+QR code. Those appear when the scan or typed query is that attendee's full
+QR code. Do not export registrations, change ticket inventory, or request
+organizer privileges to solve an onsite exception.
 
 ## Demo Mode
 

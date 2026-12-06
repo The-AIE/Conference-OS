@@ -50,10 +50,9 @@
  *   `prisma` or `db`, or the callee is `fetch`. A local deleteUser()
  *   before the guard is not detected.
  * - return impl() with no await is not a guard. Organizer check-in
- *   wrappers that delegate to src/lib/checkin-staff-actions.ts are
- *   baseline violations even though the implementation guards. Next.js
- *   does not reliably re-export server actions, and a delegation is not
- *   itself a listed guard.
+ *   wrappers await requireEventCheckinAccess before they delegate to
+ *   src/lib/checkin-staff-actions.ts. A bare delegation is still a
+ *   missing guard: Next.js does not reliably re-export server actions.
  * - if / else with a guard on every branch is still a violation. The
  *   guard has to be straight-line. That over-reports; it does not
  *   under-report.
@@ -122,6 +121,11 @@ export const GUARDS = Object.freeze([
   Object.freeze({ name: "requireRole", file: "src/lib/auth.ts", kind: "gate" }),
   Object.freeze({ name: "requireAdmin", file: "src/lib/auth.ts", kind: "gate" }),
   Object.freeze({ name: "requireCheckinOrAdmin", file: "src/lib/auth.ts", kind: "gate" }),
+  Object.freeze({
+    name: "requireEventCheckinAccess",
+    file: "src/lib/checkin-access.ts",
+    kind: "gate",
+  }),
   Object.freeze({
     name: "requireCheckinAdminOrDemoSession",
     file: "src/lib/auth.ts",
@@ -195,6 +199,7 @@ const REQUIRED_GUARD_NAMES = Object.freeze([
 const FORBIDDEN_GUARD_NAMES = Object.freeze([
   "requireAdminApi",
   "requireCheckinOrAdminApi",
+  "requireEventCheckinAccessApi",
   "requireAuthenticatedActorApi",
   "getCurrentUser",
   "resolveCurrentIdentity",

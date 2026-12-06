@@ -40,12 +40,12 @@ interface Attendee {
   id: string;
   firstName: string;
   lastName: string;
-  email: string;
+  email: string | null;
   avatarUrl: string | null;
   ticketTypeName: string;
   status: string;
   checkInAt: Date | string | null;
-  qrCode?: string;
+  qrCode?: string | null;
 }
 
 interface CheckInStats {
@@ -556,7 +556,9 @@ export default function CheckInApp({ event }: CheckInAppProps) {
                       <p className="font-medium">
                         {attendee.firstName} {attendee.lastName}
                       </p>
-                      <p className="truncate text-sm text-gray-400">{attendee.email}</p>
+                      {attendee.email ? (
+                        <p className="truncate text-sm text-gray-400">{attendee.email}</p>
+                      ) : null}
                       <div className="mt-2 flex flex-wrap gap-4 text-sm">
                         <span className="text-gray-400">{attendee.ticketTypeName}</span>
                         <span

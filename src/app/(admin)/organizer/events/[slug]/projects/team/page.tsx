@@ -32,7 +32,7 @@ export default async function TeamPage({ params }: TeamPageProps) {
       eventId={event.id}
       slug={event.slug}
       readOnly={access.readOnly}
-      roles={EVENT_MEMBER_ROLES}
+      roles={EVENT_MEMBER_ROLES.filter((role) => role !== 'CHECKIN')}
       members={members.map((m) => ({
         email: m.email,
         role: m.role,

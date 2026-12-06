@@ -108,6 +108,7 @@ export const PUBLIC_FORBIDDEN_CALLS = [
   "verifyCronSecret",
   "requirePublicEventAccess",
   "requireCheckinOrAdminApi",
+  "requireEventCheckinAccessApi",
   "isBoothStaffTokenShape",
   "recordCsatResponse",
   "embedConfig.findUnique",

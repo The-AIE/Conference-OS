@@ -169,7 +169,7 @@ describe('CHECKIN role (#5)', () => {
       join(process.cwd(), 'src/app/(public)/checkin/[eventSlug]/page.tsx'),
       'utf8'
     );
-    expect(kiosk).toContain('requireCheckinOrAdmin');
+    expect(kiosk).toContain('requireEventCheckinAccess');
     expect(kiosk).toContain('CheckInApp');
 
     // Staff home admits checkin/admin OR Demo Mode session (#1116).
@@ -177,7 +177,8 @@ describe('CHECKIN role (#5)', () => {
       join(process.cwd(), 'src/app/(public)/checkin/page.tsx'),
       'utf8'
     );
-    expect(index).toContain('requireCheckinAdminOrDemoSession');
+    expect(index).toContain('resolveCheckinIndexAccess');
+    expect(index).toContain('checkinPickerEventIds');
 
     const middleware = readFileSync(
       join(process.cwd(), 'src/lib/middleware/routes.ts'),
@@ -187,12 +188,13 @@ describe('CHECKIN role (#5)', () => {
     expect(middleware).toContain('"/checkin/(.*)"');
   });
 
-  it('shared check-in staff actions use requireCheckinOrAdmin', () => {
+  it('shared check-in staff actions require the event id, not the install-wide role', () => {
     const actions = readFileSync(
       join(process.cwd(), 'src/lib/checkin-staff-actions.ts'),
       'utf8'
     );
-    expect(actions).toContain('requireCheckinOrAdmin');
+    expect(actions).toContain('requireEventCheckinAccess(eventId)');
+    expect(actions).not.toContain('requireCheckinOrAdmin');
     expect(actions).not.toMatch(/requireAdmin\(\)/);
   });
 });

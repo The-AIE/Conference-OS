@@ -5,13 +5,15 @@
  */
 
 /**
- * Share staff check-in actions between organizers and the onsite CHECKIN kiosk under
- * requireCheckinOrAdmin. This gate grants no general organizer authority.
+ * Share staff check-in actions between organizers and the onsite kiosk. Each
+ * action checks EventMember check-in access for the supplied event id.
+ * This gate grants no general organizer authority.
  */
 
 import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
-import { requireCheckinOrAdmin } from '@/lib/auth';
+import { requireEventCheckinAccess } from '@/lib/checkin-access';
+import { projectCheckinSearchHit } from '@/lib/checkin-event-role';
 import { reconcileCheckInScan } from '@/lib/checkin-reconciliation';
 
 const log = createLogger("lib-checkin-staff-actions");
@@ -20,12 +22,12 @@ export interface SearchResult {
   id: string;
   firstName: string;
   lastName: string;
-  email: string;
+  email: string | null;
   avatarUrl: string | null;
   ticketTypeName: string;
   status: string;
   checkInAt: Date | null;
-  qrCode: string;
+  qrCode: string | null;
 }
 
 export interface CheckInStats {
@@ -39,7 +41,7 @@ export async function searchAttendees(
   eventId: string,
   query: string
 ): Promise<SearchResult[]> {
-  await requireCheckinOrAdmin();
+  const access = await requireEventCheckinAccess(eventId);
 
   if (!query.trim()) {
     return [];
@@ -76,17 +78,19 @@ export async function searchAttendees(
       orderBy: { createdAt: 'desc' },
     });
 
-    return registrations.map((reg) => ({
-      id: reg.id,
-      firstName: reg.firstName,
-      lastName: reg.lastName,
-      email: reg.email,
-      avatarUrl: reg.avatarUrl,
-      ticketTypeName: reg.ticketType.name,
-      status: reg.status,
-      checkInAt: reg.checkInAt,
-      qrCode: reg.qrCode,
-    }));
+    return registrations.map((reg) =>
+      projectCheckinSearchHit(access.audience, sanitizedQuery, {
+        id: reg.id,
+        firstName: reg.firstName,
+        lastName: reg.lastName,
+        email: reg.email,
+        avatarUrl: reg.avatarUrl,
+        ticketTypeName: reg.ticketType.name,
+        status: reg.status,
+        checkInAt: reg.checkInAt,
+        qrCode: reg.qrCode,
+      }),
+    );
   } catch (error) {
     log.error('searchAttendees error:', error);
     throw new Error('Failed to search attendees');
@@ -97,7 +101,7 @@ export async function checkInAttendee(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
 
   try {
     const result = await reconcileCheckInScan(eventId, {
@@ -121,7 +125,7 @@ export async function undoCheckIn(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
 
   try {
     const registration = await prisma.registration.findFirst({
@@ -157,7 +161,7 @@ export async function undoCheckIn(
 }
 
 export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
 
   try {
     const [total, checkedIn] = await Promise.all([
@@ -194,7 +198,7 @@ export async function lookupByQrCode(
   eventId: string,
   qrCode: string
 ): Promise<SearchResult | null> {
-  await requireCheckinOrAdmin();
+  const access = await requireEventCheckinAccess(eventId);
 
   if (!qrCode.trim()) {
     return null;
@@ -214,7 +218,7 @@ export async function lookupByQrCode(
       return null;
     }
 
-    return {
+    return projectCheckinSearchHit(access.audience, qrCode.trim(), {
       id: registration.id,
       firstName: registration.firstName,
       lastName: registration.lastName,
@@ -224,7 +228,7 @@ export async function lookupByQrCode(
       status: registration.status,
       checkInAt: registration.checkInAt,
       qrCode: registration.qrCode,
-    };
+    });
   } catch (error) {
     log.error('lookupByQrCode error:', error);
     throw new Error('Failed to lookup QR code');

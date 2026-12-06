@@ -326,7 +326,9 @@ export default function EventWorkspaceShell({
         ? 'Event admin'
         : eventMemberRole === 'REVIEWER'
           ? 'Event reviewer'
-          : 'Event member';
+          : eventMemberRole === 'CHECKIN'
+            ? 'Check-in'
+            : 'Event member';
   const scopeLabel = workspaceMode === 'member' ? memberScopeLabel : 'Demo — read only';
   const collapsedScopeLabel =
     workspaceMode === 'member'
@@ -336,7 +338,9 @@ export default function EventWorkspaceShell({
           ? 'Admin'
           : eventMemberRole === 'REVIEWER'
             ? 'Reviewer'
-            : 'Member'
+            : eventMemberRole === 'CHECKIN'
+              ? 'Check-in'
+              : 'Member'
       : 'Demo';
 
   const scopeHeader = (opts: { collapsed: boolean; onNavigate?: () => void }) => (

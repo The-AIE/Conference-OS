@@ -13,7 +13,7 @@ import { addTeamMemberAction, removeTeamMemberAction } from '../actions';
 
 export interface TeamMemberRow {
   email: string;
-  role: 'OWNER' | 'ADMIN' | 'REVIEWER';
+  role: 'OWNER' | 'ADMIN' | 'REVIEWER' | 'CHECKIN';
   userId: string | null;
 }
 
@@ -83,6 +83,7 @@ export default function TeamManager({
         <p className="mt-1 text-sm text-gray-400">
           Members who can be assigned Production Hub tasks. Assign OWNER/ADMIN
           to organizing-team members; REVIEWER is for CFP reviewers only.
+          Check-in staff are assigned in Users &amp; roles, for one event.
           Access resolves once the member signs in with this email.
         </p>
         {!readOnly && (

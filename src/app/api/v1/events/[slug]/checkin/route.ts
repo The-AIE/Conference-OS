@@ -8,7 +8,10 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { validateApiKey, type ApiAuthResult } from '@/lib/api-auth';
-import { requireCheckinOrAdminApi } from '@/lib/auth';
+import { resolveCurrentIdentity } from '@/lib/auth';
+import { requireEventCheckinAccessApi } from '@/lib/checkin-access';
+import { errorResponse } from '@/lib/errors';
+import type { IdentityResolution } from '@/lib/identity/types';
 import { reconcileCheckInBatch, reconcileCheckInScan } from '@/lib/checkin-reconciliation';
 import {
   MAX_CHECK_IN_BATCH_SIZE,
@@ -41,7 +44,7 @@ interface CheckInResponse {
 
 type CheckInAuthorization =
   | { kind: 'api_key'; auth: ApiAuthResult }
-  | { kind: 'organizer' }
+  | { kind: 'organizer'; identity: IdentityResolution }
   | NextResponse;
 
 function isSameOrigin(request: NextRequest): boolean {
@@ -76,10 +79,16 @@ async function authorizePost(request: NextRequest): Promise<CheckInAuthorization
     );
   }
 
-  // Allow admin organizers and onsite CHECKIN staff to post scans. CHECKIN access remains limited to
-  // this endpoint and the kiosk, excluding /organizer.
-  const authError = await requireCheckinOrAdminApi();
-  return authError ?? { kind: 'organizer' };
+  // Same-origin session only. Event membership is checked after the slug
+  // resolves, so a global checkin role cannot scan a different event.
+  const identity = await resolveCurrentIdentity();
+  if (identity.status === 'unconfigured' || identity.status === 'transient_error') {
+    return errorResponse('ERR_AUTH_003');
+  }
+  if (identity.status === 'unauthenticated') {
+    return errorResponse('ERR_AUTH_001');
+  }
+  return { kind: 'organizer', identity };
 }
 
 function apiKeyCanAccessEvent(
@@ -136,6 +145,10 @@ export async function POST(
         { success: false, message: 'API key is not authorized for this event' },
         { status: 403 }
       );
+    }
+    if (authorization.kind === 'organizer') {
+      const denied = await requireEventCheckinAccessApi(event.id, authorization.identity);
+      if (denied) return denied;
     }
 
     const parsed = await parseBody(checkInBodySchema, request, {

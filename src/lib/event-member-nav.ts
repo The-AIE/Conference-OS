@@ -8,7 +8,7 @@
  * imports.
  */
 
-export type EventMemberNavRole = "OWNER" | "ADMIN" | "REVIEWER";
+export type EventMemberNavRole = "OWNER" | "ADMIN" | "REVIEWER" | "CHECKIN";
 
 export type EventWorkspaceNavMode = "admin" | "demo" | "member";
 

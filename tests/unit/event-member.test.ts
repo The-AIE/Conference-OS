@@ -903,6 +903,20 @@ describe("upsert/softRemove EventMember REVIEWER bridge (#446)", () => {
     });
   });
 
+  it("does not demote CHECKIN when re-inviting as reviewer", async () => {
+    mocks.findUnique.mockResolvedValue({ id: "em_c", role: "CHECKIN" });
+    mocks.update.mockResolvedValue({});
+    const { upsertEventMemberReviewer } = await freshMember();
+    await upsertEventMemberReviewer({
+      eventId: "event_1",
+      email: "door@example.com",
+    });
+    expect(mocks.update).toHaveBeenCalledWith({
+      where: { id: "em_c" },
+      data: { status: "ACTIVE" },
+    });
+  });
+
   it("does not demote OWNER when re-inviting as reviewer", async () => {
     mocks.findUnique.mockResolvedValue({ id: "em_o", role: "OWNER" });
     mocks.update.mockResolvedValue({});

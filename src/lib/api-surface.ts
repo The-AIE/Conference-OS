@@ -854,7 +854,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
         auth: "api_key_or_checkin_session",
         scope: "checkin:write",
         notes:
-          "Bearer path requires checkin:write. Browser path requires same-origin + Clerk CHECKIN/admin.",
+          "Bearer path requires checkin:write. Browser path requires same-origin plus check-in access on that event (site admin, or OWNER/ADMIN/CHECKIN membership).",
       },
       {
         method: "GET",

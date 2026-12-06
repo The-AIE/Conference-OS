@@ -152,7 +152,7 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("GoogleAdsCampaign", "createdByClerkId", "move", "Clerk user who created the Google Ads campaign."),
   row("MessageReport", "resolvedByClerkId", "move", "Clerk user who resolved the attendee-message report."),
   row("AdminClaim", "claimedByClerkId", "credential", "Singleton platform-admin claim. Moving it would grant the kept account the claim. Planner blocks."),
-  row("EventMember", "userId", "credential", "Clerk user id of an event OWNER, ADMIN, or REVIEWER (nullable until sign-in). Moving it transfers organizer access. Planner blocks; an owner re-grants by hand."),
+  row("EventMember", "userId", "credential", "Clerk user id of an event OWNER, ADMIN, REVIEWER, or CHECKIN member (nullable until sign-in). Moving it transfers that event access. Planner blocks; an owner re-grants by hand."),
   row("EmbedConfig", "createdBy", "move", "Clerk user who created the embed config (settings/actions/embed.ts writes userId). The embed token itself is not a Clerk id."),
   row("CeProgramRole", "clerkUserId", "credential", "Clerk user holding a CE program role (admin, reviewer, monitor, privacy owner). Moving it transfers that role. Planner blocks."),
   row("SessionAttendanceEvidence", "recordedByClerkId", "immutable", "Staff Clerk id on an append-only evidence row. The schema says evidence is never edited in place."),

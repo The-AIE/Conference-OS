@@ -6,7 +6,8 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 import Link from 'next/link';
 import { prisma } from '@/lib/db';
-import { requireCheckinAdminOrDemoSession } from '@/lib/auth';
+import { resolveCheckinIndexAccess } from '@/lib/checkin-access';
+import { checkinPickerEventIds } from '@/lib/checkin-event-role';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +21,7 @@ export const metadata = {
  * without opening the general organizer workspace.
  */
 export default async function CheckinIndexPage() {
-  const access = await requireCheckinAdminOrDemoSession('/checkin');
+  const access = await resolveCheckinIndexAccess('/checkin');
   const demoOnly = access.mode === 'demo';
 
   // Upcoming + recent events only — kiosk should not dump the full catalog.
@@ -30,21 +31,24 @@ export default async function CheckinIndexPage() {
   const windowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const windowEnd = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
 
-  const events = await prisma.event.findMany({
+  const windowWhere = {
+    OR: [
+      { startDate: { gte: windowStart, lte: windowEnd } },
+      { endDate: { gte: windowStart, lte: windowEnd } },
+      {
+        AND: [
+          { startDate: { lte: windowStart } },
+          { endDate: { gte: windowEnd } },
+        ],
+      },
+    ],
+  };
+  const listed = await prisma.event.findMany({
     where: demoOnly
       ? { AND: [publicEventListingWhere(), { demoMode: true, status: { in: ['PUBLISHED', 'COMING_SOON'] } }] }
-      : {
-          OR: [
-            { startDate: { gte: windowStart, lte: windowEnd } },
-            { endDate: { gte: windowStart, lte: windowEnd } },
-            {
-              AND: [
-                { startDate: { lte: windowStart } },
-                { endDate: { gte: windowEnd } },
-              ],
-            },
-          ],
-        },
+      : access.mode === 'staff'
+        ? { AND: [windowWhere, { id: { in: access.eventIds } }] }
+        : windowWhere,
     select: {
       id: true,
       name: true,
@@ -56,6 +60,12 @@ export default async function CheckinIndexPage() {
     orderBy: { startDate: 'asc' },
     take: 50,
   });
+  const visibleIds = checkinPickerEventIds({
+    mode: access.mode,
+    assignedEventIds: access.mode === 'staff' ? access.eventIds : [],
+    windowEventIds: listed.map((event) => event.id),
+  });
+  const events = listed.filter((event) => visibleIds.includes(event.id));
 
   return (
     <div className="min-h-screen bg-gray-950 text-white">

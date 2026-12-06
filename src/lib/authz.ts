@@ -110,7 +110,7 @@ const USER_ROLES: readonly UserRole[] = [
  * the client (keeps this module free of generate-order coupling for pure
  * matrix unit tests).
  */
-export const EVENT_MEMBER_ROLES = ["OWNER", "ADMIN", "REVIEWER"] as const;
+export const EVENT_MEMBER_ROLES = ["OWNER", "ADMIN", "REVIEWER", "CHECKIN"] as const;
 
 export type EventMemberRoleName = (typeof EVENT_MEMBER_ROLES)[number];
 
@@ -133,6 +133,7 @@ export const EVENT_MEMBER_PERMISSION_MATRIX: Readonly<
     "event:manage",
     "tasks:view",
     "tasks:manage",
+    "checkin:kiosk",
     "attendee:home",
   ],
   ADMIN: [
@@ -146,9 +147,12 @@ export const EVENT_MEMBER_PERMISSION_MATRIX: Readonly<
     "event:manage",
     "tasks:view",
     "tasks:manage",
+    "checkin:kiosk",
     "attendee:home",
   ],
   REVIEWER: ["reviewer:queue", "cfp:review", "attendee:home"],
+  /** Onsite desk for this event only. No organizer workspace or CFP scoring. */
+  CHECKIN: ["checkin:kiosk"],
 };
 
 export function isUserRole(value: string | null | undefined): value is UserRole {

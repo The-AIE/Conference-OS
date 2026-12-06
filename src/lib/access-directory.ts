@@ -56,13 +56,14 @@ export const SITE_ACCESS_SCAN_TIME_BUDGET_MS = 4 * 60 * 1000;
 /** Select value for "Site admin (all events)" in the Add organizer form. */
 export const SITE_ADMIN_ACCESS_VALUE = "site-admin";
 
-export const ACCESS_EVENT_ROLES = ["OWNER", "ADMIN", "REVIEWER"] as const;
+export const ACCESS_EVENT_ROLES = ["OWNER", "ADMIN", "REVIEWER", "CHECKIN"] as const;
 export type AccessEventRole = (typeof ACCESS_EVENT_ROLES)[number];
 
 export const ACCESS_EVENT_ROLE_LABELS: Readonly<Record<AccessEventRole, string>> = {
   OWNER: "Owner",
   ADMIN: "Admin",
   REVIEWER: "Reviewer",
+  CHECKIN: "Check-in",
 };
 
 /** One identity-provider account, reduced to what this page shows. */

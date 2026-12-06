@@ -650,12 +650,19 @@ test("allowlist keeps the required names and the real project gates", () => {
     "requireRole",
     "requireEventMemberAction",
     "requireCheckinOrAdmin",
+    "requireEventCheckinAccess",
     "requireAdminOrDemoEvent",
     "requireOrganizerEventAccess",
   ]) {
     assert.equal(names.has(required), true, required);
   }
-  for (const forbidden of ["requireAdminApi", "getCurrentUser", "resolveCurrentIdentity"]) {
+  for (const forbidden of [
+    "requireAdminApi",
+    "requireCheckinOrAdminApi",
+    "requireEventCheckinAccessApi",
+    "getCurrentUser",
+    "resolveCurrentIdentity",
+  ]) {
     assert.equal(names.has(forbidden), false, forbidden);
   }
 });

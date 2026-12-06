@@ -40,8 +40,8 @@ export type OrganizerSuccessInput = {
 
 /**
  * Build organizer event readiness checklist from Event counters.
- * "Check-in staffed" via EventMember is omitted — roles are OWNER/ADMIN/REVIEWER
- * only; we use has_checkins (any check-in activity) as the during signal.
+ * "Check-in staffed" via EventMember is omitted. CHECKIN exists for the kiosk;
+ * this checklist still uses has_checkins (any check-in activity) as the during signal.
  */
 export function buildOrganizerSuccessChecklist(
   input: OrganizerSuccessInput

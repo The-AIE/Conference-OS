@@ -206,6 +206,23 @@ export async function GET() {
     ]);
   });
 
+  it("fails when a public inventory entry calls requireEventCheckinAccessApi", () => {
+    const path = "src/app/api/planted-public-event-checkin/route.ts";
+    const source = `
+export async function POST() {
+  return requireEventCheckinAccessApi("event_1");
+}
+`;
+    expect(
+      collectInventoryViolations({ [path]: "public" }, { [path]: source })
+    ).toEqual([
+      {
+        path,
+        reason: "classified public but calls requireEventCheckinAccessApi(",
+      },
+    ]);
+  });
+
   it("fails when a public inventory entry calls requireCheckinOrAdminApi", () => {
     const path = "src/app/api/planted-public-checkin-guard/route.ts";
     const source = `

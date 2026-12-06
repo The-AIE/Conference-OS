@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  requireCheckinOrAdmin: vi.fn(),
+  requireEventCheckinAccess: vi.fn(),
   findMany: vi.fn(),
   findFirst: vi.fn(),
   updateMany: vi.fn(),
@@ -22,8 +22,8 @@ const mocks = vi.hoisted(() => ({
   reconcileCheckInScan: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({
-  requireCheckinOrAdmin: mocks.requireCheckinOrAdmin,
+vi.mock('@/lib/checkin-access', () => ({
+  requireEventCheckinAccess: mocks.requireEventCheckinAccess,
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -133,12 +133,12 @@ describe('organizer check-in wrapper source (#363)', () => {
     'utf8',
   );
 
-  it('each wrapper first await is requireCheckinOrAdmin()', () => {
+  it('each wrapper first await is requireEventCheckinAccess(eventId)', () => {
     const fns = exportedFunctionBodies(source);
     expect(fns.map((fn) => fn.name)).toEqual([...WRAPPER_NAMES]);
     for (const fn of fns) {
       const statement = firstAwaitStatement(functionBody(fn.body)).trim();
-      expect(statement, fn.name).toBe('await requireCheckinOrAdmin()');
+      expect(statement, fn.name).toBe('await requireEventCheckinAccess(eventId)');
     }
   });
 
@@ -149,7 +149,7 @@ describe('organizer check-in wrapper source (#363)', () => {
     expect(fns.map((fn) => fn.name)).toEqual([...WRAPPER_NAMES]);
     for (const fn of fns) {
       const statement = firstAwaitStatement(functionBody(fn.body)).trim();
-      expect(statement, fn.name).toBe('await requireCheckinOrAdmin()');
+      expect(statement, fn.name).toBe('await requireEventCheckinAccess(eventId)');
     }
   });
 });
@@ -157,7 +157,10 @@ describe('organizer check-in wrapper source (#363)', () => {
 describe('organizer check-in wrapper runtime (#363)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireCheckinOrAdmin.mockResolvedValue('user_checkin');
+    mocks.requireEventCheckinAccess.mockResolvedValue({
+      audience: 'organizer',
+      userId: 'user_checkin',
+    });
     mocks.findMany.mockResolvedValue([REGISTRATION]);
     mocks.findFirst.mockResolvedValue(REGISTRATION);
     mocks.updateMany.mockResolvedValue({ count: 1 });
@@ -181,11 +184,12 @@ describe('organizer check-in wrapper runtime (#363)', () => {
     async (_name, call, data) => {
       await call();
 
-      expect(mocks.requireCheckinOrAdmin).toHaveBeenCalledTimes(2);
-      expect(mocks.requireCheckinOrAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mocks.requireEventCheckinAccess).toHaveBeenCalledTimes(2);
+      expect(mocks.requireEventCheckinAccess).toHaveBeenCalledWith('event_1');
+      expect(mocks.requireEventCheckinAccess.mock.invocationCallOrder[0]).toBeLessThan(
         data.mock.invocationCallOrder[0]!,
       );
-      expect(mocks.requireCheckinOrAdmin.mock.invocationCallOrder[1]).toBeLessThan(
+      expect(mocks.requireEventCheckinAccess.mock.invocationCallOrder[1]).toBeLessThan(
         data.mock.invocationCallOrder[0]!,
       );
     },
@@ -194,10 +198,11 @@ describe('organizer check-in wrapper runtime (#363)', () => {
   it('getCheckInStats guards before either registration count', async () => {
     await getCheckInStats('event_1');
 
-    expect(mocks.requireCheckinOrAdmin).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventCheckinAccess).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventCheckinAccess).toHaveBeenCalledWith('event_1');
     expect(mocks.count).toHaveBeenCalledTimes(2);
     for (const order of mocks.count.mock.invocationCallOrder) {
-      expect(mocks.requireCheckinOrAdmin.mock.invocationCallOrder[1]).toBeLessThan(
+      expect(mocks.requireEventCheckinAccess.mock.invocationCallOrder[1]).toBeLessThan(
         order,
       );
     }
@@ -206,8 +211,9 @@ describe('organizer check-in wrapper runtime (#363)', () => {
   it('undoCheckIn guards before the registration read and the status write', async () => {
     await undoCheckIn('event_1', 'reg_1');
 
-    expect(mocks.requireCheckinOrAdmin).toHaveBeenCalledTimes(2);
-    expect(mocks.requireCheckinOrAdmin.mock.invocationCallOrder[1]).toBeLessThan(
+    expect(mocks.requireEventCheckinAccess).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventCheckinAccess).toHaveBeenCalledWith('event_1');
+    expect(mocks.requireEventCheckinAccess.mock.invocationCallOrder[1]).toBeLessThan(
       mocks.findFirst.mock.invocationCallOrder[0]!,
     );
     expect(mocks.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
@@ -222,7 +228,7 @@ describe('organizer check-in wrapper runtime (#363)', () => {
     ['getCheckInStats', () => getCheckInStats('event_1')],
     ['lookupByQrCode', () => lookupByQrCode('event_1', 'qr-1')],
   ] as const)('%s refuses a non-checkin caller before any data call', async (_name, call) => {
-    mocks.requireCheckinOrAdmin.mockRejectedValue(new Error('unauthorized'));
+    mocks.requireEventCheckinAccess.mockRejectedValue(new Error('unauthorized'));
 
     await expect(call()).rejects.toThrow(/unauthorized/);
     expect(mocks.findMany).not.toHaveBeenCalled();
@@ -236,7 +242,10 @@ describe('organizer check-in wrapper runtime (#363)', () => {
 describe('check-in staff actions used by checkin-app.tsx (#363)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireCheckinOrAdmin.mockResolvedValue('user_checkin');
+    mocks.requireEventCheckinAccess.mockResolvedValue({
+      audience: 'organizer',
+      userId: 'user_checkin',
+    });
     mocks.findMany.mockResolvedValue([REGISTRATION]);
     mocks.findFirst.mockResolvedValue(REGISTRATION);
     mocks.updateMany.mockResolvedValue({ count: 1 });
@@ -256,19 +265,38 @@ describe('check-in staff actions used by checkin-app.tsx (#363)', () => {
       () => mocks.reconcileCheckInScan,
     ],
   ] as const)(
-    '%s resolves requireCheckinOrAdmin before its data call',
+    '%s resolves requireEventCheckinAccess before its data call',
     async (_name, call, data) => {
       await call();
       const boundary = data();
-      expect(mocks.requireCheckinOrAdmin).toHaveBeenCalledTimes(1);
-      expect(mocks.requireCheckinOrAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mocks.requireEventCheckinAccess).toHaveBeenCalledTimes(1);
+      expect(mocks.requireEventCheckinAccess).toHaveBeenCalledWith('event_1');
+      expect(mocks.requireEventCheckinAccess.mock.invocationCallOrder[0]).toBeLessThan(
         boundary.mock.invocationCallOrder[0]!,
       );
     },
   );
 
+  it('CHECKIN name search omits email and qrCode', async () => {
+    mocks.requireEventCheckinAccess.mockResolvedValue({
+      audience: 'checkin',
+      userId: 'user_door',
+    });
+
+    const results = await searchAttendeesStaff('event_1', 'ada');
+
+    expect(results).toEqual([
+      expect.objectContaining({
+        id: 'reg_1',
+        firstName: 'Ada',
+        email: null,
+        qrCode: null,
+      }),
+    ]);
+  });
+
   it('getCheckInStats and undoCheckIn refuse before registration queries', async () => {
-    mocks.requireCheckinOrAdmin.mockRejectedValue(new Error('unauthorized'));
+    mocks.requireEventCheckinAccess.mockRejectedValue(new Error('unauthorized'));
 
     await expect(getCheckInStatsStaff('event_1')).rejects.toThrow(/unauthorized/);
     await expect(undoCheckInStaff('event_1', 'reg_1')).rejects.toThrow(/unauthorized/);

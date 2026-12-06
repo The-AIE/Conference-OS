@@ -72,6 +72,7 @@ const ROLE_RANK: Record<EventMemberRole, number> = {
   OWNER: 3,
   ADMIN: 2,
   REVIEWER: 1,
+  CHECKIN: 0,
 };
 
 export function pickHighestEventMemberRole(
@@ -294,6 +295,10 @@ export async function requireEventWorkspaceAccess(
       const role = memberAccess.eventMemberRole;
       const reviewerOnly = role === "REVIEWER";
 
+      if (role === "CHECKIN") {
+        redirect("/checkin");
+      }
+
       if (reviewerOnly) {
         const path = pathname ?? "";
         // When pathname is unknown (layout without headers path), allow shell
@@ -475,7 +480,7 @@ export async function upsertEventMemberReviewer(params: {
   });
 
   if (existing) {
-    // Never demote OWNER/ADMIN. Reactivate REVIEWER (or leave elevated roles).
+    // Never demote OWNER/ADMIN/CHECKIN. Reactivate REVIEWER (or leave other roles).
     const data: {
       status: string;
       userId?: string | null;

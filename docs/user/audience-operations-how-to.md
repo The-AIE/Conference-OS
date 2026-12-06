@@ -125,7 +125,8 @@ people are included.
 
 1. Before doors open, confirm the event, timezone, date, venue, staff roles,
    badge workflow, and escalation owner.
-2. Open **Audience → Check-in** or give narrow-role staff `/checkin` access.
+2. Open **Audience → Check-in**, or assign staff the Check-in role on this
+   event so `/checkin` lists only that event.
 3. Test QR scanning and manual lookup with an approved record.
 4. At the desk, match the attendee to the event and registration, read the
    current status, then confirm check-in once.

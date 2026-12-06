@@ -69,7 +69,7 @@ redirected to `/reviewer` (fail-closed). Nav for that access mode shows CFP only
 - Multi-tenant Organization isolation (#4)
 - Magic-link invite transport
 - COI recusal
-- Full CHECKIN_STAFF kiosk role
+- Full CHECKIN_STAFF kiosk role (added later as `EventMember` `CHECKIN`, #531)
 - MCP `reviewer` capability on API keys
 - Mass rewrite of every `requireAdmin` call site to EventMember OWNER/ADMIN
   (OWNER/ADMIN matrix is ready; global Clerk admin remains the production

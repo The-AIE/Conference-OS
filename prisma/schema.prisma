@@ -4018,15 +4018,17 @@ model AdminClaim {
   @@index([claimedByClerkId])
 }
 
-/// #446: event-scoped membership spine (OWNER | ADMIN | REVIEWER).
+/// #446: event-scoped membership spine (OWNER | ADMIN | REVIEWER | CHECKIN).
 /// Dual-model with CfpReviewer: EventMember is the generic role ACL;
 /// CfpReviewer remains the CFP scoring assignment + invite lifecycle (#360).
 /// OWNER/ADMIN include reviewer capability; pure REVIEWER is CFP-only.
+/// CHECKIN (#531) is onsite check-in for that event only, with no organizer access.
 /// userId is Clerk user id (nullable until the member signs in). Additive.
 enum EventMemberRole {
   OWNER
   ADMIN
   REVIEWER
+  CHECKIN
 }
 
 model EventMember {

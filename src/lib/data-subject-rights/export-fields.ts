@@ -198,7 +198,7 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
     id: "handle", email: "email?", userAgent: { kind: "text?", authored: "other", reason: OTHER_REASON }, createdAt: "date", updatedAt: "date",
   },
   EventMember: {
-    id: "handle", email: "email", role: { values: ["OWNER", "ADMIN", "REVIEWER"] }, status: { kind: "text", authored: "other", reason: OTHER_REASON }, createdAt: "date", updatedAt: "date",
+    id: "handle", email: "email", role: { values: ["OWNER", "ADMIN", "REVIEWER", "CHECKIN"] }, status: { kind: "text", authored: "other", reason: OTHER_REASON }, createdAt: "date", updatedAt: "date",
   },
   CeProgramRole: {
     id: "handle", role: { values: ["PROGRAM_ADMIN", "CONTENT_REVIEWER", "EVENT_MONITOR", "PRIVACY_OWNER"] }, email: "email", name: { kind: "text?", authored: "identity", reason: IDENTITY_REASON }, createdAt: "date", updatedAt: "date",

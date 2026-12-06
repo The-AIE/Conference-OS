@@ -10,7 +10,7 @@
  * reliably expose server actions through re-export syntax.
  */
 
-import { requireCheckinOrAdmin } from '@/lib/auth';
+import { requireEventCheckinAccess } from '@/lib/checkin-access';
 import {
   searchAttendees as searchAttendeesImpl,
   checkInAttendee as checkInAttendeeImpl,
@@ -27,7 +27,7 @@ export async function searchAttendees(
   eventId: string,
   query: string
 ): Promise<SearchResult[]> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
   return searchAttendeesImpl(eventId, query);
 }
 
@@ -35,7 +35,7 @@ export async function checkInAttendee(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
   return checkInAttendeeImpl(eventId, registrationId);
 }
 
@@ -43,12 +43,12 @@ export async function undoCheckIn(
   eventId: string,
   registrationId: string
 ): Promise<void> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
   return undoCheckInImpl(eventId, registrationId);
 }
 
 export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
   return getCheckInStatsImpl(eventId);
 }
 
@@ -56,6 +56,6 @@ export async function lookupByQrCode(
   eventId: string,
   qrCode: string
 ): Promise<SearchResult | null> {
-  await requireCheckinOrAdmin();
+  await requireEventCheckinAccess(eventId);
   return lookupByQrCodeImpl(eventId, qrCode);
 }

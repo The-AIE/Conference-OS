@@ -9,8 +9,9 @@ import { MAX_CHECK_IN_BATCH_SIZE } from '@/lib/checkin-contract';
 const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   registrationCount: vi.fn(),
+  memberFindMany: vi.fn(),
   validateApiKey: vi.fn(),
-  requireCheckinOrAdminApi: vi.fn(),
+  resolveCurrentIdentity: vi.fn(),
   reconcileBatch: vi.fn(),
   reconcileSingle: vi.fn(),
 }));
@@ -19,13 +20,17 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
     registration: { count: mocks.registrationCount },
+    eventMember: { findMany: mocks.memberFindMany, update: vi.fn() },
   },
 }));
 vi.mock('@/lib/api-auth', () => ({
   validateApiKey: mocks.validateApiKey,
 }));
 vi.mock('@/lib/auth', () => ({
-  requireCheckinOrAdminApi: mocks.requireCheckinOrAdminApi,
+  resolveCurrentIdentity: mocks.resolveCurrentIdentity,
+  isIdentityProviderConfigured: () => true,
+  redirectFailClosed: vi.fn(),
+  requireCheckinAdminOrDemoSession: vi.fn(),
 }));
 vi.mock('@/lib/checkin-reconciliation', () => ({
   reconcileCheckInBatch: mocks.reconcileBatch,
@@ -59,7 +64,20 @@ describe('check-in batch API authentication', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.eventFindUnique.mockResolvedValue({ id: 'event-1' });
-    mocks.requireCheckinOrAdminApi.mockResolvedValue(null);
+    mocks.memberFindMany.mockResolvedValue([]);
+    mocks.resolveCurrentIdentity.mockResolvedValue({
+      status: 'ok',
+      subject: 'user_admin',
+      actor: {
+        id: 'user_admin',
+        email: 'admin@example.com',
+        verifiedEmails: ['admin@example.com'],
+        firstName: null,
+        lastName: null,
+        imageUrl: null,
+        role: 'admin',
+      },
+    });
     mocks.reconcileBatch.mockResolvedValue([
       {
         clientScanId: 'scan-1',
@@ -75,7 +93,7 @@ describe('check-in batch API authentication', () => {
 
     expect(response.status).toBe(200);
     expect(body.data.summary).toEqual({ checkedIn: 1, duplicates: 0, conflicts: 0 });
-    expect(mocks.requireCheckinOrAdminApi).toHaveBeenCalledOnce();
+    expect(mocks.resolveCurrentIdentity).toHaveBeenCalledOnce();
     expect(mocks.validateApiKey).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).toHaveBeenCalledWith('event-1', expect.any(Array));
   });
@@ -86,7 +104,7 @@ describe('check-in batch API authentication', () => {
     );
 
     expect(response.status).toBe(403);
-    expect(mocks.requireCheckinOrAdminApi).not.toHaveBeenCalled();
+    expect(mocks.resolveCurrentIdentity).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).not.toHaveBeenCalled();
   });
 
@@ -103,7 +121,7 @@ describe('check-in batch API authentication', () => {
       expect.any(NextRequest),
       'checkin:write'
     );
-    expect(mocks.requireCheckinOrAdminApi).not.toHaveBeenCalled();
+    expect(mocks.resolveCurrentIdentity).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).not.toHaveBeenCalled();
   });
 
@@ -132,8 +150,66 @@ describe('check-in batch API authentication', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mocks.requireCheckinOrAdminApi).not.toHaveBeenCalled();
+    expect(mocks.resolveCurrentIdentity).not.toHaveBeenCalled();
     expect(mocks.reconcileBatch).toHaveBeenCalledOnce();
+  });
+
+  it('denies an install-wide checkin role with no membership on this event', async () => {
+    mocks.resolveCurrentIdentity.mockResolvedValue({
+      status: 'ok',
+      subject: 'user_door',
+      actor: {
+        id: 'user_door',
+        email: 'door@example.com',
+        verifiedEmails: ['door@example.com'],
+        firstName: null,
+        lastName: null,
+        imageUrl: null,
+        role: 'checkin',
+      },
+    });
+    mocks.memberFindMany.mockResolvedValue([]);
+
+    const response = await post(batchRequest());
+
+    expect(response.status).toBe(403);
+    expect(mocks.reconcileBatch).not.toHaveBeenCalled();
+    expect(mocks.memberFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ eventId: 'event-1', status: 'ACTIVE' }),
+      }),
+    );
+  });
+
+  it('allows a CHECKIN membership on this event and ignores a different event', async () => {
+    mocks.resolveCurrentIdentity.mockResolvedValue({
+      status: 'ok',
+      subject: 'user_door',
+      actor: {
+        id: 'user_door',
+        email: 'door@example.com',
+        verifiedEmails: ['door@example.com'],
+        firstName: null,
+        lastName: null,
+        imageUrl: null,
+        role: 'checkin',
+      },
+    });
+    mocks.memberFindMany.mockImplementation(async (query: { where: { eventId: string } }) =>
+      query.where.eventId === 'event-1'
+        ? [{ id: 'em_1', role: 'CHECKIN', status: 'ACTIVE', userId: 'user_door' }]
+        : [],
+    );
+
+    const response = await post(batchRequest());
+
+    expect(response.status).toBe(200);
+    expect(mocks.reconcileBatch).toHaveBeenCalledWith('event-1', expect.any(Array));
+    expect(mocks.memberFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ eventId: 'event-1' }),
+      }),
+    );
   });
 
   it('rejects oversized batches instead of partially applying them', async () => {
