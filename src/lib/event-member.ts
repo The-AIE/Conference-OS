@@ -24,6 +24,7 @@ import {
   isEventMemberRole,
   type AuthzAction,
 } from "@/lib/authz";
+import { membershipRowMatchesCaller } from "@/lib/checkin-event-role";
 import {
   filterOrganizerNavForWorkspaceAccess,
   isOrganizerNavReachableForEventMember,
@@ -142,53 +143,53 @@ export async function getEventMemberAccess(
     return null;
   }
 
-  const orFilters: Array<
-    { userId: string } | { email: { equals: string; mode: "insensitive" } }
-  > = [{ userId }];
-  if (verifiedEmail) {
-    orFilters.push({
-      email: { equals: verifiedEmail, mode: "insensitive" },
-    });
-  }
-
-  let member: {
+  let rows: Array<{
     id: string;
     role: EventMemberRole;
     userId: string | null;
     status: string;
-  } | null = null;
+    email: string;
+  }> = [];
 
   try {
-    member = await prisma.eventMember.findFirst({
-      where: {
-        eventId,
-        status: "ACTIVE",
-        OR: orFilters,
-      },
+    rows = await prisma.eventMember.findMany({
+      where: { eventId, status: "ACTIVE" },
       select: {
         id: true,
         role: true,
         userId: true,
         status: true,
+        email: true,
       },
     });
   } catch {
     return null;
   }
 
+  const matched = rows.filter((row) =>
+    membershipRowMatchesCaller(row, { userId, email: verifiedEmail }),
+  );
+  const bestRole = pickHighestEventMemberRole(matched.map((row) => row.role));
+  const member = bestRole ? matched.find((row) => row.role === bestRole) ?? null : null;
+
   if (!member) {
     return null;
   }
 
-  // Auto-link clerk userId on first authenticated match.
-  if (member.userId !== userId) {
-    try {
-      await prisma.eventMember.update({
-        where: { id: member.id },
-        data: { userId },
-      });
-    } catch {
-      // Non-fatal; grant this request.
+  // Link only an unclaimed row whose email literally matches. A stored user
+  // id that already belongs to this caller is left alone. A different user
+  // id is not overwritten.
+  if (member.userId == null && verifiedEmail && typeof member.email === "string") {
+    const storedEmail = normalizeEventMemberEmail(member.email);
+    if (storedEmail === verifiedEmail) {
+      try {
+        await prisma.eventMember.updateMany({
+          where: { id: member.id, status: "ACTIVE", userId: null },
+          data: { userId },
+        });
+      } catch {
+        // Non-fatal; grant this request.
+      }
     }
   }
 
@@ -465,8 +466,9 @@ export async function hasDemoPreviewViewAccess(eventId: string): Promise<boolean
 }
 
 /**
- * Upsert an ACTIVE EventMember row (used when inviting CFP reviewers).
- * Does not demote an existing OWNER/ADMIN to REVIEWER.
+ * Upsert an ACTIVE REVIEWER row (used when inviting CFP reviewers).
+ * Does not demote or reactivate OWNER, ADMIN, or CHECKIN. A removed
+ * check-in assignment stays removed.
  */
 export async function upsertEventMemberReviewer(params: {
   eventId: string;
@@ -482,19 +484,19 @@ export async function upsertEventMemberReviewer(params: {
   });
 
   if (existing) {
-    // Never demote OWNER/ADMIN/CHECKIN. Reactivate REVIEWER (or leave other roles).
+    if (existing.role !== "REVIEWER") {
+      return { id: existing.id };
+    }
     const data: {
       status: string;
       userId?: string | null;
       role?: EventMemberRole;
     } = {
       status: "ACTIVE",
+      role: "REVIEWER",
     };
     if (params.userId) {
       data.userId = params.userId;
-    }
-    if (existing.role === "REVIEWER") {
-      data.role = "REVIEWER";
     }
     await prisma.eventMember.update({
       where: { id: existing.id },

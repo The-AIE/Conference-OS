@@ -36,24 +36,36 @@ export type CheckinMemberRow = CheckinMembershipSnapshot & {
 };
 
 /**
+ * A stored Clerk user id is not enough when the row's email disagrees with
+ * the caller's verified address. That link can be left behind by an older
+ * pattern match. Literal email equality still matches an unlinked row.
+ */
+export function membershipRowMatchesCaller(
+  row: { userId: string | null; email: string },
+  caller: { userId: string; email: string | undefined },
+): boolean {
+  const normalized = normalizeEmailAddress(caller.email);
+  const stored = normalizeEmailAddress(row.email);
+  if (normalized && stored && stored === normalized) return true;
+  return row.userId === caller.userId && (!normalized || !stored || stored === normalized);
+}
+
+/**
  * Pick the caller's row with literal normalized email equality.
  * Prisma `equals` + `mode: "insensitive"` compiles to ILIKE, where `_` and
  * `%` in an address are wildcards. A REVIEWER row is never linked: writing
  * the caller's user id onto a role that cannot check in would make a later
- * user-id lookup succeed for the wrong grant.
+ * user-id lookup succeed for the wrong grant. An existing user id is not
+ * overwritten.
  */
 export function matchCheckinMembership(input: {
   userId: string;
   email: string | undefined;
   rows: readonly CheckinMemberRow[];
 }): { membership: CheckinMembershipSnapshot | null; linkMemberId: string | null } {
-  const normalized = normalizeEmailAddress(input.email);
-  const matched = input.rows.filter((row) => {
-    if (row.status !== "ACTIVE") return false;
-    if (row.userId === input.userId) return true;
-    const stored = normalizeEmailAddress(row.email);
-    return Boolean(normalized && stored && stored === normalized);
-  });
+  const matched = input.rows.filter(
+    (row) => row.status === "ACTIVE" && membershipRowMatchesCaller(row, input),
+  );
   const chosen =
     matched.find((row) => row.role === "OWNER" || row.role === "ADMIN") ??
     matched.find((row) => row.role === "CHECKIN") ??
@@ -62,9 +74,13 @@ export function matchCheckinMembership(input: {
   if (!chosen) return { membership: null, linkMemberId: null };
   const grants =
     chosen.role === "OWNER" || chosen.role === "ADMIN" || chosen.role === "CHECKIN";
+  const stored = normalizeEmailAddress(chosen.email);
+  const normalized = normalizeEmailAddress(input.email);
+  const emailMatches = Boolean(normalized && stored && stored === normalized);
   return {
     membership: { role: chosen.role, status: chosen.status },
-    linkMemberId: grants && chosen.userId !== input.userId ? chosen.id : null,
+    linkMemberId:
+      grants && emailMatches && chosen.userId == null ? chosen.id : null,
   };
 }
 

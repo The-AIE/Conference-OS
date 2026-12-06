@@ -16,6 +16,10 @@ const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
   getUserList: vi.fn(),
   eventMemberFindFirst: vi.fn(),
+  eventMemberFindMany: vi.fn(async (...args: unknown[]) => {
+    const row = await mocks.eventMemberFindFirst(...args);
+    return row ? [row] : [];
+  }),
   eventMemberUpdate: vi.fn(),
 }));
 
@@ -37,6 +41,7 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     eventMember: {
       findFirst: mocks.eventMemberFindFirst,
+      findMany: mocks.eventMemberFindMany,
       update: mocks.eventMemberUpdate,
     },
   },

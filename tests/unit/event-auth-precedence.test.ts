@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import{createRequire}from'node:module';import{NextRequest,NextResponse}from'next/server';import{afterEach,beforeEach,expect,it,vi}from'vitest';import{isProtectedRouteFallback}from'@/lib/middleware/routes';
-const mocks=vi.hoisted(()=>({embed:vi.fn(),gate:vi.fn(),domain:vi.fn(),event:vi.fn(),member:vi.fn(),authenticate:vi.fn(),user:vi.fn()}));vi.mock('@/lib/db',()=>({prisma:{embedConfig:{findUnique:mocks.embed},event:{findUnique:mocks.event},eventMember:{findFirst:mocks.member}}}));
+const mocks=vi.hoisted(()=>({embed:vi.fn(),gate:vi.fn(),domain:vi.fn(),event:vi.fn(),member:vi.fn(),authenticate:vi.fn(),user:vi.fn()}));vi.mock('@/lib/db',()=>({prisma:{embedConfig:{findUnique:mocks.embed},event:{findUnique:mocks.event},eventMember:{findMany:mocks.member}}}));
 vi.mock('@/lib/event-member',()=>({getEventMemberAccess:mocks.member}));vi.mock('@/lib/middleware/event-access',async(original)=>({...await original<typeof import('@/lib/middleware/event-access')>(),enforceEventAccess:mocks.gate}));
 vi.mock('@/lib/middleware/custom-domain',()=>({rewriteCustomDomainHost:mocks.domain}));vi.mock('@clerk/nextjs/server',()=>({clerkClient:async()=>({authenticateRequest:mocks.authenticate,users:{getUser:mocks.user}})}));
 import{clerkIdentityProvider}from'@/lib/identity/clerk';const{getEventMemberAccess}=await vi.importActual<typeof import('@/lib/event-member')>('@/lib/event-member');const require=createRequire(import.meta.url);const clerkPath=require.resolve('@clerk/nextjs/server');
@@ -35,10 +35,10 @@ vi.resetModules();const{default:middleware}=await import('@/middleware');const r
 expect(res.status).toBe(307);expect(res.headers.get('location')).toBe('https://identity.example/renew');expect(res.headers.get('set-cookie')).toBe(renewal.headers.get('set-cookie'));expect(mocks.event).not.toHaveBeenCalled();handshake=false;expect((await middleware(req)).status).toBe(401);
 mocks.member.mockResolvedValue({kind:'member',clerkUserId:'staff',eventMemberRole:'ADMIN'});expect((await middleware(req)).status).toBe(200);});beforeEach(()=>{
 for(const key of['CLERK_SECRET_KEY','NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'])vi.stubEnv(key,'configured');
-mocks.authenticate.mockResolvedValue({toAuth:()=>({userId:'staff'})});mocks.user.mockResolvedValue({id:'staff',publicMetadata:{role:'attendee'}});mocks.member.mockResolvedValue({id:'membership',userId:'staff',status:'ACTIVE',role:'ADMIN'});});
+mocks.authenticate.mockResolvedValue({toAuth:()=>({userId:'staff'})});mocks.user.mockResolvedValue({id:'staff',publicMetadata:{role:'attendee'}});mocks.member.mockResolvedValue([{id:'membership',userId:'staff',status:'ACTIVE',role:'ADMIN'}]);});
 it('authenticates request identity before event membership',async()=>{
 const req=new Request('https://conference.example/events/gated');const access=await getEventMemberAccess('event',()=>clerkIdentityProvider.resolveRequestActor!(req));expect(access).toMatchObject({kind:'member',clerkUserId:'staff',eventMemberRole:'ADMIN'});expect(mocks.authenticate).toHaveBeenCalledWith(req);
-expect(mocks.member.mock.calls.at(-1)?.[0].where).toEqual({eventId:'event',status:'ACTIVE',OR:[{userId:'staff'}]});mocks.member.mockResolvedValue(null);expect(await getEventMemberAccess('other-event',()=>clerkIdentityProvider.resolveRequestActor!(req))).toBeNull();});
+expect(mocks.member.mock.calls.at(-1)?.[0].where).toEqual({eventId:'event',status:'ACTIVE'});mocks.member.mockResolvedValue([]);expect(await getEventMemberAccess('other-event',()=>clerkIdentityProvider.resolveRequestActor!(req))).toBeNull();});
 it('rejects absent, forged, unavailable and mismatched identities',async()=>{
 const req=new Request('https://conference.example/events/gated',{headers:{'x-user-id':'staff'}});mocks.authenticate.mockResolvedValue({toAuth:()=>({userId:null})});expect(await clerkIdentityProvider.resolveRequestActor!(req)).toEqual({status:'unauthenticated'});
 mocks.authenticate.mockRejectedValue(new Error('unavailable'));expect(await clerkIdentityProvider.resolveRequestActor!(req)).toEqual({status:'transient_error'});mocks.authenticate.mockResolvedValue({toAuth:()=>({userId:'staff'})});mocks.user.mockResolvedValue({id:'different',publicMetadata:{role:'admin'}});

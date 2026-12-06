@@ -23,6 +23,7 @@ import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
 import {
   decideEventCheckinAccess,
   matchCheckinMembership,
+  membershipRowMatchesCaller,
   type CheckinAudience,
   type CheckinDecision,
   type CheckinMemberRow,
@@ -48,15 +49,33 @@ async function loadEventMembership(
     email,
     rows: rows as CheckinMemberRow[],
   });
-  if (selected.linkMemberId) {
-    try {
-      await prisma.eventMember.update({
-        where: { id: selected.linkMemberId },
-        data: { userId },
-      });
-    } catch {
-      // Non-fatal; this request still uses the matched row.
-    }
+  if (!selected.membership) return null;
+  const chosen = rows.find((row) => row.id === selected.linkMemberId) ??
+    rows.find(
+      (row) =>
+        row.role === selected.membership?.role &&
+        row.status === "ACTIVE" &&
+        membershipRowMatchesCaller(row, { userId, email }),
+    );
+  if (!chosen) return null;
+  try {
+    // Confirm the row is still the active grant we read. A removed row, a
+    // role change, or a user id already claimed by someone else does not
+    // match, so this request does not keep the stale role. Only an empty
+    // user id is filled in.
+    const confirmed = await prisma.eventMember.updateMany({
+      where: {
+        id: chosen.id,
+        eventId,
+        status: "ACTIVE",
+        role: chosen.role,
+        OR: [{ userId }, { userId: null }],
+      },
+      data: { userId },
+    });
+    if (confirmed.count !== 1) return null;
+  } catch {
+    return null;
   }
   return selected.membership;
 }
@@ -73,11 +92,11 @@ export async function listAssignedCheckinEventIds(
     },
     select: { eventId: true, userId: true, email: true },
   });
-  const ids = rows.flatMap((row) => {
-    if (row.userId === userId) return [row.eventId];
-    const stored = normalizeEmailAddress(row.email);
-    return normalized && stored === normalized ? [row.eventId] : [];
-  });
+  const ids = rows.flatMap((row) =>
+    membershipRowMatchesCaller(row, { userId, email: normalized ?? undefined })
+      ? [row.eventId]
+      : [],
+  );
   return [...new Set(ids)];
 }
 

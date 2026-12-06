@@ -27,6 +27,10 @@ const mocks = {
   currentUser: vi.fn(),
   getUserList: vi.fn(),
   findFirst: vi.fn(),
+  findMany: vi.fn(async (args: unknown) => {
+    const row = await mocks.findFirst(args);
+    return row ? [row] : [];
+  }),
   update: vi.fn(),
   findUnique: vi.fn(),
   create: vi.fn(),
@@ -57,6 +61,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     eventMember: {
       findFirst: mocks.findFirst,
+      findMany: mocks.findMany,
       update: mocks.update,
       findUnique: mocks.findUnique,
       create: mocks.create,
@@ -340,12 +345,60 @@ describe("getEventMemberAccess (#446)", () => {
       role: "ADMIN",
       userId: null,
       status: "ACTIVE",
+      email: "new@example.com",
     });
     const { getEventMemberAccess } = await freshMember();
     await getEventMemberAccess("event_1");
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "em_2" },
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "em_2", status: "ACTIVE", userId: null },
       data: { userId: "user_new" },
+    });
+  });
+
+  it("does not trust a stored user id whose email disagrees with the caller", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_poison" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_poison", "poison@example.com")
+    );
+    mocks.findFirst.mockResolvedValue({
+      id: "em_poison",
+      role: "OWNER",
+      userId: "user_poison",
+      status: "ACTIVE",
+      email: "other@example.com",
+    });
+    const { getEventMemberAccess } = await freshMember();
+    await expect(getEventMemberAccess("event_1")).resolves.toBeNull();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("prefers ADMIN on the current email over a CHECKIN row linked to an old email", async () => {
+    mocks.auth.mockResolvedValue({ userId: "user_lead" });
+    mocks.currentUser.mockResolvedValue(
+      verifiedUser("user_lead", "lead@example.com")
+    );
+    mocks.findMany.mockResolvedValueOnce([
+      {
+        id: "em_check",
+        role: "CHECKIN",
+        userId: "user_lead",
+        status: "ACTIVE",
+        email: "old@example.com",
+      },
+      {
+        id: "em_admin",
+        role: "ADMIN",
+        userId: null,
+        status: "ACTIVE",
+        email: "lead@example.com",
+      },
+    ]);
+    const { getEventMemberAccess } = await freshMember();
+    await expect(getEventMemberAccess("event_1")).resolves.toEqual({
+      kind: "member",
+      clerkUserId: "user_lead",
+      eventMemberRole: "ADMIN",
+      memberId: "em_admin",
     });
   });
 });
@@ -903,31 +956,41 @@ describe("upsert/softRemove EventMember REVIEWER bridge (#446)", () => {
     });
   });
 
-  it("does not demote CHECKIN when re-inviting as reviewer", async () => {
+  it("does not demote or reactivate CHECKIN when re-inviting as reviewer", async () => {
     mocks.findUnique.mockResolvedValue({ id: "em_c", role: "CHECKIN" });
-    mocks.update.mockResolvedValue({});
     const { upsertEventMemberReviewer } = await freshMember();
-    await upsertEventMemberReviewer({
-      eventId: "event_1",
-      email: "door@example.com",
-    });
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "em_c" },
-      data: { status: "ACTIVE" },
-    });
+    await expect(
+      upsertEventMemberReviewer({
+        eventId: "event_1",
+        email: "door@example.com",
+      }),
+    ).resolves.toEqual({ id: "em_c" });
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it("does not demote OWNER when re-inviting as reviewer", async () => {
+  it("does not demote or reactivate OWNER when re-inviting as reviewer", async () => {
     mocks.findUnique.mockResolvedValue({ id: "em_o", role: "OWNER" });
+    const { upsertEventMemberReviewer } = await freshMember();
+    await expect(
+      upsertEventMemberReviewer({
+        eventId: "event_1",
+        email: "own@example.com",
+      }),
+    ).resolves.toEqual({ id: "em_o" });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("reactivates a removed REVIEWER without changing the role", async () => {
+    mocks.findUnique.mockResolvedValue({ id: "em_r", role: "REVIEWER" });
     mocks.update.mockResolvedValue({});
     const { upsertEventMemberReviewer } = await freshMember();
     await upsertEventMemberReviewer({
       eventId: "event_1",
-      email: "own@example.com",
+      email: "rev@example.com",
     });
     expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: "em_o" },
-      data: { status: "ACTIVE" },
+      where: { id: "em_r" },
+      data: { status: "ACTIVE", role: "REVIEWER" },
     });
   });
 

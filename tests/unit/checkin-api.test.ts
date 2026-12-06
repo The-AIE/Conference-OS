@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   eventFindUnique: vi.fn(),
   registrationCount: vi.fn(),
   memberFindMany: vi.fn(),
+  memberUpdateMany: vi.fn(),
   validateApiKey: vi.fn(),
   resolveCurrentIdentity: vi.fn(),
   reconcileBatch: vi.fn(),
@@ -20,7 +21,10 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
     registration: { count: mocks.registrationCount },
-    eventMember: { findMany: mocks.memberFindMany, update: vi.fn() },
+    eventMember: {
+      findMany: mocks.memberFindMany,
+      updateMany: mocks.memberUpdateMany,
+    },
   },
 }));
 vi.mock('@/lib/api-auth', () => ({
@@ -65,6 +69,7 @@ describe('check-in batch API authentication', () => {
     vi.clearAllMocks();
     mocks.eventFindUnique.mockResolvedValue({ id: 'event-1' });
     mocks.memberFindMany.mockResolvedValue([]);
+    mocks.memberUpdateMany.mockResolvedValue({ count: 1 });
     mocks.resolveCurrentIdentity.mockResolvedValue({
       status: 'ok',
       subject: 'user_admin',

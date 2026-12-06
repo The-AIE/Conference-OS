@@ -19,6 +19,7 @@ import {
   checkinPickerEventIds,
   decideEventCheckinAccess,
   matchCheckinMembership,
+  membershipRowMatchesCaller,
   planInstallCheckinMigration,
   projectCheckinSearchHit,
   redactCheckinAttendeeEmail,
@@ -302,6 +303,22 @@ describe("check-in membership matching (#531)", () => {
         userId: "user_other",
         email: "a_b@example.com",
         rows: [{ ...door, email: "axb@example.com" }],
+      }).membership,
+    ).toBeNull();
+  });
+
+  it("ignores a stored user id when the verified email does not match", () => {
+    expect(
+      membershipRowMatchesCaller(
+        { userId: "user_door", email: "other@example.com" },
+        { userId: "user_door", email: "door@example.com" },
+      ),
+    ).toBe(false);
+    expect(
+      matchCheckinMembership({
+        userId: "user_door",
+        email: "door@example.com",
+        rows: [{ ...door, email: "other@example.com", userId: "user_door" }],
       }).membership,
     ).toBeNull();
   });

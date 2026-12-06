@@ -31,7 +31,12 @@ const mocks = {
 
 const memberMocks = {
   findFirst: vi.fn(),
+  findMany: vi.fn(async (...args: unknown[]) => {
+    const row = await memberMocks.findFirst(...args);
+    return row ? [row] : [];
+  }),
   update: vi.fn(),
+  updateMany: vi.fn(),
 };
 
 vi.mock('@clerk/nextjs/server', () => ({
@@ -50,7 +55,9 @@ vi.mock('@/lib/db', () => ({
     },
     eventMember: {
       findFirst: memberMocks.findFirst,
+      findMany: memberMocks.findMany,
       update: memberMocks.update,
+      updateMany: memberMocks.updateMany,
     },
   },
 }));
