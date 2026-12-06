@@ -54,7 +54,7 @@ If ticket options are unavailable, check the published sale dates or contact
 the organizer. Repeated refreshes do not create inventory, and a registration
 is not confirmed until ConferenceOS shows a successful result.
 
-Unpaid invoice and group orders reserve seats for up to 60 minutes. The invoice payment deadline does not extend that reservation. After the hold expires, ticket confirmation depends on availability; contact the organizer before paying an old invoice. Paid group seats remain reserved for invitees, subject to the claim deadline.
+Unpaid invoice and group orders reserve seats for up to 60 minutes. The invoice payment deadline does not extend that reservation, unless the organizer sends the invoice through Stripe: then seats stay reserved until 7 days after the due date on the Stripe invoice, and paying it confirms your registration automatically. After the hold expires, ticket confirmation depends on availability; contact the organizer before paying an old invoice. Paid group seats remain reserved for invitees, subject to the claim deadline.
 
 ## Verify contact details
 

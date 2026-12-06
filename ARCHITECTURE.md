@@ -114,6 +114,10 @@ types are applied by `handlePaymentLifecycleEvent` in
 is not in that set; the route handles it by calling
 `confirmPaidGroupOrder` or `confirmPaidRegistration` in the same file.
 `checkout.session.expired` is handled later in the same `POST`.
+Hosted ticket invoice events (`invoice.paid`, `invoice.voided`,
+`invoice.marked_uncollectible`) go to `handleStripeInvoiceEvent` in
+`src/lib/payments/stripe-invoice-webhook.ts`, which shares
+`settleTicketInvoiceInTransaction` with the organizer's **Mark paid** action.
 
 ## Background jobs
 

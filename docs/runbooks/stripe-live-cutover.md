@@ -56,6 +56,10 @@ Line numbers move. Re-read the file before citing one.
   refund/dispute state machine (#1293) and the reject-and-refund
   reconciliation path (#1583/#1584) documented in
   `docs/runbooks/stripe-payments.md`.
+- Routes hosted-invoice events (`isStripeInvoiceEventType`) into
+  `src/lib/payments/stripe-invoice-webhook.ts`, which settles a paid ticket
+  invoice, mirrors a void, and releases the seat hold of an uncollectible
+  invoice (#525).
 - Any event type not in the known set is rejected loudly, not silently
   ignored (`isKnownStripeWebhookEventType`) — invariant I6 in
   `registration-payment-state.ts`, "Unknown events are ignored loudly."
@@ -67,7 +71,8 @@ route file `src/app/api/webhooks/stripe/route.ts` maps to `/api/webhooks/stripe`
 under Next's App Router. Use the install's own origin, not a sample host.
 
 **Event types to subscribe, exactly this list** — the full known-type set is
-the union of two arrays, both in `src/lib/registration-payment-state.ts`:
+the union of three arrays: the first two in `src/lib/registration-payment-state.ts`,
+the third in `src/lib/payments/stripe-invoice-settlement.ts`:
 
 Checkout lifecycle (`CHECKOUT_STRIPE_EVENT_TYPES`, re-read 2026-10-12):
 - `checkout.session.completed`
@@ -81,6 +86,11 @@ Payment lifecycle / external refunds & disputes (`PAYMENT_LIFECYCLE_EVENT_TYPES`
 - `refund.failed`
 - `charge.dispute.created`
 - `charge.dispute.closed`
+
+Hosted ticket invoices (`STRIPE_INVOICE_EVENT_TYPES`, #525):
+- `invoice.paid`
+- `invoice.voided`
+- `invoice.marked_uncollectible`
 
 Subscribing to a type outside this list is harmless (rejected loudly per I6
 above) but pointless. Subscribing to fewer than this list silently reintroduces
