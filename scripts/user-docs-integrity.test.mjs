@@ -242,7 +242,7 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "Production baseline is PostgreSQL 16; PostgreSQL 15+ is supported only for local development.",
     "only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution.",
     "Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.",
-    'DATABASE_URL="$LOCAL_DATABASE_URL" npm run seed:demo',
+    'CONFERENCEOS_DATABASE_IDENTIFIERS="$(tr -d \'\\n\' < config/database-identifiers.example.json)" DATABASE_URL="$LOCAL_DATABASE_URL" npm run seed:demo',
     "The normal stamp path requires no rows in the counted event, registration, ticket-order, virtual-registration, or CRM-contact tables; use it while the disposable database is new and empty.",
     "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable",
     "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --status",
@@ -506,6 +506,16 @@ test("the local rehearsal authenticates from initialization onward", async () =>
   );
   assert.match(
     guide,
+    /printf '127\.0\.0\.1:55432:postgres:conference_os:%s\\n'[^\n]*\n\s*printf '127\.0\.0\.1:55432:conference_os_local:conference_os:%s\\n'/,
+    "the password file must authenticate both maintenance and target databases narrowly",
+  );
+  assert.match(
+    guide,
+    /pg_ctl[^\n]*-o "-h 127\.0\.0\.1 -p 55432 -k \\\"\$LOCAL_PG_DIR\\\"" start/,
+    "the unprivileged cluster must place its socket in the private local directory",
+  );
+  assert.match(
+    guide,
     /DATABASE_URL="postgresql:\/\/conference_os:LOCAL_DATABASE_PASSWORD@127\.0\.0\.1:55432\/conference_os_local"/,
     "the .env example must authenticate consistently with the local cluster",
   );
@@ -526,6 +536,11 @@ test("the upgrade proves the managed writer is inactive and its listener is abse
   )?.[1];
 
   assert.ok(shutdownProcedure, "the managed-service shutdown procedure must exist");
+  assert.match(
+    shutdownProcedure,
+    /systemctl --user stop conference-os \|\| \{[^}]*exit 1; \}[\s\S]*LoadState --value\)" = loaded/,
+    "the stop command must succeed and the named unit must be loaded",
+  );
   assert.match(
     shutdownProcedure,
     /systemctl --user show conference-os --property=ActiveState --value/,
@@ -560,13 +575,18 @@ test("the upgrade backup is one fail-closed identity and dump transaction", asyn
   assert.ok(backupProcedure, "the production backup procedure must exist");
   assert.match(
     backupProcedure,
+    /try \{[^\n]*new URL\(process\.env\.PRODUCTION_DATABASE_URL\)[^\n]*\} catch \{ process\.exit\(1\); \}/,
+    "malformed production URLs must fail without exposing the thrown input",
+  );
+  assert.match(
+    backupProcedure,
     /\{[\s\S]*PRODUCTION_DATABASE_URL[\s\S]*PRODUCTION_LIBPQ_URL[\s\S]*current_database\(\)[\s\S]*SOURCE_EVENT_COUNT="\$\(psql[\s\S]*test -n "\$SOURCE_EVENT_COUNT"[\s\S]*pg_dump -Fc[\s\S]*\} \|\| \{[\s\S]*rm -f -- "\$UPGRADE_BACKUP"[\s\S]*exit 1;[\s\S]*\}/,
     "identity, count, and dump must share one abort boundary that removes a partial archive",
   );
   assert.match(
     backupProcedure,
-    /JSON\.stringify\(target\(applicationUrl\)\) === JSON\.stringify\(target\(libpqUrl\)\)/,
-    "the protected and password-free URLs must select the same normalized target",
+    /pathname: url\.pathname[\s\S]*JSON\.stringify\(target\(applicationUrl\)\) === JSON\.stringify\(target\(libpqUrl\)\)/,
+    "the protected and password-free URLs must select the same exact target",
   );
   for (const component of ["protocol", "username", "hostname", "port", "pathname", "searchParams"]) {
     assert.ok(
@@ -583,5 +603,10 @@ test("the upgrade backup is one fail-closed identity and dump transaction", asyn
     backupProcedure,
     /^test[^\n]*current_database[\s\S]*^SOURCE_EVENT_COUNT=.*\n^test -n[\s\S]*^pg_dump/m,
     "backup prerequisites must not return to an unguarded interactive sequence",
+  );
+  assert.match(
+    guide,
+    /test "\$\(psql --dbname="\$RESTORE_LIBPQ_URL"[^\n]*current_database\(\);'\)" = 'conference_os_restore_test' \|\| \{[^}]*exit 1; \}/,
+    "restore identity query failure or mismatch must abort before pg_restore",
   );
 });
