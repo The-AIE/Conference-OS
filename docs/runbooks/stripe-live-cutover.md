@@ -121,8 +121,8 @@ in this file, git history, or an issue/PR comment.
 ### Webhook creation
 1. In the Stripe Dashboard (Live mode), create a webhook endpoint pointing at
    `https://<install-origin>/api/webhooks/stripe`.
-2. Subscribe exactly the nine event types listed in the previous section —
-   no more, no fewer.
+2. Subscribe every event type listed in the previous section, including the
+   three hosted-invoice events — no more, no fewer.
 3. Copy the webhook's **signing secret** (`whsec_<redacted>`) into
    `STRIPE_WEBHOOK_SECRET` on the same Vercel Production environment.
 
@@ -137,7 +137,11 @@ in this file, git history, or an issue/PR comment.
 3. Confirm the corresponding `Registration` row transitioned to `CONFIRMED`
    and an `AuditLog` entry exists with the Stripe event id (invariant I7,
    `registration-payment-state.ts:17`).
-4. Issue one owner-approved refund and confirm it reconciles locally
+4. If organizers will use **Send via Stripe**, confirm in the Stripe Dashboard
+   that the endpoint lists `invoice.paid`, `invoice.voided`, and
+   `invoice.marked_uncollectible`. Checkout verification does not exercise
+   them; without them a paid hosted invoice never confirms its tickets.
+5. Issue one owner-approved refund and confirm it reconciles locally
    (`docs/runbooks/stripe-payments.md`'s "Money-write ordering" section
    describes the expected sequence: Stripe call succeeds, then `AuditLog`,
    then status update, in one transaction).
@@ -155,6 +159,10 @@ Sales can be closed again without deleting any transaction history:
    rows are untouched by either action.
 3. Re-query `/api/status` and confirm `payments.status` reads
    `not_configured` again before considering rollback complete.
+4. Hosted invoices already sent through Stripe stay payable after rollback,
+   but ConferenceOS no longer settles or releases them. Before rolling back,
+   list open invoices in the Stripe Dashboard and either void them there
+   (while the webhook still delivers) or reconcile each one by hand afterwards.
 
 ## Confirm sales remain closed until go-live (agent-safe preparation item 4)
 
