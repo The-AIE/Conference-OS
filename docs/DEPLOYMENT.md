@@ -241,20 +241,19 @@ or change Production authentication, customer identities, or data.
 
 ## Configuring the demo install
 
-Configure the durable shop-window demo as a separate Vercel project. It is not the
-canonical Production project and it must not share the Preview/Development
-database.
+The live demo at `dev.conferenceos.io` is served by Vercel project
+`conference-os-vercel` from the `release` branch. The independent production
+install at `events.allthingsai.org` is served by `conference-os-ata`.
 
-- Project key: **`conference-os-demo`**. Resolve its team and project IDs
-  from `orgId` and `projectId` in the owner-maintained `.vercel/project.json`
-  for that project, verified against Vercel. Do not reconnect the deprecated
-  `conference-os` (puce) project.
-- Public origin: the demo project's Production `NEXT_PUBLIC_APP_URL`. Look up
-  its current aliases in Vercel → `conference-os-demo` → Settings → Domains.
+The `conference-os-demo` install-map entry and ignored-build marker below are
+historical/operator compatibility fixtures; they do not identify the Vercel
+project serving the current demo. Resolve team, project, and database values
+from their operator-managed sources and verify them against the provider. Do
+not reconnect the deprecated `conference-os` (puce) project.
 - Auth: Clerk development keys (`pk_test_` + matched `sk_test_`) only. Because
-  a separate Vercel project's stable alias is a Vercel Production target,
+  the demo's stable alias is a Vercel Production target,
   `ALLOW_CLERK_TEST_KEYS=1` is expected there. No live Clerk key is permitted
-  on this project. Configure payment providers separately for the intended non-contacting demo mode.
+  on the demo deployment. Configure payment providers separately for the intended non-contacting demo mode.
 
 ## Ignored-build consistency markers
 These commands are compatibility fixtures consumed by `scripts/ata-preview-rule.mjs`, not a live topology inventory. Vercel's ignored-build convention is exit 1 to build and exit 0 to skip.
@@ -302,23 +301,23 @@ not settled by this rule.
 
 ### Demo database lookups
 
-JSON paths below refer to `config/install-database-map.json`; read the resolved
-values, not these path strings. Verify current provider bindings independently.
+The `conference-os-demo` JSON paths below are historical/operator compatibility
+fixtures in `config/install-database-map.json`, not the resources serving the
+current demo. Read resolved values, not these path strings, and verify current
+provider bindings independently.
 
-| Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
+| Fixture scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
 |---|---|---|---|
 | Production | `conference-os-demo` | `installs["conference-os-demo"].neon.production.projectId` | `installs["conference-os-demo"].neon.production.endpointFingerprint` |
 | Preview | `conference-os-demo-staging` | `installs["conference-os-demo"].neon.preview.projectId` | Operator-managed; verify the current staging binding |
 
-Attach both resources only to `conference-os-demo`. Canonical `DATABASE_URL` is
-the **pooled** hostname (`…-pooler.…`). Verify that both targets remain separate
-from canonical Production (the value at
-  `installs["conference-os-vercel"].neon.production.endpointFingerprint` in
-  `config/install-database-map.json`) before operating on
-them. Do not change or disconnect anything on
-`conference-os-vercel` as part of demo refreshes.
+Do not treat these fixture rows as instructions to attach or change hosted
+resources. The current demo is served by `conference-os-vercel`, and the ATA
+production install is independently served by `conference-os-ata`. Canonical
+`DATABASE_URL` values use the **pooled** hostname (`…-pooler.…`). Resolve and
+verify the relevant operator-managed target before operating on it.
 
-`DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder must equal the
+The compatibility-fixture `DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder must equal the
 resolved value at `installs["conference-os-demo"].neon.production.endpointFingerprint`
 in `config/install-database-map.json` (fingerprint only — never the JSON path,
 an `@operator/` slot, or a connection string).
