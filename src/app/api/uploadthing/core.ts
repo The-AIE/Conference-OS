@@ -373,7 +373,7 @@ export const ourFileRouter = {
       const user = access ? null : await getCurrentUser();
       const partnerAccess =
         !access && kind === 'logo' && user
-          ? await authorizePartnerLogoUpload(event.id, user.id)
+          ? await authorizePartnerLogoUpload(event.id, user.id, user.email)
           : null;
       if (!access && !partnerAccess) {
         throw new UploadThingError('Unauthorized');

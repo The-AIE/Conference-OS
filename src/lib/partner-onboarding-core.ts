@@ -147,7 +147,7 @@ export function emailIsOnSponsorRecord(
   const want = normalizeContactEmail(email);
   if (!want) return false;
   const embedded = normalizeContactEmail(sponsor.contactEmail);
-  if (embedded && embedded === want) return true;
+  if (contacts.length === 0 && embedded && embedded === want) return true;
   return contacts.some((c) => normalizeContactEmail(c.email) === want);
 }
 

@@ -372,3 +372,16 @@ describe("partner-onboarding-server (#1222)", () => {
     expect(result.expiresAt.getTime()).toBe(expiresAtFrom(now).getTime());
   });
 });
+
+it.each(["wrong-user", "expired", "completed", "removed"])("redemption cannot reopen a %s grant", async (state) => {
+  const ctx = memoryPorts();
+  const issued = await issuePartnerOnboardingInviteWith(ctx.ports, { sponsorId: "spn_1", eventSponsorId: "es_1", email: "ada@partner.test", issuedByUserId: "organizer" });
+  expect(issued.ok).toBe(true);
+  const invite = ctx.invites[0];
+  Object.assign(invite, { status: "REDEEMED", clerkUserId: state === "wrong-user" ? "other" : "actor" });
+  if (state === "expired") invite.expiresAt = new Date(0);
+  if (state === "completed") invite.completedAt = now;
+  if (state === "removed") ctx.ports.findSponsor = async () => null;
+  expect(await redeemPartnerOnboardingInviteWith(ctx.ports, { inviteId: invite.id, sessionUserId: "actor", sessionEmail: invite.email, ticketPresented: false, role: "sponsor" })).toMatchObject({ ok: false });
+  expect(ctx.roles).toHaveLength(0);
+});

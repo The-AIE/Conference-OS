@@ -24,6 +24,8 @@ import {
 import {
   ALL_CONTACTS_INCLUDE,
   ensurePrimaryFromEmbedded,
+  revokeSponsorContactInvites,
+  normalizeContactEmail,
   primaryFromPartner,
   type OrgPartnerContactView,
 } from '@/lib/org-partner-contacts';
@@ -401,6 +403,9 @@ export async function updateCommunityPartner(
         notes,
       },
     });
+    if (normalizeContactEmail(eventSponsor.sponsor.contactEmail) !== normalizeContactEmail(contactEmail)) {
+      await revokeSponsorContactInvites(tx, eventSponsor.sponsorId, eventSponsor.sponsor.contactEmail);
+    }
     await tx.sponsor.update({
       where: { id: eventSponsor.sponsorId },
       data: {
@@ -441,6 +446,9 @@ export async function updateCommunityPartner(
       sponsorPrimary.name !== contactName ||
       sponsorPrimary.email !== contactEmail
     )) {
+      if (normalizeContactEmail(sponsorPrimary.email) !== normalizeContactEmail(contactEmail)) {
+        await revokeSponsorContactInvites(tx, eventSponsor.sponsorId, sponsorPrimary.email);
+      }
       await tx.orgPartnerContact.update({
         where: { id: sponsorPrimary.id },
         data: { name: contactName, email: contactEmail },
