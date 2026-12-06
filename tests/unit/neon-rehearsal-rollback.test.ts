@@ -3545,8 +3545,8 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
       const rehearsal = rehearsalJob();
       const del = caller.jobs?.["neon-cow-delete"];
       const pin = String(rehearsal.uses ?? "");
-      expect(pin).toMatch(
-        /^The-AIE\/conference-os\/\.github\/workflows\/neon-rehearsal-cow-v2\.yml@[0-9a-f]{40}$/,
+      expect(pin).toBe(
+        "The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@4045280c36ce1f080a55cf70aef9a1e39fabebc4",
       );
       expect(del?.uses).toBe(pin);
 
