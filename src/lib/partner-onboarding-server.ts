@@ -541,9 +541,10 @@ export function createPrismaPartnerOnboardingPorts(
             current.wizardStep === "complete" || !(current.expiresAt > now) ||
             current.sponsorId !== invite.sponsorId || current.email !== invite.email ||
             !emailIsOnSponsorRecord(current.email, current.sponsor, current.sponsor.contacts)) return false;
-        await tx.sponsor.updateMany({
-          where: { id: current.sponsorId, clerkUserId: null }, data: { clerkUserId },
+        const bound = await tx.sponsor.updateMany({
+          where: { id: current.sponsorId, OR: [{ clerkUserId: null }, { clerkUserId }] }, data: { clerkUserId },
         });
+        if (bound.count !== 1) throw new Error("Sponsor binding unavailable");
         await tx.partnerOnboardingInvite.update({
           where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId },
         });
