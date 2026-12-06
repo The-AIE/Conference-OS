@@ -4,7 +4,7 @@ ConferenceOS requires Node.js 22. Production baseline is PostgreSQL 16; PostgreS
 
 ## 1. Local PostgreSQL without administrator rights
 
-This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. It keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
+This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. Before creating any password or database state, run `initdb --version` and confirm that it reports PostgreSQL 16. On Debian/Ubuntu, server programs are commonly not on `PATH`; run `export PATH="/usr/lib/postgresql/16/bin:$PATH"` in that shell and then re-check with `initdb --version`. The rehearsal keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
 
 ### Trusted client addresses and reverse proxies
 
@@ -18,9 +18,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
    Keep this shell open for the remaining local steps. Never move the password-authenticated cluster into the repository or commit it.
 
-3. **Note:** If `initdb` is not found (common on Debian/Ubuntu, where server programs are not on `PATH`), run `export PATH="$(pg_config --bindir):$PATH"` and retry.
-
-   Generate a credential without displaying it, protect both password files before populating them, and require SCRAM authentication from initialization onward:
+3. Generate a credential without displaying it, protect both password files before populating them, and require SCRAM authentication from initialization onward:
 
    ```bash
    LOCAL_PG_PASSWORD_FILE="$LOCAL_PG_DIR/initdb-password"
@@ -44,7 +42,7 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
 6. `cp .env.example .env`
 
-7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Set `PGPASSFILE="ABSOLUTE_PATH_TO_LOCAL_PGPASSFILE"` to the protected file created in step 3 so every maintenance terminal can authenticate without putting the password in client arguments. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. For an account-free installation, blank the copied fictional values for `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, and `RESEND_API_KEY`. Do not display the password while transferring it, and never commit `.env`.
+7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Set `PGPASSFILE="ABSOLUTE_PATH_TO_LOCAL_PGPASSFILE"` to the protected file created in step 3 so every maintenance terminal can authenticate without putting the password in client arguments. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. Do not display the password while transferring it, and never commit `.env`.
 
 8. `unset DATABASE_URL && npx prisma migrate deploy`
 
@@ -126,7 +124,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    DATABASE_URL="$DATABASE_URL" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);' || exit 1
    npx prisma migrate deploy || exit 1
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
-   SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev
+   SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev -- --hostname 127.0.0.1
    ```
 
    Then run these checks from a second terminal in the same checkout:
@@ -144,6 +142,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
    test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
    ```
+
+   `/api/status` reports the running commit only when the server was started with the `SOURCE_COMMIT` shown in these upgrade steps; otherwise it reports the package version.
 
 5. Stop the upgraded development server with Ctrl-C, restore the dump into a separate local database, and start the application against that restore on port `3112`:
 
