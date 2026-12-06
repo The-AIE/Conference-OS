@@ -201,14 +201,28 @@ describe("version-matched help corpus", () => {
    test -x "$POSTGRES_BIN/initdb"
    test -x "$POSTGRES_BIN/pg_ctl"
    test -x "$POSTGRES_BIN/createdb"
-   export PGDATA="$PWD/.postgres-data"
+   LOCAL_POSTGRES_DIR="$(mktemp --directory --tmpdir conferenceos-postgres.XXXXXX)"
+   export LOCAL_POSTGRES_DIR
+   case "$LOCAL_POSTGRES_DIR/" in
+     "$PWD/"*) rmdir "$LOCAL_POSTGRES_DIR"; echo "Temporary directory is inside the checkout" >&2; exit 1 ;;
+   esac
+   touch "$LOCAL_POSTGRES_DIR/.conferenceos-local-cluster"
+   export PGDATA="$LOCAL_POSTGRES_DIR/data"
+   export PGSOCKET="$LOCAL_POSTGRES_DIR/socket"
+   mkdir --mode=700 "$PGSOCKET"
    export PGPORT=55432
    export PGUSER="$(id -un)"
    "$POSTGRES_BIN/initdb" --pgdata="$PGDATA" --auth-local=trust --auth-host=trust
-   "$POSTGRES_BIN/pg_ctl" --pgdata="$PGDATA" --log="$PGDATA/server.log" \\
-     --options="-p $PGPORT -h 127.0.0.1" start
+   "$POSTGRES_BIN/pg_ctl" --pgdata="$PGDATA" --log="$LOCAL_POSTGRES_DIR/server.log" \\
+     --options="-p $PGPORT -h 127.0.0.1 -k $PGSOCKET" start
    "$POSTGRES_BIN/createdb" --host=127.0.0.1 --port="$PGPORT" conferenceos
    export DATABASE_URL="postgresql://$PGUSER@127.0.0.1:$PGPORT/conferenceos"`);
+    expect(content).not.toContain(`export PGDATA="$PWD/.postgres-data"`);
+    expect(content).toContain(`test "$PGDATA" = "$LOCAL_POSTGRES_DIR/data"
+   test "$PGSOCKET" = "$LOCAL_POSTGRES_DIR/socket"
+   test -O "$LOCAL_POSTGRES_DIR"
+   test -f "$LOCAL_POSTGRES_DIR/.conferenceos-local-cluster"
+   rm -rf -- "$LOCAL_POSTGRES_DIR"`);
     expect(content).toContain(`unset DATABASE_URL DIRECT_URL
    npx prisma generate
    npx prisma migrate deploy`);
@@ -219,17 +233,40 @@ describe("version-matched help corpus", () => {
    npm run dev`);
     expect(content).toContain(`export LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 export LOCAL_REHEARSAL_NEXTAUTH_SECRET="$(openssl rand -base64 32)"`);
-    expect(content).toContain(`SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \\
+    expect(content).toContain(`npm ci
+DATABASE_URL="$RESTORE_DATABASE_URL" npx prisma migrate deploy
+export LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export LOCAL_REHEARSAL_NEXTAUTH_SECRET="$(openssl rand -base64 32)"
+DATABASE_URL="$RESTORE_DATABASE_URL" \\
+NEXT_PUBLIC_APP_URL='http://localhost:3112' \\
+SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \\
+NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \\
+  npm run build
+DATABASE_URL="$RESTORE_DATABASE_URL" \\
+NEXT_PUBLIC_APP_URL='http://localhost:3112' \\
+SECRETS_ENCRYPTION_KEY="$LOCAL_REHEARSAL_SECRETS_ENCRYPTION_KEY" \\
 NEXTAUTH_SECRET="$LOCAL_REHEARSAL_NEXTAUTH_SECRET" \\
 PORT=3112 npm start`);
     expect(content).toContain(`curl --fail --show-error --silent --output /dev/null \\
   http://localhost:3112/events/conferenceos-demo
 curl --fail --show-error --silent --output /dev/null \\
   http://localhost:3112/events/conferenceos-demo/schedule
-psql "$RESTORE_DATABASE_URL" --command='SELECT
+psql "$RESTORE_DATABASE_URL" --set=ON_ERROR_STOP=1 <<'SQL'
+SELECT
   (SELECT count(*) FROM "Event") AS events,
   (SELECT count(*) FROM "Session") AS sessions,
-  (SELECT count(*) FROM "TicketType") AS ticket_types;'`);
+  (SELECT count(*) FROM "TicketType") AS ticket_types,
+  ((SELECT count(*) FROM "Event") > 0
+    AND (SELECT count(*) FROM "Session") > 0
+    AND (SELECT count(*) FROM "TicketType") > 0) AS counts_ok
+\\gset proof_
+\\echo Event=:proof_events Session=:proof_sessions TicketType=:proof_ticket_types
+\\if :proof_counts_ok
+\\else
+  \\echo 'Account-free proof failed: every count must be positive.'
+  \\quit 1
+\\endif
+SQL`);
     expect(content).toContain(
       "Those two public routes plus nonzero counts for all three non-PII fixture tables\nare the complete account-free success proof.",
     );
@@ -238,15 +275,30 @@ psql "$RESTORE_DATABASE_URL" --command='SELECT
     );
     expect(content).toContain(`export SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 export NEXTAUTH_SECRET="$(openssl rand -base64 32)"
-npm run bootstrap`);
+env -i PATH="$PATH" \\
+  SECRETS_ENCRYPTION_KEY="$SECRETS_ENCRYPTION_KEY" \\
+  NEXTAUTH_SECRET="$NEXTAUTH_SECRET" \\
+  node --env-file=.env --import tsx scripts/bootstrap.ts`);
     expect(content).toContain(`curl --fail --show-error --silent --output /dev/null \\
   http://localhost:3111/events/conferenceos-demo
 curl --fail --show-error --silent --output /dev/null \\
   http://localhost:3111/events/conferenceos-demo/schedule
-psql "$DATABASE_URL" --command='SELECT
+psql "$DATABASE_URL" --set=ON_ERROR_STOP=1 <<'SQL'
+SELECT
   (SELECT count(*) FROM "Event") AS events,
   (SELECT count(*) FROM "Session") AS sessions,
-  (SELECT count(*) FROM "TicketType") AS ticket_types;'`);
+  (SELECT count(*) FROM "TicketType") AS ticket_types,
+  ((SELECT count(*) FROM "Event") > 0
+    AND (SELECT count(*) FROM "Session") > 0
+    AND (SELECT count(*) FROM "TicketType") > 0) AS counts_ok
+\\gset proof_
+\\echo Event=:proof_events Session=:proof_sessions TicketType=:proof_ticket_types
+\\if :proof_counts_ok
+\\else
+  \\echo 'Account-free proof failed: every count must be positive.'
+  \\quit 1
+\\endif
+SQL`);
     expect(content).toContain(
       "Both public routes must succeed and all three non-PII fixture counts must be\n   nonzero. That is the complete provider-free success criterion.",
     );

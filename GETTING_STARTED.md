@@ -186,13 +186,31 @@ env -i PATH="$PATH" node --env-file=.env --import tsx scripts/bootstrap.ts      
 env -i PATH="$PATH" node --env-file=.env --import tsx scripts/bootstrap.ts --prod # production rules
 ```
 
+For an account-free local production-mode rehearsal whose `.env` intentionally
+has no boot keys, inject newly generated throwaway keys while still loading all
+other required settings from `.env`:
+
+```bash
+env -i PATH="$PATH" \
+  SECRETS_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+  NEXTAUTH_SECRET="$(openssl rand -base64 32)" \
+  node --env-file=.env --import tsx scripts/bootstrap.ts
+```
+
+Those generated values are local-only validation inputs, not deployment keys.
+Do not use this form for `--prod`; validate a deployment with its real preserved
+production configuration.
+
 Do not source `.env` as shell code. The Unix-shell commands above start with a
 clean environment that preserves only `PATH`, then Node 22's dotenv parser
-loads every setting from `.env`. Thus an already-exported `DATABASE_URL`, app
-URL, or integration setting cannot outrank the file you just edited. At this
-head, `npm run bootstrap` instead validates the current process environment
-and does not load `.env` itself. The direct Node form runs the same TypeScript
-entry point; it does not depend on a concurrent loader change being merged.
+loads every setting from `.env`. Explicit variables on the local-rehearsal
+command take precedence over empty key values in that file; every other setting,
+including `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`, still comes from `.env`.
+Thus an already-exported database URL, app URL, or integration setting cannot
+outrank the file you just edited. At this head, `npm run bootstrap` instead
+validates the current process environment and does not load `.env` itself. The
+direct Node form runs the same TypeScript entry point; it does not depend on a
+concurrent loader change being merged.
 
 ### Required to boot (level `required`)
 
