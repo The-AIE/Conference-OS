@@ -12,6 +12,8 @@ import { ErrorBanner } from '@/components/ui/error-banner';
 import { addTeamMemberAction, removeTeamMemberAction } from '../actions';
 
 export interface TeamMemberRow {
+  /** The EventMember row id; Remove acts on exactly this row. */
+  id: string;
   email: string;
   role: 'OWNER' | 'ADMIN' | 'REVIEWER';
   userId: string | null;
@@ -58,7 +60,7 @@ export default function TeamManager({
     if (!window.confirm(`Remove ${member.email} from the team?`)) return;
     setError(null);
     startTransition(async () => {
-      const result = await removeTeamMemberAction(slug, eventId, member.email);
+      const result = await removeTeamMemberAction(slug, eventId, member.email, member.id);
       if (!result.success) {
         setError(result.error || 'Failed to remove team member');
         return;
@@ -157,7 +159,7 @@ export default function TeamManager({
           </thead>
           <tbody className="divide-y divide-gray-800">
             {members.map((member) => (
-              <tr key={member.email} className="hover:bg-gray-900/40">
+              <tr key={member.id} className="hover:bg-gray-900/40">
                 <td className="px-4 py-2 text-gray-200">{member.email}</td>
                 <td className="px-4 py-2 text-gray-300">{member.role}</td>
                 <td className="px-4 py-2 text-gray-400">
