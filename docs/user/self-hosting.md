@@ -151,7 +151,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
 
 ## 3. Upgrade a self-hosted install
 
-### Managed production upgrade discipline
+### Upgrade discipline
 
 The commands below use Bash and a Linux-specific `systemctl --user` service named `conference-os`; adapt the service-manager commands on other platforms. The unit must read a protected environment file outside the checkout. That file must retain the complete production `DATABASE_URL`, all configured keys, and the other runtime settings. Do not print or paste its contents into logs.
 
