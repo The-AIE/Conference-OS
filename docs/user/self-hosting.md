@@ -4,7 +4,7 @@ ConferenceOS requires Node.js 22. Production baseline is PostgreSQL 16; PostgreS
 
 ## 1. Local PostgreSQL without administrator rights
 
-This rehearsal requires PostgreSQL 16 client/server programs on `PATH` and a POSIX shell on Linux or macOS. It keeps the trust-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
+This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. It keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
 
 ### Trusted client addresses and reverse proxies
 
@@ -16,17 +16,33 @@ Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exa
 
 2. `LOCAL_PG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/conference-os-pg.XXXXXX")" && chmod 700 "$LOCAL_PG_DIR"`
 
-   Keep this shell open for the remaining local steps. Never move the trust-authenticated cluster into the repository or commit it.
+   Keep this shell open for the remaining local steps. Never move the password-authenticated cluster into the repository or commit it.
 
-3. `initdb -D "$LOCAL_PG_DIR/data" -A trust`
+3. Generate a credential without displaying it, protect both password files before populating them, and require SCRAM authentication from initialization onward:
+
+   ```bash
+   LOCAL_PG_PASSWORD_FILE="$LOCAL_PG_DIR/initdb-password"
+   LOCAL_PGPASSFILE="$LOCAL_PG_DIR/pgpass"
+   install -m 600 /dev/null "$LOCAL_PG_PASSWORD_FILE"
+   install -m 600 /dev/null "$LOCAL_PGPASSFILE"
+   LOCAL_PG_PASSWORD="$(openssl rand -hex 32)"
+   printf '%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PG_PASSWORD_FILE"
+   printf '127.0.0.1:55432:conference_os_local:conference_os:%s\n' "$LOCAL_PG_PASSWORD" > "$LOCAL_PGPASSFILE"
+   initdb -D "$LOCAL_PG_DIR/data" -A scram-sha-256 --pwfile="$LOCAL_PG_PASSWORD_FILE" --username=conference_os
+   export PGPASSFILE="$LOCAL_PGPASSFILE"
+   LOCAL_DATABASE_URL="postgresql://conference_os:${LOCAL_PG_PASSWORD}@127.0.0.1:55432/conference_os_local"
+   unset LOCAL_PG_PASSWORD
+   ```
+
+   The random hexadecimal password is carried only in private files and shell state. It is not placed in a client argument, command output, log, or tracked file.
 
 4. `pg_ctl -D "$LOCAL_PG_DIR/data" -l "$LOCAL_PG_DIR/postgres.log" -o "-h 127.0.0.1 -p 55432" start`
 
-5. `createdb -h 127.0.0.1 -p 55432 conference_os_local`
+5. `createdb -h 127.0.0.1 -p 55432 --username=conference_os conference_os_local`
 
 6. `cp .env.example .env`
 
-7. Edit `.env` and set `DATABASE_URL="postgresql://127.0.0.1:55432/conference_os_local"`, `NEXT_PUBLIC_APP_URL`, and the other required settings from `.env.example`.
+7. Edit `.env` and set `DATABASE_URL="postgresql://conference_os:LOCAL_DATABASE_PASSWORD@127.0.0.1:55432/conference_os_local"`, replacing `LOCAL_DATABASE_PASSWORD` with the value in the protected `LOCAL_PG_PASSWORD_FILE`. Also set `NEXT_PUBLIC_APP_URL` and the other required settings from `.env.example`. Do not display the password while transferring it, and never commit `.env`.
 
 8. `unset DATABASE_URL && npx prisma migrate deploy`
 
@@ -57,15 +73,15 @@ Use the existing-data path only for a fixture database you have verified is disp
 
    Stamping refuses protected or known production hosts, `VERCEL_ENV=production`, and ambiguous connection targets; a stamp cannot override those refusals.
 
-5. `DATABASE_URL='postgresql://127.0.0.1:55432/conference_os_local' npm run seed:demo`
+5. `DATABASE_URL="$LOCAL_DATABASE_URL" npm run seed:demo`
 
-   The demo seeder receives the exact loopback rehearsal URL and populates only its fictional `conferenceos-demo` event; it does not create a Clerk administrator. A remote disposable database must first satisfy the stamping rules in [Deployment](../DEPLOYMENT.md#production-refuses-disposable-databases-295); never stamp or seed production.
+   The demo seeder receives the authenticated loopback rehearsal URL from shell state and populates only its fictional `conferenceos-demo` event; it does not create a Clerk administrator. A remote disposable database must first satisfy the stamping rules in [Deployment](../DEPLOYMENT.md#production-refuses-disposable-databases-295); never stamp or seed production.
 
 6. `npm run auth:boundary:check`
 
    The implemented success line is exactly `Clerk import boundary: PASS`.
 
-Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` before removing its temporary directory.
+Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` before removing its private temporary directory, which also removes both local password files.
 
 ## 3. Upgrade a self-hosted install
 
@@ -92,20 +108,36 @@ The shared maintenance policy serves the migration ledger, rehearsal rollback, D
 
    ```bash
    systemctl --user stop conference-os
-   ! curl --silent --fail --max-time 2 http://127.0.0.1:3000/api/status
+   test "$(systemctl --user show conference-os --property=ActiveState --value)" = inactive || { echo "conference-os is not inactive; stop the upgrade." >&2; exit 1; }
+   if ss -H -ltn 'sport = :3000' | grep -q .; then
+     echo "A listener remains on 127.0.0.1:3000; stop every writer before continuing." >&2
+     exit 1
+   fi
    ```
 
-3. While all writers remain stopped, verify the exact source database, record its event count, and create the backup. A private directory protects the archive from the instant `pg_dump` creates it. The failure guard removes a partial archive and exits the shell; do not check out, install, migrate, build, or restart anything unless `pg_dump` exits zero.
+   The exact inactive unit state proves the named managed writer stopped; the separate socket check refuses a remaining local listener without interpreting a curl timeout, transport error, or HTTP status as shutdown proof. These checks do not discover separately managed processes, so the operator must still stop and account for every background worker, scheduled job, and other writer.
+
+3. While all writers remain stopped, verify both URLs select the same exact target, verify the expected source database, record its event count, and create the backup. A private directory protects the archive from the instant `pg_dump` creates it. Run this complete block in the same upgrade shell: its single failure boundary removes a partial archive and exits on any directory, identity, query, count, or dump failure. Do not check out, install, migrate, build, or restart anything unless the entire block exits zero.
 
    ```bash
-   test "$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE'
-   SOURCE_EVENT_COUNT="$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')"
-   test -n "$SOURCE_EVENT_COUNT"
-   UPGRADE_BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/conference-os-backup.XXXXXX")"
-   chmod 700 "$UPGRADE_BACKUP_DIR"
-   UPGRADE_BACKUP="$UPGRADE_BACKUP_DIR/conference-os-before-upgrade-$(date -u +%Y%m%dT%H%M%SZ).dump"
-   pg_dump -Fc --dbname="$PRODUCTION_LIBPQ_URL" --file="$UPGRADE_BACKUP" || { rm -f "$UPGRADE_BACKUP"; echo "Backup failed; stop the upgrade." >&2; exit 1; }
+   UPGRADE_BACKUP=""
+   {
+     UPGRADE_BACKUP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/conference-os-backup.XXXXXX")" &&
+     chmod 700 "$UPGRADE_BACKUP_DIR" &&
+     UPGRADE_BACKUP="$UPGRADE_BACKUP_DIR/conference-os-before-upgrade-$(date -u +%Y%m%dT%H%M%SZ).dump" &&
+     node --input-type=module -e 'const applicationUrl = new URL(process.env.PRODUCTION_DATABASE_URL); const libpqUrl = new URL(process.env.PRODUCTION_LIBPQ_URL); const target = (url) => ({ protocol: url.protocol, username: decodeURIComponent(url.username), hostname: url.hostname, port: url.port || "5432", pathname: decodeURIComponent(url.pathname), searchParams: [...url.searchParams].sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv)) }); const sameTarget = JSON.stringify(target(applicationUrl)) === JSON.stringify(target(libpqUrl)); if (!applicationUrl.password || libpqUrl.password || !sameTarget) process.exit(1);' &&
+     test "$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT current_database();')" = 'EXPECTED_PRODUCTION_DATABASE' &&
+     SOURCE_EVENT_COUNT="$(psql --dbname="$PRODUCTION_LIBPQ_URL" --tuples-only --no-align --command='SELECT count(*) FROM "Event";')" &&
+     test -n "$SOURCE_EVENT_COUNT" &&
+     pg_dump -Fc --dbname="$PRODUCTION_LIBPQ_URL" --file="$UPGRADE_BACKUP"
+   } || {
+     if test -n "$UPGRADE_BACKUP"; then rm -f -- "$UPGRADE_BACKUP"; fi
+     echo "Backup prerequisites or dump failed; stop the upgrade." >&2
+     exit 1;
+   }
    ```
+
+   The URL comparison emits no values. It requires the protected application URL to contain a password, the libpq URL to omit one, and their protocol, decoded username, hostname, effective port, decoded database path, and complete sorted parameter set to match exactly before the first database query.
 
 4. Check out the reviewed release and install its locked dependencies:
 

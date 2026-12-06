@@ -242,7 +242,7 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "Production baseline is PostgreSQL 16; PostgreSQL 15+ is supported only for local development.",
     "only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution.",
     "Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.",
-    "DATABASE_URL='postgresql://127.0.0.1:55432/conference_os_local' npm run seed:demo",
+    'DATABASE_URL="$LOCAL_DATABASE_URL" npm run seed:demo',
     "The normal stamp path requires no rows in the counted event, registration, ticket-order, virtual-registration, or CRM-contact tables; use it while the disposable database is new and empty.",
     "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable",
     "DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --status",
@@ -356,11 +356,19 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     "archive permissions must be restrictive before pg_dump creates the file",
   );
 
+  const upgradeDisciplineOffset = guide.indexOf("## 3. Upgrade a self-hosted install");
   const passwordFileProtectionOffset = guide.indexOf(
     'install -m 600 /dev/null "$PGPASSFILE"',
+    upgradeDisciplineOffset,
   );
-  const passwordFileExportOffset = guide.indexOf("export PGPASSFILE");
-  const firstStandaloneClientOffset = guide.indexOf('psql --dbname="$PRODUCTION_LIBPQ_URL"');
+  const passwordFileExportOffset = guide.indexOf(
+    "export PGPASSFILE",
+    upgradeDisciplineOffset,
+  );
+  const firstStandaloneClientOffset = guide.indexOf(
+    'psql --dbname="$PRODUCTION_LIBPQ_URL"',
+    upgradeDisciplineOffset,
+  );
   assert.notEqual(
     passwordFileProtectionOffset,
     -1,
@@ -399,9 +407,7 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     );
   }
 
-  const dumpFailureOffset = guide.indexOf(
-    '|| { rm -f "$UPGRADE_BACKUP"; echo "Backup failed; stop the upgrade." >&2; exit 1; }',
-  );
+  const dumpFailureOffset = guide.indexOf('rm -f -- "$UPGRADE_BACKUP"');
   const checkoutOffset = guide.indexOf("git checkout --detach RELEASE_TAG_OR_COMMIT");
   const upgradeNpmCiOffset = guide.indexOf("npm ci", dumpOffset);
   const upgradePrismaDeployOffset = guide.indexOf(
@@ -474,5 +480,108 @@ test("the self-hosting rehearsal pins database identity and operator safety", as
     guide,
     /clerk-import-boundary: OK/,
     "the documented auth-boundary output must match the script",
+  );
+});
+
+test("the local rehearsal authenticates from initialization onward", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    guide,
+    /initdb[^\n]*-A\s+trust/,
+    "the disposable cluster must never enable trust authentication",
+  );
+  assert.match(
+    guide,
+    /initdb[^\n]*-A\s+scram-sha-256[^\n]*--pwfile="\$LOCAL_PG_PASSWORD_FILE"/,
+    "initdb must enable password authentication using a protected password file",
+  );
+  assert.match(
+    guide,
+    /install -m 600 \/dev\/null "\$LOCAL_PG_PASSWORD_FILE"/,
+    "the initialization credential file must be private before it is populated",
+  );
+  assert.match(
+    guide,
+    /DATABASE_URL="postgresql:\/\/conference_os:LOCAL_DATABASE_PASSWORD@127\.0\.0\.1:55432\/conference_os_local"/,
+    "the .env example must authenticate consistently with the local cluster",
+  );
+  assert.doesNotMatch(
+    guide,
+    /(?:initdb|createdb|psql|pg_ctl)[^\n]*\$LOCAL_PG_PASSWORD(?:\s|$)/,
+    "the local database password must not be exposed in a client argument",
+  );
+});
+
+test("the upgrade proves the managed writer is inactive and its listener is absent", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+  const shutdownProcedure = guide.match(
+    /2\. Enter a maintenance window[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+
+  assert.ok(shutdownProcedure, "the managed-service shutdown procedure must exist");
+  assert.match(
+    shutdownProcedure,
+    /systemctl --user show conference-os --property=ActiveState --value/,
+    "the service manager must report the named unit's state",
+  );
+  assert.match(
+    shutdownProcedure,
+    /test[^\n]*= inactive \|\| \{[^}]*exit 1; \}/,
+    "only an explicit inactive state may pass the service-manager check",
+  );
+  assert.match(
+    shutdownProcedure,
+    /if ss -H -ltn 'sport = :3000' \| grep -q \.; then[\s\S]*?exit 1[\s\S]*?fi/,
+    "a remaining listener on the known local port must abort the upgrade",
+  );
+  assert.doesNotMatch(
+    shutdownProcedure,
+    /!\s*curl/,
+    "a curl failure must not be treated as proof that the writer stopped",
+  );
+});
+
+test("the upgrade backup is one fail-closed identity and dump transaction", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+  const backupProcedure = guide.match(
+    /3\. While all writers remain stopped[\s\S]*?```bash\n([\s\S]*?)\n\s*```/,
+  )?.[1];
+
+  assert.ok(backupProcedure, "the production backup procedure must exist");
+  assert.match(
+    backupProcedure,
+    /\{[\s\S]*PRODUCTION_DATABASE_URL[\s\S]*PRODUCTION_LIBPQ_URL[\s\S]*current_database\(\)[\s\S]*SOURCE_EVENT_COUNT="\$\(psql[\s\S]*test -n "\$SOURCE_EVENT_COUNT"[\s\S]*pg_dump -Fc[\s\S]*\} \|\| \{[\s\S]*rm -f -- "\$UPGRADE_BACKUP"[\s\S]*exit 1;[\s\S]*\}/,
+    "identity, count, and dump must share one abort boundary that removes a partial archive",
+  );
+  assert.match(
+    backupProcedure,
+    /JSON\.stringify\(target\(applicationUrl\)\) === JSON\.stringify\(target\(libpqUrl\)\)/,
+    "the protected and password-free URLs must select the same normalized target",
+  );
+  for (const component of ["protocol", "username", "hostname", "port", "pathname", "searchParams"]) {
+    assert.ok(
+      backupProcedure.includes(component),
+      `URL target comparison must include ${component}`,
+    );
+  }
+  assert.doesNotMatch(
+    backupProcedure,
+    /(?:console\.|process\.(?:stdout|stderr))|echo[^\n]*(?:PRODUCTION_DATABASE_URL|PRODUCTION_LIBPQ_URL)/,
+    "the target comparison must not print either secret-bearing value",
+  );
+  assert.doesNotMatch(
+    backupProcedure,
+    /^test[^\n]*current_database[\s\S]*^SOURCE_EVENT_COUNT=.*\n^test -n[\s\S]*^pg_dump/m,
+    "backup prerequisites must not return to an unguarded interactive sequence",
   );
 });
