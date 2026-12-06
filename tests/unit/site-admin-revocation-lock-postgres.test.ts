@@ -112,6 +112,54 @@ async function availablePort(): Promise<number> {
 
 const POSTGRES_BIN = postgresBinDir();
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const BIND_CONFLICT = /could not bind IPv[46] address .*Address already in use/;
+
+async function logLength(path: string): Promise<number> {
+  return existsSync(path) ? (await readFile(path, "utf8")).length : 0;
+}
+
+/**
+ * Start PostgreSQL on a free port. The port is free when chosen but not held,
+ * so a parallel suite can bind it before the server does; that conflict picks
+ * a new port and tries again. Any other failure is raised with the server log.
+ */
+async function startPostgres(
+  bin: string,
+  dataDirectory: string,
+  socketDirectory: string,
+  pickPort: () => Promise<number> = availablePort,
+  attempts = 5
+): Promise<number> {
+  const logPath = join(socketDirectory, "postgres.log");
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await pickPort();
+    const logStart = await logLength(logPath);
+    try {
+      execFileSync(
+        join(bin, "pg_ctl"),
+        ["-D", dataDirectory, "-l", logPath, "-o", `-F -p ${port} -h 127.0.0.1 -k ${socketDirectory}`, "-w", "start"],
+        { stdio: "ignore" }
+      );
+      return port;
+    } catch (error) {
+      const log = existsSync(logPath) ? (await readFile(logPath, "utf8")).slice(logStart) : "";
+      if (attempt < attempts && BIND_CONFLICT.test(log)) continue;
+      throw new Error(`PostgreSQL did not start on port ${port}:\n${log}`, { cause: error });
+    }
+  }
+}
+
+function initdb(bin: string, dataDirectory: string): void {
+  execFileSync(
+    join(bin, "initdb"),
+    ["-D", dataDirectory, "--auth=trust", "--username=postgres", "--encoding=UTF8", "--no-locale"],
+    { stdio: "ignore" }
+  );
+}
+
+function stopPostgres(bin: string, dataDirectory: string): void {
+  execFileSync(join(bin, "pg_ctl"), ["-D", dataDirectory, "-m", "fast", "-w", "stop"], { stdio: "ignore" });
+}
 
 function reset(roles: Record<string, string | null>) {
   state.roles = roles;
@@ -137,18 +185,9 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
   beforeAll(async () => {
     directory = await mkdtemp(join(tmpdir(), "cos-site-admin-lock-"));
     dataDirectory = join(directory, "data");
-    const port = await availablePort();
     const bin = POSTGRES_BIN as string;
-    execFileSync(
-      join(bin, "initdb"),
-      ["-D", dataDirectory, "--auth=trust", "--username=postgres", "--encoding=UTF8", "--no-locale"],
-      { stdio: "ignore" }
-    );
-    execFileSync(
-      join(bin, "pg_ctl"),
-      ["-D", dataDirectory, "-l", join(directory, "postgres.log"), "-o", `-F -p ${port} -h 127.0.0.1 -k ${directory}`, "-w", "start"],
-      { stdio: "ignore" }
-    );
+    initdb(bin, dataDirectory);
+    const port = await startPostgres(bin, dataDirectory, directory);
     serverStarted = true;
     const url = `postgresql://postgres@127.0.0.1:${port}/postgres`;
     client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
@@ -171,12 +210,58 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
     state.client = null;
     await client?.$disconnect();
     await observer?.$disconnect();
-    if (serverStarted) {
-      execFileSync(join(POSTGRES_BIN as string, "pg_ctl"), ["-D", dataDirectory, "-m", "fast", "-w", "stop"], {
-        stdio: "ignore",
-      });
-    }
+    if (serverStarted) stopPostgres(POSTGRES_BIN as string, dataDirectory);
     if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  describe("test server startup", () => {
+    let scratch = "";
+    let scratchData = "";
+    let scratchStarted = false;
+
+    beforeAll(async () => {
+      scratch = await mkdtemp(join(tmpdir(), "cos-site-admin-lock-start-"));
+      scratchData = join(scratch, "data");
+      initdb(POSTGRES_BIN as string, scratchData);
+    }, 60_000);
+
+    afterAll(async () => {
+      if (scratchStarted) stopPostgres(POSTGRES_BIN as string, scratchData);
+      if (scratch) await rm(scratch, { recursive: true, force: true });
+    });
+
+    it("picks another port when another process binds the chosen one first", async () => {
+      const taken = createServer();
+      await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+      const takenPort = (taken.address() as { port: number }).port;
+      const offered: number[] = [];
+      try {
+        const port = await startPostgres(POSTGRES_BIN as string, scratchData, scratch, async () => {
+          const next = offered.length === 0 ? takenPort : await availablePort();
+          offered.push(next);
+          return next;
+        });
+        scratchStarted = true;
+
+        expect(offered).toHaveLength(2);
+        expect(port).toBe(offered[1]);
+        expect(port).not.toBe(takenPort);
+      } finally {
+        await new Promise<void>((resolve) => taken.close(() => resolve()));
+      }
+    }, 60_000);
+
+    it("raises any other startup failure instead of retrying it", async () => {
+      const ports: number[] = [];
+      const missing = join(scratch, "not-initialized");
+      await expect(
+        startPostgres(POSTGRES_BIN as string, missing, scratch, async () => {
+          ports.push(await availablePort());
+          return ports.at(-1) as number;
+        })
+      ).rejects.toThrow(/PostgreSQL did not start/);
+      expect(ports).toHaveLength(1);
+    }, 60_000);
   });
 
   it("lets only one of two admins revoking each other go through, leaving one site admin", async () => {
