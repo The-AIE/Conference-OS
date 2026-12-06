@@ -40,11 +40,28 @@ A real installation uses a matched Clerk Production instance (`pk_live_` and `sk
 
 ### Seeding a database you control
 
-1. `DATABASE_URL='postgresql://127.0.0.1:55432/conference_os_local' npm run seed:demo`
+The loopback database above is safe by default. For any other disposable database you control, stamp it before seeding. The normal stamp path requires no rows in the counted event, registration, ticket-order, virtual-registration, or CRM-contact tables; use it while the disposable database is new and empty.
+
+1. `DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable`
+2. `DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --status`
+
+   Status changes nothing. A restored, branched, or otherwise copied stamp does not count when its connection target differs.
+
+3. `DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --remove`
+
+   Removal deletes only the stamp. It stops the stamp from authorizing stamp-aware seed and purge scripts; it does not remove other data.
+
+Use the existing-data path only for a fixture database you have verified is disposable. Replace `DISPOSABLE_DATABASE_HOST` with the exact host printed by the refusal.
+
+4. `DATABASE_URL='DISPOSABLE_DATABASE_URL' npm run db:stamp-disposable -- --existing-data --confirm-target DISPOSABLE_DATABASE_HOST`
+
+   Stamping refuses protected or known production hosts, `VERCEL_ENV=production`, and ambiguous connection targets; a stamp cannot override those refusals.
+
+5. `DATABASE_URL='postgresql://127.0.0.1:55432/conference_os_local' npm run seed:demo`
 
    The demo seeder receives the exact loopback rehearsal URL and populates only its fictional `conferenceos-demo` event; it does not create a Clerk administrator. A remote disposable database must first satisfy the stamping rules in [Deployment](../DEPLOYMENT.md#production-refuses-disposable-databases-295); never stamp or seed production.
 
-2. `npm run auth:boundary:check`
+6. `npm run auth:boundary:check`
 
    The implemented success line is exactly `Clerk import boundary: PASS`.
 
