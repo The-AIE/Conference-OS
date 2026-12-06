@@ -239,24 +239,48 @@ or change Production authentication, customer identities, or data.
   exact SHA and repeat the identity, route, authorization, cleanup, and fixture
   assertions before using the result as a merge gate.
 
-## Configuring the demo install
+## Demo release context and operator stop
 
-The live demo at `dev.conferenceos.io` is served by Vercel project
-`conference-os-vercel` from the `release` branch. The independent production
-install at `events.allthingsai.org` is served by `conference-os-ata`.
+The recorded release decision for 1.0 says `dev.conferenceos.io` is the served
+demo, from Vercel project `conference-os-vercel` and the `release` branch. It
+also says `events.allthingsai.org` is the independent production install served
+by `conference-os-ata`. This is release context, not a live provider inventory:
+the committed install map does not record domains and repository prose does not
+override or prove a Vercel domain, Git branch, environment, or database binding.
 
-The `conference-os-demo` install-map entry and ignored-build marker below are
-historical/operator compatibility fixtures; they do not identify the Vercel
-project serving the current demo. Resolve team, project, and database values
-from their operator-managed sources and verify them against the provider. Do
-not reconnect the deprecated `conference-os` (puce) project.
-- Auth: Clerk development keys (`pk_test_` + matched `sk_test_`) only. Because
-  the demo's stable alias is a Vercel Production target,
-  `ALLOW_CLERK_TEST_KEYS=1` is expected there. No live Clerk key is permitted
-  on the demo deployment. Configure payment providers separately for the intended non-contacting demo mode.
+Before any hosted action, resolve the team, project, domain, source branch,
+environment scope, and database target from the provider's authoritative
+project settings and verify that all of them match the intended role. Stop on
+an unknown value or mismatch; never remove keys, add an escape hatch, attach a
+database, deploy, migrate, or seed an unverified target. Do not reconnect the
+deprecated `conference-os` (puce) project.
+
+The 1.0 authentication decision is role-specific:
+
+- The verified `dev.conferenceos.io` served-demo target keeps one matched Clerk
+  development-key pair (`pk_test_` + `sk_test_`) and, because its stable alias
+  is a Vercel Production target, `ALLOW_CLERK_TEST_KEYS=1`. This exception is
+  allowed only after the provider checks above prove the exact served-demo
+  target. Do not copy it to another Production target.
+- A real/canonical production install requires matched Clerk live keys
+  (`pk_live_` + `sk_live_`) and must not use `ALLOW_CLERK_TEST_KEYS=1`. Never
+  strip live keys from, or enable the exception on, an unverified project.
+
+Configure payment providers separately for the intended non-contacting demo
+mode.
+
+`conference-os-demo` remains an **active operator/automation compatibility
+install key**. The install map, production migration workflow, protected-host
+and migrate-deploy policies, promotion and rehearsal scripts, monitoring
+guidance, ignored-build fixture, and seeder marker consume it. That active key
+is not the Vercel project recorded as serving the current demo. A shared label
+in repository automation is not evidence of a provider binding.
 
 ## Ignored-build consistency markers
-These commands are compatibility fixtures consumed by `scripts/ata-preview-rule.mjs`, not a live topology inventory. Vercel's ignored-build convention is exit 1 to build and exit 0 to skip.
+These commands are active compatibility fixtures consumed by
+`scripts/ata-preview-rule.mjs`; they are not a live topology inventory and do
+not prove that either rule is installed at the provider. Vercel's ignored-build
+convention is exit 1 to build and exit 0 to skip.
 <!-- ata-preview-rule:conference-os-ata -->
 ```sh
 if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]]; then exit 1; else exit 0; fi
@@ -265,14 +289,18 @@ if [ "$VERCEL_ENV" == "production" ] || [[ "$VERCEL_GIT_COMMIT_REF" == ata/* ]];
 ```sh
 if [ "$VERCEL_ENV" == "production" ]; then exit 1; else exit 0; fi
 ```
-Run `node scripts/ata-preview-rule.mjs` after changing either fixture. Its optional live form contacts the hosting provider and is an operator action; automated tests must not run it.
-**Reading a `Canceled by Ignored Build Step` status when these rules are configured:**
+Run `node scripts/ata-preview-rule.mjs` after changing either fixture. Its
+optional live form contacts the hosting provider and is an operator action;
+automated tests must not run it. Interpret statuses below only after an
+operator resolves the provider project and verifies that its live
+`commandForIgnoringBuildStep` equals the corresponding fixture.
 
-- **Ordinary PR-branch / non-`ata/*` non-production preview** on
-  `conference-os-demo` or `conference-os-ata`: expected. The ignore-step
-  suppressed a branch that should not deploy on those projects. This is
-  not a failed build. (`conference-os-vercel` is not covered by this rule
-  and should still build.)
+**Reading a `Canceled by Ignored Build Step` status after that verification:**
+
+- **Ordinary PR-branch / non-`ata/*` non-production preview** for the verified
+  project corresponding to compatibility key `conference-os-demo`, or for
+  `conference-os-ata`: expected skip. `conference-os-vercel` has no fixture in
+  this section, so the script makes no claim about its preview behavior.
 - **`ata/*` branch** on `conference-os-ata`: must build. That prefix is
   the upgrade-rehearsal path
   ([`docs/runbooks/ata-upgrade.md`](./runbooks/ata-upgrade.md),
@@ -283,41 +311,51 @@ Run `node scripts/ata-preview-rule.mjs` after changing either fixture. Its optio
   Re-read the setting (`GET /v9/projects/{id}`, field
   `commandForIgnoringBuildStep`) and
   obtain a READY rehearsal preview before any ATA release promotion.
-- **`ata/*` branch** on `conference-os-demo`: expected skip. Demo has no
-  `ata/*` exception.
-- **Production** deployment of either project with the same green
+- **`ata/*` branch** for the verified project corresponding to compatibility
+  key `conference-os-demo`: expected skip; that fixture has no `ata/*`
+  exception.
+- **Production** deployment on either verified fixture target with the same green
   canceled status: red flag. Production is supposed to build.
 
-The demo's documented refresh path is a deliberate deploy per
-[`docs/runbooks/demo-refresh.md`](./runbooks/demo-refresh.md), never a per-PR
-build.
+There is no repository-supported destructive refresh path for the served demo
+at `dev.conferenceos.io`. The
+[`demo-refresh` runbook](./runbooks/demo-refresh.md) preserves guarded
+procedures for the active `conference-os-demo` compatibility install only; it
+must not be used as evidence of, or a procedure for, the served-demo target.
 
-With these configured rules, ordinary PR-branch previews stay off on both
-projects, so a broken demo Production deploy no longer
-surfaces on PRs. `ata/*` rehearsals **do** build on ATA (#1477). Whether
-demo/ata Production deploy health should become a monitored signal
-(e.g. in sensor-health) is an owner decision recorded in those issues,
-not settled by this rule.
+Where the provider has the verified fixtures configured, ordinary PR-branch
+previews stay off on their corresponding projects. `ata/*` rehearsals **do**
+build on ATA (#1477). Whether compatibility-install/ATA Production deploy
+health should become a monitored signal (for example in sensor-health) is an
+owner decision recorded in those issues, not settled by this rule.
 
 ### Demo database lookups
 
-The `conference-os-demo` JSON paths below are historical/operator compatibility
-fixtures in `config/install-database-map.json`, not the resources serving the
-current demo. Read resolved values, not these path strings, and verify current
-provider bindings independently.
+The `conference-os-demo` JSON paths below form an active operator/automation
+compatibility contract in `config/install-database-map.json`; they do not prove
+which resources serve the current demo. Read resolved values, not path strings,
+and verify current provider bindings independently.
 
 | Fixture scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
 |---|---|---|---|
 | Production | `conference-os-demo` | `installs["conference-os-demo"].neon.production.projectId` | `installs["conference-os-demo"].neon.production.endpointFingerprint` |
 | Preview | `conference-os-demo-staging` | `installs["conference-os-demo"].neon.preview.projectId` | Operator-managed; verify the current staging binding |
 
-Do not treat these fixture rows as instructions to attach or change hosted
-resources. The current demo is served by `conference-os-vercel`, and the ATA
-production install is independently served by `conference-os-ata`. Canonical
-`DATABASE_URL` values use the **pooled** hostname (`…-pooler.…`). Resolve and
-verify the relevant operator-managed target before operating on it.
+Do not treat these rows as instructions to attach or change hosted resources.
+Any database used for a demo or staging purpose must remain separate from the
+canonical Production database, the canonical Preview/Development database, and
+the other demo/staging scope. Resolve the pooled `DATABASE_URL` hostname and
+compare its fingerprint with every resolved install Production fingerprint;
+repository guards use that set where supported, but an unresolved `@operator/`
+slot or a successful text-only fixture check proves no provider identity.
+Never run a destructive refresh against an unverified target or any target that
+matches a protected install fingerprint.
 
-The compatibility-fixture `DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder must equal the
-resolved value at `installs["conference-os-demo"].neon.production.endpointFingerprint`
-in `config/install-database-map.json` (fingerprint only — never the JSON path,
-an `@operator/` slot, or a connection string).
+`DEMO_DATABASE_HOST_MARKER` remains an active equality guard for the
+Production-scoped seeder. It must equal the resolved value of
+`installs["conference-os-demo"].neon.production.endpointFingerprint` in
+`config/install-database-map.json` (fingerprint only—never the JSON path, an
+`@operator/` slot, or a connection string). That equality proves only that the
+seeder's resolved database hostname matches the compatibility key's configured
+Production fingerprint. It does not prove a Vercel project/domain binding, and
+it does not refresh `dev.conferenceos.io`.
