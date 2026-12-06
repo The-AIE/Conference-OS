@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { verifyKey } from '@uploadthing/shared';
 import * as Micro from 'effect/Micro';
-import { Agent } from 'undici';
+import { Agent, Dispatcher1Wrapper } from 'undici';
 import { UTApi, UTFile } from 'uploadthing/server';
 import { overriddenByDisposableStamp } from '@/lib/disposable-database-stamp';
 import { isProductionDatabaseHost } from '@/lib/database-url';
@@ -465,14 +465,26 @@ export function createPinnedDnsLookup(
   };
 }
 
-export function createPinnedDispatcher(addresses: readonly string[]): Agent {
+/**
+ * The Agent comes from the `undici` package but is consumed by
+ * `globalThis.fetch`, which runs the undici copy bundled in Node. undici 8
+ * removed legacy-handler support from its dispatchers, so a bare Agent is
+ * rejected by an older bundled fetch ("invalid onRequestStart method").
+ * `Dispatcher1Wrapper` is undici's bridge for legacy consumers; it also
+ * forces HTTP/1.1, matching the pre-8 behavior, and passes new-style
+ * handlers through unchanged if Node later bundles undici 8.
+ */
+export function createPinnedDispatcher(
+  addresses: readonly string[]
+): Dispatcher1Wrapper {
   const agent = new Agent({
     connect: {
       lookup: createPinnedDnsLookup(addresses),
     },
   });
-  dispatcherPins.set(agent, [...addresses]);
-  return agent;
+  const dispatcher = new Dispatcher1Wrapper(agent);
+  dispatcherPins.set(dispatcher, [...addresses]);
+  return dispatcher;
 }
 
 export function pinnedAddressesOf(
