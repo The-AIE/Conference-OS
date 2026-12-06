@@ -153,12 +153,13 @@ inspection** before rewriting production.
 ### Option 1 — Inspect history without rewriting prod (preferred first step)
 
 Choose a UTC recovery point immediately before the damaging event. Use
-`date -u` only to display the current UTC time and the chosen earlier instant,
-then confirm their difference is within the project's configured history
-window (six hours on the documented Free plan). Install `neonctl` and `jq`, run
-`neonctl auth`, and obtain the explicit project id, selected named parent, and
-database name from your own Neon project. The npm drill above still requires
-the maintainers' private inventory.
+`date -u` only to display the current UTC time. The Node 22 check below parses
+the chosen instant portably on GNU/Linux and macOS, requires canonical UTC,
+and rejects a future or out-of-window recovery point (six hours on the
+documented Free plan). Install Node.js 22, `neonctl`, and `jq`, run `neonctl
+auth`, and obtain the explicit project id, selected named parent, and database
+name from your own Neon project. The npm drill above still requires the
+maintainers' private inventory.
 
 ```bash
 set -euo pipefail
@@ -168,17 +169,39 @@ set -euo pipefail
 export NEON_PROJECT_ID='<project-id>'
 export PARENT_BRANCH_NAME='<selected-parent-branch-name>'
 export RECOVERY_POINT_UTC='<YYYY-MM-DDTHH:MM:SSZ>'
+export HISTORY_WINDOW_HOURS='6'
 export RECOVERY_BRANCH='<new-disposable-child-branch-name>'
 export DATABASE_NAME='<database-name>'
 
 : "${NEON_PROJECT_ID:?set the explicit Neon project id}"
 : "${PARENT_BRANCH_NAME:?set the selected parent branch name}"
 : "${RECOVERY_POINT_UTC:?set a UTC instant before the damaging event}"
+: "${HISTORY_WINDOW_HOURS:?set the configured history window in hours}"
 : "${RECOVERY_BRANCH:?set the disposable child branch name}"
 : "${DATABASE_NAME:?set the database name}"
 
 date -u +%Y-%m-%dT%H:%M:%SZ
-date -u --date="$RECOVERY_POINT_UTC" +%Y-%m-%dT%H:%M:%SZ
+node -e '
+const [text, hoursText] = process.argv.slice(1);
+const canonicalUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const recoveryMs = Date.parse(text);
+const historyHours = Number(hoursText);
+const normalized = Number.isFinite(recoveryMs)
+  ? new Date(recoveryMs).toISOString().replace(".000Z", "Z")
+  : "";
+if (!canonicalUtc.test(text) || normalized !== text) {
+  throw new Error("RECOVERY_POINT_UTC must be a real UTC instant in YYYY-MM-DDTHH:MM:SSZ form");
+}
+if (!Number.isFinite(historyHours) || historyHours <= 0) {
+  throw new Error("HISTORY_WINDOW_HOURS must be a positive number");
+}
+const ageMs = Date.now() - recoveryMs;
+if (ageMs < 0) throw new Error("RECOVERY_POINT_UTC must not be in the future");
+if (ageMs > historyHours * 60 * 60 * 1000) {
+  throw new Error("RECOVERY_POINT_UTC is outside the configured history window");
+}
+console.log(`Validated recovery point: ${normalized}`);
+' "$RECOVERY_POINT_UTC" "$HISTORY_WINDOW_HOURS"
 
 PARENT_BRANCH_JSON="$(neonctl branches get "$PARENT_BRANCH_NAME" \
   --project-id "$NEON_PROJECT_ID" --output json)"

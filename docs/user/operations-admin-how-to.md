@@ -570,7 +570,9 @@ and every update containing a `prisma/migrations` delta. Self-hosters use the
 [self-hosted upgrade procedure](./self-hosting.md#upgrade-an-instance-you-run-yourself).
 Install-map or pinned-install operators handling a schema-changing release use
 the [operator git and migration path](../runbooks/pinned-install-promotion.md#promotion-runbook-operators--git)
-so pin promotion and production schema apply remain coordinated.
+so the reviewed `production-migrate` rehearsal and production apply succeed
+before the pin advances. The application build does not apply production
+migrations.
 
 1. Open **Site Admin → Updates** and read the installed and available revision.
 2. Review the release notes, database compatibility, rollback path, and current

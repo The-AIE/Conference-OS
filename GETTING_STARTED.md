@@ -182,14 +182,17 @@ when they disagree with `.env.example`, `.env.example` wins. Validate whatever
 you set with:
 
 ```bash
-node --env-file=.env --import tsx scripts/bootstrap.ts        # dev/preview rules
-node --env-file=.env --import tsx scripts/bootstrap.ts --prod # production rules
+env -i PATH="$PATH" node --env-file=.env --import tsx scripts/bootstrap.ts        # dev/preview rules
+env -i PATH="$PATH" node --env-file=.env --import tsx scripts/bootstrap.ts --prod # production rules
 ```
 
-Do not source `.env` as shell code. At this head, `npm run bootstrap` validates
-the current process environment and does not load `.env` itself. The direct
-Node form above uses Node 22's dotenv parser and runs the same TypeScript entry
-point; it does not depend on a concurrent loader change being merged.
+Do not source `.env` as shell code. The Unix-shell commands above start with a
+clean environment that preserves only `PATH`, then Node 22's dotenv parser
+loads every setting from `.env`. Thus an already-exported `DATABASE_URL`, app
+URL, or integration setting cannot outrank the file you just edited. At this
+head, `npm run bootstrap` instead validates the current process environment
+and does not load `.env` itself. The direct Node form runs the same TypeScript
+entry point; it does not depend on a concurrent loader change being merged.
 
 ### Required to boot (level `required`)
 

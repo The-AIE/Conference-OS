@@ -64,8 +64,13 @@ Keep the original key when restoring encrypted data.
 6. Optionally load fictional sample data only into the isolated local database:
 
    ```bash
-   node --env-file=.env --import tsx scripts/seed-demo.ts
+   env -i PATH="$PATH" node --env-file=.env --import tsx scripts/seed-demo.ts
    ```
+
+   The clean environment makes `.env` authoritative, so an already-exported
+   `DATABASE_URL` or force flag cannot redirect or weaken this run. This
+   Unix-shell command intentionally preserves only `PATH` before Node loads
+   every setting from `.env`.
 
    If that database is not on `localhost`, stamp it first while it is still
    empty (see [Seeding a database you control](#seeding-a-database-you-control)).

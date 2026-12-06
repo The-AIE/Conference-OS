@@ -95,9 +95,22 @@ tools. Every promote attempt (success or failure) writes an `AuditLog` row.
    install to a commit that is only on `main`.
 2. **Check the migration delta** between the install's current pin and the
    target: `git diff <current-pin>..<target> -- prisma/migrations/`. It must be
-   additive-only (the build's own additive gate in `scripts/build.mjs` also
-   enforces this at deploy time, against the install's database).
-3. **Advance the pin branch.** If the target SHA was already built in that
+   additive-only. The build checks the delta but does not apply migrations to
+   a production install database.
+3. **If the delta contains migrations, apply them before moving the pin.** In
+   GitHub Actions, dispatch **`production-migrate`** from the default branch
+   (`main`). Select this install's key from `config/install-database-map.json`
+   and enter the target's full 40-character SHA as `payload_sha`. First run it
+   with `rehearsal_target` set to a Neon branch cloned from this install's
+   production branch and inspect the successful run. Then dispatch the same
+   `install` and `payload_sha` with an empty `rehearsal_target`, complete any
+   configured install-specific production approval, and wait for the production
+   run to succeed. Do not advance the pin after a failed or unverified migration
+   run.
+   This order leaves the old application on the backward-compatible additive
+   schema until the new deployment is ready; neither the pin deployment nor
+   the application build applies production migrations.
+4. **Advance the pin branch.** If the target SHA was already built in that
    Vercel project, Vercel may skip the push silently — create an explicit
    promotion marker commit instead:
 
@@ -110,11 +123,11 @@ tools. Every promote attempt (success or failure) writes an `AuditLog` row.
 
    The marker commit also gives the promotion an auditable author, timestamp,
    and rationale in the branch history.
-4. **Watch the deployment** on the install's Vercel project until the
+5. **Watch the deployment** on the install's Vercel project until the
    Production deployment for the pin-branch commit is READY. Vercel only
    switches the domain alias on READY, so a failed build leaves the old
    version serving.
-5. **Verify the live site**: `/api/status` must report the new **deployed**
+6. **Verify the live site**: `/api/status` must report the new **deployed**
    short SHA (`version` is actual `VERCEL_GIT_COMMIT_SHA`, not a separately
    recorded pin — see [version-pinning-model.md §7.2](../release-architecture/version-pinning-model.md)),
    and the homepage must render the ConferenceOS default template from the
