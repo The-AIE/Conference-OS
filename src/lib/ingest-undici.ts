@@ -4,6 +4,7 @@
  */
 
 import { createRequire } from 'node:module';
+import type * as Undici from 'undici';
 
 // undici 8 initializes its own dispatcher by overwriting Node's shared legacy
 // slot, which can silently disable an operator's EnvHttpProxyAgent. A static
@@ -13,7 +14,7 @@ export const { Agent, Dispatcher1Wrapper } = (() => {
   const legacySlot = Symbol.for('undici.globalDispatcher.1');
   const previous = Reflect.get(globalThis, legacySlot);
   try {
-    return createRequire(import.meta.url)('undici') as typeof import('undici');
+    return createRequire(import.meta.url)('undici') as typeof Undici;
   } finally {
     // With no prior dispatcher, restore undefined so Node can initialize its
     // own on first use. Undici creates a non-configurable slot; do not delete it.
@@ -21,4 +22,4 @@ export const { Agent, Dispatcher1Wrapper } = (() => {
   }
 })();
 
-export type Dispatcher1Wrapper = import('undici').Dispatcher1Wrapper;
+export type Dispatcher1Wrapper = Undici.Dispatcher1Wrapper;
