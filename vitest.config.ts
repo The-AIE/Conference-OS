@@ -73,6 +73,12 @@ export default defineConfig({
     // tests opt in per file with `/** @vitest-environment jsdom */` and import
     // the RTL harness from tests/helpers/component-render.ts (#1157).
     environment: 'node',
+    // Vitest defaults to one worker per CPU minus one, which is a single
+    // worker on a 2-vCPU CI runner. Workers spend much of each file waiting on
+    // module transforms from the main process, so two workers on two CPUs
+    // cut the suite from ~615s to ~375s (docs/testing-strategy.md). Three
+    // workers were no faster and peaked near the runner's 7 GB of memory.
+    maxWorkers: Math.max(os.availableParallelism() - 1, 2),
     // Spec suites are executable documentation: test.todo entries are the
     // contract agents must implement. CI fails on .only, never on .todo.
     allowOnly: false,
