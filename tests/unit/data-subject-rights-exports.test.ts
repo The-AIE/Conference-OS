@@ -9,6 +9,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
+import { missingPinnedCommits } from '../../scripts/lib/pinned-history.mjs';
 import baseSurface from '../fixtures/split-base-surfaces/data-subject-rights.json';
 
 /**
@@ -82,11 +83,9 @@ function splitBaseSurface(): { all: string[]; values: string[]; types: string[] 
 
 function gitShowBaseSource(): { sha: string; text: string } | null {
   const sha = SPLIT_BASE_SHA;
-  try {
-    execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], { stdio: 'ignore' });
-  } catch {
-    return null;
-  }
+  // Throws under CI=true: the CI checkout has full history, so the fixture
+  // must always be re-derived from the blob there.
+  if (missingPinnedCommits([sha]).length > 0) return null;
   let text = '';
   try {
     text = execFileSync('git', ['show', `${sha}:src/lib/data-subject-rights.ts`], {

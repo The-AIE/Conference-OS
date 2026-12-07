@@ -9,6 +9,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { publicSurface } from "../../scripts/check-install-updates-split.mjs";
+import { missingPinnedCommits } from "../../scripts/lib/pinned-history.mjs";
 import baseSurface from "../fixtures/split-base-surfaces/install-updates.json";
 
 /**
@@ -146,11 +147,9 @@ function gitShowBaseSource(): { sha: string; text: string } | null {
   if (!/^[0-9a-f]{40}$/.test(SPLIT_BASE_SHA)) {
     throw new Error(`pinned base sha is not 40 hex characters: ${SPLIT_BASE_SHA}`);
   }
-  try {
-    execFileSync("git", ["cat-file", "-e", `${SPLIT_BASE_SHA}^{commit}`], { stdio: "ignore" });
-  } catch {
-    return null;
-  }
+  // Throws under CI=true: the CI checkout has full history, so the fixture
+  // must always be re-derived from the blob there.
+  if (missingPinnedCommits([SPLIT_BASE_SHA]).length > 0) return null;
   let text = "";
   try {
     text = execFileSync("git", ["show", `${SPLIT_BASE_SHA}:src/lib/install-updates.ts`], {

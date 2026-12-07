@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 
 import {
   BARREL_FILE,
@@ -379,7 +380,8 @@ test("an import of a module that is not in the set fails closed", () => {
   assert.throws(() => collectImportEdges(files), /not in the module set/);
 });
 
-test("the lane tree matches the pinned base file", () => {
+test("the lane tree matches the pinned base file", (t) => {
+  if (!requirePinnedCommits(t, [SPLIT_BASE_SHA], { cwd: root })) return;
   const result = spawnSync(
     process.execPath,
     ["scripts/check-install-updates-split.mjs", "--base", SPLIT_BASE_SHA],
