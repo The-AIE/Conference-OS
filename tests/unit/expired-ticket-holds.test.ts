@@ -56,4 +56,5 @@ it('pins the Stripe invoice hold guide', () => {
   const guide = readFileSync('docs/user/organizer.md', 'utf8');
   expect(guide).toContain('Once a Stripe invoice ID is bound to the order, its seats stay held until payment or provider cancellation. A failure before binding keeps the original 60-minute hold and allows local payment or cancellation. A failure during finalization or sending keeps the bound hold for retry or cancellation. Cancelling bound seats first deletes a draft or voids an open or uncollectible invoice; if it is paid, refund the payment instead.');
   expect(guide).toContain('Cancelling bound seats first deletes a draft or voids an open or uncollectible invoice; if it is paid, refund the payment instead.');
+  expect(guide).toContain('Marking an invoice uncollectible keeps its seats held; organizer cancellation must still delete the draft or confirm that Stripe has voided the invoice.');
 });

@@ -41,7 +41,7 @@ import { POST } from '@/app/api/webhooks/stripe/route';
 
 describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const now = new Date('2026-12-06T12:00:00Z');
-  let invoice: Pick<Stripe.Invoice, 'id' | 'status' | 'currency' | 'amount_paid' | 'amount_due'> & { metadata: Stripe.Metadata; payments: { has_more: boolean; data: Pick<Stripe.InvoicePayment, 'status' | 'amount_paid' | 'currency' | 'payment'>[] } };
+  let invoice: Pick<Stripe.Invoice, 'id' | 'status' | 'currency' | 'amount_paid' | 'amount_due'> & { lines: { data: { amount: number }[] } } & { metadata: Stripe.Metadata; payments: { has_more: boolean; data: Pick<Stripe.InvoicePayment, 'status' | 'amount_paid' | 'currency' | 'payment'>[] } };
   let intent: Stripe.PaymentIntent;
   const keys = new Set<string>();
   const network = <T>(work: () => T) => { expect(transaction.getStore()).not.toBe(true); return work(); };
@@ -56,7 +56,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'synthetic');
     seam.stripe = { customers: { create: vi.fn(() => network(() => ({ id: 'cus_fixture' }))) },
       invoices: { create, retrieve, voidInvoice, del, finalizeInvoice: vi.fn(() => network(() => { invoice.status = 'open'; return invoice; })), sendInvoice: vi.fn(() => network(() => invoice)) },
-      invoiceItems: { create: vi.fn(() => network(() => ({}))) },
+      invoiceItems: { create: vi.fn((item: { amount: number }) => network(() => { invoice.lines.data.push(item); invoice.amount_due = invoice.lines.data.reduce((total, line) => total + line.amount, 0); return item; })) },
       paymentIntents: { retrieve: vi.fn(() => network(() => intent)) },
       refunds: { create: refund }, webhooks: { constructEvent: (body: string) => JSON.parse(body) } };
   });
@@ -69,10 +69,10 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', billingCompany: 'Test', billingContactName: 'Test Buyer', billingEmail: 'test@example.com', billingAddress: 'Test', amountCents: 2000, dueAt: now,
       invoice: { create: { number: randomUUID(), amountCents: 2000, dueAt: now } },
       registrations: { create: [0, 1].map(() => ({ eventId: event.id, ticketTypeId: event.ticketTypes[0].id, firstName: 'Test', lastName: 'Buyer', email: 'test@example.com', status: 'PENDING' as const, createdAt: now, inventoryExpiresAt: new Date(now.getTime() + 3600_000) })) } }, include: { invoice: true, registrations: true } });
-    invoice = { id: `in_${order.id}`, status: 'draft', currency: 'usd', amount_paid: 2000, amount_due: 2000, metadata: { ticketInvoiceId: order.invoice!.id, ticketOrderId: order.id, eventId: event.id }, payments: { has_more: false, data: [{ status: 'paid', amount_paid: 2000, currency: 'usd', payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] } };
+    invoice = { id: `in_${order.id}`, status: 'draft', currency: 'usd', amount_paid: 2000, amount_due: 2000, lines: { data: [] }, metadata: { ticketInvoiceId: order.invoice!.id, ticketOrderId: order.id, eventId: event.id }, payments: { has_more: false, data: [{ status: 'paid', amount_paid: 2000, currency: 'usd', payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] } };
     intent = { id: 'pi_fixture', status: 'succeeded', amount: 2000, amount_received: 2000, currency: 'usd' } as Stripe.PaymentIntent;
     const send = () => sendInvoiceWithStripe(order.invoice!.id, event.id);
-    const deliver = (type: string, delivered = invoice) => POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ id: `evt_${type}_${order.id}`, type, data: { object: delivered } }) }));
+    const deliver = (type: string, delivered: unknown = invoice) => POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ id: `evt_${type}_${order.id}`, type, data: { object: delivered } }) }));
     const snapshot = async () => ({ order: await db.ticketOrder.findUnique({ where: { id: order.id } }), invoice: await db.ticketInvoice.findUnique({ where: { id: order.invoice!.id } }),
       seats: await db.registration.findMany({ where: { ticketOrderId: order.id }, orderBy: { id: 'asc' } }),
       occupied: await db.registration.count({ where: occupyingInventoryWhere({ eventId: event.id }) }),
@@ -189,13 +189,42 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(state.occupied).toBe(2); expect(state.audit).toHaveLength(1);
     expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(state); expect(refund).not.toHaveBeenCalled();
   });
-  it.each(['invoice.voided', 'invoice.marked_uncollectible'])('%s releases seats once', async type => {
-    const f = await fixture(); await f.send(); invoice.status = type === 'invoice.voided' ? 'void' : 'uncollectible';
+  it.each(['invoice.voided', 'invoice.marked_uncollectible'])('%s preserves holds unless freshly void', async type => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot(); invoice.status = type === 'invoice.voided' ? 'void' : 'uncollectible';
     expect((await f.deliver(type)).status).toBe(200); const state = await f.snapshot();
+    if (type === 'invoice.marked_uncollectible') { expect(state).toEqual(before); expect(state.occupied).toBe(2); } else {
     expect(state.order).toMatchObject({ paymentStatus: 'CANCELLED' }); expect(state.invoice).toMatchObject({ status: 'VOID' });
     for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CANCELLED', inventoryExpiresAt: null, stripePaymentId: null });
-    expect(state.occupied).toBe(0); expect(state.audit).toHaveLength(1);
+    expect(state.occupied).toBe(0); expect(state.audit).toHaveLength(1); }
     expect((await f.deliver(type)).status).toBe(200); expect(await f.snapshot()).toEqual(state); expect(voidInvoice).not.toHaveBeenCalled();
+  });
+  it.each(['amount', 'currency'])('wrong draft %s is never finalized or deleted', async kind => {
+    const f = await fixture(); invoice.lines.data = [{ amount: 2000 }]; invoice.amount_due = kind === 'amount' ? 4000 : 2000; if (kind === 'currency') invoice.currency = 'eur';
+    expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' }); expect(invoice.status).toBe('draft');
+    expect((seam.stripe.invoices as Record<string, unknown>).finalizeInvoice).not.toHaveBeenCalled(); expect(del).not.toHaveBeenCalled(); expect((await f.snapshot()).occupied).toBe(2);
+  });
+  it.each(['deleted', 'missing', 'wrong id', 'other error'])('deleted draft cancellation retry: %s', async kind => {
+    const f = await fixture(); await f.send(); invoice.status = 'draft'; const before = await f.snapshot();
+    if (kind === 'deleted' || kind === 'wrong id') retrieve.mockReturnValueOnce({ id: kind === 'deleted' ? invoice.id : 'in_other', deleted: true } as unknown as typeof invoice);
+    else retrieve.mockImplementationOnce(() => { throw Object.assign(new Error('Synthetic unavailable'), { code: kind === 'missing' ? 'resource_missing' : 'api_error' }); });
+    const result = await cancelRegistration(f.order.registrations[0].id);
+    if (kind === 'deleted' || kind === 'missing') { expect(result).toHaveProperty('data'); expect((await f.snapshot()).occupied).toBe(0); expect((await f.snapshot()).invoice?.status).toBe('VOID'); }
+    else { expect(result).toHaveProperty('error'); expect(await f.snapshot()).toEqual(before); } expect(del).not.toHaveBeenCalled();
+  });
+  it.each([{}, { id: '' }, { id: 12 }, { id: 'in_fixture', metadata: { eventId: 12 } }, { id: 'in_fixture', metadata: null }])('rejects malformed delivered invoice %j before lookup', async delivered => {
+    const f = await fixture(); await f.send(); const before = await f.snapshot(); retrieve.mockClear();
+    expect((await f.deliver('invoice.paid', delivered)).status).toBe(422); expect(retrieve).not.toHaveBeenCalled(); expect(await f.snapshot()).toEqual(before);
+  });
+  it.each([undefined, {}])('accepts validated invoice identity with metadata %j', async metadata => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid';
+    expect((await f.deliver('invoice.paid', { id: invoice.id, metadata })).status).toBe(200); expect((await f.snapshot()).invoice?.status).toBe('PAID');
+  });
+  it('successful refund replay repairs the invoice rejection audit', async () => {
+    const f = await fixture(); await f.send(); await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } }); invoice.status = 'paid';
+    refund.mockImplementationOnce(() => { throw new Error('Synthetic unavailable'); }); await f.deliver('invoice.paid');
+    expect((await f.snapshot()).audit).toContainEqual(expect.objectContaining({ action: 'invoice.payment_rejected', diff: { refundStatus: 'failed' } }));
+    await f.deliver('invoice.paid'); const state = await f.snapshot(); expect(state.audit).toContainEqual(expect.objectContaining({ action: 'invoice.payment_rejected', diff: { refundStatus: 'succeeded' } }));
+    await f.deliver('invoice.paid'); expect(await f.snapshot()).toEqual(state);
   });
   it('two concurrent sends produce one invoice and never void', async () => {
     const f = await fixture(); expect((await Promise.all([f.send(), f.send()])).every(r => 'data' in r)).toBe(true);
@@ -261,6 +290,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' });
     vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000)); expect((await f.snapshot()).occupied).toBe(2);
     expect(await f.send()).toHaveProperty('data'); expect(create).toHaveBeenCalledTimes(1); expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
+    expect(invoice.lines.data).toEqual([{ amount: 2000, customer: 'cus_fixture', invoice: invoice.id, currency: 'usd', description: expect.any(String) }]); expect(invoice.amount_due).toBe(2000);
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
   });
   it.each(['lapsed', 'cancelled', 'paid', 'different id', 'delete failure'] as const)('binding refuses %s race and leaves the shared draft alone', async race => {

@@ -114,8 +114,14 @@ export async function voidStripeInvoiceForOrder(ticketOrderId: string) {
   const order = await prisma.ticketOrder.findUnique({ where: { id: ticketOrderId } });
   if (!order?.stripeInvoiceId) return null;
   const stripe = getStripe();
-  let invoice = await stripe.invoices.retrieve(order.stripeInvoiceId);
+  let invoice: Stripe.Invoice | Stripe.DeletedInvoice;
+  try { invoice = await stripe.invoices.retrieve(order.stripeInvoiceId) as Stripe.Invoice | Stripe.DeletedInvoice; }
+  catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'resource_missing') return order.stripeInvoiceId;
+    throw error;
+  }
   if (invoice.id !== order.stripeInvoiceId) throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
+  if (invoice.deleted === true) return order.stripeInvoiceId;
   if (invoice.status === 'draft') {
     const deleted = await stripe.invoices.del(invoice.id);
     if (!deleted.deleted || deleted.id !== order.stripeInvoiceId) throw new StripeInvoiceCancellationError(ISSUING_CANCELLATION_ERROR);
@@ -153,8 +159,8 @@ function rejectEvidence(reason: string) {
   log.warn('Ticket invoice evidence rejected', { reason });
 }
 
-export async function handleTicketInvoiceEvent(event: Stripe.Event) {
-  const delivered = event.data.object as Stripe.Invoice;
+export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
+  const delivered = event.data.object;
   const local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
   });
@@ -168,7 +174,7 @@ export async function handleTicketInvoiceEvent(event: Stripe.Event) {
   }
   if (invoice.status !== 'paid') {
     if (event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
-    if (invoice.status === 'void' || invoice.status === 'uncollectible') await runInventoryTransaction(async tx => {
+    if (invoice.status === 'void') await runInventoryTransaction(async tx => {
       const order = await tx.ticketOrder.findUnique({ where: { id: local.ticketOrderId } });
       if (order?.stripeInvoiceId === invoice.id && order.paymentStatus !== 'PAID') await cancelInvoiceInTransaction(tx, local.id);
     });
@@ -200,7 +206,7 @@ export async function handleTicketInvoiceEvent(event: Stripe.Event) {
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
     const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: invoice.amount_paid } as Stripe.Checkout.Session,
       `ticket-invoice-${invoice.id}`, { ...subject, eventId: order.eventId, reason: 'invoice_seats_not_pending' });
-    await prisma.auditLog.upsert({ where: { id: `stripe-invoice-rejected:${invoice.id}` }, update: {}, create: {
+    await prisma.auditLog.upsert({ where: { id: `stripe-invoice-rejected:${invoice.id}` }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
       id: `stripe-invoice-rejected:${invoice.id}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,
       diff: { refundStatus },
     } });

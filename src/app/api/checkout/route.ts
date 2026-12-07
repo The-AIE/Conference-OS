@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
       return fail('ERR_REG_001', 'Registration not found. Please register again.');
     }
 
-    if (registration.ticketOrderId) return fail('ERR_REG_002', 'Use the invoice to pay for this registration.');
+    if (registration.status !== 'CONFIRMED' && registration.ticketOrderId) return fail('ERR_REG_002', 'Use the invoice to pay for this registration.');
     if (registration.event.slug !== eventSlug) {
       return fail('ERR_REG_001', 'Registration does not match this event.');
     }

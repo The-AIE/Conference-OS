@@ -184,7 +184,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     }
 
     let stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
-    if (stripeInvoice.status === 'draft') {
+    if (stripeInvoice.status === 'draft' && stripeInvoice.lines.data.length === 0) {
       await stripe.invoiceItems.create({
         customer: customer.id,
         invoice: stripeInvoiceId,
@@ -207,6 +207,10 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       // A concurrent sender may have bound this shared draft; leave it alone.
       // With auto_advance: false, the draft cannot be paid or finalize itself.
       return { error: binding === 'expired' ? 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' : 'Failed to create Stripe invoice' };
+    }
+    if (stripeInvoice.status === 'draft') {
+      stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
+      if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
     }
     if (stripeInvoice.status === 'draft') {
       stripeInvoice = await stripe.invoices.finalizeInvoice(

@@ -23,7 +23,8 @@ import {
 } from '@/lib/integrations/discord-notifications';
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
-import { isNextControlFlowError } from '@/lib/api-validation';
+import { z } from 'zod';
+import { isNextControlFlowError, parseValue } from '@/lib/api-validation';
 import { createLogger } from '@/lib/logger';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import {
@@ -47,6 +48,7 @@ import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usa
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger('stripe-webhook');
+const deliveredInvoiceSchema = z.object({ id: z.string().min(1), metadata: z.record(z.string(), z.string()).optional() });
 
 /**
  * Log charged totals above the displayed subtotal plus disclosed Stripe tax without interrupting
@@ -568,7 +570,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type)) {
-      await handleTicketInvoiceEvent(event);
+      const delivered = parseValue(deliveredInvoiceSchema, event.data.object);
+      if (delivered instanceof Response) return delivered;
+      await handleTicketInvoiceEvent({ type: event.type, data: { object: delivered } });
       return NextResponse.json({ received: true });
     }
 
