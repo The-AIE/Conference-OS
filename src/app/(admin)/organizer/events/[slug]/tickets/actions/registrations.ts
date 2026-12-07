@@ -204,8 +204,8 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       return 'bound';
     });
     if (binding !== 'bound') {
-      // Only drafts can be deleted. Never void a payable invoice from the sender.
-      if (stripeInvoice.status === 'draft') await stripe.invoices.del(stripeInvoiceId);
+      // A concurrent sender may have bound this shared draft; leave it alone.
+      // With auto_advance: false, the draft cannot be paid or finalize itself.
       return { error: binding === 'expired' ? 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' : 'Failed to create Stripe invoice' };
     }
     if (stripeInvoice.status === 'draft') {

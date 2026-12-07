@@ -204,6 +204,34 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(state.order).toMatchObject({ stripeInvoiceId: invoice.id, paymentStatus: 'PENDING' }); expect(state.invoice).toMatchObject({ status: 'OUTSTANDING' });
     expect(state.occupied).toBe(2); expect(state.audit).toEqual([]); for (const seat of state.seats) expect(seat.status).toBe('PENDING');
   });
+  it('a losing sender leaves the shared bound draft available for finalization and sending', async () => {
+    const f = await fixture(), itemReached = signal(), bindLoser = signal(), bound = signal(), finalize = signal();
+    const api = seam.stripe.invoices as Record<string, ProviderMock>;
+    (seam.stripe.invoiceItems as { create: ProviderMock }).create.mockImplementationOnce(async () => {
+      network(() => undefined); itemReached.open(); await bindLoser.wait; return {};
+    });
+    api.finalizeInvoice.mockImplementationOnce(async () => {
+      network(() => undefined); bound.open(); await finalize.wait;
+      return network(() => { invoice.status = 'open'; return invoice; });
+    });
+    const senderB = f.send(); let senderA: ReturnType<typeof f.send> | undefined;
+    try {
+      await Promise.race([itemReached.wait, senderB.then(() => { throw new Error('Sender B missed item barrier'); })]);
+      senderA = f.send();
+      await Promise.race([bound.wait, senderA.then(() => { throw new Error('Sender A missed finalize barrier'); })]);
+      // Both item requests use the same amount; B loses the later local amount recheck.
+      await f.db.ticketInvoice.update({ where: { id: f.order.invoice!.id }, data: { amountCents: 3000 } });
+      const before = await f.snapshot(); expect(before.order?.stripeInvoiceId).toBe(invoice.id);
+      expect(invoice.status).toBe('draft'); bindLoser.open();
+      expect(await senderB).toEqual({ error: 'Failed to create Stripe invoice' });
+      expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
+      expect(await f.snapshot()).toEqual(before); expect(api.sendInvoice).not.toHaveBeenCalled();
+      finalize.open(); expect(await senderA).toHaveProperty('data.stripeInvoiceId', invoice.id);
+      expect(api.finalizeInvoice).toHaveBeenCalledExactlyOnceWith(invoice.id, {}, { idempotencyKey: `conference-os-invoice-finalize-${f.order.invoice!.id}` });
+      expect(api.sendInvoice).toHaveBeenCalledExactlyOnceWith(invoice.id, {}, { idempotencyKey: `conference-os-invoice-send-${f.order.invoice!.id}` });
+      expect(invoice.status).toBe('open'); expect([...keys]).toEqual([`conference-os-invoice-${f.order.invoice!.id}`]);
+    } finally { bindLoser.open(); finalize.open(); await Promise.all([senderA, senderB]); }
+  });
   it('send after lapse refuses without any Stripe call', async () => {
     const f = await fixture(); vi.setSystemTime(new Date(now.getTime() + 3600_001)); const before = await f.snapshot();
     expect(await f.send()).toEqual({ error: 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' });
@@ -235,7 +263,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await f.send()).toHaveProperty('data'); expect(create).toHaveBeenCalledTimes(1); expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
   });
-  it.each(['lapsed', 'cancelled', 'paid', 'different id', 'delete failure'] as const)('binding refuses %s race and deletes only the new draft', async race => {
+  it.each(['lapsed', 'cancelled', 'paid', 'different id', 'delete failure'] as const)('binding refuses %s race and leaves the shared draft alone', async race => {
     const f = await fixture(); let raced: Awaited<ReturnType<typeof f.snapshot>>;
     const api = seam.stripe.invoiceItems as { create: ProviderMock };
     api.create.mockImplementationOnce(async () => {
@@ -248,8 +276,9 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     });
     if (race === 'delete failure') del.mockRejectedValueOnce(new Error('Synthetic unavailable'));
     expect(await f.send()).toHaveProperty('error'); expect(await f.snapshot()).toEqual(raced!);
-    expect(del).toHaveBeenCalledWith(invoice.id); expect(voidInvoice).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
     expect((seam.stripe.invoices as Record<string, unknown>).finalizeInvoice).not.toHaveBeenCalled();
+    if (race === 'delete failure') del.mockReset();
   });
   it.each(['draft', 'uncollectible'] as const)('organizer cancellation terminates current %s before local release', async status => {
     const f = await fixture(); await f.send(); invoice.status = status;
@@ -331,7 +360,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       expect(await f.db.registration.findUnique({ where: { id: buyer.id } })).toMatchObject({ status: 'CONFIRMED', stripePaymentId: 'pi_boundary' });
       const state = await f.snapshot(); expect(state.occupied).toBe(1); expect(state.order).toMatchObject({ paymentMethod: 'INVOICE', stripeInvoiceId: null }); expect(state.invoice?.status).toBe('OUTSTANDING'); expect(state.audit).toEqual([]);
       for (const seat of state.seats) expect(seat).toMatchObject({ status: 'PENDING', inventoryExpiresAt: new Date(now.getTime() + 3600_000) });
-      expect(create).toHaveBeenCalledTimes(1); expect(del).toHaveBeenCalledWith(invoice.id); expect(voidInvoice).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledTimes(1); expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled();
     } finally { gate.open(); await sending; }
   });
 
