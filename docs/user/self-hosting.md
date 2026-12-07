@@ -4,7 +4,7 @@ ConferenceOS requires Node.js 22. Production baseline is PostgreSQL 16; PostgreS
 
 ## 1. Local PostgreSQL without administrator rights
 
-This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. It keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
+This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL, and a POSIX shell on Linux or macOS. Before creating any password or database state, run `initdb --version` and confirm that it reports PostgreSQL 16. On Debian/Ubuntu, server programs are commonly not on `PATH`; run `export PATH="/usr/lib/postgresql/16/bin:$PATH"` in that shell and then re-check with `initdb --version`. The rehearsal keeps the password-authenticated cluster in a private temporary directory, outside the checkout and version control, and binds it only to loopback port `55432`.
 
 ### Trusted client addresses and reverse proxies
 
@@ -124,7 +124,7 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    DATABASE_URL="$DATABASE_URL" node --input-type=module -e 'import { connectAndApplyLedgerRenames } from "./scripts/migration-ledger-renames.mjs"; await connectAndApplyLedgerRenames(process.env.DATABASE_URL);' || exit 1
    npx prisma migrate deploy || exit 1
    EXPECTED_COMMIT="$(git rev-parse HEAD)" || exit 1
-   SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev
+   SOURCE_COMMIT="$EXPECTED_COMMIT" npm run dev -- --hostname 127.0.0.1
    ```
 
    Then run these checks from a second terminal in the same checkout:
@@ -142,6 +142,8 @@ Stop the local server when finished with `pg_ctl -D "$LOCAL_PG_DIR/data" stop` b
    printf '%s\n' "$STATUS_JSON" | jq -e --arg expected "$EXPECTED_COMMIT" '.commitSha == $expected' || exit 1
    test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT \"firstName\" || ' ' || \"lastName\" FROM \"Registration\" WHERE \"firstName\" = 'Ada' AND \"lastName\" = 'Attendee' LIMIT 1;")" = 'Ada Attendee' || exit 1
    ```
+
+   `/api/status` reports the running commit only when the server was started with the `SOURCE_COMMIT` shown in these upgrade steps; otherwise it reports the package version.
 
 5. Stop the upgraded development server with Ctrl-C, restore the dump into a separate local database, and start the application against that restore on port `3112`:
 
