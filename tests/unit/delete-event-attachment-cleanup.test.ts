@@ -50,6 +50,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const mockTx = {
+  ticketOrder: { findMany: async () => [] },
   projectTaskAttachment: { findMany: mocks.attachmentFindMany },
   event: { delete: mocks.eventDelete },
   volunteerProgram: { findUnique: mocks.programFindUnique },
@@ -65,6 +66,12 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    volunteerProgram: { findUnique: mocks.programFindUnique },
+    volunteerProfile: { findFirst: mocks.profileFindFirst },
+    volunteerWaiverVersion: { findFirst: mocks.versionFindFirst },
+    volunteerWaiverAcceptance: { findFirst: mocks.acceptanceFindFirst },
+    volunteerBenefitGrant: { findFirst: mocks.grantFindFirst },
+    ticketOrder: { findMany: async () => [] },
     // Real `withSerializableRetry` (unmocked) calls prisma.$transaction(fn,
     // {isolationLevel, ...}); running `fn` against a single shared mock tx
     // proves the read and the delete are the SAME transaction client, and

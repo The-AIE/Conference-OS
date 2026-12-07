@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import type { Prisma } from '@prisma/client';
 
 const db = vi.hoisted(() => ({
@@ -302,6 +303,7 @@ describe('ticket inventory timing', () => {
         eventId: 'event-1',
         status: 'PENDING',
         NOT: { ticketOrderId: null, groupSeat: null },
+        AND: [{ NOT: { ticketOrder: { stripeInvoiceId: { not: null }, invoice: { status: 'OUTSTANDING' } } } }, { OR: [{ inventoryExpiresAt: null }, { NOT: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } }] }],
         OR: [
           { inventoryExpiresAt: { lte: now } },
           { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },
@@ -415,6 +417,8 @@ describe('derived inventory counts', () => {
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
             OR: [
+              { ticketOrder: { stripeInvoiceId: { not: null }, invoice: { status: 'OUTSTANDING' } } },
+              { createdAt: { gt: new Date(0) }, inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL },
               { inventoryExpiresAt: { gt: now }, createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') } },
               {
                 inventoryExpiresAt: null,

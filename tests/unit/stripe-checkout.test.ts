@@ -522,6 +522,12 @@ describe('Stripe checkout idempotency recovery (#1703)', () => {
 });
 
 describe('Stripe checkout confirmation capability (#1904)', () => {
+  it.each([false, true])('invoice confirmation retains capability checks (demo=%s)', async demoMode => {
+    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED', demoMode }), ticketOrderId: 'order-fixture' });
+    expect(new URL((await GET(checkoutRequest({ token: matchingToken() }))).headers.get('location')!).pathname).toBe('/events/my-event/confirmation');
+    expect(new URL((await GET(checkoutRequest())).headers.get('location')!).pathname).toBe('/events/my-event/register'); expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  });
+
   it('refuses to mint a confirmation URL for a CONFIRMED registration without a capability token', async () => {
     mocks.registrationFindUnique.mockResolvedValue(
       pendingRegistration({ status: 'CONFIRMED' })

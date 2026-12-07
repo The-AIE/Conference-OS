@@ -733,7 +733,7 @@ describe('Stripe inventory webhook', () => {
     expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
       where: {
         id: 'registration-1',
-        status: 'PENDING',
+        status: 'PENDING', ticketOrderId: null,
         OR: [
           { stripeCheckoutSessionId: 'cs_expired' },
           { stripeCheckoutSessionId: null },
@@ -1237,7 +1237,7 @@ function heldGroupRegistration(
 ): MemoryRow {
   return {
     id,
-    status,
+    status, ticketOrderId: null,
     groupSeat: { groupOrderId },
   };
 }
@@ -1245,7 +1245,7 @@ function heldGroupRegistration(
 function storedGroupOrder(overrides: MemoryRow = {}): MemoryRow {
   return {
     id: 'group-order-1',
-    status: 'PENDING',
+    status: 'PENDING', ticketOrderId: null,
     paymentStatus: 'PENDING',
     stripeCheckoutSessionId: 'cs_current',
     ...overrides,
@@ -1254,11 +1254,11 @@ function storedGroupOrder(overrides: MemoryRow = {}): MemoryRow {
 
 function groupSeatExpiryWhere(groupOrderId: string, sessionId: string) {
   return {
-    status: 'PENDING',
+    status: 'PENDING', ticketOrderId: null,
     groupSeat: {
       groupOrderId,
       groupOrder: {
-        status: 'PENDING',
+        status: 'PENDING', ticketOrderId: null,
         OR: [
           { stripeCheckoutSessionId: sessionId },
           { stripeCheckoutSessionId: null },
@@ -1271,7 +1271,7 @@ function groupSeatExpiryWhere(groupOrderId: string, sessionId: string) {
 function groupOrderExpiryWhere(groupOrderId: string, sessionId: string) {
   return {
     id: groupOrderId,
-    status: 'PENDING',
+    status: 'PENDING', ticketOrderId: null,
     OR: [
       { stripeCheckoutSessionId: sessionId },
       { stripeCheckoutSessionId: null },
@@ -1717,7 +1717,7 @@ describe('group checkout.session.expired session guard (#2512)', () => {
     expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
       where: {
         id: 'registration-1',
-        status: 'PENDING',
+        status: 'PENDING', ticketOrderId: null,
         OR: [
           { stripeCheckoutSessionId: 'cs_expired' },
           { stripeCheckoutSessionId: null },
