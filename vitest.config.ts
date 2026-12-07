@@ -4,6 +4,7 @@
  */
 import "./tests/fixtures/operator-identifiers.mjs";
 import { defineConfig } from 'vitest/config';
+import os from 'os';
 import path from 'path';
 
 // React 19 ships `act` only in its development build (react.production.js has no
@@ -52,6 +53,12 @@ export default defineConfig({
   test: {
     env: {
       TZ: 'UTC',
+      // Fixture repositories must not inherit a developer's global git setup.
+      // A global commit.gpgsign helper made `git commit` in fixtures take
+      // seconds and time out tests that pass on CI, where no global config
+      // exists. Repository-local config (remotes, origin/main) still applies.
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: '1',
       // Test harness only. Production erasure throws when this is unset.
       DATA_SUBJECT_ERASURE_KEY: 'test-only-data-subject-erasure-key-0123456789', // gitleaks:allow
     },
