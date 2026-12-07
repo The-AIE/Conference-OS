@@ -1,0 +1,29 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+/**
+ * WCAG 1.4.10 Reflow. On 2026-09-10 the public header's 240px brand logo
+ * pushed a long event URL to 457px wide at 360–414px viewports, with the
+ * menu button off-screen. Capping the logo at 35vw below `sm` was measured
+ * to fit at 360, 375, 390 and 414px. The browser-level gate is
+ * tests/e2e/responsive.spec.ts; this pins the fix in source.
+ */
+const source = readFileSync(
+  join(process.cwd(), 'src/app/(public)/public-layout-client.tsx'),
+  'utf8',
+);
+
+describe('public header mobile reflow', () => {
+  it('caps the brand logo to the viewport below sm and keeps the desktop cap', () => {
+    expect(source).toContain('max-w-[35vw] shrink-0 items-center gap-2 sm:max-w-[22rem]');
+    expect(source).toContain("'h-8 w-auto max-w-[40%] shrink-0 object-contain'");
+    expect(source).toContain("'h-14 w-auto max-w-[35vw] object-contain sm:max-w-[15rem]'");
+
+  });
+});
