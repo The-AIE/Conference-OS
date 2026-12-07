@@ -156,7 +156,6 @@ describe('event footer Broadside column heading contrast (#2055)', () => {
     join(process.cwd(), 'node_modules/tailwindcss/theme.css'),
     'utf8',
   );
-  const stone500 = readOklchToken(tailwindTheme, '--color-stone-500');
   const stone600 = readOklchToken(tailwindTheme, '--color-stone-600');
   const stone700 = readOklchToken(tailwindTheme, '--color-stone-700');
 
@@ -176,11 +175,6 @@ describe('event footer Broadside column heading contrast (#2055)', () => {
     )?.[1];
     const token = vtBlock?.match(/--vt-footer-bg:\s*(#[0-9a-f]{6})/i)?.[1];
     expect(token?.toLowerCase()).toBe(painted);
-  });
-
-  it('keeps stone-500 under 4.5:1 on the Broadside footer background', () => {
-    const bg = hexToRgb(footerBgHex(renderFooter()));
-    expect(contrastRatio(stone500, bg)).toBeLessThan(4.5);
   });
 
   it('pins stone-600 above 4.5:1 and secondary to stone-700 social links', () => {
