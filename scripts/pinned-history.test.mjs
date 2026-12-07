@@ -11,12 +11,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { hasFullHistory, missingPinnedCommits, requirePinnedCommits } from "./lib/pinned-history.mjs";
+import {
+  REPOSITORY_LOCATION_VARS,
+  hasFullHistory,
+  missingPinnedCommits,
+  requirePinnedCommits,
+} from "./lib/pinned-history.mjs";
 
 const ABSENT = "0123456789abcdef0123456789abcdef01234567";
-// Fixture repositories must not pick up the host's git config; a global
-// init.defaultObjectFormat=sha256 would produce 64-hex commit ids.
+// Fixture repositories must not pick up the host's git config (a global
+// init.defaultObjectFormat=sha256 would produce 64-hex commit ids) or an
+// inherited GIT_DIR, which would point fixture setup at the caller's repo.
 const FIXTURE_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+for (const name of REPOSITORY_LOCATION_VARS) delete FIXTURE_GIT_ENV[name];
 
 function withRepo(run, content = "a\n") {
   const dir = mkdtempSync(join(tmpdir(), "pinned-history-"));

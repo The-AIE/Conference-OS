@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 
 // Inherited repository-location variables (set inside git hooks, for example)
 // would point the probe at another repository than `cwd`.
-const REPOSITORY_LOCATION_VARS = [
+export const REPOSITORY_LOCATION_VARS = [
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_COMMON_DIR",
