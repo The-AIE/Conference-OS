@@ -282,7 +282,7 @@ function resolveRefundAmountCents(registration: {
   if (
     typeof registration.paidAmountCents === 'number' &&
     Number.isInteger(registration.paidAmountCents) &&
-    registration.paidAmountCents > 0
+    registration.paidAmountCents >= 0
   ) {
     return registration.paidAmountCents;
   }
@@ -435,6 +435,10 @@ export async function bulkRefundRegistrations(input: {
       }
 
       const amountCents = resolveRefundAmountCents(registration);
+      if (amountCents === 0) {
+        results.push({ registrationId, ok: false, error: 'No paid amount to refund on this registration' });
+        continue;
+      }
       const liveOnPi =
         liveIdsByPaymentId.get(registration.stripePaymentId) ??
         new Set([registration.id]);

@@ -44,6 +44,9 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
 
   const now = new Date();
   const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
+  if (stripePaymentId && (!registrations.length || !Number.isSafeInteger(invoice.amountCents) || invoice.amountCents < 0)) {
+    throw new Error('Invoice has no safe per-seat payment allocation');
+  }
   for (const registration of registrations) {
     if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
     const reservationExpired =
@@ -70,10 +73,13 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
       data: { status: 'CONFIRMED', inventoryExpiresAt: null },
     });
   }
-  if (stripePaymentId) for (const registration of registrations) {
+  // Invoice issuance charges one aggregate line for equally priced seats. Split the validated
+  // stored total equally; ascending registration ID assigns the remaining cents reproducibly.
+  if (stripePaymentId) for (const [index, registration] of registrations.entries()) {
     await tx.registration.update({
       where: { id: registration.id },
-      data: { status: 'CONFIRMED', inventoryExpiresAt: null, ...(stripePaymentId ? { stripePaymentId } : {}) },
+      data: { status: 'CONFIRMED', inventoryExpiresAt: null, stripePaymentId,
+        paidAmountCents: Math.floor(invoice.amountCents / registrations.length) + (index < invoice.amountCents % registrations.length ? 1 : 0) },
     });
   }
   await tx.ticketInvoice.update({

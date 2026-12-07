@@ -33,11 +33,12 @@ vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOrig
   ...await importOriginal<typeof InventoryModule>(),
   runInventoryTransaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => runInventoryTransactionWithClient(seam.db!, async tx => { if (seam.indexScans) await tx.$executeRaw`SET LOCAL enable_seqscan = off`; return transaction.run(true, () => work(tx)); }),
 }));
-import { sendInvoiceWithStripe, cancelRegistration, markInvoicePaid } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
+import { sendInvoiceWithStripe, cancelRegistration, markInvoicePaid, bulkRefundRegistrations } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
 import { deleteEvent } from '@/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle';
 import { GET } from '@/app/api/checkout/route';
 import { activePendingInventorySql } from '@/lib/ticketing/inventory-sql';
 import { POST } from '@/app/api/webhooks/stripe/route';
+import * as activityWriter from '@/lib/activity-write-server';
 
 describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const now = new Date('2026-12-06T12:00:00Z');
@@ -87,6 +88,120 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       audit: await db.auditLog.findMany({ where: { entityId: { in: [order.id, order.invoice!.id, ...order.registrations.map(r => r.id)] } }, orderBy: { id: 'asc' } }) });
     return { db, event, order, send, deliver, snapshot };
   }
+
+  async function legacyGroupFixture() {
+    const f = await fixture();
+    const group = await f.db.groupOrder.create({ data: {
+      requestKey: randomUUID(), eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, ticketOrderId: f.order.id,
+      purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', quantity: 2,
+      unitPriceCents: 1000, amountCents: 2000, paymentMethod: 'INVOICE', claimExpiresAt: now,
+      stripeCheckoutSessionId: `cs_${randomUUID()}`, stripePaymentId: 'pi_legacy_group',
+      seats: { create: f.order.registrations.map(row => ({ registrationId: row.id })) },
+    } });
+    expect(await f.send()).toHaveProperty('data');
+    const session = { id: group.stripeCheckoutSessionId!, payment_status: 'paid', payment_intent: 'pi_legacy_group', amount_total: 2000,
+      currency: 'usd', metadata: { groupOrderId: group.id, eventId: f.event.id } };
+    const snapshot = async () => ({ ...await f.snapshot(), group: await f.db.groupOrder.findUnique({ where: { id: group.id }, include: { seats: { orderBy: { id: 'asc' } } } }) });
+    return { ...f, group, session, snapshot };
+  }
+  it.each(['pending', 'settled'] as const)('invoice-owned legacy group capture reconciles once with %s ownership unchanged', async status => {
+    const f = await legacyGroupFixture();
+    if (status === 'settled') { invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200); }
+    const before = await f.snapshot();
+    refund.mockImplementationOnce(async () => network(async () => {
+      expect(await f.snapshot()).toEqual(before);
+      return { id: 're_fixture', status: 'succeeded' };
+    }));
+    expect((await f.deliver('checkout.session.completed', f.session)).status).toBe(200);
+    expect(refund).toHaveBeenCalledExactlyOnceWith({ payment_intent: f.session.payment_intent },
+      { idempotencyKey: `conference-os-refund-group-order-${f.group.id}-pi_legacy_group` });
+    expect(await f.snapshot()).toEqual(before);
+    const activity = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
+    expect(activity).toHaveLength(1);
+    expect(activity[0].payload).toMatchObject({ reason: 'invoice_owned', refundStatus: 'succeeded',
+      groupOrderId: f.group.id, stripePaymentId: f.session.payment_intent, sessionId: f.session.id,
+      idempotencyKey: `registration.captured_payment_rejected:group:${f.group.id}:pi_legacy_group` });
+    expect((await f.deliver('checkout.session.completed', f.session)).status).toBe(200);
+    expect(refund).toHaveBeenCalledTimes(1); expect(await f.snapshot()).toEqual(before);
+    expect(await f.db.domainEvent.findMany({ where: { eventId: f.event.id } })).toEqual(activity);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+  });
+  it('invoice-owned group acknowledges only after durable refund evidence is written', async () => {
+    const f = await legacyGroupFixture(), before = await f.snapshot();
+    const failure = vi.spyOn(activityWriter, 'reconcileActivityRow').mockRejectedValueOnce(new Error('Synthetic persistence unavailable'));
+    try {
+      expect((await f.deliver('checkout.session.completed', f.session)).status).toBe(500);
+      expect(refund).toHaveBeenCalledTimes(1);
+      expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+      expect(await f.snapshot()).toEqual(before);
+      expect((await f.deliver('checkout.session.completed', f.session)).status).toBe(200);
+      expect(refund.mock.calls[1]).toEqual(refund.mock.calls[0]);
+      const activity = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
+      expect(activity).toHaveLength(1); expect(activity[0].payload).toMatchObject({ refundStatus: 'succeeded' });
+      expect((await f.deliver('checkout.session.completed', f.session)).status).toBe(200);
+      expect(refund).toHaveBeenCalledTimes(2); expect(await f.snapshot()).toEqual(before);
+    } finally { failure.mockRestore(); }
+  });
+  it.each(['missing session', 'wrong session', 'missing payment', 'wrong payment', 'wrong event', 'wrong group', 'amount', 'currency'])('invoice-owned legacy group rejects %s without mutation or refund', async kind => {
+    const f = await legacyGroupFixture();
+    if (kind.endsWith('session')) await f.db.groupOrder.update({ where: { id: f.group.id }, data: { stripeCheckoutSessionId: kind.startsWith('missing') ? null : 'cs_other' } });
+    if (kind.endsWith('payment')) await f.db.groupOrder.update({ where: { id: f.group.id }, data: { stripePaymentId: kind.startsWith('missing') ? null : 'pi_other' } });
+    if (kind === 'wrong event') f.session.metadata.eventId = (await fixture()).event.id;
+    if (kind === 'wrong group') f.session.metadata.groupOrderId = (await legacyGroupFixture()).group.id;
+    if (kind === 'amount') f.session.amount_total++;
+    if (kind === 'currency') f.session.currency = 'eur';
+    const before = await f.snapshot();
+    expect((await f.deliver('checkout.session.completed', f.session)).status).toBe(500);
+    expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+  });
+  it.each([2000, 2001, 1])('invoice allocation of %i cents supports bounded selected-seat refunds and replay', async total => {
+    const f = await fixture();
+    await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { amountCents: total } });
+    await f.db.ticketInvoice.update({ where: { id: f.order.invoice!.id }, data: { amountCents: total } });
+    invoice.amount_paid = total; invoice.amount_due = total; invoice.payments.data[0].amount_paid = total;
+    intent.id = `pi_${f.order.id}`; invoice.payments.data[0].payment.payment_intent = intent.id;
+    intent.amount = total; intent.amount_received = total;
+    await f.send(); invoice.status = 'paid';
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    const paid = await f.snapshot(), amounts = [Math.ceil(total / 2), Math.floor(total / 2)];
+    expect(paid.seats.map(row => row.paidAmountCents)).toEqual(amounts);
+    expect(paid.seats.reduce((sum, row) => sum + row.paidAmountCents!, 0)).toBe(total);
+    for (const seat of paid.seats) expect(seat).toMatchObject({ stripePaymentId: intent.id, status: 'CONFIRMED' });
+    expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(paid);
+    const input = { eventId: f.event.id, registrationIds: [paid.seats[0].id], reason: 'Selected invoice seats' };
+    expect(await bulkRefundRegistrations(input)).toMatchObject({ data: { results: [{ ok: true, amountCents: amounts[0] }] } });
+    expect(refund).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ payment_intent: intent.id, amount: amounts[0] }),
+      { idempotencyKey: `conference-os-refund-${paid.seats[0].id}` });
+    expect(await f.db.registration.findUnique({ where: { id: paid.seats[1].id } })).toMatchObject({ status: 'CONFIRMED', paidAmountCents: amounts[1] });
+    const both = { ...input, registrationIds: paid.seats.map(row => row.id) };
+    const result = await bulkRefundRegistrations(both);
+    expect(result).toMatchObject({ data: { results: [{ ok: false }, amounts[1] ? { ok: true, amountCents: amounts[1] } : { ok: false, error: 'No paid amount to refund on this registration' }] } });
+    const calls = refund.mock.calls as unknown as [{ amount: number }, { idempotencyKey: string }][];
+    expect(calls.map(([params]) => params.amount)).toEqual(amounts.filter(amount => amount > 0));
+    expect(calls.reduce((sum, [params]) => sum + params.amount, 0)).toBe(total);
+    const after = await f.snapshot();
+    await bulkRefundRegistrations(both); expect((await f.deliver('invoice.paid')).status).toBe(200);
+    expect(refund).toHaveBeenCalledTimes(amounts.filter(amount => amount > 0).length); expect(await f.snapshot()).toEqual(after);
+    expect(after.seats.map(row => row.paidAmountCents)).toEqual(amounts);
+  });
+
+  it('bulk refund of both invoice seats sends their exact uneven allocations once', async () => {
+    const f = await fixture();
+    await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { amountCents: 2001 } });
+    await f.db.ticketInvoice.update({ where: { id: f.order.invoice!.id }, data: { amountCents: 2001 } });
+    invoice.amount_paid = 2001; invoice.amount_due = 2001; invoice.payments.data[0].amount_paid = 2001;
+    intent.amount = 2001; intent.amount_received = 2001;
+    await f.send(); invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200);
+    const paid = await f.snapshot();
+    const input = { eventId: f.event.id, registrationIds: paid.seats.map(row => row.id), reason: 'Both invoice seats' };
+    expect(await bulkRefundRegistrations(input)).toMatchObject({ data: { results: [{ ok: true, amountCents: 1001 }, { ok: true, amountCents: 1000 }] } });
+    expect(refund).toHaveBeenNthCalledWith(1, expect.objectContaining({ payment_intent: intent.id, amount: 1001 }), { idempotencyKey: `conference-os-refund-${paid.seats[0].id}` });
+    expect(refund).toHaveBeenNthCalledWith(2, expect.objectContaining({ payment_intent: intent.id, amount: 1000 }), { idempotencyKey: `conference-os-refund-${paid.seats[1].id}` });
+    const after = await f.snapshot(); await bulkRefundRegistrations(input);
+    expect((await f.deliver('invoice.paid')).status).toBe(200); expect(await f.snapshot()).toEqual(after); expect(refund).toHaveBeenCalledTimes(2);
+  });
 
   it.each(['delivered metadata', 'empty metadata', 'retrieved metadata', 'order metadata', 'event metadata', 'unbound', 'retrieved id', 'different payment', 'invoice amount', 'currency', 'amount due', 'partial', 'multiple', 'credit', 'out of band', 'intent amount', 'intent currency', 'unsuccessful', 'uncaptured', 'incomplete list', 'pending payment', 'missing amount', 'missing currency', 'missing status', 'open'])(
     'provider evidence fails closed: %s', async kind => {

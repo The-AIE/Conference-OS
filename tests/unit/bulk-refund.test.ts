@@ -459,6 +459,15 @@ describe('bulkRefundRegistrations (#20)', () => {
     );
   });
 
+  it.each([null, { groupOrder: { unitPriceCents: 5000 } }])('refuses an explicit zero paid amount without falling back to a full or group refund: %j', async groupSeat => {
+    mockFindMany({ selected: [paidReg({ id: 'zero-seat', paidAmountCents: 0, groupSeat })], siblings: [] });
+    expect(await bulkRefundRegistrations({ eventId: 'event-1', registrationIds: ['zero-seat'], reason: 'Zero allocation' })).toEqual({
+      data: { results: [{ registrationId: 'zero-seat', ok: false, error: 'No paid amount to refund on this registration' }] },
+    });
+    expect(mocks.refundsCreate).not.toHaveBeenCalled(); expect(auditTable).toEqual([]);
+    expect(registrationTable.find(row => row.id === 'zero-seat')?.status).toBe('CONFIRMED');
+  });
+
   it('refuses shared-PI refunds when no reliable per-seat amount exists', async () => {
     mockFindMany({
       selected: [

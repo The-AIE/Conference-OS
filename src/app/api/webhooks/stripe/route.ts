@@ -391,7 +391,14 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       },
     });
     if (!order || order.eventId !== eventId) throw new Error('Checkout Session does not match a group order');
-    if (order.ticketOrderId) throw new Error('Invoice groups must settle through the invoice');
+    if (order.ticketOrderId) {
+      if (!order.stripeCheckoutSessionId || order.stripeCheckoutSessionId !== session.id || order.stripePaymentId !== stripePaymentId ||
+        session.amount_total !== order.amountCents || session.currency !== order.currency) {
+        throw new Error('Checkout Session does not match the invoice-owned group payment');
+      }
+      // Invoice settlement owns the seats. Reconcile this exact legacy capture after commit.
+      return { order, newlyConfirmed: false, invoiceOwned: true as const };
+    }
     if (order.paymentStatus === 'PAID') {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
       return { order, newlyConfirmed: false };
@@ -608,6 +615,12 @@ export async function POST(request: NextRequest) {
           return errorResponse('ERR_PAY_002');
         }
         const confirmation = await confirmPaidGroupOrder(session);
+        if (confirmation.invoiceOwned) {
+          await refundCapturedPayment(session,
+            rejectedRefundScope(`group-order-${confirmation.order.id}`, false, paymentIntentId(session)!),
+            { kind: 'GROUP_ORDER', id: confirmation.order.id, eventId: confirmation.order.eventId, reason: 'invoice_owned' });
+          return NextResponse.json({ received: true });
+        }
         observeAllInPricingAndTaxSnapshot(session, {
           kind: 'group_order',
           id: confirmation.order.id,
