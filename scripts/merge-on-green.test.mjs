@@ -1534,7 +1534,10 @@ function bashCaseClassify(glob, value) {
       "bash",
       value,
     ],
-    { encoding: "utf8" },
+    // Hosted runners run bash under C.UTF-8. Under a locale such as
+    // en_US.UTF-8, bash bracket ranges collate, so [0-9] also matches
+    // Arabic-Indic digits and the classification depends on the host.
+    { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } },
   );
 }
 
