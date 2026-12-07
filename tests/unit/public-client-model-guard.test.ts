@@ -28,9 +28,17 @@ it('public client components never declare whole Prisma model types', () => {
   expect(Object.keys(exceptions).filter(entry => !all.includes(entry))).toEqual([]);
 }, 120_000);
 it.each([...models])('rejects whole %s props, aliases, arrays, and broad wrappers', model => {
-  for (const type of ['Row', 'Row[]', 'Array<Row>', "Omit<Row, 'id'>", 'Partial<Row>', 'Row & { extra: string }']) {
-    expect(findings('fixture.tsx', `'use client'; import type { ${model} as Row } from '@prisma/client'; type Alias = ${type}; interface Props { row: Alias }`), `${model} ${type}`).toEqual([`fixture.tsx:${model}`]);
-  }
+  const types = ['Row', 'Row[]', 'Array<Row>', "Omit<Row, 'id'>", 'Partial<Row>', 'Row & { extra: string }'];
+  // Each fixture is its own module (it imports), so one checker program can
+  // hold all six without their declarations merging.
+  const fixtures = Object.fromEntries(types.map((type, index) => [
+    `fixture-${index}.tsx`,
+    `'use client'; import type { ${model} as Row } from '@prisma/client'; type Alias = ${type}; interface Props { row: Alias }`,
+  ]));
+  const scan = createGuard(Object.keys(fixtures), fixtures);
+  types.forEach((type, index) => {
+    expect(scan(`fixture-${index}.tsx`), `${model} ${type}`).toEqual([`fixture-${index}.tsx:${model}`]);
+  });
 });
 it('rejects namespace types and permits only explicit literal Pick DTOs', () => {
   expect(findings('fixture.tsx', `'use client'; import * as DB from '@prisma/client'; interface Props { event: DB.Event }`)).toEqual(['fixture.tsx:Event']);
