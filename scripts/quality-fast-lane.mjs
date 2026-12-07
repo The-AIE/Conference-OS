@@ -7,7 +7,7 @@
 /**
  * Quality fast-lane classifier (#1686).
  *
- * Decides whether the required `quality` job may skip the ~12-minute
+ * Decides whether the required `quality` job may skip the
  * `Unit + spec tests` step for this diff. Everything else in quality —
  * typecheck, every doc/workflow/boundary sensor, and the
  * repository-script tests — ALWAYS runs regardless of lane: those are
