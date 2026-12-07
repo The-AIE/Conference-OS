@@ -6,15 +6,98 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 
 | Layer | Tool | Lives in | Runs | Gate |
 |---|---|---|---|---|
-| Unit (pure logic) | Vitest | `tests/unit/**` | every PR, <1s | 100% pass |
+| Unit (pure logic) | Vitest | `tests/unit/**` | PRs that change code or tests (PR lane, about 10 minutes in CI; docs-only PRs skip it, see "Lanes and timing") and nightly (full lane) | 100% pass |
 | Spec suites (executable contracts) | Vitest `test.todo` → real | `tests/spec/**` | every PR | no `.only`; todo count must go DOWN in feature PRs |
 | Integration (routes/services + DB) | Vitest + throwaway PostgreSQL | `tests/integration/**/*.{test,integration}.ts` via `vitest.integration.config.ts` | every PR, CI job `integration` (no fast-lane skip) | pass; see "Integration layer" below |
-| E2E + accessibility | Playwright + axe-core (critical/serious = fail) | `tests/e2e/**` | every PR after build | pass |
+| E2E + accessibility | Playwright + axe-core (critical/serious = fail; `public-contrast.spec.ts` also fails on incomplete contrast checks) | `tests/e2e/**` | PRs with e2e-relevant changes (`detect-e2e-paths`), after build | pass |
 | Real-session authz matrix | Playwright + isolated Clerk test instance (`AUTHZ_REQUIRE_REAL_CLERK=1`) | `tests/e2e/authz-route-guard-matrix.spec.ts` | protected lane: schedule + workflow_dispatch + main push on auth paths (`.github/workflows/clerk-authz-matrix.yml`, env `clerk-authz-ci`) | pass; missing secrets fail the lane (never skip). Secret-free PR CI still skips authenticated rows — see `docs/runbooks/clerk-authz-ci.md` (#690) |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
 | Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds; B29 bar = `docs/runbooks/scale-acceptance-gate.md` + `tests/load/scale-acceptance.thresholds.json` (#452). Pagination criterion enforced by `scripts/scale-bar-check.mjs` + tests (issue #1048). |
 | Security | ZAP baseline + auth-matrix suite + IDOR sweep | Phase 9 | pre-ship + monthly | zero high findings |
 | Runtime | `/api/health` + `/organizer/health` (F-42) + bootstrap doctor | prod | continuous | alerting |
+
+## Lanes and timing
+
+The Vitest suite has two lanes. `tests/lanes.mjs` defines both, and
+`tests/unit/test-lanes.test.ts` checks the contract.
+
+- **PR lane** (`npm test`, the `quality` job). Everything runs except files
+  listed in `NIGHTLY_ONLY_FILES`. Generated corpora that are cheap to sample
+  run a fixed slice through `corpusSize(full, pr)`; for example
+  `data-subject-phone-unicode.test.ts` checks the first 1,344 of each
+  4,000-entry seeded partition, one full cycle of its generated shapes.
+- **Nightly lane** (`npm run test:nightly`, `.github/workflows/nightly-tests.yml`
+  at 07:17 UTC and on manual dispatch). It sets `COS_TEST_LANE=nightly`, which
+  runs the full corpora and every `NIGHTLY_ONLY_FILES` entry.
+
+`NIGHTLY_ONLY_FILES` is empty. A file may move there only when it is slow
+and duplicates coverage the PR lane keeps. A file whose path matches
+`PR_PROTECTED_PATTERNS` (payments, discounts, inventory, ticket transfer,
+idempotency, auth and permissions, data-subject rights, consent, privacy,
+encryption and secrets) cannot move, and the suites named in
+`REQUIRED_PR_SUITES` must exist. Expensive money, auth and privacy checks
+are made cheaper in place instead: the `requireAdmin` ESLint ratchet runs
+only its two rules without the type-aware program, and the public client
+model guard compiles each model's wrapper fixtures as one program.
+
+The `quality` job also has a changed-files lane: `scripts/quality-fast-lane.mjs`
+skips the unit step for docs-only diffs and runs only the changed test files
+plus a smoke set for `tests/**`-only diffs. Any `src/`, `prisma/` or config
+change runs the whole PR lane, and so does a change to `nightly-tests.yml`,
+so the lane contract test sees every edit to the nightly wiring. There is deliberately no import-graph test
+selection for source changes; a missed edge would be a false green on the
+paths this suite exists to protect.
+
+### Workers
+
+Vitest defaults to `availableParallelism() - 1` workers, which is one worker
+on this private repository's 2-vCPU `ubuntu-24.04` runner. `vitest.config.ts`
+sets a floor of two. Workers spend much of each file waiting on module
+transforms from the main process, so a second worker on two CPUs nearly
+halves wall time. Measured on 2026-12-07 with the suite pinned to two CPUs
+(`taskset -c 0,1`):
+
+| Run | Workers | Wall time | Peak RSS |
+|---|---|---|---|
+| `main` before this change | 1 (default) | 712s | — |
+| PR lane | 1 | ~615s | — |
+| PR lane | 2 (new default) | 375s | 4.4 GB |
+| PR lane | 3 | 372s | 6.8 GB |
+
+In CI the `Unit + spec tests` step took 638–1,193s (median about 925s) over
+eight `main` runs before the change, and 571s and 583s on the first two runs
+with two workers; runner speed varies by about 2x between runs. A third
+worker gains nothing and approaches the runner's 7 GB, so do not raise the
+floor without measuring memory. Two workers and the main process share two
+CPUs, so the default `testTimeout` is 20s instead of Vitest's 5s. A test
+that spawns processes or parses the whole tree should still set its own,
+longer timeout.
+
+### Writing tests that stay fast and stable
+
+- Assert behavior, not source text. A regex over a component's source
+  passes when the class is renamed, wrapped or composed, and it can pass by
+  accident (`\binvert\b` does not match `_invert(1)`). Render the component
+  and assert on the DOM, or check the rendered page in Playwright.
+- Check color contrast in the browser. `tests/e2e/public-contrast.spec.ts`
+  runs axe over the public header and footer on every viewport through the
+  shared oracle in `tests/e2e/helpers/volunteer-contrast.ts`. Theme math over
+  `node_modules/tailwindcss/theme.css` stays only for chrome and theme
+  presets that no seeded page renders (the parent-site bar, the Broadside
+  footer, and the event theme presets other than the seeded one).
+- Source scans remain the right tool for architectural, privacy, auth and
+  brand-leak guards (for example `public-client-model-guard`,
+  `parent-site-appearance`, `registration-answer-writers`). Keep them to one
+  pass over the tree per file.
+- Tests that read pinned commits use `scripts/lib/pinned-history.mjs`. They
+  skip in a shallow clone and fail under `CI=true`, so CI cannot pass by
+  skipping them. Frozen export surfaces live in fixtures; the git lookup is a
+  cross-check, not the source of truth.
+- Fixture repositories inherit no global git config (`GIT_CONFIG_GLOBAL` is
+  `/dev/null` in Vitest), and shell snippets that classify input set
+  `LC_ALL=C` so bracket ranges do not depend on the host locale.
+- Do not assert on a child process's TAP or reporter output. Import the
+  module and assert on its result.
 
 ## Integration layer
 
@@ -94,7 +177,7 @@ Collection 1's single 0.80 homepage sample demonstrates why a larger sample is
 needed. The other four samples passed the unchanged 0.85 floor, so LHCI's
 existing optimistic assertion correctly classified the collection as clean.
 
-## What exists today (2026-09-16)
+## What exists today (2026-12-07)
 
 Inventory of the suite as it ships on `main`. Counts are reproducible with
 the commands shown; re-run them and update this section rather than trusting
@@ -104,14 +187,14 @@ section.
 
 ### Size at a glance
 
-| Layer | Where | Count on 2026-09-16 | Command |
+| Layer | Where | Count on 2026-12-07 | Command |
 |---|---|---|---|
-| Vitest unit | `tests/unit/**` | 778 files, ~8,140 `it()`/`test()` registrations (8,180 with the 3 spec suites) | `find tests/unit -name '*.test.ts' \| wc -l`; `grep -rhoE '^\s*(it\|test)\(' tests/unit tests/spec \| wc -l` |
+| Vitest unit | `tests/unit/**` | 1,034 files; a full run executes 18,541 tests including the spec suites | `find tests/unit -name '*.test.ts' \| wc -l`; `grep -rhoE '^\s*(it\|test)\(' tests/unit tests/spec \| wc -l` |
 | Vitest spec contracts | `tests/spec/**` | 3 suites, 13 open `test.todo` (12 SMS router, 1 auth matrix) | `grep -rc 'test\.todo(' tests/spec` |
-| jsdom component tests | `tests/unit/**` (per-file opt-in) + `tests/unit/components/` | 67 files opt into jsdom | `grep -rl 'vitest-environment jsdom' tests/unit \| wc -l` |
-| Playwright E2E | `tests/e2e/*.spec.ts` | 9 specs across 3 configured viewport projects (several run on desktop only) | `ls tests/e2e/*.spec.ts` |
+| jsdom component tests | `tests/unit/**` (per-file opt-in) + `tests/unit/components/` | 110 files opt into jsdom | `grep -rl 'vitest-environment jsdom' tests/unit \| wc -l` |
+| Playwright E2E | `tests/e2e/*.spec.ts` | 16 specs across 3 configured viewport projects (several run on desktop only) | `ls tests/e2e/*.spec.ts` |
 | Playwright preview smoke | `tests/preview-deploy/*.spec.ts` | 2 specs (routes, checkout) | `ls tests/preview-deploy/*.spec.ts` |
-| `node:test` script tests | `scripts/*.test.mjs` | 54 files | `ls scripts/*.test.mjs \| wc -l` |
+| `node:test` script tests | `scripts/*.test.mjs` | 95 files | `ls scripts/*.test.mjs \| wc -l` |
 | k6 load | `tests/load/` | 1 script + thresholds JSON | — |
 
 ### Unit layer (Vitest)
@@ -136,6 +219,10 @@ Config: `vitest.config.ts`. What it pins, and why:
 - `server-only` resolves to an empty module, mirroring Next's Server
   Component condition.
 - `allowOnly: false` — a stray `.only` fails CI.
+- `maxWorkers` has a floor of two (see "Workers" above).
+- `exclude` drops `NIGHTLY_ONLY_FILES` unless `COS_TEST_LANE=nightly`.
+- `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` keep fixture
+  repositories independent of the host's git setup.
 - Coverage (`npm run test:coverage`, v8) is informational only; see
   "Coverage instrumentation" below. No threshold is enforced.
 
@@ -166,6 +253,7 @@ and then `desktop-chrome` (1280×800), `tablet` (820×1180, touch) and `mobile`
 | Spec | Covers |
 |---|---|
 | `smoke.spec.ts` | render, fail-closed auth, axe-core baseline (critical/serious violations fail) |
+| `public-contrast.spec.ts` | axe color-contrast over the public header and footer on the org and event home pages |
 | `responsive.spec.ts` | layout across the three viewports |
 | `internal-links.spec.ts` | internal link integrity on public routes |
 | `marketing-attribution.spec.ts` | UTM / attribution capture |
@@ -234,6 +322,9 @@ the checkout test to Stripe.
   `npm run seed` → `next build` → Playwright (2 shards) → Lighthouse.
   `detect-e2e-paths` decides whether the job is required for the PR.
 
+`.github/workflows/nightly-tests.yml` runs the nightly Vitest lane on a
+schedule with a full clone. It does not repeat the script tests.
+
 Separate workflows guard the tests themselves: `agent-quality-sensors.yml`
 (changed-code test ratchet, spec-todo delta, test integrity, mutation-proof
 and archive-data claims — see "Agent quality regression sensors"), the
@@ -270,7 +361,7 @@ fixtures in `tests/fixtures/verification-kit/`.
 
 ### npm scripts
 
-`test`, `test:watch`, `test:coverage`, `test:e2e`, `test:load`, `test:lh`,
+`test`, `test:nightly`, `test:watch`, `test:coverage`, `test:e2e`, `test:load`, `test:lh`,
 `check:stale-test-dates`, `check:changed-code-test-ratchet`, `scale:bar:check`,
 `verify`.
 
@@ -279,6 +370,10 @@ fixtures in `tests/fixtures/verification-kit/`.
 - The six `tests/unit/*-postgres.test.ts` suites still bootstrap their own PostgreSQL instead of `tests/helpers/postgres-harness.ts`.
 - `tests/integration/volunteer-privacy.integration.ts`, `volunteer-program.integration.ts`, and `volunteer-purge.integration.ts` are excluded from `vitest.integration.config.ts`. They are proof scripts that exit on import unless `DATABASE_URL` is their exact disposable proof URL. See "Integration layer".
 - Coverage is not wired into CI (see "Coverage instrumentation").
+- The seed configures no parent site and no event header logo, so the
+  parent-site bar contrast and the mobile logo cap
+  (`public-header-mobile-reflow.test.ts`) are still checked from source and
+  theme tokens rather than in the browser.
 
 ## Quality audit (2026-09-16)
 

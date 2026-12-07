@@ -9,11 +9,14 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { publicSurface } from "../../scripts/check-install-updates-split.mjs";
+import { missingPinnedCommits } from "../../scripts/lib/pinned-history.mjs";
+import baseSurface from "../fixtures/split-base-surfaces/install-updates.json";
 
 /**
  * Public names of src/lib/install-updates.ts at the split base c0bb334a
  * (the monolith, read before any move). Order is source order.
- * The test re-reads that blob and fails if this list drifts from it.
+ * The test compares it with that blob's surface in
+ * tests/fixtures/split-base-surfaces and fails if this list drifts from it.
  */
 const EXPECTED_EXPORTS = [
   "GITHUB_INSTALL_PROMOTE_TOKEN_ENV",
@@ -124,10 +127,29 @@ export function assertSameNames(
   );
 }
 
-function gitShowBaseSource(): { sha: string; text: string } {
+/**
+ * The monolith's public surface, frozen in a fixture so a shallow clone runs
+ * every check below. When the pinned commit is present (CI checks out full
+ * history), the fixture is re-derived from the blob and must match it.
+ */
+function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
+  expect(baseSurface.sha).toBe(SPLIT_BASE_SHA);
+  const frozen = { all: baseSurface.all, values: baseSurface.values, types: baseSurface.types };
+  const base = gitShowBaseSource();
+  if (base) {
+    const derived = publicSurface(base.text, "src/lib/install-updates.ts");
+    expect(frozen).toEqual({ all: derived.all, values: derived.values, types: derived.types });
+  }
+  return frozen;
+}
+
+function gitShowBaseSource(): { sha: string; text: string } | null {
   if (!/^[0-9a-f]{40}$/.test(SPLIT_BASE_SHA)) {
     throw new Error(`pinned base sha is not 40 hex characters: ${SPLIT_BASE_SHA}`);
   }
+  // Throws under CI=true: the CI checkout has full history, so the fixture
+  // must always be re-derived from the blob there.
+  if (missingPinnedCommits([SPLIT_BASE_SHA]).length > 0) return null;
   let text = "";
   try {
     text = execFileSync("git", ["show", `${SPLIT_BASE_SHA}:src/lib/install-updates.ts`], {
@@ -219,8 +241,7 @@ function assertSourceParsed(sourceFile: ts.SourceFile, fileName: string): void {
 describe("install-updates public exports", () => {
   it("matches the checked-in list to the base-sha file and the live module", async () => {
     const expected = sortedUnique(EXPECTED_EXPORTS, "checked-in list");
-    const base = gitShowBaseSource();
-    const surface = publicSurface(base.text, "src/lib/install-updates.ts");
+    const surface = splitBaseSurface();
     assertSameNames(surface.all, expected, "base file");
 
     expect(sortedUnique(exportedNamesFromChecker(BARREL), "checker")).toEqual(expected);

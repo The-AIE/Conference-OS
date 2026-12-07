@@ -7,7 +7,7 @@
 /**
  * Quality fast-lane classifier (#1686).
  *
- * Decides whether the required `quality` job may skip the ~12-minute
+ * Decides whether the required `quality` job may skip the
  * `Unit + spec tests` step for this diff. Everything else in quality —
  * typecheck, every doc/workflow/boundary sensor, and the
  * repository-script tests — ALWAYS runs regardless of lane: those are
@@ -49,6 +49,9 @@ export const SELF_GUARD_FILES = [
   ".github/workflows/ci.yml",
   "scripts/quality-fast-lane.mjs",
   "scripts/quality-fast-lane.test.mjs",
+  // tests/unit/test-lanes.test.ts checks that this workflow still runs the
+  // nightly lane; a workflow-only diff must not skip that check.
+  ".github/workflows/nightly-tests.yml",
 ];
 
 /**

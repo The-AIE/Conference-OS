@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -52,6 +52,31 @@ describe('content pack loader', () => {
     const dir = copyExample();
     cleanups.push(dir);
     return dir;
+  }
+
+  // The freshness stamp is mtime, ctime and size. File timestamps come from
+  // the kernel's coarse clock (a few milliseconds per tick on ext4), so a
+  // change made in the same tick as the pack copy leaves the stamp
+  // unchanged. Call this before a mutation the loader must detect: it returns
+  // once a write lands in a later tick than every entry in `dir`. The probe
+  // lives beside the pack, not inside it, so it cannot invalidate the cache.
+  function nextFsTick(dir: string): void {
+    let newest = BigInt(0);
+    const visit = (path: string) => {
+      const st = lstatSync(path, { bigint: true });
+      for (const ns of [st.mtimeNs, st.ctimeNs]) if (ns > newest) newest = ns;
+      if (st.isDirectory()) for (const entry of readdirSync(path)) visit(join(path, entry));
+    };
+    visit(dir);
+    const probe = `${dir}.tick`;
+    cleanups.push(probe);
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      writeFileSync(probe, '');
+      const st = statSync(probe, { bigint: true });
+      if (st.mtimeNs > newest && st.ctimeNs > newest) return;
+      if (Date.now() > deadline) throw new Error('filesystem timestamps did not advance');
+    }
   }
 
   it('uses a fresh neutral pack when CONTENT_PACK_DIR is unset or blank', () => {
@@ -383,6 +408,7 @@ describe('content pack loader', () => {
     const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
     expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
     const parsedOnce = reads;
+    nextFsTick(dir);
     writeFileSync(join(dir, 'assets/gallery/cover.svg'), readFileSync(join(dir, 'assets/mark.svg')));
     const cover = readContentPackAsset(['gallery', 'cover.svg'], deps);
     expect(cover?.body.toString()).toContain('<rect');
@@ -393,6 +419,7 @@ describe('content pack loader', () => {
     const dir = tempPack();
     mkdirSync(join(dir, 'assets/gallery'));
     const coverBytes = readFileSync(join(dir, 'assets/mark.svg'));
+    nextFsTick(dir);
     let planted = false;
     const readText = (path: string) => {
       // load() lists the pack before it reads pack JSON. A file created in
@@ -421,6 +448,7 @@ describe('content pack loader', () => {
     const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
     expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
     const parsedOnce = reads;
+    nextFsTick(dir);
     chmodSync(join(dir, 'pack.json'), 0o640);
     expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
     expect(reads).toBeGreaterThan(parsedOnce);

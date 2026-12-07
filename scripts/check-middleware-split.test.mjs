@@ -201,9 +201,9 @@ if (isClerkConfigured) {
 });
 
 // The review base includes the middleware's already-split modules.
-const BASE_SHA = execFileSync("git", ["rev-parse", "origin/main"], { cwd: root, encoding: "utf8" }).trim();
-
+// Resolved inside the test so the other cases still run without an origin/main ref.
 test("the repo tree matches origin/main middleware declarations plus exact approved edits", () => {
+  const BASE_SHA = execFileSync("git", ["rev-parse", "origin/main"], { cwd: root, encoding: "utf8" }).trim();
   const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs", "--base", BASE_SHA], {
     cwd: root,
     encoding: "utf8",

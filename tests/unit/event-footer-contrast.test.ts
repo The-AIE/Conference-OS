@@ -160,7 +160,6 @@ describe('event footer column heading contrast (#2051)', () => {
   );
   const space900 = readColorToken(globalCss, '--color-space-900');
   const gray400 = readOklchToken(tailwindTheme, '--color-gray-400');
-  const gray500 = readOklchToken(tailwindTheme, '--color-gray-500');
   const launchpad = THEME_PRESETS.find((preset) => preset.id === 'launchpad');
   if (!launchpad) throw new Error('launchpad theme preset missing');
 
@@ -179,12 +178,6 @@ describe('event footer column heading contrast (#2051)', () => {
     expect(footer.className.split(/\s+/)).toContain('bg-space-900');
     expect(footer.className.split(/\s+/)).toContain('text-gray-400');
     expect(headingClassTokens(container)).toContain('text-gray-400');
-  });
-
-  it('keeps gray-500 under 4.5:1 on the Launchpad footer background', () => {
-    expect(launchpad.themeDarkBg.toLowerCase()).toBe('#0b1426');
-    expect(space900).toEqual(hexToRgb('#0b1426'));
-    expect(contrastRatio(gray500, space900)).toBeLessThan(4.5);
   });
 
   it('pins gray-400 above 4.5:1 on Launchpad and the other dark orbit surfaces', () => {

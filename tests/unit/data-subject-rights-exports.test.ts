@@ -9,11 +9,14 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
+import { missingPinnedCommits } from '../../scripts/lib/pinned-history.mjs';
+import baseSurface from '../fixtures/split-base-surfaces/data-subject-rights.json';
 
 /**
  * Public names of src/lib/data-subject-rights at the split base 9b00d21f
  * (the base file, read before the split). Order is source order.
- * The test re-reads that blob and fails if this list drifts from it.
+ * The test compares it with that blob's surface in
+ * tests/fixtures/split-base-surfaces and fails if this list drifts from it.
  */
 const EXPECTED_EXPORTS = [
   'REDACTED_NAME',
@@ -59,12 +62,30 @@ function sortedUnique(names: readonly string[], label: string): string[] {
 
 // The split (#368 / PR #372) was cut from this commit. It is pinned, not the
 // current merge-base: after the split merged, a later merge-base no longer has
-// src/lib/data-subject-rights.ts, which turned main red (2026-11-24). CI checks
-// out full history (ci.yml quality job, fetch-depth: 0), so the blob is reachable.
+// src/lib/data-subject-rights.ts, which turned main red (2026-11-24).
 const SPLIT_BASE_SHA = '9b00d21f8ccb1622334d1146b2f8059b45c7f120';
 
-function gitShowBaseSource(): { sha: string; text: string } {
+/**
+ * The base file's public surface, frozen in a fixture so a shallow clone runs
+ * every check below. When the pinned commit is present (CI checks out full
+ * history), the fixture is re-derived from the blob and must match it.
+ */
+function splitBaseSurface(): { all: string[]; values: string[]; types: string[] } {
+  expect(baseSurface.sha).toBe(SPLIT_BASE_SHA);
+  const frozen = { all: baseSurface.all, values: baseSurface.values, types: baseSurface.types };
+  const base = gitShowBaseSource();
+  if (base) {
+    const derived = publicSurface(base.text, 'src/lib/data-subject-rights.ts');
+    expect(frozen).toEqual({ all: derived.all, values: derived.values, types: derived.types });
+  }
+  return frozen;
+}
+
+function gitShowBaseSource(): { sha: string; text: string } | null {
   const sha = SPLIT_BASE_SHA;
+  // Throws under CI=true: the CI checkout has full history, so the fixture
+  // must always be re-derived from the blob there.
+  if (missingPinnedCommits([sha]).length > 0) return null;
   let text = '';
   try {
     text = execFileSync('git', ['show', `${sha}:src/lib/data-subject-rights.ts`], {
@@ -147,8 +168,7 @@ describe('data-subject-rights public exports', () => {
   // exceeds the 5s default, so the limit is this test's own budget.
   it('matches the checked-in list to the base-sha file and the live module', async () => {
     const expected = sortedUnique(EXPECTED_EXPORTS, 'checked-in list');
-    const base = gitShowBaseSource();
-    const surface = publicSurface(base.text, 'src/lib/data-subject-rights.ts');
+    const surface = splitBaseSurface();
     expect(sortedUnique(surface.all, 'base file')).toEqual(expected);
 
     const entry = moduleEntry();

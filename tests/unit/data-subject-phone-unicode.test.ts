@@ -11,6 +11,7 @@ import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
 import { COVERAGE_MODELS } from '@/lib/data-subject-rights/coverage-models';
 import { redactString, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { redactString as mainRedact, valueMentionsSubject as mainMentions, emailValueMatches as mainEmailMatches, rewriteReceiptEmails as mainReceipt } from '../fixtures/data-subject-rights/main-redact';
+import { corpusSize } from '../lanes.mjs';
 
 const bag = (phones = ['5551234567']) => ({
   subjectEmail: 'phone-test@example.com', emails: [], phones: new Set(phones), clerk: new Set<string>(),
@@ -147,6 +148,17 @@ it.each([1, 2])('never loses main recall across a seeded generated corpus of sub
   checkSeededRecallPartition(partition);
 }, 60000);
 
+// The PR lane replays the same RNG stream but compares only the first
+// SEEDED_WINDOW indices of each partition; the nightly lane compares all
+// 4,000. Each shape below combines index-driven selectors, and the longest
+// joint period is the Unicode-boundary shape's: lcm(64 prefix, 192 join,
+// 12 supported code, 84 boundary, 3 form) = 1,344. A window at least that
+// long exercises every selector combination of every shape. Recompute
+// SHAPE_CYCLE when a selector or its divisor changes.
+const SEEDED_PARTITION = 4000;
+const SHAPE_CYCLE = 1344;
+const SEEDED_WINDOW = corpusSize(SEEDED_PARTITION, SHAPE_CYCLE);
+
 function checkSeededRecallPartition(partition: number) {
   let state = 491579;
   const next = (size: number) => {
@@ -171,7 +183,7 @@ function checkSeededRecallPartition(partition: number) {
     const text = `${contexts[next(contexts.length)]}${forms[next(forms.length)]}${tails[next(tails.length)]}`;
     // Replay the same RNG stream in each partition; together they cover all
     // 12,000 original indices and every mandatory shape without a timeout bump.
-    if (Math.floor(index / 4000) !== partition) continue;
+    if (Math.floor(index / SEEDED_PARTITION) !== partition || index % SEEDED_PARTITION >= SEEDED_WINDOW) continue;
     const baseline = mainRedact(text, subject);
     // Never skip a main-positive just because discovery disagrees with erasure.
     if (baseline !== text || mainMentions(text, [], subject.phones)) {
@@ -237,8 +249,9 @@ function checkSeededRecallPartition(partition: number) {
       }
     }
   }
-  expect(compared).toBeGreaterThan(10000);
-  expect(mixedWidthCompared).toBe(16000);
+  expect(SEEDED_WINDOW).toBeGreaterThanOrEqual(SHAPE_CYCLE);
+  expect(compared).toBeGreaterThan((10000 * SEEDED_WINDOW) / SEEDED_PARTITION);
+  expect(mixedWidthCompared).toBe(4 * SEEDED_WINDOW);
   expect(failures).toEqual([]);
 }
 

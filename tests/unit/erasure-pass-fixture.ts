@@ -83,6 +83,13 @@ export function fixture(model: string, neighbour = false) {
  if (model === "VolunteerProfile") row.waiverAcceptances = [];
  return { row, terminal };
 }
+// `Set#has` and `Array#includes` share SameValueZero equality.
+const inSets = new WeakMap<unknown[], Set<unknown>>();
+function inSet(values: unknown[]): Set<unknown> {
+ let set = inSets.get(values);
+ if (!set) inSets.set(values, set = new Set(values));
+ return set;
+}
 export function matches(row: Row, where: unknown): boolean {
  if (!where) return true;
  return Object.entries(where as Record<string, unknown>).every(([key, value]) => {
@@ -90,12 +97,23 @@ export function matches(row: Row, where: unknown): boolean {
   if (key === "AND") return (value as unknown[]).every(v => matches(row, v));
   if (value && typeof value === "object" && !(value instanceof Date)) {
    const v = value as Record<string, unknown>, actual = row[key];
-   if ("in" in v) return (v.in as unknown[]).includes(actual);
+   if ("in" in v) return inSet(v.in as unknown[]).has(actual);
    if ("equals" in v) return v.mode === "insensitive" ? String(actual).toLowerCase() === String(v.equals).toLowerCase() : actual === v.equals;
    if ("startsWith" in v) return String(actual).toLowerCase().startsWith(String(v.startsWith).toLowerCase());
   }
   return row[key] instanceof Date && value instanceof Date ? row[key].getTime() === value.getTime() : row[key] === value;
  });
+}
+// Narrows by the top-level `id` predicate before `matches` re-checks every key,
+// so 5,000-row budget fixtures do not run the full matcher per row per write.
+function candidates(rows: Row[], where: unknown): Row[] {
+ const id = (where as { id?: unknown } | undefined)?.id;
+ if (typeof id === "string") return rows.filter(row => row.id === id);
+ if (id && typeof id === "object" && Array.isArray((id as { in?: unknown }).in)) {
+  const ids = inSet((id as { in: unknown[] }).in);
+  return rows.filter(row => ids.has(row.id));
+ }
+ return rows;
 }
 export function database(seed: Record<string, Row[]> = {}) {
  let tables: Record<string, Row[]> = Object.fromEntries([...policies.map(s => s.delegate), "dataSubjectRequest", "volunteerWaiverAcceptance"].map(d => [d, structuredClone(seed[d] ?? [])]));
@@ -107,7 +125,7 @@ export function database(seed: Record<string, Row[]> = {}) {
  for (const name of Object.keys(tables)) db[name] = Object.fromEntries(["findMany", "findUnique", "updateMany", "update", "create"].map(method => [method, async (args: Record<string, unknown>) => {
   if (inTransaction && !scopedCall) throw new Error("root client inside transaction");
   calls.push({ delegate: name, method, args, transaction: inTransaction });
-  const rows = tables[name].filter(row => matches(row, args.where));
+  const rows = candidates(tables[name], args.where).filter(row => matches(row, args.where));
   if (method === "findMany") {
    const start = args.cursor ? rows.findIndex(r => r.id === (args.cursor as Row).id) + Number(args.skip ?? 0) : 0;
    return structuredClone(rows.slice(start, start + Number(args.take ?? rows.length)));

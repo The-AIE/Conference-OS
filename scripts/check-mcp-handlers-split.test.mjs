@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 import {
   BARREL_PATH,
   MODULE_LINE_CAP,
@@ -543,7 +544,8 @@ test("the 500-line cap counts a last line without a newline and ignores the barr
   assert.equal(tooBig.overCap[0].lines, MODULE_LINE_CAP + 1);
 });
 
-test("a one-character change to the real whoami declaration is a mismatch and still parses", () => {
+test("a one-character change to the real whoami declaration is a mismatch and still parses", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
   const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
   const files = loadWorkspaceFiles(root);
   const target = files.find((file) => file.source.includes("Date.now()) / 1000)"));
@@ -578,14 +580,9 @@ test("a one-character change to the real whoami declaration is a mismatch and st
   assert.equal(trailing.status, "ok");
 });
 
-test("the frozen export list is the pinned blob and the live barrel", () => {
+test("the frozen export list is the pinned blob and the live barrel", (t) => {
   assert.equal(PINNED_BASE_SHA, "c0bb334addb01272f5a2cf6b48731c9d8080822a");
   assert.match(PINNED_BASE_SHA, /^[0-9a-f]{40}$/);
-  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
-  const fromBlob = exportedNamesInOrder(BARREL_PATH, base);
-  assert.equal(fromBlob.ok, true, fromBlob.error);
-  assert.deepEqual(fromBlob.names, EXPECTED_EXPORTS);
-
   const files = loadWorkspaceFiles(root);
   const live = assertBarrelExportsResolve(files);
   assert.equal(live.ok, true, live.error);
@@ -597,9 +594,16 @@ test("the frozen export list is the pinned blob and the live barrel", () => {
   const starred = exportedNamesInOrder(BARREL_PATH, star);
   assert.equal(starred.ok, false);
   assert.match(starred.error, /export \*/);
+
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const fromBlob = exportedNamesInOrder(BARREL_PATH, base);
+  assert.equal(fromBlob.ok, true, fromBlob.error);
+  assert.deepEqual(fromBlob.names, EXPECTED_EXPORTS);
 });
 
-test("the repo tree matches the pinned handler declarations", () => {
+test("the repo tree matches the pinned handler declarations", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
   const result = runCli(["--base", PINNED_BASE_SHA]);
   assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
   assert.match(result.stdout, /^base-declarations: 44$/m);
