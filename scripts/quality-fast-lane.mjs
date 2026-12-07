@@ -49,6 +49,9 @@ export const SELF_GUARD_FILES = [
   ".github/workflows/ci.yml",
   "scripts/quality-fast-lane.mjs",
   "scripts/quality-fast-lane.test.mjs",
+  // tests/unit/test-lanes.test.ts checks that this workflow still runs the
+  // nightly lane; a workflow-only diff must not skip that check.
+  ".github/workflows/nightly-tests.yml",
 ];
 
 /**

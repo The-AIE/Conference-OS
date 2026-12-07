@@ -58,6 +58,12 @@ test("ci.yml itself forces full lane — the gate cannot fast-lane its own chang
   assert.match(r.reason, /self-guard/);
 });
 
+test("a nightly-workflow-only diff forces full lane so the lane contract test runs", () => {
+  const r = classifyLane([".github/workflows/nightly-tests.yml", "docs/testing-strategy.md"]);
+  assert.equal(r.lane, "full");
+  assert.match(r.reason, /nightly-tests\.yml/);
+});
+
 test("the classifier and its test force full lane on their own changes", () => {
   for (const f of SELF_GUARD_FILES) {
     assert.equal(classifyLane([f]).lane, "full", f);
