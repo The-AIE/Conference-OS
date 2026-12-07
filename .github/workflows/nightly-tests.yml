@@ -1,0 +1,39 @@
+name: Nightly tests
+
+# Full vitest lane (docs/testing-strategy.md "Lanes"): everything the PR lane
+# runs, plus the files in tests/lanes.mjs NIGHTLY_ONLY_FILES and the full
+# generated corpora that the PR lane samples (COS_TEST_LANE=nightly).
+# Repository script tests are not repeated here; they run on every PR.
+# Read-only: no secrets, no database, no writes.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-tests
+  cancel-in-progress: false
+
+env:
+  NODE_OPTIONS: --max-old-space-size=6144
+
+jobs:
+  nightly-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The split-surface export tests re-derive their fixtures from
+          # pinned commits and fail closed under CI without full history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Unit + spec tests (nightly lane)
+        run: npm run test:nightly -- --reporter=verbose

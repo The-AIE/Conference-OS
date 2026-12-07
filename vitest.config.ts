@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "./tests/fixtures/operator-identifiers.mjs";
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import os from 'os';
 import path from 'path';
+import { isNightlyLane, NIGHTLY_ONLY_FILES } from './tests/lanes.mjs';
 
 // React 19 ships `act` only in its development build (react.production.js has no
 // `act` export). Component tests that `import { act } from 'react'` therefore
@@ -63,6 +64,11 @@ export default defineConfig({
       DATA_SUBJECT_ERASURE_KEY: 'test-only-data-subject-erasure-key-0123456789', // gitleaks:allow
     },
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.mjs', 'tests/spec/**/*.spec.ts'],
+    // PR lane by default; `npm run test:nightly` adds the nightly-only files.
+    exclude: [
+      ...configDefaults.exclude,
+      ...(isNightlyLane() ? [] : NIGHTLY_ONLY_FILES.map(({ file }) => file)),
+    ],
     // Default stays node so action/lib suites do not pick up a DOM. Component
     // tests opt in per file with `/** @vitest-environment jsdom */` and import
     // the RTL harness from tests/helpers/component-render.ts (#1157).

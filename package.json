@@ -34,6 +34,7 @@
     "import:past-events": "node scripts/import-past-events.mjs",
     "import:eventbrite": "node --conditions=react-server --import tsx scripts/import-eventbrite-attendees.ts",
     "test": "vitest run",
+    "test:nightly": "COS_TEST_LANE=nightly vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
