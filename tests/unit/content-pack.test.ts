@@ -61,7 +61,7 @@ describe('content pack loader', () => {
   // once a write lands in a later tick than every entry in `dir`. The probe
   // lives beside the pack, not inside it, so it cannot invalidate the cache.
   function nextFsTick(dir: string): void {
-    let newest = 0n;
+    let newest = BigInt(0);
     const visit = (path: string) => {
       const st = lstatSync(path, { bigint: true });
       for (const ns of [st.mtimeNs, st.ctimeNs]) if (ns > newest) newest = ns;
