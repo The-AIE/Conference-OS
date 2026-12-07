@@ -6,10 +6,10 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 
 | Layer | Tool | Lives in | Runs | Gate |
 |---|---|---|---|---|
-| Unit (pure logic) | Vitest | `tests/unit/**` | every PR (PR lane, about 6 minutes in CI; see "Lanes and timing") and nightly (full lane) | 100% pass |
+| Unit (pure logic) | Vitest | `tests/unit/**` | PRs that change code or tests (PR lane, about 10 minutes in CI; docs-only PRs skip it, see "Lanes and timing") and nightly (full lane) | 100% pass |
 | Spec suites (executable contracts) | Vitest `test.todo` → real | `tests/spec/**` | every PR | no `.only`; todo count must go DOWN in feature PRs |
 | Integration (routes/services + DB) | Vitest + throwaway PostgreSQL | `tests/integration/**/*.{test,integration}.ts` via `vitest.integration.config.ts` | every PR, CI job `integration` (no fast-lane skip) | pass; see "Integration layer" below |
-| E2E + accessibility | Playwright + axe-core (critical/serious = fail; `public-contrast.spec.ts` also fails on incomplete contrast checks) | `tests/e2e/**` | every PR after build | pass |
+| E2E + accessibility | Playwright + axe-core (critical/serious = fail; `public-contrast.spec.ts` also fails on incomplete contrast checks) | `tests/e2e/**` | PRs with e2e-relevant changes (`detect-e2e-paths`), after build | pass |
 | Real-session authz matrix | Playwright + isolated Clerk test instance (`AUTHZ_REQUIRE_REAL_CLERK=1`) | `tests/e2e/authz-route-guard-matrix.spec.ts` | protected lane: schedule + workflow_dispatch + main push on auth paths (`.github/workflows/clerk-authz-matrix.yml`, env `clerk-authz-ci`) | pass; missing secrets fail the lane (never skip). Secret-free PR CI still skips authenticated rows — see `docs/runbooks/clerk-authz-ci.md` (#690) |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
 | Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds; B29 bar = `docs/runbooks/scale-acceptance-gate.md` + `tests/load/scale-acceptance.thresholds.json` (#452). Pagination criterion enforced by `scripts/scale-bar-check.mjs` + tests (issue #1048). |
@@ -24,8 +24,8 @@ The Vitest suite has two lanes. `tests/lanes.mjs` defines both, and
 - **PR lane** (`npm test`, the `quality` job). Everything runs except files
   listed in `NIGHTLY_ONLY_FILES`. Generated corpora that are cheap to sample
   run a fixed slice through `corpusSize(full, pr)`; for example
-  `data-subject-phone-unicode.test.ts` checks 768 of each 4,000-entry seeded
-  partition.
+  `data-subject-phone-unicode.test.ts` checks the first 1,344 of each
+  4,000-entry seeded partition, one full cycle of its generated shapes.
 - **Nightly lane** (`npm run test:nightly`, `.github/workflows/nightly-tests.yml`
   at 07:17 UTC and on manual dispatch). It sets `COS_TEST_LANE=nightly`, which
   runs the full corpora and every `NIGHTLY_ONLY_FILES` entry.
@@ -43,7 +43,8 @@ model guard compiles each model's wrapper fixtures as one program.
 The `quality` job also has a changed-files lane: `scripts/quality-fast-lane.mjs`
 skips the unit step for docs-only diffs and runs only the changed test files
 plus a smoke set for `tests/**`-only diffs. Any `src/`, `prisma/` or config
-change runs the whole PR lane. There is deliberately no import-graph test
+change runs the whole PR lane, and so does a change to `nightly-tests.yml`,
+so the lane contract test sees every edit to the nightly wiring. There is deliberately no import-graph test
 selection for source changes; a missed edge would be a false green on the
 paths this suite exists to protect.
 
@@ -63,8 +64,9 @@ halves wall time. Measured on 2026-12-07 with the suite pinned to two CPUs
 | PR lane | 2 (new default) | 375s | 4.4 GB |
 | PR lane | 3 | 372s | 6.8 GB |
 
-The CI `Unit + spec tests` step took a median of 882s on `main` before the
-change. A third worker gains nothing and approaches the runner's 7 GB, so
+In CI the `Unit + spec tests` step took 638–1,193s (median about 925s) over
+eight `main` runs before the change, and 571s on the first run with two
+workers. A third worker gains nothing and approaches the runner's 7 GB, so
 do not raise the floor without measuring memory. A test that spawns
 processes or parses the whole tree must set its own timeout; two workers
 sharing two CPUs make the 5s default too tight for them.
