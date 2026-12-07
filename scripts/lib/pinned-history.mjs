@@ -5,6 +5,23 @@
 
 import { execFileSync } from "node:child_process";
 
+// Inherited repository-location variables (set inside git hooks, for example)
+// would point the probe at another repository than `cwd`.
+const REPOSITORY_LOCATION_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
+function gitAt(cwd, args, options = {}) {
+  const env = { ...process.env };
+  for (const name of REPOSITORY_LOCATION_VARS) delete env[name];
+  return execFileSync("git", args, { cwd, env, ...options });
+}
+
 /**
  * Some proofs compare the tree with a pinned historical commit. CI checks out
  * full history (`fetch-depth: 0`), so those commits are always present there;
@@ -24,7 +41,7 @@ export function missingPinnedCommits(shas, { cwd = process.cwd(), env = process.
   for (const sha of shas) {
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`pinned commit is not 40 hex characters: ${sha}`);
     try {
-      execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd, stdio: "ignore" });
+      gitAt(cwd, ["cat-file", "-e", `${sha}^{commit}`], { stdio: "ignore" });
     } catch {
       missing.push(sha);
     }
@@ -45,7 +62,7 @@ export function missingPinnedCommits(shas, { cwd = process.cwd(), env = process.
  * @param {{ cwd?: string, env?: NodeJS.ProcessEnv }} [options]
  */
 export function hasFullHistory({ cwd = process.cwd(), env = process.env } = {}) {
-  const shallow = execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd, encoding: "utf8" }).trim() === "true";
+  const shallow = gitAt(cwd, ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).trim() === "true";
   if (shallow && env.CI === "true") {
     throw new Error("this CI checkout is shallow; the job must check out full history (actions/checkout fetch-depth: 0)");
   }
