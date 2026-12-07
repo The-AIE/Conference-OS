@@ -229,9 +229,25 @@ describe('eventPermissionRefFromInput (#348)', () => {
   });
 });
 
+// The ratchet rules are syntactic. Running only them, without the type-aware
+// program, keeps their severity from the real config while skipping a
+// whole-repo TypeScript build per call. The lint job still runs every rule
+// on both files on every pull request.
+const RATCHET_RULES = new Set(['no-restricted-syntax', 'no-restricted-imports']);
+function ratchetESLint() {
+  return new ESLint({
+    cwd: repoRoot,
+    ruleFilter: ({ ruleId }) => RATCHET_RULES.has(ruleId),
+    overrideConfig: {
+      files: ['**/*.{ts,tsx,mts,cts}'],
+      languageOptions: { parserOptions: { projectService: false, project: null } },
+    },
+  });
+}
+
 describe('requireAdmin eslint ratchet (#348)', () => {
   it('warns, and does not error, on a requireAdmin import and call', async () => {
-    const eslint = new ESLint({ cwd: repoRoot });
+    const eslint = ratchetESLint();
     const results = await eslint.lintFiles([
       'tests/fixtures/require-admin-deprecated-probe.ts',
     ]);
@@ -251,7 +267,7 @@ describe('requireAdmin eslint ratchet (#348)', () => {
   }, 60_000);
 
   it('does not warn on the module that must call requireAdmin', async () => {
-    const eslint = new ESLint({ cwd: repoRoot });
+    const eslint = ratchetESLint();
     const results = await eslint.lintFiles(['src/lib/event-permission.ts']);
     const restricted = results.flatMap((result) =>
       result.messages.filter(
