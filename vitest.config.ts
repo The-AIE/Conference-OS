@@ -79,6 +79,10 @@ export default defineConfig({
     // cut the suite from ~615s to ~375s (docs/testing-strategy.md). Three
     // workers were no faster and peaked near the runner's 7 GB of memory.
     maxWorkers: Math.max(os.availableParallelism() - 1, 2),
+    // Two workers and the main process share two CPUs, and CI runner speed
+    // varies by about 2x between runs. A CPU-bound test that takes 1.5s on an
+    // idle host exceeded the 5s default on a slow runner.
+    testTimeout: 20_000,
     // Spec suites are executable documentation: test.todo entries are the
     // contract agents must implement. CI fails on .only, never on .todo.
     allowOnly: false,

@@ -65,11 +65,13 @@ halves wall time. Measured on 2026-12-07 with the suite pinned to two CPUs
 | PR lane | 3 | 372s | 6.8 GB |
 
 In CI the `Unit + spec tests` step took 638–1,193s (median about 925s) over
-eight `main` runs before the change, and 571s on the first run with two
-workers. A third worker gains nothing and approaches the runner's 7 GB, so
-do not raise the floor without measuring memory. A test that spawns
-processes or parses the whole tree must set its own timeout; two workers
-sharing two CPUs make the 5s default too tight for them.
+eight `main` runs before the change, and 571s and 583s on the first two runs
+with two workers; runner speed varies by about 2x between runs. A third
+worker gains nothing and approaches the runner's 7 GB, so do not raise the
+floor without measuring memory. Two workers and the main process share two
+CPUs, so the default `testTimeout` is 20s instead of Vitest's 5s. A test
+that spawns processes or parses the whole tree should still set its own,
+longer timeout.
 
 ### Writing tests that stay fast and stable
 

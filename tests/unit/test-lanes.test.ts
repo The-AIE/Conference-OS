@@ -69,6 +69,7 @@ describe('test lanes', () => {
 
   it('keeps at least two workers so a 2-vCPU CI runner does not run serially', () => {
     expect(config.test?.maxWorkers).toBeGreaterThanOrEqual(2);
+    expect(config.test?.testTimeout).toBeGreaterThanOrEqual(20_000);
   });
 
   it('runs the full corpus only in the nightly lane', () => {
