@@ -166,7 +166,11 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
     if (!registration || registration.eventId !== eventId) {
       throw new Error('Checkout Session does not match a registration');
     }
-    if (registration.ticketOrderId) throw new Error('Invoice registrations must settle through the invoice');
+    if (registration.ticketOrderId) {
+      if (registration.stripeCheckoutSessionId !== session.id) throw new Error('Registration is linked to a different Checkout Session');
+      // Invoice settlement owns these seats; a legacy Checkout capture cannot change them.
+      return { registration, newlyConfirmed: false, invoiceOwned: true as const };
+    }
     if (registration.status === 'CONFIRMED') {
       if (registration.stripePaymentId !== stripePaymentId) {
         throw new Error('Registration was confirmed by a different payment');
@@ -728,6 +732,13 @@ export async function POST(request: NextRequest) {
 
       try {
         const confirmation = await confirmPaidRegistration(session);
+
+        if (confirmation.invoiceOwned) {
+          await refundCapturedPayment(session,
+            rejectedRefundScope(`registration-${confirmation.registration.id}`, false, paymentIntentId(session)!),
+            { kind: 'REGISTRATION', id: confirmation.registration.id, eventId: confirmation.registration.eventId, reason: 'invoice_owned' });
+          return NextResponse.json({ received: true });
+        }
 
         if (confirmation.demoModeRejected) {
           // Refund captured payments after the rejection commits, whether caused by demo mode or an ordinary

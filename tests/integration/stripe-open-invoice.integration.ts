@@ -47,10 +47,10 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const itemsByKey = new Map<string, { amount: number }>();
   const network = <T>(work: () => T) => { expect(transaction.getStore()).not.toBe(true); return work(); };
   const create = vi.fn(async (_data: unknown, options: { idempotencyKey: string }) => network(() => { keys.add(options.idempotencyKey); return invoice; }));
-  const retrieve = vi.fn(() => network(() => invoice));
+  const retrieve = vi.fn(() => network(() => structuredClone(invoice)));
   const voidInvoice = vi.fn(async () => network(() => { if (invoice.status === 'paid') throw new Error('Already paid'); invoice.status = 'void'; return invoice; }));
   const del = vi.fn(() => network(() => ({ id: invoice.id, deleted: true })));
-  const refund = vi.fn(() => network(() => ({ id: 're_fixture', status: 'succeeded' })));
+  const refund = vi.fn(async () => network(() => ({ id: 're_fixture', status: 'succeeded' })));
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
     seam.db = getDb().client; seam.indexScans = false; keys.clear(); itemsByKey.clear(); vi.clearAllMocks();
@@ -207,9 +207,22 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect((await f.deliver(type)).status).toBe(200); expect(await f.snapshot()).toEqual(state); expect(voidInvoice).not.toHaveBeenCalled();
   });
   it.each(['amount', 'currency'])('wrong draft %s is never finalized or deleted', async kind => {
-    const f = await fixture(); invoice.lines.data = [{ amount: 2000 }]; invoice.amount_due = kind === 'amount' ? 4000 : 2000; if (kind === 'currency') invoice.currency = 'eur';
+    const f = await fixture(), before = await f.snapshot(); invoice.lines.data = [{ amount: 2000 }]; invoice.amount_due = kind === 'amount' ? 4000 : 2000; if (kind === 'currency') invoice.currency = 'eur';
     expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' }); expect(invoice.status).toBe('draft');
     expect((seam.stripe.invoices as Record<string, unknown>).finalizeInvoice).not.toHaveBeenCalled(); expect(del).not.toHaveBeenCalled(); expect((await f.snapshot()).occupied).toBe(2);
+    expect(await f.snapshot()).toEqual(before); expect((seam.stripe.invoices as Record<string, unknown>).sendInvoice).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
+  });
+  it.each(['finalize amount', 'finalize currency', 'open amount', 'open currency'])('mismatched %s is left open and unsent', async kind => {
+    const f = await fixture(), api = seam.stripe.invoices as Record<string, ProviderMock>;
+    const mismatch = () => { if (kind.endsWith('amount')) invoice.amount_due = 4000; else invoice.currency = 'eur'; };
+    if (kind.startsWith('open')) {
+      api.sendInvoice.mockRejectedValueOnce(new Error('Synthetic unavailable'));
+      expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' }); mismatch(); api.sendInvoice.mockClear();
+    } else api.finalizeInvoice.mockImplementationOnce(async () => { invoice.status = 'open'; mismatch(); return invoice; });
+    expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' });
+    expect(invoice.status).toBe('open'); expect(api.sendInvoice).not.toHaveBeenCalled(); expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
+    const state = await f.snapshot(); expect(state.order?.stripeInvoiceId).toBe(invoice.id); expect(state.occupied).toBe(2);
+    for (const seat of state.seats) expect(seat.status).toBe('PENDING');
   });
   it.each(['deleted', 'missing', 'wrong id', 'other error'])('deleted draft cancellation retry: %s', async kind => {
     const f = await fixture(); await f.send(); invoice.status = 'draft'; const before = await f.snapshot();
@@ -235,7 +248,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     await f.deliver('invoice.paid'); expect(await f.snapshot()).toEqual(state);
   });
   it('two concurrent sends produce one invoice and never void', async () => {
-    const f = await fixture(); expect((await Promise.all([f.send(), f.send()])).every(r => 'data' in r)).toBe(true);
+    const f = await fixture(); const results = await Promise.all([f.send(), f.send()]); expect(results.every(r => 'data' in r), JSON.stringify(results)).toBe(true);
     expect([...keys]).toEqual([`conference-os-invoice-${f.order.invoice!.id}`]); expect(voidInvoice).not.toHaveBeenCalled();
     vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000)); const state = await f.snapshot();
     expect(state.order).toMatchObject({ stripeInvoiceId: invoice.id, paymentStatus: 'PENDING' }); expect(state.invoice).toMatchObject({ status: 'OUTSTANDING' });
@@ -412,6 +425,31 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('Use the invoice to pay for this registration. (ERR_REG_002)');
     expect((await POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ type: 'checkout.session.expired', data: { object: { id: 'cs_fixture', metadata: { registrationId: f.order.registrations[0].id } } } }) }))).status).toBe(200);
     expect(await f.snapshot()).toEqual(before);
+  });
+  it.each(['pending', 'settled'] as const)('matching legacy Checkout refunds once with %s invoice seats unchanged', async status => {
+    const f = await fixture(), registrationId = f.order.registrations[0].id;
+    await f.db.registration.update({ where: { id: registrationId }, data: { stripeCheckoutSessionId: 'cs_legacy' } });
+    expect(await f.send()).toHaveProperty('data');
+    if (status === 'settled') { invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200); }
+    const before = await f.snapshot(); let duringRefund: typeof before | undefined; let inTransaction: boolean | undefined;
+    refund.mockImplementationOnce(async () => { inTransaction = transaction.getStore(); duringRefund = await f.snapshot(); return { id: 're_fixture', status: 'succeeded' }; });
+    const session = { id: 'cs_legacy', payment_status: 'paid', payment_intent: 'pi_legacy', amount_total: 1000, metadata: { registrationId, eventId: f.event.id } };
+    expect((await f.deliver('checkout.session.completed', session)).status).toBe(200);
+    expect(inTransaction).not.toBe(true); expect(duringRefund).toEqual(before); expect(await f.snapshot()).toEqual(before);
+    expect(refund).toHaveBeenCalledWith({ payment_intent: 'pi_legacy' }, { idempotencyKey: `conference-os-refund-registration-${registrationId}-pi_legacy` });
+    const activity = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
+    expect(activity).toHaveLength(1); expect(activity[0].payload).toMatchObject({ reason: 'invoice_owned', refundStatus: 'succeeded', stripePaymentId: 'pi_legacy', paidAmountCents: 1000 });
+    expect((await f.deliver('checkout.session.completed', session)).status).toBe(200);
+    expect(refund).toHaveBeenCalledTimes(1); expect(await f.snapshot()).toEqual(before);
+    expect(await f.db.domainEvent.findMany({ where: { eventId: f.event.id } })).toEqual(activity);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+  });
+  it.each([null, 'cs_other'])('legacy Checkout rejects mismatched stored session %s without touching invoice seats', async stored => {
+    const f = await fixture(), registrationId = f.order.registrations[0].id; await f.send();
+    await f.db.registration.update({ where: { id: registrationId }, data: { stripeCheckoutSessionId: stored } }); const before = await f.snapshot();
+    expect((await f.deliver('checkout.session.completed', { id: 'cs_legacy', payment_status: 'paid', payment_intent: 'pi_legacy', amount_total: 1000, metadata: { registrationId, eventId: f.event.id } })).status).toBe(500);
+    expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
   });
   it('group invoice payment confirms every reserved seat and its order', async () => {
     const f = await fixture();

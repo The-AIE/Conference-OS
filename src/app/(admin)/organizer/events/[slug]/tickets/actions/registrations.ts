@@ -193,6 +193,10 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         description: `${localInvoice.ticketOrder.event.name} registration (${localInvoice.number})`,
       }, { idempotencyKey: `conference-os-invoice-item-${localInvoice.id}` });
     }
+    if (!localInvoice.ticketOrder.stripeInvoiceId && stripeInvoice.status === 'draft') {
+      stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
+      if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
+    }
     const binding = await runInventoryTransaction(async tx => {
       const current = await readEligibleInvoice(tx);
       if (!current || typeof current === 'string') return current ?? 'unavailable';
@@ -220,6 +224,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       );
     }
     if (stripeInvoice.status === 'open') {
+      if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
       stripeInvoice = await stripe.invoices.sendInvoice(
         stripeInvoiceId,
         {},
