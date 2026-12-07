@@ -2,9 +2,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Lane contract (tests/lanes.mjs, docs/testing-strategy.md "Lanes"): the
- * nightly lane may add work, never take money, auth, or privacy suites off
- * pull requests.
+ * Lane contract (tests/lanes.mjs, docs/testing-strategy.md "Lanes and
+ * timing"): the nightly lane may add work, never take money, auth, or privacy
+ * suites off pull requests.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -89,10 +89,18 @@ describe('test lanes', () => {
     expect(pkg.scripts['test:nightly']).toBe(`${LANE_ENV}=nightly vitest run`);
     const workflow = load(readFileSync(path.join(root, '.github/workflows/nightly-tests.yml'), 'utf8')) as {
       on: { schedule?: Array<{ cron: string }> };
-      jobs: Record<string, { steps: Array<{ run?: string }> }>;
+      jobs: Record<string, { if?: string; needs?: unknown; steps: Array<{ if?: string; run?: string }> }>;
     };
     expect(workflow.on.schedule?.length).toBe(1);
-    const runs = Object.values(workflow.jobs).flatMap((job) => job.steps.map((step) => step.run ?? ''));
-    expect(runs.filter((run) => run.startsWith('npm run test:nightly'))).toHaveLength(1);
+    const nightly = Object.values(workflow.jobs).flatMap((job) =>
+      job.steps.filter((step) => (step.run ?? '').startsWith('npm run test:nightly')).map((step) => ({ job, step })),
+    );
+    expect(nightly).toHaveLength(1);
+    // A condition or dependency could keep the scheduled run from reaching
+    // the step while the schedule and the command both still exist.
+    const [{ job, step }] = nightly;
+    expect(job.if).toBeUndefined();
+    expect(job.needs).toBeUndefined();
+    expect(step.if).toBeUndefined();
   });
 });

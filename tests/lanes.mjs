@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Test lanes (docs/testing-strategy.md "Lanes").
+ * Test lanes (docs/testing-strategy.md "Lanes and timing").
  *
  * - PR lane: `npm test`, run by CI's quality job on every pull request and
  *   every push to main.

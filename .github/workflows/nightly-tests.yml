@@ -1,8 +1,8 @@
 name: Nightly tests
 
-# Full vitest lane (docs/testing-strategy.md "Lanes"): everything the PR lane
-# runs, plus the files in tests/lanes.mjs NIGHTLY_ONLY_FILES and the full
-# generated corpora that the PR lane samples (COS_TEST_LANE=nightly).
+# Full vitest lane (docs/testing-strategy.md "Lanes and timing"): everything
+# the PR lane runs, plus the files in tests/lanes.mjs NIGHTLY_ONLY_FILES and
+# the full generated corpora that the PR lane samples (COS_TEST_LANE=nightly).
 # Repository script tests are not repeated here; they run on every PR.
 # Read-only: no secrets, no database, no writes.
 on:
