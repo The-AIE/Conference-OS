@@ -44,6 +44,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   let invoice: Pick<Stripe.Invoice, 'id' | 'status' | 'currency' | 'amount_paid' | 'amount_due'> & { lines: { data: { amount: number }[] } } & { metadata: Stripe.Metadata; payments: { has_more: boolean; data: Pick<Stripe.InvoicePayment, 'status' | 'amount_paid' | 'currency' | 'payment'>[] } };
   let intent: Stripe.PaymentIntent;
   const keys = new Set<string>();
+  const itemsByKey = new Map<string, { amount: number }>();
   const network = <T>(work: () => T) => { expect(transaction.getStore()).not.toBe(true); return work(); };
   const create = vi.fn(async (_data: unknown, options: { idempotencyKey: string }) => network(() => { keys.add(options.idempotencyKey); return invoice; }));
   const retrieve = vi.fn(() => network(() => invoice));
@@ -52,11 +53,18 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   const refund = vi.fn(() => network(() => ({ id: 're_fixture', status: 'succeeded' })));
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
-    seam.db = getDb().client; seam.indexScans = false; keys.clear(); vi.clearAllMocks();
+    seam.db = getDb().client; seam.indexScans = false; keys.clear(); itemsByKey.clear(); vi.clearAllMocks();
     vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'synthetic');
     seam.stripe = { customers: { create: vi.fn(() => network(() => ({ id: 'cus_fixture' }))) },
       invoices: { create, retrieve, voidInvoice, del, finalizeInvoice: vi.fn(() => network(() => { invoice.status = 'open'; return invoice; })), sendInvoice: vi.fn(() => network(() => invoice)) },
-      invoiceItems: { create: vi.fn((item: { amount: number }) => network(() => { invoice.lines.data.push(item); invoice.amount_due = invoice.lines.data.reduce((total, line) => total + line.amount, 0); return item; })) },
+      invoiceItems: { create: vi.fn((item: { amount: number }, options: { idempotencyKey: string }) => network(() => {
+        const existing = itemsByKey.get(options.idempotencyKey);
+        if (existing) return existing;
+        itemsByKey.set(options.idempotencyKey, item);
+        invoice.lines.data.push(item);
+        invoice.amount_due = invoice.lines.data.reduce((total, line) => total + line.amount, 0);
+        return item;
+      })) },
       paymentIntents: { retrieve: vi.fn(() => network(() => intent)) },
       refunds: { create: refund }, webhooks: { constructEvent: (body: string) => JSON.parse(body) } };
   });
