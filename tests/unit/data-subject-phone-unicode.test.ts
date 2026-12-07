@@ -149,11 +149,15 @@ it.each([1, 2])('never loses main recall across a seeded generated corpus of sub
 }, 60000);
 
 // The PR lane replays the same RNG stream but compares only the first
-// SEEDED_WINDOW indices of each partition. Every index-driven shape cycle
-// below repeats within 384 indices, so the window completes each one twice;
-// the nightly lane compares all 4,000 per partition.
+// SEEDED_WINDOW indices of each partition; the nightly lane compares all
+// 4,000. Each shape below combines index-driven selectors, and the longest
+// joint period is the Unicode-boundary shape's: lcm(64 prefix, 192 join,
+// 12 supported code, 84 boundary, 3 form) = 1,344. A window at least that
+// long exercises every selector combination of every shape. Recompute
+// SHAPE_CYCLE when a selector or its divisor changes.
 const SEEDED_PARTITION = 4000;
-const SEEDED_WINDOW = corpusSize(SEEDED_PARTITION, 768);
+const SHAPE_CYCLE = 1344;
+const SEEDED_WINDOW = corpusSize(SEEDED_PARTITION, SHAPE_CYCLE);
 
 function checkSeededRecallPartition(partition: number) {
   let state = 491579;
@@ -245,6 +249,7 @@ function checkSeededRecallPartition(partition: number) {
       }
     }
   }
+  expect(SEEDED_WINDOW).toBeGreaterThanOrEqual(SHAPE_CYCLE);
   expect(compared).toBeGreaterThan((10000 * SEEDED_WINDOW) / SEEDED_PARTITION);
   expect(mixedWidthCompared).toBe(4 * SEEDED_WINDOW);
   expect(failures).toEqual([]);
