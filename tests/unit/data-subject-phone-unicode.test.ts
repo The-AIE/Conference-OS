@@ -11,6 +11,7 @@ import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
 import { COVERAGE_MODELS } from '@/lib/data-subject-rights/coverage-models';
 import { redactString, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { redactString as mainRedact, valueMentionsSubject as mainMentions, emailValueMatches as mainEmailMatches, rewriteReceiptEmails as mainReceipt } from '../fixtures/data-subject-rights/main-redact';
+import { corpusSize } from '../lanes.mjs';
 
 const bag = (phones = ['5551234567']) => ({
   subjectEmail: 'phone-test@example.com', emails: [], phones: new Set(phones), clerk: new Set<string>(),
@@ -147,6 +148,13 @@ it.each([1, 2])('never loses main recall across a seeded generated corpus of sub
   checkSeededRecallPartition(partition);
 }, 60000);
 
+// The PR lane replays the same RNG stream but compares only the first
+// SEEDED_WINDOW indices of each partition. Every index-driven shape cycle
+// below repeats within 384 indices, so the window completes each one twice;
+// the nightly lane compares all 4,000 per partition.
+const SEEDED_PARTITION = 4000;
+const SEEDED_WINDOW = corpusSize(SEEDED_PARTITION, 768);
+
 function checkSeededRecallPartition(partition: number) {
   let state = 491579;
   const next = (size: number) => {
@@ -171,7 +179,7 @@ function checkSeededRecallPartition(partition: number) {
     const text = `${contexts[next(contexts.length)]}${forms[next(forms.length)]}${tails[next(tails.length)]}`;
     // Replay the same RNG stream in each partition; together they cover all
     // 12,000 original indices and every mandatory shape without a timeout bump.
-    if (Math.floor(index / 4000) !== partition) continue;
+    if (Math.floor(index / SEEDED_PARTITION) !== partition || index % SEEDED_PARTITION >= SEEDED_WINDOW) continue;
     const baseline = mainRedact(text, subject);
     // Never skip a main-positive just because discovery disagrees with erasure.
     if (baseline !== text || mainMentions(text, [], subject.phones)) {
@@ -237,8 +245,8 @@ function checkSeededRecallPartition(partition: number) {
       }
     }
   }
-  expect(compared).toBeGreaterThan(10000);
-  expect(mixedWidthCompared).toBe(16000);
+  expect(compared).toBeGreaterThan((10000 * SEEDED_WINDOW) / SEEDED_PARTITION);
+  expect(mixedWidthCompared).toBe(4 * SEEDED_WINDOW);
   expect(failures).toEqual([]);
 }
 
