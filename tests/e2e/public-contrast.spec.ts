@@ -1,8 +1,13 @@
 /**
- * Public chrome color contrast, measured in the browser. The header, parent
- * bar and event footer get their colors from Tailwind classes, theme presets
- * and CSS modules; axe reads the computed result, so a palette or token change
- * is caught here instead of in unit tests that re-derive ratios from
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Public chrome color contrast, measured in the browser. The header and
+ * footers get their colors from Tailwind classes, theme presets and CSS
+ * modules; axe reads the computed result, so a palette or token change is
+ * caught here instead of in unit tests that re-derive ratios from
  * node_modules/tailwindcss/theme.css.
  */
 import { test } from '@playwright/test';
