@@ -21,6 +21,6 @@ test("README local bootstrap supplies its complete fictional safety inventory", 
 });
 
 test("README product links use the recorded public demo host", () => {
-  assert.equal(readme.match(/https:\/\/dev\.conferenceos\.io/g)?.length, 5);
-  assert.doesNotMatch(readme, /https:\/\/demo\.conferenceos\.io/);
+  assert.equal(readme.match(/https:\/\/demo\.conferenceos\.io/g)?.length, 5);
+  assert.doesNotMatch(readme, /https:\/\/dev\.conferenceos\.io/);
 });
