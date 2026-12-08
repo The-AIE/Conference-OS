@@ -2,13 +2,13 @@
 
 ConferenceOS is a self-hosted application for teams that run conferences. It gives the people choosing talks, selling tickets and working the door one place to run the event. Attendees get a public site with the program, speakers and registration. One installation can host several events for the same organization.
 
-[Watch the 69-second tour](public/help/media/1.0/conferenceos-demo.mp4?raw=1) · [Try the read-only organizer demo](https://dev.conferenceos.io/demo-preview?event=ai-space-jam) · [Install locally](#install-locally) · [Run your first conference](docs/user/first-conference.md)
+[Watch the 69-second tour](public/help/media/1.0/conferenceos-demo.mp4?raw=1) · [Try the read-only organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Install locally](#install-locally) · [Run your first conference](docs/user/first-conference.md) · [Product site](https://conferenceos.io)
 
 ## Why ConferenceOS exists
 
 Mark Hinkle started ConferenceOS to put what he had learned running conferences into software other organizers could use. Take a problem every program chair knows. Two talks have been accepted, both deserve a slot, and someone has booked them into the same room at the same time. In ConferenceOS the chair can see the conflict on the schedule board, move one talk and publish the corrected agenda. The person walking into the venue can look up the right room on their phone.
 
-The project is preparing for its 1.0 open-source release under the AGPL.
+ConferenceOS 1.0 is open source under AGPL. See [1.0 release](https://github.com/The-AIE/Conference-OS/releases/tag/v1.0.0) and [changelog](CHANGELOG.md).
 
 ## Watch the proposal review and schedule workflow
 
@@ -37,7 +37,7 @@ The recording uses fictional AI Space Jam data in read-only Demo Mode. It follow
 
 | If you want to… | Start here |
 | --- | --- |
-| Evaluate the product | [Visit the project demo](https://dev.conferenceos.io/) or [preview the organizer workspace](https://dev.conferenceos.io/demo-preview?event=ai-space-jam) for fictional AI Space Jam. Choose **Continue to read-only demo** or [see the same event as an attendee](https://dev.conferenceos.io/events/ai-space-jam). |
+| Evaluate the product | [Visit the project demo](https://demo.conferenceos.io/) or [preview the organizer workspace](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) for fictional AI Space Jam. Choose **Continue to read-only demo** or [see the same event as an attendee](https://demo.conferenceos.io/events/ai-space-jam). |
 | Set up a conference | Follow the [first conference walkthrough](docs/user/first-conference.md), then use the [organizer handbook](docs/user/organizer.md) as a reference. |
 | Find a guide for your role | The [user handbook](docs/user/README.md) links to guides for reviewers, speakers, attendees, sponsors, staff, volunteers and promoters. |
 | Install or upgrade an instance | [Start a local installation](#install-locally). For a shared installation, use the [self-hosting guide](docs/user/self-hosting.md) and [deployment runbook](docs/DEPLOYMENT.md). |
@@ -50,7 +50,7 @@ Organizers can run the event in the web console. A compatible assistant connects
 
 ## Install locally
 
-Use Git, the current Node.js 22.x patch release with its bundled npm, and PostgreSQL 16 with its command-line tools. This path starts with an empty local database and ends with the public site running on your machine. It requires no hosted service account. To explore a populated event right away, open the [AI Space Jam sample](https://dev.conferenceos.io/events/ai-space-jam).
+Use Git, the current Node.js 22.x patch release with its bundled npm, and PostgreSQL 16 with its command-line tools. This path starts with an empty local database and ends with the public site running on your machine. It requires no hosted service account. To explore a populated event right away, open the [AI Space Jam sample](https://demo.conferenceos.io/events/ai-space-jam).
 
 **1. Get the code and install the locked dependencies.**
 
@@ -95,4 +95,4 @@ Copyright (c) 2026 Mark R. Hinkle. ConferenceOS is licensed under the [GNU Affer
 
 If you modify the software and let people use your modified version over a network, the license requires you to offer those users the corresponding modified source under the same license (AGPL section 13). Set `NEXT_PUBLIC_SOURCE_CODE_URL` at build time to point the application's public source link at your repository.
 
-Contributions follow the [Developer Certificate of Origin](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). See [trademark policy](TRADEMARKS.md), [third-party notices](NOTICE) and the [operator terms](docs/EULA.md).
+Contributions follow the [Developer Certificate of Origin](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). See [trademark policy](TRADEMARKS.md), [third-party notices](NOTICE) and the [operator terms](docs/EULA.md). Report vulnerabilities privately as described in [security policy](SECURITY.md).
