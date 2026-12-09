@@ -447,6 +447,52 @@ describe('volunteer profile panel', () => {
     });
   });
 
+  it('retains a post-submit inverse edit against the persisted save baseline', async () => {
+    const saveResult = deferred<{ ok: true; value: OrganizerVolunteerProfile }>();
+    getProfile.mockResolvedValue({
+      ok: true,
+      value: profile({ internalNotes: 'A' }),
+    });
+    updateProfile.mockReturnValueOnce(saveResult.promise).mockResolvedValueOnce({
+      ok: true,
+      value: profile({ availability: 'MORNINGS', internalNotes: 'A' }),
+    });
+    setStatus.mockResolvedValue({
+      ok: true,
+      value: profile({
+        availability: 'MORNINGS',
+        internalNotes: 'B',
+        status: 'CONTACTED',
+      }),
+    });
+    renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Internal notes')).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'A' } });
+    saveResult.resolve({
+      ok: true,
+      value: profile({ availability: 'MORNINGS', internalNotes: 'B' }),
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('Profile saved.'));
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('A');
+    expect((screen.getByLabelText('Availability') as HTMLTextAreaElement).value).toBe('MORNINGS');
+
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    await waitFor(() => expect(document.body.textContent).toContain('Status updated.'));
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('A');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(2));
+    expect(updateProfile.mock.calls[1][2]).toMatchObject({
+      availability: 'MORNINGS',
+      internalNotes: 'A',
+    });
+  });
+
   it('locks name and email after acceptance and keeps edits when save conflicts', async () => {
     getProfile.mockResolvedValue({
       ok: true,
