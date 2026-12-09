@@ -241,6 +241,9 @@ export async function enrichCrmContact(
         raw: rawJson,
       };
 
+      // The deadline bounds lookup/provider work, not persistence. Once a write
+      // starts, await its result so a saved enrichment still triggers refresh.
+      if (timer !== undefined) clearTimeout(timer);
       const existingId = contact.enrichment?.id;
       if (existingId) {
         const updated = await prisma.crmContactEnrichment.update({

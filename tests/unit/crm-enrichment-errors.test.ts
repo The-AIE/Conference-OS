@@ -165,7 +165,7 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
   ]);
 }
 
-async function renderPanel() {
+async function renderPanel(advanceMs = enrichment.ENRICHMENT_SAFE_TIMEOUT_MS) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -184,7 +184,7 @@ async function renderPanel() {
   );
   await act(async () => {
     container!.querySelector("button")!.click();
-    await vi.advanceTimersByTimeAsync(enrichment.ENRICHMENT_SAFE_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(advanceMs);
   });
   return container.querySelector('[role="alert"]')?.textContent;
 }
@@ -320,6 +320,139 @@ describe("473-AC1/AC2: real enrichment boundaries", () => {
 });
 
 describe("473 fixed local conditions and success", () => {
+  it.each(
+    ["upsert", "update"].flatMap((write) =>
+      ["success", "failure"].flatMap((outcome) =>
+        ["direct", "action", "panel"].map((surface) => ({
+          write,
+          outcome,
+          surface,
+        })),
+      ),
+    ),
+  )("awaits $write $outcome past the provider deadline through $surface", async ({ write, outcome, surface }) => {
+    if (write === "update") {
+      const contact = await mocks.findContact();
+      mocks.findContact.mockResolvedValue({
+        ...contact,
+        enrichment: { id: "enrichment" },
+      });
+    }
+    let releaseProvider!: (value: EnrichmentProviderResult) => void;
+    setEnrichmentProvider({
+      name: "fixture",
+      enrich: () => new Promise((resolve) => {
+        releaseProvider = resolve;
+      }),
+    });
+    let completeWrite!: (value: { id: string; provider: string }) => void;
+    let failWrite!: (reason: unknown) => void;
+    let persisted: unknown;
+    const persistence = new Promise<{ id: string; provider: string }>(
+      (resolve, reject) => {
+        completeWrite = resolve;
+        failWrite = reject;
+      },
+    );
+    const writer = write === "upsert" ? mocks.upsert : mocks.update;
+    writer.mockImplementation((args) => persistence.then((row) => {
+      persisted = write === "upsert" ? args.create : args.data;
+      return row;
+    }));
+    let result: unknown;
+    let pending: Promise<unknown> | undefined;
+    if (surface === "panel") {
+      await renderPanel(0);
+    } else {
+      pending = (surface === "direct"
+        ? enrichment.enrichCrmContact("contact_subject")
+        : reEnrichCrmContactAction(
+            "event_slug", "contact_subject", "SPEAKER", "speaker_subject",
+          )
+      ).then((value) => {
+        result = value;
+      });
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        enrichment.ENRICHMENT_SAFE_TIMEOUT_MS - 1,
+      );
+      releaseProvider({ companyName: "Enriched Company", provider: "fixture" });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(writer).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(enrichment.ENRICHMENT_SAFE_TIMEOUT_MS);
+    });
+    // Capture the race before releasing the actual injected write. Assertions
+    // below still run after it settles, proving a late write can really succeed.
+    const resultBeforeWrite = result;
+    const alertBeforeWrite =
+      container?.querySelector('[role="alert"]')?.textContent;
+    const logsBeforeWrite = [...logs];
+    expect(persisted).toBeUndefined();
+    expect(mocks.revalidate).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    await act(async () => {
+      if (outcome === "success") {
+        completeWrite({ id: "enrichment", provider: "fixture" });
+      } else {
+        failWrite(new Error("CANARY_473_persistence_failure"));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      await pending;
+    });
+    expect.soft(resultBeforeWrite).toBeUndefined();
+    expect.soft(alertBeforeWrite).toBeUndefined();
+    expect.soft(logsBeforeWrite).toEqual([]);
+    if (outcome === "success") {
+      expect(persisted).toMatchObject({
+        companyName: "Enriched Company",
+        provider: "fixture",
+      });
+      const message = write === "upsert" ? "Enrichment created" : "Enrichment refreshed";
+      if (surface === "direct") {
+        expect(result).toEqual({
+          ok: true,
+          contactId: "contact_subject",
+          enrichmentId: "enrichment",
+          created: write === "upsert",
+          provider: "fixture",
+        });
+      } else if (surface === "action") {
+        expect(result).toEqual({ success: true, id: "enrichment", message });
+      } else {
+        expect(container!.querySelector('[role="alert"]')).toBeNull();
+        expect(container!.querySelector('[role="status"]')?.textContent).toBe(message);
+      }
+      expect(mocks.revalidate).toHaveBeenCalledTimes(surface === "direct" ? 0 : 4);
+      expect(mocks.refresh).toHaveBeenCalledTimes(surface === "panel" ? 1 : 0);
+      expect(logs).toEqual([]);
+    } else {
+      expect(persisted).toBeUndefined();
+      if (surface === "direct") {
+        expect(result).toEqual({ ok: false, error: PUBLIC_MESSAGE });
+      } else if (surface === "action") {
+        expect(result).toEqual({ success: false, error: PUBLIC_MESSAGE });
+      } else {
+        expect(container!.querySelector('[role="alert"]')?.textContent).toBe(PUBLIC_MESSAGE);
+        expect(container!.querySelector('[role="status"]')).toBeNull();
+      }
+      assertLogs("thrown_exception", "fixture");
+      expect(
+        JSON.stringify({ result, logs, html: container?.innerHTML }),
+      ).not.toMatch(
+        /CANARY_473|contact_subject|synthetic@example.invalid|SubjectFirst|SubjectLast|SubjectCompany|SubjectTitle|speaker_subject/,
+      );
+      expect(mocks.revalidate).not.toHaveBeenCalled();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+    }
+    expect(
+      write === "upsert" ? mocks.update : mocks.upsert,
+    ).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("keeps disabled enrichment truthful and inert for direct and safe callers", async () => {
     setEnrichmentProvider({ name: "none", enrich: vi.fn() });
     expect(await enrichment.enrichCrmContact("contact_subject")).toEqual({
