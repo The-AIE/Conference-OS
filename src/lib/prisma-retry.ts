@@ -6,6 +6,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ERROR_CODES } from "@/lib/errors";
+import { isDriverSerializationConflict, retrySerializationConflict } from "@/lib/serializable-retry-policy";
 
 /** Server-action representation of the existing retryable HTTP conflict. */
 export const SERIALIZABLE_CONFLICT = {
@@ -43,30 +44,11 @@ export async function withSerializableRetry<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   options?: SerializableRetryOptions,
 ): Promise<T> {
-  return retrySerializableTransaction(() => prisma.$transaction(fn, {
+  return retrySerializationConflict(() => prisma.$transaction(fn, {
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
     ...(options?.maxWait !== undefined ? { maxWait: options.maxWait } : {}),
-  }), options);
-}
-
-/** Shared bounded runner for whole transaction attempts, including explicitly scoped inventory clients. */
-export async function retrySerializableTransaction<T>(
-  transaction: () => Promise<T>,
-  options?: Pick<SerializableRetryOptions, "attempts" | "classifier">,
-): Promise<T> {
-  const attempts = options?.attempts ?? 3;
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      return await transaction();
-    } catch (error) {
-      if (!isPrismaSerializationConflict(error, options?.classifier) || attempt === attempts) throw error;
-      const jitter = Math.floor(Math.random() * 26);
-      const boundedJitter = Number.isFinite(jitter) ? Math.max(0, Math.min(25, jitter)) : 0;
-      await new Promise<void>((resolve) => setTimeout(resolve, 25 * attempt + boundedJitter));
-    }
-  }
-  throw new Error("withSerializableRetry: unreachable");
+  }), error => isPrismaSerializationConflict(error, options?.classifier), options?.attempts);
 }
 
 /** Strict by default; driver mode recognizes bounded PostgreSQL/Prisma adapter cause chains. */
@@ -76,18 +58,5 @@ export function isPrismaSerializationConflict(
 ): boolean {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") return true;
   if (classifier === "prisma") return false;
-  const seen = new Set<unknown>();
-  let current = error;
-  for (let depth = 0; depth < 4 && current && typeof current === "object" && !seen.has(current); depth++) {
-    seen.add(current);
-    const candidate = current as { code?: unknown; kind?: unknown; name?: unknown; message?: unknown; cause?: unknown };
-    if (candidate.code === "P2034" || candidate.code === "40001" || candidate.code === "40P01" ||
-        candidate.kind === "TransactionWriteConflict" ||
-        (candidate.name === "DriverAdapterError" && candidate.message === "TransactionWriteConflict")) return true;
-    if (typeof candidate.message === "string" &&
-        (candidate.message.includes("could not serialize access") ||
-         candidate.message === "Transaction failed due to a write conflict or a deadlock. Please retry your transaction")) return true;
-    current = candidate.cause;
-  }
-  return false;
+  return isDriverSerializationConflict(error);
 }

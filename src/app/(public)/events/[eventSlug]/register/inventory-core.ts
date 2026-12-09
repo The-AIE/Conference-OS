@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { retrySerializableTransaction, isPrismaSerializationConflict } from '@/lib/prisma-retry';
+import { retrySerializationConflict, isDriverSerializationConflict } from '@/lib/serializable-retry-policy';
 import { Prisma, type Registration } from '@prisma/client';
 import {
   inSaleWindow,
@@ -141,7 +141,7 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
 
 /** Inventory also recognizes PostgreSQL and Prisma adapter conflict causes. */
 export function isInventorySerializationFailure(error: unknown): boolean {
-  return isPrismaSerializationConflict(error, 'driver');
+  return isDriverSerializationConflict(error);
 }
 
 interface InventoryTransactionRunner {
@@ -159,11 +159,11 @@ export async function runInventoryTransactionWithClient<T>(
   client: InventoryTransactionRunner,
   operation: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  return retrySerializableTransaction(() => client.$transaction(operation, {
+  return retrySerializationConflict(() => client.$transaction(operation, {
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     maxWait: 5_000,
     timeout: 10_000,
-  }), { attempts: 4, classifier: 'driver' });
+  }), isInventorySerializationFailure, 4);
 }
 
 export interface CreateRegistrationWithInventoryInput {
