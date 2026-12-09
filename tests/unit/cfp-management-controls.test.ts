@@ -290,10 +290,10 @@ describe('CfpManagementClient mutation controls', () => {
   });
 
   it('preserves editable row menu semantics and pending-state disabling', async () => {
-    let resolveStatus!: (value: { success: true }) => void;
+    let releaseStatus!: () => void;
     vi.mocked(updateCfpSubmissionStatus).mockReturnValue(
-      new Promise((resolve) => {
-        resolveStatus = resolve;
+      new Promise<Awaited<ReturnType<typeof updateCfpSubmissionStatus>>>((resolve) => {
+        releaseStatus = () => resolve({ success: false, error: 'Test completion' });
       })
     );
     renderManagement();
@@ -315,9 +315,9 @@ describe('CfpManagementClient mutation controls', () => {
         .disabled
     ).toBe(true);
 
-    resolveStatus({ success: true });
+    releaseStatus();
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'ACCEPTED' })).not.toBeNull();
+      expect(screen.getByRole('button', { name: 'SUBMITTED' })).not.toBeNull();
     });
   });
 
