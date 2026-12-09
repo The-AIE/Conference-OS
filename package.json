@@ -90,7 +90,7 @@
     "html-to-text": "^10.0.1",
     "inngest": "^4.27.0",
     "lucide-react": "^1.82.0",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "parse5": "8.1.1",
     "pg-connection-string": "^2.14.1",
     "prisma": "^7.10.1",
@@ -111,7 +111,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@clerk/testing": "2.3.9",
+    "@clerk/testing": "2.3.13",
     "@lhci/cli": "^0.16.1",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
@@ -133,7 +133,7 @@
     "lint-staged": "^17.6.2",
     "nanoid": "6.0.2",
     "prodlint": "^0.10.8",
-    "shadcn": "^4.23.1",
+    "shadcn": "^4.24.1",
     "sharp": "^0.35.0",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
