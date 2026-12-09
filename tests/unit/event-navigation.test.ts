@@ -25,11 +25,49 @@ function TestIcon(props: { className?: string; 'aria-hidden'?: boolean }) {
   return createElement('svg', props);
 }
 
+function renderedKeyboardControls(root: ParentNode): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]')
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled, input[type="hidden"]') &&
+      !element.closest('[hidden], [inert], [aria-hidden="true"]')
+  );
+}
+
+function addNonFocusableTrapCandidates(dialog: HTMLElement) {
+  const makeCandidate = (
+    ancestorAttribute: 'hidden' | 'inert' | 'aria-hidden' | null,
+    ownAttributes: Record<string, string> = {}
+  ) => {
+    const wrapper = document.createElement('div');
+    if (ancestorAttribute === 'aria-hidden') wrapper.setAttribute(ancestorAttribute, 'true');
+    else if (ancestorAttribute) wrapper.setAttribute(ancestorAttribute, '');
+
+    const candidate = document.createElement('button');
+    candidate.type = 'button';
+    candidate.dataset.trapDecoy = ancestorAttribute ?? 'own';
+    for (const [name, value] of Object.entries(ownAttributes)) {
+      candidate.setAttribute(name, value);
+    }
+    wrapper.appendChild(candidate);
+    return wrapper;
+  };
+
+  dialog.prepend(makeCandidate(null, { hidden: '' }));
+  dialog.prepend(makeCandidate('hidden'));
+  dialog.append(makeCandidate('inert'));
+  dialog.append(makeCandidate('aria-hidden'));
+  dialog.append(makeCandidate(null, { tabindex: '-1' }));
+}
+
 describe('event navigation', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
+    window.localStorage.clear();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -48,6 +86,7 @@ describe('event navigation', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    window.localStorage.clear();
     vi.unstubAllGlobals();
   });
 
@@ -92,6 +131,78 @@ describe('event navigation', () => {
     expect(getFocusWrapTarget(1, 3, true)).toBeNull();
     expect(getFocusWrapTarget(0, 0, false)).toBeNull();
   });
+
+  it.each([
+    ['closed', false],
+    ['open', true],
+  ] as const)(
+    'wraps mobile drawer focus across rendered controls when groups are %s',
+    async (_state, openGroups) => {
+      await act(async () => {
+        root.render(
+          createElement(
+            EventWorkspaceShell,
+            {
+              eventName: 'Demo Conference',
+              eventSlug: 'demo',
+            } as ComponentProps<typeof EventWorkspaceShell>,
+            createElement('p', null, 'Event content')
+          )
+        );
+      });
+
+      const openButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open navigation"]'
+      );
+      act(() => {
+        openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+
+      const dialog = container.querySelector<HTMLElement>('#event-mobile-navigation-dialog');
+      expect(dialog).not.toBeNull();
+      const groupToggles = Array.from(
+        dialog!.querySelectorAll<HTMLButtonElement>('#event-mobile-navigation button[aria-expanded]')
+      );
+      expect(groupToggles.length).toBeGreaterThan(0);
+      expect(groupToggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'false')).toBe(
+        true
+      );
+
+      if (openGroups) {
+        act(() => {
+          for (const toggle of groupToggles) {
+            toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          }
+        });
+        expect(groupToggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'true')).toBe(
+          true
+        );
+      }
+
+      addNonFocusableTrapCandidates(dialog!);
+      const expectedControls = renderedKeyboardControls(dialog!);
+      const first = expectedControls.at(0);
+      const last = expectedControls.at(-1);
+      expect(first).toBeDefined();
+      expect(last).toBeDefined();
+      expect(dialog!.querySelectorAll('[data-trap-decoy]')).toHaveLength(5);
+      expect(expectedControls.some((element) => element.dataset.trapDecoy)).toBe(false);
+
+      last?.focus();
+      act(() => {
+        dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      });
+      expect(document.activeElement).toBe(first);
+
+      first?.focus();
+      act(() => {
+        dialog?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+        );
+      });
+      expect(document.activeElement).toBe(last);
+    }
+  );
 
   it('manages mobile keyboard focus and desktop disclosure state', async () => {
     await act(async () => {
