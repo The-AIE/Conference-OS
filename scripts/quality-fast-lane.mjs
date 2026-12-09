@@ -42,7 +42,7 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { isMainModule } from "./lib/is-main.mjs";
+import { getMainModuleStatus } from "./lib/is-main.mjs";
 
 /** Files that force the full lane no matter what else changed. */
 export const SELF_GUARD_FILES = [
@@ -226,11 +226,20 @@ function main() {
     // push/main builds and anything unrecognized keep the full gate.
     result = { lane: "full", vitestArgs: [], reason: `event ${eventName || "unknown"} keeps full lane` };
   } else {
-    const changed = resolveChangedFiles({ baseSha, headSha });
-    result =
-      changed === null
-        ? { lane: "full", vitestArgs: [], reason: "could not resolve merge-base diff" }
-        : classifyLane(changed);
+    try {
+      const changed = resolveChangedFiles({ baseSha, headSha });
+      result =
+        changed === null
+          ? { lane: "full", vitestArgs: [], reason: "could not resolve merge-base diff" }
+          : classifyLane(changed);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      result = {
+        lane: "full",
+        vitestArgs: [],
+        reason: `classification failed: ${detail || "unknown error"}`,
+      };
+    }
   }
 
   console.log(`quality-fast-lane: lane=${result.lane} (${result.reason})`);
@@ -247,6 +256,9 @@ function main() {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+const mainModuleStatus = getMainModuleStatus(import.meta.url);
+if (mainModuleStatus === "main") {
   main();
+} else if (mainModuleStatus === "unknown") {
+  throw new Error("Unable to verify the quality fast-lane CLI entry point");
 }

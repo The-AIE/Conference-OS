@@ -15,11 +15,17 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   classifyLane,
   SELF_GUARD_FILES,
@@ -27,42 +33,83 @@ import {
 } from "./quality-fast-lane.mjs";
 
 const cliPath = fileURLToPath(new URL("./quality-fast-lane.mjs", import.meta.url));
+const ABSENT_SHA = "f".repeat(40);
+
+function childEnv(overrides = {}) {
+  const env = { ...process.env, ...overrides };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("GIT_")) delete env[key];
+  }
+  return env;
+}
+
+function fixtureGit(fixture, args, sourceEnv = {}) {
+  return execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
+    cwd: fixture,
+    encoding: "utf8",
+    env: childEnv(sourceEnv),
+  }).trim();
+}
+
+function commitFixtureFile(fixture, path, contents, sourceEnv = {}) {
+  const fullPath = join(fixture, path);
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, contents);
+  fixtureGit(fixture, ["add", "--", path], sourceEnv);
+  fixtureGit(fixture, ["commit", "--quiet", "-m", `fixture ${path}`], sourceEnv);
+  return fixtureGit(fixture, ["rev-parse", "HEAD"], sourceEnv);
+}
+
+function initFixture(fixture, sourceEnv = {}) {
+  fixtureGit(fixture, ["init", "--quiet"], sourceEnv);
+  fixtureGit(fixture, ["config", "user.name", "Quality Fast Lane Test"], sourceEnv);
+  fixtureGit(
+    fixture,
+    ["config", "user.email", "quality-fast-lane@example.invalid"],
+    sourceEnv,
+  );
+  // Prove fixture commits ignore inherited/global signing requirements.
+  fixtureGit(fixture, ["config", "commit.gpgsign", "true"], sourceEnv);
+  return commitFixtureFile(fixture, "README.md", "fixture base\n", sourceEnv);
+}
+
+function runCli(fixture, env, nodeArgs = []) {
+  return spawnSync(process.execPath, [...nodeArgs, cliPath], {
+    cwd: fixture,
+    encoding: "utf8",
+    env: childEnv(env),
+  });
+}
 
 test("CLI classifies a fixture diff and keeps unresolved diffs on the full lane", () => {
   const fixture = mkdtempSync(join(tmpdir(), "quality-fast-lane-cli-"));
+  const decoy = mkdtempSync(join(tmpdir(), "quality-fast-lane-decoy-"));
   try {
-    execFileSync("git", ["init", "--quiet"], { cwd: fixture });
-    execFileSync("git", ["config", "user.name", "Quality Fast Lane Test"], { cwd: fixture });
-    execFileSync("git", ["config", "user.email", "quality-fast-lane@example.invalid"], {
-      cwd: fixture,
-    });
-    writeFileSync(join(fixture, "README.md"), "fixture base\n");
-    execFileSync("git", ["add", "README.md"], { cwd: fixture });
-    execFileSync("git", ["commit", "--quiet", "-m", "fixture base"], { cwd: fixture });
-    const baseSha = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: fixture,
-      encoding: "utf8",
-    }).trim();
-
-    writeFileSync(join(fixture, "README.md"), "fixture docs change\n");
-    execFileSync("git", ["add", "README.md"], { cwd: fixture });
-    execFileSync("git", ["commit", "--quiet", "-m", "fixture docs change"], { cwd: fixture });
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: fixture,
-      encoding: "utf8",
-    }).trim();
+    const decoyBase = initFixture(decoy);
+    const hostileGitEnv = {
+      GIT_DIR: join(decoy, ".git"),
+      GIT_WORK_TREE: decoy,
+      GIT_INDEX_FILE: join(decoy, ".git", "index"),
+      GIT_OBJECT_DIRECTORY: join(decoy, ".git", "objects"),
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "commit.gpgsign",
+      GIT_CONFIG_VALUE_0: "true",
+    };
+    const baseSha = initFixture(fixture, hostileGitEnv);
+    const headSha = commitFixtureFile(
+      fixture,
+      "README.md",
+      "fixture docs change\n",
+      hostileGitEnv,
+    );
 
     const docsOutput = join(fixture, "docs-output.txt");
-    const docsRun = spawnSync(process.execPath, [cliPath], {
-      cwd: fixture,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        FAST_LANE_BASE_SHA: baseSha,
-        FAST_LANE_HEAD_SHA: headSha,
-        GITHUB_EVENT_NAME: "pull_request",
-        GITHUB_OUTPUT: docsOutput,
-      },
+    const docsRun = runCli(fixture, {
+      ...hostileGitEnv,
+      FAST_LANE_BASE_SHA: baseSha,
+      FAST_LANE_HEAD_SHA: headSha,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_OUTPUT: docsOutput,
     });
     assert.equal(docsRun.status, 0, docsRun.stderr);
     assert.equal(
@@ -72,16 +119,12 @@ test("CLI classifies a fixture diff and keeps unresolved diffs on the full lane"
     assert.equal(readFileSync(docsOutput, "utf8"), "lane=docs\nvitest_args=\n");
 
     const fallbackOutput = join(fixture, "fallback-output.txt");
-    const fallbackRun = spawnSync(process.execPath, [cliPath], {
-      cwd: fixture,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        FAST_LANE_BASE_SHA: "not-a-commit",
-        FAST_LANE_HEAD_SHA: headSha,
-        GITHUB_EVENT_NAME: "pull_request",
-        GITHUB_OUTPUT: fallbackOutput,
-      },
+    const fallbackRun = runCli(fixture, {
+      ...hostileGitEnv,
+      FAST_LANE_BASE_SHA: ABSENT_SHA,
+      FAST_LANE_HEAD_SHA: headSha,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_OUTPUT: fallbackOutput,
     });
     assert.equal(fallbackRun.status, 0, fallbackRun.stderr);
     assert.equal(
@@ -89,9 +132,131 @@ test("CLI classifies a fixture diff and keeps unresolved diffs on the full lane"
       "quality-fast-lane: lane=full (could not resolve merge-base diff)\n",
     );
     assert.equal(readFileSync(fallbackOutput, "utf8"), "lane=full\nvitest_args=\n");
+    assert.equal(fixtureGit(decoy, ["rev-parse", "HEAD"]), decoyBase);
+    assert.equal(fixtureGit(decoy, ["status", "--porcelain"]), "");
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+    rmSync(decoy, { recursive: true, force: true });
+  }
+});
+
+test("CLI emits exact tests-only arguments including smoke tests", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "quality-fast-lane-tests-only-"));
+  try {
+    const baseSha = initFixture(fixture);
+    const testPath = "tests/unit/example.test.ts";
+    const headSha = commitFixtureFile(fixture, testPath, "export {};\n");
+    for (const smoke of SMOKE_TESTS) {
+      const fullPath = join(fixture, smoke);
+      mkdirSync(dirname(fullPath), { recursive: true });
+      writeFileSync(fullPath, "export {};\n");
+    }
+    const output = join(fixture, "tests-only-output.txt");
+    const run = runCli(fixture, {
+      FAST_LANE_BASE_SHA: baseSha,
+      FAST_LANE_HEAD_SHA: headSha,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_OUTPUT: output,
+    });
+    const args = [testPath, ...SMOKE_TESTS].join(" ");
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(
+      run.stdout,
+      `quality-fast-lane: lane=tests-only (tests/** only)\nquality-fast-lane: vitest files: ${args}\n`,
+    );
+    assert.equal(readFileSync(output, "utf8"), `lane=tests-only\nvitest_args=${args}\n`);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
+});
+
+test("CLI converts a classification exception to the conservative full lane", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "quality-fast-lane-error-"));
+  try {
+    const baseSha = initFixture(fixture);
+    const headSha = commitFixtureFile(fixture, "tests/unit/example.test.ts", "export {};\n");
+    const output = join(fixture, "error-output.txt");
+    const preload = `import fs from "node:fs";
+      const original = fs.existsSync;
+      fs.existsSync = (...args) => {
+        if (new Error().stack.includes("classifyLane")) throw new Error("classification exploded");
+        return original(...args);
+      };`;
+    const run = runCli(
+      fixture,
+      {
+        FAST_LANE_BASE_SHA: baseSha,
+        FAST_LANE_HEAD_SHA: headSha,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_OUTPUT: output,
+      },
+      ["--import", `data:text/javascript,${encodeURIComponent(preload)}`],
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(
+      run.stdout,
+      "quality-fast-lane: lane=full (classification failed: classification exploded)\n",
+    );
+    assert.equal(readFileSync(output, "utf8"), "lane=full\nvitest_args=\n");
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("CLI fails nonzero when GITHUB_OUTPUT cannot be written", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "quality-fast-lane-output-error-"));
+  try {
+    const baseSha = initFixture(fixture);
+    const headSha = commitFixtureFile(fixture, "README.md", "docs change\n");
+    const run = runCli(fixture, {
+      FAST_LANE_BASE_SHA: baseSha,
+      FAST_LANE_HEAD_SHA: headSha,
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_OUTPUT: fixture,
+    });
+    assert.notEqual(run.status, 0);
+    assert.equal(
+      run.stdout,
+      "quality-fast-lane: lane=docs (docs/workflows/markdown only)\n",
+    );
+    assert.match(run.stderr, /EISDIR/);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("CLI refuses the original import.meta object entry-point misuse", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "quality-fast-lane-entry-error-"));
+  const brokenPath = join(dirname(cliPath), ".quality-fast-lane-bad-entry.mjs");
+  try {
+    const source = readFileSync(cliPath, "utf8").replace(
+      "getMainModuleStatus(import.meta.url)",
+      "getMainModuleStatus(import.meta)",
+    );
+    writeFileSync(brokenPath, source);
+    const run = spawnSync(process.execPath, [brokenPath], {
+      cwd: fixture,
+      encoding: "utf8",
+      env: childEnv(),
+    });
+    assert.notEqual(run.status, 0);
+    assert.equal(run.stdout, "");
+    assert.match(run.stderr, /Unable to verify the quality fast-lane CLI entry point/);
+  } finally {
+    rmSync(brokenPath, { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("importing the CLI does not execute it", () => {
+  const run = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(cliPath).href)});`],
+    { encoding: "utf8", env: childEnv() },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, "");
+  assert.equal(run.stderr, "");
 });
 
 test("src change forces full lane even among docs", () => {
