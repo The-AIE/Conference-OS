@@ -222,12 +222,12 @@ describe("473-AC1/AC2: real enrichment boundaries", () => {
       expect(result).toBe(PUBLIC_MESSAGE);
       expect(container!.querySelector('[role="status"]')).toBeNull();
     }
+    assertLogs(outcome);
     // Pin full product copy AND its single exported server source of truth.
     expect(enrichment).toHaveProperty(
       "ENRICHMENT_FAILURE_MESSAGE",
       PUBLIC_MESSAGE,
     );
-    assertLogs(outcome);
     // Resolve an abandoned attempt with private payload: it must never resume writes/logs.
     lateResponse?.({
       companyName: canary,
