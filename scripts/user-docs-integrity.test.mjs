@@ -173,6 +173,10 @@ function fencedCodeBlocks(markdown, language) {
   return blocks;
 }
 
+function straightLineCommands(block) {
+  return block.split("\n").map((line) => line.trim());
+}
+
 function assertLocalRestoreTargets(procedure) {
   const localTargetError = "local pg_restore target must be conference_os_restore_test";
   const bashBlocks = fencedCodeBlocks(procedure, "bash");
@@ -240,7 +244,7 @@ function assertLocalRestoreTargets(procedure) {
   assert.equal(restoreAssignment, documentedRestoreAssignment, localTargetError);
   const restoreIdentityCheck =
     'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1';
-  const restoreBlockLines = restoreBlock.split("\n").map((line) => line.trim());
+  const restoreBlockLines = straightLineCommands(restoreBlock);
   const assignmentOffset = restoreBlockLines.indexOf(documentedRestoreAssignment);
   const identityOffset = restoreBlockLines.indexOf(restoreIdentityCheck);
   const restoreOffset = restoreBlockLines.indexOf(documentedRestoreCommand);
@@ -259,6 +263,26 @@ function assertLocalRestoreTargets(procedure) {
       .filter((line) => /\bLOCAL_RESTORE_LIBPQ_URL\s*=/.test(line)).length,
     0,
     "the restore URL must not be reassigned before pg_restore",
+  );
+  assert.deepEqual(
+    restoreBlockLines,
+    [
+      "unset DATABASE_URL",
+      "set -a",
+      ". ./.env || { set +a; exit 1; }",
+      "set +a",
+      'test -n "${DATABASE_URL:-}" || exit 1',
+      'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+      documentedRestoreAssignment,
+      'test -r "$PGPASSFILE" || exit 1',
+      'if test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command="SELECT 1 FROM pg_database WHERE datname = \'conference_os_restore_test\';")" = 1; then echo "Restore database already exists; inspect it or run the recovery block before retrying." >&2; exit 1; fi',
+      'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+      'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
+      restoreIdentityCheck,
+      documentedRestoreCommand,
+      'SOURCE_COMMIT="$EXPECTED_COMMIT" DATABASE_URL="$LOCAL_RESTORE_URL" npx next dev -p 3112 --hostname 127.0.0.1',
+    ],
+    "the local restore fence must match the documented straight-line command contract",
   );
   const restoreTargets = documentedDatabaseTargets(
     procedure,
@@ -310,15 +334,30 @@ function assertLocalRestoreTargets(procedure) {
     );
   }
 
+  const recoveryPortCheck =
+    'node --input-type=module -e \'import { connect } from "node:net"; const socket = connect(3112, "127.0.0.1").once("connect", () => process.exit(1)).once("error", () => process.exit(0)); socket.setTimeout(2000, () => process.exit(1));\' || exit 1';
+  const recoveryBlocks = bashBlocks.filter((block) =>
+    straightLineCommands(block).includes(recoveryPortCheck),
+  );
+  assert.equal(
+    recoveryBlocks.length,
+    1,
+    "the local procedure must contain one fenced recovery block",
+  );
+  const recoveryBlock = recoveryBlocks[0];
   const cleanupBlocks = bashBlocks.filter((block) => /\bdropdb\b/.test(block));
   assert.equal(
     cleanupBlocks.length,
     1,
     "the local cleanup command must remain inside its fenced recovery block",
   );
-  const cleanupMaintenanceAssignments = cleanupBlocks[0]
-    .split("\n")
-    .map((line) => line.trim())
+  assert.equal(
+    cleanupBlocks[0],
+    recoveryBlock,
+    "the local cleanup command must remain inside its fenced recovery block",
+  );
+  const recoveryBlockLines = straightLineCommands(recoveryBlock);
+  const cleanupMaintenanceAssignments = recoveryBlockLines
     .filter((line) => line.startsWith("LOCAL_LIBPQ_URL="));
   assert.deepEqual(
     cleanupMaintenanceAssignments,
@@ -327,7 +366,6 @@ function assertLocalRestoreTargets(procedure) {
     ],
     "local cleanup maintenance URL must use the documented loopback endpoint",
   );
-
   const cleanupCommands = procedure
     .split("\n")
     .map((line) => line.trim())
@@ -350,6 +388,22 @@ function assertLocalRestoreTargets(procedure) {
     cleanup[2],
     "conference_os_restore_test",
     "local cleanup target must be conference_os_restore_test",
+  );
+  assert.deepEqual(
+    recoveryBlockLines,
+    [
+      recoveryPortCheck,
+      "unset DATABASE_URL",
+      "set -a",
+      ". ./.env || { set +a; exit 1; }",
+      "set +a",
+      'test -n "${DATABASE_URL:-}" || exit 1',
+      'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+      'test -r "$PGPASSFILE" || exit 1',
+      'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+    ],
+    "the local recovery fence must match the documented straight-line command contract",
   );
 }
 
@@ -791,6 +845,14 @@ test("the local restore rehearsal rejects source database target mutations", asy
       restoreBlock,
       restoreBlock.replace(documentedRestoreAssignment, assignment),
     );
+  const restoreIdentityCheck =
+    'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1';
+  const restoreAfterIdentityWith = (command) =>
+    procedure.replace(restoreIdentityCheck, `${restoreIdentityCheck}\n${command}`);
+  const cleanupIdentityCheck =
+    'test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1';
+  const cleanupAfterIdentityWith = (command) =>
+    procedure.replace(cleanupIdentityCheck, `${cleanupIdentityCheck}\n${command}`);
 
   await t.test("the restore block requires a valid Markdown closing fence", () => {
     const mutation = procedure.replace(
@@ -816,6 +878,47 @@ test("the local restore rehearsal rejects source database target mutations", asy
     );
   });
 
+  for (const [name, command] of [
+    [
+      "an appended dbname query override",
+      'LOCAL_RESTORE_LIBPQ_URL+="?dbname=conference_os_local"',
+    ],
+    [
+      "a subscript assignment",
+      'LOCAL_RESTORE_LIBPQ_URL[0]="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ],
+    [
+      "printf -v",
+      'printf -v LOCAL_RESTORE_LIBPQ_URL %s "postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ],
+    [
+      "read",
+      'read -r LOCAL_RESTORE_LIBPQ_URL <<< "postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ],
+    [
+      "a nameref",
+      'declare -n RESTORE_URL_ALIAS=LOCAL_RESTORE_LIBPQ_URL; RESTORE_URL_ALIAS="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ],
+    [
+      "declare",
+      'declare LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ],
+    [
+      "export",
+      'export LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    ],
+    ["sourced code", ". ./unsafe-restore-env"],
+  ]) {
+    await t.test(`the restore fence rejects ${name} after identity validation`, () => {
+      const mutation = restoreAfterIdentityWith(command);
+      assert.notEqual(mutation, procedure, `the ${name} mutation must apply`);
+      assert.throws(
+        () => assertLocalRestoreTargets(mutation),
+        /the local restore fence must match the documented straight-line command contract|local pg_restore target must be conference_os_restore_test/,
+      );
+    });
+  }
+
   await t.test("cleanup must use the documented maintenance endpoint", () => {
     const mutation = procedure.replace(
       'LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"\n   test -r "$PGPASSFILE" || exit 1\n   test "$(psql --dbname="$LOCAL_LIBPQ_URL"',
@@ -828,14 +931,80 @@ test("the local restore rehearsal rejects source database target mutations", asy
     );
   });
 
+  for (const [name, command] of [
+    [
+      "a declare port override",
+      'declare LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55433/conference_os_local"',
+    ],
+    ["an appended port override", 'LOCAL_LIBPQ_URL+=":55433"'],
+    [
+      "a subscript assignment",
+      'LOCAL_LIBPQ_URL[0]="postgresql://conference_os@127.0.0.1:55433/conference_os_local"',
+    ],
+    [
+      "printf -v",
+      'printf -v LOCAL_LIBPQ_URL %s "postgresql://conference_os@127.0.0.1:55433/conference_os_local"',
+    ],
+    [
+      "read",
+      'read -r LOCAL_LIBPQ_URL <<< "postgresql://conference_os@127.0.0.1:55433/conference_os_local"',
+    ],
+    [
+      "a nameref",
+      'declare -n CLEANUP_URL_ALIAS=LOCAL_LIBPQ_URL; CLEANUP_URL_ALIAS="postgresql://conference_os@127.0.0.1:55433/conference_os_local"',
+    ],
+    [
+      "export",
+      'export LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55433/conference_os_local"',
+    ],
+    ["sourced code", ". ./unsafe-cleanup-env"],
+  ]) {
+    await t.test(`the recovery fence rejects ${name} after identity validation`, () => {
+      const mutation = cleanupAfterIdentityWith(command);
+      assert.notEqual(mutation, procedure, `the ${name} mutation must apply`);
+      assert.throws(
+        () => assertLocalRestoreTargets(mutation),
+        /the local recovery fence must match the documented straight-line command contract/,
+      );
+    });
+  }
+
   await t.test("dropdb must remain inside the fenced recovery block", () => {
     const documentedCleanupCommand =
       'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1';
+    const recoveryBlock = fencedCodeBlocks(procedure, "bash").find((block) =>
+      block.includes(documentedCleanupCommand),
+    );
+    assert.ok(recoveryBlock, "the mutation fixture must find the recovery block");
     const mutation = procedure.replace(
-      `${documentedCleanupCommand}\n   \`\`\``,
-      `   \`\`\`\n${documentedCleanupCommand}`,
+      `${recoveryBlock}\n   \`\`\``,
+      `${recoveryBlock.replace(`\n   ${documentedCleanupCommand}`, "")}\n   \`\`\`\n${documentedCleanupCommand}`,
     );
     assert.notEqual(mutation, procedure, "the cleanup-scope mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /the local cleanup command must remain inside its fenced recovery block/,
+    );
+  });
+
+  await t.test("dropdb cannot move into the backup fence", () => {
+    const documentedCleanupCommand =
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1';
+    const backupBlock = fencedCodeBlocks(procedure, "bash").find((block) =>
+      block.includes("pg_dump --format=custom"),
+    );
+    const recoveryBlock = fencedCodeBlocks(procedure, "bash").find((block) =>
+      block.includes(documentedCleanupCommand),
+    );
+    assert.ok(backupBlock, "the mutation fixture must find the backup block");
+    assert.ok(recoveryBlock, "the mutation fixture must find the recovery block");
+    const mutation = procedure
+      .replace(
+        recoveryBlock,
+        recoveryBlock.replace(`\n   ${documentedCleanupCommand}`, ""),
+      )
+      .replace(backupBlock, `${backupBlock}\n${documentedCleanupCommand}`);
+    assert.notEqual(mutation, procedure, "the backup-scope mutation must apply");
     assert.throws(
       () => assertLocalRestoreTargets(mutation),
       /the local cleanup command must remain inside its fenced recovery block/,
