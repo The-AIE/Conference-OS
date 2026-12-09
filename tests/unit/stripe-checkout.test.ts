@@ -170,6 +170,126 @@ async function expectCheckoutSessionCreated(
   expectSessionUnitAmount(expectedUnitAmount);
 }
 
+describe('Stripe checkout event scope before invoice responses (#658)', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://localhost:3000');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function expectReadOnlyCheckout() {
+    expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.registrationFindUnique).toHaveBeenCalledWith({
+      where: { id: 'registration-1' },
+      include: { event: true, ticketType: true, discountCode: true },
+    });
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect(mocks.sessionRetrieve).not.toHaveBeenCalled();
+    expect(mocks.sessionExpire).not.toHaveBeenCalled();
+  }
+
+  async function responseContract(response: Response) {
+    return {
+      status: response.status,
+      location: response.headers.get('location'),
+      body: await response.text(),
+    };
+  }
+
+  function registerFailure(message: string) {
+    return {
+      status: 307,
+      location: `http://localhost:3000/events/my-event/register?error=${encodeURIComponent(message)}`,
+      body: '',
+    };
+  }
+
+  it('returns the exact existing event mismatch response regardless of a pending invoice', async () => {
+    const responses = [];
+    for (const ticketOrderId of [null, 'order-fixture']) {
+      vi.clearAllMocks();
+      mocks.registrationFindUnique.mockResolvedValue({
+        ...pendingRegistration(),
+        eventId: 'other-event',
+        event: { slug: 'other-event' },
+        ticketOrderId,
+      });
+
+      const response = await responseContract(await GET(checkoutRequest()));
+
+      expect(response).toEqual(registerFailure(
+        'Registration does not match this event. (ERR_REG_001)'
+      ));
+      expectReadOnlyCheckout();
+      responses.push(response);
+    }
+    expect(responses[1]).toEqual(responses[0]);
+  });
+
+  it('fails closed with the existing missing registration response', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(null);
+
+    expect(await responseContract(await GET(checkoutRequest()))).toEqual(registerFailure(
+      'Registration not found. Please register again. (ERR_REG_001)'
+    ));
+    expectReadOnlyCheckout();
+  });
+
+  it('keeps the exact pending invoice response for the requested event', async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      ...pendingRegistration(), ticketOrderId: 'order-fixture',
+    });
+
+    expect(await responseContract(await GET(checkoutRequest()))).toEqual(registerFailure(
+      'Use the invoice to pay for this registration. (ERR_REG_002)'
+    ));
+    expectReadOnlyCheckout();
+  });
+
+  describe.each([false, true])('confirmed invoice capability (demo=%s)', (demoMode) => {
+    beforeEach(() => {
+      mocks.registrationFindUnique.mockResolvedValue({
+        ...pendingRegistration({ status: 'CONFIRMED', demoMode }),
+        ticketOrderId: 'order-fixture',
+        transferCount: 1,
+      });
+    });
+
+    it.each(['missing', 'malformed', 'wrong-event', 'wrong-registration', 'stale-generation', 'expired'])(
+      'denies a %s capability with the exact existing response', async (kind) => {
+        const token = kind === 'missing' ? undefined
+          : kind === 'malformed' ? 'invalid-capability'
+          : issueConfirmationToken(
+            kind === 'wrong-registration' ? 'registration-2' : 'registration-1',
+            kind === 'wrong-event' ? 'other-event' : 'my-event',
+            kind === 'expired' ? Date.now() - CONFIRMATION_TOKEN_TTL_MS - 60_000 : undefined,
+            undefined, undefined, kind === 'stale-generation' ? 0 : 1
+          )!;
+
+        expect(await responseContract(await GET(checkoutRequest({ token })))).toEqual(registerFailure(
+          'This confirmation link is invalid or has expired. (ERR_REG_005)'
+        ));
+        expectReadOnlyCheckout();
+      }
+    );
+
+    it('preserves confirmation and the transfer generation for a valid capability', async () => {
+      vi.useFakeTimers();
+      const token = issueConfirmationToken('registration-1', 'my-event', undefined, undefined, undefined, 1)!;
+
+      expect(await responseContract(await GET(checkoutRequest({ token })))).toEqual({
+        status: 307,
+        location: `http://localhost:3000/events/my-event/confirmation?token=${encodeURIComponent(token)}`,
+        body: '',
+      });
+      expectReadOnlyCheckout();
+    });
+  });
+});
+
 describe('Stripe checkout sale-window handoff (#523)', () => {
   const reservedAt = new Date('2026-11-30T12:59:00.000Z');
   const saleEndsAt = new Date('2026-11-30T13:00:00.000Z');
