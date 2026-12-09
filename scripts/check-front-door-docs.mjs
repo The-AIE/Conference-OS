@@ -53,6 +53,8 @@ import {
   referenceLineView,
 } from './markdown-anchor-contracts.mjs';
 
+import { checkLocalRestoreContract } from './lib/local-restore-contract.mjs';
+
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
 const CITED_PATH_FILES = new Set(['DOCUMENTATION.md', 'docs/DEPLOYMENT.md', 'docs/api/inventory.md', 'docs/runbooks/ata-upgrade.md']);
 
@@ -224,7 +226,7 @@ function fenceMarker(line, base = 0) {
   const relative = stripColumns(line.replace(/\r$/, ''), base);
   if (relative == null) return null;
   const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative);
-  return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base };
+  return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base, info: match[2].trim() };
 }
 function closesFence(line, fence) {
   const view = referenceLineView(line.replace(/\r$/, ''), fence.base, fence.quoteDepth);
@@ -285,7 +287,7 @@ function renderedHtmlTags(text, states) {
 }
 
 function parseMarkdown(text) {
-  const lines = text.split('\n'), records = markdownLineRecords(text), states = [], stack = [];
+  const lines = text.split('\n'), records = markdownLineRecords(text), states = [], stack = [], fences = [];
   const metadataEnd = frontMatterEnd(lines);
   let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, htmlEnd = null, openedAt = 0;
   for (const [lineIndex, source] of lines.entries()) {
@@ -299,7 +301,11 @@ function parseMarkdown(text) {
       const contained = fence.quoteDepth ? fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null : raw.trim() === '' || stripColumns(fenceView.content, fence.base) != null;
       if (contained) {
         states.push({ code: false, fenced: true, listContent: fence.base });
-        if (closesFence(raw, fence)) fence = null;
+        if (closesFence(raw, fence)) { fence.block.closed = true; fence = null; }
+        else {
+          const body = referenceLineView(raw, fence.base, fence.quoteDepth).content;
+          fence.block.lines.push(stripColumns(body, fence.base) ?? '');
+        }
         paragraphOpen = false;
         previousBlank = previousCode = false;
         continue;
@@ -351,7 +357,9 @@ function parseMarkdown(text) {
     const code = !open && indent >= base + 4 && (previousBlank || previousCode);
     states.push({ code, fenced: Boolean(open), listContent: base });
     if (open) {
-      fence = { ...open, quoteDepth: view.quoteDepth };
+      const block = { line: lineIndex + 1, info: open.info, lines: [], closed: false };
+      fences.push(block);
+      fence = { ...open, quoteDepth: view.quoteDepth, block };
       openedAt = states.length;
     }
     paragraphOpen = !open && !code && !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[*_-][ \t]*){3,}[ \t]*$)/.test(line);
@@ -359,7 +367,7 @@ function parseMarkdown(text) {
     previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  return { lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
+  return { lines, records, states, fences, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 
 function classifyUrl(raw) {
@@ -514,6 +522,14 @@ export function checkRepositoryMarkdownLinks(root, options = {}) {
 export function checkOperationalDocContracts(root, options = {}) {
   const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile);
   violations.push(...scanOperationalDocContracts(root, readText));
+  const localGuide = 'docs/user/self-hosting.md';
+  if (existsSync(join(root, localGuide))) {
+    const text = readText(localGuide);
+    if (text != null) {
+      const detail = checkLocalRestoreContract(parseMarkdown(text));
+      if (detail) violations.push(violation('local-restore-command-contract', localGuide, 1, detail));
+    }
+  }
   return { ok: violations.length === 0, violations };
 }
 

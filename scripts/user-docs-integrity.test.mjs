@@ -11,6 +11,7 @@ import test from "node:test";
 import { rootCertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 
+import { checkOperationalDocContracts, markdownReader } from "./check-front-door-docs.mjs";
 import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
 
 const repoRoot = path.resolve(
@@ -641,4 +642,94 @@ test("the upgrade backup is one fail-closed identity and dump transaction", asyn
     /test "\$\(psql --dbname="\$RESTORE_LIBPQ_URL"[^\n]*current_database\(\);'\)" = 'conference_os_restore_test' \|\| \{[^}]*exit 1; \}/,
     "restore identity query failure or mismatch must abort before pg_restore",
   );
+});
+
+
+// Source mutations only: none of these strings are evaluated by a shell.
+test("the production local restore command contract accepts the published procedure", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  assert.deepEqual(localRestoreViolations(guide), []);
+});
+
+function localRestoreViolations(guide) {
+  return checkOperationalDocContracts(repoRoot, {
+    readText: (file) => file === "docs/user/self-hosting.md" ? guide : null,
+  }).violations.filter(({ code }) => code === "local-restore-command-contract");
+}
+
+test("the production local restore command contract rejects source mutations", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const start = guide.indexOf("## Upgrade and restore a local install");
+  const end = guide.indexOf("## 3. Upgrade a self-hosted install", start);
+  const procedure = guide.slice(start, end);
+  const line = (prefix) => {
+    const matches = procedure.split("\n").filter((value) => value.trimStart().startsWith(prefix));
+    assert.equal(matches.length, 1, `fixture needs one ${prefix} line`);
+    return matches[0];
+  };
+  const dump = line("pg_dump ");
+  const restore = line("pg_restore ");
+  const cleanup = line("dropdb ");
+  const restoreIdentity = line('test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')"');
+  const cleanupIdentity = line('test "$(psql --dbname="$LOCAL_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')"');
+  const afterDump = (command) => procedure.replace(dump, `${dump}\n   ${command}`);
+  const cases = [
+    ["Grok: quote-concatenated client in the executed backup fence", afterDump("drop''db --maintenance-db=\"$LOCAL_LIBPQ_URL\" conference_os_local")],
+    ["Grok: backslash-escaped client in the executed backup fence", afterDump('dro\\pdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local')],
+    ["Grok: line-continued client in the executed backup fence", afterDump('pg_resto\\\n   re --dbname="$LOCAL_LIBPQ_URL" backup.dump')],
+    ["Grok: nested-list shell fence with a disallowed restore", procedure + '\n   - Additional restore:\n\n     ```bash\n     pg_rest\'\'ore --dbname="postgresql://conference_os@127.0.0.1:55432/conference_os_local" ../conference-os-local-backup/conference-os-before-upgrade.dump\n     ```\n\n'],
+    ["nested-list shell fence with a literal disallowed restore", procedure + '\n   - Additional restore:\n\n     ```bash\n     pg_restore --dbname="$LOCAL_LIBPQ_URL" backup.dump\n     ```\n\n'],
+    ["shell redirection must not be stripped as a Markdown quote", procedure.replace(restore, restore.replace('   pg_restore', '   > pg_restore'))],
+    ["restore into source database", procedure.replace(restore, restore.replace('$LOCAL_RESTORE_LIBPQ_URL', '$LOCAL_LIBPQ_URL'))],
+    ["cleanup source database", procedure.replace(cleanup, cleanup.replace('conference_os_restore_test', 'conference_os_local'))],
+    ["restore URL source pathname", procedure.replaceAll('/conference_os_restore_test"', '/conference_os_local"')],
+    ["restore URL query target override", procedure.replaceAll('/conference_os_restore_test"', '/conference_os_restore_test?dbname=conference_os_local"')],
+    ["restore URL non-loopback host", procedure.replaceAll('@127.0.0.1:55432/conference_os_restore_test', '@database.example:55432/conference_os_restore_test')],
+    ["restore short target override", procedure.replace(restore, restore.replace(' || exit 1', ' -d conference_os_local || exit 1'))],
+    ["restore create and clean flags", procedure.replace(restore, restore.replace(' --exit-on-error', ' --clean --create --exit-on-error'))],
+    ["cleanup target override", procedure.replace(cleanup, cleanup.replace(' || exit 1', ' --host=database.example || exit 1'))],
+    ["cleanup moved to backup fence", procedure.replace(`${cleanup}\n`, '').replace(dump, `${dump}\n${cleanup}`)],
+    ["restore moved to backup fence", procedure.replace(`${restore}\n`, '').replace(dump, `${dump}\n${restore}`)],
+    ["restore identity after restore", procedure.replace(`${restoreIdentity}\n`, '').replace(restore, `${restore}\n${restoreIdentity}`)],
+    ["cleanup identity after cleanup", procedure.replace(`${cleanupIdentity}\n`, '').replace(cleanup, `${cleanup}\n${cleanupIdentity}`)],
+    ["dump removed", procedure.replace(`${dump}\n`, '')],
+    ["restore-server loopback binding removed", procedure.replace('npx next dev -p 3112 --hostname 127.0.0.1', 'npx next dev -p 3112')],
+    ["restored-server check points to source", procedure.replace('http://127.0.0.1:3112/api/status', 'http://127.0.0.1:3111/api/status')],
+    ["credential disclosure", afterDump('echo "$DATABASE_URL"')],
+    ["unclosed fence", procedure.replace('   ```\n', '   ``` trailing-text\n')],
+    ["unknown fence language", procedure.replace('```bash', '```sh')],
+  ];
+  for (const command of [
+    'drop""db --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local',
+    '$(printf dropdb) --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local',
+    '`printf dropdb` --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local',
+    'eval "$COMMAND"', '$CLIENT "$TARGET"', '. ./other-settings', 'source ./other-settings',
+    'bash -c "$COMMAND"', 'env dropdb conference_os_local', 'alias dropdb=true',
+    'function dropdb() { true; }', 'exec dropdb conference_os_local',
+  ]) cases.push([`unapproved backup syntax ${command.split(' ')[0]}`, afterDump(command)]);
+  for (const [name, command] of [
+    ['append target override', 'LOCAL_RESTORE_LIBPQ_URL+="?dbname=conference_os_local"'],
+    ['subscript assignment', 'LOCAL_RESTORE_LIBPQ_URL[0]="$LOCAL_LIBPQ_URL"'],
+    ['printf assignment', 'printf -v LOCAL_RESTORE_LIBPQ_URL %s "$LOCAL_LIBPQ_URL"'],
+    ['read assignment', 'read LOCAL_RESTORE_LIBPQ_URL'],
+    ['nameref assignment', 'declare -n target=LOCAL_RESTORE_LIBPQ_URL'],
+    ['export assignment', 'export LOCAL_RESTORE_LIBPQ_URL="$LOCAL_LIBPQ_URL"'],
+    ['late source', '. ./other-settings'],
+  ]) cases.push([`post-check restore ${name}`, procedure.replace(restore, `   ${command}\n${restore}`)]);
+  cases.push(["post-check cleanup port override", procedure.replace(cleanup, `   declare LOCAL_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55433/conference_os_local"\n${cleanup}`)]);
+  for (const [name, mutated] of cases) {
+    await t.test(name, () => {
+      assert.notEqual(mutated, procedure, "mutation must change the fixture");
+      const violations = localRestoreViolations(guide.slice(0, start) + mutated + guide.slice(end));
+      assert.equal(violations.length, 1, "production checker must reject for the local command-contract reason");
+      assert.match(violations[0].detail, /local restore command contract:/);
+    });
+  }
+});
+
+test("the production Markdown parser sees nested local shell fences", () => {
+  const fixture = '1. Backup\n\n   - Restore\n\n     ```bash\n     pg_restore rejected-target\n     ```\n';
+  const parsed = markdownReader(() => fixture)("fixture.md");
+  assert.equal(parsed.states[5].fenced, true);
+  assert.deepEqual(parsed.fences, [{ line: 5, info: "bash", lines: ["pg_restore rejected-target"], closed: true }]);
 });
