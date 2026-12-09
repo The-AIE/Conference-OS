@@ -138,6 +138,78 @@ function documentedDatabaseTargets(procedure, variableName) {
 }
 
 function assertLocalRestoreTargets(procedure) {
+  const localTargetError = "local pg_restore target must be conference_os_restore_test";
+  const bashBlocks = [...procedure.matchAll(/```bash\n([\s\S]*?)\n\s*```/g)].map(
+    (match) => match[1],
+  );
+  const shellProcedure = bashBlocks.join("\n");
+  const databaseClientOccurrences = (client) =>
+    shellProcedure.match(new RegExp(`\\b${client}\\b`, "g")) ?? [];
+  assert.equal(
+    databaseClientOccurrences("pg_restore").length,
+    1,
+    "the local procedure must contain exactly one pg_restore command",
+  );
+  assert.equal(
+    databaseClientOccurrences("dropdb").length,
+    1,
+    "the local procedure must contain exactly one dropdb command",
+  );
+
+  const documentedRestoreCommand =
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
+  const restoreCommandLines = procedure
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /\bpg_restore\b/.test(line));
+  assert.equal(
+    restoreCommandLines[0],
+    documentedRestoreCommand,
+    "the local pg_restore command must remain fail closed",
+  );
+
+  const restoreBlocks = bashBlocks.filter((block) => /\bpg_restore\b/.test(block));
+  assert.equal(
+    restoreBlocks.length,
+    1,
+    "the local procedure must contain one pg_restore fenced block",
+  );
+  const restoreBlock = restoreBlocks[0];
+  const restoreAssignments = restoreBlock
+    .split("\n")
+    .map((line) => line.trimStart())
+    .filter((line) => /\bLOCAL_RESTORE_LIBPQ_URL\s*=/.test(line));
+  assert.ok(
+    restoreAssignments.length > 0,
+    "the pg_restore block must assign its restore URL",
+  );
+  const documentedRestoreAssignment =
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"';
+  const restoreAssignment = restoreAssignments.at(-1);
+  const restoreAssignmentMatch = restoreAssignment.match(
+    /^LOCAL_RESTORE_LIBPQ_URL="([^"]+)"$/,
+  );
+  let restoreUrl;
+  try {
+    restoreUrl = new URL(restoreAssignmentMatch?.[1]);
+  } catch {
+    assert.fail(localTargetError);
+  }
+  const effectiveDatabase = restoreUrl.searchParams.has("dbname")
+    ? restoreUrl.searchParams.get("dbname")
+    : restoreUrl.pathname.slice(1);
+  assert.equal(effectiveDatabase, "conference_os_restore_test", localTargetError);
+  assert.equal(restoreAssignment, documentedRestoreAssignment, localTargetError);
+  assert.ok(
+    restoreBlock
+      .split("\n")
+      .map((line) => line.trim())
+      .includes(
+        'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1',
+      ),
+    "the local restore identity expectation must be conference_os_restore_test",
+  );
+
   const restoreTargets = documentedDatabaseTargets(
     procedure,
     "LOCAL_RESTORE_LIBPQ_URL",
@@ -150,7 +222,7 @@ function assertLocalRestoreTargets(procedure) {
     assert.equal(
       target,
       "conference_os_restore_test",
-      "local pg_restore target must be conference_os_restore_test",
+      localTargetError,
     );
   }
 
@@ -639,18 +711,18 @@ test("the local restore rehearsal rejects source database target mutations", asy
   const procedure = localUpgradeProcedure(guide);
   assert.ok(procedure, "the local upgrade procedure must exist");
 
-  const restoreBlockAssignment = [
-    'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
-    '   LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
-    '   test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL"',
-  ].join("\n");
+  const documentedRestoreCommand =
+    'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1';
+  const restoreBlock = [...procedure.matchAll(/```bash\n([\s\S]*?)\n\s*```/g)]
+    .map((match) => match[1])
+    .find((block) => block.includes(documentedRestoreCommand));
+  assert.ok(restoreBlock, "the mutation fixture must find the restore block");
+  const documentedRestoreAssignment =
+    'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"';
   const restoreBlockAssignmentWith = (assignment) =>
     procedure.replace(
-      restoreBlockAssignment,
-      restoreBlockAssignment.replace(
-        'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
-        `LOCAL_RESTORE_URL="\${DATABASE_URL%conference_os_local}conference_os_restore_test"\n   ${assignment}`,
-      ),
+      restoreBlock,
+      restoreBlock.replace(documentedRestoreAssignment, assignment),
     );
 
   await t.test("pg_restore cannot target the source database", () => {
@@ -686,6 +758,23 @@ test("the local restore rehearsal rejects source database target mutations", asy
       /local pg_restore target must be conference_os_restore_test/,
     );
   });
+
+  for (const [name, assignment] of [
+    ["trailing whitespace", `${documentedRestoreAssignment} `],
+    [
+      "single quotes",
+      "LOCAL_RESTORE_LIBPQ_URL='postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test'",
+    ],
+  ]) {
+    await t.test(`the restore-block URL rejects ${name}`, () => {
+      const mutation = restoreBlockAssignmentWith(assignment);
+      assert.notEqual(mutation, procedure, `the ${name} mutation must apply`);
+      assert.throws(
+        () => assertLocalRestoreTargets(mutation),
+        /local pg_restore target must be conference_os_restore_test/,
+      );
+    });
+  }
 
   for (const [name, replacement] of [
     [
