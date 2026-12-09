@@ -1,0 +1,138 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { ESLint } from "eslint";
+
+import {
+  auditSourceLineBaseline,
+  baselineRatchetProblems,
+  loadSourceLineBaseline,
+  loadOriginMainBaseline,
+} from "./source-line-cap.mjs";
+
+const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+const baselinePath = fileURLToPath(
+  new URL("./source-line-cap.baseline.json", import.meta.url),
+);
+const baselineRelativePath = "scripts/source-line-cap.baseline.json";
+const entries = loadSourceLineBaseline(baselinePath);
+let currentAudit;
+const eslint = new ESLint({
+  cwd: repoRoot,
+  overrideConfig: [
+    {
+      files: ["src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}"],
+      languageOptions: {
+        parserOptions: { project: false, projectService: false },
+      },
+      rules: {
+        "@typescript-eslint/await-thenable": "off",
+        "@typescript-eslint/no-floating-promises": "off",
+        "@typescript-eslint/no-misused-promises": "off",
+      },
+    },
+  ],
+});
+
+function effectiveSource(lines) {
+  return Array.from({ length: lines }, (_, index) => `void ${index};`).join("\n");
+}
+
+function grandfatheredEntry() {
+  return entries.find((entry) => entry.path.includes("[")) ?? entries[0];
+}
+
+async function maxLinesMessages(source, filePath) {
+  const [result] = await eslint.lintText(source, { filePath });
+  return result.messages.filter((message) => message.ruleId?.endsWith("/max-lines"));
+}
+
+function auditCurrentBaseline() {
+  currentAudit ??= auditSourceLineBaseline({ root: repoRoot, entries });
+  return currentAudit;
+}
+
+test("checked-in baseline is sorted, minimal, path-safe, and exact", () => {
+  const audit = auditCurrentBaseline();
+  assert.deepEqual(audit.problems, []);
+  assert.equal(audit.inventory.length, entries.length);
+  assert.ok(entries.length > 0, "baseline must exercise the grandfathered path");
+});
+
+test("checked-in baseline never adds a path or raises a count from origin/main", () => {
+  const priorEntries = loadOriginMainBaseline({
+    root: repoRoot,
+    relativePath: baselineRelativePath,
+  });
+  assert.deepEqual(baselineRatchetProblems(entries, priorEntries), []);
+});
+
+test("ESLint rejects a new 601-effective-line source file", async () => {
+  const messages = await maxLinesMessages(
+    effectiveSource(601),
+    "src/__source_line_cap_fixture__.ts",
+  );
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].message, /601/);
+  assert.equal(messages[0].severity, 2);
+});
+
+test("a baseline file may not gain one effective line", async () => {
+  const entry = grandfatheredEntry();
+  const source = readFileSync(path.join(repoRoot, entry.path), "utf8");
+  const messages = await maxLinesMessages(`${source}\nvoid 0;`, entry.path);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].message, new RegExp(`\\(${entry.lines + 1}\\)`));
+  assert.equal(messages[0].severity, 2);
+});
+
+test("a fabricated baseline entry fails the repository contract", () => {
+  const fabricated = [
+    ...entries,
+    { path: "src/fabricated-source-line-cap-entry.ts", lines: 601 },
+  ].sort((left, right) => left.path.localeCompare(right.path));
+  const audit = auditSourceLineBaseline({
+    root: repoRoot,
+    entries: fabricated,
+    inventory: auditCurrentBaseline().inventory,
+  });
+  assert.ok(
+    audit.problems.some((problem) => problem.includes("fabricated-source-line-cap-entry.ts")),
+    audit.problems.join("\n"),
+  );
+  assert.ok(
+    baselineRatchetProblems(fabricated, entries).some((problem) =>
+      problem.includes("new baseline entries are forbidden"),
+    ),
+  );
+});
+
+test("the baseline ratchet allows removals and reduced counts", () => {
+  const reduced = entries.slice(1).map((entry, index) =>
+    index === 0 ? { ...entry, lines: entry.lines - 1 } : entry,
+  );
+  assert.deepEqual(baselineRatchetProblems(reduced, entries), []);
+});
+
+test("whitespace and comments cannot hide effective growth", async () => {
+  const entry = grandfatheredEntry();
+  const source = readFileSync(path.join(repoRoot, entry.path), "utf8");
+  const mutation = `${source}\n\n// irrelevant padding\n/* more padding */\nvoid 0;\n`;
+  const messages = await maxLinesMessages(mutation, entry.path);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].message, new RegExp(`\\(${entry.lines + 1}\\)`));
+});
+
+test("blank and comment-only growth remains allowed", async () => {
+  const entry = grandfatheredEntry();
+  const source = readFileSync(path.join(repoRoot, entry.path), "utf8");
+  const mutation = `${source}\n\n// allowed padding\n/* allowed\n * padding\n */\n`;
+  assert.deepEqual(await maxLinesMessages(mutation, entry.path), []);
+});

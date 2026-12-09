@@ -71,6 +71,16 @@ How to report, and which version is supported, is in
 5. Open the pull request. Issues labeled for a first change are at
    <https://github.com/The-AIE/Conference-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22>.
 
+## Source file size
+
+Source files under `src/` may contain at most 600 non-blank, non-comment
+lines. ESLint enforces this as an error. Existing files above the limit are
+grandfathered at their exact effective-line counts and may not grow.
+
+When a module approaches the limit, split it by responsibility and keep the
+public boundary focused. Do not add a new baseline entry to make a larger
+module pass.
+
 ## Licensing of contributions
 
 You keep the copyright in your contribution. By submitting it, you license it

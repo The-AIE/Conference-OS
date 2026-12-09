@@ -1,0 +1,350 @@
+[
+  {
+    "path": "src/app/(admin)/organizer/bug-reports/bug-reports-client.tsx",
+    "lines": 622
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/attendance/attendance-client.tsx",
+    "lines": 736
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/ce-readiness/ce-readiness-client.tsx",
+    "lines": 1168
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/cfp/cfp-management-client.tsx",
+    "lines": 1304
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/checkin/checkin-app.tsx",
+    "lines": 605
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
+    "lines": 1136
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/expenses/expenses-manager.tsx",
+    "lines": 832
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/integrations/integrations-inventory.tsx",
+    "lines": 703
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/media/media-client.tsx",
+    "lines": 999
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/messaging/actions.ts",
+    "lines": 722
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/projects/[projectId]/project-board-manager.tsx",
+    "lines": 767
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+    "lines": 664
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
+    "lines": 861
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts",
+    "lines": 609
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts",
+    "lines": 1002
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/schedule/components/session-modal.tsx",
+    "lines": 750
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/schedule/schedule-builder.tsx",
+    "lines": 942
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/scholarships/scholarships-client.tsx",
+    "lines": 1149
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/segments/segments-manager.tsx",
+    "lines": 1127
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/settings/sections/event-details.tsx",
+    "lines": 707
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/settings/sections/public-page.tsx",
+    "lines": 893
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/sponsorship/actions.ts",
+    "lines": 647
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/support/cases/[caseId]/case-detail-client.tsx",
+    "lines": 718
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/tickets/ticket-types-manager.tsx",
+    "lines": 706
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/virtual/actions.ts",
+    "lines": 710
+  },
+  {
+    "path": "src/app/(admin)/organizer/events/[slug]/volunteers/volunteer-profile-panel.tsx",
+    "lines": 775
+  },
+  {
+    "path": "src/app/(admin)/organizer/organization/organization-client.tsx",
+    "lines": 620
+  },
+  {
+    "path": "src/app/(admin)/organizer/venues/booth-layout-section.tsx",
+    "lines": 772
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
+    "lines": 916
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx",
+    "lines": 901
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",
+    "lines": 604
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/page.tsx",
+    "lines": 603
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/register/actions.ts",
+    "lines": 805
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/register/group/actions.ts",
+    "lines": 631
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/register/register-client.tsx",
+    "lines": 899
+  },
+  {
+    "path": "src/app/(public)/events/[eventSlug]/schedule/schedule-client.tsx",
+    "lines": 640
+  },
+  {
+    "path": "src/app/(public)/public-layout-client.tsx",
+    "lines": 1213
+  },
+  {
+    "path": "src/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard.tsx",
+    "lines": 1057
+  },
+  {
+    "path": "src/app/api/uploadthing/core.ts",
+    "lines": 774
+  },
+  {
+    "path": "src/app/api/webhooks/stripe/route.ts",
+    "lines": 980
+  },
+  {
+    "path": "src/app/setup/setup-client.tsx",
+    "lines": 655
+  },
+  {
+    "path": "src/components/bug-reporter.tsx",
+    "lines": 660
+  },
+  {
+    "path": "src/components/organizer/event-footer-editor.tsx",
+    "lines": 735
+  },
+  {
+    "path": "src/components/qa-walkthrough-panel.tsx",
+    "lines": 934
+  },
+  {
+    "path": "src/lib/api-surface.ts",
+    "lines": 1022
+  },
+  {
+    "path": "src/lib/attendee-messages.ts",
+    "lines": 933
+  },
+  {
+    "path": "src/lib/booth-lead-capture.ts",
+    "lines": 708
+  },
+  {
+    "path": "src/lib/broadcast-delivery.ts",
+    "lines": 792
+  },
+  {
+    "path": "src/lib/bug-reports.ts",
+    "lines": 655
+  },
+  {
+    "path": "src/lib/ce-readiness.ts",
+    "lines": 689
+  },
+  {
+    "path": "src/lib/content-pack-load.ts",
+    "lines": 612
+  },
+  {
+    "path": "src/lib/content-pack.ts",
+    "lines": 619
+  },
+  {
+    "path": "src/lib/contextual-help.ts",
+    "lines": 755
+  },
+  {
+    "path": "src/lib/crm/contact-spine.ts",
+    "lines": 698
+  },
+  {
+    "path": "src/lib/crm/enrichment.ts",
+    "lines": 648
+  },
+  {
+    "path": "src/lib/crm/people-query.ts",
+    "lines": 876
+  },
+  {
+    "path": "src/lib/crm/sponsorship-deal-detail-read.ts",
+    "lines": 734
+  },
+  {
+    "path": "src/lib/crm/sponsorship-workspace-read.ts",
+    "lines": 1133
+  },
+  {
+    "path": "src/lib/crm/sync.ts",
+    "lines": 907
+  },
+  {
+    "path": "src/lib/directory-profile.ts",
+    "lines": 621
+  },
+  {
+    "path": "src/lib/esp/beehiiv-webinars.ts",
+    "lines": 761
+  },
+  {
+    "path": "src/lib/esp/webinar-registrant-sync.ts",
+    "lines": 791
+  },
+  {
+    "path": "src/lib/hardening/checks.ts",
+    "lines": 670
+  },
+  {
+    "path": "src/lib/identity/account-reference-registry.ts",
+    "lines": 632
+  },
+  {
+    "path": "src/lib/ingest-external-images.ts",
+    "lines": 1286
+  },
+  {
+    "path": "src/lib/mcp-crm.ts",
+    "lines": 634
+  },
+  {
+    "path": "src/lib/mcp-expenses.ts",
+    "lines": 927
+  },
+  {
+    "path": "src/lib/mcp-oauth.ts",
+    "lines": 646
+  },
+  {
+    "path": "src/lib/mcp-policies.ts",
+    "lines": 891
+  },
+  {
+    "path": "src/lib/mcp-tools/registry.ts",
+    "lines": 898
+  },
+  {
+    "path": "src/lib/message-safety.ts",
+    "lines": 683
+  },
+  {
+    "path": "src/lib/morning-brief-data.ts",
+    "lines": 889
+  },
+  {
+    "path": "src/lib/morning-brief.ts",
+    "lines": 739
+  },
+  {
+    "path": "src/lib/nav-items-actions.ts",
+    "lines": 752
+  },
+  {
+    "path": "src/lib/openapi.ts",
+    "lines": 606
+  },
+  {
+    "path": "src/lib/partner-onboarding-server.ts",
+    "lines": 621
+  },
+  {
+    "path": "src/lib/public-preview-queries.ts",
+    "lines": 774
+  },
+  {
+    "path": "src/lib/registration-payment-state.ts",
+    "lines": 1034
+  },
+  {
+    "path": "src/lib/security-headers.ts",
+    "lines": 624
+  },
+  {
+    "path": "src/lib/services/sponsorship.ts",
+    "lines": 1413
+  },
+  {
+    "path": "src/lib/site-chrome-config.ts",
+    "lines": 758
+  },
+  {
+    "path": "src/lib/site-footer-write.ts",
+    "lines": 617
+  },
+  {
+    "path": "src/lib/speaker-applicant-backfill.ts",
+    "lines": 632
+  },
+  {
+    "path": "src/lib/sponsor-consent-server.ts",
+    "lines": 609
+  },
+  {
+    "path": "src/lib/sponsor-consent.ts",
+    "lines": 636
+  },
+  {
+    "path": "src/lib/volunteer-program-core.ts",
+    "lines": 974
+  },
+  {
+    "path": "src/lib/volunteer-program-service.ts",
+    "lines": 1049
+  }
+]
