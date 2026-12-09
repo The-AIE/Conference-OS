@@ -97,7 +97,7 @@ const LOCAL_RESTORE_BLOCKS = [
 /** Consume the same parsed fences as the production Markdown integrity gate. */
 export function checkLocalRestoreContract(markdown) {
   const fail = (reason) => `local restore command contract: ${reason}`;
-  const headings = markdown.masked.split("\n");
+  const headings = markdown.masked.split(/\r?\n/);
   const startHeading = "## Upgrade and restore a local install";
   const endHeading = "## 3. Upgrade a self-hosted install";
   const start = headings.indexOf(startHeading), end = headings.indexOf(endHeading);
@@ -106,6 +106,9 @@ export function checkLocalRestoreContract(markdown) {
   const fences = markdown.fences.filter(({ line }) => line > start + 1 && line < end + 1);
   if (markdown.unclosedFence || markdown.states.slice(start, end).some(({ code }) => code))
     return fail("unclosed fence or unapproved indented code");
+
+  if (/<pre(?=[ \t\r\n/>])/i.test(markdown.html.slice(markdown.records[start].start, markdown.records[end].start)))
+    return fail("unapproved raw HTML pre block");
 
   // Preflight all fences, including nested lists and unknown language tags.
   // Whole-body equality rejects uncertain syntax BEFORE any client matching:

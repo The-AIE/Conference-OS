@@ -651,6 +651,11 @@ test("the production local restore command contract accepts the published proced
   assert.deepEqual(localRestoreViolations(guide), []);
 });
 
+test("the production local restore command contract accepts the published CRLF procedure", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  assert.deepEqual(localRestoreViolations(guide.replace(/\r?\n/g, "\r\n")), []);
+});
+
 function localRestoreViolations(guide) {
   return checkOperationalDocContracts(repoRoot, {
     readText: (file) => file === "docs/user/self-hosting.md" ? guide : null,
@@ -725,6 +730,53 @@ test("the production local restore command contract rejects source mutations", a
       assert.match(violations[0].detail, /local restore command contract:/);
     });
   }
+});
+
+test("the production local restore command contract rejects additional rendered code", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const endHeading = "## 3. Upgrade a self-hosted install";
+  const command = 'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local';
+  const cases = [
+    ["column-zero blockquote", `>     ${command}`],
+    ["spaced blockquote", ` >     ${command}`],
+    ["two-space blockquote", `  >     ${command}`],
+    ["three-space blockquote", `   >     ${command}`],
+    ["blockquote after quoted blank", `>\n>     ${command}`],
+    ["same-line list marker with five spaces", `-     ${command}`],
+    ["same-line list marker with tab padding", `-\t   ${command}`],
+    ["same-line numbered list marker", `1.     ${command}`],
+    ["same-line list fence", `- \`\`\`bash\n  ${command}\n  \`\`\``],
+    ["raw pre", `<pre>\n${command}\n</pre>`],
+    ["raw pre and code", `<pre><code>\n${command}\n</code></pre>`],
+    ["raw pre nested in HTML", `<div><PRE>\n${command}\n</PRE></div>`],
+  ];
+  for (const [name, block] of cases) {
+    await t.test(name, () => {
+      const mutated = guide.replace(endHeading, `${block}\n\n${endHeading}`);
+      assert.notEqual(mutated, guide, "mutation must change the fixture");
+      const violations = localRestoreViolations(mutated);
+      assert.equal(violations.length, 1, "production checker must reject additional rendered code");
+      assert.match(violations[0].detail, /local restore command contract:/);
+      assert.doesNotMatch(violations[0].detail, /LOCAL_LIBPQ_URL|conference_os_local|dropdb/);
+      if (name.startsWith("raw pre"))
+        assert.equal(violations[0].detail, "local restore command contract: unapproved raw HTML pre block");
+    });
+  }
+});
+
+test("the production local restore command contract bounds raw HTML checks to rendered procedure content", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  assert.deepEqual(localRestoreViolations(guide + "\n<pre>sample</pre>\n"), []);
+  assert.deepEqual(localRestoreViolations(guide.replace("## 3. Upgrade a self-hosted install", "<!-- <pre>sample</pre> -->\n\n## 3. Upgrade a self-hosted install")), []);
+});
+
+test("the production local restore command contract preserves prose in quoted lists", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const prose = "> - Note\n>\n>     Continued guidance\n\n";
+  assert.deepEqual(localRestoreViolations(guide.replace("## 3. Upgrade a self-hosted install", prose + "## 3. Upgrade a self-hosted install")), []);
+  const parsed = markdownReader(() => prose)("fixture.md");
+  assert.equal(parsed.states[2].code, false);
+  assert.equal(parsed.states[2].listContent, 2);
 });
 
 test("the production Markdown parser sees nested local shell fences", () => {
