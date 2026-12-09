@@ -7,6 +7,36 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
+test('citation ranges exclude source routes without hiding product-route subjects', () => {
+  const truths = [
+    'The route (see scripts/foo.mjs?next=/admin) is protected by middleware.',
+    'The organizer page is protected by middleware (see docs/routes.md /admin redirects).',
+    'The organizer page protected middleware (see docs/routes.md /admin redirects).',
+    'Middleware protects /organizer (see docs/routes.md?path=/admin).',
+    'The page protected by middleware (notes. Visitors use /admin. See scripts/foo.mjs.',
+    'The organizer page is protected by middleware (organizer console. /admin redirects. See README.md.',
+    'The page guarded by middleware (notes. /admin redirects. See README.md.',
+    'The page is handled by middleware (notes! /admin is public. See foo.md.',
+    'Pages are protected by middleware (see notes; /admin redirects. Details: scripts/foo.mjs.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs redirects.',
+    'Middleware protects /organizer and /admin, see scripts/foo.mjs, redirects.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs) redirects.',
+    'Middleware protects /organizer; details are at https://example.test/routes?next=/admin.',
+  ];
+  const claims = [
+    'The /admin page is protected by middleware (see docs/routes.md).',
+    'Middleware protects /organizer (see scripts/foo.mjs) and /admin.',
+    'Middleware protects /organizer (see scripts/foo.mjs and the old console protects /admin.',
+    'The /admin page is protected by middleware (see scripts/foo.mjs?next=/organizer).',
+    'The /admin page is protected by middleware; see https://example.test/routes?next=/organizer.',
+    'The page is protected by middleware (see scripts/foo.mjs:42 at /admin.',
+  ];
+
+  for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
+  for (const claim of claims) {
+    assert.equal(docScan(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
+  }
+});
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
   const truths = ['Middleware protects `/organizer`; the `/admin` page redirects.', 'Middleware protects `/api/admin` and `/organizer`.', 'Middleware protects `/organizer`, not `/admin`.', 'Middleware redirects `/admin` to `/organizer`.', 'Middleware never protects `/admin`.', 'Middleware no longer guards the `/admin` path.', 'Middleware only redirects; it stopped protecting `/admin`.', 'Middleware does not protect the `/admin` page path.', 'Middleware protects `/organizer`. The `/admin` page path 308-redirects.'];
