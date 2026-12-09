@@ -64,6 +64,8 @@ test('citation range analysis has deterministic linear work scaling', () => {
 test('citation tokens preserve queries, emphasis, and route boundaries', () => {
   const truths = [
     'Middleware protects /organizer (see scripts/foo.mjs?tags=a,b&next=/admin',
+    'Middleware protects /organizer (see ./scripts/foo.mjs?next=/admin).',
+    'Middleware protects /organizer (see ../scripts/foo.mjs?next=/admin).',
     'Middleware protects /organizer (see scripts/foo.mjs?note=a_b&next=/admin).',
     'Middleware protects /organizer (see https://example.test/routes?note=a_b&next=/admin).',
     'Middleware protects /organizer (see scripts/foo.mjs?note=a_b&next=/admin',
@@ -169,6 +171,7 @@ test('passive claims require the route subject before the exact predicate', () =
     'The /admin page is protected middleware.',
     'The organizer page protected by middleware before /admin was retired.',
     'The /admin page redirects, but /organizer is protected by middleware.',
+    'The /admin page redirects, and /organizer is protected by middleware.',
   ];
   const claims = [
     'The /admin page is protected by middleware.',

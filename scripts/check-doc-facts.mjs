@@ -202,28 +202,44 @@ export function isExempt(line) {
 
 const retiredMiddlewareRoute = /(?<![\w/])\/admin(?![\w/])/gi;
 const retiredMiddlewareRoutePresent = /(?<![\w/])\/admin(?![\w/])/i;
-const sourceCitationFile = /(?:\.{0,2}\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:c?m?js|jsx|tsx?|md)(?:[?#][^\s),;!?]*)?/gi;
-const citationUrl = /https?:\/\/[^\s)]+/gi;
+const sourceExtension = /\.(?:c?m?js|jsx|tsx?|md)$/i;
 
 function isMiddlewareSentenceBoundary(candidate, index) {
   return /[;!?]/.test(candidate[index]) || (candidate[index] === '.' && (index + 1 === candidate.length || /\s/.test(candidate[index + 1])));
 }
 
 function citationTokens(candidate) {
-  const urls = [...candidate.matchAll(citationUrl)].map((match) => {
-    const value = match[0].replace(/[.,;!?]+$/, '');
-    return [match.index, match.index + value.length];
-  });
-  const sources = [...candidate.matchAll(sourceCitationFile)]
-    .filter((match) => {
-      const value = match[0];
-      if (/^(?:Next|Node)\.js$|^middleware\.ts$/i.test(value)) return false;
-      if (value.includes('/')) return true;
-      const prefix = candidate.slice(Math.max(0, match.index - 24), match.index);
-      return /\b(?:see|from|at|in)\s+[*_`]*$/i.test(prefix) || /^(?:README|DOCUMENTATION|AGENTS)\.md$/i.test(value);
-    })
-    .map((match) => [match.index, match.index + match[0].length]);
-  return [...sources, ...urls].sort((left, right) => left[0] - right[0]);
+  const tokens = [];
+  const isDelimiter = (index) => {
+    const character = candidate[index];
+    return /\s|[);!]/.test(character)
+      || (/[*_`]/.test(character) && (index + 1 === candidate.length || /\s/.test(candidate[index + 1])))
+      || (character === ',' && (index + 1 === candidate.length || /\s/.test(candidate[index + 1])));
+  };
+  let index = 0;
+  while (index < candidate.length) {
+    while (index < candidate.length && (isDelimiter(index) || /[*_`(,]/.test(candidate[index]))) index += 1;
+    const start = index;
+    while (index < candidate.length && !isDelimiter(index)) index += 1;
+    if (start === index) continue;
+    let end = index;
+    while (end > start && /[.,;!?]/.test(candidate[end - 1])) end -= 1;
+    const value = candidate.slice(start, end);
+    if (/^https?:\/\//i.test(value)) {
+      tokens.push([start, end]);
+      continue;
+    }
+    const suffix = value.search(/[?#]/);
+    const path = (suffix < 0 ? value : value.slice(0, suffix)).replace(/:\d+$/, '');
+    if (!sourceExtension.test(path)) continue;
+    const bare = path.replace(/^(?:\.\.\/|\.\/)+/, '');
+    const generic = /^(?:Next|Node)\.js$|^middleware\.ts$/i.test(bare);
+    const prefix = candidate.slice(Math.max(0, start - 24), start);
+    const explicitlyCited = /\b(?:see|from|at|in)\s+[*_`]*$/i.test(prefix);
+    if (generic && !/\bsee\s+[*_`]*$/i.test(prefix)) continue;
+    if (bare.includes('/') || explicitlyCited || /^(?:README|DOCUMENTATION|AGENTS)\.md$/i.test(bare)) tokens.push([start, end]);
+  }
+  return tokens;
 }
 
 function middlewareCitationRanges(candidate) {
@@ -244,6 +260,12 @@ function middlewareCitationRanges(candidate) {
   }
   routeRanges.push(...balanced);
   correctiveRanges.push(...balanced);
+  const balancedDepth = new Int32Array(candidate.length + 1);
+  for (const [start, end] of balanced) {
+    balancedDepth[start] += 1;
+    balancedDepth[end] -= 1;
+  }
+  for (let index = 1; index < balancedDepth.length; index += 1) balancedDepth[index] += balancedDepth[index - 1];
 
   let tokenIndex = 0;
   let awaitsClose = false;
@@ -253,15 +275,20 @@ function middlewareCitationRanges(candidate) {
     if (!token) continue;
     awaitsClose = true;
     routeRanges.push([start, token[1]]);
-    correctiveRanges.push([start, candidate.length]);
+    const laterRoute = retiredMiddlewareRoute.exec(candidate.slice(token[1]));
+    retiredMiddlewareRoute.lastIndex = 0;
+    correctiveRanges.push([start, laterRoute ? token[1] + laterRoute.index : candidate.length]);
   }
 
   const previousComma = new Int32Array(candidate.length + 1).fill(-1);
   const previousBoundary = new Int32Array(candidate.length + 1).fill(-1);
   let comma = -1;
   let boundary = -1;
+  let containingToken = 0;
   for (let index = 0; index < candidate.length; index += 1) {
-    if (candidate[index] === ',') comma = index;
+    while (tokens[containingToken]?.[1] <= index) containingToken += 1;
+    const insideToken = tokens[containingToken]?.[0] <= index && index < tokens[containingToken][1];
+    if (candidate[index] === ',' && !insideToken) comma = index;
     if (isMiddlewareSentenceBoundary(candidate, index)) boundary = index;
     previousComma[index + 1] = comma;
     previousBoundary[index + 1] = boundary;
@@ -270,13 +297,17 @@ function middlewareCitationRanges(candidate) {
   const nextBoundary = new Int32Array(candidate.length + 1).fill(candidate.length);
   comma = candidate.length;
   boundary = candidate.length;
+  containingToken = tokens.length - 1;
   for (let index = candidate.length - 1; index >= 0; index -= 1) {
-    if (candidate[index] === ',') comma = index;
+    while (tokens[containingToken]?.[0] > index) containingToken -= 1;
+    const insideToken = tokens[containingToken]?.[0] <= index && index < tokens[containingToken][1];
+    if (candidate[index] === ',' && !insideToken) comma = index;
     if (isMiddlewareSentenceBoundary(candidate, index)) boundary = index;
     nextComma[index] = comma;
     nextBoundary[index] = boundary;
   }
   for (const [tokenStart, tokenEnd] of tokens) {
+    if (balancedDepth[tokenStart] > 0) continue;
     const commaStart = previousComma[tokenStart];
     if (commaStart <= previousBoundary[tokenStart]) continue;
     const commaEnd = nextComma[tokenEnd];
@@ -347,7 +378,14 @@ function middlewareRouteClaim(candidate) {
         if (/\bunlike\s+(?:the\s+)?middleware\b/i.test(subject) || activePredicateIsNegated(segment, predicate) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforeRoute)) continue;
         if (!routeIsCorrective(correctiveSegment, route.index + route[0].length)) return true;
       }
-      if (/(?<![\w/])\/admin(?![\w/])[^.;!?]{0,100}\b(?:(?:is|are)\s+)?(?<!\bnot\s)(?<!n['’]t\s)(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i.test(segment)) return true;
+      for (const route of segment.matchAll(retiredMiddlewareRoute)) {
+        const tail = segment.slice(route.index + route[0].length, route.index + route[0].length + 100);
+        const passive = /\b(?:(?:(is|are)\s+((?:not\s+)?)|(isn['’]t|aren['’]t)\s+))?(protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i.exec(tail);
+        if (!passive || passive[2] || passive[3]) continue;
+        const subject = tail.slice(0, passive.index);
+        if (/(?<![\w/])\/[\w-]+(?![\w/])/.test(subject) || /(?:,\s*|\s+)\b(?:but|while|whereas)\b/i.test(subject)) continue;
+        return true;
+      }
     }
     start = index + 1;
   }
@@ -418,7 +456,7 @@ export function matchesRule(rule, current, next, nextExempt) {
   const violates = (candidate) => rule.check
     ? rule.check(candidate)
     : lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
-  if (rule.check === middlewareRouteClaim && next && !nextExempt && middlewareCitationContinues(current, next)) return violates(`${current} ${next}`);
+  if (rule.check === middlewareRouteClaim && next && !nextExempt && middlewareCitationContinues(current, next)) return !violates(next) && violates(`${current} ${next}`);
   if (violates(current)) return true;
   if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
