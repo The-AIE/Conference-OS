@@ -12,6 +12,7 @@ const assertRule = (text, ruleId, rules = RULES, options) => assert.ok(ruleIds(t
 
 test('issue 605 middleware citations keep truthful redirects separate from retired route claims', () => {
   const truths = [
+    'Middleware protects /organizer (see docs/routes.md?path=/admin).',
     'The page protected by middleware (notes. Visitors use /admin. See scripts/foo.mjs.',
     'The organizer page protected by middleware (organizer console. /admin redirects. See README.md.',
     'The page guarded by middleware (notes. /admin redirects. See README.md.',
@@ -34,6 +35,8 @@ test('issue 605 middleware citations keep truthful redirects separate from retir
   for (const truth of truths) assert.deepEqual(scanText(truth), [], truth);
 
   for (const claim of [
+    'Middleware protects /admin.',
+    'Middleware protects /admin (see docs/routes.md:42.',
     'The page is protected by middleware and (see scripts/foo.mjs /admin is protected by middleware.',
     'Middleware protects /organizer and /admin (see scripts/foo.mjs) is protected by middleware.',
     'The /admin page path, see scripts/foo.mjs, is guarded by middleware.',
@@ -55,11 +58,16 @@ test('issue 605 middleware predicates require a local middleware subject', () =>
 
 test('issue 605 SHA-256 corrections are clause bounded and preserve coordinated API-key subjects', () => {
   for (const truth of [
+    'API keys are not hashed with SHA-256 and cache keys are hashed with SHA-256.',
+    'API keys are not stored as SHA-256.',
+    'API keys are stored as bcrypt, not SHA-256.',
     'API keys cannot be hashed SHA-256.',
     'API keys cannot hash SHA-256.',
     'API keys will not be hashed SHA-256.',
   ]) assert.deepEqual(scanText(truth), [], truth);
   for (const claim of [
+    'API keys are stored as SHA-256.',
+    'API keys are not hashed with SHA-256 and are hashed with SHA-256.',
     'API keys are hashed SHA-256.',
     'API keys cannot be hashed SHA-256. API keys are hashed SHA-256.',
     'API keys cannot be hashed SHA-256, but are hashed SHA-256.',
@@ -76,6 +84,7 @@ test('issue 605 scheduler negation distinguishes corrections from positive Meetu
     'The Meetup sync is no longer a daily Inngest function. The Meetup sync is a daily Inngest function.',
   ]) assertRule(claim, 'cron-ownership');
   for (const truth of [
+    'Scheduled work runs on Inngest for reminders, not Vercel Cron.',
     'Vercel Cron runs Meetup sync but never handles reminders.',
     'The Meetup sync is no longer a daily Inngest function.',
     'The Meetup sync was never a daily Inngest function.',
@@ -86,16 +95,29 @@ test('issue 605 scheduler negation distinguishes corrections from positive Meetu
     'Inngest cannot handle every scheduled job.',
   ]) assert.deepEqual(scanText(truth), [], truth);
   assertRule('Inngest handles every scheduled job.', 'cron-ownership');
+  assertRule('Scheduled work runs on Inngest, not Vercel Cron.', 'cron-ownership');
 });
 
 test('issue 605 ESP inventory context stops at headings and honors explicit qualifiers', () => {
   const separated = '### EspSync\n| direction | push / pull |\n### Webhook deliveries\n| status | success / failed |';
   assert.deepEqual(scanText(separated).map(({ line, ruleId }) => [line, ruleId]), [[2, 'schema-lowercase-esp-values']]);
   assertRule('### CrmSync\nThe direction is push or pull for EspSync.', 'schema-lowercase-esp-values');
+  assert.deepEqual(scanText('### EspSync\nThe direction is push or pull for CrmSync.'), []);
+  assertRule('### EspSync\nThe direction is push or pull.', 'schema-lowercase-esp-values');
   assert.deepEqual(scanText('### CrmSync\nThe direction is push or pull.'), []);
 });
 
 test('issue 605 scheduler candidates cover one paragraph or list item and preserve its opening line', () => {
+  assert.deepEqual(
+    scanText('All\nscheduled jobs are Inngest functions.').map(({ line, ruleId }) => [line, ruleId]),
+    [[1, 'cron-ownership']],
+  );
+  assert.deepEqual(
+    scanText('All scheduled jobs are Inngest functions.').map(({ line, ruleId }) => [line, ruleId]),
+    [[1, 'cron-ownership']],
+  );
+  assert.deepEqual(scanText('All\n\nscheduled jobs are Inngest functions.'), []);
+  assert.deepEqual(scanText('All\n# Scheduler\nscheduled jobs are Inngest functions.'), []);
   assert.deepEqual(
     scanText('- Scheduled work\n  runs on\n  Inngest.').map(({ line, ruleId }) => [line, ruleId]),
     [[1, 'cron-ownership']],
@@ -109,6 +131,11 @@ test('issue 605 scheduler candidates cover one paragraph or list item and preser
     scanText('- Scheduled work runs on Inngest.\n- Vercel Cron triggers Meetup endpoints.').map(({ line }) => line),
     [1],
   );
+  assert.deepEqual(
+    scanText('Historical note about Inngest.\nAll crons are Inngest functions.').map(({ line, ruleId }) => [line, ruleId]),
+    [[2, 'cron-ownership']],
+  );
+  assert.deepEqual(scanText('Historical claim: all crons are Inngest functions.'), []);
 });
 
 test('issue 605 DOCUMENTATION guards single-value recordType claims and rendered inventories', () => {
@@ -125,16 +152,16 @@ test('issue 605 DOCUMENTATION guards single-value recordType claims and rendered
 });
 
 test('issue 605 citation analysis has deterministic linear operation scaling', () => {
-  const scan = (size) => {
+  const scan = (size, openerCount) => {
     const instrumentation = {};
-    const text = `Middleware protects /admin (${'x'.repeat(size)} scripts/foo.mjs.`;
+    const text = `Middleware protects /admin ${'(see '.repeat(openerCount)}${'x'.repeat(size)} scripts/foo.mjs.`;
     assertRule(text, 'documentation-middleware-routes', RULES, { instrumentation });
-    return instrumentation.citationCharacters;
+    return instrumentation.citationSearchWork;
   };
-  const small = scan(4_000);
-  const large = scan(16_000);
+  const small = scan(4_000, 100);
+  const large = scan(16_000, 400);
   assert.ok(Number.isInteger(small) && small > 0);
-  assert.ok(large / small <= 4.2, `citation operations scaled ${large / small}x`);
+  assert.ok(large / small <= 4.2, `citation search work scaled ${large / small}x`);
 });
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
