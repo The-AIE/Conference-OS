@@ -73,7 +73,9 @@ beforeEach(() => {
   setBenefit.mockReset();
 });
 
-function renderPanel() {
+function renderPanel(
+  overrides: Partial<Parameters<typeof VolunteerProfilePanel>[0]> = {},
+) {
   return render(
     createElement(VolunteerProfilePanel, {
       eventId: 'event_1',
@@ -89,11 +91,253 @@ function renderPanel() {
         },
       ],
       onClose: () => undefined,
+      ...overrides,
     }),
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('volunteer profile panel', () => {
+  it('preserves every dirty field and its validation while a deferred status response adopts metadata', async () => {
+    const statusResult = deferred<{
+      ok: true;
+      value: OrganizerVolunteerProfile;
+    }>();
+    const onStatusUpdated = vi.fn();
+    getProfile.mockResolvedValue({ ok: true, value: profile() });
+    setStatus.mockReturnValue(statusResult.promise);
+    renderPanel({
+      interests: [
+        { id: 'check-in', label: 'Check-in and registration', enabled: true },
+        { id: 'stage', label: 'Stage support', enabled: true },
+      ],
+      onStatusUpdated,
+    });
+
+    await waitFor(() => expect(screen.getByLabelText('Name')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'not-an-email' } });
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '  +1 555 0100  ' } });
+    fireEvent.click(screen.getByLabelText('Stage support'));
+    fireEvent.change(screen.getByLabelText('Other help'), { target: { value: 'Draft other' } });
+    fireEvent.change(screen.getByLabelText('Availability'), { target: { value: 'Draft availability' } });
+    fireEvent.change(screen.getByLabelText('Skills'), { target: { value: 'Draft skills' } });
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Draft notes' } });
+    const email = screen.getByLabelText('Email') as HTMLInputElement;
+    expect(email.checkValidity()).toBe(false);
+
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    const statusButton = screen.getByRole('button', { name: 'Update status' });
+    fireEvent.click(statusButton);
+    fireEvent.click(statusButton);
+
+    expect(setStatus).toHaveBeenCalledTimes(1);
+    expect(updateProfile).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('Profile status') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /save profile/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Name') as HTMLInputElement).disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('Internal notes'), {
+      target: { value: 'Draft notes typed while pending' },
+    });
+
+    statusResult.resolve({
+      ok: true,
+      value: profile({
+        name: 'Server name',
+        email: 'server@example.com',
+        phone: '+15559999',
+        interests: ['stage'],
+        availability: 'Server availability',
+        skills: 'Server skills',
+        otherHelp: 'Server other',
+        internalNotes: 'Server notes',
+        status: 'CONTACTED',
+        statusUpdatedAt: '2027-06-02T18:30:00.000Z',
+        statusUpdatedById: 'organizer_2',
+        updatedAt: '2027-06-02T18:30:00.000Z',
+      }),
+    });
+
+    await waitFor(() => expect(document.body.textContent).toContain('Status updated.'));
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Draft name');
+    expect(email.value).toBe('not-an-email');
+    expect(email.checkValidity()).toBe(false);
+    expect((screen.getByLabelText('Phone') as HTMLInputElement).value).toBe('  +1 555 0100  ');
+    expect((screen.getByLabelText('Check-in and registration') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('Stage support') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('Other help') as HTMLTextAreaElement).value).toBe('Draft other');
+    expect((screen.getByLabelText('Availability') as HTMLTextAreaElement).value).toBe('Draft availability');
+    expect((screen.getByLabelText('Skills') as HTMLTextAreaElement).value).toBe('Draft skills');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe(
+      'Draft notes typed while pending',
+    );
+    expect(document.body.textContent).toContain('Status: Contacted. Updated 6/2/2027, 2:30:00 PM EDT by organizer_2.');
+    expect(onStatusUpdated).toHaveBeenCalledWith({
+      id: 'profile_1',
+      eventId: 'event_1',
+      status: 'CONTACTED',
+      statusUpdatedAt: '2027-06-02T18:30:00.000Z',
+      statusUpdatedById: 'organizer_2',
+      updatedAt: '2027-06-02T18:30:00.000Z',
+    });
+    expect((screen.getByLabelText('Profile status') as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it('adopts clean normalized fields after status and initializes a different profile without drafts', async () => {
+    getProfile
+      .mockResolvedValueOnce({ ok: true, value: profile() })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: profile({
+          id: 'profile_2',
+          name: 'Grace Hopper',
+          email: 'grace@example.com',
+          phone: '+15550102',
+          interests: [],
+          availability: 'Evenings',
+          skills: 'Logistics',
+          otherHelp: 'Setup',
+          internalNotes: 'Second profile',
+        }),
+      });
+    setStatus.mockResolvedValue({
+      ok: true,
+      value: profile({
+        name: 'Ada Byron',
+        email: 'ada.byron@example.com',
+        phone: '+15550101',
+        interests: [],
+        availability: 'Afternoons',
+        skills: 'Welcome desk',
+        otherHelp: 'Teardown',
+        internalNotes: 'Normalized note',
+        status: 'APPROVED',
+      }),
+    });
+    const view = renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Name')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'APPROVED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+
+    await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Ada Byron'));
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('ada.byron@example.com');
+    expect((screen.getByLabelText('Phone') as HTMLInputElement).value).toBe('+15550101');
+    expect((screen.getByLabelText('Check-in and registration') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText('Other help') as HTMLTextAreaElement).value).toBe('Teardown');
+    expect((screen.getByLabelText('Availability') as HTMLTextAreaElement).value).toBe('Afternoons');
+    expect((screen.getByLabelText('Skills') as HTMLTextAreaElement).value).toBe('Welcome desk');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Normalized note');
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Unsaved first profile' } });
+    view.rerender(
+      createElement(VolunteerProfilePanel, {
+        eventId: 'event_1',
+        profileId: 'profile_2',
+        timeZone: 'America/New_York',
+        interests: [{ id: 'check-in', label: 'Check-in and registration', enabled: true }],
+        benefits: [],
+        onClose: () => undefined,
+      }),
+    );
+    await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Grace Hopper'));
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Second profile');
+  });
+
+  it('preserves drafts and last status metadata across safe failure, rejection, and retry', async () => {
+    const first = deferred<{
+      ok: false;
+      code: 'conflict';
+      message: string;
+    }>();
+    getProfile.mockResolvedValue({ ok: true, value: profile() });
+    setStatus
+      .mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({
+        ok: true,
+        value: profile({
+          status: 'CONTACTED',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+      });
+    renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Internal notes')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Unsaved draft' } });
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    first.resolve({ ok: false, code: 'conflict', message: 'The exact safe status failure.' });
+
+    let alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The exact safe status failure.');
+    expect(document.activeElement).toBe(alert.parentElement);
+    expect(document.body.textContent).toContain('Updated 6/1/2027, 11:00:00 AM EDT by organizer_1.');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Unsaved draft');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    alert = await screen.findByRole('alert');
+    await waitFor(() =>
+      expect(alert.textContent).toContain('Volunteer interest could not be updated. Please try again.'),
+    );
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Unsaved draft');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Update status' }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    await waitFor(() => expect(document.body.textContent).toContain('Status updated.'));
+    expect(setStatus).toHaveBeenCalledTimes(3);
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Unsaved draft');
+    expect(document.body.textContent).toContain('Status: Contacted.');
+    expect(document.body.textContent).not.toContain('by organizer_1');
+  });
+
+  it('keeps edits typed during profile save dirty and submits the existing normalized payload', async () => {
+    const saveResult = deferred<{ ok: true; value: OrganizerVolunteerProfile }>();
+    getProfile.mockResolvedValue({ ok: true, value: profile() });
+    updateProfile.mockReturnValueOnce(saveResult.promise).mockResolvedValueOnce({
+      ok: true,
+      value: profile({ internalNotes: 'Typed during save' }),
+    });
+    renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Phone')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '  +1 555 0100  ' } });
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Submitted note' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    expect(updateProfile).toHaveBeenCalledWith('event_1', 'profile_1', {
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      phone: '+1 555 0100',
+      interests: ['check-in'],
+      availability: 'Mornings',
+      skills: 'Desk',
+      otherHelp: '',
+      internalNotes: 'Submitted note',
+    });
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Typed during save' } });
+    saveResult.resolve({
+      ok: true,
+      value: profile({ phone: '+1 555 0100', internalNotes: 'Submitted note' }),
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('Profile saved.'));
+    expect((screen.getByLabelText('Phone') as HTMLInputElement).value).toBe('+1 555 0100');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Typed during save');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(2));
+    expect(updateProfile.mock.calls[1][2]).toMatchObject({
+      phone: '+1 555 0100',
+      internalNotes: 'Typed during save',
+    });
+  });
+
   it('locks name and email after acceptance and keeps edits when save conflicts', async () => {
     getProfile.mockResolvedValue({
       ok: true,

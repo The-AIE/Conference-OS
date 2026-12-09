@@ -116,6 +116,39 @@ function renderRoster() {
 }
 
 describe('interest roster export', () => {
+  it('updates status fields in the roster without remounting the open draft panel', async () => {
+    const detail = {
+      ...roster.profiles[0],
+      internalNotes: '',
+      grants: [],
+      acceptances: [],
+    };
+    getProfile.mockResolvedValue({ ok: true, value: detail });
+    setStatus.mockResolvedValue({
+      ok: true,
+      value: {
+        ...detail,
+        status: 'CONTACTED',
+        statusUpdatedAt: '2027-06-02T18:30:00.000Z',
+        statusUpdatedById: 'organizer_2',
+        updatedAt: '2027-06-02T18:30:00.000Z',
+      },
+    });
+    renderRoster();
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile for Ada Lovelace' }));
+    await waitFor(() => expect(screen.getByLabelText('Internal notes')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Open draft' } });
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    const callsBeforeStatus = list.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+
+    await waitFor(() => expect(document.body.textContent).toContain('Contacted. Interests:'));
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Open draft');
+    expect(getProfile).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(callsBeforeStatus);
+    expect(screen.getByRole('heading', { name: 'Ada Lovelace' })).toBeTruthy();
+  });
+
   it('downloads the service csv bytes, including neutralized formula cells', async () => {
     exportRoster.mockResolvedValue({
       ok: true,
