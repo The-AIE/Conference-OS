@@ -1028,3 +1028,123 @@ test("the production Markdown parser caps repeated same-line markers determinist
   assert.equal(parsed.containerLimitLine, 0);
   assert.equal(diagnostics.listMarkerSteps, 64);
 });
+
+test("the production restore contract sees backslash-prefixed HTML block tags", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  for (const form of ["<div>\\<pre>sample</pre></div>", "<div>\n\\<pre>sample</pre>\n</div>"]) {
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `${form}\n\n${end}`)).map(({ detail }) => detail), [
+      "local restore command contract: unapproved raw HTML pre block",
+    ]);
+  }
+  assert.deepEqual(localRestoreViolations(guide.replace(end, `Guidance: \\<pre>sample\\</pre>\n\n${end}`)), []);
+});
+
+test("the production restore contract rejects every client in rendered code forms", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  for (const client of ["pg_restore", "dropdb", "psql", "createdb"]) {
+    for (const form of [`\`${client} rejected-target\``, ...["code", "textarea", "xmp"].flatMap((tag) => [
+      `<${tag}>${client} rejected-target</${tag}>`,
+      `<${tag.toUpperCase()} class='sample'>${client} rejected-target</${tag.toUpperCase()}>`,
+      `<${tag}>${client} rejected-target`,
+      `<div>\n<${tag}>${client} rejected-target</${tag}>\n</div>`,
+    ])]) await t.test(`${client} form ${form.split(">")[0]}`, () => {
+      for (const prefix of ["", "Recovery: "]) {
+        const violations = localRestoreViolations(guide.replace(end, `${prefix}${form}\n\n${end}`));
+        assert.equal(violations.length, 1);
+        assert.equal(violations[0].detail, prefix === "" && form.startsWith("<textarea>") && !form.includes("</textarea>")
+          ? "local restore command contract: expected one bounded local procedure"
+          : "local restore command contract: unapproved inline code");
+      }
+    });
+  }
+  for (const form of ["`AGENTS.md`", "<code>AGENTS.md</code>", "<textarea>AGENTS.md</textarea>", "<xmp>AGENTS.md</xmp>"]) {
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `${form}\n\n${end}`)), []);
+  }
+});
+
+test("the production restore contract accepts empty list markers with trailing whitespace", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  for (const marker of ["-      ", "+      ", "*      ", "1.      ", "2)      ", "-\t    ", "- -      "]) {
+    assert.equal(markdownReader(() => marker)("fixture.md").states[0].code, false);
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `${marker}\n\n${end}`)), []);
+    const code = `${marker}sample`;
+    assert.equal(markdownReader(() => code)("fixture.md").states[0].code, true);
+    assert.equal(localRestoreViolations(guide.replace(end, `${code}\n\n${end}`)).length, 1);
+  }
+});
+
+function literalRestoreFixture(guide, transform = (blocks) => blocks) {
+  const parsed = markdownReader(() => guide)("fixture.md");
+  const start = parsed.lines.indexOf("## Upgrade and restore a local install");
+  const end = parsed.lines.indexOf("## 3. Upgrade a self-hosted install");
+  const blocks = parsed.fences.filter(({ line }) => line > start + 1 && line < end + 1);
+  return `${parsed.lines[start]}\n\n${transform(blocks).map(({ lines }) => `\`\`\`bash\n${lines.join("\n")}\n\`\`\``).join("\n\n")}\n\n${parsed.lines[end]}\n`;
+}
+
+test("the production restore contract accepts equivalent fence opener indentation", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const fixture = literalRestoreFixture(guide);
+  for (const spaces of [0, 1, 2, 3]) {
+    const indented = fixture.replace(/^(```.*|(?!(?:##|$)).+)$/gm, " ".repeat(spaces) + "$1");
+    assert.deepEqual(localRestoreViolations(indented), [], `indent ${spaces}`);
+    assert.equal(localRestoreViolations(indented.replace("pg_restore --exit-on-error", "pg_restore --changed")).length, 1);
+    const uneven = `${" ".repeat(spaces)}\`\`\`bash\n${" ".repeat(Math.max(0, spaces - 1))}sample\n${" ".repeat(spaces)}\`\`\``;
+    assert.deepEqual(markdownReader(() => uneven)("fixture.md").fences[0].lines, ["sample"]);
+    const extra = `${" ".repeat(spaces)}\`\`\`bash\n${" ".repeat(spaces)}\tsample\n${" ".repeat(spaces)}\`\`\``;
+    assert.deepEqual(markdownReader(() => extra)("fixture.md").fences[0].lines, ["\tsample"]);
+  }
+});
+
+test("the production restore contract compares the complete ordered block inventory", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  for (const transform of [
+    (blocks) => blocks.slice(0, -1),
+    (blocks) => [blocks[1], blocks[0], ...blocks.slice(2)],
+    (blocks) => [...blocks, blocks[0]],
+    (blocks) => blocks.map((block, index) => index ? block : { ...block, lines: [...block.lines, "changed"] }),
+  ]) assert.equal(localRestoreViolations(literalRestoreFixture(guide, transform)).length, 1);
+});
+
+test("the production restore contract reports exact fence and rendered code lines", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const fixture = literalRestoreFixture(guide);
+  const changed = fixture.replace("pg_dump --format=custom", "pg_dump --changed");
+  assert.equal(localRestoreViolations(changed)[0].line, 3);
+  for (const form of ["`dropdb rejected-target`", "<code>psql rejected-target</code>", "<textarea>createdb rejected-target</textarea>", "<pre>sample</pre>", "    sample"]) {
+    const source = fixture.replace("\n\n", `\n\n${form}\n\n`);
+    assert.equal(localRestoreViolations(source)[0].line, 3);
+  }
+});
+
+test("the reviewed restore block inventory shares the complete environment prelude", async () => {
+  const { LOCAL_RESTORE_BLOCKS } = await import("./lib/local-restore-contract.mjs");
+  assert.ok(Array.isArray(LOCAL_RESTORE_BLOCKS));
+  const prelude = ["unset DATABASE_URL", "set -a", ". ./.env || { set +a; exit 1; }", "set +a", 'test -n "${DATABASE_URL:-}" || exit 1'];
+  const recipients = LOCAL_RESTORE_BLOCKS.filter(({ lines }) => lines.includes(prelude[0]));
+  assert.deepEqual(recipients.map(({ name }) => name), ["backup", "checkout", "source-check", "restore", "restored-server-check", "recovery"]);
+  for (const { lines } of recipients) {
+    const start = lines.indexOf(prelude[0]);
+    assert.deepEqual(lines.slice(start, start + prelude.length), prelude);
+    assert.equal(lines.filter((line) => line === prelude[0]).length, 1);
+  }
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const published = markdownReader(() => literalRestoreFixture(guide))("fixture.md").fences;
+  assert.deepEqual(published.map(({ lines }) => lines), LOCAL_RESTORE_BLOCKS.map(({ lines }) => lines));
+});
+
+test("production anchor analysis uses HTML block state for backslash escapes", () => {
+  for (const tag of ["pre", "a href='missing.md'"]) {
+    const source = `<div>\\<${tag}>sample</div>`;
+    const parsed = markdownReader(() => source)("fixture.md");
+    // Exercise the exported analysis on unmasked HTML too: the block state,
+    // rather than incidental whitespace masking, owns escape semantics.
+    const analysis = markdownAnalysis(source, undefined, source, parsed.records, parsed.states);
+    assert.ok(analysis.tags.some(({ text }) => text === `<${tag}>`));
+    const inline = `Guidance: \\<${tag}>sample`;
+    const paragraph = markdownReader(() => inline)("fixture.md");
+    assert.deepEqual(markdownAnalysis(inline, undefined, inline, paragraph.records, paragraph.states).tags, []);
+  }
+});

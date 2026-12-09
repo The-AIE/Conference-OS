@@ -150,11 +150,11 @@ export function githubSlug(raw) {
     .replace(/(^|[^\p{L}\p{N}])_([^\s][\s\S]*?[^\s]|\S)_(?=$|[^\p{L}\p{N}])/gu, "$1$2");
   return emphasis.trim().toLowerCase().replace(/[`*~]/g, "").replace(/[^\p{L}\p{N}_\uE000 \t-]/gu, "").replace(/\uE000/g, "_").replace(/[ \t]/g, "-"); }
 export const normalizeAnchor = (anchor) => anchor.trim().toLowerCase();
-const htmlTags = (text, records, diagnostics) => {
+const htmlTags = (text, records, diagnostics, states) => {
   const tags = []; let raw;
   for (let start = text.indexOf("<"); start >= 0;) {
     if (diagnostics) diagnostics.htmlSteps = (diagnostics.htmlSteps ?? 0) + 1;
-    if (escapedBacktick(text, start) || !/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
+    if ((!states?.[recordAt(records, start)]?.html && escapedBacktick(text, start)) || !/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
     let quote, end = start + 1, skipUntil = 0;
     const opensRaw = /^<(pre|textarea)(?:[\s>]|$)/i.exec(text.slice(start, start + 16))?.[1], quoteDepth = records?.[recordAt(records, start)]?.context.quoted.quoteDepth ?? 0;
     for (; end < text.length; end += 1) {
@@ -227,12 +227,12 @@ for (const tag of tags) for (const attribute of tag.text.matchAll(/\b(?:href|src
   if (diagnostics) { diagnostics.lineStartBuildSteps = visible.length; diagnostics.lineLookupSteps = lineLookupSteps; }
   return targets;
 };
-export function markdownAnalysis(rendered, diagnostics, explicit = rendered, records) {
+export function markdownAnalysis(rendered, diagnostics, explicit = rendered, records, states) {
   rendered = normalizeMarkdownLineEndings(rendered);
   explicit = normalizeMarkdownLineEndings(explicit);
   const inline = maskInline(rendered, diagnostics, records), visible = inline.visible;
   if (explicit !== rendered) { let reconstructed = ""; for (let index = 0; index < visible.length; index += 1) reconstructed += explicit[index] === '\0' ? visible[index] : explicit[index]; explicit = reconstructed; }
-  const tags = htmlTags(explicit, inline.records, diagnostics), headings = headingSlugsFromRendered(inline.headings, tags, inline.records);
+  const tags = htmlTags(explicit, inline.records, diagnostics, states), headings = headingSlugsFromRendered(inline.headings, tags, inline.records);
   const sections = new Set(headings.headings.filter(({ level }) => level === 2).map(({ label }) => /^(\d+)(?:\.|[ \t])/.exec(label)?.[1]).filter(Boolean));
   return { slugs: headings.slugs, sections, tags, codeSpans: inline.codeSpans, links: linkTargetsFromRendered(visible, diagnostics, inline.records, tags) };
 }

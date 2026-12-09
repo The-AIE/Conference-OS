@@ -830,3 +830,52 @@ test('ATA resolver help and wrapper citations describe surviving content', () =>
 test('operational facts must be visible prose and permit equivalent wording', () => {   const file = 'docs/DEPLOYMENT.md', original = readFileSync(join(REPO_ROOT, file), 'utf8');   const fact = 'Every deployed environment, including Vercel Preview, refuses to start without signing material.';   for (const hidden of [`<!-- ${fact} -->`, `\n\`\`\`md\n${fact}\n\`\`\`\n`]) inFixture({ [file]: original.replace(fact, hidden) }, (root) => assert.ok(codes(checkOperationalDocContracts(root)).includes('missing-deployment-runtime-contract')));   inFixture({ [file]: original.replace(fact, 'Vercel Preview requires signing material to start, as do all deployed environments.') }, (root) => assert.equal(codes(checkOperationalDocContracts(root)).includes('missing-deployment-runtime-contract'), false));   const gettingStarted = readFileSync(join(REPO_ROOT, 'GETTING_STARTED.md'), 'utf8');   inFixture({ 'GETTING_STARTED.md': gettingStarted.replace(/Install-map production\s*>?\s*databases are not migrated during Vercel builds/, 'Vercel builds never migrate install-map production databases') }, (root) => assert.equal(codes(checkOperationalDocContracts(root)).includes('missing-build-migration-refusal'), false)); });
 test('self-hosted contracts do not require absent platform-specific inputs', () => inFixture({ 'DOCUMENTATION.md': '# Reference' }, (root) => {   const result = checkOperationalDocContracts(root);   for (const file of ['vercel.json', 'docs/runbooks/ata-upgrade.md', 'scripts/seed-ai-space-jam.ts', 'scripts/bootstrap.ts']) assert.equal(result.violations.some((item) => item.code === 'missing-doc' && item.file === file), false, file); }));
 test('real Vercel cron behavior and visible route facts remain required', () => {   for (const mutate of [     (path, text) => path.endsWith('/vercel.json') ? JSON.stringify({ crons: [{ path: '/api/nonexistent' }] }) : text,     (path, text) => path.endsWith('/src/app/api/meetup/sync/route.ts') ? text.replaceAll('verifyCronSecret', 'removedGuard') : text,     (path, text) => path.endsWith('/DOCUMENTATION.md') ? `<!-- ${text} -->` : text,   ]) assert.ok(codes(checkOperationalDocContracts(REPO_ROOT, { readFile: (path, encoding) => mutate(path, readFileSync(path, encoding)) })).includes('inaccurate-vercel-cron-documentation')); });
+
+test('HTML block backslashes preserve raw links while inline escapes remain literal', () => {
+  for (const source of ['<div>\\<a href="missing.md">link</a></div>', '<div>\n\\<a href="missing.md">link</a>\n</div>']) {
+    inFixture({ 'docs/guide.md': source }, (root) => {
+      assert.ok(checkRepositoryMarkdownLinks(root).violations.some(({ file, code }) => file === 'docs/guide.md' && code === 'broken-relative-link'));
+    });
+  }
+  inFixture({ 'docs/guide.md': 'Guidance: \\<a href="missing.md">link\\</a>' }, (root) => {
+    assert.deepEqual(checkRepositoryMarkdownLinks(root).violations, []);
+  });
+});
+
+test('the restore contract fails closed for absent or unreadable self-hosting guides', () => {
+  inFixture({}, (root) => {
+    assert.ok(checkOperationalDocContracts(root).violations.some(({ file, code }) => file === 'docs/user/self-hosting.md' && code === 'missing-doc'));
+    const result = checkOperationalDocContracts(root, { readText: () => null });
+    assert.ok(result.violations.some(({ file, code }) => file === 'docs/user/self-hosting.md' && code === 'local-restore-command-contract'));
+    const guide = readFileSync(join(REPO_ROOT, 'docs/user/self-hosting.md'), 'utf8');
+    const supplied = checkOperationalDocContracts(root, { readText: (file) => file === 'docs/user/self-hosting.md' ? guide : null });
+    assert.deepEqual(supplied.violations, []);
+  });
+});
+
+test('the restore contract consumes the shared cached parse and anchor analysis', () => {
+  const file = 'docs/user/self-hosting.md', guide = readFileSync(join(REPO_ROOT, file), 'utf8');
+  let reads = 0;
+  const diagnostics = {};
+  const readText = (name) => { if (name !== file) return null; reads += 1; return guide; };
+  const readMarkdown = markdownReader(readText, diagnostics);
+  const parsed = readMarkdown(file), analysis = parsed.anchorAnalysis, before = { ...diagnostics };
+  // Existing dependency injection must be used; all relevant fields come from
+  // this parse. Proxies observe access without a production-only test seam.
+  let analysisReads = 0, fenceReads = 0;
+  const observed = new Proxy(parsed, { get(target, key) {
+    if (key === 'anchorAnalysis') analysisReads += 1;
+    if (key === 'fences') fenceReads += 1;
+    return Reflect.get(target, key);
+  } });
+  inFixture({}, (root) => {
+    const result = checkOperationalDocContracts(root, { readText, readMarkdown: (name) => name === file ? observed : readMarkdown(name) });
+    assert.deepEqual(result.violations, []);
+  });
+  assert.equal(reads, 1);
+  assert.ok(fenceReads > 0);
+  assert.equal(analysisReads, 1);
+  assert.equal(readMarkdown(file), parsed);
+  assert.equal(parsed.anchorAnalysis, analysis);
+  assert.deepEqual(diagnostics, before);
+});

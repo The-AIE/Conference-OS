@@ -227,8 +227,8 @@ function stripColumns(line, columns) {
 function fenceMarker(line, base = 0) {
   const relative = stripColumns(line.replace(/\r$/, ''), base);
   if (relative == null) return null;
-  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative);
-  return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base, info: match[2].trim() };
+  const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(relative);
+  return !match || (match[2][0] === '`' && match[3].includes('`')) ? null : { marker: match[2], base, indent: match[1].length, info: match[3].trim() };
 }
 function closesFence(line, fence) {
   const view = referenceLineView(line.replace(/\r$/, ''), fence.base, fence.quoteDepth);
@@ -308,7 +308,15 @@ function parseMarkdown(text, diagnostics) {
         if (closesFence(raw, fence)) { fence.block.closed = true; fence = null; }
         else {
           const body = referenceLineView(raw, fence.base, fence.quoteDepth).content;
-          fence.block.lines.push(stripColumns(body, fence.base) ?? '');
+          const relative = stripColumns(body, fence.base) ?? '';
+          // CommonMark removes up to the opener's own indentation as well
+          // as the containing list/quote margin, preserving any excess.
+          let content = relative, removed = 0;
+          while (removed < fence.indent && /^[ \t]/.test(content)) {
+            removed += content[0] === '\t' ? 4 - removed % 4 : 1;
+            content = content.slice(1);
+          }
+          fence.block.lines.push(' '.repeat(Math.max(0, removed - fence.indent)) + content);
         }
         paragraphOpen = false;
         previousBlank = false;
@@ -380,6 +388,12 @@ function parseMarkdown(text, diagnostics) {
       states.push({ code: true, fenced: false, listContent: base });
       paragraphOpen = false;
       previousBlank = false;
+      continue;
+    }
+    if (listed && !line.trim()) {
+      states.push({ code: false, fenced: false, listContent: base });
+      paragraphOpen = false;
+      previousBlank = true;
       continue;
     }
     if (listed && indent >= base + 4) {
@@ -548,7 +562,7 @@ export function markdownReader(readText, diagnostics) {
       const markdown = text == null ? null : parseMarkdown(text, diagnostics);
       if (markdown) {
         let analysis;
-        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html, markdown.records) });
+        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html, markdown.records, markdown.states) });
         Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
         Object.defineProperty(markdown, 'sections', { get: () => markdown.anchorAnalysis.sections });
       }
@@ -590,13 +604,12 @@ export function checkOperationalDocContracts(root, options = {}) {
   const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile);
   violations.push(...scanOperationalDocContracts(root, readText));
   const localGuide = 'docs/user/self-hosting.md';
-  if (existsSync(join(root, localGuide))) {
-    const text = readText(localGuide);
-    if (text != null) {
-      const detail = checkLocalRestoreContract(parseMarkdown(text));
-      if (detail) violations.push(violation('local-restore-command-contract', localGuide, 1, detail));
-    }
-  }
+  const readMarkdown = options.readMarkdown ?? markdownReader(readText, options.diagnostics);
+  const markdown = readMarkdown(localGuide);
+  const failure = markdown == null
+    ? { line: 1, detail: 'local restore command contract: required guide is missing' }
+    : checkLocalRestoreContract(markdown);
+  if (failure) violations.push(violation('local-restore-command-contract', localGuide, failure.line, failure.detail));
   return { ok: violations.length === 0, violations };
 }
 
