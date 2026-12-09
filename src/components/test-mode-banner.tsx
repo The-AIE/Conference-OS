@@ -6,9 +6,10 @@
 
 /**
  * Read the display-only cos-test-mode-active cookie after this component mounts so the server render
- * and first client render both emit no banner. The root layout also persists across SPA navigation,
- * so navigation alone does not re-read the cookie. The cookie carries no identity or authorization.
- * Keep overridden sessions visibly distinct as described in src/lib/test-mode.ts.
+ * and first client render both emit no banner. The root layout persists across router refreshes, so
+ * its latest server cookie value is only a change signal that makes the mounted component re-read and
+ * validate document.cookie. Neither value carries identity or authorization. Keep overridden sessions
+ * visibly distinct as described in src/lib/test-mode.ts.
  */
 
 import { FlaskConical } from "lucide-react";
@@ -20,7 +21,11 @@ import {
   type TestPersonaKey,
 } from "@/lib/test-mode";
 
-export function TestModeBanner() {
+export function TestModeBanner({
+  serverCookieValue,
+}: {
+  serverCookieValue: string | null;
+}) {
   const [persona, setPersona] = useState<TestPersonaKey | null>(null);
 
   useEffect(() => {
@@ -37,7 +42,7 @@ export function TestModeBanner() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [serverCookieValue]);
 
   if (!persona) return null;
 

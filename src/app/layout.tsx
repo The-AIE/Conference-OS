@@ -4,7 +4,7 @@
  */
 import { LimitedEventShell } from "@/components/limited-event-shell";
 import type { Metadata, Viewport } from "next";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { Suspense } from "react";
 import { Geist, Geist_Mono, JetBrains_Mono, Montserrat } from "next/font/google";
 import { Toaster } from "sonner";
@@ -17,6 +17,7 @@ import { PwaRegister } from "@/components/pwa-register";
 import { StickyCountdownBar } from "@/components/sticky-countdown-bar";
 import { QaWalkthroughPanel } from "@/components/qa-walkthrough-panel";
 import { TITLE_SEP } from "@/lib/page-title";
+import { TEST_MODE_UI_COOKIE } from "@/lib/test-mode";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 import { CSP_NONCE_HEADER } from "@/lib/security-headers";
 import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
@@ -207,6 +208,11 @@ export default async function RootLayout({
     return <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${publicSans.variable} ${publicMono.variable}`}><body className="min-h-screen bg-space-900 antialiased"><ClerkProviderWrapper {...(nonce ? { nonce } : {})}><Suspense fallback={null}><LimitedEventShell>{children}</LimitedEventShell></Suspense></ClerkProviderWrapper></body></html>;
   }
 
+  // This display-only value is a refresh signal, never authorization. TestModeBanner independently
+  // re-reads and validates document.cookie after hydration and each refreshed server value.
+  const testModeUiCookie =
+    (await cookies()).get(TEST_MODE_UI_COOKIE)?.value ?? null;
+
   // Require both the demo cookie and Event.demoMode and invalidate stale cookies on the server so
   // client-only paths agree. The existing headers() read already makes this layout dynamic.
   let demoSession: { active: boolean; eventSlug: string | null } = {
@@ -231,10 +237,11 @@ export default async function RootLayout({
           </div>
         )}
         {/*
-         * Read the admin Test Mode cookie on the client to preserve ISR. Display its indicator above demo
-         * and staging banners so an overridden identity cannot be mistaken for a real one.
+         * Read the admin Test Mode display cookie on the client. The server value only synchronizes the
+         * refresh-preserved component. Display its indicator above demo and staging banners so an
+         * overridden identity cannot be mistaken for a real one.
          */}
-        <TestModeBanner />
+        <TestModeBanner serverCookieValue={testModeUiCookie} />
         {/*
          * Resolve this UI-only banner on the server so stale cookies cannot display demo mode after it is
          * disabled. Public scope avoids duplicating the admin layout's banner.
