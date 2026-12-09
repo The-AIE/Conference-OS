@@ -420,3 +420,11 @@ it('transactional activity propagates P2034 without logging or swallowing it', a
   expect(create).toHaveBeenCalledTimes(1);
   expect(mocks.log).not.toHaveBeenCalled();
 });
+
+
+it('transactional duplicate preserves the original unique error for the runner', async () => {
+  const duplicate = new Prisma.PrismaClientKnownRequestError('private detail', { code: 'P2002', clientVersion: 'test' });
+  const create = vi.fn().mockRejectedValue(duplicate);
+  await expect(recordActivity({ eventId: 'event', name: ACTIVITY_EVENT_NAMES.checkInCompleted,
+    summary: 'Checked in', idempotencyKey: 'same-row' }, { domainEvent: { create } }, { transactional: true })).rejects.toBe(duplicate);
+});

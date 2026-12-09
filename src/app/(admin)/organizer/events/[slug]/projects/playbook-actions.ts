@@ -943,7 +943,7 @@ export async function applyPlaybookReanchorAction(
       // event start. A legacy organizer-plan project's fixed anchor is not
       // the event start, and saying so would persist a false audit record.
       const anchorLabel = reanchorEventStart instanceof Date ? 'event start' : 'Playbook anchor';
-      const recorded = await recordActivity(
+      await recordActivity(
         {
           eventId: event.id,
           name: ACTIVITY_EVENT_NAMES.projectReanchored,
@@ -969,9 +969,6 @@ export async function applyPlaybookReanchorAction(
         tx,
         { transactional: true }
       );
-      if (!recorded.ok) {
-        throw new Error(recorded.error);
-      }
 
       return {
         kind: 'ok' as const,

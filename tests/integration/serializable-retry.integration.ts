@@ -5,11 +5,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { describeWithPostgres } from '../helpers/postgres-harness';
+import { createDefaultChildProcessRunner, describeWithPostgres } from '../helpers/postgres-harness';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 import { withSerializableRetry } from '@/lib/prisma-retry';
+import { recordActivity } from '@/lib/activity-write-server';
+import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 
 describeWithPostgres('bounded Serializable retries (#429)', (getDb) => {
   it('retries a real concurrent write conflict with no lost update and one effect per commit', async () => {
@@ -26,18 +28,22 @@ describeWithPostgres('bounded Serializable retries (#429)', (getDb) => {
     const effects = [0, 0];
     const waits: number[] = [];
     const conflicts: string[] = [];
-    const clients = [db.newClient(), db.newClient()];
+    const transaction = db.client.$transaction.bind(db.client);
+    const observed = vi.spyOn(db.client, '$transaction').mockImplementation((async (...args: Parameters<typeof transaction>) => {
+      try { return await transaction(...args); } catch (error) {
+        expect(error).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+        conflicts.push((error as Prisma.PrismaClientKnownRequestError).code);
+        throw error;
+      }
+    }) as typeof transaction);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(25 / 26);
+    const setTimer = globalThis.setTimeout;
+    const sleep = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimer>) => {
+      if (args[1] === 50) waits.push(50);
+      return setTimer(...args);
+    }) as typeof setTimer);
     try {
-      const results = await Promise.all(clients.map(async (client, worker) => {
-        const transaction = client.$transaction.bind(client);
-        // Observe the adapter's real error; never translate it into a synthetic P2034.
-        const observedClient = { $transaction: async (...args: Parameters<typeof transaction>) => {
-          try { return await transaction(...args); } catch (error) {
-            expect(error).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
-            conflicts.push((error as Prisma.PrismaClientKnownRequestError).code);
-            throw error;
-          }
-        } } as Pick<typeof client, '$transaction'>;
+      const results = await Promise.all([0, 1].map(async worker => {
         const result = await withSerializableRetry(async tx => {
           attempts[worker]++;
           const prior = await tx.newsletterSubscriber.findUniqueOrThrow({ where: { id: row.id } });
@@ -51,8 +57,7 @@ describeWithPostgres('bounded Serializable retries (#429)', (getDb) => {
             where: { id: row.id }, data: { source: String(Number(prior.source) + 1) },
           });
           return updated.source;
-        }, { client: observedClient, timeout: 10_000, maxWait: 5_000,
-          jitter: () => 25, sleep: async ms => { waits.push(ms); } });
+        }, { timeout: 10_000, maxWait: 5_000 });
         effects[worker]++;
         return result;
       }));
@@ -63,8 +68,40 @@ describeWithPostgres('bounded Serializable retries (#429)', (getDb) => {
       expect(effects).toEqual([1, 1]);
       expect((await db.client.newsletterSubscriber.findUniqueOrThrow({ where: { id: row.id } })).source).toBe('2');
     } finally {
+      observed.mockRestore();
+      random.mockRestore();
+      sleep.mockRestore();
       clearTimeout(timer);
       release();
     }
   });
+
+
+  it('transactional activity duplicates surface P2002 and roll back instead of continuing to 25P02', async () => {
+    const db = getDb().client;
+    state.client = db;
+    const event = await db.event.create({ data: { name: 'Activity rollback', slug: randomUUID(), startDate: new Date(), endDate: new Date() } });
+    const input = { eventId: event.id, name: ACTIVITY_EVENT_NAMES.checkInCompleted, summary: 'Checked in', idempotencyKey: 'same-row' };
+    expect(await recordActivity(input)).toMatchObject({ ok: true, created: true });
+    let continued = false;
+    let attempts = 0;
+    const transaction = withSerializableRetry(async tx => {
+      attempts++;
+      await tx.event.update({ where: { id: event.id }, data: { name: 'Must roll back' } });
+      await recordActivity(input, tx, { transactional: true });
+      continued = true;
+      await tx.event.count();
+    });
+    await expect(transaction).rejects.toMatchObject({ code: 'P2002' });
+    expect(attempts).toBe(1);
+    expect(continued).toBe(false);
+    expect((await db.event.findUniqueOrThrow({ where: { id: event.id } })).name).toBe('Activity rollback');
+    expect(await db.domainEvent.count({ where: { eventId: event.id } })).toBe(1);
+  });
+}, {
+  // pg_ctl stops only this cluster, using its recorded postmaster PID.
+  runChild: input => createDefaultChildProcessRunner()(
+    input.command.endsWith('/pg_ctl') && input.args.includes('start')
+      ? { ...input, command: 'setsid', args: [input.command, ...input.args] } : input,
+  ),
 });

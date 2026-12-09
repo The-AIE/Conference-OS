@@ -175,7 +175,7 @@ export async function recordActivity(
         });
         return { ok: true, id: row.id, created: true };
       } catch (error) {
-        if (isUniqueViolation(error)) {
+        if (isUniqueViolation(error) && !options?.transactional) {
           // Concurrent or retried write — treat as success, one logical row.
           return { ok: true, id: rowId, created: false };
         }

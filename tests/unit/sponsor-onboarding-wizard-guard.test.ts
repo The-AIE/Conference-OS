@@ -14,6 +14,7 @@ import type * as OnboardingModule from "@/lib/partner-onboarding-server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  log: vi.fn(),
   inTransaction: false,
   attempts: 0,
   commitFailures: 0,
@@ -27,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   deleteOrgPartnerContact: vi.fn(),
   recordActivity: vi.fn(),
 }));
+
+vi.mock("@/lib/logger", () => ({ createLogger: () => ({ warn: mocks.log, error: mocks.log }) }));
 
 vi.mock("@/lib/auth", () => ({
   requirePageActor: mocks.requirePageActor,
@@ -338,4 +341,19 @@ describe("onboarding commit retries (#429)", () => {
     expect(mocks.attempts).toBe(3);
     expect(revalidatePath).not.toHaveBeenCalled();
   });
+});
+
+
+it('completion activity failure emits only a safe classification after rollback', async () => {
+  vi.clearAllMocks();
+  mocks.commitFailures = 0;
+  mocks.requirePageActor.mockResolvedValue({ id: 'user_1', email: 'ada@example.com', role: 'sponsor' });
+  mocks.loadOnboardingWizard.mockResolvedValue(bound());
+  const error = new Error('SENTINEL_PRIVATE_DATABASE ada@example.com inv_1');
+  error.name = 'subject-controlled-name';
+  mocks.recordActivity.mockRejectedValueOnce(error);
+  expect(await completeOnboardingAction(INVITE)).toEqual({ success: false, error: 'This onboarding session is unavailable.' });
+  expect(mocks.inTransaction).toBe(false);
+  expect(mocks.log.mock.calls).toEqual([['Onboarding action failed', { errorClass: 'Error' }]]);
+  expect(revalidatePath).not.toHaveBeenCalled();
 });

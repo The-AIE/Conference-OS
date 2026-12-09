@@ -12,7 +12,7 @@
 
 import { revalidatePath } from 'next/cache';
 import type { NavPlacement, NavScope, Prisma } from '@prisma/client';
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import { requireAdmin } from '@/lib/auth';
 import { validateNavHref } from '@/lib/nav-href-validate';
 import {
@@ -63,11 +63,6 @@ export interface UpsertNavItemInput {
 }
 
 const MAX_LABEL_LENGTH = NAV_LABEL_MAX_LENGTH;
-/**
- * Retry Prisma transaction conflicts on P2034, the mapped client error, rather than the underlying
- * PostgreSQL 40001 code.
- */
-const SERIALIZATION_FAILURE_CODE = 'P2034';
 const RECORD_NOT_FOUND_CODE = 'P2025';
 
 function hasPrismaErrorCode(error: unknown, code: string): boolean {
@@ -79,9 +74,6 @@ function hasPrismaErrorCode(error: unknown, code: string): boolean {
   );
 }
 
-function isSerializationFailure(error: unknown): boolean {
-  return hasPrismaErrorCode(error, SERIALIZATION_FAILURE_CODE);
-}
 
 type TxResult =
   | { ok: true; scope: NavScope; eventSlug: string | null }
@@ -116,7 +108,7 @@ export async function upsertNavItem(
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',
@@ -306,7 +298,7 @@ export async function deleteNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',
@@ -502,7 +494,7 @@ export async function materializeEventHeaderNav(input: {
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',
@@ -563,7 +555,7 @@ export async function moveNavItem(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -669,7 +661,7 @@ export async function reorderNavSiblings(
     if (hasPrismaErrorCode(error, RECORD_NOT_FOUND_CODE)) {
       return { ok: false, error: 'Item not found.' };
     }
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just reordered this navigation — please retry.',
@@ -819,7 +811,7 @@ async function commitFooterMaterialization(
     }
     return result;
   } catch (error) {
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',

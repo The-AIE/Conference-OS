@@ -1389,8 +1389,6 @@ export async function allocateCompTickets(
     select: {
       id: true,
       eventId: true,
-      customBenefits: true,
-      tier: { select: { ticketsIncluded: true } },
       event: { select: { id: true, slug: true } },
     },
   });
@@ -1405,13 +1403,18 @@ export async function allocateCompTickets(
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
   const seats = await withSerializableRetry(
     async (tx) => {
+      const current = await tx.eventSponsor.findFirst({
+        where: { id: es.id, eventId: data.eventId },
+        select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
+      });
+      if (!current) throw new Error("Sponsorship not found for this event.");
       const existing = await tx.sponsorCompTicket.findMany({
         where: { eventSponsorId: es.id },
         select: { status: true },
       });
       const allotment = resolveCompAllotment({
-        tierTicketsIncluded: es.tier.ticketsIncluded,
-        customBenefits: es.customBenefits,
+        tierTicketsIncluded: current.tier.ticketsIncluded,
+        customBenefits: current.customBenefits,
       });
       const usage = computeCompAllotmentUsage(allotment, existing);
       if (!usage.canAllocate(data.count)) {

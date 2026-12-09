@@ -8,7 +8,8 @@ import { revalidatePath } from "next/cache";
 import { requirePageActor } from "@/lib/auth";
 import type { IdentityActor } from "@/lib/identity/types";
 import type { Prisma } from "@prisma/client";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { createLogger } from "@/lib/logger";
+import { isPrismaSerializationConflict, withSerializableRetry } from "@/lib/prisma-retry";
 import {
   addOrgPartnerContact,
   deleteOrgPartnerContact,
@@ -25,6 +26,8 @@ import {
 import { requireBoundInvite, saveWizardStep } from "@/lib/partner-onboarding-server";
 
 type ActionResult = { success: boolean; error?: string; warning?: string | null };
+
+const log = createLogger("sponsor-onboarding");
 
 const SIGN_IN_ERROR = "Sign in to continue onboarding.";
 
@@ -44,7 +47,11 @@ async function boundAction(
       if (complete) revalidatePath("/sponsor");
     }
     return result;
-  } catch {
+  } catch (error) {
+    // Error names and messages can contain subject data; log only fixed classifications.
+    log.warn("Onboarding action failed", {
+      errorClass: isPrismaSerializationConflict(error) ? "SerializationConflict" : error instanceof Error ? "Error" : "Unknown",
+    });
     // Fail closed on a concurrent revocation or database failure.
     return { success: false, error: "This onboarding session is unavailable." };
   }

@@ -180,3 +180,78 @@ it('redemption retries only database work and revokes the provider invite once a
   expect(m.revoke).toHaveBeenCalledTimes(1);
   expect(m.revoke.mock.invocationCallOrder[0]).toBeGreaterThan(update.mock.invocationCallOrder[1]);
 });
+
+
+it('comp allocation re-reads an override between attempts and cannot overshoot the new cap', async () => {
+  let attempts = 0;
+  const created: unknown[] = [];
+  const current = vi.fn().mockResolvedValueOnce({ tier: { ticketsIncluded: 3 }, customBenefits: null })
+    .mockResolvedValue({ tier: { ticketsIncluded: 3 }, customBenefits: { compTicketAllotment: 0 } });
+  m.transaction.mockImplementation(async run => {
+    attempts++;
+    const pending: unknown[] = [];
+    const result = await run({ eventSponsor: { findFirst: current }, sponsorCompTicket: {
+      findMany: async () => [], create: async ({ data }: { data: unknown }) => { pending.push(data); return { id: 'seat', status: 'ALLOCATED' }; },
+    } });
+    if (attempts === 1) throw conflict();
+    created.push(...pending);
+    return result;
+  });
+  await expect(sponsorship.allocateCompTickets({ eventId: 'event', eventSponsorId: 'sponsor', ...compInput }))
+    .rejects.toThrow('Allotment exceeded: 0 of 0 remaining; requested 1.');
+  expect(current).toHaveBeenCalledTimes(2);
+  expect(created).toEqual([]);
+});
+
+it.each(['same-user', 'different-user', 'revoked'] as const)('redemption retry handles %s committed state', async state => {
+  m.read.mockResolvedValue(invite());
+  let attempts = 0;
+  const update = vi.fn();
+  m.transaction.mockImplementation(async run => {
+    attempts++;
+    const current = { ...invite(), sponsor: { ...invite(), clerkUserId: 'actor' },
+      ...(attempts > 1 ? { status: state === 'revoked' ? 'REVOKED' : 'REDEEMED', clerkUserId: state === 'different-user' ? 'other' : 'actor' } : {}) };
+    const result = await run({ partnerOnboardingInvite: { findUnique: async () => current, update }, sponsor: { updateMany: async () => ({ count: 1 }) } });
+    if (attempts === 1) throw conflict();
+    return result;
+  });
+  const result = await completePartnerOnboardingRedeemAction({ inviteId: 'invite', ticketPresented: false });
+  expect(result).toMatchObject(state === 'same-user' ? { ok: true, redirectTo: '/sponsor/onboarding/invite' } : { ok: false, code: 'invite_revoked' });
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(m.revoke).not.toHaveBeenCalled();
+  expect(attempts).toBe(2);
+});
+
+it.each([
+  ['cancel', cancelSessionSignupAsOrganizer], ['confirm', confirmSessionSignupAsOrganizer],
+] as const)('%s does not mislabel a post-commit conflict or leak database detail', async (_name, call) => {
+  const written: string[] = [];
+  m.transaction.mockImplementation(async run => run({
+    $queryRaw: async () => [],
+    session: { findUnique: async () => ({ signupsEnabled: true, event: { sessionSignupsEnabled: true }, capacityOverride: null }) },
+    sessionSignup: {
+      findFirst: async () => ({ id: 'signup', sessionId: 'session', status: 'WAITLISTED' }),
+      findMany: async () => [{ id: 'signup', status: 'WAITLISTED', createdAt: new Date() }],
+      count: async () => 0,
+      update: async ({ data }: { data: { status: string } }) => { written.push(data.status); },
+    },
+  }));
+  m.effect.mockRejectedValueOnce(conflict());
+  const result = await call('event', 'signup');
+  expect(written).toEqual([_name === 'cancel' ? 'CANCELLED' : 'SIGNED_UP']);
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+  expect(result).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+});
+
+it.each([cancelSessionSignupAsOrganizer, confirmSessionSignupAsOrganizer])('signup database failure returns registry text only', async call => {
+  m.transaction.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('SENTINEL_PRIVATE_DATABASE', { code: 'P2002', clientVersion: 'test' }));
+  expect(await call('event', 'signup')).toEqual({ success: false, error: 'Database query failed', code: 'ERR_DB_002' });
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+});
+
+it.each(navigation)('%s rejects a duck-typed conflict without translating it', async (_name, call) => {
+  const error = { code: 'P2034' };
+  m.transaction.mockRejectedValueOnce(error);
+  await expect(call()).rejects.toBe(error);
+  expect(m.transaction).toHaveBeenCalledTimes(1);
+});
