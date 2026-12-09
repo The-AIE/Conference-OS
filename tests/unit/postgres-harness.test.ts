@@ -7,6 +7,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import type { execFile as ExecFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -1200,7 +1201,7 @@ describe("describeWithPostgres", () => {
         callback(null, "", "");
       }
       return undefined;
-    }) as unknown as typeof import("node:child_process").execFile;
+    }) as unknown as typeof ExecFile;
     const recorded = recordingRegistrar();
 
     describeWithPostgres("portable-required", () => undefined, {
