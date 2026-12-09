@@ -30,6 +30,10 @@ Opening a subject detail can combine:
 The event name remains the scope boundary. A relationship in one event must not
 silently expose or modify private work from another event.
 
+When the enrichment provider fails or times out, the panel shows “Enrichment failed. Please try
+again.” Provider error details are not shown. If enrichment is disabled, it shows
+“Enrichment provider not configured”; no enrichment is fetched or written.
+
 ## Find a person or organization
 
 1. Open **Audience → CRM**.
