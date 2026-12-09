@@ -13,22 +13,6 @@ import { normalizeOptionalDate } from '@/lib/optional-date';
  * midnight values into the previous local day.
  */
 
-/**
- * Event has no cfpOpenDate column, so the "check back in October" nudge is
- * copy, not data. It is deliberately an invitation rather than a commitment:
- * we are not promising the call opens that month, only telling an interested
- * speaker when it is worth looking again.
- *
- * Because nothing in the data can retire it, it retires itself. Once the
- * window has passed the clause is dropped rather than left telling visitors
- * to check back in a month that is behind them. CFP_NUDGE_EXPIRES_AT is the
- * instant it stops rendering, and a reminder test fails once real time passes
- * that mark so someone revisits the copy instead of discovering it stale on
- * the live site.
- */
-const CFP_OPEN_MONTH_NUDGE = 'check back in October';
-export const CFP_NUDGE_EXPIRES_AT = new Date('2026-11-01T00:00:00Z');
-
 export type CfpPublicState = 'not-open-yet' | 'open' | 'closed';
 export type CfpPublicTense = 'future' | 'present' | 'past';
 
@@ -83,15 +67,11 @@ export function resolveCfpPublicCopy(input: {
   }
 
   if (eligibility.reason === 'not-open') {
-    const nudgeStillCurrent = input.now.getTime() < CFP_NUDGE_EXPIRES_AT.getTime();
-
     return {
       state: 'not-open-yet',
       tense: 'future',
       heading: 'CFP Opens Soon',
-      body: nudgeStillCurrent
-        ? `The call for proposals hasn't opened yet — ${CFP_OPEN_MONTH_NUDGE}.`
-        : "The call for proposals hasn't opened yet.",
+      body: "The call for proposals hasn't opened yet.",
       showInterestList: true,
     };
   }
