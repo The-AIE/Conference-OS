@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { checkOperationalDocContracts, markdownReader } from "./check-front-door-docs.mjs";
 import { prismaDatabaseUrl } from "./lib/maintenance-database-policy.mjs";
+import { markdownAnalysis, markdownLineRecords } from "./markdown-anchor-contracts.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -842,4 +843,188 @@ test("the production Markdown parser sees nested local shell fences", () => {
   const parsed = markdownReader(() => fixture)("fixture.md");
   assert.equal(parsed.states[5].fenced, true);
   assert.deepEqual(parsed.fences, [{ line: 5, info: "bash", lines: ["pg_restore rejected-target"], closed: true }]);
+});
+
+test("the production restore contract sees quoted code after nonblank blocks", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  const command = 'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local';
+  for (const [name, block] of [
+    ["immediately after procedure heading", `>     ${command}`],
+    ["new quote after prose", `Guidance\n>     ${command}`],
+    ["nested quote after quoted prose", `> Guidance\n> >     ${command}`],
+    ["quoted heading", `> ### Recovery\n>     ${command}`],
+    ["quoted list heading", `> - ### Recovery\n>       ${command}`],
+    ["quoted setext heading", `> Recovery\n> ===\n>     ${command}`],
+    ["quoted thematic break", `> ---\n>     ${command}`],
+    ["quoted closed fence", `> ~~~text\n> sample\n> ~~~\n>     ${command}`],
+    ["tab indented quote", `>\t\t${command}`],
+  ]) {
+    await t.test(name, () => {
+      const source = `${heading}\n${block}`;
+      const mutated = guide.replace(heading, source);
+      assert.deepEqual(localRestoreViolations(mutated).map(({ detail }) => detail), [
+        "local restore command contract: unclosed fence or unapproved indented code",
+      ]);
+      const parsed = markdownReader(() => source)("fixture.md");
+      assert.equal(parsed.states.at(-1).code, true);
+    });
+  }
+});
+
+test("the production restore contract preserves quoted paragraph continuations", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  for (const block of [
+    "> Guidance\n>     Continued guidance",
+    "> > Guidance\n> >     Continued guidance",
+    "> - Guidance\n>       Continued guidance",
+    "Guidance\n    Continued guidance",
+    ">   Ordinary quoted prose",
+    "> ===\n>     Continued guidance",
+    "> *-_\n>     Continued guidance",
+    "1. Guidance\n      - Detail\n       ~~~literal\n       Continued guidance",
+  ]) {
+    const source = `${heading}\n${block}`;
+    assert.equal(markdownReader(() => source)("fixture.md").states.some(({ code }) => code), false);
+    assert.deepEqual(localRestoreViolations(guide.replace(heading, source)), []);
+  }
+});
+
+test("the production restore contract sees fences dedented from deeper lists without blanks", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  const command = 'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local';
+  for (const [name, prefix, indent, bodyIndent] of [
+    ["three spaces relative to outer item", "1. Guidance\n      - Detail", 6, 3],
+    ["outer item margin", "1. Guidance\n      - Detail", 3, 3],
+    ["intermediate item margin", "1. Guidance\n   - Detail\n       - Deeper detail", 5, 5],
+    ["different marker widths", "123456789. Guidance\n   - Detail\n       - Deeper detail", 6, 5],
+    ["wide marker followed by ancestor sibling", "- Guidance\n  123456789. Detail\n   - Sibling\n     - Nested\n       - Deeper\n         - Deepest", 6, 5],
+  ]) {
+    for (const eol of ["\n", "\r\n"]) await t.test(`${name} ${JSON.stringify(eol)}`, () => {
+      const pad = " ".repeat(indent);
+      const bodyPad = " ".repeat(bodyIndent);
+      const block = `${prefix}\n${pad}\`\`\`bash\n${bodyPad}${command}\n${pad}\`\`\``;
+      const source = `${heading}\n${block}`.replaceAll("\n", eol);
+      assert.deepEqual(localRestoreViolations(guide.replace(heading, source)).map(({ detail }) => detail), [
+        "local restore command contract: unapproved shell fence: syntax, executable spelling or target changed",
+      ]);
+      const parsed = markdownReader(() => source)("fixture.md");
+      const fenceLine = prefix.split("\n").length + 2;
+      assert.equal(parsed.states[fenceLine - 1].fenced, true);
+      assert.equal(parsed.records[fenceLine - 1].start, source.indexOf(`${pad}\`\`\`bash`));
+      assert.deepEqual(parsed.fences, [{ line: fenceLine, info: "bash", lines: [command], closed: true }]);
+    });
+  }
+});
+
+test("the production restore contract accepts reviewed fences after deeper list prose", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const start = guide.indexOf("## Upgrade and restore a local install");
+  const open = guide.indexOf("   ```bash", start);
+  const close = guide.indexOf("   ```\n", open + 1);
+  for (const indent of [3, 4, 5, 6]) {
+    const pad = " ".repeat(indent);
+    const source = guide.slice(0, open) + `      - Detail\n${pad}\`\`\`bash` +
+      guide.slice(open + "   ```bash".length, close) + pad + guide.slice(close + 3);
+    assert.deepEqual(localRestoreViolations(source), []);
+    const parsed = markdownReader(() => source)("fixture.md");
+    const original = markdownReader(() => guide)("fixture.md");
+    assert.deepEqual(parsed.fences.map(({ info, lines, closed }) => ({ info, lines, closed })),
+      original.fences.map(({ info, lines, closed }) => ({ info, lines, closed })));
+  }
+});
+
+test("the production Markdown container transitions stay bounded on adversarial nesting", { timeout: 5_000 }, async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  for (const depth of [64, 128, 256]) {
+    const nested = Array.from({ length: depth }, (_, index) => `${"  ".repeat(index)}- Detail`).join("\n");
+    // Invalid fence info must neither pop the list nor repeatedly walk it.
+    const prose = "\n    ```invalid`".repeat(300);
+    const source = `${nested}${prose}\n     ~~~bash\n    sample\n     ~~~\n`;
+    const parsed = markdownReader(() => source)("fixture.md");
+    assert.deepEqual(parsed.fences, [{ line: depth + 301, info: "bash", lines: ["sample"], closed: true }]);
+    assert.equal(parsed.states[depth + 299].listContent, depth * 2);
+    assert.equal(parsed.records[depth + 300].start, source.indexOf("     ~~~bash"));
+    const quoted = `${heading}\n${"> ".repeat(depth)}    sample`;
+    assert.equal(markdownReader(() => quoted)("fixture.md").states.at(-1).code, true);
+    assert.deepEqual(localRestoreViolations(guide.replace(heading, quoted)).map(({ detail }) => detail), [
+      "local restore command contract: unclosed fence or unapproved indented code",
+    ]);
+  }
+});
+
+test("the production restore contract handles all CommonMark line endings with source offsets", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  for (const eol of ["\n", "\r\n", "\r"]) await t.test(JSON.stringify(eol), () => {
+    assert.deepEqual(localRestoreViolations(guide.replaceAll("\n", eol)), []);
+    for (const block of ["```bash\ndropdb rejected-target\n```", "    dropdb rejected-target"]) {
+      const insertion = `${heading}\n\n${block}\n\n`.replaceAll("\n", eol);
+      const source = guide.replace(heading, insertion);
+      const violations = localRestoreViolations(source);
+      assert.equal(violations.length, 1);
+      assert.ok([
+        "local restore command contract: unclosed fence or unapproved indented code",
+        "local restore command contract: unapproved shell fence: syntax, executable spelling or target changed",
+      ].includes(violations[0].detail));
+      const parsed = markdownReader(() => insertion)("fixture.md");
+      const records = markdownLineRecords(insertion);
+      assert.equal(parsed.records[2].start, insertion.indexOf(block.split("\n")[0]));
+      assert.deepEqual(parsed.records.map(({ start, end }) => [start, end]), records.map(({ start, end }) => [start, end]));
+      assert.equal(parsed.states[2].code || parsed.states[2].fenced, true);
+    }
+    const headings = `# First${eol}text${eol}## Second${eol}`;
+    assert.deepEqual([...markdownAnalysis(headings).slugs], ["first", "second"]);
+  });
+});
+
+test("the production restore contract rejects unreviewed rendered inline literals", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  const command = "dropdb rejected-target";
+  const forms = [
+    `\`${command}\``, `\`\` ${command} \`\``, "`pg_restore\nrejected-target`",
+    ...["code", "kbd", "samp", "tt"].flatMap((tag) => [
+      `<${tag}>${command}</${tag}>`, `<${tag.toUpperCase()} class='sample'>${command}</${tag.toUpperCase()}>`,
+      `<${tag}>${command}`, `<${tag}><b>${command}</b></${tag}>`,
+    ]),
+    "<code\f>dropdb rejected-target</code>", "<div>\n<code>dropdb rejected-target</code>\n</div>",
+  ];
+  for (const [index, form] of forms.entries()) await t.test(`form ${index}`, () => {
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `Recovery: ${form}\n\n${end}`)).map(({ detail }) => detail), [
+      "local restore command contract: unapproved inline code",
+    ]);
+  });
+});
+
+test("the production restore contract preserves reviewed inline literals and hidden examples", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  for (const form of ["`AGENTS.md`", "`` AGENTS.md ``", "<code>AGENTS.md</code>", "<kbd>AGENTS.md</kbd>", "<samp>AGENTS.md</samp>", "<tt>AGENTS.md</tt>", "<!-- `dropdb rejected-target` <code>dropdb rejected-target</code> -->", "\\`dropdb rejected-target\\`", "\\<code>dropdb rejected-target\\</code>"]) {
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `Guidance: ${form}\n\n${end}`)), []);
+  }
+  assert.deepEqual(localRestoreViolations(`\`dropdb rejected-target\`\n\n${guide}`), []);
+  assert.deepEqual(localRestoreViolations(guide.replace(end, `${end}\n\n<code>dropdb rejected-target</code>`)), []);
+});
+
+test("the production Markdown parser caps repeated same-line markers deterministically", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  for (const depth of [65, 128, 512]) {
+    const diagnostics = {};
+    const source = `${heading}\n\n${"- ".repeat(depth)}sample`;
+    const parsed = markdownReader(() => source, diagnostics)("fixture.md");
+    assert.equal(parsed.containerLimitLine, 3);
+    assert.equal(diagnostics.listMarkerSteps, 64);
+    assert.deepEqual(localRestoreViolations(guide.replace(heading, source)).map(({ detail }) => detail), [
+      "local restore command contract: Markdown container limit exceeded",
+    ]);
+  }
+  const diagnostics = {};
+  const parsed = markdownReader(() => "- ".repeat(64) + "sample", diagnostics)("fixture.md");
+  assert.equal(parsed.containerLimitLine, 0);
+  assert.equal(diagnostics.listMarkerSteps, 64);
 });

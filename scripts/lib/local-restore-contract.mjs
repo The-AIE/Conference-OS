@@ -96,9 +96,18 @@ const LOCAL_RESTORE_BLOCKS = [
   ] },
 ];
 
+// Published inline literals, plus the exact harmless markup example pinned by
+// the earlier literal-pre regression. No executable-text pattern is authorized.
+const LOCAL_RESTORE_INLINE = new Set([
+  "AGENTS.md", "npm run seed", "npm run bootstrap", ".env", "/api/status",
+  "SOURCE_COMMIT", "3112", "*", "conference_os_local",
+  '<PrE class="sample"><code>example</code></PrE>',
+]);
+
 /** Consume the same parsed fences as the production Markdown integrity gate. */
 export function checkLocalRestoreContract(markdown) {
   const fail = (reason) => `local restore command contract: ${reason}`;
+  if (markdown.containerLimitLine) return fail("Markdown container limit exceeded");
   const headings = markdown.masked.split(/\r?\n/);
   const startHeading = "## Upgrade and restore a local install";
   const endHeading = "## 3. Upgrade a self-hosted install";
@@ -109,9 +118,23 @@ export function checkLocalRestoreContract(markdown) {
   if (markdown.unclosedFence || markdown.states.slice(start, end).some(({ code }) => code))
     return fail("unclosed fence or unapproved indented code");
 
-  const { tags } = markdownAnalysis(markdown.masked, undefined, markdown.html, markdown.records);
+  const { tags, codeSpans } = markdownAnalysis(markdown.masked, undefined, markdown.html, markdown.records);
   if (tags.some(({ text, index }) => index >= markdown.records[start].start && index < markdown.records[end].start && /^<pre(?=[ \t\r\n/>])/i.test(text)))
     return fail("unapproved raw HTML pre block");
+
+  const inside = (index) => index >= markdown.records[start].start && index < markdown.records[end].start;
+  if (codeSpans.some(({ index, text }) => inside(index) && !LOCAL_RESTORE_INLINE.has(text)))
+    return fail("unapproved inline code");
+  const source = markdown.lines.join("\n");
+  for (const [position, tag] of tags.entries()) {
+    if (!inside(tag.index)) continue;
+    const name = /^<(code|kbd|samp|tt)(?=[\s/>])/i.exec(tag.text)?.[1];
+    if (!name) continue;
+    const close = tags[position + 1];
+    if (!close || !inside(close.index) || !new RegExp(`^<\\/${name}\\s*>$`, "i").test(close.text) ||
+      !LOCAL_RESTORE_INLINE.has(source.slice(tag.index + tag.text.length, close.index)))
+      return fail("unapproved inline code");
+  }
 
   // Preflight all fences, including nested lists and unknown language tags.
   // Whole-body equality rejects uncertain syntax BEFORE any client matching:

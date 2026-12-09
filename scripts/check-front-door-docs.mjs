@@ -51,6 +51,7 @@ import {
   markdownColumns,
   markdownLineRecords,
   normalizeAnchor,
+  normalizeMarkdownLineEndings,
   referenceLineView,
 } from './markdown-anchor-contracts.mjs';
 
@@ -287,10 +288,12 @@ function renderedHtmlTags(text, states) {
   return output.join('');
 }
 
-function parseMarkdown(text) {
+function parseMarkdown(text, diagnostics) {
+  text = normalizeMarkdownLineEndings(text);
   const lines = text.split('\n'), records = markdownLineRecords(text), states = [], stack = [], fences = [];
   const metadataEnd = frontMatterEnd(lines);
-  let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, htmlEnd = null, openedAt = 0;
+  let previousBlank = true, paragraphOpen = false, paragraphQuotes = 0, fence = null, htmlEnd = null, openedAt = 0;
+  let containerLimitLine = 0;
   for (const [lineIndex, source] of lines.entries()) {
     const raw = records[lineIndex]?.line ?? source.replace(/\r$/, '');
     if (lineIndex <= metadataEnd) {
@@ -308,7 +311,7 @@ function parseMarkdown(text) {
           fence.block.lines.push(stripColumns(body, fence.base) ?? '');
         }
         paragraphOpen = false;
-        previousBlank = previousCode = false;
+        previousBlank = false;
         continue;
       }
       fence = null;
@@ -316,7 +319,7 @@ function parseMarkdown(text) {
     if (htmlEnd) {
       const htmlView = referenceLineView(raw.replace(/\r$/, ''), htmlEnd.base, htmlEnd.quoteDepth), body = htmlView.content, contained = htmlView.quoteDepth >= htmlEnd.quoteDepth && (!body.trim() || htmlEnd.base === 0 || indentationColumns(body) >= htmlEnd.base);
       if (!contained || htmlEnd.blank && !body.trim()) htmlEnd = null;
-      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); previousCode = false; continue; }
+      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); continue; }
     }
     // A quote outside the current list closes that list before quote stripping
     // adds its content indentation to the line view.
@@ -328,31 +331,40 @@ function parseMarkdown(text) {
     }
     let base = stack.at(-1)?.content ?? 0;
     let view = records[lineIndex]?.priorActive === base ? records[lineIndex].context.quoted : referenceLineView(raw, base), line = view.content;
+    // A new quote starts a block even without a blank line. Indented code
+    // cannot interrupt a paragraph in the same container, but can follow any
+    // completed block (including headings and closed fences).
+    if (view.quoteDepth > paragraphQuotes) paragraphOpen = false;
     if (line.trim() === '') {
       states.push({ code: false, fenced: false, listContent: base });
       paragraphOpen = false;
-      previousBlank = true; previousCode = false;
+      previousBlank = true;
       continue;
     }
     let indent = indentationColumns(line);
     // Indented code is classified before block HTML so sample openers cannot
     // hide rendered links that follow the sample.
-    if (indent >= base + 4 && (previousBlank || previousCode)) {
+    if (indent >= base + 4 && !paragraphOpen) {
       states.push({ code: true, fenced: false, listContent: base });
       paragraphOpen = false;
-      previousBlank = false; previousCode = true;
+      previousBlank = false;
       continue;
     }
     let item = records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
-    let listed = false, itemPrefix = 0, projectedPrefix = 0;
+    let listed = false, itemPrefix = 0, projectedPrefix = 0, markerSteps = 0;
     while (item) {
+      // Each projection copies the line. Cap work per line independently of
+      // input depth and report a static failure instead of accepting the tail.
+      if (markerSteps === 64) { containerLimitLine ||= lineIndex + 1; break; }
+      markerSteps += 1;
+      if (diagnostics) diagnostics.listMarkerSteps = (diagnostics.listMarkerSteps ?? 0) + 1;
       listed = true;
       // CommonMark permits 1–4 columns of list padding. With more padding,
       // only one space belongs to the marker; the rest can start code.
       const contentIndent = item.content, contentIndex = item.index;
       const marker = item.raw.replace(/[ \t]+$/, '');
       if (item.content - markdownColumns(marker) > 4) item = listItemIndent(`${marker} `);
-      while (stack.length && item.marker <= stack.at(-1).marker) stack.pop();
+      while (stack.length && item.marker < stack.at(-1).content) stack.pop();
       stack.push({ ...item, quoteDepth: view.quoteDepth });
       base = item.content;
       indent = contentIndent;
@@ -364,10 +376,16 @@ function parseMarkdown(text) {
       if (indent >= base + 4) break;
       item = listItemIndent(line);
     }
+    if (item && markerSteps === 64) {
+      states.push({ code: true, fenced: false, listContent: base });
+      paragraphOpen = false;
+      previousBlank = false;
+      continue;
+    }
     if (listed && indent >= base + 4) {
       states.push({ code: true, fenced: false, listContent: base });
       paragraphOpen = false;
-      previousBlank = false; previousCode = true;
+      previousBlank = false;
       continue;
     }
     let htmlLine = stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
@@ -376,10 +394,20 @@ function parseMarkdown(text) {
       states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + itemPrefix, listContent: base });
       if (!blockEnd.end.test(htmlLine.slice(htmlLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
-      previousBlank = previousCode = false;
+      previousBlank = false;
       continue;
     }
-    if (!listed && (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content))) {
+    // A fence can interrupt a deeper list at an ancestor's content margin.
+    // Find that margin without rescanning every ancestor on repeated lazy
+    // continuation lines; list content columns increase down the stack.
+    let low = 0, high = stack.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (stack[middle].content <= indent) low = middle + 1;
+      else high = middle;
+    }
+    const fenceBase = stack[low - 1]?.content ?? 0;
+    if (!listed && (previousBlank || fenceMarker(line, fenceBase))) {
       while (stack.length && indent < stack.at(-1).content) stack.pop();
       base = stack.at(-1)?.content ?? 0;
       view = referenceLineView(raw.replace(/\r$/, ''), base);
@@ -388,7 +416,7 @@ function parseMarkdown(text) {
     }
     base = stack.at(-1)?.content ?? 0;
     const open = fenceMarker(line, base);
-    const code = !open && indent >= base + 4 && (previousBlank || previousCode);
+    const code = !open && indent >= base + 4 && !paragraphOpen;
     states.push({ code, fenced: Boolean(open), listContent: base });
     if (open) {
       const block = { line: lineIndex + 1, info: open.info, lines: [], closed: false };
@@ -396,12 +424,15 @@ function parseMarkdown(text) {
       fence = { ...open, quoteDepth: view.quoteDepth, block };
       openedAt = states.length;
     }
-    paragraphOpen = !open && !code && !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[*_-][ \t]*){3,}[ \t]*$)/.test(line);
+    const body = stripColumns(line, base) ?? line;
+    const setext = paragraphOpen && /^ {0,3}(?:=+|-+)[ \t]*$/.test(body);
+    const thematic = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(body);
+    paragraphOpen = !open && !code && !setext && !thematic && !/^ {0,3}#{1,6}(?:[ \t]|$)/.test(body);
+    paragraphQuotes = view.quoteDepth;
     previousBlank = false;
-    previousCode = code;
   }
   const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  return { lines, records, states, fences, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
+  return { lines, records, states, fences, containerLimitLine, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 
 function classifyUrl(raw) {
@@ -514,7 +545,7 @@ export function markdownReader(readText, diagnostics) {
   return (file) => {
     if (!cache.has(file)) {
       const text = readText(file);
-      const markdown = text == null ? null : parseMarkdown(text);
+      const markdown = text == null ? null : parseMarkdown(text, diagnostics);
       if (markdown) {
         let analysis;
         Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html, markdown.records) });
@@ -543,6 +574,8 @@ export function checkRepositoryMarkdownLinks(root, options = {}) {
   for (const file of publicMarkdownFiles(root, violations, options).filter((file) => !FRONT_DOOR_FILES.includes(file))) {
     const text = readText(file), markdown = readMarkdown(file);
     if (text == null || markdown == null) continue;
+    if (markdown.containerLimitLine)
+      violations.push(violation('markdown-container-limit', file, markdown.containerLimitLine, 'Markdown container limit exceeded'));
     if (markdown.unclosedFence)
       violations.push(violation('unclosed-fence', file, markdown.unclosedFence, 'a code fence is still open at end of file; links after it were not evaluated'));
     violations.push(...checkLinks(root, file, text, markdown, readMarkdown));
@@ -1020,6 +1053,8 @@ export function checkFrontDoorDocs(root, options = {}) {
   const listed = topLevelNames(root);
   for (const [name, text] of docs) {
     const markdown = readMarkdown(name);
+    if (markdown.containerLimitLine)
+      violations.push(violation('markdown-container-limit', name, markdown.containerLimitLine, 'Markdown container limit exceeded'));
     if (markdown.unclosedFence !== 0) {
       violations.push(
         violation(
