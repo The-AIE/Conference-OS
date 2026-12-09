@@ -97,6 +97,9 @@ test('historical framing exempts only the claim it governs', () => {
     ['Historical note.\n> Meetup sync is a daily Inngest function.', 2],
     ['Meetup sync is a daily Inngest function.\n> Historical note.', 1],
     ['Historical note.\n```text\nMeetup sync is a daily Inngest function.\n```', 3],
+    ['Historical note\n> Meetup sync is a daily Inngest function.', 2],
+    ['Meetup sync is a daily Inngest function\n> Historical note.', 1],
+    ['Historical note\n```text\nMeetup sync is a daily Inngest function.\n```', 3],
     ['Historical note. Meetup sync is\na daily Inngest function.', 1],
   ];
 
