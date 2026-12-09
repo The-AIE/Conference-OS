@@ -21,7 +21,10 @@ const mocks = vi.hoisted(() => ({
   headers: vi.fn(),
   eventFindUnique: vi.fn(),
   scholarshipCreate: vi.fn(),
+  auditCreate: vi.fn(),
   sendEmail: vi.fn(),
+  notifySlack: vi.fn(),
+  notifyDiscord: vi.fn(),
   assertNotDemoEventBySlug: vi.fn(),
   assertNotBot: vi.fn(),
   validateApiKey: vi.fn(),
@@ -39,6 +42,7 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
     scholarshipApplication: { create: mocks.scholarshipCreate },
+    auditLog: { create: mocks.auditCreate },
   },
 }));
 
@@ -50,10 +54,10 @@ vi.mock('@/lib/auth', () => ({
   requireAdmin: vi.fn(),
 }));
 vi.mock('@/lib/integrations/slack-notifications', () => ({
-  notifySlackRegistrationConfirmed: vi.fn(),
+  notifySlackRegistrationConfirmed: mocks.notifySlack,
 }));
 vi.mock('@/lib/integrations/discord-notifications', () => ({
-  notifyDiscordRegistrationConfirmed: vi.fn(),
+  notifyDiscordRegistrationConfirmed: mocks.notifyDiscord,
   notifyDiscordCfpSubmission: vi.fn(),
   notifyDiscordAnnouncement: vi.fn(),
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
@@ -305,15 +309,36 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
 
   it('honeypot: filled website pretends success without creating or emailing', async () => {
     mockIp('203.0.113.60');
-    const result = await submitScholarshipApplication('test-event', {
+    const honeypot = await submitScholarshipApplication('test-event', {
       ...VALID_FORM,
       website: 'https://spam-bot.example',
     });
-    expect(result.success).toBe(true);
-    expect(result.applicationId).toBeUndefined();
+
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.notifySlack).not.toHaveBeenCalled();
+    expect(mocks.notifyDiscord).not.toHaveBeenCalled();
     expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
+
+    const realId = 'cm0scholarshipapplication01';
+    mocks.scholarshipCreate.mockResolvedValueOnce({ id: realId });
+    const genuine = await submitScholarshipApplication('test-event', VALID_FORM);
+
+    const shape = (result: typeof genuine) => ({
+      keys: Object.keys(result).sort(),
+      successType: typeof result.success,
+      applicationIdType: typeof result.applicationId,
+    });
+    expect(shape(honeypot)).toEqual(shape(genuine));
+    expect(honeypot).toEqual({
+      success: true,
+      applicationId: expect.stringMatching(/^c[a-z0-9]{20,32}$/),
+    });
+    expect(genuine).toEqual({ success: true, applicationId: realId });
+    expect(genuine.applicationId).toMatch(/^c[a-z0-9]{20,32}$/);
+    expect(honeypot.applicationId).not.toBe(genuine.applicationId);
   });
 });
 
