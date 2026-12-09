@@ -247,6 +247,6 @@ function main() {
   }
 }
 
-if (isMainModule(import.meta)) {
+if (isMainModule(import.meta.url)) {
   main();
 }
