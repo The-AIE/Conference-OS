@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { withSerializableRetry, isPrismaSerializationConflict, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
+import { appError, mapDatabaseError } from "@/lib/errors";
 import { createLogger } from "@/lib/logger";
-import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
@@ -30,6 +31,8 @@ const log = createLogger("slug-schedule-signup-actions");
 interface ActionResult {
   success: boolean;
   error?: string;
+  code?: string;
+  status?: number;
   promotedId?: string | null;
   csv?: string;
 }
@@ -64,7 +67,7 @@ export async function cancelSessionSignupAsOrganizer(
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
 
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx) => {
         const signup = await tx.sessionSignup.findFirst({
           where: { id: signupId, eventId: event.id },
@@ -151,13 +154,18 @@ export async function cancelSessionSignupAsOrganizer(
         };
       },
       {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         maxWait: 5_000,
         timeout: 10_000,
       }
-    );
+    ).catch((error: unknown) => {
+      if (isPrismaSerializationConflict(error)) return { ok: false as const, ...SERIALIZABLE_CONFLICT };
+      throw error;
+    });
 
-    if (!result.ok) return { success: false, error: result.error };
+    if (!result.ok) {
+      const { ok: _ok, ...failure } = result;
+      return { success: false, ...failure };
+    }
 
     // Cancel the removed seat's pending reminder and schedule one for any promoted attendee.
     await cancelSessionReminder(signupId);
@@ -176,10 +184,11 @@ export async function cancelSessionSignupAsOrganizer(
     refresh(slug, result.sessionId);
     return { success: true, promotedId: result.promotedId };
   } catch (error) {
-    log.error('cancelSessionSignupAsOrganizer failed:', error);
+    const failure = mapDatabaseError(error) ?? appError('ERR_API_004');
+    log.warn('cancelSessionSignupAsOrganizer failed', { code: failure.code });
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to cancel signup',
+      ...failure.toPublicJSON(),
     };
   }
 }
@@ -198,7 +207,7 @@ export async function confirmSessionSignupAsOrganizer(
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
 
-    const result = await prisma.$transaction(
+    const result = await withSerializableRetry(
       async (tx) => {
         const signup = await tx.sessionSignup.findFirst({
           where: { id: signupId, eventId: event.id },
@@ -294,13 +303,18 @@ export async function confirmSessionSignupAsOrganizer(
         return { ok: true as const, sessionId: signup.sessionId };
       },
       {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         maxWait: 5_000,
         timeout: 10_000,
       }
-    );
+    ).catch((error: unknown) => {
+      if (isPrismaSerializationConflict(error)) return { ok: false as const, ...SERIALIZABLE_CONFLICT };
+      throw error;
+    });
 
-    if (!result.ok) return { success: false, error: result.error };
+    if (!result.ok) {
+      const { ok: _ok, ...failure } = result;
+      return { success: false, ...failure };
+    }
 
     // Schedule the same agenda reminder for an organizer-confirmed seat.
     await scheduleReminderForSignupId(signupId);
@@ -308,11 +322,11 @@ export async function confirmSessionSignupAsOrganizer(
     refresh(slug, result.sessionId);
     return { success: true };
   } catch (error) {
-    log.error('confirmSessionSignupAsOrganizer failed:', error);
+    const failure = mapDatabaseError(error) ?? appError('ERR_API_004');
+    log.warn('confirmSessionSignupAsOrganizer failed', { code: failure.code });
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : 'Failed to confirm signup',
+      ...failure.toPublicJSON(),
     };
   }
 }

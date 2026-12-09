@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { createLogger } from "@/lib/logger";
 import { requireAuthOrDemoEventSponsor } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
@@ -26,9 +27,12 @@ const DEMO_MUTATION_ERROR = 'Demo preview cannot change this sponsorship.';
 interface ActionResult {
   success: boolean;
   error?: string;
+  code?: string;
+  status?: number;
 }
 
 function fail(error: unknown): ActionResult {
+  if (isPrismaSerializationConflict(error)) return { success: false, ...SERIALIZABLE_CONFLICT };
   log.error('Sponsor portal action failed:', error);
   return {
     success: false,
@@ -390,7 +394,7 @@ export async function allocateCompTicketsAction(
     };
   } catch (error) {
     const failed = fail(error);
-    return { success: false, error: failed.error };
+    return failed;
   }
 }
 

@@ -5,7 +5,8 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { Prisma } from '@prisma/client';
+import { withSerializableRetry } from '@/lib/prisma-retry';
+import type { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requirePageActor } from '@/lib/auth';
 import { tryAwardEligibleBadges } from '@/lib/badges';
@@ -45,41 +46,8 @@ export interface SessionSignupActionResult {
   promotedId?: string | null;
 }
 
-const MAX_SERIALIZATION_ATTEMPTS = 5;
-
-function isSerializationFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const msg = error.message.toLowerCase();
-  return (
-    msg.includes('could not serialize') ||
-    msg.includes('serialization failure') ||
-    msg.includes('40001') ||
-    (error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2034')
-  );
-}
-
-async function runSignupTransaction<T>(
-  operation: (tx: Prisma.TransactionClient) => Promise<T>
-): Promise<T> {
-  for (let attempt = 1; attempt <= MAX_SERIALIZATION_ATTEMPTS; attempt += 1) {
-    try {
-      return await prisma.$transaction(operation, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 5_000,
-        timeout: 10_000,
-      });
-    } catch (error) {
-      if (
-        !isSerializationFailure(error) ||
-        attempt === MAX_SERIALIZATION_ATTEMPTS
-      ) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
-    }
-  }
-  throw new Error('Session signup transaction retry loop exited unexpectedly');
+function runSignupTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return withSerializableRetry(operation, { attempts: 5, classifier: 'driver', maxWait: 5_000, timeout: 10_000 });
 }
 
 function refresh(eventSlug: string, sessionId?: string) {

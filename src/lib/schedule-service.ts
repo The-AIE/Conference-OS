@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { prisma } from "@/lib/db";
 import type { Prisma, SessionType } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import {
   buildScheduleChangeEvents,
   durationForTalkFormat,
@@ -58,28 +59,17 @@ const scheduledSessionInclude = {
 async function runSerializable<T>(
   operation: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      return await prisma.$transaction(operation, {
-        isolationLevel: 'Serializable',
-      });
-    } catch (error) {
-      const isWriteConflict =
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'P2034';
-      if (isWriteConflict && attempt === 0) continue;
-      if (isWriteConflict) {
-        throw new ScheduleMutationError(
-          'CONFLICT',
-          'The schedule changed while this edit was saving. Refresh and try again.'
-        );
-      }
-      throw error;
+  try {
+    return await withSerializableRetry(operation);
+  } catch (error) {
+    if (isPrismaSerializationConflict(error)) {
+      throw new ScheduleMutationError(
+        'CONFLICT',
+        'The schedule changed while this edit was saving. Refresh and try again.'
+      );
     }
+    throw error;
   }
-  throw new ScheduleMutationError('CONFLICT', 'The schedule could not be locked.');
 }
 
 async function placementContext(
