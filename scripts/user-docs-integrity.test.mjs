@@ -639,6 +639,20 @@ test("the local restore rehearsal rejects source database target mutations", asy
   const procedure = localUpgradeProcedure(guide);
   assert.ok(procedure, "the local upgrade procedure must exist");
 
+  const restoreBlockAssignment = [
+    'createdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+    '   LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
+    '   test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL"',
+  ].join("\n");
+  const restoreBlockAssignmentWith = (assignment) =>
+    procedure.replace(
+      restoreBlockAssignment,
+      restoreBlockAssignment.replace(
+        'LOCAL_RESTORE_URL="${DATABASE_URL%conference_os_local}conference_os_restore_test"',
+        `LOCAL_RESTORE_URL="\${DATABASE_URL%conference_os_local}conference_os_restore_test"\n   ${assignment}`,
+      ),
+    );
+
   await t.test("pg_restore cannot target the source database", () => {
     const mutation = procedure.replace(
       'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
@@ -650,6 +664,73 @@ test("the local restore rehearsal rejects source database target mutations", asy
       /local pg_restore target must be conference_os_restore_test/,
     );
   });
+
+  await t.test("the restore-block URL cannot use a commented source target", () => {
+    const mutation = restoreBlockAssignmentWith(
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local" # unsafe override',
+    );
+    assert.notEqual(mutation, procedure, "the commented URL mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /local pg_restore target must be conference_os_restore_test/,
+    );
+  });
+
+  await t.test("the restore-block URL cannot use a dbname query override", () => {
+    const mutation = restoreBlockAssignmentWith(
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test?dbname=conference_os_local"',
+    );
+    assert.notEqual(mutation, procedure, "the query override mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /local pg_restore target must be conference_os_restore_test/,
+    );
+  });
+
+  for (const [name, replacement] of [
+    [
+      "a later short destination flag cannot override pg_restore",
+      'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump -d conference_os_local || exit 1',
+    ],
+    [
+      "pg_restore cannot recreate the archive source database",
+      'pg_restore --clean --create --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+    ],
+  ]) {
+    await t.test(name, () => {
+      const mutation = procedure.replace(
+        'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+        replacement,
+      );
+      assert.notEqual(mutation, procedure, "the pg_restore mutation must apply");
+      assert.throws(
+        () => assertLocalRestoreTargets(mutation),
+        /the local pg_restore command must remain fail closed/,
+      );
+    });
+  }
+
+  await t.test("a semicolon cannot append another database client", () => {
+    const mutation = procedure.replace(
+      'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1',
+      'pg_restore --exit-on-error --no-owner --no-privileges --dbname="$LOCAL_RESTORE_LIBPQ_URL" ../conference-os-local-backup/conference-os-before-upgrade.dump || exit 1; dropdb --maintenance-db=postgres conference_os_local',
+    );
+    assert.notEqual(mutation, procedure, "the appended dropdb mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /the local procedure must contain exactly one dropdb command/,
+    );
+  });
+
+  for (const client of ["pg_restore", "dropdb"]) {
+    await t.test(`command cannot hide an extra ${client} invocation`, () => {
+      const mutation = `${procedure}\n\n   \`\`\`bash\n   command ${client} --help\n   \`\`\``;
+      assert.throws(
+        () => assertLocalRestoreTargets(mutation),
+        new RegExp(`the local procedure must contain exactly one ${client} command`),
+      );
+    });
+  }
 
   await t.test("dropdb cannot target the source database", () => {
     const mutation = procedure.replace(
