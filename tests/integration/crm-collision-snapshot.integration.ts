@@ -2,20 +2,31 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { execFileSync } from 'node:child_process';
 import { beforeAll, afterEach, expect, it, vi } from 'vitest';
 import type { CrmContactCollision, Prisma, PrismaClient } from '@prisma/client';
 import type * as CrmEnrichment from '@/lib/crm/enrichment';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { CRM_COLLISION_SNAPSHOT_FIELDS, crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
 
-const seam = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined }));
+const seam = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined, role: 'admin' as string | null }));
 vi.mock('@/lib/db', () => ({ get prisma() { return seam.client; } }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn(async () => 'reviewer') }));
+vi.mock('@/lib/identity/provider', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/identity/provider')>(),
+  getIdentityProvider: () => ({
+    isConfigured: () => true,
+    resolveActor: async () => seam.role === null ? { status: 'unauthenticated' } : {
+      status: 'ok', subject: 'reviewer', actor: { id: 'reviewer', role: seam.role },
+    },
+  }),
+}));
+vi.mock('next/navigation', () => ({ redirect: (path: string) => { throw new Error(`NEXT_REDIRECT:${path}`); } }));
 vi.mock('@/lib/crm/enrichment', async (importOriginal) => ({
   ...await importOriginal<typeof CrmEnrichment>(),
   enrichCrmContactSafe: vi.fn(),
 }));
+import { acceptCrmContactCollision, rejectCrmContactCollision, skipCrmContactCollision } from '@/lib/crm/contact-spine';
 import {
   acceptCrmContactCollisionAction,
   rejectCrmContactCollisionAction,
@@ -26,11 +37,13 @@ import {
 describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
   let db: PrismaClient;
   let organizationId: string;
+  let otherOrganizationId: string;
   let events: { id: string; slug: string }[];
   beforeAll(async () => {
     db = getDb().client;
     seam.client = db;
     organizationId = (await db.organization.create({ data: { name: 'Snapshot tests' } })).id;
+    otherOrganizationId = (await db.organization.create({ data: { name: 'Other organization' } })).id;
     events = [];
     for (const slug of ['snapshot-a', 'snapshot-b']) {
       events.push(await db.event.create({ data: {
@@ -38,12 +51,13 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
       } }));
     }
   });
-  afterEach(() => { vi.restoreAllMocks(); });
+  afterEach(() => { vi.restoreAllMocks(); seam.role = 'admin'; });
 
   async function fixture() {
     await db.crmContactCollision.deleteMany();
     await db.crmContactLink.deleteMany();
     await db.crmContact.deleteMany();
+    await db.sponsor.deleteMany();
     const contact = await db.crmContact.create({ data: {
       organizationId, email: 'snapshot@example.invalid', firstName: 'Ada', lastName: 'Lovelace',
     } });
@@ -109,6 +123,141 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
       else expect(after.contacts).toEqual(before.contacts);
     }
   });
+
+  it.each(decisions)('refuses cross-organization %s and concurrent organization reassignment without writes', async (_name, decide) => {
+    for (const interval of ['before-list', 'after-read']) {
+      const [row] = await fixture();
+      const writer = getDb().newClient();
+      let before: Awaited<ReturnType<typeof state>>;
+      try {
+        if (interval === 'before-list') {
+          await writer.crmContactCollision.update({ where: { id: row.id }, data: { organizationId: otherOrganizationId } });
+          before = await state();
+          expect(await listCrmContactCollisionsAction(events[0].slug))
+            .toEqual({ success: true, rows: [], truncated: false });
+        } else {
+          const read = db.crmContactCollision.findUnique.bind(db.crmContactCollision);
+          const reader: {
+            findUnique: (args: Prisma.CrmContactCollisionFindUniqueArgs) => Promise<CrmContactCollision | null>;
+          } = db.crmContactCollision;
+          vi.spyOn(reader, 'findUnique').mockImplementationOnce(async (args) => {
+            const snapshot = await read(args);
+            await writer.crmContactCollision.update({ where: { id: row.id }, data: { organizationId: otherOrganizationId } });
+            before = await state();
+            return snapshot;
+          });
+        }
+        expect(await decide(events[0].slug, row.id, crmCollisionSnapshotFingerprint(row)))
+          .toEqual({ success: false, error: interval === 'before-list' ? 'Collision not found'
+            : 'Collision was resolved or changed by someone else just now — refresh and try again.' });
+        expect(await state()).toEqual(before!);
+      } finally {
+        await writer.$disconnect();
+        vi.restoreAllMocks();
+      }
+    }
+  });
+
+  async function backfillFixture() {
+    await fixture();
+    await db.crmContactCollision.deleteMany();
+    await db.sponsor.create({ data: {
+      companyName: 'Backfill sponsor', contactName: 'Charles Babbage', contactEmail: 'snapshot@example.invalid',
+    } });
+    // Execute the supported producer against this disposable database. Do not print its PII output.
+    execFileSync(process.execPath, ['scripts/backfill-crm-contacts.mjs', '--apply'], {
+      cwd: process.cwd(), stdio: 'pipe',
+      env: { NODE_ENV: 'test', PATH: process.env.PATH, DATABASE_URL: getDb().databaseUrl },
+    });
+    const rows = await db.crmContactCollision.findMany();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ source: 'backfill', sourceLabel: 'sponsor',
+      incomingSubjectKind: 'SPONSOR_CONTACT', incomingEventId: null, organizationId });
+    return rows[0];
+  }
+
+  it('keeps production backfill eventless collisions out of both event queues and all event decisions', async () => {
+    const row = await backfillFixture();
+    const before = await state();
+    for (const event of events) {
+      expect(await listCrmContactCollisionsAction(event.slug))
+        .toEqual({ success: true, rows: [], truncated: false });
+      for (const [, decide] of decisions) {
+        expect(await decide(event.slug, row.id, crmCollisionSnapshotFingerprint(row)))
+          .toEqual({ success: false, error: 'Collision not found' });
+        expect(await state()).toEqual(before);
+      }
+    }
+  });
+
+  it.each([null, 'attendee', 'speaker', 'sponsor', 'reviewer', 'promoter', 'checkin', 'unknown'])('denies role %s through the real guard for listing and every eventless decision', async (role) => {
+    const baseline = await backfillFixture();
+    seam.role = role;
+    for (const incomingEventId of [null, events[0].id]) {
+      const row = await db.crmContactCollision.update({ where: { id: baseline.id }, data: { incomingEventId } });
+      const before = await state();
+      expect(await listCrmContactCollisionsAction(events[0].slug)).toMatchObject({ success: false });
+      for (const [, decide] of decisions) {
+        expect(await decide(events[0].slug, row.id, crmCollisionSnapshotFingerprint(row))).toMatchObject({ success: false });
+        expect(await state()).toEqual(before);
+      }
+    }
+  });
+
+  const serviceDecisions = [
+    ['accept', acceptCrmContactCollision, 'accepted'],
+    ['reject', rejectCrmContactCollision, 'rejected'],
+    ['skip', skipCrmContactCollision, 'skipped'],
+  ] as const;
+  it.each(serviceDecisions)('applies internal eventless %s to a production backfill snapshot', async (name, decide, status) => {
+    const row = await backfillFixture();
+    const before = await state();
+    expect(await decide({ collisionId: row.id, resolvedByUserId: 'reviewer', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
+      .toMatchObject({ ok: true });
+    const after = await state();
+    expect(after.collisions[0]).toMatchObject({ status, resolvedByUserId: 'reviewer', resolvedAt: expect.any(Date) });
+    expect(after.links).toEqual(before.links); // Backfill already attached the sponsor link.
+    if (name === 'accept') expect(after.contacts[0]).toMatchObject({ firstName: 'Ada', companyName: 'Backfill sponsor' });
+    else expect(after.contacts).toEqual(before.contacts);
+  });
+
+  it.each(serviceDecisions)('refuses every stale or concurrent eventless %s snapshot and organization change', async (_name, decide) => {
+    const baseline = await backfillFixture();
+    for (const field of [...CRM_COLLISION_SNAPSHOT_FIELDS, 'organizationId'] as const) {
+      for (const interval of ['after-list', 'after-read']) {
+        // Reuse the real backfill payload while resetting only the changed field between cases.
+        const row = await db.crmContactCollision.update({ where: { id: baseline.id }, data: baseline });
+        const value = row[field];
+        const data = { [field]: field === 'organizationId' ? otherOrganizationId
+          : Array.isArray(value) ? [...value, 'changed'] : `${value ?? ''}changed` };
+        const writer = getDb().newClient();
+        let before: Awaited<ReturnType<typeof state>>;
+        try {
+          if (interval === 'after-list') {
+            await writer.crmContactCollision.update({ where: { id: row.id }, data });
+            before = await state();
+          } else {
+            const read = db.crmContactCollision.findUnique.bind(db.crmContactCollision);
+            const reader: {
+              findUnique: (args: Prisma.CrmContactCollisionFindUniqueArgs) => Promise<CrmContactCollision | null>;
+            } = db.crmContactCollision;
+            vi.spyOn(reader, 'findUnique').mockImplementationOnce(async (args) => {
+              const snapshot = await read(args);
+              await writer.crmContactCollision.update({ where: { id: row.id }, data });
+              before = await state();
+              return snapshot;
+            });
+          }
+          expect(await decide({ collisionId: row.id, resolvedByUserId: 'reviewer', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
+            .toMatchObject({ ok: false });
+          expect(await state()).toEqual(before!);
+        } finally {
+          await writer.$disconnect();
+          vi.restoreAllMocks();
+        }
+      }
+    }
+  }, 60_000);
 
   it.each(decisions)('rejects stale and concurrent changes to every field during %s with zero writes', async (_name, decide) => {
     const fields = CRM_COLLISION_SNAPSHOT_FIELDS;

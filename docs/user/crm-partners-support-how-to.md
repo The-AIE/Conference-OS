@@ -81,6 +81,11 @@ lawful basis. An imported contact is not marketing consent.
    collision screen and return later.
 6. Confirm the resulting CRM subject and timeline.
 
+The sponsor backfill can also produce collisions with no event assignment. These
+rows are excluded from every event queue and cannot be decided through an event
+route. There is currently no organization-level collision review screen for them.
+Collision decisions are restricted to the deployment’s organization.
+
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.
 

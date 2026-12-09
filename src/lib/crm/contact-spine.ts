@@ -567,6 +567,7 @@ const CRM_COLLISION_RESOLVABLE_STATUSES = ["open", "skipped"] as const;
 
 type CollisionSnapshotRow = Required<CrmCollisionSnapshotFingerprintInput> & {
   id: string;
+  organizationId: string;
 };
 
 /**
@@ -607,6 +608,7 @@ function checkSnapshotFreshness(
 function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactCollisionWhereInput {
   return {
     id: row.id,
+    organizationId: row.organizationId,
     status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
     ...Object.fromEntries(CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
       const value = row[field];
@@ -641,8 +643,11 @@ export async function acceptCrmContactCollision(input: {
   | { ok: true; contactId: string; linkStatus: "created" | "existing" }
   | { ok: false; error: string }
 > {
+  // Resolve tenant scope on the server, including for non-route service callers.
+  const organizationId = await getSiteOrganizationId();
+  if (!organizationId) return { ok: false, error: "Collision not found" };
   const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId },
+    where: { id: input.collisionId, organizationId },
   });
   if (!row) return { ok: false, error: "Collision not found" };
   // Keep skipped collisions eligible for later acceptance because skip records a deferral. Only
@@ -738,8 +743,11 @@ export async function rejectCrmContactCollision(input: {
   /** Route event already authorized by the action; omitted by non-route service callers. */
   eventId?: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Resolve tenant scope on the server, including for non-route service callers.
+  const organizationId = await getSiteOrganizationId();
+  if (!organizationId) return { ok: false, error: "Collision not found" };
   const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId },
+    where: { id: input.collisionId, organizationId },
   });
   if (!row) return { ok: false, error: "Collision not found" };
   // Keep skipped collisions eligible for later rejection because skip records a deferral. Only
@@ -776,8 +784,11 @@ export async function skipCrmContactCollision(input: {
   /** Route event already authorized by the action; omitted by non-route service callers. */
   eventId?: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Resolve tenant scope on the server, including for non-route service callers.
+  const organizationId = await getSiteOrganizationId();
+  if (!organizationId) return { ok: false, error: "Collision not found" };
   const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId },
+    where: { id: input.collisionId, organizationId },
   });
   if (!row) return { ok: false, error: "Collision not found" };
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
