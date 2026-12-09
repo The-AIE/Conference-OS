@@ -136,9 +136,8 @@ const CSV_COLUMNS: { key: string; label: string; value: (s: CfpSubmissionWithSco
     key: 'avgScore',
     label: 'Avg Score',
     value: (s) => {
-      if (s.scores.length === 0) return '';
-      const avg = s.scores.reduce((sum, sc) => sum + sc.overall, 0) / s.scores.length;
-      return avg.toFixed(1);
+      const average = averageOverallScore(s.scores);
+      return average === null ? '' : average.toFixed(1);
     },
   },
   {
@@ -654,14 +653,8 @@ export default function CfpManagementClient({
       if (sortBy === 'date') {
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       } else if (sortBy === 'score') {
-        const scoreA =
-          a.scores.length > 0
-            ? a.scores.reduce((sum, s) => sum + s.overall, 0) / a.scores.length
-            : 0;
-        const scoreB =
-          b.scores.length > 0
-            ? b.scores.reduce((sum, s) => sum + s.overall, 0) / b.scores.length
-            : 0;
+        const scoreA = averageOverallScore(a.scores) ?? 0;
+        const scoreB = averageOverallScore(b.scores) ?? 0;
         return scoreB - scoreA;
       } else if (sortBy === 'name') {
         return `${a.firstName} ${a.lastName}`.localeCompare(
@@ -700,13 +693,6 @@ export default function CfpManagementClient({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [openStatusMenuId, closeStatusMenu]);
-
-  const getAverageScore = (scores: CfpSubmissionWithScores['scores']) => {
-    if (scores.length === 0) return null;
-    const average =
-      scores.reduce((sum, s) => sum + s.overall, 0) / scores.length;
-    return average.toFixed(1);
-  };
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -748,6 +734,7 @@ export default function CfpManagementClient({
   };
 
   const handleStatusChange = async (submissionId: string, newStatus: string) => {
+    if (readOnly) return;
     setSavingIds((prev) => new Set(prev).add(submissionId));
     setBanner(null);
     closeStatusMenu();
@@ -791,7 +778,7 @@ export default function CfpManagementClient({
   };
 
   const handleBulkStatusChange = async () => {
-    if (selectedSubmissions.size === 0) return;
+    if (readOnly || selectedSubmissions.size === 0) return;
 
     setIsBulkSaving(true);
     setBanner(null);
@@ -973,30 +960,34 @@ export default function CfpManagementClient({
           <span className="text-sm text-gray-300">
             {selectedSubmissions.size} selected
           </span>
-          <label className="flex items-center gap-2 text-sm text-gray-400">
-            <span>Set status</span>
-            <select
-              value={bulkStatus}
-              onChange={(e) => setBulkStatus(e.target.value)}
-              disabled={isBulkSaving}
-              className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 disabled:opacity-50"
-              aria-label="Bulk status"
-            >
-              {MUTABLE_STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {status.replace(/_/g, ' ')}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            onClick={handleBulkStatusChange}
-            disabled={isBulkSaving}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-900 disabled:cursor-not-allowed text-white rounded-lg text-sm transition-colors"
-          >
-            {isBulkSaving ? 'Updating…' : 'Apply status'}
-          </button>
+          {!readOnly ? (
+            <>
+              <label className="flex items-center gap-2 text-sm text-gray-400">
+                <span>Set status</span>
+                <select
+                  value={bulkStatus}
+                  onChange={(e) => setBulkStatus(e.target.value)}
+                  disabled={isBulkSaving}
+                  className="bg-gray-700 text-white px-3 py-2 rounded border border-gray-600 disabled:opacity-50"
+                  aria-label="Bulk status"
+                >
+                  {MUTABLE_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={handleBulkStatusChange}
+                disabled={isBulkSaving}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-900 disabled:cursor-not-allowed text-white rounded-lg text-sm transition-colors"
+              >
+                {isBulkSaving ? 'Updating…' : 'Apply status'}
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             onClick={handleExport}
@@ -1178,7 +1169,8 @@ export default function CfpManagementClient({
             {filteredSubmissions.map((submission) => {
               const isExpanded = expandedId === submission.id;
               const isSaving = savingIds.has(submission.id);
-              const menuOpen = openStatusMenuId === submission.id;
+              const menuOpen =
+                !readOnly && openStatusMenuId === submission.id;
 
               return (
                 <Fragment key={submission.id}>
@@ -1217,7 +1209,7 @@ export default function CfpManagementClient({
                       >
                         <button
                           type="button"
-                          disabled={isSaving || isBulkSaving}
+                          disabled={readOnly || isSaving || isBulkSaving}
                           aria-haspopup="menu"
                           aria-expanded={menuOpen}
                           aria-controls={
@@ -1265,7 +1257,7 @@ export default function CfpManagementClient({
                       {submission.scores.length > 0 ? (
                         <div className="text-sm">
                           <p className="font-medium text-white">
-                            {getAverageScore(submission.scores)}
+                            {averageOverallScore(submission.scores)?.toFixed(1)}
                           </p>
                           <p className="text-gray-400 text-xs">
                             {submission.scores.length} reviewer
