@@ -256,6 +256,7 @@ function htmlBlockEnd(line, paragraphOpen) {
   const body = line.trimStart();
   const raw = /^<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(body);
   if (raw) return { end: new RegExp(`</${raw[1]}>`, 'i'), attributes: /^(?:pre|textarea)$/i.test(raw[1]) };
+  if (body.startsWith('<!--')) return { end: /-->/, comment: true };
   if (body.startsWith('<?')) return { end: /\?>/ };
   if (/^<![A-Z]/.test(body)) return { end: />/ };
   if (body.startsWith('<![CDATA[')) return { end: /\]\]>/ };
@@ -327,7 +328,14 @@ function parseMarkdown(text, diagnostics) {
     if (htmlEnd) {
       const htmlView = referenceLineView(raw.replace(/\r$/, ''), htmlEnd.base, htmlEnd.quoteDepth), body = htmlView.content, contained = htmlView.quoteDepth >= htmlEnd.quoteDepth && (!body.trim() || htmlEnd.base === 0 || indentationColumns(body) >= htmlEnd.base);
       if (!contained || htmlEnd.blank && !body.trim()) htmlEnd = null;
-      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); continue; }
+      else {
+        const commentClose = htmlEnd.comment ? body.indexOf('-->') : -1;
+        states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, commentSuffix: commentClose < 0 ? null : body.slice(commentClose + 3), listContent: htmlEnd.base });
+        if (htmlEnd.end.test(body)) htmlEnd = null;
+        paragraphOpen = false;
+        previousBlank = !body.trim();
+        continue;
+      }
     }
     // A quote outside the current list closes that list before quote stripping
     // adds its content indentation to the line view.
@@ -358,7 +366,19 @@ function parseMarkdown(text, diagnostics) {
       previousBlank = false;
       continue;
     }
-    let item = records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
+    let boundaryBody = stripColumns(line, base) ?? line;
+    let thematicBoundary = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(boundaryBody);
+    const atxBoundary = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(boundaryBody);
+    if ((atxBoundary || thematicBoundary) && indent < base) {
+      while (stack.length && indent < stack.at(-1).content) stack.pop();
+      base = stack.at(-1)?.content ?? 0;
+      view = referenceLineView(raw.replace(/\r$/, ''), base);
+      line = view.content;
+      indent = indentationColumns(line);
+      boundaryBody = stripColumns(line, base) ?? line;
+      thematicBoundary = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(boundaryBody);
+    }
+    let item = thematicBoundary ? null : records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
     let listed = false, itemPrefix = 0, projectedPrefix = 0, markerSteps = 0;
     while (item) {
       // Each projection copies the line. Cap work per line independently of
@@ -405,7 +425,8 @@ function parseMarkdown(text, diagnostics) {
     let htmlLine = stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
     if (blockEnd && !listed && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
     if (blockEnd) {
-      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + itemPrefix, listContent: base });
+      const commentClose = blockEnd.comment ? htmlLine.indexOf('-->') : -1;
+      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + itemPrefix, commentSuffix: commentClose < 0 ? null : htmlLine.slice(commentClose + 3), listContent: base });
       if (!blockEnd.end.test(htmlLine.slice(htmlLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
       previousBlank = false;
@@ -442,10 +463,10 @@ function parseMarkdown(text, diagnostics) {
     const setext = paragraphOpen && /^ {0,3}(?:=+|-+)[ \t]*$/.test(body);
     const thematic = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(body);
     paragraphOpen = !open && !code && !setext && !thematic && !/^ {0,3}#{1,6}(?:[ \t]|$)/.test(body);
-    paragraphQuotes = view.quoteDepth;
+    paragraphQuotes = paragraphOpen ? Math.max(paragraphQuotes, view.quoteDepth) : view.quoteDepth;
     previousBlank = false;
   }
-  const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
+  const masked = lines.map((line, index) => states[index].commentSuffix != null ? ' '.repeat(line.length - states[index].commentSuffix.length) + states[index].commentSuffix : states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
   return { lines, records, states, fences, containerLimitLine, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 
@@ -607,7 +628,9 @@ export function checkOperationalDocContracts(root, options = {}) {
   const readMarkdown = options.readMarkdown ?? markdownReader(readText, options.diagnostics);
   const markdown = readMarkdown(localGuide);
   const failure = markdown == null
-    ? { line: 1, detail: 'local restore command contract: required guide is missing' }
+    ? violations.some(({ code, file }) => code === 'missing-doc' && file === localGuide)
+      ? null
+      : { line: 1, detail: 'local restore command contract: required guide is missing' }
     : checkLocalRestoreContract(markdown);
   if (failure) violations.push(violation('local-restore-command-contract', localGuide, failure.line, failure.detail));
   return { ok: violations.length === 0, violations };

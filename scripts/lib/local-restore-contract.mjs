@@ -90,12 +90,10 @@ export const LOCAL_RESTORE_BLOCKS = [
   ] },
 ];
 
-// Published inline literals, plus the exact harmless markup example pinned by
-// the earlier literal-pre regression. No executable-text pattern is authorized.
+// Published inline literals only. No executable-text pattern is authorized.
 const LOCAL_RESTORE_INLINE = new Set([
   "AGENTS.md", "npm run seed", "npm run bootstrap", ".env", "/api/status",
   "SOURCE_COMMIT", "3112", "*", "conference_os_local",
-  '<PrE class="sample"><code>example</code></PrE>',
 ]);
 
 /** Consume the same parsed fences as the production Markdown integrity gate. */
@@ -103,10 +101,10 @@ export function checkLocalRestoreContract(markdown) {
   const fail = (reason, line = 1) => ({ line, detail: `local restore command contract: ${reason}` });
   if (markdown.containerLimitLine) return fail("Markdown container limit exceeded", markdown.containerLimitLine);
   const headings = markdown.masked.split(/\r?\n/);
-  const startHeading = "## Upgrade and restore a local install";
-  const endHeading = "## 3. Upgrade a self-hosted install";
-  const start = headings.indexOf(startHeading), end = headings.indexOf(endHeading);
-  if (start < 0 || end <= start || headings.lastIndexOf(startHeading) !== start || headings.lastIndexOf(endHeading) !== end)
+  const starts = headings.flatMap((line, index) => /^##[ \t]+Upgrade and restore a local install(?:[ \t]+#+)?[ \t]*$/.test(line) ? [index] : []);
+  const ends = headings.flatMap((line, index) => /^##[ \t]+3\. Upgrade a self-hosted install(?:[ \t]+#+)?[ \t]*$/.test(line) ? [index] : []);
+  const start = starts[0] ?? -1, end = ends[0] ?? -1;
+  if (starts.length !== 1 || ends.length !== 1 || end <= start)
     return fail("expected one bounded local procedure", Math.max(1, start + 1));
   const fences = markdown.fences.filter(({ line }) => line > start + 1 && line < end + 1);
   const codeLine = markdown.states.findIndex(({ code }, index) => index >= start && index < end && code);
@@ -116,7 +114,7 @@ export function checkLocalRestoreContract(markdown) {
   const { tags, codeSpans } = markdown.anchorAnalysis;
   const inside = (index) => index >= markdown.records[start].start && index < markdown.records[end].start;
   const sourceLine = (index) => markdown.records.findIndex(({ end }) => index < end) + 1;
-  const pre = tags.find(({ text, index }) => inside(index) && /^<pre(?=[ \t\r\n/>])/i.test(text));
+  const pre = tags.find(({ text, index }) => inside(index) && /^<pre(?=[\s/>])/i.test(text));
   if (pre) return fail("unapproved raw HTML pre block", sourceLine(pre.index));
 
   const span = codeSpans.find(({ index, text }) => inside(index) && !LOCAL_RESTORE_INLINE.has(text));
