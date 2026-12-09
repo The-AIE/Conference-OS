@@ -84,6 +84,8 @@ test('historical framing exempts only the claim it governs', () => {
   const claims = [
     ['Historical note. Meetup sync is a daily Inngest function.', 1],
     ['Historical note about Inngest. Meetup sync is a daily Inngest function.', 1],
+    ['**Historical note.** Meetup sync is a daily Inngest function.', 1],
+    ['Historical note, but Meetup sync is a daily Inngest function.', 1],
     ['Superseded design. vercel.json has no crons key.', 1],
     ['Superseded design; vercel.json has no crons key.', 1],
     ['Historical note.\nMeetup sync is a daily Inngest function.', 2],
@@ -112,6 +114,16 @@ test('historical framing keeps historical claims clean without hiding current cl
   );
   assert.equal(
     scanText('Historical: Meetup sync was described as\na daily Inngest function.').length,
+    0,
+  );
+  assert.equal(
+    scanText('Historical: the old design said\nMeetup sync is a daily Inngest function.').length,
+    0,
+  );
+  assert.equal(
+    scanText(
+      'Historical migration names were reconciled. Do not pass the raw URL, and do not replace this sequence with `prisma db push`.',
+    ).length,
     0,
   );
   assert.deepEqual(

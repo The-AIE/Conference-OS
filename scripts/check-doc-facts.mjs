@@ -201,27 +201,41 @@ export function isExempt(line) {
 }
 
 const HISTORICAL_MARKERS = ['historical', 'Historical', 'superseded', 'Superseded'];
+const CLAIM_BOUNDARIES = /[.!?;]+(?=(?:[*_~`)\]}>'"]*\s|$))|,(?=\s+(?:and|but)\b)|\|+|\r?\n(?=\s*\r?\n|\s*(?:#{1,6}|[-+*]|\d+[.)])\s)/gi;
 
 function masksHistoricalClaim(claim) {
   return HISTORICAL_MARKERS.some((marker) => claim.includes(marker));
 }
 
-function maskHistoricalClaims(line) {
+function startsWithCorrection(claim) {
+  return /^\s*(?:(?:and|but)\s+)?do\s+(?:\*\*)?not\b/i.test(claim);
+}
+
+function maskScopedClaims(text, shouldMask) {
   let start = 0;
   let masked = '';
-  const boundaries = /[.!?;|]+(?=\s|$)/g;
 
-  for (const boundary of line.matchAll(boundaries)) {
+  for (const boundary of text.matchAll(CLAIM_BOUNDARIES)) {
     const end = boundary.index + boundary[0].length;
-    const claim = line.slice(start, end);
-    masked += masksHistoricalClaim(claim)
-      ? `${' '.repeat(claim.length - boundary[0].length)}${boundary[0]}`
+    const claim = text.slice(start, end);
+    masked += shouldMask(claim)
+      ? `${claim.slice(0, -boundary[0].length).replace(/[^\r\n]/g, ' ')}${boundary[0]}`
       : claim;
     start = end;
   }
 
-  const claim = line.slice(start);
-  return masked + (masksHistoricalClaim(claim) ? ' '.repeat(claim.length) : claim);
+  const claim = text.slice(start);
+  return masked + (shouldMask(claim) ? claim.replace(/[^\r\n]/g, ' ') : claim);
+}
+
+function maskExemptClaims(text) {
+  const sourceLines = text.split('\n');
+  return maskScopedClaims(text, masksHistoricalClaim)
+    .split('\n')
+    .map((line, index) => masksHistoricalClaim(sourceLines[index])
+      ? maskScopedClaims(line, startsWithCorrection)
+      : line)
+    .join('\n');
 }
 
 export function matchesRule(rule, current, next, nextExempt) {
@@ -286,23 +300,22 @@ export function matchesRule(rule, current, next, nextExempt) {
   if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const violations = [];
-  const lines = text.split('\n');
+  const sourceLines = text.split('\n');
+  const lines = (honorExemptions ? maskExemptClaims(text) : text).split('\n');
   for (const [index, line] of lines.entries()) {
     const stripped = line.replace(/^\s*>\s?/, '');
-    const current = honorExemptions ? maskHistoricalClaims(stripped) : stripped;
-    if (honorExemptions && isExempt(current)) continue;
+    if (honorExemptions && isExempt(stripped)) continue;
     const nextLine = lines[index + 1] ?? '';
     const nextStripped = nextLine.replace(/^\s*>\s?/, '');
-    const next = honorExemptions ? maskHistoricalClaims(nextStripped) : nextStripped;
     for (const rule of rules) {
       if (rule.enabled === false) continue;
-      const nextLineExempt = honorExemptions && isExempt(next);
-      if (matchesRule(rule, current, next, nextLineExempt)) {
+      const nextLineExempt = honorExemptions && isExempt(nextStripped);
+      if (matchesRule(rule, stripped, nextStripped, nextLineExempt)) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
           message: rule.message,
-          text: line.trim().slice(0, 120),
+          text: sourceLines[index].trim().slice(0, 120),
         });
       }
     }
