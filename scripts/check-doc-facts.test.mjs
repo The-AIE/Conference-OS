@@ -80,6 +80,43 @@ test('allows db push when marked as historical context', () => {
   assert.equal(scanText('Superseded — `db push` was the old path.').length, 0);
 });
 
+test('historical framing exempts only the claim it governs', () => {
+  const claims = [
+    ['Historical note. Meetup sync is a daily Inngest function.', 1],
+    ['Historical note about Inngest. Meetup sync is a daily Inngest function.', 1],
+    ['Superseded design. vercel.json has no crons key.', 1],
+    ['Historical note.\nMeetup sync is a daily Inngest function.', 2],
+    ['Historical note about Inngest.\nMeetup sync is a daily Inngest function.', 2],
+    ['Superseded design.\nvercel.json has no crons key.', 2],
+  ];
+
+  for (const [text, line] of claims) {
+    assert.deepEqual(
+      scanText(text).map((violation) => [violation.ruleId, violation.line]),
+      [['cron-ownership', line]],
+      text,
+    );
+  }
+});
+
+test('historical framing keeps historical claims clean without hiding current claims', () => {
+  assert.equal(
+    scanText('Historical: Meetup sync was described as a daily Inngest function.').length,
+    0,
+  );
+  assert.equal(
+    scanText('Superseded — vercel.json has no crons key.').length,
+    0,
+  );
+  assert.deepEqual(
+    scanText('Meetup sync is a daily Inngest function.').map((violation) => [
+      violation.ruleId,
+      violation.line,
+    ]),
+    [['cron-ownership', 1]],
+  );
+});
+
 test('flags the invented API_SECRET_KEY', () => {
   const v = scanText('| `API_SECRET_KEY` | Internal API authentication |');
   assert.equal(v.length, 1);
