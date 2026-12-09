@@ -11,6 +11,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import type { NavPlacement, Prisma } from '@prisma/client';
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import { DEFAULT_SITE_FOOTER_LEGAL_LINKS } from '@/lib/nav-items';
 import { validateNavHref } from '@/lib/nav-href-validate';
@@ -679,7 +680,7 @@ export async function commitSiteFooterReplacement(
 
   const touchesOrg = value.blurb !== undefined || value.regionLine !== undefined;
   try {
-    const footer = await prisma.$transaction(
+    const footer = await withSerializableRetry(
       async (tx) => {
         const before = await readEffectiveSiteFooter(tx);
         const org = await tx.organization.findFirst({
@@ -712,8 +713,7 @@ export async function commitSiteFooterReplacement(
         const after = await readEffectiveSiteFooter(tx);
         if (options?.audit) await options.audit(tx, { before, after });
         return after;
-      },
-      { isolationLevel: 'Serializable' }
+      }
     );
     revalidateSiteFooterPaths();
     if (touchesOrg) invalidateOrgRootBranding();

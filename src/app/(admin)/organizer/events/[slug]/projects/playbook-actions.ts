@@ -966,7 +966,8 @@ export async function applyPlaybookReanchorAction(
           actorType: 'HUMAN',
           actorId,
         },
-        tx
+        tx,
+        { transactional: true }
       );
       if (!recorded.ok) {
         throw new Error(recorded.error);

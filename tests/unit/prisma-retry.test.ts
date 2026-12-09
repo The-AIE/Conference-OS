@@ -161,3 +161,38 @@ describe("withSerializableRetry options (#972 round 10 review, HIGH finding)", (
     });
   });
 });
+
+
+describe("bounded backoff (#429)", () => {
+  it.each([0, 13, 25, -1, 99, Number.NaN])("bounds injected jitter %s and invokes exactly three callbacks", async (jitter) => {
+    const conflict = new FakePrismaClientKnownRequestError("P2034");
+    const fn = vi.fn().mockRejectedValue(conflict);
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    mocks.transaction.mockImplementation((run) => run("tx"));
+    await expect(withSerializableRetry(fn, { sleep, jitter: () => jitter })).rejects.toBe(conflict);
+    expect(fn).toHaveBeenCalledTimes(3);
+    const bounded = Number.isFinite(jitter) ? Math.max(0, Math.min(25, jitter)) : 0;
+    expect(sleep.mock.calls).toEqual([[25 + bounded], [50 + bounded]]);
+  });
+
+  it("commits a retried result before running one outside effect", async () => {
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const effect = vi.fn();
+    const fn = vi.fn().mockRejectedValueOnce(new FakePrismaClientKnownRequestError("P2034")).mockResolvedValue("committed");
+    mocks.transaction.mockImplementation((run) => run("tx"));
+    const result = await withSerializableRetry(fn, { sleep, jitter: () => 7 });
+    effect(result);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(effect.mock.calls).toEqual([["committed"]]);
+    expect(sleep.mock.calls).toEqual([[32]]);
+  });
+
+  it.each([new FakePrismaClientKnownRequestError("P2002"), new Error("private database detail"), { code: "P2034" }])("does not retry a non-Prisma-conflict callback", async (error) => {
+    const fn = vi.fn().mockRejectedValue(error);
+    const sleep = vi.fn();
+    mocks.transaction.mockImplementation((run) => run("tx"));
+    await expect(withSerializableRetry(fn, { sleep })).rejects.toBe(error);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+});

@@ -16,6 +16,7 @@ import type {
   CrmDeliverableStatus,
   CrmSubjectKind,
 } from '@prisma/client';
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import {
   appliesToRoleWriteFields,
@@ -257,82 +258,65 @@ export async function applyDeliverableTemplate(input: {
   const expectedCount = namedItems.length;
   const base = input.baseDueAt ?? new Date();
 
-  // One retry on Serializable write conflicts (P2034), matching schedule-service.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      return await prisma.$transaction(
-        async (tx) => {
-          const existing = await tx.crmDeliverable.findMany({
-            where: {
-              eventId: input.eventId,
-              subjectKind: input.subjectKind,
-              subjectId: input.subjectId,
-              templateId: input.templateId,
-            },
-            select: { id: true, name: true },
-          });
-
-          // Complete set already present — skip re-expand.
-          if (expectedCount > 0 && existing.length >= expectedCount) {
-            return { created: 0, alreadyApplied: true };
-          }
-
-          if (expectedCount === 0) {
-            return {
-              created: 0,
-              alreadyApplied: existing.length > 0,
-            };
-          }
-
-          // Partial set (legacy mid-loop failure): insert only missing names
-          // so we complete the checklist without duplicating existing rows.
-          const existingNames = new Set(existing.map((row) => row.name));
-          let created = 0;
-          for (const item of namedItems) {
-            if (existingNames.has(item.name)) continue;
-            const dueOffset =
-              typeof item.dueOffsetDays === 'number'
-                ? item.dueOffsetDays
-                : null;
-            const dueAt =
-              dueOffset != null
-                ? new Date(base.getTime() + dueOffset * 86400000)
-                : null;
-            await tx.crmDeliverable.create({
-              data: {
-                eventId: input.eventId,
-                ...subjectKindWriteFields(input.subjectKind),
-                subjectId: input.subjectId,
-                name: item.name.trim().slice(0, 200),
-                description: item.description?.trim() || null,
-                kind: item.kind === 'DECISION' ? 'DECISION' : 'ASSET',
-                dueAt,
-                reminderCadenceDays: DEFAULT_CHASER_CADENCE_DAYS,
-                eventSponsorId: input.eventSponsorId ?? null,
-                sponsorBenefitId: template.sponsorBenefitId,
-                templateId: template.id,
-                status: 'PENDING',
-              },
-            });
-            created += 1;
-          }
-          return { created, alreadyApplied: false };
+  return withSerializableRetry(
+    async (tx) => {
+      const existing = await tx.crmDeliverable.findMany({
+        where: {
+          eventId: input.eventId,
+          subjectKind: input.subjectKind,
+          subjectId: input.subjectId,
+          templateId: input.templateId,
         },
-        { isolationLevel: 'Serializable' },
-      );
-    } catch (error) {
-      const isWriteConflict =
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        (error as { code?: string }).code === 'P2034';
-      if (isWriteConflict && attempt === 0) continue;
-      throw error;
-    }
-  }
+        select: { id: true, name: true },
+      });
 
-  // Unreachable: loop either returns or throws.
-  return { created: 0, alreadyApplied: false };
+      // Complete set already present — skip re-expand.
+      if (expectedCount > 0 && existing.length >= expectedCount) {
+        return { created: 0, alreadyApplied: true };
+      }
+
+      if (expectedCount === 0) {
+        return {
+          created: 0,
+          alreadyApplied: existing.length > 0,
+        };
+      }
+
+      // Partial set (legacy mid-loop failure): insert only missing names
+      // so we complete the checklist without duplicating existing rows.
+      const existingNames = new Set(existing.map((row) => row.name));
+      let created = 0;
+      for (const item of namedItems) {
+        if (existingNames.has(item.name)) continue;
+        const dueOffset =
+          typeof item.dueOffsetDays === 'number'
+            ? item.dueOffsetDays
+            : null;
+        const dueAt =
+          dueOffset != null
+            ? new Date(base.getTime() + dueOffset * 86400000)
+            : null;
+        await tx.crmDeliverable.create({
+          data: {
+            eventId: input.eventId,
+            ...subjectKindWriteFields(input.subjectKind),
+            subjectId: input.subjectId,
+            name: item.name.trim().slice(0, 200),
+            description: item.description?.trim() || null,
+            kind: item.kind === 'DECISION' ? 'DECISION' : 'ASSET',
+            dueAt,
+            reminderCadenceDays: DEFAULT_CHASER_CADENCE_DAYS,
+            eventSponsorId: input.eventSponsorId ?? null,
+            sponsorBenefitId: template.sponsorBenefitId,
+            templateId: template.id,
+            status: 'PENDING',
+          },
+        });
+        created += 1;
+      }
+      return { created, alreadyApplied: false };
+    }
+  );
 }
 
 /**

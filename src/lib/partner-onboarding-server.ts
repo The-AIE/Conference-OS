@@ -12,6 +12,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { IdentityActor } from "@/lib/identity/types";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -532,7 +533,7 @@ export function createPrismaPartnerOnboardingPorts(
       };
     },
     async redeemInvite(invite, clerkUserId) {
-      return prisma.$transaction(async (tx) => {
+      return withSerializableRetry(async (tx) => {
         const current = await tx.partnerOnboardingInvite.findUnique({
           where: { id: invite.id }, include: { sponsor: { include: { contacts: true } } },
         });
@@ -549,7 +550,7 @@ export function createPrismaPartnerOnboardingPorts(
           where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId },
         });
         return true;
-      }, { isolationLevel: "Serializable" });
+      });
     },
     async sendExistingUserEmail(input) {
       const delivery = await sendEmail({

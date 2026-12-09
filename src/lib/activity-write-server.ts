@@ -127,12 +127,15 @@ export async function reconcileActivityRow(
   return { id: input.id, created: false };
 }
 
+/** Transactional callers propagate failures to their runner and defer logging until rollback. */
 export async function recordActivity(
   input: RecordActivityInput,
-  db: ActivityWriteStore = prisma
+  db: ActivityWriteStore = prisma,
+  options?: { transactional: boolean },
 ): Promise<RecordActivityResult> {
   const normalized = normalizeActivityWrite(input);
   if (!normalized.ok) {
+    if (options?.transactional) throw new Error(normalized.error);
     log.warn('recordActivity rejected invalid input', {
       error: normalized.error,
       name: input?.name,
@@ -193,6 +196,7 @@ export async function recordActivity(
     });
     return { ok: true, id: row.id, created: true };
   } catch (error) {
+    if (options?.transactional) throw error;
     log.error('recordActivity failed (originating op continues)', error, {
       eventId,
       name,
