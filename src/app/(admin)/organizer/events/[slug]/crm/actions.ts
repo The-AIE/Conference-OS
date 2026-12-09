@@ -43,7 +43,6 @@ import {
   CRM_COLLISION_SNAPSHOT_SELECT,
   buildCrmCollisionSnapshot,
   type CrmCollisionSnapshotFingerprintInput,
-  crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
 } from '@/lib/crm/local-core';
 import {
