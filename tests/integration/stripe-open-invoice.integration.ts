@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { beforeEach, afterEach, expect, it, vi, type Mock } from 'vitest';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -717,4 +716,4 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await f.db.event.findUnique({ where: { id: f.event.id } })).toBeNull(); expect((await f.snapshot()).seats).toEqual([]);
   });
 
-}, { runChild: input => new Promise(resolve => execFile('setsid', [input.command, ...input.args], { cwd: input.cwd, env: input.env, timeout: input.timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? 1 : 0, stdout, stderr, timedOut: Boolean(error?.killed) }))) });
+});
