@@ -1023,9 +1023,11 @@ async function spawnChecked(
   return runner(input);
 }
 
-function defaultRunChild(input: ChildProcessRequest): Promise<ChildProcessResult> {
-  return new Promise((resolve) => {
-    execFile(
+export function createDefaultChildProcessRunner(
+  executor: typeof execFile = execFile,
+): ChildProcessRunner {
+  return (input) => new Promise((resolve) => {
+    executor(
       input.command,
       input.args,
       {
@@ -1048,6 +1050,8 @@ function defaultRunChild(input: ChildProcessRequest): Promise<ChildProcessResult
     );
   });
 }
+
+const defaultRunChild = createDefaultChildProcessRunner();
 
 function exitCode(error: ExecFileException | null): number {
   if (!error) return 0;
