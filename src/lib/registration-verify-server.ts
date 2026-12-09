@@ -298,13 +298,15 @@ export async function applyEmailVerification(input: {
       where: { id: registration.id },
       select: {
         id: true, email: true, firstName: true, lastName: true, status: true, eventId: true,
+        transferCount: true, emailVerifiedAt: true,
         stripePaymentId: true, paidAmountCents: true,
         event: { select: { id: true, slug: true, name: true, startDate: true, timezone: true } },
         ticketType: { select: { name: true } },
       },
     });
     const tokenEventId = registration.event.id;
-    if (confirmed && confirmed.event.id === tokenEventId &&
+    if (confirmed && confirmed.emailVerifiedAt &&
+        confirmed.transferCount === registration.transferCount && confirmed.event.id === tokenEventId &&
         isAutomaticFreeConfirmationEligible({ ...confirmed, tokenEventId })) {
       let sent = false;
       try {
@@ -317,7 +319,7 @@ export async function applyEmailVerification(input: {
           eventTimezone: confirmed.event.timezone,
           eventSlug: confirmed.event.slug,
           registrationId: confirmed.id,
-          transferCount: registration.transferCount,
+          transferCount: confirmed.transferCount,
           ticketName: confirmed.ticketType.name,
         });
         sent = delivery.sent === true;

@@ -54,6 +54,7 @@ const lookup = {
 };
 const free = {
   id: 'reg-free', email: 'attendee@example.test', firstName: 'Free', lastName: 'Attendee',
+  transferCount: lookup.transferCount, emailVerifiedAt: now,
   status: 'CONFIRMED', eventId: 'event-1', stripePaymentId: null, paidAmountCents: 0,
   event: { id: 'event-1', slug: 'example-conf', name: 'Example Conference',
     startDate: new Date('2027-03-01T12:00:00Z'), timezone: 'America/New_York' },
@@ -61,16 +62,22 @@ const free = {
 };
 const readSelection = {
   id: true, email: true, firstName: true, lastName: true, status: true, eventId: true,
+  transferCount: true, emailVerifiedAt: true,
   stripePaymentId: true, paidAmountCents: true,
   event: { select: { id: true, slug: true, name: true, startDate: true, timezone: true } },
   ticketType: { select: { name: true } },
 };
 
+function selectReread(row: Omit<typeof free, 'emailVerifiedAt'> & { emailVerifiedAt: Date | null },
+  select: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(row).filter(([field]) => select[field]));
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.findFirst.mockReset().mockResolvedValue(lookup);
   mocks.updateMany.mockReset().mockResolvedValue({ count: 1 });
-  mocks.findUnique.mockReset().mockResolvedValue(free);
+  mocks.findUnique.mockReset().mockImplementation(async ({ select }) => selectReread(free, select));
   mocks.audit.mockReset().mockResolvedValue({ id: 'audit-1' });
   mocks.configured.mockReset().mockReturnValue(true);
   mocks.send.mockReset().mockResolvedValue({ success: true });
@@ -160,6 +167,27 @@ describe('applyEmailVerification automatic confirmation orchestration (#263)', (
     expectAudit(true);
   });
 
+  it.each([
+    ['a transfer clears verification and changes the holder generation', lookup.transferCount + 1, null],
+    ['the holder generation changes while verification is present', lookup.transferCount + 1, now],
+    ['verification is cleared while the holder generation is unchanged', lookup.transferCount, null],
+  ])('%s after the winning update skips confirmation without failing verification', async (_name, transferCount, emailVerifiedAt) => {
+    let current: Omit<typeof free, 'emailVerifiedAt'> & { emailVerifiedAt: Date | null } = free;
+    mocks.updateMany.mockImplementationOnce(async () => {
+      // Change the reread state only after the verification write wins.
+      current = { ...free, email: 'replacement@example.test', transferCount, emailVerifiedAt };
+      return { count: 1 };
+    });
+    mocks.findUnique.mockImplementation(async ({ select }) => selectReread(current, select));
+
+    expect(await applyEmailVerification(input)).toEqual({ outcome: 'ok', registrationId: free.id, transferCount: lookup.transferCount });
+    expectNoAttempt();
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.findUnique).toHaveBeenCalledExactlyOnceWith({ where: { id: free.id }, select: readSelection });
+    expect(mocks.updateMany.mock.invocationCallOrder[0]).toBeLessThan(mocks.findUnique.mock.invocationCallOrder[0]);
+    expect(mocks.warn).not.toHaveBeenCalled();
+  });
+
   it('concurrent clicks with exactly one winning conditional update make exactly one attempt', async () => {
     // Both lookups finish before either update resolves; the DB elects one winner.
     let releaseWinner!: (value: { count: number }) => void;
@@ -168,8 +196,7 @@ describe('applyEmailVerification automatic confirmation orchestration (#263)', (
       releaseWinner({ count: 1 });
       return { count: 0 };
     });
-    mocks.findUnique.mockImplementation(async ({ select }) =>
-      select.emailVerifiedAt ? { emailVerifiedAt: now } : free);
+    mocks.findUnique.mockImplementation(async ({ select }) => selectReread(free, select));
     const results = await Promise.all([applyEmailVerification(input), applyEmailVerification(input)]);
     expect(results.map(result => result.outcome).sort()).toEqual(['already_verified', 'ok']);
     expect(mocks.findFirst).toHaveBeenCalledTimes(2);
