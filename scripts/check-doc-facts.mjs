@@ -200,6 +200,30 @@ export function isExempt(line) {
   return ALLOW_MARKERS.some((marker) => line.includes(marker));
 }
 
+const HISTORICAL_MARKERS = ['historical', 'Historical', 'superseded', 'Superseded'];
+
+function masksHistoricalClaim(claim) {
+  return HISTORICAL_MARKERS.some((marker) => claim.includes(marker));
+}
+
+function maskHistoricalClaims(line) {
+  let start = 0;
+  let masked = '';
+  const boundaries = /[.!?;|]+(?=\s|$)/g;
+
+  for (const boundary of line.matchAll(boundaries)) {
+    const end = boundary.index + boundary[0].length;
+    const claim = line.slice(start, end);
+    masked += masksHistoricalClaim(claim)
+      ? `${' '.repeat(claim.length - boundary[0].length)}${boundary[0]}`
+      : claim;
+    start = end;
+  }
+
+  const claim = line.slice(start);
+  return masked + (masksHistoricalClaim(claim) ? ' '.repeat(claim.length) : claim);
+}
+
 export function matchesRule(rule, current, next, nextExempt) {
   const normalize = (candidate) => {
     if (!rule.clauseScoped) return candidate.replace(/\*\*|__/g, '');
@@ -264,14 +288,16 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const violations = [];
   const lines = text.split('\n');
   for (const [index, line] of lines.entries()) {
-    if (honorExemptions && isExempt(line)) continue;
     const stripped = line.replace(/^\s*>\s?/, '');
+    const current = honorExemptions ? maskHistoricalClaims(stripped) : stripped;
+    if (honorExemptions && isExempt(current)) continue;
     const nextLine = lines[index + 1] ?? '';
     const nextStripped = nextLine.replace(/^\s*>\s?/, '');
+    const next = honorExemptions ? maskHistoricalClaims(nextStripped) : nextStripped;
     for (const rule of rules) {
       if (rule.enabled === false) continue;
-      const nextLineExempt = honorExemptions && isExempt(nextLine);
-      if (matchesRule(rule, stripped, nextStripped, nextLineExempt)) {
+      const nextLineExempt = honorExemptions && isExempt(next);
+      if (matchesRule(rule, current, next, nextLineExempt)) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
