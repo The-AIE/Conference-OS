@@ -27,6 +27,7 @@ import {
   DemoReadOnlyContent,
   DemoReadOnlyProvider,
 } from '@/components/demo-read-only';
+import { getKeyboardFocusableElements } from '@/lib/keyboard-focus';
 
 export interface NavItem {
   name: string;
@@ -275,11 +276,8 @@ export default function EventWorkspaceShell({
 
     if (event.key !== 'Tab') return;
 
-    const focusableElements = Array.from(
-      mobileDrawerRef.current?.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      ) ?? []
-    );
+    const drawer = mobileDrawerRef.current;
+    const focusableElements = drawer ? getKeyboardFocusableElements(drawer) : [];
     const currentIndex = focusableElements.indexOf(document.activeElement as HTMLElement);
     const targetIndex = getFocusWrapTarget(currentIndex, focusableElements.length, event.shiftKey);
 
