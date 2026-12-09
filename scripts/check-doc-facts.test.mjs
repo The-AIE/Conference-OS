@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
@@ -41,21 +40,30 @@ test('citation ranges exclude source routes without hiding product-route subject
   }
 });
 test('citation range analysis has deterministic linear work scaling', () => {
-  const measure = (routeCount) => {
-    const text = `Middleware protects ${'/admin_legacy and '.repeat(routeCount)}/admin.`;
-    const started = performance.now();
-    for (let iteration = 0; iteration < 20; iteration += 1) {
+  const measure = (citationCount, identifierLength) => {
+    const text = `Middleware protects /organizer (${`${'x'.repeat(identifierLength)} `.repeat(citationCount)}${'see scripts/routes.ts, '.repeat(citationCount)}}) and /admin.`;
+    const originalExec = RegExp.prototype.exec;
+    let operations = 0;
+    RegExp.prototype.exec = function (...args) {
+      operations += 1;
+      return Reflect.apply(originalExec, this, args);
+    };
+    try {
       assert.equal(docScan(text)[0]?.ruleId, 'documentation-middleware-routes');
+    } finally {
+      RegExp.prototype.exec = originalExec;
     }
-    return performance.now() - started;
+    return { inputLength: text.length, operations };
   };
-  measure(250);
-  const small = measure(1_000);
-  const large = measure(4_000);
-  assert.ok(large / small <= 7, `real scanner time scaled ${large / small}x`);
+  const small = measure(100, 2_000);
+  const large = measure(400, 8_000);
+  for (const sample of [small, large]) {
+    assert.ok(sample.operations <= sample.inputLength * 6 + 100, `production scanner used ${sample.operations} operations for ${sample.inputLength} characters`);
+  }
 });
 test('citation tokens preserve queries, emphasis, and route boundaries', () => {
   const truths = [
+    'Middleware protects /organizer (see scripts/foo.mjs?tags=a,b&next=/admin',
     'Middleware protects /organizer (see scripts/foo.mjs?note=a_b&next=/admin).',
     'Middleware protects /organizer (see https://example.test/routes?note=a_b&next=/admin).',
     'Middleware protects /organizer (see scripts/foo.mjs?note=a_b&next=/admin',
@@ -64,12 +72,17 @@ test('citation tokens preserve queries, emphasis, and route boundaries', () => {
     'Middleware protects /admin_legacy.',
   ];
   const claims = [
+    'Middleware protects /organizer (see scripts/foo.mjs?tags=a,b, and /admin.',
     'Middleware protects /organizer (see scripts/foo.mjs?note=a_b) and /admin.',
     'Middleware protects /organizer (see https://example.test/routes?note=a_b) and /admin.',
     'Middleware protects _/admin_.',
   ];
   for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
   for (const claim of claims) assert.equal(docScan(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
+});
+test('generic source names require an explicit citation cue', () => {
+  assert.deepEqual(docScan('Middleware protects /organizer (see middleware.ts /admin).'), []);
+  assert.equal(docScan('Middleware protects /organizer (under middleware.ts /admin).')[0]?.ruleId, 'documentation-middleware-routes');
 });
 test('balanced URL citations and real path citations mask only their own routes', () => {
   const truths = [
@@ -116,9 +129,15 @@ test('citation-local and unrelated corrections do not clear route claims', () =>
   const truths = [
     'Middleware protects /organizer and /admin redirects.',
     'Middleware protects /organizer while /admin is public.',
+    'Middleware protects /organizer (see scripts/foo.mjs and /admin redirects.',
   ];
   for (const claim of claims) assert.equal(docScan(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
   for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
+});
+test('balanced citations do not seed comma-delimited citation ranges', () => {
+  assert.equal(docScan('Middleware protects /organizer, /admin (see scripts/routes.ts), and /speaker.')[0]?.ruleId, 'documentation-middleware-routes');
+  assert.deepEqual(docScan('Middleware protects /organizer, see scripts/routes.ts, and /admin redirects.'), []);
+  assert.equal(docScan('Middleware protects /organizer, see scripts/routes.ts, and /admin.')[0]?.ruleId, 'documentation-middleware-routes');
 });
 test('negation binds to the middleware predicate it governs', () => {
   const truths = [
@@ -129,6 +148,7 @@ test('negation binds to the middleware predicate it governs', () => {
     'Middleware does not protect /admin.',
     'Middleware is not protecting /admin.',
     'The /admin page is not protected by middleware.',
+    'The /admin page is **not** protected by middleware.',
     "The /admin pages aren't protected by middleware.",
     'Middleware never protects /admin.',
     'Middleware no longer guards /admin.',
@@ -148,10 +168,24 @@ test('passive claims require the route subject before the exact predicate', () =
     'The organizer page is protected by middleware, while /admin is retired.',
     'The /admin page is protected middleware.',
     'The organizer page protected by middleware before /admin was retired.',
+    'The /admin page redirects, but /organizer is protected by middleware.',
   ];
-  const claims = ['The /admin page is protected by middleware.'];
+  const claims = [
+    'The /admin page is protected by middleware.',
+    'The /speaker, /sponsor, and /admin pages are protected by middleware.',
+  ];
   for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
   for (const claim of claims) assert.equal(docScan(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
+});
+test('joined citation lines attribute claims to their actual start', () => {
+  assert.deepEqual(
+    docScan('See (scripts/routes.ts\nfor details). Middleware protects /admin.').map(({ line, text }) => [line, text]),
+    [[2, 'for details). Middleware protects /admin.']],
+  );
+  assert.deepEqual(
+    docScan('Middleware protects\n/admin (see scripts/routes.ts).').map(({ line, text }) => [line, text]),
+    [[1, 'Middleware protects']],
+  );
 });
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
