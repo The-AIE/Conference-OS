@@ -86,9 +86,9 @@ export async function GET(request: NextRequest) {
       return fail('ERR_PAY_001');
     }
 
-    // Fetch registration with related data
+    // Scope the lookup so unknown and cross-event registrations share the same denial.
     const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
+      where: { id: registrationId, event: { slug: eventSlug } },
       include: {
         event: true,
         ticketType: true,
@@ -99,11 +99,6 @@ export async function GET(request: NextRequest) {
     if (!registration) {
       return fail('ERR_REG_001', 'Registration not found. Please register again.');
     }
-
-    if (registration.event.slug !== eventSlug) {
-      return fail('ERR_REG_001', 'Registration does not match this event.');
-    }
-    if (registration.status !== 'CONFIRMED' && registration.ticketOrderId) return fail('ERR_REG_002', 'Use the invoice to pay for this registration.');
 
     // Use the persisted Event.demoMode flag to prevent demo registrations from opening Stripe Checkout
     // Sessions. Confirmed registrations may still reach their confirmation page after capability
@@ -123,6 +118,10 @@ export async function GET(request: NextRequest) {
         'ERR_REG_002',
         'Mutations are not permitted in Demo Mode.'
       );
+    }
+
+    if (registration.status === 'PENDING' && registration.ticketOrderId) {
+      return fail('ERR_REG_002', 'Use the invoice to pay for this registration.');
     }
 
     // Refuse native checkout when the event uses external ticketing.
