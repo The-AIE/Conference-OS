@@ -49,6 +49,9 @@ type CollisionRow = {
   existingFirstName: string | null;
   existingLastName: string | null;
   status: string;
+  createdAt: Date;
+  resolvedByUserId?: string | null;
+  resolvedAt?: Date | null;
 };
 
 const store = vi.hoisted(() => ({
@@ -73,10 +76,25 @@ function id(prefix: string) {
 
 vi.mock('@/lib/crm/enrichment', () => ({
   enrichCrmContactSafe: vi.fn(async () => undefined),
+  enrichCrmContact: vi.fn(async () => undefined),
+  ENRICHMENT_DISABLED_REASON: 'disabled',
+  ENRICHMENT_FAILURE_MESSAGE: 'failed',
+  reportEnrichmentFailure: vi.fn(),
+}));
+
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: vi.fn(async () => 'user-1'),
+}));
+
+vi.mock('next/cache', () => ({
+  revalidatePath: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => {
   const prismaMock = {
+      event: {
+        findUnique: vi.fn(async () => ({ id: 'evt-1', slug: 'example-conf' })),
+      },
       organization: {
         findFirst: vi.fn(async () => ({ id: store.orgId })),
       },
@@ -236,6 +254,32 @@ vi.mock('@/lib/db', () => {
         ),
       },
       crmContactCollision: {
+        findMany: vi.fn(
+          async ({
+            where,
+            take,
+            select,
+          }: {
+            where: { organizationId: string; status: { in: string[] } };
+            take: number;
+            select: Record<string, boolean>;
+          }) =>
+            store.collisions
+              .filter(
+                (row) =>
+                  row.organizationId === where.organizationId &&
+                  where.status.in.includes(row.status),
+              )
+              .slice(0, take)
+              .map((row) =>
+                Object.fromEntries(
+                  Object.keys(select).map((field) => [
+                    field,
+                    (row as unknown as Record<string, unknown>)[field],
+                  ]),
+                ),
+              ),
+        ),
         findUnique: vi.fn(
           async ({
             where,
@@ -286,6 +330,7 @@ vi.mock('@/lib/db', () => {
               incomingRoleHints: create.incomingRoleHints ?? [],
               id: id('col'),
               status: create.status ?? 'open',
+              createdAt: new Date('2026-01-01T00:00:00.000Z'),
             };
             store.collisions.push(created);
             return created;
@@ -367,6 +412,12 @@ import {
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 import { crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
+import {
+  acceptCrmContactCollisionAction,
+  listCrmContactCollisionsAction,
+  rejectCrmContactCollisionAction,
+  skipCrmContactCollisionAction,
+} from '../../src/app/(admin)/organizer/events/[slug]/crm/actions';
 
 describe('ensureCrmContact concurrency (#1313 Step A)', () => {
   beforeEach(() => {
@@ -519,6 +570,98 @@ describe('collision persistence + accept (#1313 Step C/4.7)', () => {
     );
     expect(store.collisions[0].status).toBe('accepted');
   });
+});
+
+describe('CSV collision listing fingerprint contract (#471)', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
+  async function seedCsvCollision() {
+    const contact = await ensureCrmContact({
+      organizationId: 'org-1',
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    });
+    if (contact.status === 'invalid_email') throw new Error('setup');
+    await recordCrmContactCollision({
+      organizationId: 'org-1',
+      contactId: contact.contactId,
+      source: 'csv_import',
+      sourceFingerprint: 'csv_import:PARTNER:charles@example.com:evt-1',
+      incomingEmail: 'ada@example.com',
+      incomingFirstName: 'Charles',
+      incomingLastName: 'Babbage',
+      incomingCompanyName: 'Difference Engine',
+      incomingJobTitle: 'Engineer',
+      incomingPhone: '+15550100',
+      incomingTags: ['vip'],
+      incomingRoleHints: ['sponsor'],
+      incomingSubjectKind: 'PARTNER',
+      incomingSubjectId: 'charles@example.com:evt-1',
+      incomingEventId: 'evt-1',
+      existingFirstName: 'Ada',
+      existingLastName: 'Lovelace',
+    });
+    return { contactId: contact.contactId, collisionId: store.collisions[0].id };
+  }
+
+  const decisions = [
+    ['accept', acceptCrmContactCollisionAction],
+    ['reject', rejectCrmContactCollisionAction],
+    ['skip', skipCrmContactCollisionAction],
+  ] as const;
+
+  it.each(decisions)(
+    'returns a CSV fingerprint accepted unchanged by %s',
+    async (_decision, decide) => {
+      await seedCsvCollision();
+      const listed = await listCrmContactCollisionsAction('example-conf');
+      expect(listed.success).toBe(true);
+      if (!listed.success) return;
+
+      const result = await decide(
+        'example-conf',
+        store.collisions[0].id,
+        listed.rows[0].snapshotFingerprint,
+      );
+
+      expect(result.success).toBe(true);
+    },
+  );
+
+  it.each(decisions)(
+    'rejects %s when only incomingEventId changed after listing and writes nothing',
+    async (_decision, decide) => {
+      const { collisionId } = await seedCsvCollision();
+      const listed = await listCrmContactCollisionsAction('example-conf');
+      expect(listed.success).toBe(true);
+      if (!listed.success) return;
+
+      store.collisions[0].incomingEventId = 'evt-2';
+      const stateBeforeDecision = structuredClone({
+        collisions: store.collisions,
+        contacts: store.contacts,
+        links: store.links,
+      });
+      const result = await decide(
+        'example-conf',
+        collisionId,
+        listed.rows[0].snapshotFingerprint,
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: "This collision's details changed since you loaded it — refresh and try again.",
+      });
+      expect({
+        collisions: store.collisions,
+        contacts: store.contacts,
+        links: store.links,
+      }).toEqual(stateBeforeDecision);
+    },
+  );
 });
 
 describe('group-order suppression (#1313 Step E)', () => {
