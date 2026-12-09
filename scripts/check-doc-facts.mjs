@@ -141,7 +141,7 @@ export const RULES = [
 ];
 export const DOCUMENTATION_RULES = [
   { id: 'documentation-admin-tree', pattern: /(?:src\/app\/)?\(admin\)\/admin\//, message: 'The organizer application lives under src/app/(admin)/organizer/. The retired admin tree never existed in the current repository.' },
-  { id: 'documentation-middleware-routes', multiline: true, pattern: /\bmiddleware\b[^.;\n]{0,140}\b(?:protects?|guards?|handles?)\b[^.;\n]{0,100}(?<!\/api)\/admin\b|(?<!\/api)\/admin\b[^.;\n]{0,100}\b(?:is|are)\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i, allowPattern: /\bmiddleware\b[^.;\n]{0,140}(?:(?:\b(?:never|no longer)\s+(?:protects?|guards?|handles?)\b|\b(?:does not|doesn't)\s+(?:protect|guard|handle)\b|\bstopped\s+(?:protecting|guarding|handling)\b)[^.;\n]{0,100}(?<!\/api)\/admin\b|\bnot\s+`?(?<!\/api)\/admin\b)/i, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
+  { id: 'documentation-middleware-routes', multiline: true, check: middlewareRouteClaim, message: 'The current middleware protects /organizer and role portals through src/lib/middleware/routes.ts; it does not use the retired /admin description.' },
   { id: 'documentation-networking-profile', pattern: /\bNetworkingProfile\b/, message: 'NetworkingProfile is not a Prisma model, so DOCUMENTATION.md must not describe it or claim schema relationships to it.' },
   { id: 'documentation-schema-facts', pattern: /`sold`.{0,50}[Ii]ncremented on purchase|`espTagId`.{0,50}(?:[Tt]ag )?[Aa]pplied in ESP on purchase|`reviewedBy`.{0,50}Clerk user ID of reviewer|`keyHash`.{0,50}SHA-256|\bdirection\b.{0,50}[`"']?push[`"']?.{0,20}[`"']?pull\b|\brecordType\b.{0,50}[`"']?registration\b|\bstatus\b.{0,50}[`"']?success[`"']?.{0,20}[`"']?failed\b|\bdiscountCodeId\b.{0,50}[Aa]ssigned on approval\b/, message: 'DOCUMENTATION.md points to prisma/schema.prisma; these known stale security, purchase, and ESP-enum claims must not be restored.' },
 ]; export const FILE_RULES = new Map([['DOCUMENTATION.md', { rules: [...RULES, ...DOCUMENTATION_RULES], honorExemptions: false }]]);
@@ -198,6 +198,89 @@ export const KNOWN_DEBT = new Map([
 
 export function isExempt(line) {
   return ALLOW_MARKERS.some((marker) => line.includes(marker));
+}
+
+const retiredMiddlewareRoute = /(?<![\w/])\/admin\b/gi;
+const sourceCitationFile = /(?:\.{0,2}\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:c?m?js|jsx|tsx?|md)\b(?:[?#][^\s),;]*)?/gi;
+const citationUrl = /https?:\/\/[^\s),]+/gi;
+
+function middlewareCitationAnalysis(candidate) {
+  const sources = [...candidate.matchAll(sourceCitationFile)].map((match) => [match.index, match.index + match[0].length]);
+  const urls = [...candidate.matchAll(citationUrl)].map((match) => [match.index, match.index + match[0].length]);
+  const balanced = [];
+  const stack = [];
+  for (let index = 0; index < candidate.length; index += 1) {
+    if (candidate[index] === '(') stack.push(index);
+    if (candidate[index] !== ')' || stack.length === 0) continue;
+    const start = stack.pop();
+    if (sources.some(([sourceStart, sourceEnd]) => sourceStart > start && sourceEnd <= index)) balanced.push([start, index + 1]);
+  }
+
+  const unmatched = [];
+  for (const start of stack) {
+    const source = sources.find(([sourceStart]) => sourceStart > start);
+    if (source) unmatched.push([start, source[1]]);
+  }
+  const comma = [];
+  for (const match of candidate.matchAll(/,\s*(?:see\s+)?[^,()\n]{0,160},/gi)) {
+    const end = match.index + match[0].length;
+    if (sources.some(([sourceStart, sourceEnd]) => sourceStart >= match.index && sourceEnd <= end)) comma.push([match.index, end]);
+  }
+  return {
+    routeExclusions: [...balanced, ...unmatched, ...comma, ...sources, ...urls],
+    boundaryExclusions: [...balanced, ...sources, ...urls],
+  };
+}
+
+function middlewareRouteClaim(candidate) {
+  const normalized = candidate.replace(/[*_`]/g, ' ');
+  const { routeExclusions, boundaryExclusions } = middlewareCitationAnalysis(normalized);
+  const containedBy = (ranges, start, end = start + 1) => ranges.some(([rangeStart, rangeEnd]) => start >= rangeStart && end <= rangeEnd);
+  const segments = [];
+  let segmentStart = 0;
+  for (let index = 0; index < normalized.length; index += 1) {
+    if (!/[.;!?]/.test(normalized[index]) || containedBy(boundaryExclusions, index)) continue;
+    segments.push([segmentStart, index]);
+    segmentStart = index + 1;
+  }
+  segments.push([segmentStart, normalized.length]);
+
+  const routeIsCorrective = (segment, routeEnd) => {
+    const suffix = segment.slice(routeEnd);
+    return /\b(?:redirects?|redirected|308-redirects?|is\s+public)\b/i.test(suffix) &&
+      !/\bis\s+(?:protected|guarded|handled)\s+by\s+(?:the\s+)?middleware\b/i.test(suffix);
+  };
+  const predicateIsNegated = (prefix) => /\b(?:does?\s+not|do\s+not|never|no\s+longer|stopped?)\s+(?:\w+\s+){0,2}$/i.test(prefix);
+  const routeIsNegated = (prefix) => /\b(?:not|never)\s+(?:the\s+)?$/i.test(prefix);
+
+  for (const [start, end] of segments) {
+    const segment = normalized.slice(start, end);
+    const routes = [...segment.matchAll(retiredMiddlewareRoute)];
+    if (routes.length === 0) continue;
+
+    for (const predicate of segment.matchAll(/\b(?:protect(?:s|ing)?|guard(?:s|ing)?|handle(?:s|ing)?)\b/gi)) {
+      const subject = segment.slice(0, predicate.index);
+      if (!/\bmiddleware\b/i.test(subject) || /\bunlike\s+(?:the\s+)?middleware\b/i.test(subject) || predicateIsNegated(subject)) continue;
+      for (const route of routes) {
+        if (route.index < predicate.index + predicate[0].length) continue;
+        const routeStart = start + route.index;
+        if (containedBy(routeExclusions, routeStart, routeStart + route[0].length)) continue;
+        const beforeRoute = segment.slice(predicate.index + predicate[0].length, route.index);
+        if (!routeIsNegated(beforeRoute) && !routeIsCorrective(segment, route.index + route[0].length)) return true;
+      }
+    }
+
+    for (const predicate of segment.matchAll(/\b(?:protected|guarded|handled)(?:\s+by)?\s+(?:the\s+)?middleware\b/gi)) {
+      if (predicateIsNegated(segment.slice(0, predicate.index))) continue;
+      for (const route of routes) {
+        const routeStart = start + route.index;
+        if (containedBy(routeExclusions, routeStart, routeStart + route[0].length)) continue;
+        const beforeRoute = segment.slice(0, route.index);
+        if (!routeIsNegated(beforeRoute) && !routeIsCorrective(segment, route.index + route[0].length)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function matchesRule(rule, current, next, nextExempt) {
@@ -257,7 +340,9 @@ export function matchesRule(rule, current, next, nextExempt) {
       return inheritsMeetup ? `Meetup sync ${clause}` : clause;
     });
   };
-  const violates = (candidate) => lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
+  const violates = (candidate) => rule.check
+    ? rule.check(candidate)
+    : lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
   if (violates(current)) return true;
   if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
 export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
