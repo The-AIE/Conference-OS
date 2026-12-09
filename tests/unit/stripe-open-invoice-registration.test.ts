@@ -8,6 +8,7 @@ import type { execFile as ExecFile } from "node:child_process";
 import { join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { expect, it, vi } from "vitest";
+import type * as PostgresHarnessModule from "../helpers/postgres-harness";
 import type {
   BinaryLookup,
   DescribeWithPostgresOptions,
@@ -26,7 +27,7 @@ const seam = vi.hoisted(() => ({
 }));
 
 vi.mock("../helpers/postgres-harness", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../helpers/postgres-harness")>();
+  const original = await importOriginal<typeof PostgresHarnessModule>();
   return {
     ...original,
     describeWithPostgres: (
@@ -73,7 +74,7 @@ it("registers the Stripe invoice suite with portable owned PostgreSQL startup an
     },
   ]);
 
-  const harness = await vi.importActual<typeof import("../helpers/postgres-harness")>(
+  const harness = await vi.importActual<typeof PostgresHarnessModule>(
     "../helpers/postgres-harness",
   );
   const recorded = recordingRegistrar();
