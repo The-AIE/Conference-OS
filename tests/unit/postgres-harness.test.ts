@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
   assertHarnessDatabaseUrl,
   assertMigrateChildEnv,
+  createDefaultChildProcessRunner,
   describeWithPostgres,
   harnessPgPoolConfig,
   missingPostgresBinaries,
@@ -1177,6 +1178,58 @@ describe("describeWithPostgres", () => {
       (call) => basename(call.command) === "pg_ctl" && call.args.includes("start"),
     );
     expect(starts).toHaveLength(1);
+  });
+
+  it("runs required startup and cleanup without setsid when PostgreSQL binaries exist", async () => {
+    const commands: Array<{
+      command: string;
+      args: string[];
+      timeout: number | undefined;
+    }> = [];
+    const exec = ((
+      command: string,
+      args: string[],
+      options: { timeout?: number },
+      callback: (error: Error | null, stdout: string, stderr: string) => void,
+    ) => {
+      if (command === "setsid") {
+        const error = Object.assign(new Error("spawn setsid ENOENT"), { code: "ENOENT" });
+        callback(error, "", "");
+      } else {
+        commands.push({ command, args, timeout: options.timeout });
+        callback(null, "", "");
+      }
+      return undefined;
+    }) as unknown as typeof import("node:child_process").execFile;
+    const recorded = recordingRegistrar();
+
+    describeWithPostgres("portable-required", () => undefined, {
+      lookup: presentLookup,
+      env: { COS_REQUIRE_POSTGRES: "1" },
+      registrar: recorded.api,
+      runChild: createDefaultChildProcessRunner(exec),
+      createClient: () => fakePrismaClient(),
+    });
+
+    expect(recorded.suites[0]?.skipped).toBe(false);
+    await recorded.suites[0]?.beforeAll?.();
+    await recorded.suites[0]?.afterAll?.();
+    expect(commands.some(({ command }) => command === "setsid")).toBe(false);
+    expect(commands).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: join(BIN_DIR, "initdb"), timeout: 60_000 }),
+        expect.objectContaining({
+          command: join(BIN_DIR, "pg_ctl"),
+          args: expect.arrayContaining(["start"]),
+          timeout: 60_000,
+        }),
+        expect.objectContaining({
+          command: join(BIN_DIR, "pg_ctl"),
+          args: expect.arrayContaining(["stop"]),
+          timeout: 30_000,
+        }),
+      ]),
+    );
   });
 
   it("leaves no directory when beforeAll's startup fails", async () => {
