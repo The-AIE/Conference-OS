@@ -457,14 +457,23 @@ describe('volunteer profile panel', () => {
       ok: true,
       value: profile({ availability: 'MORNINGS', internalNotes: 'A' }),
     });
-    setStatus.mockResolvedValue({
-      ok: true,
-      value: profile({
-        availability: 'MORNINGS',
-        internalNotes: 'B',
-        status: 'CONTACTED',
-      }),
-    });
+    setStatus
+      .mockResolvedValueOnce({
+        ok: true,
+        value: profile({
+          availability: 'MORNINGS',
+          internalNotes: 'B',
+          status: 'CONTACTED',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: profile({
+          availability: 'MORNINGS',
+          internalNotes: 'Server update after clean',
+          status: 'CONTACTED',
+        }),
+      });
     renderPanel();
     await waitFor(() => expect(screen.getByLabelText('Internal notes')).toBeTruthy());
 
@@ -485,6 +494,15 @@ describe('volunteer profile panel', () => {
     await waitFor(() => expect(document.body.textContent).toContain('Status updated.'));
     expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('A');
 
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe(
+        'Server update after clean',
+      ),
+    );
+
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'A' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(2));
     expect(updateProfile.mock.calls[1][2]).toMatchObject({

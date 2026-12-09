@@ -148,6 +148,56 @@ function adoptServerValues(
   ) as OperationalDrafts;
 }
 
+function reconcileSavedValues(
+  current: OperationalDrafts,
+  server: OperationalValues,
+  submitted: OperationalValues,
+  submittedFields: Set<OperationalField>,
+): OperationalDrafts {
+  return Object.fromEntries(
+    OPERATIONAL_FIELDS.map((field) => {
+      if (!submittedFields.has(field)) {
+        return [
+          field,
+          current[field].dirty
+            ? current[field]
+            : {
+                value: server[field],
+                baseline: server[field],
+                dirty: false,
+                validation: { valid: true, message: '' },
+              },
+        ];
+      }
+
+      if (valuesEqual(current[field].value, submitted[field])) {
+        return [
+          field,
+          {
+            value: server[field],
+            baseline: server[field],
+            dirty: false,
+            validation: { valid: true, message: '' },
+          },
+        ];
+      }
+
+      const dirty = !valuesEqual(current[field].value, server[field]);
+      return [
+        field,
+        {
+          ...current[field],
+          baseline: server[field],
+          dirty,
+          validation: dirty
+            ? current[field].validation
+            : { valid: true, message: '' },
+        },
+      ];
+    }),
+  ) as OperationalDrafts;
+}
+
 export default function VolunteerProfilePanel({
   eventId,
   profileId,
@@ -332,13 +382,11 @@ export default function VolunteerProfilePanel({
         }
         const serverValues = operationalValues(result.value);
         const current = draftsRef.current;
-        const next = adoptServerValues(
+        const next = reconcileSavedValues(
           current,
           serverValues,
-          (field) =>
-            (submittedFields.has(field) &&
-              valuesEqual(current[field].value, submitted[field])) ||
-            !current[field].dirty,
+          submitted,
+          submittedFields,
         );
         setProfile(result.value);
         setAllDrafts(next);
