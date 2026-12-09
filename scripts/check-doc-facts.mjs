@@ -204,45 +204,86 @@ const retiredMiddlewareRoute = /(?<![\w/])\/admin\b/gi;
 const sourceCitationFile = /(?:\.{0,2}\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:c?m?js|jsx|tsx?|md)\b(?:[?#][^\s),;]*)?/gi;
 const citationUrl = /https?:\/\/[^\s),]+/gi;
 
-function middlewareCitationAnalysis(candidate) {
+function middlewareCitationAnalysis(candidate, instrumentation) {
+  const addWork = (amount) => {
+    if (instrumentation) instrumentation.citationRangeWork = (instrumentation.citationRangeWork ?? 0) + amount;
+  };
   const sources = [...candidate.matchAll(sourceCitationFile)].map((match) => [match.index, match.index + match[0].length]);
   const urls = [...candidate.matchAll(citationUrl)].map((match) => [match.index, match.index + match[0].length]);
+  addWork(candidate.length * 2);
+  const sourceStarts = new Int32Array(candidate.length + 1);
+  for (const [start] of sources) sourceStarts[start + 1] += 1;
+  for (let index = 1; index < sourceStarts.length; index += 1) sourceStarts[index] += sourceStarts[index - 1];
+  addWork(candidate.length + sources.length);
+  const hasSource = (start, end) => sourceStarts[end] > sourceStarts[start];
   const balanced = [];
   const stack = [];
   for (let index = 0; index < candidate.length; index += 1) {
     if (candidate[index] === '(') stack.push(index);
     if (candidate[index] !== ')' || stack.length === 0) continue;
     const start = stack.pop();
-    if (sources.some(([sourceStart, sourceEnd]) => sourceStart > start && sourceEnd <= index)) balanced.push([start, index + 1]);
+    if (hasSource(start + 1, index)) balanced.push([start, index + 1]);
   }
+  addWork(candidate.length);
 
   const unmatched = [];
+  let sourceIndex = 0;
   for (const start of stack) {
-    const source = sources.find(([sourceStart]) => sourceStart > start);
-    if (source) unmatched.push([start, source[1]]);
+    while (sources[sourceIndex]?.[0] <= start) sourceIndex += 1;
+    if (sources[sourceIndex]) unmatched.push([start, sources[sourceIndex][1]]);
   }
+  addWork(stack.length + sourceIndex);
   const comma = [];
   for (const match of candidate.matchAll(/,\s*(?:see\s+)?[^,()\n]{0,160},/gi)) {
     const end = match.index + match[0].length;
-    if (sources.some(([sourceStart, sourceEnd]) => sourceStart >= match.index && sourceEnd <= end)) comma.push([match.index, end]);
+    if (hasSource(match.index, end)) comma.push([match.index, end]);
   }
+  addWork(candidate.length);
   return {
     routeExclusions: [...balanced, ...unmatched, ...comma, ...sources, ...urls],
     boundaryExclusions: [...balanced, ...sources, ...urls],
+    correctiveExclusions: [...balanced, ...comma, ...urls],
   };
 }
 
-function middlewareRouteClaim(candidate) {
+function middlewareRouteClaim(candidate, { instrumentation } = {}) {
   const normalized = candidate.replace(/[*_`]/g, ' ');
-  const { routeExclusions, boundaryExclusions } = middlewareCitationAnalysis(normalized);
-  const containedBy = (ranges, start, end = start + 1) => ranges.some(([rangeStart, rangeEnd]) => start >= rangeStart && end <= rangeEnd);
+  const { routeExclusions, boundaryExclusions, correctiveExclusions } = middlewareCitationAnalysis(normalized, instrumentation);
+  const addWork = (amount) => {
+    if (instrumentation) instrumentation.citationRangeWork = (instrumentation.citationRangeWork ?? 0) + amount;
+  };
+  const rangeMask = (ranges) => {
+    const changes = new Int32Array(normalized.length + 1);
+    for (const [start, end] of ranges) {
+      changes[start] += 1;
+      changes[end] -= 1;
+    }
+    const mask = new Uint8Array(normalized.length);
+    let depth = 0;
+    for (let index = 0; index < normalized.length; index += 1) {
+      depth += changes[index];
+      if (depth > 0) mask[index] = 1;
+    }
+    addWork(ranges.length + normalized.length);
+    return mask;
+  };
+  const routeMask = rangeMask(routeExclusions);
+  const boundaryMask = rangeMask(boundaryExclusions);
+  const correctiveMask = rangeMask(correctiveExclusions);
+  const correctiveCharacters = normalized.split('');
+  for (let index = 0; index < correctiveCharacters.length; index += 1) {
+    if (correctiveMask[index]) correctiveCharacters[index] = ' ';
+  }
+  addWork(normalized.length);
+  const correctiveText = correctiveCharacters.join('');
   const segments = [];
   let segmentStart = 0;
   for (let index = 0; index < normalized.length; index += 1) {
-    if (!/[.;!?]/.test(normalized[index]) || containedBy(boundaryExclusions, index)) continue;
+    if (!/[.;!?]/.test(normalized[index]) || boundaryMask[index]) continue;
     segments.push([segmentStart, index]);
     segmentStart = index + 1;
   }
+  addWork(normalized.length);
   segments.push([segmentStart, normalized.length]);
 
   const routeIsCorrective = (segment, routeEnd) => {
@@ -255,7 +296,9 @@ function middlewareRouteClaim(candidate) {
 
   for (const [start, end] of segments) {
     const segment = normalized.slice(start, end);
+    const correctiveSegment = correctiveText.slice(start, end);
     const routes = [...segment.matchAll(retiredMiddlewareRoute)];
+    addWork(segment.length * 3);
     if (routes.length === 0) continue;
 
     for (const predicate of segment.matchAll(/\b(?:protect(?:s|ing)?|guard(?:s|ing)?|handle(?:s|ing)?)\b/gi)) {
@@ -264,9 +307,10 @@ function middlewareRouteClaim(candidate) {
       for (const route of routes) {
         if (route.index < predicate.index + predicate[0].length) continue;
         const routeStart = start + route.index;
-        if (containedBy(routeExclusions, routeStart, routeStart + route[0].length)) continue;
+        addWork(1);
+        if (routeMask[routeStart] && routeMask[routeStart + route[0].length - 1]) continue;
         const beforeRoute = segment.slice(predicate.index + predicate[0].length, route.index);
-        if (!routeIsNegated(beforeRoute) && !routeIsCorrective(segment, route.index + route[0].length)) return true;
+        if (!routeIsNegated(beforeRoute) && !routeIsCorrective(correctiveSegment, route.index + route[0].length)) return true;
       }
     }
 
@@ -274,16 +318,17 @@ function middlewareRouteClaim(candidate) {
       if (predicateIsNegated(segment.slice(0, predicate.index))) continue;
       for (const route of routes) {
         const routeStart = start + route.index;
-        if (containedBy(routeExclusions, routeStart, routeStart + route[0].length)) continue;
+        addWork(1);
+        if (routeMask[routeStart] && routeMask[routeStart + route[0].length - 1]) continue;
         const beforeRoute = segment.slice(0, route.index);
-        if (!routeIsNegated(beforeRoute) && !routeIsCorrective(segment, route.index + route[0].length)) return true;
+        if (!routeIsNegated(beforeRoute) && !routeIsCorrective(correctiveSegment, route.index + route[0].length)) return true;
       }
     }
   }
   return false;
 }
 
-export function matchesRule(rule, current, next, nextExempt) {
+export function matchesRule(rule, current, next, nextExempt, context) {
   const normalize = (candidate) => {
     if (!rule.clauseScoped) return candidate.replace(/\*\*|__/g, '');
     let rendered = candidate;
@@ -341,11 +386,11 @@ export function matchesRule(rule, current, next, nextExempt) {
     });
   };
   const violates = (candidate) => rule.check
-    ? rule.check(candidate)
+    ? rule.check(candidate, context)
     : lineClauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.linePattern?.test(normalizedClause) && !rule.lineAllowPattern?.test(normalizedClause); }) || clauses(candidate).some((clause) => { const normalizedClause = normalize(clause); return rule.pattern.test(normalizedClause) && !rule.allowPattern?.test(normalizedClause); });
   if (violates(current)) return true;
   if (!rule.multiline || !next || nextExempt || violates(next)) return false; return violates(`${current} ${next}`); }
-export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
+export function scanText(text, rules = RULES, { honorExemptions = true, instrumentation } = {}) {
   const violations = [];
   const lines = text.split('\n');
   for (const [index, line] of lines.entries()) {
@@ -356,7 +401,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
     for (const rule of rules) {
       if (rule.enabled === false) continue;
       const nextLineExempt = honorExemptions && isExempt(nextLine);
-      if (matchesRule(rule, stripped, nextStripped, nextLineExempt)) {
+      if (matchesRule(rule, stripped, nextStripped, nextLineExempt, { instrumentation })) {
         violations.push({
           line: index + 1,
           ruleId: rule.id,
