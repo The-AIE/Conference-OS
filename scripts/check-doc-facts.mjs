@@ -476,7 +476,10 @@ function sourceFiles(candidate, instrumentation) {
     const text = token.slice(0, extension.index + extension[0].length);
     if (/^(?:\.{0,2}\/)?(?:[\w.-]+\/)*[\w-]+\.(?:c?m?js|jsx|tsx?|md)$/i.test(text)) files.push({ 0: text, index: start });
   }
-  if (instrumentation) instrumentation.citationCharacters = (instrumentation.citationCharacters ?? 0) + candidate.length;
+  if (instrumentation) {
+    instrumentation.citationCharacters = (instrumentation.citationCharacters ?? 0) + candidate.length;
+    instrumentation.citationSearchWork = (instrumentation.citationSearchWork ?? 0) + candidate.length;
+  }
   return files;
 }
 function maskSourcePaths(candidate) { return candidate.replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePathPattern}\\s*,`, 'gi'), blankMatch).replace(new RegExp(sourcePathPattern, 'g'), blankMatch); }
@@ -484,8 +487,13 @@ function sourceCitationRanges(candidate, instrumentation) {
   const files = sourceFiles(candidate, instrumentation); const fileStarts = new Int32Array(candidate.length + 1); for (const file of files) fileStarts[file.index + 1] += 1; for (let index = 1; index < fileStarts.length; index += 1) fileStarts[index] += fileStarts[index - 1];
   const hasFile = (start, end) => fileStarts[end] > fileStarts[start]; const suffixPattern = /(?::\d+)?(?:#[^\s.!?;]*)?(?:\?[^\s.!?;]*=[^\s.!?;]*)?/y; const citationView = candidate.split('');
   for (const file of files) { const fileEnd = file.index + file[0].length; suffixPattern.lastIndex = fileEnd; const suffixEnd = fileEnd + (suffixPattern.exec(candidate)?.[0].length ?? 0); for (let index = file.index; index < suffixEnd; index += 1) if (/[.!?;:]/.test(citationView[index])) citationView[index] = ' '; }
-  const boundaries = new Uint8Array(candidate.length + 1); for (const match of boundaryMatches(citationView.join(''), /[;!?]|\.(?=\s|$)/g)) boundaries[match.index] = 1; const nextBoundary = new Int32Array(candidate.length + 1); let boundary = candidate.length; for (let index = candidate.length; index >= 0; index -= 1) { if (boundaries[index]) boundary = index; nextBoundary[index] = boundary; } const ranges = []; const starts = [];
-  for (let index = 0; index < candidate.length; index += 1) { if (candidate[index] === '(') starts.push(index); else if (candidate[index] === ')' && starts.length > 0) { const start = starts.pop(); if (hasFile(start + 1, index)) ranges.push([start + 1, index]); } } for (const start of starts) { const limit = nextBoundary[start + 1]; const routeClause = candidate.slice(start + 1, limit).search(/,?\s+(?:and|but|while)\s+(?:the\s+)?[\x60"']?(?:\/\w|$)/i); const end = routeClause >= 0 && hasFile(start + 1, start + 1 + routeClause) ? start + 1 + routeClause : limit; if (hasFile(start + 1, end)) ranges.push([start + 1, end]); }
+  const boundaries = new Uint8Array(candidate.length + 1); for (const match of boundaryMatches(citationView.join(''), /[;!?]|\.(?=\s|$)/g)) boundaries[match.index] = 1; const nextBoundary = new Int32Array(candidate.length + 1); let boundary = candidate.length; for (let index = candidate.length; index >= 0; index -= 1) { if (boundaries[index]) boundary = index; nextBoundary[index] = boundary; }
+  const routeClauses = new Int32Array(candidate.length + 1); routeClauses.fill(candidate.length); for (const match of candidate.matchAll(/,?\s+(?:and|but|while)\s+(?:the\s+)?[\x60"']?(?=\/\w|[;!?]|\.(?=\s|$)|$)/gi)) routeClauses[match.index] = match.index; let routeClause = candidate.length; for (let index = candidate.length; index >= 0; index -= 1) { if (routeClauses[index] !== candidate.length) routeClause = index; if (boundaries[index]) routeClause = candidate.length; routeClauses[index] = routeClause; }
+  if (instrumentation) instrumentation.citationSearchWork += candidate.length;
+  const ranges = []; const starts = [];
+  for (let index = 0; index < candidate.length; index += 1) { if (candidate[index] === '(') starts.push(index); else if (candidate[index] === ')' && starts.length > 0) { const start = starts.pop(); if (hasFile(start + 1, index)) ranges.push([start + 1, index]); } }
+  if (instrumentation) instrumentation.citationSearchWork += starts.length;
+  for (const start of starts) { const contentStart = start + 1; const limit = nextBoundary[contentStart]; if (!hasFile(contentStart, limit)) continue; const clause = routeClauses[contentStart]; const end = clause < limit && hasFile(contentStart, clause) ? clause : limit; if (hasFile(contentStart, end)) ranges.push([contentStart, end]); }
   for (const citation of candidate.matchAll(/,([^,()\n]{0,160}),/g)) if (hasFile(citation.index + 1, citation.index + citation[0].length - 1)) ranges.push([citation.index + 1, citation.index + citation[0].length - 1]); const changes = new Int32Array(candidate.length + 1); for (const [start, end] of ranges) { changes[start] += 1; changes[end] -= 1; } const merged = []; let depth = 0; let start = 0; for (let index = 0; index <= candidate.length; index += 1) { const prior = depth; depth += changes[index]; if (prior === 0 && depth > 0) start = index; if (prior > 0 && depth === 0) merged.push([start, index]); } return merged;
 }
 function maskSourceCitationBoundaries(candidate, ranges = sourceCitationRanges(candidate)) { const characters = candidate.split(''); const protectedDots = new Set([...candidate.matchAll(/\bTicketType\.sold\b/g)].map((match) => match.index + match[0].indexOf('.'))); for (const [start, end] of ranges) { for (let index = start; index < end; index += 1) if (/[.!?;:,—–]/.test(characters[index]) && !protectedDots.has(index)) characters[index] = ' '; for (const token of candidate.slice(start, end).matchAll(/\b(?:and|but|while)\b|--/gi)) for (let index = start + token.index; index < start + token.index + token[0].length; index += 1) characters[index] = ' '; } return characters.join(''); }
@@ -539,7 +547,8 @@ function analyzeMiddlewareCandidate(candidate, instrumentation) {
 }
 function middlewareRouteViolations(candidate, context, rule) {
   const analysis = context.middlewareAnalysis?.(candidate) ?? analyzeMiddlewareCandidate(candidate);
-  const { normalized, citationView, blankCitationView } = analysis;
+  const { normalized, citationRanges, citationView, blankCitationView } = analysis;
+  const isCitationObject = (start, end) => citationRanges.some(([citationStart, citationEnd]) => start >= citationStart && end <= citationEnd);
   const adminPath = String.raw`(?<![\w/])\/admin(?!\w)`;
   const descriptors = String.raw`(?:[\w.'’-]+\s+)*`; const passivePrefix = String.raw`(?:(?!\s+(?:and|but|while|--)\s+)[^.!?;:,—–\n])`; const passiveAfterPath = new RegExp(`${adminPath}(?:${passivePrefix}{0,100}|${passivePrefix}{0,100},\\s*\\((?:(?!\\s+(?:and|but|while|--)\\s+)[^.!?;:—–\\n]){0,80})\\b(?:[\\w'’]+\\s+){0,6}(?:protected|guarded|handled)\\s+by\\s+(?:the\\s+)?${descriptors}middleware\\b`, 'gi'); const passiveSubjectView = maskPassiveSubjectAppositives(citationView);
   const passiveBeforePath = new RegExp(`\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b(?:(?!\\b(?:protected|guarded|handled)(?:\\s+by)?\\s+(?:the\\s+)?${descriptors}middleware\\b)[^.!?;\\n]){0,160}${adminPath}`, 'gi');
@@ -563,6 +572,8 @@ function middlewareRouteViolations(candidate, context, rule) {
     const end = Math.min(predicates[predicateIndex + 1]?.index ?? normalized.length, sentenceEnd(citationView, start));
     const objectSpan = normalized.slice(start, end);
     for (const admin of objectSpan.matchAll(exactAdminPath)) {
+      const adminStart = start + admin.index;
+      if (isCitationObject(adminStart, adminStart + admin[0].length)) continue;
       const beforePath = objectSpan.slice(0, admin.index);
       const afterPath = objectSpan.slice(admin.index + admin[0].length);
       const pathIsNegated = /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath);
@@ -604,12 +615,17 @@ function sha256ApiKeyViolations(candidate, _context, rule) {
     return splitTopLevelClauses(sentence).some((clause) => {
       const namesKeyHash = /`?keyHash`?/i.test(clause);
       const namesApiKey = /\b(?:scoped\s+)?API[- ]keys?\b/i.test(clause);
-      if (namesKeyHash || namesApiKey) hasApiKeySubject = true;
+      const namesOtherKeySubject = !namesApiKey && /\b(?:[\w-]+\s+){1,3}keys?\b/i.test(clause);
+      if (namesOtherKeySubject) hasApiKeySubject = false;
+      else if (namesKeyHash || namesApiKey) hasApiKeySubject = true;
       const hash = /\bhash(?:es|ed|ing)?\b/i.exec(clause);
-      const claimsSha256Hash = /\bSHA-256\b/i.test(clause) && Boolean(hash || namesKeyHash || /\bdigest\b/i.test(clause));
+      const storage = /\bstored?\s+as\b/i.exec(clause);
+      const claimsSha256Hash = /\bSHA-256\b/i.test(clause) && Boolean(hash || storage || namesKeyHash || /\bdigest\b/i.test(clause));
       if (!hasApiKeySubject || !claimsSha256Hash) return false;
-      if (!hash) return !rule.allowPattern.test(clause);
-      const prefix = clause.slice(0, hash.index).replace(/\b(?:be|being|been)\s*$/i, '');
+      const predicate = hash ?? storage;
+      if (!predicate) return !rule.allowPattern.test(clause);
+      if (rule.allowPattern.test(clause) || /\bstored?\s+as\b[^.!?;]*\bnot\s+SHA-256\b/i.test(clause)) return false;
+      const prefix = clause.slice(0, predicate.index).replace(/\b(?:be|being|been)\s*$/i, '');
       return !isNegatedPredicate(prefix) && !isNegatedPassivePrefix(prefix);
     });
   });
@@ -647,13 +663,19 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
       const claim = scheduledInngestClaim.exec(clause);
       if (!claim) return false;
       const remainder = clause.slice(claim.index + claim[0].length);
+      const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
+      const reminderScope = /^(?:for\s+)?reminders?\b(.*)$/i.exec(proseAfterClaim);
+      const scopedToKnownInngestWork = Boolean(
+        reminderScope &&
+        /^(?:\s+(?:in production|via\s+\S+)|,\s+(?:but\s+)?not\b[^.!?]*\bVercel(?:\s+Cron)?)?[.!?]?$/.test(reminderScope[1])
+      );
+      if (scopedToKnownInngestWork) return false;
       if (
         claim[1] ||
         /^\s*(?:[,—–-]\s*)?only\b/i.test(remainder) ||
         deniesVercelScheduler(remainder)
       ) return true;
 
-      const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
       const suppliesVercelScheduler =
         (!normalizedCandidate.includes('|') && !/^\s*\(\s*on\b/i.test(remainder) && isMeetupVercelSentence(remainder)) ||
         (!normalizedCandidate.includes('|') && isGeneralVercelCoScheduling(remainder)) ||
@@ -664,12 +686,7 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
       if (suppliesVercelScheduler) return false;
       if (/^[;:]/.test(proseAfterClaim)) return true;
 
-      const reminderScope = /^(?:for\s+)?reminders?\b(.*)$/i.exec(proseAfterClaim);
-      const scopedToKnownInngestWork = Boolean(
-        reminderScope &&
-        /^(?:\s+(?:in production|via\s+\S+)|,\s+(?:but\s+)?not\b[^.!?]*\bVercel(?:\s+Cron)?)?[.!?]?$/.test(reminderScope[1])
-      );
-      return !scopedToKnownInngestWork;
+      return true;
     });
   });
   if (scheduledClaimIsExclusive) return true;
@@ -739,9 +756,9 @@ function staleEspFields(candidate, { lines = [], index = 0 } = {}) {
         .filter((offset) => offset >= 0);
       const sentenceEnd = sentenceEndOffsets.length > 0 ? Math.min(...sentenceEndOffsets) : candidate.length;
       const suffix = candidate.slice(match.index + match[0].length, sentenceEnd);
-      const explicitEspQualifier = /(?:\b(?:for|in|on|via)\s+(?:EspSync|ESP(?:\s+sync)?)\b|\(\s*(?:EspSync|ESP(?:\s+sync)?)\s*\))/i.test(suffix);
-      if (explicitEspQualifier) {
-        fields.add(field);
+      const explicitQualifier = suffix.match(/(?:\b(?:for|in|on|via)\s+([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\b|\(\s*([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\s*\))/i);
+      if (explicitQualifier) {
+        if (/^(?:EspSync|ESP(?:\s+sync)?)$/i.test(explicitQualifier[1] ?? explicitQualifier[2])) fields.add(field);
         continue;
       }
 
@@ -808,14 +825,15 @@ function schedulerBlocks(lines, normalizedLines) {
     let end = start + 1;
     const list = opening.match(/^(\s*)(?:[-+*]|\d+[.)])\s/);
     const quote = /^\s*>/.test(opening);
-    if (opening.trim() && schedulerOpening.test(normalizedLines[start]) && !/^\s*(?:#{1,6}\s|```|~~~|\|)/.test(opening)) {
+    const wrappedOpening = isSoftWrap(opening, lines[start + 1] ?? '') ? `${normalizedLines[start]} ${normalizedLines[start + 1] ?? ''}` : normalizedLines[start];
+    if (opening.trim() && schedulerOpening.test(wrappedOpening) && !/^\s*(?:#{1,6}\s|```|~~~|\|)/.test(opening)) {
       while (end < lines.length && lines[end].trim()) {
         if (list) {
           if (!new RegExp(`^\\s{${list[1].length + 2},}\\S`).test(lines[end]) || /^\s*(?:[-+*]|\d+[.)])\s/.test(lines[end])) break;
         } else if (quote) {
           if (!/^\s*>/.test(lines[end])) break;
         } else if (blockBoundary.test(lines[end])) break;
-        if (/\b(?:scheduled\s+(?:work|jobs?)|Inngest\s+(?:handles?|owns?|runs?))\b/i.test(normalizedLines[end]) && /[.!?]\s*$/.test(normalizedLines[end - 1])) break;
+        if (/\b(?:scheduled\s+(?:work|jobs?)|all\s+(?:scheduled\s+(?:work|jobs?)|crons?)|Inngest\s+(?:handles?|owns?|runs?))\b/i.test(normalizedLines[end]) && /[.!?]\s*$/.test(normalizedLines[end - 1])) break;
         end += 1;
       }
     }
