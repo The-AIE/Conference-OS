@@ -85,9 +85,11 @@ test('historical framing exempts only the claim it governs', () => {
     ['Historical note. Meetup sync is a daily Inngest function.', 1],
     ['Historical note about Inngest. Meetup sync is a daily Inngest function.', 1],
     ['Superseded design. vercel.json has no crons key.', 1],
+    ['Superseded design; vercel.json has no crons key.', 1],
     ['Historical note.\nMeetup sync is a daily Inngest function.', 2],
     ['Historical note about Inngest.\nMeetup sync is a daily Inngest function.', 2],
     ['Superseded design.\nvercel.json has no crons key.', 2],
+    ['Historical note. Meetup sync is\na daily Inngest function.', 1],
   ];
 
   for (const [text, line] of claims) {
@@ -106,6 +108,10 @@ test('historical framing keeps historical claims clean without hiding current cl
   );
   assert.equal(
     scanText('Superseded — vercel.json has no crons key.').length,
+    0,
+  );
+  assert.equal(
+    scanText('Historical: Meetup sync was described as\na daily Inngest function.').length,
     0,
   );
   assert.deepEqual(
