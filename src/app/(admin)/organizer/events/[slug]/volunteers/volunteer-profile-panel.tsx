@@ -218,7 +218,7 @@ export default function VolunteerProfilePanel({
   const formId = useId();
   const errorRef = useRef<HTMLDivElement>(null);
   const requestKey = `${eventId}:${profileId}`;
-  const requestKeyRef = useRef(requestKey);
+  const requestScopeRef = useRef<symbol | null>(null);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [pending, setPending] = useState<'save' | 'status' | 'benefit' | null>(null);
   const pendingRef = useRef(false);
@@ -232,7 +232,11 @@ export default function VolunteerProfilePanel({
   const [grantKey, setGrantKey] = useState('');
 
   useLayoutEffect(() => {
-    requestKeyRef.current = requestKey;
+    // A new lifetime also invalidates a request when the same profile is reopened.
+    requestScopeRef.current = Symbol(requestKey);
+    return () => {
+      requestScopeRef.current = null;
+    };
   }, [requestKey]);
 
   const setAllDrafts = (next: OperationalDrafts) => {
@@ -338,7 +342,8 @@ export default function VolunteerProfilePanel({
     });
   };
 
-  const retired = drafts.interests.value.filter(
+  // Preserve retired server values even if the local draft has unchecked them.
+  const retired = (profile?.interests ?? []).filter(
     (id) => !interests.some((interest) => interest.id === id),
   );
   const identityLocked = (profile?.acceptances.length ?? 0) > 0;
@@ -372,10 +377,10 @@ export default function VolunteerProfilePanel({
       ...(!identityLocked ? (['name', 'email'] as OperationalField[]) : []),
       ...(retired.length === 0 ? (['interests'] as OperationalField[]) : []),
     ]);
-    const operationKey = requestKey;
+    const operationKey = requestScopeRef.current;
     void updateOrganizerVolunteerProfileAction(eventId, profile.id, payload)
       .then((result) => {
-        if (requestKeyRef.current !== operationKey) return;
+        if (requestScopeRef.current !== operationKey) return;
         if (!result.ok) {
           showError(result.message);
           return;
@@ -394,22 +399,22 @@ export default function VolunteerProfilePanel({
         setNotice('Profile saved.');
       })
       .catch(() => {
-        if (requestKeyRef.current === operationKey) {
+        if (requestScopeRef.current === operationKey) {
           showError('Volunteer interest could not be updated. Please try again.');
         }
       })
       .finally(() => {
-        if (requestKeyRef.current === operationKey) finishPending();
+        if (requestScopeRef.current === operationKey) finishPending();
       });
   };
 
   const onStatus = () => {
     if (!profile || !startPending('status')) return;
     setError(null);
-    const operationKey = requestKey;
+    const operationKey = requestScopeRef.current;
     void setVolunteerProfileStatusAction(eventId, profile.id, status)
       .then((result) => {
-        if (requestKeyRef.current !== operationKey) return;
+        if (requestScopeRef.current !== operationKey) return;
         if (!result.ok) {
           showError(result.message);
           return;
@@ -420,9 +425,11 @@ export default function VolunteerProfilePanel({
         const next = adoptServerValues(current, serverValues, (field) => !current[field].dirty);
         setAllDrafts(next);
         setProfile((existing) => {
-          if (!existing || existing.id !== nextProfile.id) return existing;
+          if (!existing || existing.id !== nextProfile.id || existing.eventId !== nextProfile.eventId) return existing;
           return {
             ...existing,
+            interests: nextProfile.interests,
+            grants: nextProfile.grants,
             status: nextProfile.status,
             ...(nextProfile.statusUpdatedAt !== undefined
               ? { statusUpdatedAt: nextProfile.statusUpdatedAt }
@@ -445,12 +452,12 @@ export default function VolunteerProfilePanel({
         setNotice('Status updated.');
       })
       .catch(() => {
-        if (requestKeyRef.current === operationKey) {
+        if (requestScopeRef.current === operationKey) {
           showError('Volunteer interest could not be updated. Please try again.');
         }
       })
       .finally(() => {
-        if (requestKeyRef.current === operationKey) finishPending();
+        if (requestScopeRef.current === operationKey) finishPending();
       });
   };
 

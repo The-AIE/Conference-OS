@@ -6,7 +6,7 @@
  */
 
 import { createElement } from 'react';
-import { fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '../helpers/component-render';
 import { volunteerRosterToCsv } from '@/lib/volunteer-program-core';
@@ -147,6 +147,48 @@ describe('interest roster export', () => {
     expect(getProfile).toHaveBeenCalledTimes(1);
     expect(list).toHaveBeenCalledTimes(callsBeforeStatus);
     expect(screen.getByRole('heading', { name: 'Ada Lovelace' })).toBeTruthy();
+  });
+
+  it('keeps the newer roster status when a closed panel completes after reopening the same row', async () => {
+    const detail = { ...roster.profiles[0], internalNotes: '', grants: [], acceptances: [] };
+    let resolveOld!: (value: unknown) => void;
+    let resolveNew!: (value: unknown) => void;
+    const oldResult = new Promise((resolve) => { resolveOld = resolve; });
+    const newResult = new Promise((resolve) => { resolveNew = resolve; });
+    getProfile.mockResolvedValue({ ok: true, value: detail });
+    setStatus.mockReturnValueOnce(oldResult).mockReturnValueOnce(newResult);
+    renderRoster();
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile for Ada Lovelace' }));
+    await screen.findByLabelText('Internal notes');
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close profile' }));
+    expect(screen.queryByLabelText('Internal notes')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile for Ada Lovelace' }));
+    await screen.findByLabelText('Internal notes');
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Reopened draft' } });
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'APPROVED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    await act(async () => {
+      resolveNew({ ok: true, value: { ...detail, status: 'APPROVED' } });
+      await newResult;
+    });
+    expect(document.body.textContent).toContain('Approved. Interests:');
+    await act(async () => {
+      resolveOld({ ok: true, value: { ...detail, status: 'CONTACTED' } });
+      await oldResult;
+    });
+    expect(document.body.textContent).toContain('Approved. Interests:');
+    expect(document.body.textContent).not.toContain('Contacted. Interests:');
+    expect((screen.getByLabelText('Profile status') as HTMLSelectElement).value).toBe('APPROVED');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Reopened draft');
+    expect((screen.getByRole('button', { name: 'Save profile' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(setStatus.mock.calls).toEqual([
+      ['event_1', 'p1', 'CONTACTED'],
+      ['event_1', 'p1', 'APPROVED'],
+    ]);
+    expect(getProfile).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledExactlyOnceWith('event_1', { page: 1, pageSize: 50 });
   });
 
   it('downloads the service csv bytes, including neutralized formula cells', async () => {

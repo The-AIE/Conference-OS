@@ -6,7 +6,7 @@
  */
 
 import { createElement } from 'react';
-import { fireEvent, waitFor } from '@testing-library/react';
+import { act, fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '../helpers/component-render';
 import type { OrganizerVolunteerProfile } from '@/lib/volunteer-program-service';
@@ -328,7 +328,8 @@ describe('volunteer profile panel', () => {
         value: profile({ id: 'profile_2', name: 'Grace Hopper', internalNotes: 'Second profile' }),
       });
     setStatus.mockReturnValue(oldStatus.promise);
-    const view = renderPanel();
+    const onStatusUpdated = vi.fn();
+    const view = renderPanel({ onStatusUpdated });
     await waitFor(() => expect(screen.getByLabelText('Name')).toBeTruthy());
     fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
     fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
@@ -340,6 +341,7 @@ describe('volunteer profile panel', () => {
         interests: [{ id: 'check-in', label: 'Check-in and registration', enabled: true }],
         benefits: [],
         onClose: () => undefined,
+        onStatusUpdated,
       }),
     );
     await waitFor(() =>
@@ -348,17 +350,183 @@ describe('volunteer profile panel', () => {
     expect((screen.getByRole('button', { name: 'Save profile' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
-    oldStatus.resolve({
-      ok: true,
-      value: profile({ name: 'Old server result', status: 'CONTACTED' }),
+    await act(async () => {
+      oldStatus.resolve({
+        ok: true,
+        value: profile({ name: 'Old server result', status: 'CONTACTED' }),
+      });
+      await oldStatus.promise;
     });
 
-    await waitFor(() => expect(setStatus).toHaveBeenCalledTimes(1));
+    expect(setStatus).toHaveBeenCalledTimes(1);
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Grace Hopper');
     expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe(
       'Second profile',
     );
     expect(document.body.textContent).not.toContain('Status updated.');
+    expect((screen.getByRole('button', { name: 'Save profile' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(onStatusUpdated).not.toHaveBeenCalled();
+  });
+
+  it.each(['profile', 'event'] as const)('ignores a superseded status response after returning to the same %s request', async (switchBy) => {
+    const oldStatus = deferred<{ ok: true; value: OrganizerVolunteerProfile }>();
+    const onStatusUpdated = vi.fn();
+    getProfile
+      .mockResolvedValueOnce({ ok: true, value: profile() })
+      .mockResolvedValueOnce({ ok: true, value: profile({
+        id: switchBy === 'profile' ? 'profile_2' : 'profile_1',
+        eventId: switchBy === 'event' ? 'event_2' : 'event_1',
+        name: 'Other request',
+      }) })
+      .mockResolvedValueOnce({ ok: true, value: profile({ status: 'APPROVED', internalNotes: 'Newer notes' }) });
+    setStatus.mockReturnValue(oldStatus.promise);
+    const view = renderPanel({ onStatusUpdated });
+    await screen.findByLabelText('Name');
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    const props = {
+      eventId: 'event_1', profileId: 'profile_1', timeZone: 'America/New_York',
+      interests: [{ id: 'check-in', label: 'Check-in and registration', enabled: true }],
+      benefits: [], onClose: () => undefined, onStatusUpdated,
+    };
+    view.rerender(createElement(VolunteerProfilePanel, {
+      ...props,
+      ...(switchBy === 'profile' ? { profileId: 'profile_2' } : { eventId: 'event_2' }),
+    }));
+    await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Other request'));
+    view.rerender(createElement(VolunteerProfilePanel, props));
+    await waitFor(() => expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Newer notes'));
+    await act(async () => {
+      oldStatus.resolve({ ok: true, value: profile({ status: 'CONTACTED', internalNotes: 'Old notes' }) });
+      await oldStatus.promise;
+    });
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Newer notes');
+    expect((screen.getByLabelText('Profile status') as HTMLSelectElement).value).toBe('APPROVED');
+    expect(screen.queryByText('Status updated.')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Save profile' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(onStatusUpdated).not.toHaveBeenCalled();
+  });
+
+  it('flushes a same-profile status response and adopts fresh benefit grants without replacing drafts', async () => {
+    const result = deferred<{ ok: true; value: OrganizerVolunteerProfile }>();
+    const onStatusUpdated = vi.fn();
+    getProfile.mockResolvedValue({ ok: true, value: profile() });
+    setStatus.mockReturnValue(result.promise);
+    renderPanel({ onStatusUpdated });
+    await screen.findByLabelText('Name');
+    expect(screen.getByText('Pending')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mark fulfilled' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Local notes' } });
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+
+    await act(async () => {
+      result.resolve({
+        ok: true,
+        value: profile({
+          status: 'CONTACTED',
+          internalNotes: 'Server notes',
+          grants: [{
+            ...profile().grants[0],
+            status: 'FULFILLED',
+            fulfilledAt: '2027-06-02T18:30:00.000Z',
+            fulfilledById: 'organizer_2',
+          }],
+        }),
+      });
+      await result.promise;
+    });
+
+    expect(screen.getByText('Status updated.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save profile' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Local notes');
+    expect(onStatusUpdated).toHaveBeenCalledExactlyOnceWith({
+      id: 'profile_1',
+      eventId: 'event_1',
+      status: 'CONTACTED',
+      statusUpdatedAt: '2027-06-01T15:00:00.000Z',
+      statusUpdatedById: 'organizer_1',
+      updatedAt: '2027-06-01T00:00:00.000Z',
+    });
+    expect(screen.queryByText('Pending')).toBeNull();
+    expect(screen.getByText('Fulfilled at 6/2/2027, 2:30:00 PM EDT by organizer_2')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mark fulfilled' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Reset to pending' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(updateProfile).not.toHaveBeenCalled();
+    expect(setBenefit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { retire: true, serverRemoved: false },
+    { retire: false, serverRemoved: false },
+    { retire: true, serverRemoved: true },
+  ])('preserves persisted interests after unchecking and configuration refresh: %j', async ({ retire, serverRemoved }) => {
+    const configured = [
+      { id: 'check-in', label: 'Check-in and registration', enabled: true },
+      { id: 'stage', label: 'Stage support', enabled: true },
+    ];
+    getProfile.mockResolvedValue({ ok: true, value: profile({ interests: ['check-in', 'stage'] }) });
+    updateProfile.mockResolvedValue({ ok: true, value: profile({ interests: ['stage'] }) });
+    setStatus.mockResolvedValue({ ok: true, value: profile({ interests: ['stage'], status: 'CONTACTED' }) });
+    const view = renderPanel({ interests: configured });
+    await screen.findByLabelText('Name');
+    fireEvent.click(screen.getByLabelText('Check-in and registration'));
+    expect((screen.getByLabelText('Check-in and registration') as HTMLInputElement).checked).toBe(false);
+    if (serverRemoved) {
+      fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+      await screen.findByText('Status updated.');
+    }
+    view.rerender(createElement(VolunteerProfilePanel, {
+      eventId: 'event_1',
+      profileId: 'profile_1',
+      timeZone: 'America/New_York',
+      interests: retire ? configured.slice(1) : configured,
+      benefits: [],
+      onClose: () => undefined,
+    }));
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Updated notes' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    await screen.findByText('Profile saved.');
+    expect(updateProfile).toHaveBeenCalledExactlyOnceWith('event_1', 'profile_1', {
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      phone: null,
+      availability: 'Mornings',
+      skills: 'Desk',
+      otherHelp: '',
+      internalNotes: 'Updated notes',
+      ...(!retire || serverRemoved ? { interests: ['stage'] } : {}),
+    });
+    expect((screen.getByLabelText('Stage support') as HTMLInputElement).checked).toBe(true);
+    expect(getProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits a retired draft-only interest for validation instead of silently omitting it', async () => {
+    const configured = [
+      { id: 'check-in', label: 'Check-in and registration', enabled: true },
+      { id: 'stage', label: 'Stage support', enabled: true },
+    ];
+    getProfile.mockResolvedValue({ ok: true, value: profile({ interests: ['stage'] }) });
+    updateProfile.mockResolvedValue({ ok: false, code: 'interest_invalid', message: 'Choose a configured interest.' });
+    const view = renderPanel({ interests: configured });
+    await screen.findByLabelText('Name');
+    fireEvent.click(screen.getByLabelText('Check-in and registration'));
+    view.rerender(createElement(VolunteerProfilePanel, {
+      eventId: 'event_1', profileId: 'profile_1', timeZone: 'America/New_York',
+      interests: configured.slice(1), benefits: [], onClose: () => undefined,
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    const alert = await screen.findByRole('alert');
+    expect(updateProfile).toHaveBeenCalledExactlyOnceWith('event_1', 'profile_1', {
+      name: 'Ada Lovelace', email: 'ada@example.com', phone: null,
+      availability: 'Mornings', skills: 'Desk', otherHelp: '', internalNotes: 'Radio',
+      interests: ['stage', 'check-in'],
+    });
+    expect(alert.textContent).toBe('Choose a configured interest.');
+    expect(document.activeElement).toBe(alert.parentElement);
+    expect(document.body.textContent).not.toContain('Saving keeps those interests unchanged.');
+    expect(screen.queryByText('Profile saved.')).toBeNull();
   });
 
   it('preserves drafts and last status metadata across safe failure, rejection, and retry', async () => {
