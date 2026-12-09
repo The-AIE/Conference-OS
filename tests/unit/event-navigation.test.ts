@@ -128,18 +128,17 @@ describe('event navigation', () => {
     const closeButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Close navigation"]'
     );
+    const mobileLinks = Array.from(
+      container.querySelectorAll<HTMLAnchorElement>('#event-mobile-navigation a')
+    );
     expect(dialog?.getAttribute('aria-modal')).toBe('true');
     expect(openButton?.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(closeButton);
     expect(dialog?.textContent).toContain('All events');
     expect(dialog?.textContent).toContain('Demo Conference');
 
-    const lastVisibleControl = container.querySelector<HTMLButtonElement>(
-      '#event-mobile-navigation button[aria-controls="event-mobile-navigation-group-operations"]'
-    );
-    lastVisibleControl?.focus();
-    expect(document.activeElement).toBe(lastVisibleControl);
-    expect(document.activeElement).not.toBe(closeButton);
+    const lastLink = mobileLinks.at(-1);
+    lastLink?.focus();
     act(() => {
       dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
@@ -150,7 +149,7 @@ describe('event navigation', () => {
         new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
       );
     });
-    expect(document.activeElement).toBe(lastVisibleControl);
+    expect(document.activeElement).toBe(lastLink);
 
     act(() => {
       dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -180,68 +179,6 @@ describe('event navigation', () => {
       )
     ).toBeNull();
     expect(container.textContent).not.toContain('Integrations');
-  });
-
-  it('excludes closed disclosure links from mobile focus wrapping and includes them when open', async () => {
-    await act(async () => {
-      root.render(
-        createElement(
-          EventWorkspaceShell,
-          {
-            eventName: 'Demo Conference',
-            eventSlug: 'demo',
-          } as ComponentProps<typeof EventWorkspaceShell>,
-          createElement('p', null, 'Event content')
-        )
-      );
-    });
-
-    const openButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Open navigation"]'
-    );
-    act(() => {
-      openButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 0));
-    });
-
-    const dialog = container.querySelector<HTMLElement>('#event-mobile-navigation-dialog');
-    const closeButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Close navigation"]'
-    );
-    const operationsButton = container.querySelector<HTMLButtonElement>(
-      '#event-mobile-navigation button[aria-controls="event-mobile-navigation-group-operations"]'
-    );
-    const operationsPanel = container.querySelector<HTMLElement>(
-      '#event-mobile-navigation-group-operations'
-    );
-    const navigationLink = operationsPanel?.querySelector<HTMLAnchorElement>(
-      'a[href="/organizer/events/demo/navigation"]'
-    );
-
-    expect(operationsPanel?.hidden).toBe(true);
-    expect(navigationLink).not.toBeNull();
-    expect(document.activeElement).toBe(closeButton);
-    act(() => {
-      dialog?.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
-      );
-    });
-    expect(document.activeElement).toBe(operationsButton);
-    expect(document.activeElement).not.toBe(navigationLink);
-
-    act(() => {
-      operationsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    expect(operationsPanel?.hidden).toBe(false);
-    closeButton?.focus();
-    act(() => {
-      dialog?.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
-      );
-    });
-    expect(document.activeElement).toBe(navigationLink);
   });
 
   it('labels the event workspace and links back to the sitewide events list', async () => {

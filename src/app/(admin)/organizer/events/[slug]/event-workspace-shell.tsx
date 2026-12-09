@@ -279,7 +279,7 @@ export default function EventWorkspaceShell({
       mobileDrawerRef.current?.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
       ) ?? []
-    ).filter((element) => !element.closest('[hidden]'));
+    );
     const currentIndex = focusableElements.indexOf(document.activeElement as HTMLElement);
     const targetIndex = getFocusWrapTarget(currentIndex, focusableElements.length, event.shiftKey);
 
