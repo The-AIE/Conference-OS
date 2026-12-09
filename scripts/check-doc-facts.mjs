@@ -201,7 +201,7 @@ export function isExempt(line) {
 }
 
 const HISTORICAL_MARKERS = ['historical', 'Historical', 'superseded', 'Superseded'];
-const CLAIM_BOUNDARIES = /[.!?;]+(?=(?:(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*\([^\r\n)]*\)(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*|(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*)(?:\s|$))|,(?=\s+(?:and|but)\b)|\bbut\b(?=\s)|\|+|\r?\n(?=[^\S\r\n]*\r?\n|[^\S\r\n]*(?:(?:#{1,6}|[-+*]|\d+[.)]|>)\s|(?:`{3,}|~{3,})))/gi;
+const CLAIM_BOUNDARIES = /[.!?;](?=(?:(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*\([^\r\n)]*\)(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*|(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*)(?:\s|$))|,(?=\s+(?:and|but)\b)|\bbut\b(?=\s)|\|+|\r?\n(?=[^\S\r\n]*\r?\n|[^\S\r\n]*(?:(?:#{1,6}|[-+*]|\d+[.)]|>)\s|(?:`{3,}|~{3,})))/gi;
 
 function masksHistoricalClaim(claim) {
   return HISTORICAL_MARKERS.some((marker) => claim.includes(marker));
