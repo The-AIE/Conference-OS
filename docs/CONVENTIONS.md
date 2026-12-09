@@ -138,8 +138,8 @@ This is the repo's best-held convention. It is now enforced, not just observed:
 
 ## 6. File size & structure
 
-- **One exported React component per file.** Sibling sub-components live in `./components/`. Lint: `max-lines` 600 (warn) for `.tsx`.
-- **`actions.ts` splits by domain at 800 lines** (warn). Pattern: `actions/tickets.ts`, `actions/branding.ts`, … re-exported from `actions.ts` so import sites don't churn.
+- **One exported React component per file.** Sibling sub-components live in `./components/`.
+- **Source files under `src/` cap at 600 non-blank, non-comment lines.** ESLint enforces the cap as an error across supported JavaScript and TypeScript source extensions. The 87 existing over-limit files are grandfathered at the exact effective-line counts in `scripts/source-line-cap.baseline.json`; the baseline ratchet forbids new entries or higher counts, and each entry must be lowered when its file shrinks or removed when its file reaches 600 effective lines or fewer. Split approaching modules by responsibility instead of adding a baseline entry, following [`CONTRIBUTING.md`'s “Source file size” guidance](../CONTRIBUTING.md#source-file-size). For `actions.ts`, use domain modules such as `actions/tickets.ts` and `actions/branding.ts`, then re-export from `actions.ts` so import sites don't churn.
 - **`src/lib` foldering rule:** a concern with ≥3 files becomes a directory with an `index.ts`. Suffix meanings, used consistently: `-core` = pure logic, no I/O; `-server` = server-only (imports `server-only`); `-pure` = deterministic, no Date/env access.
 - Don't create a new top-level flat file in `src/lib` for a concern that already has a directory.
 
@@ -193,7 +193,7 @@ Additions to `eslint.config.mjs`, in order:
 3. `no-console` (`warn` → `error` after the Batch B sweep), exempting `logger.ts`/`client-errors.ts`.
 4. `no-restricted-imports` — server-only modules from `'use client'` files (§5).
 5. `no-restricted-syntax` — raw `NextResponse.json({ error … })` in `route.ts` (§1.2); inline money math (§3); bare-id `findUnique` in actions (§2).
-6. `max-lines` warns per §6.
+6. `max-lines` errors above 600 effective lines across `src/**`, with exact-count grandfather baselines and a no-growth ratchet per §6.
 7. Remove unused `eslint-disable` directives; keep `reportUnusedDisableDirectives` on.
 
 Rule of thumb: a convention that isn't lint-enforced or drift-tested doesn't exist. Every section above names its enforcement.
@@ -212,6 +212,6 @@ Each batch = one worktree-isolated branch, disjoint file scope, independent revi
 
 **Batch D — money & webhook tests** (§3, §8): `applyDiscountCents` + migrate all six call sites; codemod ~25 inline money-math sites; table-driven discount test incl. half-cent boundaries; three negative signature tests each for Stripe and Twilio; `unit_amount` assertions + discounted fixture; extend `api-surface.test.ts` per §8.4. The shared HMAC helper is written here but reviewed as crypto (single reviewer, single PR).
 
-**Batch E — file splits & naming** (§6, §9): split `sponsorship-manager.tsx` (one file per tab), `event-landing-sections.tsx`, `virtual-manager.tsx`, `mcp-server.ts` (registry → `mcp-tools/`), and the four ≥1,200-line `actions.ts` by domain; Prettier config; rename 2 PascalCase files; `max-lines` warns on. *Purely positional refactors — no behavior change; criteria: identical exports, suite green.*
+**Batch E — file splits & naming** (§6, §9): split `sponsorship-manager.tsx` (one file per tab), `event-landing-sections.tsx`, `virtual-manager.tsx`, `mcp-server.ts` (registry → `mcp-tools/`), and the four ≥1,200-line `actions.ts` by domain; Prettier config; rename 2 PascalCase files; enforce the error-level 600-effective-line cap across `src/**`, with existing over-limit files held to exact baseline counts that may not grow. *Purely positional refactors — no behavior change; criteria: identical exports, suite green.*
 
 **Not in any batch (judgment-tier, separate planning):** refund/chargeback lifecycle; auth-family consolidation; default-deny middleware flip; tenant-scoping primitive; the 21 IDOR todos; `tests/integration` with real Postgres; dead-letter/alerting for the two throw-forever Stripe branches; product calls on `listApiKeys`/`revokeApiKey`/`listMessageReports` (unfinished features, not dead code); the server-action boundary design — one decision covering both `requireEventForAction(slug, select)` (kills the 139 hand-copied `'Event not found'` guards) and whether the 60 hand-validated `actions.ts` files get zod schemas at the action edge. These two are the same architectural call; deciding them separately would churn the same 64 files twice.

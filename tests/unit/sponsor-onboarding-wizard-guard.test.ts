@@ -8,11 +8,16 @@
  * requirePageActor before loadOnboardingWizard or any sponsor write.
  * An unsigned caller is refused with the existing sign-in result.
  */
+import { Prisma } from "@prisma/client";
+import { revalidatePath } from "next/cache";
 import type * as OnboardingModule from "@/lib/partner-onboarding-server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  log: vi.fn(),
   inTransaction: false,
+  attempts: 0,
+  commitFailures: 0,
   requirePageActor: vi.fn(),
   loadOnboardingWizard: vi.fn(),
   saveWizardStep: vi.fn(),
@@ -23,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   deleteOrgPartnerContact: vi.fn(),
   recordActivity: vi.fn(),
 }));
+
+vi.mock("@/lib/logger", () => ({ createLogger: () => ({ warn: mocks.log, error: mocks.log }) }));
 
 vi.mock("@/lib/auth", () => ({
   requirePageActor: mocks.requirePageActor,
@@ -52,7 +59,12 @@ vi.mock("@/lib/db", () => {
   return { prisma: { $transaction: async (run: (db: typeof tx) => unknown, options: unknown) => {
     expect(options).toEqual({ isolationLevel: "Serializable" });
     mocks.inTransaction = true;
-    try { return await run(tx); } finally { mocks.inTransaction = false; }
+    try {
+      mocks.attempts++;
+      const result = await run(tx);
+      if (mocks.commitFailures-- > 0) throw new Prisma.PrismaClientKnownRequestError("private conflict detail", { code: "P2034", clientVersion: "test" });
+      return result;
+    } finally { mocks.inTransaction = false; }
   } } };
 });
 
@@ -302,4 +314,46 @@ it("wizard writes run inside a serializable authorization transaction", async ()
   mocks.loadOnboardingWizard.mockResolvedValue(bound());
   mocks.sponsorUpdate.mockImplementation(async () => { expect(mocks.inTransaction).toBe(true); });
   expect(await saveOnboardingProfileAction(INVITE, { companyName: "Northstar", website: "", description: "" })).toEqual({ success: true });
+});
+
+
+describe("onboarding commit retries (#429)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.attempts = 0;
+    mocks.commitFailures = 1;
+    mocks.requirePageActor.mockResolvedValue({ id: "user_1", email: "ada@example.com", role: "sponsor" });
+    mocks.loadOnboardingWizard.mockImplementation(async () => bound());
+    mocks.saveWizardStep.mockReset();
+    mocks.addOrgPartnerContact.mockResolvedValue({ warning: null });
+    mocks.updateOrgPartnerContact.mockResolvedValue({ warning: null });
+    vi.mocked(revalidatePath).mockImplementation(() => { expect(mocks.inTransaction).toBe(false); });
+  });
+  it.each(actions)("$name invalidates each path only once after retried commit", async ({ name, call }) => {
+    expect(await call()).toMatchObject({ success: true });
+    expect(mocks.attempts).toBe(2);
+    expect(vi.mocked(revalidatePath).mock.calls).toEqual(name === "completeOnboardingAction"
+      ? [[`/sponsor/onboarding/${INVITE}`], ["/sponsor"]] : [[`/sponsor/onboarding/${INVITE}`]]);
+  });
+  it.each(actions)("$name returns its fixed unavailable error after three conflicts", async ({ call }) => {
+    mocks.commitFailures = 3;
+    expect(await call()).toEqual({ success: false, error: "This onboarding session is unavailable." });
+    expect(mocks.attempts).toBe(3);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+
+it('completion activity failure emits only a safe classification after rollback', async () => {
+  vi.clearAllMocks();
+  mocks.commitFailures = 0;
+  mocks.requirePageActor.mockResolvedValue({ id: 'user_1', email: 'ada@example.com', role: 'sponsor' });
+  mocks.loadOnboardingWizard.mockResolvedValue(bound());
+  const error = new Error('SENTINEL_PRIVATE_DATABASE ada@example.com inv_1');
+  error.name = 'subject-controlled-name';
+  mocks.recordActivity.mockRejectedValueOnce(error);
+  expect(await completeOnboardingAction(INVITE)).toEqual({ success: false, error: 'This onboarding session is unavailable.' });
+  expect(mocks.inTransaction).toBe(false);
+  expect(mocks.log.mock.calls).toEqual([['Onboarding action failed', { errorClass: 'Error' }]]);
+  expect(revalidatePath).not.toHaveBeenCalled();
 });

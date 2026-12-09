@@ -12,6 +12,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
@@ -724,7 +725,7 @@ export async function purchaseAddOn(
   addOnId: string,
 ) {
   requireEventId(eventId);
-  const purchase = await prisma.$transaction(async (tx) => {
+  const purchase = await withSerializableRetry(async (tx) => {
     const [addOn, eventSponsor] = await Promise.all([
       tx.sponsorAddOn.findFirst({ where: { id: addOnId, eventId } }),
       tx.eventSponsor.findFirst({
@@ -741,7 +742,7 @@ export async function purchaseAddOn(
       throw new Error(`${addOn.name} is sold out.`);
     }
     return tx.eventSponsorAddOn.create({ data: { eventSponsorId, addOnId } });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  });
 
   // Refresh fulfillment checklist so add-on-granted benefits appear immediately.
   // Do not fail the purchase if checklist materialization errors — the claim
@@ -923,7 +924,7 @@ function boothIsClaimable(booth: { status: string; heldUntil: Date | null; event
  */
 export async function holdBooth(eventId: string, eventSponsorId: string, boothId: string) {
   requireEventId(eventId);
-  return prisma.$transaction(async (tx) => {
+  return withSerializableRetry(async (tx) => {
     const es = await tx.eventSponsor.findFirst({
       where: { id: eventSponsorId, eventId },
       include: { tier: true },
@@ -976,7 +977,7 @@ export async function holdBooth(eventId: string, eventSponsorId: string, boothId
       throw new Error(`Booth ${booth.boothNumber} was just taken. Pick another.`);
     }
     return tx.boothSpace.findFirstOrThrow({ where: { id: boothId, eventId } });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  });
 }
 
 /** Confirm the held booth → ASSIGNED, and denormalize onto EventSponsor. */
@@ -1166,7 +1167,7 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
     ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
     : undefined;
   const data = parsed.success ? parsed.data : sponsorSignupSchemaForEvent(event).parse(input);
-  return prisma.$transaction(async (tx) => {
+  return withSerializableRetry(async (tx) => {
     const tier = await tx.sponsorTier.findUnique({ where: { id: data.tierId } });
     if (!tier) throw new Error("Sponsorship level not found.");
     // Throws before any sponsor insert. Global catalog tiers (eventId null)
@@ -1208,7 +1209,7 @@ export async function addSponsorToEvent(eventId: string, input: z.infer<typeof s
       data: { eventId, sponsorId: sponsor.id, tierId: tier.id },
       include: { sponsor: true, tier: true },
     });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  });
 }
 
 export async function setSponsorPaid(eventId: string, eventSponsorId: string, paid: boolean) {
@@ -1388,8 +1389,6 @@ export async function allocateCompTickets(
     select: {
       id: true,
       eventId: true,
-      customBenefits: true,
-      tier: { select: { ticketsIncluded: true } },
       event: { select: { id: true, slug: true } },
     },
   });
@@ -1402,15 +1401,20 @@ export async function allocateCompTickets(
   if (!ticketType) throw new Error("Ticket type not found for this event.");
 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
-  const seats = await prisma.$transaction(
+  const seats = await withSerializableRetry(
     async (tx) => {
+      const current = await tx.eventSponsor.findFirst({
+        where: { id: es.id, eventId: data.eventId },
+        select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
+      });
+      if (!current) throw new Error("Sponsorship not found for this event.");
       const existing = await tx.sponsorCompTicket.findMany({
         where: { eventSponsorId: es.id },
         select: { status: true },
       });
       const allotment = resolveCompAllotment({
-        tierTicketsIncluded: es.tier.ticketsIncluded,
-        customBenefits: es.customBenefits,
+        tierTicketsIncluded: current.tier.ticketsIncluded,
+        customBenefits: current.customBenefits,
       });
       const usage = computeCompAllotmentUsage(allotment, existing);
       if (!usage.canAllocate(data.count)) {
@@ -1451,8 +1455,7 @@ export async function allocateCompTickets(
         });
       }
       return created;
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+    }
   );
 
   const usage = await getCompTicketUsage(es.id);
