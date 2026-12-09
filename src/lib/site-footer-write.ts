@@ -11,6 +11,7 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache';
 import type { NavPlacement, Prisma } from '@prisma/client';
+import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import { prisma } from '@/lib/db';
 import { DEFAULT_SITE_FOOTER_LEGAL_LINKS } from '@/lib/nav-items';
 import { validateNavHref } from '@/lib/nav-href-validate';
@@ -25,7 +26,6 @@ const ORG_ROOT_BRANDING_CACHE_TAG = 'organization-favicon';
 /** Same cap the navigation editor enforces on every NavItem label. */
 export const NAV_LABEL_MAX_LENGTH = 60;
 
-const SERIALIZATION_FAILURE_CODE = 'P2034';
 
 export interface FooterMaterializeItem {
   tempId: string;
@@ -134,14 +134,6 @@ class SiteFooterWriteError extends Error {
   }
 }
 
-function isSerializationFailure(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === SERIALIZATION_FAILURE_CODE
-  );
-}
 
 function byOrderThenId(a: FooterRow, b: FooterRow): number {
   return a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -679,7 +671,7 @@ export async function commitSiteFooterReplacement(
 
   const touchesOrg = value.blurb !== undefined || value.regionLine !== undefined;
   try {
-    const footer = await prisma.$transaction(
+    const footer = await withSerializableRetry(
       async (tx) => {
         const before = await readEffectiveSiteFooter(tx);
         const org = await tx.organization.findFirst({
@@ -712,8 +704,7 @@ export async function commitSiteFooterReplacement(
         const after = await readEffectiveSiteFooter(tx);
         if (options?.audit) await options.audit(tx, { before, after });
         return after;
-      },
-      { isolationLevel: 'Serializable' }
+      }
     );
     revalidateSiteFooterPaths();
     if (touchesOrg) invalidateOrgRootBranding();
@@ -722,7 +713,7 @@ export async function commitSiteFooterReplacement(
     if (error instanceof SiteFooterWriteError) {
       return { ok: false, error: error.message };
     }
-    if (isSerializationFailure(error)) {
+    if (isPrismaSerializationConflict(error)) {
       return {
         ok: false,
         error: 'Someone else just changed this navigation — please retry.',

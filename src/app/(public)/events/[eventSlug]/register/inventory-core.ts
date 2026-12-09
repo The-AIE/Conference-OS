@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { retrySerializationConflict, isDriverSerializationConflict } from '@/lib/serializable-retry-policy';
 import { Prisma, type Registration } from '@prisma/client';
 import {
   inSaleWindow,
@@ -17,7 +18,6 @@ export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 const CHECKOUT_MINIMUM_LIFETIME_MS = 32 * 60 * 1000;
 const CHECKOUT_EXPIRY_BUCKET_MS = 5 * 60 * 1000;
 const WEBHOOK_GRACE_MS = 10 * 60 * 1000;
-const MAX_SERIALIZATION_ATTEMPTS = 4;
 
 export const INVENTORY_SOLD_STATUSES = [
   'GROUP_RESERVED',
@@ -139,70 +139,9 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   return result.count;
 }
 
-function serializationCandidate(error: object): {
-  code?: unknown;
-  message?: unknown;
-  name?: unknown;
-  cause?: unknown;
-  kind?: unknown;
-} {
-  return error as {
-    code?: unknown;
-    message?: unknown;
-    name?: unknown;
-    cause?: unknown;
-    kind?: unknown;
-  };
-}
-
-/**
- * Retry serializable inventory conflicts and deadlocks so the losing transaction rechecks capacity
- * instead of surfacing a driver error. Recognize PostgreSQL 40001/40P01 through Prisma 7
- * DriverAdapterError TransactionWriteConflict or wrapped P2034, bound retries by
- * MAX_SERIALIZATION_ATTEMPTS, and exclude unrelated errors.
- */
+/** Inventory also recognizes PostgreSQL and Prisma adapter conflict causes. */
 export function isInventorySerializationFailure(error: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  for (
-    let depth = 0;
-    depth < 4 && current && typeof current === 'object' && !seen.has(current);
-    depth += 1
-  ) {
-    seen.add(current);
-    if (
-      current instanceof Prisma.PrismaClientKnownRequestError &&
-      current.code === 'P2034'
-    ) {
-      return true;
-    }
-    const candidate = serializationCandidate(current);
-    if (
-      candidate.code === 'P2034' ||
-      candidate.code === '40001' ||
-      candidate.code === '40P01'
-    ) {
-      return true;
-    }
-    if (candidate.kind === 'TransactionWriteConflict') return true;
-    if (
-      candidate.name === 'DriverAdapterError' &&
-      candidate.message === 'TransactionWriteConflict'
-    ) {
-      return true;
-    }
-    if (typeof candidate.message === 'string') {
-      if (candidate.message.includes('could not serialize access')) return true;
-      if (
-        candidate.message ===
-        'Transaction failed due to a write conflict or a deadlock. Please retry your transaction'
-      ) {
-        return true;
-      }
-    }
-    current = candidate.cause;
-  }
-  return false;
+  return isDriverSerializationConflict(error);
 }
 
 interface InventoryTransactionRunner {
@@ -220,25 +159,11 @@ export async function runInventoryTransactionWithClient<T>(
   client: InventoryTransactionRunner,
   operation: (tx: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  for (let attempt = 1; attempt <= MAX_SERIALIZATION_ATTEMPTS; attempt += 1) {
-    try {
-      return await client.$transaction(operation, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        maxWait: 5_000,
-        timeout: 10_000,
-      });
-    } catch (error) {
-      if (
-        !isInventorySerializationFailure(error) ||
-        attempt === MAX_SERIALIZATION_ATTEMPTS
-      ) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
-    }
-  }
-
-  throw new Error('Inventory transaction retry loop exited unexpectedly');
+  return retrySerializationConflict(() => client.$transaction(operation, {
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    maxWait: 5_000,
+    timeout: 10_000,
+  }), isInventorySerializationFailure, 4);
 }
 
 export interface CreateRegistrationWithInventoryInput {

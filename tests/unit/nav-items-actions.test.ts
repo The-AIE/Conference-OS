@@ -16,6 +16,7 @@
  * interactive transactions work.
  */
 
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -583,8 +584,8 @@ describe('upsertNavItem — update: narrowed to label/href/external/visible', ()
 
 describe('upsertNavItem — serialization conflict', () => {
   it('surfaces a friendly retry message on a Prisma P2034 conflict', async () => {
-    mocks.transaction.mockRejectedValueOnce(
-      Object.assign(new Error('conflict'), { code: 'P2034' })
+    mocks.transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: 'test' })
     );
     const result = await upsertNavItem({
       scope: 'SITE',
@@ -834,8 +835,8 @@ describe('moveNavItem', () => {
   });
 
   it('surfaces a friendly retry message on a serialization conflict (Prisma P2034)', async () => {
-    mocks.transaction.mockRejectedValueOnce(
-      Object.assign(new Error('conflict'), { code: 'P2034' })
+    mocks.transaction.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('conflict', { code: 'P2034', clientVersion: 'test' })
     );
     const result = await moveNavItem('b', 'up');
     expect(result.ok).toBe(false);

@@ -1026,7 +1026,34 @@ async function spawnChecked(
 export function createDefaultChildProcessRunner(
   executor: typeof execFile = execFile,
 ): ChildProcessRunner {
-  return (input) => new Promise((resolve) => {
+  return async (input) => (await executeChildProcess(executor, input)).result;
+}
+
+export function createSetsidPostgresRunner(
+  executor: typeof execFile = execFile,
+): ChildProcessRunner {
+  return async (input) => {
+    if (!input.command.endsWith("/pg_ctl") || !input.args.includes("start")) {
+      return (await executeChildProcess(executor, input)).result;
+    }
+
+    const grouped = await executeChildProcess(executor, {
+      ...input,
+      command: "setsid",
+      args: [input.command, ...input.args],
+    });
+    if (grouped.spawnErrorCode === "ENOENT") {
+      return (await executeChildProcess(executor, input)).result;
+    }
+    return grouped.result;
+  };
+}
+
+function executeChildProcess(
+  executor: typeof execFile,
+  input: ChildProcessRequest,
+): Promise<{ result: ChildProcessResult; spawnErrorCode?: string }> {
+  return new Promise((resolve) => {
     executor(
       input.command,
       input.args,
@@ -1041,10 +1068,13 @@ export function createDefaultChildProcessRunner(
       (error, stdout, stderr) => {
         const timedOut = Boolean(error && error.killed);
         resolve({
-          code: exitCode(error),
-          stdout: typeof stdout === "string" ? stdout : "",
-          stderr: typeof stderr === "string" ? stderr : "",
-          timedOut,
+          result: {
+            code: exitCode(error),
+            stdout: typeof stdout === "string" ? stdout : "",
+            stderr: typeof stderr === "string" ? stderr : "",
+            timedOut,
+          },
+          ...(typeof error?.code === "string" ? { spawnErrorCode: error.code } : {}),
         });
       },
     );

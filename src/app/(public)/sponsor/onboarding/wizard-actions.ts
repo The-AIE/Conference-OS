@@ -8,7 +8,8 @@ import { revalidatePath } from "next/cache";
 import { requirePageActor } from "@/lib/auth";
 import type { IdentityActor } from "@/lib/identity/types";
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/db";
+import { createLogger } from "@/lib/logger";
+import { isPrismaSerializationConflict, withSerializableRetry } from "@/lib/prisma-retry";
 import {
   addOrgPartnerContact,
   deleteOrgPartnerContact,
@@ -26,19 +27,31 @@ import { requireBoundInvite, saveWizardStep } from "@/lib/partner-onboarding-ser
 
 type ActionResult = { success: boolean; error?: string; warning?: string | null };
 
+const log = createLogger("sponsor-onboarding");
+
 const SIGN_IN_ERROR = "Sign in to continue onboarding.";
 
 async function boundAction(
   inviteId: string,
   actor: IdentityActor,
-  run: (access: Extract<Awaited<ReturnType<typeof requireBoundInvite>>, { ok: true }>, tx: Prisma.TransactionClient) => Promise<ActionResult>
+  run: (access: Extract<Awaited<ReturnType<typeof requireBoundInvite>>, { ok: true }>, tx: Prisma.TransactionClient) => Promise<ActionResult>,
+  complete = false,
 ): Promise<ActionResult> {
   try {
-    return await prisma.$transaction(async (tx) => {
+    const result = await withSerializableRetry(async (tx) => {
       const access = await requireBoundInvite(inviteId, actor, tx);
       return access.ok ? run(access, tx) : { success: false, error: access.error };
-    }, { isolationLevel: "Serializable" });
-  } catch {
+    });
+    if (result.success) {
+      revalidatePath(`/sponsor/onboarding/${inviteId}`);
+      if (complete) revalidatePath("/sponsor");
+    }
+    return result;
+  } catch (error) {
+    // Error names and messages can contain subject data; log only fixed classifications.
+    log.warn("Onboarding action failed", {
+      errorClass: isPrismaSerializationConflict(error) ? "SerializationConflict" : error instanceof Error ? "Error" : "Unknown",
+    });
     // Fail closed on a concurrent revocation or database failure.
     return { success: false, error: "This onboarding session is unavailable." };
   }
@@ -78,7 +91,6 @@ export async function saveOnboardingProfileAction(
       },
     });
     await saveWizardStep(inviteId, "contacts", tx);
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true };
   });
 }
@@ -94,7 +106,6 @@ export async function addOnboardingContactAction(
       { kind: "sponsor", id: access.invite.sponsorId },
       input, tx
     );
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true, warning: result.warning };
   });
 }
@@ -112,7 +123,6 @@ export async function updateOnboardingContactAction(
       contactId,
       input, tx
     );
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true, warning: result.warning };
   });
 }
@@ -128,7 +138,6 @@ export async function deleteOnboardingContactAction(
       { kind: "sponsor", id: access.invite.sponsorId },
       contactId, tx
     );
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true };
   });
 }
@@ -164,7 +173,6 @@ export async function saveOnboardingLogoAction(
       });
     }
     await saveWizardStep(inviteId, "review", tx);
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true };
   });
 }
@@ -181,7 +189,6 @@ export async function advanceOnboardingStepAction(
     }
     const next = nextWizardStep(from);
     await saveWizardStep(inviteId, next, tx);
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
     return { success: true };
   });
 }
@@ -199,10 +206,8 @@ export async function completeOnboardingAction(inviteId: string): Promise<Action
         subject: { kind: "sponsor", id: access.invite.sponsorId },
         actorType: "HUMAN",
         actorId: access.user.id,
-      }, tx);
+      }, tx, { transactional: true });
     }
-    revalidatePath(`/sponsor/onboarding/${inviteId}`);
-    revalidatePath("/sponsor");
     return { success: true };
-  });
+  }, true);
 }
