@@ -121,6 +121,98 @@ function localMarkdownTargets(markdown) {
     .filter(Boolean);
 }
 
+function localUpgradeProcedure(markdown) {
+  return markdown.match(
+    /## Upgrade and restore a local install([\s\S]*?)## 3\. Upgrade a self-hosted install/,
+  )?.[1];
+}
+
+function documentedDatabaseTargets(procedure, variableName) {
+  const assignment = new RegExp(
+    `^\\s*${variableName}="([^"]+)"$`,
+    "gm",
+  );
+  return [...procedure.matchAll(assignment)].map(
+    (match) => new URL(match[1]).pathname.slice(1),
+  );
+}
+
+function assertLocalRestoreTargets(procedure) {
+  const restoreTargets = documentedDatabaseTargets(
+    procedure,
+    "LOCAL_RESTORE_LIBPQ_URL",
+  );
+  assert.ok(
+    restoreTargets.length > 0,
+    "the local restore URL variable must be documented",
+  );
+  for (const target of restoreTargets) {
+    assert.equal(
+      target,
+      "conference_os_restore_test",
+      "local pg_restore target must be conference_os_restore_test",
+    );
+  }
+
+  const restoreCommands = procedure
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("pg_restore "));
+  assert.equal(
+    restoreCommands.length,
+    1,
+    "the local procedure must contain exactly one pg_restore command",
+  );
+  const restoreVariable = restoreCommands[0].match(
+    /(?:^|\s)--dbname="\$([A-Z][A-Z0-9_]*)"(?:\s|$)/,
+  )?.[1];
+  assert.equal(
+    restoreVariable,
+    "LOCAL_RESTORE_LIBPQ_URL",
+    "local pg_restore must use its disposable restore URL variable",
+  );
+
+  const maintenanceTargets = documentedDatabaseTargets(
+    procedure,
+    "LOCAL_LIBPQ_URL",
+  );
+  assert.ok(
+    maintenanceTargets.length > 0,
+    "the local maintenance URL variable must be documented",
+  );
+  for (const target of maintenanceTargets) {
+    assert.equal(
+      target,
+      "conference_os_local",
+      "local cleanup maintenance URL must remain conference_os_local",
+    );
+  }
+
+  const cleanupCommands = procedure
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("dropdb "));
+  assert.equal(
+    cleanupCommands.length,
+    1,
+    "the local procedure must contain exactly one dropdb command",
+  );
+  const cleanup = cleanupCommands[0].match(
+    /^dropdb --maintenance-db="\$([A-Z][A-Z0-9_]*)" ([a-z0-9_]+) \|\| exit 1$/,
+  );
+  assert.ok(cleanup, "the local cleanup command must remain fail closed");
+  assert.equal(
+    cleanup[1],
+    "LOCAL_LIBPQ_URL",
+    "local cleanup must use the intended maintenance URL",
+  );
+  assert.equal(
+    cleanup[2],
+    "conference_os_restore_test",
+    "local cleanup target must be conference_os_restore_test",
+  );
+}
+
 test("the user handbook includes every supported role guide", async () => {
   const handbook = await readFile(path.join(userDocsRoot, "README.md"), "utf8");
 
@@ -527,6 +619,49 @@ test("the local rehearsal authenticates from initialization onward", async () =>
     /(?:initdb|createdb|psql|pg_ctl)[^\n]*\$LOCAL_PG_PASSWORD(?:\s|$)/,
     "the local database password must not be exposed in a client argument",
   );
+});
+
+test("the local restore rehearsal targets only the disposable restore database", async () => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+  const procedure = localUpgradeProcedure(guide);
+  assert.ok(procedure, "the local upgrade procedure must exist");
+  assertLocalRestoreTargets(procedure);
+});
+
+test("the local restore rehearsal rejects source database target mutations", async (t) => {
+  const guide = await readFile(
+    path.join(userDocsRoot, "self-hosting.md"),
+    "utf8",
+  );
+  const procedure = localUpgradeProcedure(guide);
+  assert.ok(procedure, "the local upgrade procedure must exist");
+
+  await t.test("pg_restore cannot target the source database", () => {
+    const mutation = procedure.replace(
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_restore_test"',
+      'LOCAL_RESTORE_LIBPQ_URL="postgresql://conference_os@127.0.0.1:55432/conference_os_local"',
+    );
+    assert.notEqual(mutation, procedure, "the restore mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /local pg_restore target must be conference_os_restore_test/,
+    );
+  });
+
+  await t.test("dropdb cannot target the source database", () => {
+    const mutation = procedure.replace(
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_restore_test || exit 1',
+      'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local || exit 1',
+    );
+    assert.notEqual(mutation, procedure, "the cleanup mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /local cleanup target must be conference_os_restore_test/,
+    );
+  });
 });
 
 test("the local upgrade fails closed before database operations", async () => {
