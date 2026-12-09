@@ -7,7 +7,7 @@
 
 import { invokePipelineStageTransition } from "@/lib/crm/pipeline-hooks";
 import { toPipelineStageKey } from "@/lib/crm/registry";
-import type { CrmPipelineStage } from "@prisma/client";
+import type { CrmContactCollision, CrmPipelineStage } from "@prisma/client";
 
 export const CRM_SUBJECT_KINDS = [
   "REGISTRATION",
@@ -172,74 +172,41 @@ export function crmCollisionSourceFingerprint(input: {
 }
 
 /**
- * Fingerprint the reviewed collision snapshot so a refreshed import cannot substitute unreviewed
- * data before approval. This deterministic, non-cryptographic comparison must still match at write
- * time or the decision fails closed and requires a refresh.
+ * Ordered contract for listing, fingerprinting, and atomically claiming a reviewed snapshot.
+ * Add snapshot fields here only: the input type and every consumer derive from this tuple.
+ * Phone and event scope are included because acceptance uses them after claiming the row.
  */
-export type CrmCollisionSnapshotFingerprintInput = {
-  incomingEmail: string;
-  incomingFirstName?: string | null;
-  incomingLastName?: string | null;
-  incomingCompanyName?: string | null;
-  incomingJobTitle?: string | null;
-  /**
-   * Include the phone in compare-and-set because acceptance reads it after claiming the row.
-   * Otherwise a concurrent phone-only refresh could apply data the reviewer never saw.
-   */
-  incomingPhone?: string | null;
-  /**
-   * Include incomingEventId because an upsert can change it without changing sourceFingerprint.
-   * Acceptance uses it for contact links and PARTNER subject derivation, so it must be covered by the
-   * stale-snapshot check.
-   */
-  incomingEventId?: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName?: string | null;
-  existingLastName?: string | null;
-  /** Include source and sourceLabel because both are displayed in the review modal. */
-  source?: string;
-  sourceLabel?: string | null;
-};
+export const CRM_COLLISION_SNAPSHOT_FIELDS = [
+  "incomingEmail",
+  "incomingFirstName",
+  "incomingLastName",
+  "incomingCompanyName",
+  "incomingJobTitle",
+  "incomingPhone",
+  "incomingEventId",
+  "incomingTags",
+  "incomingRoleHints",
+  "existingFirstName",
+  "existingLastName",
+  "source",
+  "sourceLabel",
+] as const satisfies readonly (keyof CrmContactCollision)[];
 
-/** Prisma-compatible projection of every field covered by the reviewed snapshot fingerprint. */
-export const CRM_COLLISION_SNAPSHOT_SELECT = {
-  incomingEmail: true,
-  incomingFirstName: true,
-  incomingLastName: true,
-  incomingCompanyName: true,
-  incomingJobTitle: true,
-  incomingPhone: true,
-  incomingEventId: true,
-  incomingTags: true,
-  incomingRoleHints: true,
-  existingFirstName: true,
-  existingLastName: true,
-  source: true,
-  sourceLabel: true,
-} as const satisfies {
-  [Field in keyof CrmCollisionSnapshotFingerprintInput]-?: true;
-};
+export type CrmCollisionSnapshotFingerprintInput = Pick<
+  CrmContactCollision,
+  (typeof CRM_COLLISION_SNAPSHOT_FIELDS)[number]
+>;
+
+/** Object.fromEntries loses literal keys; the tuple supplies every key exactly once. */
+export const CRM_COLLISION_SNAPSHOT_SELECT = Object.fromEntries(
+  CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, true]),
+) as { [Field in keyof CrmCollisionSnapshotFingerprintInput]: true };
 
 export function crmCollisionSnapshotFingerprint(
   input: CrmCollisionSnapshotFingerprintInput,
 ): string {
-  const parts = [
-    input.incomingEmail,
-    input.incomingFirstName ?? "",
-    input.incomingLastName ?? "",
-    input.incomingCompanyName ?? "",
-    input.incomingJobTitle ?? "",
-    input.incomingPhone ?? "",
-    input.incomingEventId ?? "",
-    [...input.incomingTags].sort().join(","),
-    [...input.incomingRoleHints].sort().join(","),
-    input.existingFirstName ?? "",
-    input.existingLastName ?? "",
-    input.source ?? "",
-    input.sourceLabel ?? "",
-  ];
-  return parts.join("␟");
+  // Preserve scalar/null and array boundaries, including commas and separators in free text.
+  return JSON.stringify(CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => input[field]));
 }
 
 /**

@@ -69,7 +69,9 @@ lawful basis. An imported contact is not marketing consent.
 
 ## Review contact collisions
 
-1. Open **CRM → Review collisions**.
+1. Open **CRM → Review collisions**. The queue shows only collisions for the
+   current event. Accept, Reject, and Skip cannot act on another event’s collision;
+   open that event’s CRM with permission to manage it instead.
 2. Compare the existing subject with incoming name, email, organization, role,
    source, and tags.
 3. Choose **Accept** only when the records represent the same real subject and

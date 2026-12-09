@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import {
   type CrmCollisionSnapshotFingerprintInput,
+  CRM_COLLISION_SNAPSHOT_FIELDS,
   crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
   crmNameCollision,
@@ -576,6 +577,7 @@ type CollisionSnapshotRow = Required<CrmCollisionSnapshotFingerprintInput> & {
 function checkSnapshotFreshness(
   row: CollisionSnapshotRow,
   expectedSnapshotFingerprint: string,
+  eventId?: string,
 ): { ok: true } | { ok: false; error: string } {
   if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
     return {
@@ -590,6 +592,9 @@ function checkSnapshotFreshness(
         "This collision's details changed since you loaded it — refresh and try again.",
     };
   }
+  if (eventId !== undefined && row.incomingEventId !== eventId) {
+    return { ok: false, error: "Collision not found" };
+  }
   return { ok: true };
 }
 
@@ -603,19 +608,10 @@ function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactColli
   return {
     id: row.id,
     status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
-    incomingEmail: row.incomingEmail,
-    incomingFirstName: row.incomingFirstName,
-    incomingLastName: row.incomingLastName,
-    incomingCompanyName: row.incomingCompanyName,
-    incomingJobTitle: row.incomingJobTitle,
-    incomingPhone: row.incomingPhone,
-    incomingEventId: row.incomingEventId,
-    incomingTags: { equals: row.incomingTags },
-    incomingRoleHints: { equals: row.incomingRoleHints },
-    existingFirstName: row.existingFirstName,
-    existingLastName: row.existingLastName,
-    source: row.source,
-    sourceLabel: row.sourceLabel,
+    ...Object.fromEntries(CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
+      const value = row[field];
+      return [field, Array.isArray(value) ? { equals: value } : value];
+    })),
   };
 }
 
@@ -639,6 +635,8 @@ export async function acceptCrmContactCollision(input: {
    * values.
    */
   expectedSnapshotFingerprint: string;
+  /** Route event already authorized by the action; omitted by non-route service callers. */
+  eventId?: string;
 }): Promise<
   | { ok: true; contactId: string; linkStatus: "created" | "existing" }
   | { ok: false; error: string }
@@ -652,7 +650,7 @@ export async function acceptCrmContactCollision(input: {
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
+  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint, input.eventId);
   if (!freshness.ok) return freshness;
 
   const incomingKey = resolveSubjectKindKey({
@@ -737,6 +735,8 @@ export async function rejectCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
   expectedSnapshotFingerprint: string;
+  /** Route event already authorized by the action; omitted by non-route service callers. */
+  eventId?: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const row = await prisma.crmContactCollision.findUnique({
     where: { id: input.collisionId },
@@ -747,7 +747,7 @@ export async function rejectCrmContactCollision(input: {
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
+  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint, input.eventId);
   if (!freshness.ok) return freshness;
 
   const claimed = await prisma.crmContactCollision.updateMany({
@@ -773,6 +773,8 @@ export async function skipCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
   expectedSnapshotFingerprint: string;
+  /** Route event already authorized by the action; omitted by non-route service callers. */
+  eventId?: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const row = await prisma.crmContactCollision.findUnique({
     where: { id: input.collisionId },
@@ -781,7 +783,7 @@ export async function skipCrmContactCollision(input: {
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
+  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint, input.eventId);
   if (!freshness.ok) return freshness;
 
   const claimed = await prisma.crmContactCollision.updateMany({

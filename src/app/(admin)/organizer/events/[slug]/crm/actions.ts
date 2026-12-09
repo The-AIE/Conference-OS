@@ -836,6 +836,7 @@ export async function acceptCrmContactCollisionAction(
       collisionId,
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
+      eventId: event.id,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -882,6 +883,7 @@ export async function rejectCrmContactCollisionAction(
       collisionId,
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
+      eventId: event.id,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -921,6 +923,7 @@ export async function skipCrmContactCollisionAction(
       collisionId,
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
+      eventId: event.id,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -962,9 +965,8 @@ export type CrmCollisionReviewRow = {
 const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
 /**
- * List collisions for the deployment's organization because contacts share one identity across
- * events. Report truncation explicitly so a bounded result cannot make an unresolved backlog appear
- * empty.
+ * Review only collisions belonging to the authorized route event. Report truncation explicitly so
+ * a bounded result cannot make an unresolved backlog appear empty.
  */
 export async function listCrmContactCollisionsAction(
   slug: string,
@@ -983,6 +985,7 @@ export async function listCrmContactCollisionsAction(
     const fetched = await prisma.crmContactCollision.findMany({
       where: {
         organizationId,
+        incomingEventId: event.id,
         status: { in: ['open', 'skipped'] },
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
@@ -1006,8 +1009,21 @@ export async function listCrmContactCollisionsAction(
     return {
       success: true,
       truncated,
-      rows: rows.map((r) => ({
-        ...r,
+      rows: rows.map((r): CrmCollisionReviewRow => ({
+        id: r.id,
+        status: r.status,
+        source: r.source,
+        sourceLabel: r.sourceLabel,
+        incomingEmail: r.incomingEmail,
+        incomingFirstName: r.incomingFirstName,
+        incomingLastName: r.incomingLastName,
+        incomingCompanyName: r.incomingCompanyName,
+        incomingJobTitle: r.incomingJobTitle,
+        incomingPhone: r.incomingPhone,
+        incomingTags: r.incomingTags,
+        incomingRoleHints: r.incomingRoleHints,
+        existingFirstName: r.existingFirstName,
+        existingLastName: r.existingLastName,
         createdAt: r.createdAt.toISOString(),
         snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
       })),

@@ -93,7 +93,9 @@ vi.mock('next/cache', () => ({
 vi.mock('@/lib/db', () => {
   const prismaMock = {
       event: {
-        findUnique: vi.fn(async () => ({ id: 'evt-1', slug: 'example-conf' })),
+        findUnique: vi.fn(async ({ where }: { where: { slug: string } }) => ({
+          id: where.slug === 'other-conf' ? 'evt-2' : 'evt-1', slug: where.slug,
+        })),
       },
       organization: {
         findFirst: vi.fn(async () => ({ id: store.orgId })),
@@ -260,7 +262,7 @@ vi.mock('@/lib/db', () => {
             take,
             select,
           }: {
-            where: { organizationId: string; status: { in: string[] } };
+            where: { organizationId: string; incomingEventId?: string; status: { in: string[] } };
             take: number;
             select: Record<string, boolean>;
           }) =>
@@ -268,6 +270,7 @@ vi.mock('@/lib/db', () => {
               .filter(
                 (row) =>
                   row.organizationId === where.organizationId &&
+                  (where.incomingEventId === undefined || row.incomingEventId === where.incomingEventId) &&
                   where.status.in.includes(row.status),
               )
               .slice(0, take)
@@ -411,7 +414,9 @@ import {
   rejectCrmContactCollision,
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
-import { crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
+import { CRM_COLLISION_SNAPSHOT_FIELDS, CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
+import { prisma } from '@/lib/db';
+import { requireEventPermission } from '@/lib/event-permission';
 import {
   acceptCrmContactCollisionAction,
   listCrmContactCollisionsAction,
@@ -612,6 +617,109 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     ['reject', rejectCrmContactCollisionAction],
     ['skip', skipCrmContactCollisionAction],
   ] as const;
+
+  const snapshotFields = CRM_COLLISION_SNAPSHOT_FIELDS;
+
+  it('selects exactly the ordered contract, with no duplicated or omitted field', () => {
+    expect(Object.keys(CRM_COLLISION_SNAPSHOT_SELECT)).toEqual(snapshotFields);
+    expect(new Set(snapshotFields).size).toBe(snapshotFields.length);
+    expect(Object.values(CRM_COLLISION_SNAPSHOT_SELECT)).toEqual(snapshotFields.map(() => true));
+  });
+
+  it('omits internal fields even when the data layer returns extra columns', async () => {
+    await seedCsvCollision();
+    vi.mocked(prisma.crmContactCollision.findMany).mockResolvedValueOnce(store.collisions as never);
+    const listed = await listCrmContactCollisionsAction('example-conf');
+    if (!listed.success) throw new Error('listing failed');
+    const publicFields = [
+      'id', 'status', 'source', 'sourceLabel', 'incomingEmail', 'incomingFirstName',
+      'incomingLastName', 'incomingCompanyName', 'incomingJobTitle', 'incomingPhone',
+      'incomingTags', 'incomingRoleHints', 'existingFirstName', 'existingLastName',
+      'createdAt', 'snapshotFingerprint',
+    ];
+    expect(Object.keys(listed.rows[0]).sort()).toEqual(publicFields.sort());
+  });
+
+  it.each(snapshotFields)('fingerprints every selected snapshot field: %s', async (field) => {
+    await seedCsvCollision();
+    const row = store.collisions[0];
+    const value = row[field];
+    expect(value).not.toBeUndefined();
+    const changed = { ...row, [field]: Array.isArray(value) ? [...value, 'changed'] : `${value ?? ''}changed` };
+    expect(crmCollisionSnapshotFingerprint(changed)).not.toBe(crmCollisionSnapshotFingerprint(row));
+  });
+
+  it('serializes arrays, separators, and nullable scalars without ambiguous fingerprints', async () => {
+    await seedCsvCollision();
+    const row = store.collisions[0];
+    for (const [left, right] of [
+      [{ incomingTags: ['a,b'] }, { incomingTags: ['a', 'b'] }],
+      [{ incomingFirstName: 'a␟b', incomingLastName: 'c' }, { incomingFirstName: 'a', incomingLastName: 'b␟c' }],
+      [{ incomingPhone: null }, { incomingPhone: '' }],
+    ]) {
+      expect(crmCollisionSnapshotFingerprint({ ...row, ...left })).not.toBe(
+        crmCollisionSnapshotFingerprint({ ...row, ...right }),
+      );
+    }
+  });
+
+  it('lists only the route event and returns exactly the declared public payload', async () => {
+    await seedCsvCollision();
+    store.collisions.push({ ...store.collisions[0], id: 'other-collision', incomingEventId: 'evt-2', incomingSubjectId: 'other-subject' });
+    store.collisions.push({ ...store.collisions[0], id: 'unscoped-collision', incomingEventId: null });
+    for (const [slug, expectedId, excludedEvent] of [
+      ['example-conf', store.collisions[0].id, 'evt-2'],
+      ['other-conf', 'other-collision', 'evt-1'],
+    ]) {
+      const listed = await listCrmContactCollisionsAction(slug);
+      expect(listed.success).toBe(true);
+      if (!listed.success) throw new Error('listing failed');
+      expect(listed.rows.map((row) => row.id)).toEqual([expectedId]);
+      expect(Object.keys(listed.rows[0]).sort()).toEqual([
+        'id', 'status', 'source', 'sourceLabel', 'incomingEmail', 'incomingFirstName',
+        'incomingLastName', 'incomingCompanyName', 'incomingJobTitle', 'incomingPhone',
+        'incomingTags', 'incomingRoleHints', 'existingFirstName', 'existingLastName',
+        'createdAt', 'snapshotFingerprint',
+      ].sort());
+      expect(JSON.stringify(listed)).not.toContain(excludedEvent);
+      expect(requireEventPermission).toHaveBeenCalledWith('event:manage', { eventSlug: slug });
+    }
+  });
+
+  it.each(decisions)('rejects cross-event and unscoped %s decisions even with a fresh fingerprint', async (_name, decide) => {
+    await seedCsvCollision();
+    for (const incomingEventId of ['evt-2', null]) {
+      store.collisions[0].incomingEventId = incomingEventId;
+      const before = structuredClone(store);
+      expect(await decide('example-conf', store.collisions[0].id, crmCollisionSnapshotFingerprint(store.collisions[0])))
+        .toEqual({ success: false, error: 'Collision not found' });
+      expect(store).toEqual(before);
+    }
+  });
+
+  it.each(decisions)('guards every snapshot field before and during the atomic %s claim', async (_name, decide) => {
+    for (const field of snapshotFields) {
+      for (const interval of ['after-list', 'after-read']) {
+        resetStore();
+        await seedCsvCollision();
+        const listed = await listCrmContactCollisionsAction('example-conf');
+        if (!listed.success) throw new Error('listing failed');
+        const row = store.collisions[0];
+        const original = structuredClone(row);
+        const value = row[field];
+        Object.assign(row, { [field]: Array.isArray(value) ? [...value, 'changed'] : `${value ?? ''}changed` });
+        if (interval === 'after-read') {
+          vi.mocked(prisma.crmContactCollision.findUnique).mockResolvedValueOnce(original as never);
+        }
+        const before = structuredClone(store);
+        const result = await decide('example-conf', row.id, listed.rows[0].snapshotFingerprint);
+        expect(result).toEqual({ success: false, error: interval === 'after-read'
+          ? 'Collision was resolved or changed by someone else just now — refresh and try again.'
+          : "This collision's details changed since you loaded it — refresh and try again." });
+        expect(store).toEqual(before);
+      }
+    }
+  });
 
   it.each(decisions)(
     'returns a CSV fingerprint accepted unchanged by %s',
