@@ -41,6 +41,8 @@ import {
 } from '@/lib/crm/contact-spine';
 import {
   CRM_COLLISION_SNAPSHOT_SELECT,
+  buildCrmCollisionSnapshot,
+  type CrmCollisionSnapshotFingerprintInput,
   crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
 } from '@/lib/crm/local-core';
@@ -937,22 +939,9 @@ export async function skipCrmContactCollisionAction(
   }
 }
 
-export type CrmCollisionReviewRow = {
+export type CrmCollisionReviewRow = Omit<CrmCollisionSnapshotFingerprintInput, 'incomingEventId'> & {
   id: string;
   status: string;
-  source: string;
-  sourceLabel: string | null;
-  incomingEmail: string;
-  incomingFirstName: string | null;
-  incomingLastName: string | null;
-  incomingCompanyName: string | null;
-  incomingJobTitle: string | null;
-  /** Show the incoming phone in the modal because acceptance applies it to the contact. */
-  incomingPhone: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName: string | null;
-  existingLastName: string | null;
   createdAt: string;
   /**
    * Return this fingerprint unchanged on same-person, different-person, or skip decisions for the
@@ -965,7 +954,7 @@ export type CrmCollisionReviewRow = {
 const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
 /**
- * Review only collisions belonging to the authorized route event. Report truncation explicitly so
+ * Review the authorized event and main-compatible eventless backfill rows. Report truncation so
  * a bounded result cannot make an unresolved backlog appear empty.
  */
 export async function listCrmContactCollisionsAction(
@@ -985,7 +974,7 @@ export async function listCrmContactCollisionsAction(
     const fetched = await prisma.crmContactCollision.findMany({
       where: {
         organizationId,
-        incomingEventId: event.id,
+        OR: [{ incomingEventId: event.id }, { incomingEventId: null }],
         status: { in: ['open', 'skipped'] },
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
@@ -1009,24 +998,19 @@ export async function listCrmContactCollisionsAction(
     return {
       success: true,
       truncated,
-      rows: rows.map((r): CrmCollisionReviewRow => ({
-        id: r.id,
-        status: r.status,
-        source: r.source,
-        sourceLabel: r.sourceLabel,
-        incomingEmail: r.incomingEmail,
-        incomingFirstName: r.incomingFirstName,
-        incomingLastName: r.incomingLastName,
-        incomingCompanyName: r.incomingCompanyName,
-        incomingJobTitle: r.incomingJobTitle,
-        incomingPhone: r.incomingPhone,
-        incomingTags: r.incomingTags,
-        incomingRoleHints: r.incomingRoleHints,
-        existingFirstName: r.existingFirstName,
-        existingLastName: r.existingLastName,
-        createdAt: r.createdAt.toISOString(),
-        snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
-      })),
+      rows: rows.map((r): CrmCollisionReviewRow => {
+        const snapshot = buildCrmCollisionSnapshot(r);
+        // Drop only the internal event scope from the shared projection, never spread a DB row.
+        const { incomingEventId, ...visible } = snapshot.fields;
+        void incomingEventId;
+        return {
+          ...visible,
+          id: r.id,
+          status: r.status,
+          createdAt: r.createdAt.toISOString(),
+          snapshotFingerprint: snapshot.fingerprint,
+        };
+      }),
     };
   } catch (error) {
     log.error('listCrmContactCollisionsAction failed:', error);

@@ -5,12 +5,12 @@
 
 import "server-only";
 
-import type { CrmSubjectKind, Prisma } from "@prisma/client";
+import type { CrmContactCollision, CrmSubjectKind, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import {
   type CrmCollisionSnapshotFingerprintInput,
-  CRM_COLLISION_SNAPSHOT_FIELDS,
+  buildCrmCollisionSnapshot,
   crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
   crmNameCollision,
@@ -565,7 +565,7 @@ export async function linkGroupOrderRegistrationsToCrmSafe(input: {
 /** Statuses from which any of accept/reject/skip may still transition. */
 const CRM_COLLISION_RESOLVABLE_STATUSES = ["open", "skipped"] as const;
 
-type CollisionSnapshotRow = Required<CrmCollisionSnapshotFingerprintInput> & {
+type CollisionSnapshotRow = CrmCollisionSnapshotFingerprintInput & {
   id: string;
   organizationId: string;
 };
@@ -578,7 +578,6 @@ type CollisionSnapshotRow = Required<CrmCollisionSnapshotFingerprintInput> & {
 function checkSnapshotFreshness(
   row: CollisionSnapshotRow,
   expectedSnapshotFingerprint: string,
-  eventId?: string,
 ): { ok: true } | { ok: false; error: string } {
   if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
     return {
@@ -592,9 +591,6 @@ function checkSnapshotFreshness(
       error:
         "This collision's details changed since you loaded it — refresh and try again.",
     };
-  }
-  if (eventId !== undefined && row.incomingEventId !== eventId) {
-    return { ok: false, error: "Collision not found" };
   }
   return { ok: true };
 }
@@ -610,10 +606,7 @@ function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactColli
     id: row.id,
     organizationId: row.organizationId,
     status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
-    ...Object.fromEntries(CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
-      const value = row[field];
-      return [field, Array.isArray(value) ? { equals: value } : value];
-    })),
+    ...buildCrmCollisionSnapshot(row).where,
   };
 }
 
@@ -629,7 +622,7 @@ class CrmCollisionAbort extends Error {
   }
 }
 
-export async function acceptCrmContactCollision(input: {
+type CollisionDecisionInput = {
   collisionId: string;
   resolvedByUserId: string;
   /**
@@ -637,26 +630,43 @@ export async function acceptCrmContactCollision(input: {
    * values.
    */
   expectedSnapshotFingerprint: string;
-  /** Route event already authorized by the action; omitted by non-route service callers. */
+  /** Authorized route event; includes main-compatible eventless backfill rows (#693). */
   eventId?: string;
-}): Promise<
-  | { ok: true; contactId: string; linkStatus: "created" | "existing" }
-  | { ok: false; error: string }
+};
+
+/** Resolve scope before inspecting state or freshness, outside any write transaction. */
+async function loadResolvableCollision(input: CollisionDecisionInput): Promise<
+  { ok: true; row: CrmContactCollision } | { ok: false; error: string }
 > {
-  // Resolve tenant scope on the server, including for non-route service callers.
   const organizationId = await getSiteOrganizationId();
   if (!organizationId) return { ok: false, error: "Collision not found" };
   const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId, organizationId },
+    where: {
+      id: input.collisionId,
+      organizationId,
+      ...(input.eventId === undefined ? {} : {
+        // Main lets admins review eventless backfill rows from any event queue.
+        OR: [{ incomingEventId: input.eventId }, { incomingEventId: null }],
+      }),
+    },
   });
   if (!row) return { ok: false, error: "Collision not found" };
-  // Keep skipped collisions eligible for later acceptance because skip records a deferral. Only
-  // accepted and rejected decisions are terminal.
+  // Skip is a deferral, not a terminal decision.
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };
   }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint, input.eventId);
+  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
   if (!freshness.ok) return freshness;
+  return { ok: true, row };
+}
+
+export async function acceptCrmContactCollision(input: CollisionDecisionInput): Promise<
+  | { ok: true; contactId: string; linkStatus: "created" | "existing" }
+  | { ok: false; error: string }
+> {
+  const loaded = await loadResolvableCollision(input);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded;
 
   const incomingKey = resolveSubjectKindKey({
     subjectKindKey: row.incomingSubjectKindKey,
@@ -736,27 +746,10 @@ export async function acceptCrmContactCollision(input: {
   }
 }
 
-export async function rejectCrmContactCollision(input: {
-  collisionId: string;
-  resolvedByUserId: string;
-  expectedSnapshotFingerprint: string;
-  /** Route event already authorized by the action; omitted by non-route service callers. */
-  eventId?: string;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
-  // Resolve tenant scope on the server, including for non-route service callers.
-  const organizationId = await getSiteOrganizationId();
-  if (!organizationId) return { ok: false, error: "Collision not found" };
-  const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId, organizationId },
-  });
-  if (!row) return { ok: false, error: "Collision not found" };
-  // Keep skipped collisions eligible for later rejection because skip records a deferral. Only
-  // accepted and rejected decisions are terminal.
-  if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
-    return { ok: false, error: `Collision is already ${row.status}` };
-  }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint, input.eventId);
-  if (!freshness.ok) return freshness;
+export async function rejectCrmContactCollision(input: CollisionDecisionInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const loaded = await loadResolvableCollision(input);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded;
 
   const claimed = await prisma.crmContactCollision.updateMany({
     where: resolvableClaimWhere(row),
@@ -777,25 +770,10 @@ export async function rejectCrmContactCollision(input: {
  * imports able to refresh the review snapshot. Use the atomic resolvableClaimWhere predicate so
  * skip cannot overwrite changed status or payload.
  */
-export async function skipCrmContactCollision(input: {
-  collisionId: string;
-  resolvedByUserId: string;
-  expectedSnapshotFingerprint: string;
-  /** Route event already authorized by the action; omitted by non-route service callers. */
-  eventId?: string;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
-  // Resolve tenant scope on the server, including for non-route service callers.
-  const organizationId = await getSiteOrganizationId();
-  if (!organizationId) return { ok: false, error: "Collision not found" };
-  const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId, organizationId },
-  });
-  if (!row) return { ok: false, error: "Collision not found" };
-  if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
-    return { ok: false, error: `Collision is already ${row.status}` };
-  }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint, input.eventId);
-  if (!freshness.ok) return freshness;
+export async function skipCrmContactCollision(input: CollisionDecisionInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const loaded = await loadResolvableCollision(input);
+  if (!loaded.ok) return loaded;
+  const { row } = loaded;
 
   const claimed = await prisma.crmContactCollision.updateMany({
     where: resolvableClaimWhere(row),

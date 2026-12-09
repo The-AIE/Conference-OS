@@ -276,7 +276,7 @@ vi.mock('@/lib/db', () => {
             take,
             select,
           }: {
-            where: { organizationId: string; incomingEventId?: string; status: { in: string[] } };
+            where: { organizationId: string; incomingEventId?: string; OR?: { incomingEventId: string | null }[]; status: { in: string[] } };
             take: number;
             select: Record<string, boolean>;
           }) =>
@@ -285,6 +285,7 @@ vi.mock('@/lib/db', () => {
                 (row) =>
                   row.organizationId === where.organizationId &&
                   (where.incomingEventId === undefined || row.incomingEventId === where.incomingEventId) &&
+                  (!where.OR || where.OR.some((scope) => row.incomingEventId === scope.incomingEventId)) &&
                   where.status.in.includes(row.status),
               )
               .slice(0, take)
@@ -304,6 +305,7 @@ vi.mock('@/lib/db', () => {
             where: {
               id?: string;
               organizationId?: string;
+              OR?: { incomingEventId: string | null }[];
               organizationId_sourceFingerprint?: {
                 organizationId: string;
                 sourceFingerprint: string;
@@ -311,7 +313,8 @@ vi.mock('@/lib/db', () => {
             };
           }) => {
             if (where.id) return store.collisions.find((c) => c.id === where.id &&
-              (where.organizationId === undefined || c.organizationId === where.organizationId)) ?? null;
+              (where.organizationId === undefined || c.organizationId === where.organizationId) &&
+              (!where.OR || where.OR.some((scope) => c.incomingEventId === scope.incomingEventId))) ?? null;
             const key = where.organizationId_sourceFingerprint;
             if (!key) return null;
             return (
@@ -430,7 +433,7 @@ import {
   rejectCrmContactCollision,
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
-import { CRM_COLLISION_SNAPSHOT_FIELDS, CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
+import { buildCrmCollisionSnapshot, CRM_COLLISION_SNAPSHOT_FIELDS, CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotFingerprint } from '@/lib/crm/local-core';
 import { prisma } from '@/lib/db';
 import { requireEventPermission } from '@/lib/event-permission';
 import {
@@ -661,6 +664,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     const row = store.collisions[0];
     const value = row[field];
     expect(value).not.toBeUndefined();
+    expect(buildCrmCollisionSnapshot(row).where).toHaveProperty(field, Array.isArray(value) ? { equals: value } : value);
     const changed = { ...row, [field]: Array.isArray(value) ? [...value, 'changed'] : `${value ?? ''}changed` };
     expect(crmCollisionSnapshotFingerprint(changed)).not.toBe(crmCollisionSnapshotFingerprint(row));
   });
@@ -679,7 +683,65 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     }
   });
 
-  it('lists only the route event and returns exactly the declared public payload', async () => {
+  it('canonicalizes tag and role-hint permutations without mutating stored arrays or scalar values', async () => {
+    await seedCsvCollision();
+    const row = { ...store.collisions[0], incomingTags: ['vip', 'speaker', 'vip'], incomingRoleHints: ['sponsor', 'partner'] };
+    const before = structuredClone(row);
+    expect(crmCollisionSnapshotFingerprint(row)).toBe(crmCollisionSnapshotFingerprint({
+      ...row, incomingTags: ['speaker', 'vip'], incomingRoleHints: ['partner', 'sponsor'],
+    }));
+    expect(row).toEqual(before);
+    expect(crmCollisionSnapshotFingerprint({ ...row, incomingFirstName: ' Charles ' }))
+      .not.toBe(crmCollisionSnapshotFingerprint(row));
+  });
+
+  it.each(decisions)('permits reordered sets for %s but rejects a changed element with no writes', async (_name, decide) => {
+    for (const field of ['incomingTags', 'incomingRoleHints'] as const) {
+      for (const changedElement of [false, true]) {
+        resetStore();
+        await seedCsvCollision();
+        const row = store.collisions[0];
+        row[field] = ['z', 'a'];
+        const listed = await listCrmContactCollisionsAction('example-conf');
+        if (!listed.success) throw new Error('listing failed');
+        row[field] = changedElement ? ['a', 'different'] : ['a', 'z'];
+        const before = structuredClone(store);
+        const result = await decide('example-conf', row.id, listed.rows[0].snapshotFingerprint);
+        if (changedElement) {
+          expect(result).toEqual({ success: false, error: "This collision's details changed since you loaded it — refresh and try again." });
+          expect(store).toEqual(before);
+        } else {
+          expect(result).toMatchObject({ success: true });
+          expect(row.status).toBe({ accept: 'accepted', reject: 'rejected', skip: 'skipped' }[_name]);
+        }
+      }
+    }
+  });
+
+  it.each(decisions)('keeps %s scope, status, and freshness validation in parity', async (name, decide) => {
+    for (const status of ['open', 'skipped', 'accepted', 'rejected']) {
+      for (const stale of [false, true]) {
+        resetStore();
+        await seedCsvCollision();
+        const row = store.collisions[0];
+        row.status = status;
+        const before = structuredClone(store);
+        const result = await decide('example-conf', row.id, stale ? 'stale' : crmCollisionSnapshotFingerprint(row));
+        if (status === 'accepted' || status === 'rejected') {
+          expect(result).toEqual({ success: false, error: `Collision is already ${status}` });
+          expect(store).toEqual(before);
+        } else if (stale) {
+          expect(result).toEqual({ success: false, error: "This collision's details changed since you loaded it — refresh and try again." });
+          expect(store).toEqual(before);
+        } else {
+          expect(result).toMatchObject({ success: true });
+          expect(row.status).toBe({ accept: 'accepted', reject: 'rejected', skip: 'skipped' }[name]);
+        }
+      }
+    }
+  });
+
+  it('lists the route event plus main-compatible eventless rows with exactly the public payload', async () => {
     await seedCsvCollision();
     store.collisions.push({ ...store.collisions[0], id: 'other-collision', incomingEventId: 'evt-2', incomingSubjectId: 'other-subject' });
     store.collisions.push({ ...store.collisions[0], id: 'unscoped-collision', incomingEventId: null });
@@ -690,7 +752,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
       const listed = await listCrmContactCollisionsAction(slug);
       expect(listed.success).toBe(true);
       if (!listed.success) throw new Error('listing failed');
-      expect(listed.rows.map((row) => row.id)).toEqual([expectedId]);
+      expect(listed.rows.map((row) => row.id)).toEqual([expectedId, 'unscoped-collision']);
       expect(Object.keys(listed.rows[0]).sort()).toEqual([
         'id', 'status', 'source', 'sourceLabel', 'incomingEmail', 'incomingFirstName',
         'incomingLastName', 'incomingCompanyName', 'incomingJobTitle', 'incomingPhone',
@@ -702,15 +764,21 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     }
   });
 
-  it.each(decisions)('rejects cross-event and unscoped %s decisions even with a fresh fingerprint', async (_name, decide) => {
+  it.each(decisions)('rejects cross-event %s decisions for every status and freshness state before inspection', async (_name, decide) => {
     await seedCsvCollision();
-    for (const incomingEventId of ['evt-2', null]) {
-      store.collisions[0].incomingEventId = incomingEventId;
-      const before = structuredClone(store);
-      expect(await decide('example-conf', store.collisions[0].id, crmCollisionSnapshotFingerprint(store.collisions[0])))
-        .toEqual({ success: false, error: 'Collision not found' });
-      expect(store).toEqual(before);
+    const row = store.collisions[0];
+    row.incomingEventId = 'evt-2';
+    for (const status of ['open', 'accepted', 'rejected', 'skipped']) {
+      row.status = status;
+      for (const fingerprint of [crmCollisionSnapshotFingerprint(row), 'stale']) {
+        const before = structuredClone(store);
+        expect(await decide('example-conf', row.id, fingerprint))
+          .toEqual({ success: false, error: 'Collision not found' });
+        expect(store).toEqual(before);
+      }
     }
+    expect(await decide('example-conf', 'missing', 'stale'))
+      .toEqual({ success: false, error: 'Collision not found' });
   });
 
   it.each(decisions)('refuses cross-organization %s with a current fingerprint and no writes', async (_name, decide) => {
@@ -765,14 +833,14 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     ['reject', rejectCrmContactCollision, 'rejected'],
     ['skip', skipCrmContactCollision, 'skipped'],
   ] as const;
-  it.each(serviceDecisions)('supports eventless %s in the internal service without widening event actions', async (name, decide, status) => {
+  it.each(serviceDecisions)('supports eventless %s in the internal service and preserves main listing access', async (name, decide, status) => {
     await seedCsvCollision();
     const row = store.collisions[0];
     Object.assign(row, { source: 'backfill', sourceLabel: 'sponsor', incomingEventId: null,
       incomingSubjectKind: 'SPONSOR_CONTACT', incomingSubjectKindKey: null, incomingSubjectId: 'sponsor-fixture' });
     const before = structuredClone(store);
     expect(await listCrmContactCollisionsAction('example-conf'))
-      .toEqual({ success: true, rows: [], truncated: false });
+      .toMatchObject({ success: true, rows: [{ id: row.id }], truncated: false });
     expect(await decide({ collisionId: row.id, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
       .toMatchObject({ ok: true });
     expect(row.status).toBe(status);
@@ -822,6 +890,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
         const result = await decide('example-conf', row.id, listed.rows[0].snapshotFingerprint);
         expect(result).toEqual({ success: false, error: interval === 'after-read'
           ? 'Collision was resolved or changed by someone else just now — refresh and try again.'
+          : field === 'incomingEventId' ? 'Collision not found'
           : "This collision's details changed since you loaded it — refresh and try again." });
         expect(store).toEqual(before);
       }
@@ -868,7 +937,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
 
       expect(result).toEqual({
         success: false,
-        error: "This collision's details changed since you loaded it — refresh and try again.",
+        error: 'Collision not found',
       });
       expect({
         collisions: store.collisions,

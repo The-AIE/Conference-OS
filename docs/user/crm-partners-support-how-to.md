@@ -69,9 +69,10 @@ lawful basis. An imported contact is not marketing consent.
 
 ## Review contact collisions
 
-1. Open **CRM → Review collisions**. The queue shows only collisions for the
-   current event. Accept, Reject, and Skip cannot act on another event’s collision;
-   open that event’s CRM with permission to manage it instead.
+1. Open **CRM → Review collisions** as a site admin. The queue shows collisions
+   for the current event plus collisions with no event assignment. Accept, Reject,
+   and Skip cannot act on another event's assigned collision; open that event's CRM
+   instead.
 2. Compare the existing subject with incoming name, email, organization, role,
    source, and tags.
 3. Choose **Accept** only when the records represent the same real subject and
@@ -81,10 +82,17 @@ lawful basis. An imported contact is not marketing consent.
    collision screen and return later.
 6. Confirm the resulting CRM subject and timeline.
 
-The sponsor backfill can also produce collisions with no event assignment. These
-rows are excluded from every event queue and cannot be decided through an event
-route. There is currently no organization-level collision review screen for them.
-Collision decisions are restricted to the deployment’s organization.
+The sponsor backfill can produce collisions with no event assignment. These remain
+reviewable from any event's collision queue by site admins, preserving the existing
+review surface and authorization. An organization-level queue is planned in
+[issue #693](https://github.com/The-AIE/Conference-OS/issues/693); it is not available
+in this release. Collision decisions remain restricted to this deployment's organization.
+
+After the snapshot fingerprint format update, refresh any already-open collision
+review screen before deciding. Old fingerprints fail closed and cannot authorize a
+write. Reordering tags or role hints does not make a loaded review stale; changing
+an element does. Any change during the server's read-to-write interval still requires
+a refresh and retry.
 
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.

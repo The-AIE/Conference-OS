@@ -124,6 +124,47 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
     }
   });
 
+  it.each(decisions)('canonicalizes sets for %s freshness while retaining an exact atomic database claim', async (_name, decide, status) => {
+    for (const field of ['incomingTags', 'incomingRoleHints'] as const) {
+      for (const interval of ['after-list', 'after-read']) {
+        const [baseline] = await fixture();
+        const row = await db.crmContactCollision.update({ where: { id: baseline.id }, data: { [field]: ['z', 'a'] } });
+        const listed = await listCrmContactCollisionsAction(events[0].slug);
+        if (!listed.success) throw new Error('listing failed');
+        const writer = getDb().newClient();
+        let before: Awaited<ReturnType<typeof state>>;
+        try {
+          const data = { [field]: ['a', 'z'] };
+          if (interval === 'after-list') {
+            await writer.crmContactCollision.update({ where: { id: row.id }, data });
+          } else {
+            const read = db.crmContactCollision.findUnique.bind(db.crmContactCollision);
+            const reader: {
+              findUnique: (args: Prisma.CrmContactCollisionFindUniqueArgs) => Promise<CrmContactCollision | null>;
+            } = db.crmContactCollision;
+            vi.spyOn(reader, 'findUnique').mockImplementationOnce(async (args) => {
+              const snapshot = await read(args);
+              await writer.crmContactCollision.update({ where: { id: row.id }, data });
+              before = await state();
+              return snapshot;
+            });
+          }
+          const result = await decide(events[0].slug, row.id, listed.rows[0].snapshotFingerprint);
+          if (interval === 'after-list') {
+            expect(result).toMatchObject({ success: true });
+            expect((await state()).collisions.find((entry) => entry.id === row.id)?.status).toBe(status);
+          } else {
+            expect(result).toEqual({ success: false, error: 'Collision was resolved or changed by someone else just now — refresh and try again.' });
+            expect(await state()).toEqual(before!);
+          }
+        } finally {
+          await writer.$disconnect();
+          vi.restoreAllMocks();
+        }
+      }
+    }
+  });
+
   it.each(decisions)('refuses cross-organization %s and concurrent organization reassignment without writes', async (_name, decide) => {
     for (const interval of ['before-list', 'after-read']) {
       const [row] = await fixture();
@@ -176,18 +217,38 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
     return rows[0];
   }
 
-  it('keeps production backfill eventless collisions out of both event queues and all event decisions', async () => {
-    const row = await backfillFixture();
-    const before = await state();
+  // Main at 03483979 lists organization-wide collisions behind requireEventPermission,
+  // which delegates to requireAdmin. Preserve that eventless surface and real guard (#693).
+  it.each(decisions)('preserves main eventless backfill listing and %s from either event for admins', async (name, decide, status) => {
     for (const event of events) {
-      expect(await listCrmContactCollisionsAction(event.slug))
-        .toEqual({ success: true, rows: [], truncated: false });
-      for (const [, decide] of decisions) {
-        expect(await decide(event.slug, row.id, crmCollisionSnapshotFingerprint(row)))
+      const row = await backfillFixture();
+      const before = await state();
+      const listed = await listCrmContactCollisionsAction(event.slug);
+      expect(listed.success).toBe(true);
+      if (!listed.success) throw new Error('listing failed');
+      expect(listed.rows.map((entry) => entry.id)).toEqual([row.id]);
+      expect(await decide(event.slug, row.id, listed.rows[0].snapshotFingerprint)).toMatchObject({ success: true });
+      const after = await state();
+      expect(after.collisions[0]).toMatchObject({ status, incomingEventId: null, resolvedByUserId: 'reviewer' });
+      expect(after.links).toEqual(before.links);
+      if (name === 'accept') expect(after.contacts[0]).toMatchObject({ companyName: 'Backfill sponsor' });
+      else expect(after.contacts).toEqual(before.contacts);
+    }
+  });
+
+  it.each(decisions)('returns identical not-found for cross-event %s regardless of state or fingerprint', async (_name, decide) => {
+    const [row] = await fixture();
+    for (const status of ['open', 'accepted', 'rejected', 'skipped']) {
+      await db.crmContactCollision.update({ where: { id: row.id }, data: { status } });
+      for (const fingerprint of [crmCollisionSnapshotFingerprint(row), 'stale']) {
+        const before = await state();
+        expect(await decide(events[1].slug, row.id, fingerprint))
           .toEqual({ success: false, error: 'Collision not found' });
         expect(await state()).toEqual(before);
       }
     }
+    expect(await decide(events[1].slug, 'missing', 'stale'))
+      .toEqual({ success: false, error: 'Collision not found' });
   });
 
   it.each([null, 'attendee', 'speaker', 'sponsor', 'reviewer', 'promoter', 'checkin', 'unknown'])('denies role %s through the real guard for listing and every eventless decision', async (role) => {
@@ -290,6 +351,7 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
         const result = await decide(events[0].slug, row.id, listed.rows[0].snapshotFingerprint);
         expect(result).toEqual({ success: false, error: interval === 'after-read'
           ? 'Collision was resolved or changed by someone else just now — refresh and try again.'
+          : field === 'incomingEventId' ? 'Collision not found'
           : "This collision's details changed since you loaded it — refresh and try again." });
         expect(await state()).toEqual(before!);
         await writer.$disconnect();

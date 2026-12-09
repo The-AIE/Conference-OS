@@ -7,7 +7,7 @@
 
 import { invokePipelineStageTransition } from "@/lib/crm/pipeline-hooks";
 import { toPipelineStageKey } from "@/lib/crm/registry";
-import type { CrmContactCollision, CrmPipelineStage } from "@prisma/client";
+import type { CrmContactCollision, CrmPipelineStage, Prisma } from "@prisma/client";
 
 export const CRM_SUBJECT_KINDS = [
   "REGISTRATION",
@@ -173,7 +173,8 @@ export function crmCollisionSourceFingerprint(input: {
 
 /**
  * Ordered contract for listing, fingerprinting, and atomically claiming a reviewed snapshot.
- * Add snapshot fields here only: the input type and every consumer derive from this tuple.
+ * The input type and every consumer derive from this tuple. Classify new fields in the typed
+ * builder below; unsupported predicates must fail typechecking rather than silently drift.
  * Phone and event scope are included because acceptance uses them after claiming the row.
  */
 export const CRM_COLLISION_SNAPSHOT_FIELDS = [
@@ -202,11 +203,54 @@ export const CRM_COLLISION_SNAPSHOT_SELECT = Object.fromEntries(
   CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, true]),
 ) as { [Field in keyof CrmCollisionSnapshotFingerprintInput]: true };
 
-export function crmCollisionSnapshotFingerprint(
-  input: CrmCollisionSnapshotFingerprintInput,
-): string {
-  // Preserve scalar/null and array boundaries, including commas and separators in free text.
-  return JSON.stringify(CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => input[field]));
+/**
+ * One projection for fingerprinting, client shaping, and the atomic claim. Set-like arrays have a
+ * canonical fingerprint; the claim deliberately compares exact freshly read storage, so even a
+ * reorder during the read-to-write interval fails closed. Never normalize meaningful scalars.
+ */
+export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
+  // This assertion only projects the tuple's known keys, never Prisma predicates or extra columns.
+  const fields = Object.fromEntries(
+    CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, input[field]]),
+  ) as CrmCollisionSnapshotFingerprintInput;
+  const where: Prisma.CrmContactCollisionWhereInput = {};
+  const values = [];
+  for (const field of CRM_COLLISION_SNAPSHOT_FIELDS) {
+    // Exhaustive classification keeps Json, enum-list, and relation additions from becoming raw
+    // predicates. Each assignment is checked against the actual Prisma field filter type.
+    switch (field) {
+      case "incomingTags":
+      case "incomingRoleHints":
+        where[field] = { equals: fields[field] };
+        values.push([...new Set(fields[field])].sort());
+        break;
+      case "incomingEmail":
+      case "source":
+        where[field] = fields[field];
+        values.push(fields[field]);
+        break;
+      case "incomingFirstName":
+      case "incomingLastName":
+      case "incomingCompanyName":
+      case "incomingJobTitle":
+      case "incomingPhone":
+      case "incomingEventId":
+      case "existingFirstName":
+      case "existingLastName":
+      case "sourceLabel":
+        where[field] = fields[field];
+        values.push(fields[field]);
+        break;
+      default:
+        throw new Error(`Unsupported collision snapshot field: ${field satisfies never}`);
+    }
+  }
+  // JSON preserves scalar/null and array boundaries, including commas and separators in free text.
+  return { fields, where, fingerprint: JSON.stringify(values) };
+}
+
+export function crmCollisionSnapshotFingerprint(input: CrmCollisionSnapshotFingerprintInput): string {
+  return buildCrmCollisionSnapshot(input).fingerprint;
 }
 
 /**
