@@ -49,7 +49,7 @@ import {
   clerkSetup,
   setupClerkTestingToken,
 } from '@clerk/testing/playwright';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
   assertAuthzClerkReadyOrThrow,
   clerkAuthzMissingReason,
@@ -212,6 +212,14 @@ export async function signInWithClerkUser(
 
   try {
     await page.goto(baseURL, { waitUntil: 'domcontentloaded' });
+    await clerk.loaded({ page });
+    const existingSession = await page.evaluate(() =>
+      Boolean(window.Clerk?.session)
+    );
+    if (existingSession) {
+      await clerk.signOut({ page });
+      await page.waitForFunction(() => !window.Clerk?.session);
+    }
     await clerk.signIn({
       page,
       emailAddress: user.email,
@@ -271,11 +279,25 @@ export async function signInWithClerkUser(
   }
 }
 
-/** Clear all cookies so the next persona starts anonymous. */
-export async function clearBrowserSession(
-  context: BrowserContext
-): Promise<void> {
-  await context.clearCookies();
+/** Sign out Clerk and clear cookies so the next persona starts anonymous. */
+export async function clearBrowserSession(page: Page): Promise<void> {
+  const context = page.context();
+  try {
+    if (
+      isClerkConfiguredForE2e() &&
+      !page.isClosed() &&
+      page.url() !== 'about:blank'
+    ) {
+      await clerk.loaded({ page });
+      const hasSession = await page.evaluate(() => Boolean(window.Clerk?.session));
+      if (hasSession) {
+        await clerk.signOut({ page });
+        await page.waitForFunction(() => !window.Clerk?.session);
+      }
+    }
+  } finally {
+    await context.clearCookies();
+  }
 }
 
 export type RouteOutcome =

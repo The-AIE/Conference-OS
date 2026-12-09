@@ -100,12 +100,18 @@ test('public branding is cleared when client navigation leaves an event', async 
   await expect(headerBrand).toHaveAttribute('aria-label', 'Home');
   await expect(page.locator('header img[src*="conferenceos-mark"]')).toHaveCount(0);
 
-  await page.locator('a[href="/events/example-conf-2027"]').first().click();
-  await expect(page).toHaveURL(/\/events\/example-conf-2027$/);
+  const eventLink = page
+    .locator('a[href="/events/example-conf-2027"]')
+    .first();
+  await eventLink.focus();
+  await expect(eventLink).toBeFocused();
+  await Promise.all([
+    page.waitForURL(/\/events\/example-conf-2027$/),
+    page.keyboard.press('Enter'),
+  ]);
   await expect(headerBrand).not.toHaveAttribute('aria-label', 'Home');
 
-  await page.goBack();
-  await expect(page).toHaveURL(/\/$/);
+  await Promise.all([page.waitForURL(/\/$/), page.goBack()]);
   await expect(headerBrand).toHaveAttribute('aria-label', 'Home');
 });
 
