@@ -100,14 +100,16 @@ test('public branding is cleared when client navigation leaves an event', async 
   await expect(headerBrand).toHaveAttribute('aria-label', 'Home');
   await expect(page.locator('header img[src*="conferenceos-mark"]')).toHaveCount(0);
 
+  // The links are present in the server-rendered HTML before Next's client
+  // router is ready. Wait for its live-region element so the pointer click
+  // exercises a hydrated client navigation instead of racing hydration.
+  await expect(page.locator('next-route-announcer')).toBeAttached();
   const eventLink = page
     .locator('a[href="/events/example-conf-2027"]')
     .first();
-  await eventLink.focus();
-  await expect(eventLink).toBeFocused();
   await Promise.all([
     page.waitForURL(/\/events\/example-conf-2027$/),
-    page.keyboard.press('Enter'),
+    eventLink.click(),
   ]);
   await expect(headerBrand).not.toHaveAttribute('aria-label', 'Home');
 
