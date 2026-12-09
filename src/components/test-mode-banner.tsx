@@ -5,23 +5,41 @@
  */
 
 /**
- * Read the display-only cos-test-mode-active cookie when this component renders. The server render
- * cannot read the cookie and emits no banner, while the first client render can emit one and create a
- * hydration mismatch. The root layout also persists across SPA navigation, so navigation alone does
- * not re-read the cookie. The cookie carries no identity or authorization. Keep overridden sessions
- * visibly distinct as described in src/lib/test-mode.ts.
+ * Read the display-only cos-test-mode-active cookie after this component mounts so the server render
+ * and first client render both emit no banner. The root layout also persists across SPA navigation,
+ * so navigation alone does not re-read the cookie. The cookie carries no identity or authorization.
+ * Keep overridden sessions visibly distinct as described in src/lib/test-mode.ts.
  */
 
 import { FlaskConical } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
   isTestModeUiCookieActive,
   readTestModeUiCookieClient,
   TEST_PERSONA_LABELS,
+  type TestPersonaKey,
 } from "@/lib/test-mode";
 
 export function TestModeBanner() {
-  const rawCookie = readTestModeUiCookieClient();
-  if (!isTestModeUiCookieActive(rawCookie)) return null;
+  const [persona, setPersona] = useState<TestPersonaKey | null>(null);
+
+  useEffect(() => {
+    const rawCookie = readTestModeUiCookieClient();
+    const validatedPersona = isTestModeUiCookieActive(rawCookie)
+      ? rawCookie
+      : null;
+    let mounted = true;
+
+    queueMicrotask(() => {
+      if (mounted) setPersona(validatedPersona);
+    });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  if (!persona) return null;
 
   return (
     <div
@@ -30,7 +48,7 @@ export function TestModeBanner() {
     >
       <FlaskConical className="h-4 w-4 shrink-0" aria-hidden={true} />
       <span>
-        TEST MODE — acting as {TEST_PERSONA_LABELS[rawCookie]}. Not a real
+        TEST MODE — acting as {TEST_PERSONA_LABELS[persona]}. Not a real
         user.
       </span>
     </div>
