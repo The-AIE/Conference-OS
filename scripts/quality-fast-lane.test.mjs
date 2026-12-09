@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   classifyLane,
@@ -34,9 +34,22 @@ import {
 
 const cliPath = fileURLToPath(new URL("./quality-fast-lane.mjs", import.meta.url));
 const ABSENT_SHA = "f".repeat(40);
+const hostileGitHome = mkdtempSync(join(tmpdir(), "quality-fast-lane-git-home-"));
+writeFileSync(
+  join(hostileGitHome, ".gitconfig"),
+  "[init]\n\tdefaultObjectFormat = sha256\n[commit]\n\tgpgsign = true\n",
+);
+
+after(() => rmSync(hostileGitHome, { recursive: true, force: true }));
 
 function childEnv(overrides = {}) {
-  const env = { ...process.env, ...overrides };
+  const env = {
+    ...process.env,
+    HOME: hostileGitHome,
+    USERPROFILE: hostileGitHome,
+    XDG_CONFIG_HOME: hostileGitHome,
+    ...overrides,
+  };
   for (const key of Object.keys(env)) {
     if (key.startsWith("GIT_")) delete env[key];
   }
@@ -57,11 +70,18 @@ function commitFixtureFile(fixture, path, contents, sourceEnv = {}) {
   writeFileSync(fullPath, contents);
   fixtureGit(fixture, ["add", "--", path], sourceEnv);
   fixtureGit(fixture, ["commit", "--quiet", "-m", `fixture ${path}`], sourceEnv);
-  return fixtureGit(fixture, ["rev-parse", "HEAD"], sourceEnv);
+  const sha = fixtureGit(fixture, ["rev-parse", "HEAD"], sourceEnv);
+  assert.match(sha, /^[0-9a-f]{40}$/, "fixture commits must use GitHub's SHA-1 format");
+  return sha;
 }
 
 function initFixture(fixture, sourceEnv = {}) {
   fixtureGit(fixture, ["init", "--quiet"], sourceEnv);
+  assert.equal(
+    fixtureGit(fixture, ["rev-parse", "--show-object-format"], sourceEnv),
+    "sha1",
+    "fixture repositories must ignore hostile global object-format configuration",
+  );
   fixtureGit(fixture, ["config", "user.name", "Quality Fast Lane Test"], sourceEnv);
   fixtureGit(
     fixture,
