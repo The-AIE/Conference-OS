@@ -142,9 +142,8 @@ function assertLocalRestoreTargets(procedure) {
   const bashBlocks = [...procedure.matchAll(/```bash\n([\s\S]*?)\n\s*```/g)].map(
     (match) => match[1],
   );
-  const shellProcedure = bashBlocks.join("\n");
   const databaseClientOccurrences = (client) =>
-    shellProcedure.match(new RegExp(`\\b${client}\\b`, "g")) ?? [];
+    procedure.match(new RegExp(`\\b${client}\\b`, "g")) ?? [];
   assert.equal(
     databaseClientOccurrences("pg_restore").length,
     1,
@@ -811,12 +810,37 @@ test("the local restore rehearsal rejects source database target mutations", asy
     );
   });
 
+  await t.test("the restore identity expectation cannot name the source", () => {
+    const mutation = procedure.replace(
+      'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_restore_test\' || exit 1',
+      'test "$(psql --dbname="$LOCAL_RESTORE_LIBPQ_URL" --tuples-only --no-align --command=\'SELECT current_database();\')" = \'conference_os_local\' || exit 1',
+    );
+    assert.notEqual(mutation, procedure, "the restore identity mutation must apply");
+    assert.throws(
+      () => assertLocalRestoreTargets(mutation),
+      /the local restore identity expectation must be conference_os_restore_test/,
+    );
+  });
+
   for (const client of ["pg_restore", "dropdb"]) {
     await t.test(`command cannot hide an extra ${client} invocation`, () => {
       const mutation = `${procedure}\n\n   \`\`\`bash\n   command ${client} --help\n   \`\`\``;
       assert.throws(
         () => assertLocalRestoreTargets(mutation),
         new RegExp(`the local procedure must contain exactly one ${client} command`),
+      );
+    });
+  }
+
+  for (const [name, command] of [
+    ["an indented command", "   command pg_restore --help"],
+    ["an alternate shell fence", "```sh\ncommand dropdb --help\n```"],
+  ]) {
+    await t.test(`${name} cannot hide an extra database client`, () => {
+      const mutation = `${procedure}\n\n${command}`;
+      assert.throws(
+        () => assertLocalRestoreTargets(mutation),
+        /the local procedure must contain exactly one (?:pg_restore|dropdb) command/,
       );
     });
   }
