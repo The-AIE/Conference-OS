@@ -765,6 +765,50 @@ test("the production local restore command contract rejects additional rendered 
   }
 });
 
+test("the production restore contract closes lists at rendered block boundaries", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const endHeading = "## 3. Upgrade a self-hosted install";
+  const command = 'dropdb --maintenance-db="$LOCAL_LIBPQ_URL" conference_os_local';
+  for (const [name, boundary] of [
+    ["ATX heading", "# Recovery"],
+    ["compact thematic break", "***"],
+    ["spaced asterisk thematic break", "* * *"],
+    ["spaced hyphen thematic break", "- - -"],
+  ]) await t.test(name, () => {
+    const block = `- Recovery note\n${boundary}\n    ${command}`;
+    const parsed = markdownReader(() => block)("fixture.md");
+    assert.equal(parsed.states.at(-1).code, true);
+    assert.deepEqual(localRestoreViolations(guide.replace(endHeading, `${block}\n\n${endHeading}`)).map(({ detail }) => detail), [
+      "local restore command contract: unclosed fence or unapproved indented code",
+    ]);
+  });
+});
+
+test("the production restore contract uses only rendered headings and fences", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const startHeading = "## Upgrade and restore a local install";
+  const endHeading = "## 3. Upgrade a self-hosted install";
+  const start = guide.indexOf(startHeading);
+  const firstFence = guide.indexOf("   ```bash", start);
+  const firstFenceEnd = guide.indexOf("   ```\n", firstFence) + "   ```\n".length;
+  const commentedFence = guide.slice(0, firstFence) + "<!--\n" +
+    guide.slice(firstFence, firstFenceEnd) + "-->\n" + guide.slice(firstFenceEnd);
+  assert.deepEqual(localRestoreViolations(commentedFence).map(({ detail }) => detail), [
+    "local restore command contract: unapproved shell fence: syntax, executable spelling or target changed",
+  ]);
+
+  const end = guide.indexOf(endHeading, start);
+  const commentedSection = guide.slice(0, start) + "<!--\n" + guide.slice(start, end) + "-->\n" + guide.slice(end);
+  assert.deepEqual(localRestoreViolations(commentedSection).map(({ detail }) => detail), [
+    "local restore command contract: expected one bounded local procedure",
+  ]);
+
+  const visibleEquivalent = guide
+    .replace(startHeading, `${startHeading} ##`)
+    .replace(endHeading, `${endHeading} ###`);
+  assert.deepEqual(localRestoreViolations(visibleEquivalent), []);
+});
+
 test("the production local restore command contract bounds raw HTML checks to rendered procedure content", async () => {
   const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
   assert.deepEqual(localRestoreViolations(guide + "\n<pre>sample</pre>\n"), []);
@@ -805,6 +849,8 @@ test("the production local restore command contract rejects inline raw pre conta
     ["code child", `<pre><code>${command}</code></pre>`],
     ["mixed case and attributes", `<pRe class="restore" data-note='>'><CoDe>${command}</CoDe></PrE>`],
     ["multiline attributes", `<PRE\n class="restore">${command}</PRE>`],
+    ["form-feed boundary", `<pre\fclass="restore">${command}</pre>`],
+    ["vertical-tab boundary", `<pre\vclass="restore">${command}</pre>`],
   ]) {
     await t.test(name, () => {
       const violations = localRestoreViolations(guide.replace(endHeading, `Recovery: ${markup}\n\n${endHeading}`));
@@ -818,7 +864,7 @@ test("the production local restore command contract excludes literal commented a
   const endHeading = "## 3. Upgrade a self-hosted install";
   const markup = '<PrE class="sample"><code>example</code></PrE>';
   for (const source of [
-    `Recovery: \`${markup}\``,
+    "Recovery: `AGENTS.md`",
     `Recovery: <!-- ${markup} -->`,
     `<!--\nRecovery: ${markup}\n-->`,
     'Recovery: \\<pre>example\\</pre>',
@@ -827,6 +873,15 @@ test("the production local restore command contract excludes literal commented a
   ]) assert.deepEqual(localRestoreViolations(guide.replace(endHeading, `${source}\n\n${endHeading}`)), [], source);
   assert.deepEqual(localRestoreViolations(`Recovery: ${markup}\n\n${guide}`), []);
   assert.deepEqual(localRestoreViolations(guide.replace(endHeading, `${endHeading}\n\nRecovery: ${markup}`)), []);
+});
+
+test("the production local restore contract does not allowlist fixture-only literals", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const endHeading = "## 3. Upgrade a self-hosted install";
+  const markup = '<PrE class="sample"><code>example</code></PrE>';
+  assert.deepEqual(localRestoreViolations(guide.replace(endHeading, `Recovery: \`${markup}\`\n\n${endHeading}`)).map(({ detail }) => detail), [
+    "local restore command contract: unapproved inline code",
+  ]);
 });
 
 test("the production local restore command contract preserves prose in quoted lists", async () => {
@@ -889,6 +944,15 @@ test("the production restore contract preserves quoted paragraph continuations",
     assert.equal(markdownReader(() => source)("fixture.md").states.some(({ code }) => code), false);
     assert.deepEqual(localRestoreViolations(guide.replace(heading, source)), []);
   }
+});
+
+test("quoted lazy continuations preserve paragraph quote context", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  const block = "> Quoted guidance\nlazy continuation\n>     [Missing](./missing.md)";
+  const parsed = markdownReader(() => block)("fixture.md");
+  assert.equal(parsed.states.at(-1).code, false);
+  assert.deepEqual(localRestoreViolations(guide.replace(heading, `${heading}\n${block}`)), []);
 });
 
 test("the production restore contract sees fences dedented from deeper lists without blanks", async (t) => {

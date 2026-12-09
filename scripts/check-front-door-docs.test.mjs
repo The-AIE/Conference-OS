@@ -107,6 +107,12 @@ test('quoted sample fences cannot close an outer fence or hide later prose', () 
  test('list-shaped indented code does not change the following prose base', () => { for (const [parent, indent] of [['', '    '], ['- Parent\n', '      ']]) inFixture({ 'DOCUMENTATION.md': `${parent}\n${indent}- [Sample](./ignored.md) \`scripts/ignored.mjs\`\n\n    [Live](./missing.md) \`scripts/missing.mjs\`\n`, 'scripts/existing.mjs': '' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(result.violations.map(({ code }) => code), parent ? ['broken-relative-link', 'missing-repo-path'] : []); }); });
  test('section citations use full paths and only real headings', () => { for (const heading of ['## 7. Real', '```md\n## 7. Sample\n```', '    ## 7. Indented', '<!--\n## 7. Hidden\n-->\n## 8. Other']) inFixture({ 'src/check.ts': '// docs/release-architecture/nested/plan.md §7\n', 'docs/release-architecture/nested/plan.md': heading, 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), heading.startsWith('##') ? [] : ['missing-doc-section'])); for (const hidden of ['<script>\n## 9. Hidden\n</script>', '<div>\n## 9. Hidden\n\n']) inFixture({ 'src/check.ts': '// docs/runbooks/plan.md §9\n', 'docs/runbooks/plan.md': hidden }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'], hidden)); inFixture({ 'src/check.ts': '// docs/runbooks/plan.md §1\n', 'docs/runbooks/plan.md': '## 1. Real\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [])); inFixture({ 'src/check.ts': '// docs/release-architecture/missing/plan.md §7\n', 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-repo-path'])); });
 test('HTML-comment headings cannot satisfy Markdown heading links', () => { for (const [file, source] of [['NOTES.md', '[hidden](docs/plan.md#7-hidden)'], ['docs/guide.md', '[hidden](./plan.md#7-hidden)']]) inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n', [file]: source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'])); inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n[see](#7-hidden)\n[rendered](#8-rendered)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])); });
+test('quoted lazy paragraph links remain rendered after an unquoted continuation', () => inFixture({
+  'docs/guide.md': '> Quoted guidance\nlazy continuation\n>     [Missing](./missing.md)\n',
+}, (root) => assert.deepEqual(
+  checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })),
+  [{ code: 'broken-relative-link', line: 3 }],
+)));
 test('the production scanner uses one decoded case-folded fragment contract without slugifying authored ids', () => {
   const target = '<a id="v1.2"></a>\n## Install!\n';
   const ordinary = '[id](./target.md#V1%2E2)\n[heading](./target.md#INSTALL)\n[flat](./target.md#v12)\n[bang](./target.md#install!)\n[dot](./target.md#in.stall)\n';
@@ -844,7 +850,7 @@ test('HTML block backslashes preserve raw links while inline escapes remain lite
 
 test('the restore contract fails closed for absent or unreadable self-hosting guides', () => {
   inFixture({}, (root) => {
-    assert.ok(checkOperationalDocContracts(root).violations.some(({ file, code }) => file === 'docs/user/self-hosting.md' && code === 'missing-doc'));
+    assert.deepEqual(checkOperationalDocContracts(root).violations.filter(({ file }) => file === 'docs/user/self-hosting.md').map(({ code }) => code), ['missing-doc']);
     const result = checkOperationalDocContracts(root, { readText: () => null });
     assert.ok(result.violations.some(({ file, code }) => file === 'docs/user/self-hosting.md' && code === 'local-restore-command-contract'));
     const guide = readFileSync(join(REPO_ROOT, 'docs/user/self-hosting.md'), 'utf8');
