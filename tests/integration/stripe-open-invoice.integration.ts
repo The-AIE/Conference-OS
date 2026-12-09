@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { beforeEach, afterEach, expect, it, vi, type Mock } from 'vitest';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -37,6 +36,7 @@ import { sendInvoiceWithStripe, cancelRegistration, markInvoicePaid, bulkRefundR
 import { deleteEvent } from '@/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle';
 import { GET } from '@/app/api/checkout/route';
 import { activePendingInventorySql } from '@/lib/ticketing/inventory-sql';
+import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import { POST } from '@/app/api/webhooks/stripe/route';
 import * as activityWriter from '@/lib/activity-write-server';
 
@@ -87,6 +87,67 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       occupied: await db.registration.count({ where: occupyingInventoryWhere({ eventId: event.id }) }),
       audit: await db.auditLog.findMany({ where: { entityId: { in: [order.id, order.invoice!.id, ...order.registrations.map(r => r.id)] } }, orderBy: { id: 'asc' } }) });
     return { db, event, order, send, deliver, snapshot };
+  }
+
+  type FailureSnapshot = {
+    state: Awaited<ReturnType<Awaited<ReturnType<typeof fixture>>['snapshot']>>;
+    providerCalls: {
+      customer: unknown[][];
+      invoice: unknown[][];
+      retrieve: unknown[][];
+      item: unknown[][];
+      finalize: unknown[][];
+      send: unknown[][];
+    };
+    providerInvoice: typeof invoice;
+    idempotencyKeys: string[];
+    insideTransaction: boolean;
+  };
+
+  async function captureFailureSnapshot(f: Awaited<ReturnType<typeof fixture>>): Promise<FailureSnapshot> {
+    const invoices = seam.stripe.invoices as Record<string, ProviderMock>;
+    return {
+      state: await f.snapshot(),
+      providerCalls: {
+        customer: structuredClone((seam.stripe.customers as { create: ProviderMock }).create.mock.calls),
+        invoice: structuredClone(create.mock.calls),
+        retrieve: structuredClone(retrieve.mock.calls),
+        item: structuredClone((seam.stripe.invoiceItems as { create: ProviderMock }).create.mock.calls),
+        finalize: structuredClone(invoices.finalizeInvoice.mock.calls),
+        send: structuredClone(invoices.sendInvoice.mock.calls),
+      },
+      providerInvoice: structuredClone(invoice),
+      idempotencyKeys: [...keys],
+      insideTransaction: transaction.getStore() === true,
+    };
+  }
+
+  function expectBoundedUnboundSnapshot(
+    captured: FailureSnapshot,
+    before: FailureSnapshot['state'],
+  ) {
+    expect(captured.state).toEqual(before);
+    expect(captured.state.order?.stripeInvoiceId).toBeNull();
+    expect(captured.state.seats).toHaveLength(2);
+    for (const seat of captured.state.seats) {
+      expect(seat).toMatchObject({
+        status: 'PENDING',
+        inventoryExpiresAt: new Date(now.getTime() + 3600_000),
+      });
+    }
+    expect(captured.insideTransaction).toBe(false);
+  }
+
+  function expectBoundExtendedSnapshot(captured: FailureSnapshot) {
+    expect(captured.state.order?.stripeInvoiceId).toBe(invoice.id);
+    expect(captured.state.seats).toHaveLength(2);
+    for (const seat of captured.state.seats) {
+      expect(seat).toMatchObject({
+        status: 'PENDING',
+        inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL,
+      });
+    }
+    expect(captured.insideTransaction).toBe(false);
   }
 
   async function legacyGroupFixture() {
@@ -413,21 +474,83 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     const api = seam.stripe as unknown as { customers: { create: typeof create }; invoiceItems: { create: typeof create } };
     const failing = stage === 'customer' ? api.customers.create : stage === 'item' ? api.invoiceItems.create : create;
     const providerCreate = create.getMockImplementation()!;
-    failing.mockImplementationOnce(async (data, options) => { expect(await f.snapshot()).toEqual(before); if (stage === 'timeout') await providerCreate(data, options); throw new Error('Synthetic unavailable'); });
+    let captured: FailureSnapshot | undefined;
+    failing.mockImplementationOnce(async (data, options) => {
+      if (stage === 'timeout') await providerCreate(data, options);
+      captured = await captureFailureSnapshot(f);
+      throw new Error('Synthetic unavailable');
+    });
     expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' }); expect(await f.snapshot()).toEqual(before);
+    expect(captured).toBeDefined();
+    expectBoundedUnboundSnapshot(captured!, before);
+    expect(captured!.providerCalls.customer).toEqual([[{
+      email: f.order.billingEmail, name: f.order.billingCompany, address: { line1: f.order.billingAddress },
+      metadata: { ticketOrderId: f.order.id, eventId: f.event.id },
+    }, { idempotencyKey: `conference-os-invoice-customer-${f.order.id}` }]]);
+    expect(captured!.providerCalls.invoice).toHaveLength(stage === 'customer' ? 0 : 1);
+    expect(captured!.providerCalls.item).toHaveLength(stage === 'item' ? 1 : 0);
+    expect(captured!.providerCalls.retrieve).toHaveLength(stage === 'item' ? 1 : 0);
+    expect(captured!.providerCalls.finalize).toEqual([]);
+    expect(captured!.providerCalls.send).toEqual([]);
+    if (stage !== 'customer') expect(captured!.providerCalls.invoice[0]).toEqual([{
+      customer: 'cus_fixture', collection_method: 'send_invoice', auto_advance: false, days_until_due: 30,
+      description: `${f.event.name} registration`,
+      metadata: { ticketInvoiceId: f.order.invoice!.id, ticketOrderId: f.order.id, eventId: f.event.id },
+    }, { idempotencyKey: `conference-os-invoice-${f.order.invoice!.id}` }]);
+    if (stage === 'item') expect(captured!.providerCalls.item[0]).toEqual([{
+      customer: 'cus_fixture', invoice: invoice.id, amount: 2000, currency: 'usd',
+      description: `${f.event.name} registration (${f.order.invoice!.number})`,
+    }, { idempotencyKey: `conference-os-invoice-item-${f.order.invoice!.id}` }]);
+    expect(captured!.providerInvoice).toMatchObject({ id: invoice.id, status: 'draft', lines: { data: [] } });
+    expect(captured!.idempotencyKeys).toEqual(stage === 'item' || stage === 'timeout'
+      ? [`conference-os-invoice-${f.order.invoice!.id}`]
+      : []);
     expect(invoice.status).toBe('draft'); if (stage === 'timeout') expect([...keys]).toEqual([`conference-os-invoice-${f.order.invoice!.id}`]); expect(voidInvoice).not.toHaveBeenCalled();
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data');
     expect((await f.snapshot()).invoice?.status).toBe('PAID');
   });
   it.each(['finalizeInvoice', 'sendInvoice'] as const)('%s failure retains bound hold and same-id retry succeeds', async stage => {
     const f = await fixture(); const api = seam.stripe.invoices as Record<string, ProviderMock>;
-    api[stage].mockImplementationOnce(async () => { const state = await f.snapshot(); expect(state.order?.stripeInvoiceId).toBe(invoice.id);
-      for (const seat of state.seats) expect(seat.inventoryExpiresAt?.getUTCFullYear()).toBe(9999); throw new Error('Synthetic unavailable'); });
+    let captured: FailureSnapshot | undefined;
+    api[stage].mockImplementationOnce(async () => {
+      captured = await captureFailureSnapshot(f);
+      throw new Error('Synthetic unavailable');
+    });
     expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' });
+    expect(captured).toBeDefined();
+    expectBoundExtendedSnapshot(captured!);
+    expect(captured!.providerCalls.customer).toHaveLength(1);
+    expect(captured!.providerCalls.invoice).toHaveLength(1);
+    expect(captured!.providerCalls.retrieve).toHaveLength(3);
+    expect(captured!.providerCalls.item).toHaveLength(1);
+    expect(captured!.providerCalls.finalize).toHaveLength(1);
+    expect(captured!.providerCalls.send).toHaveLength(stage === 'sendInvoice' ? 1 : 0);
+    expect(captured!.providerCalls.finalize[0]).toEqual([invoice.id, {}, {
+      idempotencyKey: `conference-os-invoice-finalize-${f.order.invoice!.id}`,
+    }]);
+    if (stage === 'sendInvoice') expect(captured!.providerCalls.send[0]).toEqual([invoice.id, {}, {
+      idempotencyKey: `conference-os-invoice-send-${f.order.invoice!.id}`,
+    }]);
+    expect(captured!.providerInvoice).toMatchObject({
+      id: invoice.id, status: stage === 'sendInvoice' ? 'open' : 'draft', amount_due: 2000, currency: 'usd',
+    });
+    expect(captured!.idempotencyKeys).toEqual([`conference-os-invoice-${f.order.invoice!.id}`]);
     vi.setSystemTime(new Date(now.getTime() + 35 * 86400_000)); expect((await f.snapshot()).occupied).toBe(2);
     expect(await f.send()).toHaveProperty('data'); expect(create).toHaveBeenCalledTimes(1); expect(del).not.toHaveBeenCalled(); expect(voidInvoice).not.toHaveBeenCalled();
     expect(invoice.lines.data).toEqual([{ amount: 2000, customer: 'cus_fixture', invoice: invoice.id, currency: 'usd', description: expect.any(String) }]); expect(invoice.amount_due).toBe(2000);
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
+  });
+  it('post-action snapshot assertion rejects a deliberately wrong captured provider identity', async () => {
+    const f = await fixture(), before = await f.snapshot();
+    let captured: FailureSnapshot | undefined;
+    (seam.stripe.customers as { create: ProviderMock }).create.mockImplementationOnce(async () => {
+      captured = await captureFailureSnapshot(f);
+      throw new Error('Synthetic unavailable');
+    });
+    expect(await f.send()).toEqual({ error: 'Failed to create Stripe invoice' });
+    expect(captured).toBeDefined();
+    captured!.state.order!.stripeInvoiceId = 'in_deliberately_wrong';
+    expect(() => expectBoundedUnboundSnapshot(captured!, before)).toThrowError();
   });
   it.each(['lapsed', 'cancelled', 'paid', 'different id', 'delete failure'] as const)('binding refuses %s race and leaves the shared draft alone', async race => {
     const f = await fixture(); let raced: Awaited<ReturnType<typeof f.snapshot>>;
@@ -593,4 +716,4 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await f.db.event.findUnique({ where: { id: f.event.id } })).toBeNull(); expect((await f.snapshot()).seats).toEqual([]);
   });
 
-}, { runChild: input => new Promise(resolve => execFile('setsid', [input.command, ...input.args], { cwd: input.cwd, env: input.env, timeout: input.timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error ? 1 : 0, stdout, stderr, timedOut: Boolean(error?.killed) }))) });
+});

@@ -48,7 +48,12 @@ import {
   type ProspectCsvColumnMapping,
   type ProspectCsvImportPlan,
 } from '@/lib/crm/prospect-import';
-import { enrichCrmContact } from '@/lib/crm/enrichment';
+import {
+  enrichCrmContact,
+  ENRICHMENT_DISABLED_REASON,
+  ENRICHMENT_FAILURE_MESSAGE,
+  reportEnrichmentFailure,
+} from '@/lib/crm/enrichment';
 
 const log = createLogger("slug-crm-actions");
 
@@ -1055,7 +1060,14 @@ export async function reEnrichCrmContactAction(
 
     const result = await enrichCrmContact(contact.id);
     if (!result.ok) {
-      return { success: false, error: result.error };
+      // Only fixed local conditions may cross this boundary unchanged.
+      return {
+        success: false,
+        error:
+          result.error === ENRICHMENT_DISABLED_REASON || result.error === 'Contact not found'
+            ? result.error
+            : ENRICHMENT_FAILURE_MESSAGE,
+      };
     }
 
     if (kind && subjectId) {
@@ -1068,14 +1080,12 @@ export async function reEnrichCrmContactAction(
       id: result.enrichmentId,
       message: result.created ? 'Enrichment created' : 'Enrichment refreshed',
     };
-  } catch (error) {
-    // Exceptions reaching this catch are logged raw and return a generic client error. Provider
-    // errors returned by enrichCrmContact above reach the client unchanged; neither path scrubs PII.
-    // eslint-disable-next-line no-console -- spy-tested
-    console.error('reEnrichCrmContactAction failed:', error);
+  } catch {
+    // No raw exception or subject metadata may enter enrichment logs.
+    reportEnrichmentFailure('thrown_exception');
     return {
       success: false,
-      error: 'Re-enrich failed',
+      error: ENRICHMENT_FAILURE_MESSAGE,
     };
   }
 }

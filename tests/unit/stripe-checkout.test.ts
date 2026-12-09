@@ -89,6 +89,9 @@ function pendingRegistration(
   overrides: {
     status?: string;
     demoMode?: boolean | null;
+    eventSlug?: string;
+    ticketOrderId?: string | null;
+    transferCount?: number;
     stripeCheckoutSessionId?: string | null;
     price?: number;
     discountCode?: DiscountFixture;
@@ -105,7 +108,9 @@ function pendingRegistration(
       overrides.stripeCheckoutSessionId === undefined
         ? null
         : overrides.stripeCheckoutSessionId,
-    event: { slug: 'my-event', demoMode: overrides.demoMode },
+    event: { slug: overrides.eventSlug ?? 'my-event', demoMode: overrides.demoMode },
+    ticketOrderId: overrides.ticketOrderId ?? null,
+    transferCount: overrides.transferCount ?? 0,
     ticketType: {
       name: 'General Admission',
       description: 'Conference pass',
@@ -169,6 +174,126 @@ async function expectCheckoutSessionCreated(
   // #1329: every session-creation path asserts the charged unit_amount.
   expectSessionUnitAmount(expectedUnitAmount);
 }
+
+function expectReadOnlyCheckout() {
+  expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(1);
+  expect(mocks.registrationFindUnique).toHaveBeenCalledWith({
+    where: { id: 'registration-1', event: { slug: 'my-event' } },
+    include: { event: true, ticketType: true, discountCode: true },
+  });
+  expectNoCheckoutSideEffects();
+}
+
+function expectNoCheckoutSideEffects() {
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.sessionRetrieve).not.toHaveBeenCalled();
+  expect(mocks.sessionExpire).not.toHaveBeenCalled();
+}
+
+async function responseContract(response: Response) {
+  return {
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    body: await response.text(),
+  };
+}
+
+function registerFailure(message: string) {
+  return {
+    status: 307,
+    headers: { location: `http://localhost:3000/events/my-event/register?error=${encodeURIComponent(message)}` },
+    body: '',
+  };
+}
+
+
+async function expectConfirmationResponse(response: Response, transferCount: number) {
+  const location = response.headers.get('location')!;
+  const url = new URL(location);
+  expect(url.pathname).toBe('/events/my-event/confirmation');
+  const token = url.searchParams.get('token');
+  expect(token).toBeTruthy();
+  const payload = verifyConfirmationToken(token!, 'my-event');
+  expect(payload?.rid).toBe('registration-1');
+  expect(payload?.tc ?? 0).toBe(transferCount);
+  expect(await responseContract(response)).toEqual({
+    status: 307,
+    headers: { location: `http://localhost:3000/events/my-event/confirmation?token=${encodeURIComponent(token!)}` },
+    body: '',
+  });
+}
+
+describe('Stripe checkout event scope before invoice responses (#658)', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://localhost:3000');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns identical complete not-found responses for unknown and cross-event IDs regardless of an invoice', async () => {
+    const responses = [];
+    const queries = [];
+    for (const registration of [
+      null,
+      pendingRegistration({ eventSlug: 'other-event' }),
+      pendingRegistration({ eventSlug: 'other-event', ticketOrderId: 'order-fixture' }),
+    ]) {
+      vi.clearAllMocks();
+      // Model the database predicate so an unscoped lookup would return the foreign row.
+      mocks.registrationFindUnique.mockImplementation(async ({ where }) =>
+        registration !== null && registration.id === where.id &&
+        (!where.event || registration.event.slug === where.event.slug)
+          ? registration : null
+      );
+
+      const response = await responseContract(await GET(checkoutRequest()));
+
+      responses.push(response);
+      expect(mocks.registrationFindUnique).toHaveBeenCalledTimes(1);
+      queries.push(mocks.registrationFindUnique.mock.calls[0][0]);
+      expectNoCheckoutSideEffects();
+    }
+    expect(responses[1]).toEqual(responses[0]);
+    expect(responses[2]).toEqual(responses[0]);
+    expect(responses[0]).toEqual(registerFailure(
+      'Registration not found. Please register again. (ERR_REG_001)'
+    ));
+    for (const query of queries) {
+      expect(query).toEqual({
+        where: { id: 'registration-1', event: { slug: 'my-event' } },
+        include: { event: true, ticketType: true, discountCode: true },
+      });
+    }
+  });
+
+  it('fails closed with the existing missing registration response', async () => {
+    mocks.registrationFindUnique.mockResolvedValue(null);
+
+    expect(await responseContract(await GET(checkoutRequest()))).toEqual(registerFailure(
+      'Registration not found. Please register again. (ERR_REG_001)'
+    ));
+    expectReadOnlyCheckout();
+  });
+
+  it.each([
+    { status: 'PENDING', demoMode: false, message: 'Use the invoice to pay for this registration. (ERR_REG_002)' },
+    { status: 'CANCELLED', demoMode: false, message: 'This registration can no longer be paid. Please register again. (ERR_REG_002)' },
+    { status: 'REFUNDED', demoMode: false, message: 'This registration can no longer be paid. Please register again. (ERR_REG_002)' },
+    { status: 'FUTURE_STATUS', demoMode: false, message: 'This registration can no longer be paid. Please register again. (ERR_REG_002)' },
+    { status: 'PENDING', demoMode: true, message: 'Mutations are not permitted in Demo Mode. (ERR_REG_002)' },
+  ])('preserves invoice state and guard precedence ($status, demo=$demoMode)', async ({ status, demoMode, message }) => {
+    mocks.registrationFindUnique.mockResolvedValue(
+      pendingRegistration({ status, demoMode, ticketOrderId: 'order-fixture' })
+    );
+
+    expect(await responseContract(await GET(checkoutRequest()))).toEqual(registerFailure(message));
+    expectReadOnlyCheckout();
+  });
+
+});
 
 describe('Stripe checkout sale-window handoff (#523)', () => {
   const reservedAt = new Date('2026-11-30T12:59:00.000Z');
@@ -522,24 +647,6 @@ describe('Stripe checkout idempotency recovery (#1703)', () => {
 });
 
 describe('Stripe checkout confirmation capability (#1904)', () => {
-  it.each([false, true])('invoice confirmation retains capability checks (demo=%s)', async demoMode => {
-    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED', demoMode }), ticketOrderId: 'order-fixture' });
-    expect(new URL((await GET(checkoutRequest({ token: matchingToken() }))).headers.get('location')!).pathname).toBe('/events/my-event/confirmation');
-    expect(new URL((await GET(checkoutRequest())).headers.get('location')!).pathname).toBe('/events/my-event/register'); expect(mocks.sessionCreate).not.toHaveBeenCalled();
-  });
-
-  it('refuses to mint a confirmation URL for a CONFIRMED registration without a capability token', async () => {
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({ status: 'CONFIRMED' })
-    );
-
-    const response = await GET(checkoutRequest());
-    const location = response.headers.get('location') ?? '';
-
-    expectFailClosedToRegister(location);
-    expect(mocks.sessionCreate).not.toHaveBeenCalled();
-  });
-
   it('refuses to mint a confirmation URL on paid-session return without a capability token', async () => {
     mocks.registrationFindUnique.mockResolvedValue(
       pendingRegistration({ stripeCheckoutSessionId: 'cs_paid' })
@@ -579,99 +686,85 @@ describe('Stripe checkout confirmation capability (#1904)', () => {
     expect(mocks.sessionRetrieve).toHaveBeenCalledWith('cs_twin');
   });
 
-  it('refuses to mint a confirmation URL when the token rid does not match the registration', async () => {
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({ status: 'CONFIRMED' })
-    );
-    const token = matchingToken('registration-2', 'my-event');
+  describe.each([null, 'order-fixture'])('confirmed registration (invoice=%s)', (ticketOrderId) => {
+    describe.each([false, true])('demo=%s', (demoMode) => {
+      beforeEach(() => {
+        vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://localhost:3000');
+        mocks.registrationFindUnique.mockResolvedValue(
+          pendingRegistration({ status: 'CONFIRMED', demoMode, ticketOrderId, transferCount: 1 })
+        );
+      });
 
-    const response = await GET(checkoutRequest({ token }));
-    const location = response.headers.get('location') ?? '';
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
 
-    expectFailClosedToRegister(location);
-  });
+      it.each(['missing', 'malformed', 'wrong-event', 'wrong-registration', 'expired'])(
+        'refuses to mint a confirmation URL for a %s capability', async (kind) => {
+          const token = kind === 'missing' ? undefined
+            : kind === 'malformed' ? 'invalid-capability'
+            : issueConfirmationToken(
+              kind === 'wrong-registration' ? 'registration-2' : 'registration-1',
+              kind === 'wrong-event' ? 'other-event' : 'my-event',
+              kind === 'expired' ? Date.now() - CONFIRMATION_TOKEN_TTL_MS - 60_000 : undefined,
+              undefined, undefined, 1
+            )!;
+          if (kind !== 'missing') expect(token).toBeTruthy();
 
-  it('refuses to mint a confirmation URL when the token event slug does not match', async () => {
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({ status: 'CONFIRMED' })
-    );
-    const token = matchingToken('registration-1', 'other-event');
+          const response = await GET(checkoutRequest({ token }));
 
-    const response = await GET(checkoutRequest({ token }));
-    const location = response.headers.get('location') ?? '';
+          expectFailClosedToRegister(response.headers.get('location')!);
+          expect(await responseContract(response)).toEqual(registerFailure(
+            'This confirmation link is invalid or has expired. (ERR_REG_005)'
+          ));
+          expectReadOnlyCheckout();
+        }
+      );
 
-    expectFailClosedToRegister(location);
-  });
+      it('redirects a CONFIRMED registration to confirmation when the capability token matches', async () => {
+        mocks.registrationFindUnique.mockResolvedValue(
+          pendingRegistration({ status: 'CONFIRMED', demoMode, ticketOrderId })
+        );
+        const response = await GET(checkoutRequest({ token: matchingToken() }));
 
-  it('refuses to mint a confirmation URL when the capability token is expired', async () => {
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({ status: 'CONFIRMED' })
-    );
-    const token = issueConfirmationToken(
-      'registration-1',
-      'my-event',
-      Date.now() - CONFIRMATION_TOKEN_TTL_MS - 60_000
-    );
-    expect(token).toBeTruthy();
-
-    const response = await GET(checkoutRequest({ token: token! }));
-    const location = response.headers.get('location') ?? '';
-
-    expectFailClosedToRegister(location);
-  });
-
-  it('redirects a CONFIRMED registration to confirmation when the capability token matches', async () => {
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({ status: 'CONFIRMED' })
-    );
-    const token = matchingToken();
-
-    const response = await GET(checkoutRequest({ token }));
-    const location = response.headers.get('location') ?? '';
-    const url = new URL(location);
-
-    expect(url.pathname).toBe('/events/my-event/confirmation');
-    const locationToken = url.searchParams.get('token');
-    expect(locationToken).toBeTruthy();
-    expect(verifyConfirmationToken(locationToken!, 'my-event')?.rid).toBe(
-      'registration-1'
-    );
-  });
-
-  it('redirects a demoMode CONFIRMED registration to confirmation when the capability token matches', async () => {
-    mocks.registrationFindUnique.mockResolvedValue(
-      pendingRegistration({ status: 'CONFIRMED', demoMode: true })
-    );
-    const token = matchingToken();
-
-    const response = await GET(checkoutRequest({ token }));
-    const location = response.headers.get('location') ?? '';
-    const url = new URL(location);
-
-    expect(url.pathname).toBe('/events/my-event/confirmation');
-    const locationToken = url.searchParams.get('token');
-    expect(locationToken).toBeTruthy();
-    expect(verifyConfirmationToken(locationToken!, 'my-event')?.rid).toBe(
-      'registration-1'
-    );
-    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+        await expectConfirmationResponse(response, 0);
+        expectReadOnlyCheckout();
+      });
+    });
   });
 });
 
-
 describe('transferred confirmation capabilities (#526)', () => {
-  it.each([false, true])('rejects stale checkout capabilities for a confirmed ticket (demo=%s)', async (demoMode) => {
-    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED', demoMode }), transferCount: 1 });
-    const response = await GET(checkoutRequest({ token: matchingToken() }));
-    expectFailClosedToRegister(response.headers.get('location')!);
-    expect(mocks.sessionCreate).not.toHaveBeenCalled();
-  });
+  describe.each([null, 'order-fixture'])('invoice=%s', (ticketOrderId) => {
+    describe.each([false, true])('demo=%s', (demoMode) => {
+      beforeEach(() => {
+        vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://localhost:3000');
+        mocks.registrationFindUnique.mockResolvedValue(
+          pendingRegistration({ status: 'CONFIRMED', demoMode, ticketOrderId, transferCount: 1 })
+        );
+      });
 
-  it('preserves the generation in the current holder checkout redirect', async () => {
-    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED' }), transferCount: 1 });
-    const token = issueConfirmationToken('registration-1', 'my-event', undefined, undefined, undefined, 1)!;
-    const response = await GET(checkoutRequest({ token }));
-    const redirected = new URL(response.headers.get('location')!).searchParams.get('token')!;
-    expect(verifyConfirmationToken(redirected, 'my-event')?.tc).toBe(1);
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it('rejects stale checkout capabilities for a confirmed ticket', async () => {
+        const response = await GET(checkoutRequest({ token: matchingToken() }));
+
+        expectFailClosedToRegister(response.headers.get('location')!);
+        expect(await responseContract(response)).toEqual(registerFailure(
+          'This confirmation link is invalid or has expired. (ERR_REG_005)'
+        ));
+        expectReadOnlyCheckout();
+      });
+
+      it('preserves the generation in the current holder checkout redirect', async () => {
+        const token = issueConfirmationToken('registration-1', 'my-event', undefined, undefined, undefined, 1)!;
+        const response = await GET(checkoutRequest({ token }));
+
+        await expectConfirmationResponse(response, 1);
+        expectReadOnlyCheckout();
+      });
+    });
   });
 });
