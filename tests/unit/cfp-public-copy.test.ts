@@ -50,6 +50,20 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/cfp/actions', () => ({
 import CfpPage from '../../src/app/(public)/events/[eventSlug]/cfp/page';
 
 describe('resolveCfpPublicCopy (#1367)', () => {
+  it.each([
+    new Date('2026-10-31T23:59:59.999Z'),
+    new Date('2026-11-01T00:00:00.000Z'),
+    new Date('2027-01-01T00:00:00.000Z'),
+  ])('uses permanent not-open-yet copy at %s', (now) => {
+    expect(
+      resolveCfpPublicCopy({
+        cfpOpen: false,
+        cfpCloseDate: FUTURE_CLOSE,
+        now,
+      }).body,
+    ).toBe("The call for proposals hasn't opened yet.");
+  });
+
   it('closed with a future close date is not-open-yet (future tense)', () => {
     const copy = resolveCfpPublicCopy({
       cfpOpen: false,
