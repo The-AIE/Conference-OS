@@ -6,18 +6,26 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   averageOverallScore,
   buildCfpSubmissionsCsv,
   CfpSubmissionDetail,
+  default as CfpManagementClient,
   type CfpSubmissionWithScores,
 } from '../../src/app/(admin)/organizer/events/[slug]/cfp/cfp-management-client';
+import {
+  bulkUpdateCfpSubmissionStatus,
+  updateCfpSubmissionStatus,
+} from '../../src/app/(public)/events/[eventSlug]/cfp/actions';
 import {
   DEFAULT_REVIEW_SCORES,
   hydrateReviewForm,
   type CfpSubmissionForReview,
 } from '../../src/app/(admin)/organizer/events/[slug]/cfp/review/review-content';
+import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '../../src/lib/cfp-templates';
+import { render, screen, within } from '../helpers/component-render';
 
 const CLIENT_PATH =
   'src/app/(admin)/organizer/events/[slug]/cfp/cfp-management-client.tsx';
@@ -86,6 +94,31 @@ function sampleSubmission(
     ...overrides,
   };
 }
+
+function renderManagement(readOnly = false) {
+  return render(
+    createElement(CfpManagementClient, {
+      slug: 'test-event',
+      eventId: 'event_1',
+      submissions: [sampleSubmission()],
+      reviewers: [],
+      communicationSettings: DEFAULT_CFP_COMMUNICATION_SETTINGS,
+      readOnly,
+    })
+  );
+}
+
+describe('averageOverallScore', () => {
+  it('returns null without scores and averages populated scores', () => {
+    expect(averageOverallScore([])).toBeNull();
+    expect(
+      averageOverallScore([
+        { id: 'score_1', relevance: 3, clarity: 3, speakerCred: 3, overall: 2 },
+        { id: 'score_2', relevance: 4, clarity: 4, speakerCred: 4, overall: 5 },
+      ])
+    ).toBe(3.5);
+  });
+});
 
 describe('buildCfpSubmissionsCsv', () => {
   it('includes abstract and speaker fields with a header row', () => {
@@ -220,6 +253,123 @@ describe('CfpSubmissionDetail', () => {
   });
 });
 
+describe('CfpManagementClient mutation controls', () => {
+  beforeEach(() => {
+    vi.mocked(updateCfpSubmissionStatus).mockReset();
+    vi.mocked(bulkUpdateCfpSubmissionStatus).mockReset();
+  });
+
+  it('leaves no enabled status mutation control in read-only mode', () => {
+    renderManagement(true);
+
+    const statusTrigger = screen.getByRole('button', { name: 'SUBMITTED' });
+    expect((statusTrigger as HTMLButtonElement).disabled).toBe(true);
+    expect(statusTrigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(statusTrigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(statusTrigger);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryAllByRole('menuitem')).toHaveLength(0);
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Select Grace Hopper' })
+    );
+    const bulkControls = screen.getByTestId('cfp-bulk-actions');
+    expect(
+      within(bulkControls).queryByRole('combobox', { name: 'Bulk status' })
+    ).toBeNull();
+    expect(
+      within(bulkControls).queryByRole('button', { name: 'Apply status' })
+    ).toBeNull();
+    expect(
+      within(bulkControls).getByRole('button', { name: 'Export selected' })
+    ).not.toBeNull();
+
+    expect(updateCfpSubmissionStatus).not.toHaveBeenCalled();
+    expect(bulkUpdateCfpSubmissionStatus).not.toHaveBeenCalled();
+  });
+
+  it('preserves editable row menu semantics and pending-state disabling', async () => {
+    let resolveStatus!: (value: { success: true }) => void;
+    vi.mocked(updateCfpSubmissionStatus).mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      })
+    );
+    renderManagement();
+
+    const statusTrigger = screen.getByRole('button', { name: 'SUBMITTED' });
+    expect((statusTrigger as HTMLButtonElement).disabled).toBe(false);
+    expect(statusTrigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(statusTrigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(statusTrigger);
+    expect(statusTrigger.getAttribute('aria-expanded')).toBe('true');
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(8);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'ACCEPTED' }));
+
+    expect(updateCfpSubmissionStatus).toHaveBeenCalledWith('sub_1', 'ACCEPTED');
+    expect(
+      (screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+
+    resolveStatus({ success: true });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'ACCEPTED' })).not.toBeNull();
+    });
+  });
+
+  it('preserves editable bulk status behavior and disables bulk controls while pending', async () => {
+    let resolveBulk!: (value: { success: true; updatedCount: number }) => void;
+    vi.mocked(bulkUpdateCfpSubmissionStatus).mockReturnValue(
+      new Promise((resolve) => {
+        resolveBulk = resolve;
+      })
+    );
+    renderManagement();
+
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Select Grace Hopper' })
+    );
+    const bulkControls = screen.getByTestId('cfp-bulk-actions');
+    const statusSelect = within(bulkControls).getByRole('combobox', {
+      name: 'Bulk status',
+    });
+    const apply = within(bulkControls).getByRole('button', {
+      name: 'Apply status',
+    });
+    expect((statusSelect as HTMLSelectElement).disabled).toBe(false);
+    expect((apply as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.change(statusSelect, { target: { value: 'WAITLISTED' } });
+    fireEvent.click(apply);
+
+    expect(bulkUpdateCfpSubmissionStatus).toHaveBeenCalledWith(
+      ['sub_1'],
+      'WAITLISTED'
+    );
+    expect((statusSelect as HTMLSelectElement).disabled).toBe(true);
+    expect(
+      (within(bulkControls).getByRole('button', {
+        name: 'Updating…',
+      }) as HTMLButtonElement).disabled
+    ).toBe(true);
+    expect(
+      (within(bulkControls).getByRole('button', {
+        name: 'Export selected',
+      }) as HTMLButtonElement).disabled
+    ).toBe(true);
+
+    resolveBulk({ success: true, updatedCount: 1 });
+    await waitFor(() => {
+      expect(screen.queryByTestId('cfp-bulk-actions')).toBeNull();
+      expect(screen.getByRole('button', { name: 'WAITLISTED' })).not.toBeNull();
+    });
+  });
+});
+
 describe('hydrateReviewForm', () => {
   it('returns defaults when the reviewer has no saved score', () => {
     const sub: CfpSubmissionForReview = {
@@ -289,6 +439,8 @@ describe('CFP control wiring (source contracts)', () => {
     expect(source).toContain('cfp-compare-panel');
     expect(source).toContain('compareMode');
     expect(source).toContain('Past talk recording');
+    expect(source.match(/function averageOverallScore/g)).toHaveLength(1);
+    expect(source).not.toContain('getAverageScore');
   });
 
   it('CFP page loads abstract, detail fields, scores with notes, and reviewers', () => {
