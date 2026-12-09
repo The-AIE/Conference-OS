@@ -14,12 +14,85 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   classifyLane,
   SELF_GUARD_FILES,
   SMOKE_TESTS,
 } from "./quality-fast-lane.mjs";
+
+const cliPath = fileURLToPath(new URL("./quality-fast-lane.mjs", import.meta.url));
+
+test("CLI classifies a fixture diff and keeps unresolved diffs on the full lane", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "quality-fast-lane-cli-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd: fixture });
+    execFileSync("git", ["config", "user.name", "Quality Fast Lane Test"], { cwd: fixture });
+    execFileSync("git", ["config", "user.email", "quality-fast-lane@example.invalid"], {
+      cwd: fixture,
+    });
+    writeFileSync(join(fixture, "README.md"), "fixture base\n");
+    execFileSync("git", ["add", "README.md"], { cwd: fixture });
+    execFileSync("git", ["commit", "--quiet", "-m", "fixture base"], { cwd: fixture });
+    const baseSha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: fixture,
+      encoding: "utf8",
+    }).trim();
+
+    writeFileSync(join(fixture, "README.md"), "fixture docs change\n");
+    execFileSync("git", ["add", "README.md"], { cwd: fixture });
+    execFileSync("git", ["commit", "--quiet", "-m", "fixture docs change"], { cwd: fixture });
+    const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: fixture,
+      encoding: "utf8",
+    }).trim();
+
+    const docsOutput = join(fixture, "docs-output.txt");
+    const docsRun = spawnSync(process.execPath, [cliPath], {
+      cwd: fixture,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        FAST_LANE_BASE_SHA: baseSha,
+        FAST_LANE_HEAD_SHA: headSha,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_OUTPUT: docsOutput,
+      },
+    });
+    assert.equal(docsRun.status, 0, docsRun.stderr);
+    assert.equal(
+      docsRun.stdout,
+      "quality-fast-lane: lane=docs (docs/workflows/markdown only)\n",
+    );
+    assert.equal(readFileSync(docsOutput, "utf8"), "lane=docs\nvitest_args=\n");
+
+    const fallbackOutput = join(fixture, "fallback-output.txt");
+    const fallbackRun = spawnSync(process.execPath, [cliPath], {
+      cwd: fixture,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        FAST_LANE_BASE_SHA: "not-a-commit",
+        FAST_LANE_HEAD_SHA: headSha,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_OUTPUT: fallbackOutput,
+      },
+    });
+    assert.equal(fallbackRun.status, 0, fallbackRun.stderr);
+    assert.equal(
+      fallbackRun.stdout,
+      "quality-fast-lane: lane=full (could not resolve merge-base diff)\n",
+    );
+    assert.equal(readFileSync(fallbackOutput, "utf8"), "lane=full\nvitest_args=\n");
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
 
 test("src change forces full lane even among docs", () => {
   const r = classifyLane(["docs/README.md", "src/lib/resend.ts"]);
