@@ -121,6 +121,16 @@ test("the baseline ratchet allows removals and reduced counts", () => {
   assert.deepEqual(baselineRatchetProblems(reduced, entries), []);
 });
 
+test("contributor guidance explains how to ratchet a shrinking baseline entry", () => {
+  const contributing = readFileSync(path.join(repoRoot, "CONTRIBUTING.md"), "utf8")
+    .replace(/\s+/gu, " ");
+  assert.ok(
+    contributing.includes(
+      "When a grandfathered file shrinks but remains over 600 effective lines, update its entry in `scripts/source-line-cap.baseline.json` to the new effective-line count. Remove the entry once the file reaches 600 effective lines or fewer. Run `node --test scripts/source-line-cap.test.mjs` to verify the baseline change.",
+    ),
+  );
+});
+
 test("whitespace and comments cannot hide effective growth", async () => {
   const entry = grandfatheredEntry();
   const source = readFileSync(path.join(repoRoot, entry.path), "utf8");

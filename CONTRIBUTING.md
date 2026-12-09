@@ -77,6 +77,11 @@ Source files under `src/` may contain at most 600 non-blank, non-comment
 lines. ESLint enforces this as an error. Existing files above the limit are
 grandfathered at their exact effective-line counts and may not grow.
 
+When a grandfathered file shrinks but remains over 600 effective lines, update
+its entry in `scripts/source-line-cap.baseline.json` to the new effective-line
+count. Remove the entry once the file reaches 600 effective lines or fewer. Run
+`node --test scripts/source-line-cap.test.mjs` to verify the baseline change.
+
 When a module approaches the limit, split it by responsibility and keep the
 public boundary focused. Do not add a new baseline entry to make a larger
 module pass.
