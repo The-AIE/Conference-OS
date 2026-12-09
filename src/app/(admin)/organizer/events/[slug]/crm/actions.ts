@@ -40,6 +40,7 @@ import {
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 import {
+  CRM_COLLISION_SNAPSHOT_SELECT,
   crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
 } from '@/lib/crm/local-core';
@@ -952,8 +953,8 @@ export type CrmCollisionReviewRow = {
   createdAt: string;
   /**
    * Return this fingerprint unchanged on same-person, different-person, or skip decisions for the
-   * server freshness check. The listing omits incomingEventId, so a stored event ID can cause a
-   * mismatch even when the displayed collision has not changed.
+   * server freshness check. Its shared field projection covers every fingerprint input, including
+   * incomingEventId.
    */
   snapshotFingerprint: string;
 };
@@ -989,19 +990,8 @@ export async function listCrmContactCollisionsAction(
       select: {
         id: true,
         status: true,
-        source: true,
-        sourceLabel: true,
-        incomingEmail: true,
-        incomingFirstName: true,
-        incomingLastName: true,
-        incomingCompanyName: true,
-        incomingJobTitle: true,
-        incomingPhone: true,
-        incomingTags: true,
-        incomingRoleHints: true,
-        existingFirstName: true,
-        existingLastName: true,
         createdAt: true,
+        ...CRM_COLLISION_SNAPSHOT_SELECT,
       },
     });
     const truncated = fetched.length > CRM_COLLISION_QUEUE_CEILING;

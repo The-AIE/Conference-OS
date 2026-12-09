@@ -9,6 +9,7 @@ import type { CrmSubjectKind, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import {
+  type CrmCollisionSnapshotFingerprintInput,
   crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
   crmNameCollision,
@@ -563,29 +564,8 @@ export async function linkGroupOrderRegistrationsToCrmSafe(input: {
 /** Statuses from which any of accept/reject/skip may still transition. */
 const CRM_COLLISION_RESOLVABLE_STATUSES = ["open", "skipped"] as const;
 
-type CollisionSnapshotRow = {
+type CollisionSnapshotRow = Required<CrmCollisionSnapshotFingerprintInput> & {
   id: string;
-  incomingEmail: string;
-  incomingFirstName: string | null;
-  incomingLastName: string | null;
-  incomingCompanyName: string | null;
-  incomingJobTitle: string | null;
-  /**
-   * Include incomingPhone in the atomic claim predicate because acceptance uses it to build the
-   * contact update afterward.
-   */
-  incomingPhone: string | null;
-  /**
-   * Compare incomingEventId in the claim because imports may refresh it outside sourceFingerprint.
-   * Acceptance uses it for link scope and partner subject derivation.
-   */
-  incomingEventId: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName: string | null;
-  existingLastName: string | null;
-  source: string;
-  sourceLabel: string | null;
 };
 
 /**

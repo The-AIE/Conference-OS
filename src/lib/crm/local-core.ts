@@ -176,7 +176,7 @@ export function crmCollisionSourceFingerprint(input: {
  * data before approval. This deterministic, non-cryptographic comparison must still match at write
  * time or the decision fails closed and requires a refresh.
  */
-export function crmCollisionSnapshotFingerprint(input: {
+export type CrmCollisionSnapshotFingerprintInput = {
   incomingEmail: string;
   incomingFirstName?: string | null;
   incomingLastName?: string | null;
@@ -200,7 +200,30 @@ export function crmCollisionSnapshotFingerprint(input: {
   /** Include source and sourceLabel because both are displayed in the review modal. */
   source?: string;
   sourceLabel?: string | null;
-}): string {
+};
+
+/** Prisma-compatible projection of every field covered by the reviewed snapshot fingerprint. */
+export const CRM_COLLISION_SNAPSHOT_SELECT = {
+  incomingEmail: true,
+  incomingFirstName: true,
+  incomingLastName: true,
+  incomingCompanyName: true,
+  incomingJobTitle: true,
+  incomingPhone: true,
+  incomingEventId: true,
+  incomingTags: true,
+  incomingRoleHints: true,
+  existingFirstName: true,
+  existingLastName: true,
+  source: true,
+  sourceLabel: true,
+} as const satisfies {
+  [Field in keyof CrmCollisionSnapshotFingerprintInput]-?: true;
+};
+
+export function crmCollisionSnapshotFingerprint(
+  input: CrmCollisionSnapshotFingerprintInput,
+): string {
   const parts = [
     input.incomingEmail,
     input.incomingFirstName ?? "",
