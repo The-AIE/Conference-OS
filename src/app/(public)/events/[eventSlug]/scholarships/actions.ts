@@ -5,7 +5,8 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
+import { hostname } from 'node:os';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
 import { assertNotDemoEventBySlug, DemoModeMutationError } from '@/lib/demo-mode-guard';
@@ -77,6 +78,59 @@ const scholarshipFormSchema = z.object({
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
 
+/**
+ * ScholarshipApplication.id uses Prisma's cuid() default. Generate the same
+ * cuid v1 shape for a honeypot response without creating a database row.
+ */
+const CUID_BLOCK = 4;
+const CUID_DISCRETE = 36 ** CUID_BLOCK;
+
+function cuidPad(value: string, size: number): string {
+  const padded = `000000000${value}`;
+  return padded.slice(padded.length - size);
+}
+
+function cuidFingerprint(): string {
+  let host = 'hostname';
+  try {
+    host = hostname();
+  } catch {
+    host =
+      process.env._CLUSTER_NETWORK_NAME_ ||
+      process.env.COMPUTERNAME ||
+      'hostname';
+  }
+  const pid = cuidPad(process.pid.toString(36), 2);
+  const hostId = cuidPad(
+    host
+      .split('')
+      .reduce((sum, char) => sum + char.charCodeAt(0), host.length + 36)
+      .toString(36),
+    2,
+  );
+  return pid + hostId;
+}
+
+const scholarshipFingerprint = cuidFingerprint();
+let scholarshipCuidCounter = 0;
+
+function newScholarshipApplicationId(): string {
+  scholarshipCuidCounter =
+    scholarshipCuidCounter < CUID_DISCRETE ? scholarshipCuidCounter : 0;
+  const counter = scholarshipCuidCounter;
+  scholarshipCuidCounter += 1;
+  const block = () =>
+    cuidPad(randomInt(0, CUID_DISCRETE).toString(36), CUID_BLOCK);
+  return (
+    'c' +
+    Date.now().toString(36) +
+    cuidPad(counter.toString(36), CUID_BLOCK) +
+    scholarshipFingerprint +
+    block() +
+    block()
+  );
+}
+
 // server-action-guard: public — public page /events/[eventSlug]/scholarships creates the caller's own application after assertPublicActionRateLimit('public:scholarship-submit') and assertNotBot
 export async function submitScholarshipApplication(
   eventSlug: string,
@@ -100,7 +154,7 @@ export async function submitScholarshipApplication(
 
   // Treat a filled hidden honeypot as a decoy success and stop before persistence or email delivery.
   if (typeof data.website === 'string' && data.website.length > 0) {
-    return { success: true };
+    return { success: true, applicationId: newScholarshipApplicationId() };
   }
 
   // Reject demo-event mutations and return their reason through the normal action-result shape.
