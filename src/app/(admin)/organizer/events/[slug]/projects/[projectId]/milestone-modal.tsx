@@ -15,6 +15,7 @@ import {
   deleteMilestoneAction,
   updateMilestoneAction,
 } from '../milestone-actions';
+import { getKeyboardFocusableElements } from '@/lib/keyboard-focus';
 import type { MilestoneRow } from './project-board-manager';
 
 function toDateInputValue(iso: string | null): string {
@@ -72,11 +73,7 @@ export default function MilestoneModal({
       if (e.key === 'Tab') {
         const panel = panelRef.current;
         if (!panel) return;
-        const focusable = Array.from(
-          panel.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
-        );
+        const focusable = getKeyboardFocusableElements(panel);
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];

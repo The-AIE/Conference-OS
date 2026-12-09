@@ -12,6 +12,7 @@ import {
   NavContent,
   type NavItem,
 } from '../../src/app/(admin)/organizer/events/[slug]/event-workspace-shell';
+import { getKeyboardFocusableElements } from '../../src/lib/keyboard-focus';
 
 const replaceMock = vi.fn();
 
@@ -132,6 +133,31 @@ describe('event navigation', () => {
     expect(getFocusWrapTarget(0, 0, false)).toBeNull();
   });
 
+  it('retains rendered native controls in keyboard order', () => {
+    const fixture = document.createElement('div');
+    fixture.innerHTML = `
+      <a id="link" href="/example">Example</a>
+      <button id="button" type="button">Button</button>
+      <input id="input">
+      <select id="select"><option>One</option></select>
+      <textarea id="textarea"></textarea>
+      <button id="disabled" type="button" disabled>Disabled</button>
+      <input id="hidden-input" type="hidden" tabindex="0">
+      <button id="negative" type="button" tabindex="-1">Negative</button>
+      <div hidden><button id="hidden-ancestor" type="button">Hidden</button></div>
+      <div inert><button id="inert-ancestor" type="button">Inert</button></div>
+      <div aria-hidden="true"><button id="aria-hidden-ancestor" type="button">ARIA hidden</button></div>
+    `;
+
+    expect(getKeyboardFocusableElements(fixture).map((element) => element.id)).toEqual([
+      'link',
+      'button',
+      'input',
+      'select',
+      'textarea',
+    ]);
+  });
+
   it.each([
     ['closed', false],
     ['open', true],
@@ -239,6 +265,16 @@ describe('event navigation', () => {
     const closeButton = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Close navigation"]'
     );
+    const mobileGroupToggles = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '#event-mobile-navigation button[aria-expanded="false"]'
+      )
+    );
+    act(() => {
+      for (const toggle of mobileGroupToggles) {
+        toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
     const mobileLinks = Array.from(
       container.querySelectorAll<HTMLAnchorElement>('#event-mobile-navigation a')
     );
