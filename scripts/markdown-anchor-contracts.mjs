@@ -144,7 +144,7 @@ const htmlTags = (text, records, diagnostics) => {
   const tags = []; let raw;
   for (let start = text.indexOf("<"); start >= 0;) {
     if (diagnostics) diagnostics.htmlSteps = (diagnostics.htmlSteps ?? 0) + 1;
-    if (!/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
+    if (escapedBacktick(text, start) || !/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
     let quote, end = start + 1, skipUntil = 0;
     const opensRaw = /^<(pre|textarea)(?:[\s>]|$)/i.exec(text.slice(start, start + 16))?.[1], quoteDepth = records?.[recordAt(records, start)]?.context.quoted.quoteDepth ?? 0;
     for (; end < text.length; end += 1) {
@@ -222,5 +222,5 @@ export function markdownAnalysis(rendered, diagnostics, explicit = rendered, rec
   if (explicit !== rendered) { let reconstructed = ""; for (let index = 0; index < visible.length; index += 1) reconstructed += explicit[index] === '\0' ? visible[index] : explicit[index]; explicit = reconstructed; }
   const tags = htmlTags(explicit, inline.records, diagnostics), headings = headingSlugsFromRendered(inline.headings, tags, inline.records);
   const sections = new Set(headings.headings.filter(({ level }) => level === 2).map(({ label }) => /^(\d+)(?:\.|[ \t])/.exec(label)?.[1]).filter(Boolean));
-  return { slugs: headings.slugs, sections, links: linkTargetsFromRendered(visible, diagnostics, inline.records, tags) };
+  return { slugs: headings.slugs, sections, tags, links: linkTargetsFromRendered(visible, diagnostics, inline.records, tags) };
 }

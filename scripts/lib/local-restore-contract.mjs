@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { markdownAnalysis } from '../markdown-anchor-contracts.mjs';
+
 // A literal contract, not a shell recognizer. These complete reviewed blocks
 // preserve the existing guarded .env loads, identity-query substitutions and
 // quoted SQL as indivisible literals. They do not authorize variants of that
@@ -107,7 +109,8 @@ export function checkLocalRestoreContract(markdown) {
   if (markdown.unclosedFence || markdown.states.slice(start, end).some(({ code }) => code))
     return fail("unclosed fence or unapproved indented code");
 
-  if (/<pre(?=[ \t\r\n/>])/i.test(markdown.html.slice(markdown.records[start].start, markdown.records[end].start)))
+  const { tags } = markdownAnalysis(markdown.masked, undefined, markdown.html, markdown.records);
+  if (tags.some(({ text, index }) => index >= markdown.records[start].start && index < markdown.records[end].start && /^<pre(?=[ \t\r\n/>])/i.test(text)))
     return fail("unapproved raw HTML pre block");
 
   // Preflight all fences, including nested lists and unknown language tags.

@@ -344,33 +344,42 @@ function parseMarkdown(text) {
       continue;
     }
     let item = records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
-    if (item) {
+    let listed = false, itemPrefix = 0, projectedPrefix = 0;
+    while (item) {
+      listed = true;
       // CommonMark permits 1–4 columns of list padding. With more padding,
       // only one space belongs to the marker; the rest can start code.
-      const contentIndent = item.content;
+      const contentIndent = item.content, contentIndex = item.index;
       const marker = item.raw.replace(/[ \t]+$/, '');
       if (item.content - markdownColumns(marker) > 4) item = listItemIndent(`${marker} `);
       while (stack.length && item.marker <= stack.at(-1).marker) stack.pop();
       stack.push({ ...item, quoteDepth: view.quoteDepth });
       base = item.content;
       indent = contentIndent;
-      if (indent >= base + 4) {
-        states.push({ code: true, fenced: false, listContent: base });
-        paragraphOpen = false;
-        previousBlank = false; previousCode = true;
-        continue;
-      }
+      // Preserve absolute columns while exposing the next same-line marker.
+      // Keep source offsets separately because tabs need not occupy one column.
+      itemPrefix += contentIndex - projectedPrefix;
+      line = ' '.repeat(contentIndent) + line.slice(contentIndex);
+      projectedPrefix = contentIndent;
+      if (indent >= base + 4) break;
+      item = listItemIndent(line);
     }
-    let htmlLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
-    if (blockEnd && !item && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
+    if (listed && indent >= base + 4) {
+      states.push({ code: true, fenced: false, listContent: base });
+      paragraphOpen = false;
+      previousBlank = false; previousCode = true;
+      continue;
+    }
+    let htmlLine = stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
+    if (blockEnd && !listed && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
     if (blockEnd) {
-      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + (item?.index ?? 0), listContent: base });
+      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + itemPrefix, listContent: base });
       if (!blockEnd.end.test(htmlLine.slice(htmlLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
       previousBlank = previousCode = false;
       continue;
     }
-    if (!item && (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content))) {
+    if (!listed && (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content))) {
       while (stack.length && indent < stack.at(-1).content) stack.pop();
       base = stack.at(-1)?.content ?? 0;
       view = referenceLineView(raw.replace(/\r$/, ''), base);
