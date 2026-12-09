@@ -23,17 +23,13 @@ const log = createLogger("slug-sponsorship-actions");
 interface ActionResult {
   success: boolean;
   error?: string;
-  code?: string;
-  status?: number;
+  code?: string; status?: number;
 }
 
 function fail(error: unknown): ActionResult {
   if (isPrismaSerializationConflict(error)) return { success: false, ...SERIALIZABLE_CONFLICT };
   log.error('Sponsorship action failed:', error);
-  return {
-    success: false,
-    error: error instanceof Error ? error.message : 'Something went wrong',
-  };
+  return { success: false, error: error instanceof Error ? error.message : 'Something went wrong' };
 }
 
 function refresh(slug: string) {

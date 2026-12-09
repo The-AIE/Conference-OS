@@ -176,6 +176,10 @@ function asInviteStatus(value: string): PartnerOnboardingInviteStatus {
   return "REVOKED";
 }
 
+function resumedInviteResult(inviteId: string) {
+  return { ok: true, redirectTo: postRedeemRedirectPath(inviteId), resumed: true } as const;
+}
+
 function asClerkKind(value: string): PartnerOnboardingClerkKind {
   return value === "SIGN_IN_TOKEN" ? "SIGN_IN_TOKEN" : "INVITATION";
 }
@@ -348,13 +352,7 @@ export async function redeemPartnerOnboardingInviteWith(
     return fail("invite_revoked");
   }
 
-  if (invite.status === "REDEEMED") {
-    return {
-      ok: true,
-      redirectTo: postRedeemRedirectPath(invite.id),
-      resumed: true,
-    };
-  }
+  if (invite.status === "REDEEMED") return resumedInviteResult(invite.id);
 
   await ports.clerk.ensureSponsorRole(input.sessionUserId, {
     inviteId: invite.id,
@@ -362,9 +360,7 @@ export async function redeemPartnerOnboardingInviteWith(
   });
   const redeemed = await ports.redeemInvite(invite, input.sessionUserId);
   if (!redeemed) return fail("invite_revoked");
-  if (redeemed === "resumed") {
-    return { ok: true, redirectTo: postRedeemRedirectPath(invite.id), resumed: true };
-  }
+  if (redeemed === "resumed") return resumedInviteResult(invite.id);
 
   if (invite.clerkInvitationId) {
     await ports.clerk.revokeInvitation(invite.clerkInvitationId);
@@ -546,18 +542,13 @@ export function createPrismaPartnerOnboardingPorts(
             current.wizardStep === "complete" || !(current.expiresAt > now) ||
             current.sponsorId !== invite.sponsorId || current.email !== invite.email ||
             !emailIsOnSponsorRecord(current.email, current.sponsor, current.sponsor.contacts)) return false;
-        if (current.status === "REDEEMED") {
-          return current.clerkUserId === clerkUserId && current.sponsor.clerkUserId === clerkUserId
-            ? "resumed" as const : false;
-        }
+        if (current.status === "REDEEMED") return current.clerkUserId === clerkUserId && current.sponsor.clerkUserId === clerkUserId ? "resumed" as const : false;
         if (current.status !== "PENDING") return false;
         const bound = await tx.sponsor.updateMany({
           where: { id: current.sponsorId, OR: [{ clerkUserId: null }, { clerkUserId }] }, data: { clerkUserId },
         });
         if (bound.count !== 1) throw new Error("Sponsor binding unavailable");
-        await tx.partnerOnboardingInvite.update({
-          where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId },
-        });
+        await tx.partnerOnboardingInvite.update({ where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId } });
         return true;
       });
     },
