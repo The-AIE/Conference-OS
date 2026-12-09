@@ -49,7 +49,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
-    "lines": 861
+    "lines": 859
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts",
@@ -293,7 +293,7 @@
   },
   {
     "path": "src/lib/nav-items-actions.ts",
-    "lines": 752
+    "lines": 743
   },
   {
     "path": "src/lib/openapi.ts",
@@ -325,7 +325,7 @@
   },
   {
     "path": "src/lib/site-footer-write.ts",
-    "lines": 617
+    "lines": 608
   },
   {
     "path": "src/lib/speaker-applicant-backfill.ts",
