@@ -5,7 +5,7 @@
 // Pins the matcher conference-os runs in src/lib/meetup-recordings/source/recordings.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   excerptSummary,
   MEETUP_MAX_PAGES,
@@ -794,36 +794,45 @@ test("the Meetup query uses the caller group, not a built-in slug", async () => 
 });
 
 test("the recordings source fails closed when its shared time budget is exceeded", { timeout: 8_000 }, async () => {
-  let meetupCalls = 0;
-  const started = Date.now();
-  const err = await syncRecordings({
-    previous: previousOf([HAND]),
-    syncedAt: "2026-09-25T11:00:00.000Z",
-    budgetMs: 250,
-    fetchImpl: (url, init) =>
-      new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          if (String(url).includes("videos.xml")) {
-            resolve(response(rss(entry({ id: HAND.youtubeId, title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" }))));
-            return;
-          }
-          meetupCalls += 1;
-          resolve(response(gqlPage([event({ id: "293560842", title: "Old", dateTime: "2023-05-16T19:00:00-04:00" })], { hasNextPage: true, endCursor: `c${meetupCalls}` })));
-        }, 100);
-        init?.signal?.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(timer);
-            reject(new DOMException("The operation was aborted", "AbortError"));
-          },
-          { once: true }
-        );
-      }),
-  }).then(
-    () => null,
-    (e) => e
-  );
-  assert.equal(err?.code, "SOURCE_BUDGET");
-  assert.ok(meetupCalls < 20, `paged ${meetupCalls} times`);
-  assert.ok(Date.now() - started < 5_000, "budget overrun must not walk the old page cap");
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-09-25T11:00:00.000Z"));
+  try {
+    let meetupCalls = 0;
+    const started = Date.now();
+    const result = syncRecordings({
+      previous: previousOf([HAND]),
+      syncedAt: "2026-09-25T11:00:00.000Z",
+      budgetMs: 250,
+      fetchImpl: (url, init) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            if (String(url).includes("videos.xml")) {
+              resolve(response(rss(entry({ id: HAND.youtubeId, title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" }))));
+              return;
+            }
+            meetupCalls += 1;
+            resolve(response(gqlPage([event({ id: "293560842", title: "Old", dateTime: "2023-05-16T19:00:00-04:00" })], { hasNextPage: true, endCursor: `c${meetupCalls}` })));
+          }, 100);
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              reject(new DOMException("The operation was aborted", "AbortError"));
+            },
+            { once: true }
+          );
+        }),
+    }).then(
+      () => null,
+      (e) => e
+    );
+
+    await vi.advanceTimersByTimeAsync(250);
+    const err = await result;
+    assert.equal(err?.code, "SOURCE_BUDGET");
+    assert.ok(meetupCalls < 20, `paged ${meetupCalls} times`);
+    assert.ok(Date.now() - started < 5_000, "budget overrun must not walk the old page cap");
+  } finally {
+    vi.useRealTimers();
+  }
 });
