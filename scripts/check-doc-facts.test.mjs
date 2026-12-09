@@ -30,12 +30,26 @@ test('citation ranges exclude source routes without hiding product-route subject
     'The /admin page is protected by middleware (see scripts/foo.mjs?next=/organizer).',
     'The /admin page is protected by middleware; see https://example.test/routes?next=/organizer.',
     'The page is protected by middleware (see scripts/foo.mjs:42 at /admin.',
+    'Middleware protects /admin (see docs/routes.md /organizer redirects).',
+    'The /admin page protected by middleware (see docs/routes.md /admin redirects).',
   ];
 
   for (const truth of truths) assert.deepEqual(docScan(truth), [], truth);
   for (const claim of claims) {
     assert.equal(docScan(claim)[0]?.ruleId, 'documentation-middleware-routes', claim);
   }
+});
+test('citation range analysis has deterministic linear work scaling', () => {
+  const measure = (citationCount) => {
+    const instrumentation = {};
+    const text = `Middleware protects /organizer ${'(see scripts/foo.mjs?next=/admin) '.repeat(citationCount)}and /admin.`;
+    assert.equal(scanText(text, DOCUMENTATION_RULES, { honorExemptions: false, instrumentation })[0]?.ruleId, 'documentation-middleware-routes');
+    return instrumentation.citationRangeWork;
+  };
+  const small = measure(100);
+  const large = measure(400);
+  assert.ok(Number.isInteger(small) && small > 0);
+  assert.ok(large / small <= 4.1, `citation range work scaled ${large / small}x`);
 });
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
