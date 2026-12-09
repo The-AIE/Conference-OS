@@ -331,7 +331,47 @@ function renderMarkdownLinkDestinations(text) {
   }
   return rendered;
 }
-function normalizeMarkdown(text) {
+function renderReferenceLabels(text, instrumentation) {
+  const rendered = [];
+  let cursor = 0;
+  let work = 0;
+  while (cursor < text.length) {
+    if (text[cursor] !== '[') {
+      rendered.push(text[cursor]);
+      cursor += 1;
+      work += 1;
+      continue;
+    }
+    const labelEnd = text.indexOf(']', cursor + 1);
+    work += labelEnd < 0 ? text.length - cursor : labelEnd - cursor + 1;
+    if (labelEnd < 0) {
+      rendered.push(text.slice(cursor));
+      break;
+    }
+    const label = text.slice(cursor + 1, labelEnd);
+    if (text[labelEnd + 1] === '[') {
+      const referenceEnd = text.indexOf(']', labelEnd + 2);
+      work += referenceEnd < 0 ? text.length - labelEnd - 1 : referenceEnd - labelEnd - 1;
+      if (referenceEnd >= 0) {
+        rendered.push(label);
+        cursor = referenceEnd + 1;
+        continue;
+      }
+    }
+    const previous = text[cursor - 1] ?? '';
+    const next = text[labelEnd + 1] ?? '';
+    if (!label.includes('\n') && !/[\w.]/.test(previous) && !/[([\]]/.test(next)) {
+      rendered.push(label);
+      cursor = labelEnd + 1;
+      continue;
+    }
+    rendered.push(text.slice(cursor, labelEnd + 1));
+    cursor = labelEnd + 1;
+  }
+  if (instrumentation) instrumentation.shortcutReferenceWork = (instrumentation.shortcutReferenceWork ?? 0) + work;
+  return rendered.join('');
+}
+function normalizeMarkdown(text, instrumentation) {
   let rendered = renderMarkdownLinkDestinations(text.replace(/^\s*>\s?/, ''));
   let previous;
   do {
@@ -349,14 +389,13 @@ function normalizeMarkdown(text) {
         return TRANSPARENT_INLINE_TAGS.has(normalizedName) ? ` ${titleText} ` : tag;
       })
       .replace(/&(?:#([0-9]+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, decodeRenderedReference)
-      .replace(/\[([^\]]+)]\[[^\]]*]/g, '$1')
-      .replace(/(?<![\w.])\[([^\]\n]+)](?![([])/g, '$1')
       .replace(/(\*{1,3}|~~|`)(.+?)\1/g, '$2')
       .replace(/(?<!\w)(_{1,3})(.+?)\1(?!\w)/g, '$2');
+    rendered = renderReferenceLabels(rendered, instrumentation);
   } while (rendered !== previous);
   return rendered.replace(/[ \t]{2,}/g, ' ');
 }
-const normalizedAllowMarkers = ALLOW_MARKERS.map(normalizeMarkdown);
+const normalizedAllowMarkers = ALLOW_MARKERS.map((marker) => normalizeMarkdown(marker));
 function isNormalizedExempt(line) { return normalizedAllowMarkers.some((marker) => line.includes(marker)); }
 export function isExempt(line) { return isNormalizedExempt(normalizeMarkdown(line)); }
 function neverExempt() {
@@ -483,12 +522,54 @@ function sourceFiles(candidate, instrumentation) {
   return files;
 }
 function maskSourcePaths(candidate) { return candidate.replace(new RegExp(`,\\s*(?:see\\s+)?${sourcePathPattern}\\s*,`, 'gi'), blankMatch).replace(new RegExp(sourcePathPattern, 'g'), blankMatch); }
+function routeClauseStarts(candidate, instrumentation) {
+  const starts = [];
+  const conjunctionPattern = /(?:and|but|while)(?=\s)/iy;
+  const determinerPattern = /the(?=\s)/iy;
+  const routePattern = /\/\w/y;
+  const isWhitespace = (character) => character !== undefined && /\s/u.test(character);
+  const skipWhitespace = (start) => {
+    let cursor = start;
+    while (isWhitespace(candidate[cursor])) cursor += 1;
+    return cursor;
+  };
+  for (let index = 0; index < candidate.length;) {
+    const start = index;
+    let whitespaceStart = index;
+    if (candidate[index] === ',' && isWhitespace(candidate[index + 1])) whitespaceStart += 1;
+    else if (!isWhitespace(candidate[index])) {
+      index += 1;
+      continue;
+    }
+    let cursor = skipWhitespace(whitespaceStart);
+    conjunctionPattern.lastIndex = cursor;
+    const conjunction = conjunctionPattern.exec(candidate)?.[0];
+    if (!conjunction) {
+      index = cursor;
+      continue;
+    }
+    cursor = skipWhitespace(cursor + conjunction.length);
+    determinerPattern.lastIndex = cursor;
+    if (determinerPattern.test(candidate)) cursor = skipWhitespace(cursor + 3);
+    if (/[\x60"']/.test(candidate[cursor] ?? '')) cursor += 1;
+    routePattern.lastIndex = cursor;
+    if (
+      routePattern.test(candidate) ||
+      /[;!?]/.test(candidate[cursor] ?? '') ||
+      candidate[cursor] === '.' && (cursor + 1 === candidate.length || isWhitespace(candidate[cursor + 1])) ||
+      cursor === candidate.length
+    ) starts.push(start);
+    index = Math.max(cursor, index + 1);
+  }
+  if (instrumentation) instrumentation.routeClauseSearchWork = (instrumentation.routeClauseSearchWork ?? 0) + candidate.length;
+  return starts;
+}
 function sourceCitationRanges(candidate, instrumentation) {
   const files = sourceFiles(candidate, instrumentation); const fileStarts = new Int32Array(candidate.length + 1); for (const file of files) fileStarts[file.index + 1] += 1; for (let index = 1; index < fileStarts.length; index += 1) fileStarts[index] += fileStarts[index - 1];
   const hasFile = (start, end) => fileStarts[end] > fileStarts[start]; const suffixPattern = /(?::\d+)?(?:#[^\s.!?;]*)?(?:\?[^\s.!?;]*=[^\s.!?;]*)?/y; const citationView = candidate.split('');
   for (const file of files) { const fileEnd = file.index + file[0].length; suffixPattern.lastIndex = fileEnd; const suffixEnd = fileEnd + (suffixPattern.exec(candidate)?.[0].length ?? 0); for (let index = file.index; index < suffixEnd; index += 1) if (/[.!?;:]/.test(citationView[index])) citationView[index] = ' '; }
   const boundaries = new Uint8Array(candidate.length + 1); for (const match of boundaryMatches(citationView.join(''), /[;!?]|\.(?=\s|$)/g)) boundaries[match.index] = 1; const nextBoundary = new Int32Array(candidate.length + 1); let boundary = candidate.length; for (let index = candidate.length; index >= 0; index -= 1) { if (boundaries[index]) boundary = index; nextBoundary[index] = boundary; }
-  const routeClauses = new Int32Array(candidate.length + 1); routeClauses.fill(candidate.length); for (const match of candidate.matchAll(/,?\s+(?:and|but|while)\s+(?:the\s+)?[\x60"']?(?=\/\w|[;!?]|\.(?=\s|$)|$)/gi)) routeClauses[match.index] = match.index; let routeClause = candidate.length; for (let index = candidate.length; index >= 0; index -= 1) { if (routeClauses[index] !== candidate.length) routeClause = index; if (boundaries[index]) routeClause = candidate.length; routeClauses[index] = routeClause; }
+  const routeClauses = new Int32Array(candidate.length + 1); routeClauses.fill(candidate.length); for (const start of routeClauseStarts(candidate, instrumentation)) routeClauses[start] = start; let routeClause = candidate.length; for (let index = candidate.length; index >= 0; index -= 1) { if (routeClauses[index] !== candidate.length) routeClause = index; if (boundaries[index]) routeClause = candidate.length; routeClauses[index] = routeClause; }
   if (instrumentation) instrumentation.citationSearchWork += candidate.length;
   const ranges = []; const starts = [];
   for (let index = 0; index < candidate.length; index += 1) { if (candidate[index] === '(') starts.push(index); else if (candidate[index] === ')' && starts.length > 0) { const start = starts.pop(); if (hasFile(start + 1, index)) ranges.push([start + 1, index]); } }
@@ -539,7 +620,7 @@ function hasMiddlewareSubject(candidate, view, blankCitationView, priorEnd, pred
 }
 function maskPassiveSubjectAppositives(candidate) { const characters = candidate.split(''); for (const admin of candidate.matchAll(exactAdminPath)) { const suffixStart = admin.index + admin[0].length; const suffix = candidate.slice(suffixStart, Math.min(sentenceEnd(candidate, suffixStart), suffixStart + 180)); const predicateIndex = suffix.search(/\b(?:is\s+)?(?:protected|guarded|handled)(?:\s+by)?\s+(?:the\s+)?(?:[\w.'’-]+\s+)*middleware\b/i); if (predicateIndex < 0) continue; const prefix = suffix.slice(0, predicateIndex); for (const aside of prefix.matchAll(/,\s*([^,\n]{1,80}),|([—–])\s*([^—–\n]{1,80})\s*\2/g)) { const content = aside[1] ?? aside[3]; if (/[()]|\b(?:and|but|while|not|never|no\s+longer|removed?|doesn['’]t|isn['’]t|aren['’]t)\b|(?<![\w/])\/admin(?!\w)/i.test(content)) continue; const start = suffixStart + aside.index; for (let index = start; index < start + aside[0].length; index += 1) if (characters[index] !== '\n') characters[index] = ' '; } } return characters.join(''); }
 function analyzeMiddlewareCandidate(candidate, instrumentation) {
-  const normalized = normalizeMarkdown(candidate);
+  const normalized = normalizeMarkdown(candidate, instrumentation);
   const citationRanges = sourceCitationRanges(normalized, instrumentation);
   const citationView = maskSourceCitationBoundaries(normalized, citationRanges);
   const blankCitationView = blankSourceCitationSpans(normalized, citationRanges);
@@ -559,6 +640,13 @@ function middlewareRouteViolations(candidate, context, rule) {
   }
   for (const passive of citationView.matchAll(passiveBeforePath)) {
     const predicatePrefix = localSubjectPrefix(normalized, passive.index); const pathIndex = passive[0].search(new RegExp(adminPath, 'i')); const beforePath = passive[0].slice(0, pathIndex);
+    const adminStart = passive.index + pathIndex;
+    const isBalancedCitationObject = citationRanges.some(([citationStart, citationEnd]) =>
+      adminStart >= citationStart &&
+      adminStart + '/admin'.length <= citationEnd &&
+      (normalized[citationStart - 1] === '(' && normalized[citationEnd] === ')' || normalized[citationStart - 1] === ',' && normalized[citationEnd] === ',')
+    );
+    if (isBalancedCitationObject) continue;
     const isNegated = isNegatedPassivePrefix(predicatePrefix) || /\b(?:not|never)\s+(?:the\s+)?$/i.test(beforePath); const isProhibited = hasGoverningClaimProhibition(normalized, passive.index);
     const redirectPrefix = normalized.slice(passive.index, passive.index + pathIndex); const citationPrefix = blankCitationView.slice(passive.index, passive.index + pathIndex); const afterPath = normalized.slice(passive.index + pathIndex + '/admin'.length, sentenceEnd(citationView, passive.index)); if (!isNegated && !isProhibited && !isIndependentRedirectClause(redirectPrefix, afterPath, citationPrefix) && !isRemovalClause(beforePath, afterPath)) return [rule.message];
   }
@@ -615,11 +703,13 @@ function sha256ApiKeyViolations(candidate, _context, rule) {
     return splitTopLevelClauses(sentence).some((clause) => {
       const namesKeyHash = /`?keyHash`?/i.test(clause);
       const namesApiKey = /\b(?:scoped\s+)?API[- ]keys?\b/i.test(clause);
-      const namesOtherKeySubject = !namesApiKey && /\b(?:[\w-]+\s+){1,3}keys?\b/i.test(clause);
-      if (namesOtherKeySubject) hasApiKeySubject = false;
-      else if (namesKeyHash || namesApiKey) hasApiKeySubject = true;
       const hash = /\bhash(?:es|ed|ing)?\b/i.exec(clause);
       const storage = /\bstored?\s+as\b/i.exec(clause);
+      const predicateIndex = (hash ?? storage)?.index ?? clause.search(/\bSHA-256\b/i);
+      const subjectPrefix = clause.slice(0, predicateIndex < 0 ? clause.length : predicateIndex);
+      const hasExplicitSubject = !/^(?:\s*(?:and|but|while)\s+)?(?:(?:also|still|currently|now|already)\s+)*(?:is|are|was|were|be|being|been|will|would|can|could|may|might|must|should|hash(?:es|ed|ing)?|stored?)\b/i.test(subjectPrefix);
+      if (namesKeyHash || namesApiKey) hasApiKeySubject = true;
+      else if (hasExplicitSubject) hasApiKeySubject = false;
       const claimsSha256Hash = /\bSHA-256\b/i.test(clause) && Boolean(hash || storage || namesKeyHash || /\bdigest\b/i.test(clause));
       if (!hasApiKeySubject || !claimsSha256Hash) return false;
       const predicate = hash ?? storage;
@@ -662,13 +752,12 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
     return clauses.some((clause) => {
       const claim = scheduledInngestClaim.exec(clause);
       if (!claim) return false;
+      const prefix = clause.slice(0, claim.index);
+      if (isNegatedPredicate(prefix) || /\bnot(?:\s+all)?\s*$/i.test(prefix)) return false;
       const remainder = clause.slice(claim.index + claim[0].length);
       const proseAfterClaim = remainder.replace(/[*`]/g, '').trim();
       const reminderScope = /^(?:for\s+)?reminders?\b(.*)$/i.exec(proseAfterClaim);
-      const scopedToKnownInngestWork = Boolean(
-        reminderScope &&
-        /^(?:\s+(?:in production|via\s+\S+)|,\s+(?:but\s+)?not\b[^.!?]*\bVercel(?:\s+Cron)?)?[.!?]?$/.test(reminderScope[1])
-      );
+      const scopedToKnownInngestWork = Boolean(reminderScope);
       if (scopedToKnownInngestWork) return false;
       if (
         claim[1] ||
@@ -721,7 +810,11 @@ function isCronOwnershipViolation(candidate, analysis = analyzeCronCandidate(can
 }
 
 function cronOwnershipViolations(candidate, context, rule) {
-  return isCronOwnershipViolation(candidate, context.cronAnalysis?.(candidate)) ? [rule.message] : [];
+  const currentCandidate = schedulerSentences(candidate)
+    .filter((sentence) => !isCronExempt(sentence))
+    .join(' ');
+  if (!currentCandidate.trim()) return [];
+  return isCronOwnershipViolation(currentCandidate, context.cronAnalysis?.(currentCandidate)) ? [rule.message] : [];
 }
 
 function nearestSyncHeading(lines, index) {
@@ -733,7 +826,7 @@ function nearestSyncHeading(lines, index) {
   return '';
 }
 
-function staleEspFields(candidate, { lines = [], index = 0 } = {}) {
+function staleEspFields(candidate, { lines = [], index = 0 } = {}, { fallbackUnqualifiedDirection = false } = {}) {
   const fields = new Set();
   const inventories = [
     ['direction', /\bdirection\b[^.!?\n]{0,60}\b(?:push|pull)\b[^.!?\n]{0,30}\b(?:push|pull)\b/g],
@@ -756,9 +849,10 @@ function staleEspFields(candidate, { lines = [], index = 0 } = {}) {
         .filter((offset) => offset >= 0);
       const sentenceEnd = sentenceEndOffsets.length > 0 ? Math.min(...sentenceEndOffsets) : candidate.length;
       const suffix = candidate.slice(match.index + match[0].length, sentenceEnd);
-      const explicitQualifier = suffix.match(/(?:\b(?:for|in|on|via)\s+([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\b|\(\s*([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\s*\))/i);
-      if (explicitQualifier) {
-        if (/^(?:EspSync|ESP(?:\s+sync)?)$/i.test(explicitQualifier[1] ?? explicitQualifier[2])) fields.add(field);
+      const explicitQualifiers = [...suffix.matchAll(/(?:\b(?:for|in|on|via)\s+([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\b|\b(?:and|or)\s+([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\b|\(\s*([A-Z][A-Za-z]*Sync|ESP(?:\s+sync)?)\s*\))/gi)]
+        .map((qualifier) => qualifier.slice(1).find(Boolean));
+      if (explicitQualifiers.length > 0) {
+        if (explicitQualifiers.some((qualifier) => /^(?:EspSync|ESP(?:\s+sync)?)$/i.test(qualifier))) fields.add(field);
         continue;
       }
 
@@ -770,7 +864,7 @@ function staleEspFields(candidate, { lines = [], index = 0 } = {}) {
       }
       if (nearestModel) continue;
 
-      if (field === 'direction' && /^\s*\|/.test(candidate) && !nearestModel) fields.add(field);
+      if (field === 'direction' && (/^\s*\|/.test(candidate) || fallbackUnqualifiedDirection) && !nearestModel) fields.add(field);
     }
   }
 
@@ -781,7 +875,17 @@ function staleEspViolations(candidate, context) {
   return staleEspFields(candidate, context).map((field) =>
     `EspSync.${field} values are uppercase in current writers; lowercase ESP ${field} inventories are stale.`
   );
-} function documentationSchemaCompatibilityViolations(candidate, context, rule) { const normalized = normalizeMarkdown(candidate); const soldRule = RULES.find(({ id }) => id === 'schema-sold-counter'); if (/`?sold`?.{0,50}\bincremented on purchase\b/i.test(normalized) && soldCounterViolations(normalized, context, soldRule).length > 0) return [rule.message]; const keyHashRule = RULES.find(({ id }) => id === 'schema-key-hash-sha256'); if (/`?keyHash`?.{0,50}\bSHA-256\b/i.test(normalized) && sha256ApiKeyViolations(normalized, context, keyHashRule).length > 0) return [rule.message]; for (const reviewedBy of normalized.matchAll(/`?reviewedBy`?([^.!?;\n]{0,50})\bClerk user ID\b/gi)) if (!isNegatedPredicate(reviewedBy[1])) return [rule.message]; if (/\bdirection\b.{0,50}\b(?:push\b.{0,20}\bpull|pull\b.{0,20}\bpush)\b/i.test(normalized) && !isEspFactExempt(normalized)) return [rule.message]; return []; }
+}
+function documentationSchemaCompatibilityViolations(candidate, context, rule) {
+  const normalized = normalizeMarkdown(candidate);
+  const soldRule = RULES.find(({ id }) => id === 'schema-sold-counter');
+  if (/`?sold`?.{0,50}\bincremented on purchase\b/i.test(normalized) && soldCounterViolations(normalized, context, soldRule).length > 0) return [rule.message];
+  const keyHashRule = RULES.find(({ id }) => id === 'schema-key-hash-sha256');
+  if (/`?keyHash`?.{0,50}\bSHA-256\b/i.test(normalized) && sha256ApiKeyViolations(normalized, context, keyHashRule).length > 0) return [rule.message];
+  for (const reviewedBy of normalized.matchAll(/`?reviewedBy`?([^.!?;\n]{0,50})\bClerk user ID\b/gi)) if (!isNegatedPredicate(reviewedBy[1])) return [rule.message];
+  if (staleEspFields(normalized, context, { fallbackUnqualifiedDirection: true }).includes('direction')) return [rule.message];
+  return [];
+}
 function legacyDocumentationViolations(candidate, _context, rule) {
   if (/\bAttendee\s+1:1\s+NetworkingProfile\b/.test(candidate) || /`?recordType`?[^.!?\n]{0,80}\bregistration\b/.test(candidate) || isLegacyRecordTypeInventory(candidate)) return [rule.message];
   return /\bstatus\b[^.!?\n]{0,60}\b(?:success\b[^.!?\n]{0,30}\bfailed|failed\b[^.!?\n]{0,30}\bsuccess)\b/.test(candidate) ? [rule.message] : [];
@@ -799,11 +903,11 @@ function matchesPattern(rule, candidate) {
   return rule.pattern.test(candidate);
 }
 
-function continuesWrappedClaim(line, nextLine, rule) {
+function continuesWrappedClaim(line, nextLine, rule, sharedContext = {}) {
   const combined = `${line} ${nextLine}`;
   const violations = (candidate) => {
     if (!matchesPattern(rule, candidate)) return [];
-    return rule.violations?.(candidate, {}, rule) ?? defaultViolations(rule, candidate);
+    return rule.violations?.(candidate, sharedContext, rule) ?? defaultViolations(rule, candidate);
   };
   const lineViolations = violations(line).length;
   const nextLineViolations = violations(nextLine).length;
@@ -819,25 +923,41 @@ function schedulerBlocks(lines, normalizedLines) {
   const blocks = new Array(lines.length);
   const blockBoundary = /^\s*(?:#{1,6}\s|```|~~~|\||>\s?|(?:[-+*]|\d+[.)])\s)/;
   const schedulerOpening = /\b(?:scheduled\s+(?:work|jobs?)|Meetup\s+sync|meetup\/sync|Inngest|vercel\.json|all\s+(?:scheduled\s+(?:work|jobs?)|crons?))\b/i;
+  const schedulerClaim = /\bscheduled\s+(?:work|jobs?).{0,80}\bInngest\b|\b(?:Meetup\s+sync|meetup\/sync)\b.{0,100}\bdaily\s+Inngest\s+function\b|\bvercel\.json\b.{0,80}\bno\s+[`"']?crons?[`"']?\s+key\b|\ball\s+(?:scheduled\s+(?:work|jobs?)|crons?)\b.{0,80}\bInngest\b|\bInngest\b.{0,80}\b(?:all|every)\b.{0,40}\b(?:scheduled\s+(?:work|jobs?)|crons?)\b/i;
   for (let start = 0; start < lines.length; start += 1) {
     if (blocks[start]) continue;
     const opening = lines[start];
     let end = start + 1;
     const list = opening.match(/^(\s*)(?:[-+*]|\d+[.)])\s/);
     const quote = /^\s*>/.test(opening);
-    const wrappedOpening = isSoftWrap(opening, lines[start + 1] ?? '') ? `${normalizedLines[start]} ${normalizedLines[start + 1] ?? ''}` : normalizedLines[start];
-    if (opening.trim() && schedulerOpening.test(wrappedOpening) && !/^\s*(?:#{1,6}\s|```|~~~|\|)/.test(opening)) {
-      while (end < lines.length && lines[end].trim()) {
-        if (list) {
-          if (!new RegExp(`^\\s{${list[1].length + 2},}\\S`).test(lines[end]) || /^\s*(?:[-+*]|\d+[.)])\s/.test(lines[end])) break;
-        } else if (quote) {
-          if (!/^\s*>/.test(lines[end])) break;
-        } else if (blockBoundary.test(lines[end])) break;
-        if (/\b(?:scheduled\s+(?:work|jobs?)|all\s+(?:scheduled\s+(?:work|jobs?)|crons?)|Inngest\s+(?:handles?|owns?|runs?))\b/i.test(normalizedLines[end]) && /[.!?]\s*$/.test(normalizedLines[end - 1])) break;
-        end += 1;
-      }
+    while (opening.trim() && end < lines.length && lines[end].trim()) {
+      if (list) {
+        if (!new RegExp(`^\\s{${list[1].length + 2},}\\S`).test(lines[end]) || /^\s*(?:[-+*]|\d+[.)])\s/.test(lines[end])) break;
+      } else if (quote) {
+        if (!/^\s*>/.test(lines[end])) break;
+      } else if (blockBoundary.test(lines[end])) break;
+      if (
+        /[.!?]\s*$/.test(normalizedLines[end - 1]) &&
+        schedulerClaim.test(normalizedLines.slice(start, end).join(' ')) &&
+        schedulerClaim.test(normalizedLines[end])
+      ) break;
+      end += 1;
     }
-    const block = { start, end, candidate: normalizedLines.slice(start, end).join(' ') };
+    let candidate = normalizedLines.slice(start, end).join(' ');
+    if (
+      end > start + 1 &&
+      /[.!?]\s*$/.test(normalizedLines[start]) &&
+      !schedulerClaim.test(normalizedLines[start]) &&
+      schedulerOpening.test(normalizedLines.slice(start + 1, end).join(' '))
+    ) {
+      end = start + 1;
+      candidate = normalizedLines[start];
+    }
+    if (!schedulerOpening.test(candidate) || /^\s*(?:#{1,6}\s|```|~~~|\|)/.test(opening)) {
+      end = start + 1;
+      candidate = normalizedLines[start];
+    }
+    const block = { start, end, candidate };
     for (let index = start; index < end; index += 1) blocks[index] = block;
   }
   return blocks;
@@ -845,7 +965,7 @@ function schedulerBlocks(lines, normalizedLines) {
 export function scanText(text, rules = RULES, { honorExemptions = true, instrumentation } = {}) {
   const violations = [];
   const lines = text.split('\n');
-  const normalizedLines = lines.map(normalizeMarkdown);
+  const normalizedLines = lines.map((line) => normalizeMarkdown(line, instrumentation));
   const cronBlocks = schedulerBlocks(lines, normalizedLines);
   if (instrumentation) instrumentation.normalizedLines = normalizedLines.length;
   const cronCache = new Map();
@@ -878,7 +998,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true, instrume
     for (const [ruleIndex, rule] of rules.entries()) {
       if (rule.enabled === false) continue;
       const exempt = rule.exempt ?? isExempt;
-      if (honorExemptions && (exempt === isExempt ? isNormalizedExempt(normalizedLine) : exempt(normalizedLine))) continue;
+      if (rule.id !== 'cron-ownership' && honorExemptions && (exempt === isExempt ? isNormalizedExempt(normalizedLine) : exempt(normalizedLine))) continue;
       const sharedContext = { cronAnalysis, middlewareAnalysis };
       if (rule.id === 'cron-ownership') {
         const block = cronBlocks[index];

@@ -42,6 +42,9 @@ test('issue 605 middleware citations keep truthful redirects separate from retir
     'The /admin page path, see scripts/foo.mjs, is guarded by middleware.',
     'The page is protected by middleware (see scripts/foo.mjs:42 at /admin.',
   ]) assertRule(claim, 'documentation-middleware-routes');
+
+  assert.deepEqual(scanText('The page is protected by middleware (see scripts/foo.mjs:42 at /admin).'), []);
+  assertRule('The page is protected by middleware (see scripts/foo.mjs:42) at /admin.', 'documentation-middleware-routes');
 });
 
 test('issue 605 middleware predicates require a local middleware subject', () => {
@@ -64,6 +67,8 @@ test('issue 605 SHA-256 corrections are clause bounded and preserve coordinated 
     'API keys cannot be hashed SHA-256.',
     'API keys cannot hash SHA-256.',
     'API keys will not be hashed SHA-256.',
+    'API keys use bcrypt, and passwords are hashed with SHA-256.',
+    'API keys use bcrypt, and webhook secrets are hashed with SHA-256.',
   ]) assert.deepEqual(scanText(truth), [], truth);
   for (const claim of [
     'API keys are stored as SHA-256.',
@@ -72,6 +77,8 @@ test('issue 605 SHA-256 corrections are clause bounded and preserve coordinated 
     'API keys cannot be hashed SHA-256. API keys are hashed SHA-256.',
     'API keys cannot be hashed SHA-256, but are hashed SHA-256.',
     'API keys use bcrypt and are hashed SHA-256.',
+    'API keys use bcrypt, and keyHash for scoped keys is SHA-256.',
+    'API keys use bcrypt, and are hashed with SHA-256.',
   ]) assertRule(claim, 'schema-key-hash-sha256');
 });
 
@@ -96,6 +103,10 @@ test('issue 605 scheduler negation distinguishes corrections from positive Meetu
   ]) assert.deepEqual(scanText(truth), [], truth);
   assertRule('Inngest handles every scheduled job.', 'cron-ownership');
   assertRule('Scheduled work runs on Inngest, not Vercel Cron.', 'cron-ownership');
+  for (const truth of [
+    'Not all scheduled work runs on Inngest.',
+    'Scheduled work runs on Inngest for reminders, while Meetup does not run on Vercel Cron.',
+  ]) assert.deepEqual(scanText(truth), [], truth);
 });
 
 test('issue 605 ESP inventory context stops at headings and honors explicit qualifiers', () => {
@@ -105,6 +116,13 @@ test('issue 605 ESP inventory context stops at headings and honors explicit qual
   assert.deepEqual(scanText('### EspSync\nThe direction is push or pull for CrmSync.'), []);
   assertRule('### EspSync\nThe direction is push or pull.', 'schema-lowercase-esp-values');
   assert.deepEqual(scanText('### CrmSync\nThe direction is push or pull.'), []);
+  assertRule('The direction is push or pull for CrmSync and EspSync.', 'schema-lowercase-esp-values');
+  assert.deepEqual(
+    ruleIds('The direction is push or pull for CrmSync and EspSync.', DOCUMENTATION_RULES, { honorExemptions: false }),
+    ['schema-lowercase-esp-values', 'documentation-schema-compatibility'],
+  );
+  assert.deepEqual(ruleIds('### EspSync\nThe direction is push or pull for CrmSync.'), []);
+  assert.deepEqual(ruleIds('### EspSync\nThe direction is push or pull for CrmSync.', DOCUMENTATION_RULES, { honorExemptions: false }), []);
 });
 
 test('issue 605 scheduler candidates cover one paragraph or list item and preserve its opening line', () => {
@@ -136,6 +154,29 @@ test('issue 605 scheduler candidates cover one paragraph or list item and preser
     [[2, 'cron-ownership']],
   );
   assert.deepEqual(scanText('Historical claim: all crons are Inngest functions.'), []);
+  assert.deepEqual(
+    scanText('All\nscheduled\njobs are Inngest functions.').map(({ line, ruleId }) => [line, ruleId]),
+    [[1, 'cron-ownership']],
+  );
+  assert.deepEqual(
+    scanText('Deployment details follow.\nThe Meetup sync is a daily Inngest function.').map(({ line, ruleId }) => [line, ruleId]),
+    [[2, 'cron-ownership']],
+  );
+});
+
+test('issue 605 historical scheduler framing exempts only its own claim', () => {
+  for (const text of [
+    'Historical note.\nMeetup sync is a daily Inngest function.',
+    'Historical note about Inngest.\nMeetup sync is a daily Inngest function.',
+    'Superseded design.\nvercel.json has no crons key.',
+    'Historical note; Meetup sync is a daily Inngest function.',
+  ]) {
+    assert.deepEqual(
+      scanText(text).map(({ line, ruleId }) => [line, ruleId]),
+      [[text.includes('\n') ? 2 : 1, 'cron-ownership']],
+      text,
+    );
+  }
 });
 
 test('issue 605 DOCUMENTATION guards single-value recordType claims and rendered inventories', () => {
@@ -149,6 +190,10 @@ test('issue 605 DOCUMENTATION guards single-value recordType claims and rendered
     'recordType &equals; registration &sol; virtual',
     'recordType &equals; registration &plus; virtual',
   ]) assertRule(claim, 'documentation-legacy-schema-forms', DOCUMENTATION_RULES, { honorExemptions: false });
+  assert.deepEqual(
+    ruleIds('recordType &vert; registration &sol; virtual', DOCUMENTATION_RULES, { honorExemptions: false }),
+    ['documentation-legacy-schema-forms'],
+  );
 });
 
 test('issue 605 citation analysis has deterministic linear operation scaling', () => {
@@ -162,6 +207,31 @@ test('issue 605 citation analysis has deterministic linear operation scaling', (
   const large = scan(16_000, 400);
   assert.ok(Number.isInteger(small) && small > 0);
   assert.ok(large / small <= 4.2, `citation search work scaled ${large / small}x`);
+});
+
+test('issue 605 unmatched shortcut references have deterministic linear work', () => {
+  const scan = (count) => {
+    const instrumentation = {};
+    assertRule(`Middleware protects /admin ${'['.repeat(count)}`, 'documentation-middleware-routes', RULES, { instrumentation });
+    return instrumentation.shortcutReferenceWork;
+  };
+  const small = scan(1_000);
+  const large = scan(4_000);
+  assert.ok(Number.isInteger(small) && small > 0);
+  assert.ok(large / small <= 4.2, `shortcut normalization work scaled ${large / small}x`);
+});
+
+test('issue 605 route-clause whitespace runs have deterministic linear work', () => {
+  const scan = (count, suffix) => {
+    const instrumentation = {};
+    assertRule(`Middleware protects /admin (see scripts/foo.mjs${'\u00a0'.repeat(count)}${suffix}`, 'documentation-middleware-routes', RULES, { instrumentation });
+    return instrumentation.routeClauseSearchWork;
+  };
+  for (const suffix of ['and /admin.', 'unrelated prose.']) {
+    const small = scan(1_000, suffix);
+    const large = scan(4_000, suffix);
+    assert.ok(large / small <= 4.2, `${JSON.stringify(suffix)} route-clause work scaled ${large / small}x`);
+  }
 });
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
