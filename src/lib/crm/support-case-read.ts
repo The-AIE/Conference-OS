@@ -6,6 +6,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
+import { logError } from "@/lib/logger";
 
 /**
  * List support cases by queue and status, returning an unavailable result when the SupportCase
@@ -53,7 +54,13 @@ export async function listSupportCases(input?: {
       reason: "eventId is required to list support cases",
     };
   }
-  if (input?.queue) where.queue = input.queue;
+  const queue = input.queue?.trim();
+  if (queue) {
+    where.OR = [
+      { queueId: queue },
+      { queue: { slug: queue, eventId: input.eventId } },
+    ];
+  }
   if (input?.status) where.status = input.status;
 
   try {
@@ -64,13 +71,11 @@ export async function listSupportCases(input?: {
     });
     return { available: true, cases };
   } catch (err) {
+    logError("Support desk query failed", err, { scope: "support-case-read" });
     return {
       available: false,
       cases: [],
-      reason:
-        err instanceof Error
-          ? err.message
-          : "Support desk query failed — models may be absent",
+      reason: "Support desk query failed",
     };
   }
 }
