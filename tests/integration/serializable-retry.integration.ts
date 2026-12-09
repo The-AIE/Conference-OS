@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
-import { createDefaultChildProcessRunner, describeWithPostgres } from '../helpers/postgres-harness';
+import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
@@ -100,8 +100,5 @@ describeWithPostgres('bounded Serializable retries (#429)', (getDb) => {
   });
 }, {
   // pg_ctl stops only this cluster, using its recorded postmaster PID.
-  runChild: input => createDefaultChildProcessRunner()(
-    input.command.endsWith('/pg_ctl') && input.args.includes('start')
-      ? { ...input, command: 'setsid', args: [input.command, ...input.args] } : input,
-  ),
+  runChild: createSetsidPostgresRunner(),
 });
