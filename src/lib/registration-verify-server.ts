@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { Prisma } from '@/generated/prisma/client';
 import { checkRateLimit } from '@/lib/rate-limit';
-import { logWarn } from '@/lib/logger';
+import { createLogger, logWarn } from '@/lib/logger';
 import { prisma } from '@/lib/db';
+import { sendRegistrationConfirmationEmail } from '@/lib/registration-confirmation-email';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
 import {
@@ -20,6 +22,21 @@ import {
   issuePhoneVerifyCode,
   type VerifyOutcome,
 } from '@/lib/registration-verify';
+
+const confirmationLog = createLogger('registration-confirmation');
+
+export function isAutomaticFreeConfirmationEligible(registration: {
+  status: string;
+  eventId: string;
+  tokenEventId: string;
+  stripePaymentId: string | null;
+  paidAmountCents: number | null;
+}): boolean {
+  return registration.status === 'CONFIRMED' &&
+    registration.eventId === registration.tokenEventId &&
+    registration.stripePaymentId === null &&
+    (registration.paidAmountCents === null || registration.paidAmountCents === 0);
+}
 
 export type DeliveryStatus =
   | 'limited'
@@ -225,6 +242,7 @@ export async function applyEmailVerification(input: {
       transferCount: true,
       emailVerifyExpiresAt: true,
       emailVerifiedAt: true,
+      event: { select: { id: true } },
     },
   });
 
@@ -272,6 +290,69 @@ export async function applyEmailVerification(input: {
       registrationId: registration.id,
       transferCount: registration.transferCount,
     };
+  }
+
+  // Verification is committed. Email and audit failures must not undo it or block navigation.
+  try {
+    const confirmed = await prisma.registration.findUnique({
+      where: { id: registration.id },
+      select: {
+        id: true, email: true, firstName: true, lastName: true, status: true, eventId: true,
+        transferCount: true, emailVerifiedAt: true,
+        stripePaymentId: true, paidAmountCents: true,
+        event: { select: { id: true, slug: true, name: true, startDate: true, timezone: true } },
+        ticketType: { select: { name: true } },
+      },
+    });
+    const tokenEventId = registration.event.id;
+    if (confirmed && confirmed.emailVerifiedAt &&
+        confirmed.transferCount === registration.transferCount && confirmed.event.id === tokenEventId &&
+        isAutomaticFreeConfirmationEligible({ ...confirmed, tokenEventId })) {
+      let sent = false;
+      try {
+        const delivery = await sendRegistrationConfirmationEmail({
+          to: confirmed.email,
+          firstName: confirmed.firstName,
+          lastName: confirmed.lastName,
+          eventName: confirmed.event.name,
+          eventStartDate: confirmed.event.startDate,
+          eventTimezone: confirmed.event.timezone,
+          eventSlug: confirmed.event.slug,
+          registrationId: confirmed.id,
+          transferCount: confirmed.transferCount,
+          ticketName: confirmed.ticketType.name,
+        });
+        sent = delivery.sent === true;
+        if (!delivery.sent) {
+          confirmationLog.warn('Automatic registration confirmation unavailable', {
+            registrationId: registration.id,
+            code: delivery.reason === 'resend_unconfigured' ? 'resend_unconfigured' : 'delivery_failed',
+          });
+        }
+      } catch {
+        confirmationLog.warn('Automatic registration confirmation unavailable', {
+          registrationId: registration.id, code: 'sender_threw',
+        });
+      }
+      try {
+        await prisma.auditLog.create({
+          data: {
+            actorType: 'SYSTEM', actorId: 'registration-confirmation:auto',
+            action: 'registration.confirmation_auto_send', entityType: 'Registration',
+            entityId: registration.id,
+            diff: { eventId: tokenEventId, sent } as Prisma.InputJsonValue,
+          },
+        });
+      } catch {
+        confirmationLog.warn('Automatic registration confirmation unavailable', {
+          registrationId: registration.id, code: 'audit_write_failed',
+        });
+      }
+    }
+  } catch {
+    confirmationLog.warn('Automatic registration confirmation unavailable', {
+      registrationId: registration.id, code: 'registration_read_failed',
+    });
   }
 
   return { outcome: 'ok', registrationId: registration.id, transferCount: registration.transferCount };
