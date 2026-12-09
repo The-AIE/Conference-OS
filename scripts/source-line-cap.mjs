@@ -137,6 +137,7 @@ export function countEffectiveLines(source, filename = "source.ts") {
     source,
     {
       files: ["**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}"],
+      linterOptions: { noInlineConfig: true },
       languageOptions: {
         parser: typescriptParser,
         parserOptions: {
