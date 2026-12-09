@@ -7,6 +7,135 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCUMENTATION_RULES, FILE_RULES, RULES, formatSuccessMessage, loadVercelFacts, readOptionalText, scanText, isExempt } from './check-doc-facts.mjs';
 const docScan = (text) => scanText(text, DOCUMENTATION_RULES, { honorExemptions: false }); const assertCronClaims = (claims) => { for (const claim of claims) assert.equal(scanText(claim)[0]?.ruleId, 'cron-ownership', claim); }; const assertCronTruths = (truths) => { for (const truth of truths) assert.equal(scanText(truth).length, 0, truth); };
+const ruleIds = (text, rules = RULES, options) => scanText(text, rules, options).map(({ ruleId }) => ruleId);
+const assertRule = (text, ruleId, rules = RULES, options) => assert.ok(ruleIds(text, rules, options).includes(ruleId), text);
+
+test('issue 605 middleware citations keep truthful redirects separate from retired route claims', () => {
+  const truths = [
+    'The page protected by middleware (notes. Visitors use /admin. See scripts/foo.mjs.',
+    'The organizer page protected by middleware (organizer console. /admin redirects. See README.md.',
+    'The page guarded by middleware (notes. /admin redirects. See README.md.',
+    'The page handled by middleware (notes! /admin is public. See foo.md.',
+    'Pages are protected by middleware (see notes; /admin redirects. Details: scripts/foo.mjs.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs redirects.',
+    'The organizer page protected by middleware and /admin (see README.md redirects.',
+    'Middleware protects /organizer but /admin (see scripts/foo.mjs 308-redirects.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs page redirects.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs?plain=1 redirects.',
+    'Middleware protects /organizer and /admin (see (scripts/foo.mjs) redirects.',
+    'Middleware protects /organizer and /admin &#40;see scripts/foo.mjs redirects.',
+    'Middleware protects /organizer and /admin (see `scripts/foo.mjs` redirects.',
+    'Middleware protects /organizer and /admin, see scripts/foo.mjs, redirects.',
+    'Middleware protects /organizer and /admin, see scripts/foo.mjs, page redirects.',
+    'Middleware protects /organizer and /admin, see README.md, 308-redirects.',
+    'The organizer page is protected by middleware and /admin, see scripts/foo.mjs, redirects.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs) redirects.',
+  ];
+  for (const truth of truths) assert.deepEqual(scanText(truth), [], truth);
+
+  for (const claim of [
+    'The page is protected by middleware and (see scripts/foo.mjs /admin is protected by middleware.',
+    'Middleware protects /organizer and /admin (see scripts/foo.mjs) is protected by middleware.',
+    'The /admin page path, see scripts/foo.mjs, is guarded by middleware.',
+    'The page is protected by middleware (see scripts/foo.mjs:42 at /admin.',
+  ]) assertRule(claim, 'documentation-middleware-routes');
+});
+
+test('issue 605 middleware predicates require a local middleware subject', () => {
+  for (const truth of [
+    'Unlike middleware, Next.js handles /admin.',
+    'Middleware protects /organizer. Next.js handles pages and guards /admin.',
+  ]) assert.deepEqual(scanText(truth), [], truth);
+  for (const claim of [
+    'Middleware protects /organizer and guards /admin.',
+    'Next.js serves pages and middleware guards /admin.',
+    'The /admin page is handled by middleware.',
+  ]) assertRule(claim, 'documentation-middleware-routes');
+});
+
+test('issue 605 SHA-256 corrections are clause bounded and preserve coordinated API-key subjects', () => {
+  for (const truth of [
+    'API keys cannot be hashed SHA-256.',
+    'API keys cannot hash SHA-256.',
+    'API keys will not be hashed SHA-256.',
+  ]) assert.deepEqual(scanText(truth), [], truth);
+  for (const claim of [
+    'API keys are hashed SHA-256.',
+    'API keys cannot be hashed SHA-256. API keys are hashed SHA-256.',
+    'API keys cannot be hashed SHA-256, but are hashed SHA-256.',
+    'API keys use bcrypt and are hashed SHA-256.',
+  ]) assertRule(claim, 'schema-key-hash-sha256');
+});
+
+test('issue 605 scheduler negation distinguishes corrections from positive Meetup evidence', () => {
+  for (const claim of [
+    "Scheduled work runs on Inngest. Vercel Cron can't trigger Meetup endpoints.",
+    "Scheduled work runs on Inngest. Vercel Cron won't trigger Meetup endpoints.",
+    'Scheduled work runs on Inngest. No Vercel Cron triggers Meetup endpoints.',
+    'Scheduled work runs on Inngest. Vercel Cron never triggers Meetup endpoints.',
+    'The Meetup sync is no longer a daily Inngest function. The Meetup sync is a daily Inngest function.',
+  ]) assertRule(claim, 'cron-ownership');
+  for (const truth of [
+    'Vercel Cron runs Meetup sync but never handles reminders.',
+    'The Meetup sync is no longer a daily Inngest function.',
+    'The Meetup sync was never a daily Inngest function.',
+    'The Meetup sync was not a daily Inngest function.',
+    'The Meetup sync — not a daily Inngest function.',
+    'Inngest no longer handles every scheduled job.',
+    'Inngest never handles every scheduled job.',
+    'Inngest cannot handle every scheduled job.',
+  ]) assert.deepEqual(scanText(truth), [], truth);
+  assertRule('Inngest handles every scheduled job.', 'cron-ownership');
+});
+
+test('issue 605 ESP inventory context stops at headings and honors explicit qualifiers', () => {
+  const separated = '### EspSync\n| direction | push / pull |\n### Webhook deliveries\n| status | success / failed |';
+  assert.deepEqual(scanText(separated).map(({ line, ruleId }) => [line, ruleId]), [[2, 'schema-lowercase-esp-values']]);
+  assertRule('### CrmSync\nThe direction is push or pull for EspSync.', 'schema-lowercase-esp-values');
+  assert.deepEqual(scanText('### CrmSync\nThe direction is push or pull.'), []);
+});
+
+test('issue 605 scheduler candidates cover one paragraph or list item and preserve its opening line', () => {
+  assert.deepEqual(
+    scanText('- Scheduled work\n  runs on\n  Inngest.').map(({ line, ruleId }) => [line, ruleId]),
+    [[1, 'cron-ownership']],
+  );
+  assert.deepEqual(scanText('- Scheduled work runs on Inngest.\n  Vercel Cron triggers Meetup endpoints.'), []);
+  assert.deepEqual(
+    scanText('Scheduled work runs on Inngest.\n# Other section\nVercel Cron triggers Meetup endpoints.').map(({ line }) => line),
+    [1],
+  );
+  assert.deepEqual(
+    scanText('- Scheduled work runs on Inngest.\n- Vercel Cron triggers Meetup endpoints.').map(({ line }) => line),
+    [1],
+  );
+});
+
+test('issue 605 DOCUMENTATION guards single-value recordType claims and rendered inventories', () => {
+  for (const claim of [
+    'recordType: registration',
+    'recordType defaults to registration',
+    'recordType &equals; &ldquo;registration&rdquo;',
+    'recordType -- registration',
+    'recordType, registration',
+    'recordType &equals; registration &vert; virtual',
+    'recordType &equals; registration &sol; virtual',
+    'recordType &equals; registration &plus; virtual',
+  ]) assertRule(claim, 'documentation-legacy-schema-forms', DOCUMENTATION_RULES, { honorExemptions: false });
+});
+
+test('issue 605 citation analysis has deterministic linear operation scaling', () => {
+  const scan = (size) => {
+    const instrumentation = {};
+    const text = `Middleware protects /admin (${'x'.repeat(size)} scripts/foo.mjs.`;
+    assertRule(text, 'documentation-middleware-routes', RULES, { instrumentation });
+    return instrumentation.citationCharacters;
+  };
+  const small = scan(4_000);
+  const large = scan(16_000);
+  assert.ok(Number.isInteger(small) && small > 0);
+  assert.ok(large / small <= 4.2, `citation operations scaled ${large / small}x`);
+});
 test('legacy documentation rules reject retired route claims without false positives', () => {
   const claims = ['Admin pages live under `src/app/(admin)/admin/.`', 'Middleware protects `/admin`, `/speaker`, and `/sponsor` routes.', 'Middleware guards `/sponsor`, `/speaker`, and `/admin` routes.', '`/sponsor`, `/speaker`, and `/admin` are handled by middleware.', 'Middleware protects\nthe `/admin` page path.', 'The `/admin` page path is protected by middleware.', 'Middleware protects `/admin`, `/speaker`, and `/sponsor`. It does not protect public routes.', 'Middleware protects `/admin` routes. Public pages are not `/admin`.'];
   const truths = ['Middleware protects `/organizer`; the `/admin` page redirects.', 'Middleware protects `/api/admin` and `/organizer`.', 'Middleware protects `/organizer`, not `/admin`.', 'Middleware redirects `/admin` to `/organizer`.', 'Middleware never protects `/admin`.', 'Middleware no longer guards the `/admin` path.', 'Middleware only redirects; it stopped protecting `/admin`.', 'Middleware does not protect the `/admin` page path.', 'Middleware protects `/organizer`. The `/admin` page path 308-redirects.'];
@@ -65,7 +194,7 @@ test('optional Vercel configuration is fail-safe and diagnostic', () => {
   assert.deepEqual(vercel.cronPaths, ['/api/meetup/sync', '/api/meetup/recordings-sync']); assert.ok(vercel.cronPaths.every((path) => docs.includes(path))); assert.equal(vercel.cronPaths.filter((path) => !docs.replaceAll('/api/meetup/recordings-sync', '').includes(path)).length, 1); assert.equal(scanText(docs).length, 0); });
 test('retired Meetup inventory row reports scheduler fact through scanText', () => { assert.equal(scanText('| `POST/GET /api/meetup/sync` | Sync for admin / `CRON_SECRET`; also daily Inngest function |')[0]?.ruleId, 'cron-ownership'); });
 test('retired Meetup daily Inngest prose reports scheduler fact through scanText', () => { assertCronClaims(['The Meetup sync is also a daily Inngest function.', 'The Meetup sync is not a daily Inngest function. The Meetup sync is also a daily Inngest function.', '| `POST/GET /api/meetup/sync` | is not a daily Inngest function; also daily Inngest function |', '`/api/meetup/sync` is not a daily Inngest function; also daily Inngest function', 'The Meetup sync is not a daily Inngest function; the Meetup sync is also a daily Inngest function.', 'Do not describe the Meetup sync as a daily Inngest function; the Meetup sync is a daily Inngest function.', 'The Meetup sync is not a daily Inngest function and the Meetup sync is also a daily Inngest function.', 'The Meetup sync also daily Inngest function.', 'The Meetup sync is not daily Inngest function. Meetup sync also daily Inngest function.', '`/api/meetup/sync` is not a daily Inngest function **and** also daily Inngest function', '| `POST/GET /api/meetup/sync` | is not a daily Inngest function | also daily Inngest function |', '| `/api/meetup/sync` | is not a daily Inngest function | also daily Inngest function |', 'The Meetup sync is not a daily Inngest function / also daily Inngest function', '`/api/meetup/sync` is not a daily Inngest function / also daily Inngest function', '| `/api/meetup/sync` | is not a daily Inngest function | *also* daily Inngest function |', '| `/api/meetup/sync` | is not a daily Inngest function | `also` daily Inngest function |', 'The Meetup sync is not a daily Inngest function / *also* daily Inngest function', '`/api/meetup/sync` is not a daily Inngest function / _also_ daily Inngest function']); assertCronTruths(['The Meetup sync is not a daily Inngest function.', 'Do not describe the Meetup sync as a daily Inngest function.', '`/api/meetup/sync` is not a daily Inngest function.', 'The Meetup sync is not daily Inngest function.', 'Do not describe Meetup sync as daily Inngest function.', '`/api/meetup/sync` is not daily Inngest function.', 'The /api/meetup/sync route is a Vercel cron; the email digest is a daily Inngest function.', 'The email digest is a daily Inngest function; see /api/meetup/sync for the cron.', 'The Meetup sync is a Vercel cron. Registration email is a daily Inngest function.', 'The Meetup sync is a Vercel cron. Also the email digest is a daily Inngest function.', 'The Meetup sync is a Vercel cron; also the email digest is a daily Inngest function.', 'The /api/meetup/sync route is a Vercel cron. Also registration email is a daily Inngest function.', 'The Meetup sync is a Vercel cron. Daily email digest is a daily Inngest function.', 'The Meetup sync is not the daily Inngest function.', 'The Meetup sync endpoint used by administrators for the public calendar is not a daily Inngest function.']); });
-test('scanner counts enabled applied rules', () => { assert.deepEqual(FILE_RULES.get('DOCUMENTATION.md')?.rules, [...RULES, ...DOCUMENTATION_RULES]); assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.filter((rule) => rule.enabled !== false).length} rules\\b`)); });
+test('scanner counts enabled applied rules', () => { assert.deepEqual(FILE_RULES.get('DOCUMENTATION.md')?.rules, DOCUMENTATION_RULES); assert.match(formatSuccessMessage(), new RegExp(`\\b${RULES.filter((rule) => rule.enabled !== false).length} rules\\b`)); });
 test('legacy schema reference points to truth and blocks known dangerous claims', () => { assert.match(readOptionalText(new URL('../DOCUMENTATION.md', import.meta.url)), /prisma\/schema\.prisma/); const claims = ['`sold` is incremented on purchase', '`espTagId` is applied in ESP on purchase', '`reviewedBy` is the Clerk user ID of reviewer', '`keyHash` uses SHA-256', '| direction | "push" / "pull" |', '| recordType | "registration" |', '| status | "success" / "failed" |', '| ScholarshipApplication.discountCodeId | Assigned on approval |', 'direction is "push" or "pull"', 'recordType is "registration"', 'status is "success" or "failed"', 'scholarship discountCodeId is "assigned on approval"', '`direction` is `push` or `pull`', '`recordType` is `registration`', '`status` is `success` or `failed`', 'scholarship `discountCodeId` is `assigned on approval`']; for (const claim of claims) assert.ok(docScan(claim).length, claim); assert.equal(docScan('| direction | OUTBOUND / INBOUND |').length, 0); });
 test('flags the retired db push apply path', () => {
   const v = scanText('Schema ships via `prisma db push` inside the Vercel build.');

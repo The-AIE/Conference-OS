@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { scanText } from "./check-doc-facts.mjs";
 import { checkRepositoryMarkdownLinks, publicMarkdownFiles } from "./check-front-door-docs.mjs";
 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -111,6 +112,12 @@ test("durable job inventory names every configured Vercel cron", () => {
   for (const { path, schedule } of configuredCrons) {
     assert.equal(cronEntryIsPresent(cronRow, { path, schedule }), true, `${path} and its schedule are absent from the inventory`);
   }
+  assert.deepEqual(scanText(inventory).filter(({ ruleId }) => ruleId === "cron-ownership"), []);
+  assert.equal(
+    scanText(`${inventory}\nScheduled work runs on Inngest.`).at(-1)?.ruleId,
+    "cron-ownership",
+    "the public-doc contract must exercise the production retired-fact scanner",
+  );
 });
 
 test("Vercel cron inventory compares configured paths and schedules literally", () => {
