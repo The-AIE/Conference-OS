@@ -1,4 +1,5 @@
 'use client';
+/* eslint-disable max-lines -- This existing panel owns the scoped profile, benefit, and waiver UI. */
 /**
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -47,6 +48,106 @@ function formatWhen(iso: string | null, timeZone: string): string {
   return date.toLocaleString('en-US', { timeZone, timeZoneName: 'short' });
 }
 
+type OperationalValues = {
+  name: string;
+  email: string;
+  phone: string;
+  interests: string[];
+  availability: string;
+  skills: string;
+  otherHelp: string;
+  internalNotes: string;
+};
+
+type OperationalField = keyof OperationalValues;
+
+type FieldDraft<T> = {
+  value: T;
+  baseline: T;
+  dirty: boolean;
+  validation: { valid: boolean; message: string };
+};
+
+type OperationalDrafts = {
+  [K in OperationalField]: FieldDraft<OperationalValues[K]>;
+};
+
+export type VolunteerProfileStatusUpdate = {
+  id: string;
+  eventId: string;
+  status: VolunteerProfileStatusValue;
+  statusUpdatedAt?: string | null;
+  statusUpdatedById?: string | null;
+  updatedAt?: string;
+};
+
+const EMPTY_VALUES: OperationalValues = {
+  name: '',
+  email: '',
+  phone: '',
+  interests: [],
+  availability: '',
+  skills: '',
+  otherHelp: '',
+  internalNotes: '',
+};
+
+const OPERATIONAL_FIELDS = Object.keys(EMPTY_VALUES) as OperationalField[];
+
+function operationalValues(profile: OrganizerVolunteerProfile): OperationalValues {
+  return {
+    name: profile.name,
+    email: profile.email,
+    phone: profile.phone ?? '',
+    interests: [...profile.interests],
+    availability: profile.availability,
+    skills: profile.skills,
+    otherHelp: profile.otherHelp,
+    internalNotes: profile.internalNotes,
+  };
+}
+
+function valuesEqual<T>(left: T, right: T): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((value, index) => value === right[index]);
+  }
+  return left === right;
+}
+
+function draftsFrom(values: OperationalValues): OperationalDrafts {
+  return Object.fromEntries(
+    OPERATIONAL_FIELDS.map((field) => [
+      field,
+      {
+        value: values[field],
+        baseline: values[field],
+        dirty: false,
+        validation: { valid: true, message: '' },
+      },
+    ]),
+  ) as OperationalDrafts;
+}
+
+function adoptServerValues(
+  current: OperationalDrafts,
+  server: OperationalValues,
+  shouldAdopt: (field: OperationalField) => boolean,
+): OperationalDrafts {
+  return Object.fromEntries(
+    OPERATIONAL_FIELDS.map((field) => [
+      field,
+      shouldAdopt(field)
+        ? {
+            value: server[field],
+            baseline: server[field],
+            dirty: false,
+            validation: { valid: true, message: '' },
+          }
+        : current[field],
+    ]),
+  ) as OperationalDrafts;
+}
+
 export default function VolunteerProfilePanel({
   eventId,
   profileId,
@@ -54,6 +155,7 @@ export default function VolunteerProfilePanel({
   benefits,
   timeZone,
   onClose,
+  onStatusUpdated,
 }: {
   eventId: string;
   profileId: string;
@@ -61,37 +163,61 @@ export default function VolunteerProfilePanel({
   benefits: VolunteerBenefitOption[];
   timeZone: string;
   onClose: () => void;
+  onStatusUpdated?: (update: VolunteerProfileStatusUpdate) => void;
 }) {
   const formId = useId();
   const errorRef = useRef<HTMLDivElement>(null);
-  const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
+  const requestKey = `${eventId}:${profileId}`;
+  const requestKeyRef = useRef(requestKey);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [pending, setPending] = useState<'save' | 'status' | 'benefit' | null>(null);
+  const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [errorFocus, setErrorFocus] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [profile, setProfile] = useState<OrganizerVolunteerProfile | null>(null);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [selected, setSelected] = useState<string[]>([]);
-  const [availability, setAvailability] = useState('');
-  const [skills, setSkills] = useState('');
-  const [otherHelp, setOtherHelp] = useState('');
-  const [internalNotes, setInternalNotes] = useState('');
+  const [drafts, setDrafts] = useState(() => draftsFrom(EMPTY_VALUES));
+  const draftsRef = useRef(drafts);
   const [status, setStatus] = useState<VolunteerProfileStatusValue>('INTERESTED');
   const [grantKey, setGrantKey] = useState('');
 
-  const applyProfile = (next: OrganizerVolunteerProfile) => {
-    setProfile(next);
-    setName(next.name);
-    setEmail(next.email);
-    setPhone(next.phone ?? '');
-    setSelected(next.interests);
-    setAvailability(next.availability);
-    setSkills(next.skills);
-    setOtherHelp(next.otherHelp);
-    setInternalNotes(next.internalNotes);
-    setStatus(next.status);
+  useLayoutEffect(() => {
+    requestKeyRef.current = requestKey;
+  }, [requestKey]);
+
+  const setAllDrafts = (next: OperationalDrafts) => {
+    draftsRef.current = next;
+    setDrafts(next);
+  };
+
+  const setDraft = <K extends OperationalField>(
+    field: K,
+    value: OperationalValues[K],
+    validation = draftsRef.current[field].validation,
+  ) => {
+    const current = draftsRef.current;
+    const next = {
+      ...current,
+      [field]: {
+        ...current[field],
+        value,
+        dirty: !valuesEqual(value, current[field].baseline),
+        validation,
+      },
+    } as OperationalDrafts;
+    setAllDrafts(next);
+  };
+
+  const startPending = (kind: 'save' | 'status' | 'benefit'): boolean => {
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
+    setPending(kind);
+    return true;
+  };
+
+  const finishPending = () => {
+    pendingRef.current = false;
+    setPending(null);
   };
 
   useEffect(() => {
@@ -100,33 +226,50 @@ export default function VolunteerProfilePanel({
       .then((result) => {
         if (cancelled) return;
         if (!result.ok) {
+          pendingRef.current = false;
+          setPending(null);
           setError(result.message);
           setErrorFocus((current) => current + 1);
           setProfile(null);
+          setLoadedKey(requestKey);
           return;
         }
-        applyProfile(result.value);
+        const nextDrafts = draftsFrom(operationalValues(result.value));
+        draftsRef.current = nextDrafts;
+        setDrafts(nextDrafts);
+        setProfile(result.value);
+        setStatus(result.value.status);
+        setError(null);
+        setNotice(null);
+        pendingRef.current = false;
+        setPending(null);
+        setLoadedKey(requestKey);
       })
       .catch(() => {
         if (!cancelled) {
+          pendingRef.current = false;
+          setPending(null);
           setError('Volunteer interest could not be loaded.');
           setErrorFocus((current) => current + 1);
+          setProfile(null);
+          setLoadedKey(requestKey);
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [eventId, profileId]);
+  }, [eventId, profileId, requestKey]);
+
+  const loading = loadedKey !== requestKey;
+  const visibleProfile = loadedKey === requestKey ? profile : null;
+  const visibleError = loadedKey === requestKey ? error : null;
 
   // Focus after commit. A microtask beside setState ran before this node
   // existed, and the same message must move focus again.
   useLayoutEffect(() => {
-    if (!error || errorFocus === 0) return;
+    if (!visibleError || errorFocus === 0) return;
     errorRef.current?.focus();
-  }, [error, errorFocus]);
+  }, [visibleError, errorFocus]);
 
   const showError = (message: string) => {
     setNotice(null);
@@ -145,7 +288,7 @@ export default function VolunteerProfilePanel({
     });
   };
 
-  const retired = (profile?.interests ?? []).filter(
+  const retired = drafts.interests.value.filter(
     (id) => !interests.some((interest) => interest.id === id),
   );
   const identityLocked = (profile?.acceptances.length ?? 0) > 0;
@@ -153,54 +296,118 @@ export default function VolunteerProfilePanel({
 
   const onSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending || !profile) return;
-    setPending(true);
+    if (!profile || !startPending('save')) return;
     setError(null);
+    const submitted = Object.fromEntries(
+      OPERATIONAL_FIELDS.map((field) => [field, draftsRef.current[field].value]),
+    ) as OperationalValues;
     const payload: Record<string, unknown> = {
-      phone: phone.trim() ? phone.trim() : null,
-      availability,
-      skills,
-      otherHelp,
-      internalNotes,
+      phone: submitted.phone.trim() ? submitted.phone.trim() : null,
+      availability: submitted.availability,
+      skills: submitted.skills,
+      otherHelp: submitted.otherHelp,
+      internalNotes: submitted.internalNotes,
     };
     if (!identityLocked) {
-      payload.name = name;
-      payload.email = email;
+      payload.name = submitted.name;
+      payload.email = submitted.email;
     }
-    if (retired.length === 0) payload.interests = selected;
+    if (retired.length === 0) payload.interests = submitted.interests;
+    const submittedFields = new Set<OperationalField>([
+      'phone',
+      'availability',
+      'skills',
+      'otherHelp',
+      'internalNotes',
+      ...(!identityLocked ? (['name', 'email'] as OperationalField[]) : []),
+      ...(retired.length === 0 ? (['interests'] as OperationalField[]) : []),
+    ]);
+    const operationKey = requestKey;
     void updateOrganizerVolunteerProfileAction(eventId, profile.id, payload)
       .then((result) => {
+        if (requestKeyRef.current !== operationKey) return;
         if (!result.ok) {
           showError(result.message);
           return;
         }
-        applyProfile(result.value);
+        const serverValues = operationalValues(result.value);
+        const current = draftsRef.current;
+        const next = adoptServerValues(
+          current,
+          serverValues,
+          (field) =>
+            (submittedFields.has(field) &&
+              valuesEqual(current[field].value, submitted[field])) ||
+            !current[field].dirty,
+        );
+        setProfile(result.value);
+        setAllDrafts(next);
+        setStatus(result.value.status);
         setNotice('Profile saved.');
       })
-      .catch(() => showError('Volunteer interest could not be updated. Please try again.'))
-      .finally(() => setPending(false));
+      .catch(() => {
+        if (requestKeyRef.current === operationKey) {
+          showError('Volunteer interest could not be updated. Please try again.');
+        }
+      })
+      .finally(() => {
+        if (requestKeyRef.current === operationKey) finishPending();
+      });
   };
 
   const onStatus = () => {
-    if (pending || !profile) return;
-    setPending(true);
+    if (!profile || !startPending('status')) return;
     setError(null);
+    const operationKey = requestKey;
     void setVolunteerProfileStatusAction(eventId, profile.id, status)
       .then((result) => {
+        if (requestKeyRef.current !== operationKey) return;
         if (!result.ok) {
           showError(result.message);
           return;
         }
-        applyProfile(result.value);
+        const nextProfile = result.value;
+        const serverValues = operationalValues(nextProfile);
+        const current = draftsRef.current;
+        const next = adoptServerValues(current, serverValues, (field) => !current[field].dirty);
+        setAllDrafts(next);
+        setProfile((existing) => {
+          if (!existing || existing.id !== nextProfile.id) return existing;
+          return {
+            ...existing,
+            status: nextProfile.status,
+            ...(nextProfile.statusUpdatedAt !== undefined
+              ? { statusUpdatedAt: nextProfile.statusUpdatedAt }
+              : {}),
+            ...(nextProfile.statusUpdatedById !== undefined
+              ? { statusUpdatedById: nextProfile.statusUpdatedById }
+              : {}),
+            ...(nextProfile.updatedAt !== undefined ? { updatedAt: nextProfile.updatedAt } : {}),
+          };
+        });
+        setStatus(nextProfile.status);
+        onStatusUpdated?.({
+          id: nextProfile.id,
+          eventId: nextProfile.eventId,
+          status: nextProfile.status,
+          statusUpdatedAt: nextProfile.statusUpdatedAt,
+          statusUpdatedById: nextProfile.statusUpdatedById,
+          updatedAt: nextProfile.updatedAt,
+        });
         setNotice('Status updated.');
       })
-      .catch(() => showError('Volunteer interest could not be updated. Please try again.'))
-      .finally(() => setPending(false));
+      .catch(() => {
+        if (requestKeyRef.current === operationKey) {
+          showError('Volunteer interest could not be updated. Please try again.');
+        }
+      })
+      .finally(() => {
+        if (requestKeyRef.current === operationKey) finishPending();
+      });
   };
 
   const onGrant = () => {
-    if (pending || !profile || !grantKey) return;
-    setPending(true);
+    if (!profile || !grantKey || !startPending('benefit')) return;
     setError(null);
     void grantVolunteerBenefitAction(eventId, profile.id, grantKey)
       .then((result) => {
@@ -212,12 +419,11 @@ export default function VolunteerProfilePanel({
         setNotice('Benefit recorded as pending. This does not issue a pass.');
       })
       .catch(() => showError('Volunteer interest could not be updated. Please try again.'))
-      .finally(() => setPending(false));
+      .finally(finishPending);
   };
 
   const onBenefitStatus = (benefitKey: string, next: 'PENDING' | 'FULFILLED') => {
-    if (pending || !profile) return;
-    setPending(true);
+    if (!profile || !startPending('benefit')) return;
     setError(null);
     void setVolunteerBenefitStatusAction(eventId, profile.id, benefitKey, next)
       .then((result) => {
@@ -233,7 +439,7 @@ export default function VolunteerProfilePanel({
         );
       })
       .catch(() => showError('Volunteer interest could not be updated. Please try again.'))
-      .finally(() => setPending(false));
+      .finally(finishPending);
   };
 
   return (
@@ -252,9 +458,9 @@ export default function VolunteerProfilePanel({
           Loading volunteer profile.
         </p>
       ) : null}
-      {error ? (
+      {visibleError ? (
         <div ref={errorRef} tabIndex={-1} className="outline-none">
-          <ErrorBanner error={error} />
+          <ErrorBanner error={visibleError} />
         </div>
       ) : null}
       {notice ? (
@@ -263,14 +469,14 @@ export default function VolunteerProfilePanel({
         </p>
       ) : null}
 
-      {profile ? (
+      {visibleProfile ? (
         <form onSubmit={onSave} className="space-y-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Status: {STATUS_LABELS[profile.status]}
-            {profile.statusUpdatedAt
-              ? `. Updated ${formatWhen(profile.statusUpdatedAt, timeZone)}`
+            Status: {STATUS_LABELS[visibleProfile.status]}
+            {visibleProfile.statusUpdatedAt
+              ? `. Updated ${formatWhen(visibleProfile.statusUpdatedAt, timeZone)}`
               : ''}
-            {profile.statusUpdatedById ? ` by ${profile.statusUpdatedById}` : ''}.
+            {visibleProfile.statusUpdatedById ? ` by ${visibleProfile.statusUpdatedById}` : ''}.
           </p>
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-0 flex-1">
@@ -279,6 +485,7 @@ export default function VolunteerProfilePanel({
                 id={`${formId}-status`}
                 className={`${fieldClass} w-full rounded-lg border border-input bg-transparent px-2.5`}
                 value={status}
+                disabled={pending !== null}
                 onChange={(event) => setStatus(event.target.value as VolunteerProfileStatusValue)}
               >
                 {VOLUNTEER_PROFILE_STATUSES.map((value) => (
@@ -288,7 +495,7 @@ export default function VolunteerProfilePanel({
                 ))}
               </select>
             </div>
-            <Button type="button" className="min-h-11" disabled={pending} onClick={onStatus}>
+            <Button type="button" className="min-h-11" disabled={pending !== null} onClick={onStatus}>
               Update status
             </Button>
           </div>
@@ -297,11 +504,16 @@ export default function VolunteerProfilePanel({
             <Label htmlFor={`${formId}-name`}>Name</Label>
             <Input
               id={`${formId}-name`}
-              value={name}
+              value={drafts.name.value}
               readOnly={identityLocked}
               aria-readonly={identityLocked}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.nameMax}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) =>
+                setDraft('name', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
             />
           </div>
@@ -310,11 +522,16 @@ export default function VolunteerProfilePanel({
             <Input
               id={`${formId}-email`}
               type="email"
-              value={email}
+              value={drafts.email.value}
               readOnly={identityLocked}
               aria-readonly={identityLocked}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.emailMax}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) =>
+                setDraft('email', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
             />
           </div>
@@ -327,9 +544,14 @@ export default function VolunteerProfilePanel({
             <Label htmlFor={`${formId}-phone`}>Phone</Label>
             <Input
               id={`${formId}-phone`}
-              value={phone}
+              value={drafts.phone.value}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.phoneMax}
-              onChange={(event) => setPhone(event.target.value)}
+              onChange={(event) =>
+                setDraft('phone', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
             />
           </div>
@@ -346,12 +568,13 @@ export default function VolunteerProfilePanel({
                 <input
                   type="checkbox"
                   className="h-5 w-5"
-                  checked={selected.includes(interest.id)}
+                  checked={drafts.interests.value.includes(interest.id)}
                   onChange={() =>
-                    setSelected((current) =>
-                      current.includes(interest.id)
-                        ? current.filter((id) => id !== interest.id)
-                        : [...current, interest.id],
+                    setDraft(
+                      'interests',
+                      draftsRef.current.interests.value.includes(interest.id)
+                        ? draftsRef.current.interests.value.filter((id) => id !== interest.id)
+                        : [...draftsRef.current.interests.value, interest.id],
                     )
                   }
                 />
@@ -373,22 +596,32 @@ export default function VolunteerProfilePanel({
             <Label htmlFor={`${formId}-other`}>Other help</Label>
             <Textarea
               id={`${formId}-other`}
-              value={otherHelp}
+              value={drafts.otherHelp.value}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.longTextMax}
               rows={3}
-              onChange={(event) => setOtherHelp(event.target.value)}
+              onChange={(event) =>
+                setDraft('otherHelp', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
-              aria-required={selected.includes(OTHER_INTEREST_ID)}
+              aria-required={drafts.interests.value.includes(OTHER_INTEREST_ID)}
             />
           </div>
           <div>
             <Label htmlFor={`${formId}-availability`}>Availability</Label>
             <Textarea
               id={`${formId}-availability`}
-              value={availability}
+              value={drafts.availability.value}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.longTextMax}
               rows={3}
-              onChange={(event) => setAvailability(event.target.value)}
+              onChange={(event) =>
+                setDraft('availability', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
             />
           </div>
@@ -396,10 +629,15 @@ export default function VolunteerProfilePanel({
             <Label htmlFor={`${formId}-skills`}>Skills</Label>
             <Textarea
               id={`${formId}-skills`}
-              value={skills}
+              value={drafts.skills.value}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.longTextMax}
               rows={3}
-              onChange={(event) => setSkills(event.target.value)}
+              onChange={(event) =>
+                setDraft('skills', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
             />
           </div>
@@ -407,18 +645,23 @@ export default function VolunteerProfilePanel({
             <Label htmlFor={`${formId}-notes`}>Internal notes</Label>
             <Textarea
               id={`${formId}-notes`}
-              value={internalNotes}
+              value={drafts.internalNotes.value}
               maxLength={VOLUNTEER_PROGRAM_LIMITS.notesMax}
               rows={4}
-              onChange={(event) => setInternalNotes(event.target.value)}
+              onChange={(event) =>
+                setDraft('internalNotes', event.target.value, {
+                  valid: event.currentTarget.validity.valid,
+                  message: event.currentTarget.validationMessage,
+                })
+              }
               className={fieldClass}
             />
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
               Internal notes stay off the roster export.
             </p>
           </div>
-          <Button type="submit" className="min-h-11 px-6" disabled={pending}>
-            {pending ? 'Saving…' : 'Save profile'}
+          <Button type="submit" className="min-h-11 px-6" disabled={pending !== null}>
+            {pending === 'save' ? 'Saving…' : 'Save profile'}
           </Button>
 
           <section className="space-y-3" aria-labelledby={`${formId}-benefits`}>
@@ -430,10 +673,10 @@ export default function VolunteerProfilePanel({
               benefit records it as pending. Marking it fulfilled records that
               work. Neither step issues a ticket.
             </p>
-            {profile.grants.length === 0 ? (
+            {visibleProfile.grants.length === 0 ? (
               <p className="text-sm text-slate-600 dark:text-slate-300">No benefits granted.</p>
             ) : null}
-            {profile.grants.map((grant) => (
+            {visibleProfile.grants.map((grant) => (
               <article key={grant.id} className="space-y-1 rounded-md border border-slate-200 p-3 dark:border-slate-600">
                 <h4 className="font-medium text-slate-900 dark:text-white">{grant.labelSnapshot}</h4>
                 <p className="whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">
@@ -448,7 +691,7 @@ export default function VolunteerProfilePanel({
                   <Button
                     type="button"
                     className="min-h-11"
-                    disabled={pending}
+                    disabled={pending !== null}
                     onClick={() => onBenefitStatus(grant.benefitKey, 'FULFILLED')}
                   >
                     Mark fulfilled
@@ -458,7 +701,7 @@ export default function VolunteerProfilePanel({
                     type="button"
                     variant="outline"
                     className="min-h-11"
-                    disabled={pending}
+                    disabled={pending !== null}
                     onClick={() => onBenefitStatus(grant.benefitKey, 'PENDING')}
                   >
                     Reset to pending
@@ -483,7 +726,7 @@ export default function VolunteerProfilePanel({
                   ))}
                 </select>
               </div>
-              <Button type="button" className="min-h-11" disabled={pending || !grantKey} onClick={onGrant}>
+              <Button type="button" className="min-h-11" disabled={pending !== null || !grantKey} onClick={onGrant}>
                 Grant benefit
               </Button>
             </div>
@@ -501,10 +744,10 @@ export default function VolunteerProfilePanel({
               These acceptance records are authoritative. A later public
               submission with the same email does not add a waiver acceptance.
             </p>
-            {profile.acceptances.length === 0 ? (
+            {visibleProfile.acceptances.length === 0 ? (
               <p className="text-sm text-slate-600 dark:text-slate-300">No waiver acceptance is on file.</p>
             ) : (
-              profile.acceptances.map((acceptance) => (
+              visibleProfile.acceptances.map((acceptance) => (
                 <article key={acceptance.id} className="space-y-1 rounded-md border border-slate-200 p-3 dark:border-slate-600">
                   <h4 className="font-medium text-slate-900 dark:text-white">
                     Accepted version {acceptance.version ?? 'unknown'}

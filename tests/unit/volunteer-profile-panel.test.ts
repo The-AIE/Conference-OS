@@ -141,6 +141,7 @@ describe('volunteer profile panel', () => {
     fireEvent.click(statusButton);
 
     expect(setStatus).toHaveBeenCalledTimes(1);
+    expect(setStatus).toHaveBeenCalledWith('event_1', 'profile_1', 'CONTACTED');
     expect(updateProfile).not.toHaveBeenCalled();
     expect((screen.getByLabelText('Profile status') as HTMLSelectElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: /save profile/i }) as HTMLButtonElement).disabled).toBe(true);
@@ -190,6 +191,72 @@ describe('volunteer profile panel', () => {
       updatedAt: '2027-06-02T18:30:00.000Z',
     });
     expect((screen.getByLabelText('Profile status') as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it('adopts clean fields while preserving dirty fields from the same status response', async () => {
+    getProfile.mockResolvedValue({ ok: true, value: profile() });
+    setStatus.mockResolvedValue({
+      ok: true,
+      value: profile({
+        name: 'Server name',
+        email: 'normalized@example.com',
+        availability: 'Server availability',
+        internalNotes: 'Server notes',
+        status: 'CONTACTED',
+      }),
+    });
+    renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Name')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Local name' } });
+    fireEvent.change(screen.getByLabelText('Internal notes'), { target: { value: 'Local notes' } });
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe(
+        'normalized@example.com',
+      ),
+    );
+    expect((screen.getByLabelText('Availability') as HTMLTextAreaElement).value).toBe(
+      'Server availability',
+    );
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Local name');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe(
+      'Local notes',
+    );
+  });
+
+  it('keeps missing status metadata unchanged and applies explicit null metadata', async () => {
+    const withoutMetadata = profile({ status: 'CONTACTED' }) as Partial<OrganizerVolunteerProfile>;
+    delete withoutMetadata.statusUpdatedAt;
+    delete withoutMetadata.statusUpdatedById;
+    delete withoutMetadata.updatedAt;
+    getProfile.mockResolvedValue({ ok: true, value: profile() });
+    setStatus
+      .mockResolvedValueOnce({ ok: true, value: withoutMetadata })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: profile({
+          status: 'APPROVED',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+      });
+    renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Profile status')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+
+    await waitFor(() => expect(document.body.textContent).toContain('Status: Contacted.'));
+    expect(document.body.textContent).toContain(
+      'Updated 6/1/2027, 11:00:00 AM EDT by organizer_1.',
+    );
+
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'APPROVED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    await waitFor(() => expect(document.body.textContent).toContain('Status: Approved.'));
+    expect(document.body.textContent).not.toContain('Updated 6/1/2027');
+    expect(document.body.textContent).not.toContain('by organizer_1');
   });
 
   it('adopts clean normalized fields after status and initializes a different profile without drafts', async () => {
@@ -250,6 +317,48 @@ describe('volunteer profile panel', () => {
     );
     await waitFor(() => expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Grace Hopper'));
     expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe('Second profile');
+  });
+
+  it('ignores an old status response after switching profiles', async () => {
+    const oldStatus = deferred<{ ok: true; value: OrganizerVolunteerProfile }>();
+    getProfile
+      .mockResolvedValueOnce({ ok: true, value: profile() })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: profile({ id: 'profile_2', name: 'Grace Hopper', internalNotes: 'Second profile' }),
+      });
+    setStatus.mockReturnValue(oldStatus.promise);
+    const view = renderPanel();
+    await waitFor(() => expect(screen.getByLabelText('Name')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Profile status'), { target: { value: 'CONTACTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update status' }));
+    view.rerender(
+      createElement(VolunteerProfilePanel, {
+        eventId: 'event_1',
+        profileId: 'profile_2',
+        timeZone: 'America/New_York',
+        interests: [{ id: 'check-in', label: 'Check-in and registration', enabled: true }],
+        benefits: [],
+        onClose: () => undefined,
+      }),
+    );
+    await waitFor(() =>
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Grace Hopper'),
+    );
+    expect((screen.getByRole('button', { name: 'Save profile' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    oldStatus.resolve({
+      ok: true,
+      value: profile({ name: 'Old server result', status: 'CONTACTED' }),
+    });
+
+    await waitFor(() => expect(setStatus).toHaveBeenCalledTimes(1));
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Grace Hopper');
+    expect((screen.getByLabelText('Internal notes') as HTMLTextAreaElement).value).toBe(
+      'Second profile',
+    );
+    expect(document.body.textContent).not.toContain('Status updated.');
   });
 
   it('preserves drafts and last status metadata across safe failure, rejection, and retry', async () => {
@@ -395,6 +504,42 @@ describe('volunteer profile panel', () => {
     expect(updateProfile).toHaveBeenCalledTimes(2);
     expect(notes.value).toBe('Keep this note');
     expect(name.value).toBe('Ada Lovelace');
+  });
+
+  it('omits locked identity and retired interests from the exact save payload', async () => {
+    getProfile.mockResolvedValue({
+      ok: true,
+      value: profile({
+        interests: ['retired-interest'],
+        acceptances: [
+          {
+            id: 'acc_1',
+            waiverVersionId: 'ver_1',
+            version: 1,
+            textSnapshot: 'Earlier acceptance wording',
+            textSha256: 'abc',
+            typedName: 'Ada Lovelace',
+            acceptedAt: '2027-06-01T12:00:00.000Z',
+          },
+        ],
+      }),
+    });
+    updateProfile.mockResolvedValue({
+      ok: true,
+      value: profile({ interests: ['retired-interest'] }),
+    });
+    renderPanel();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save profile' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledTimes(1));
+    expect(updateProfile).toHaveBeenCalledWith('event_1', 'profile_1', {
+      phone: null,
+      availability: 'Mornings',
+      skills: 'Desk',
+      otherHelp: '',
+      internalNotes: 'Radio',
+    });
   });
 
   it('describes a pending benefit without claiming a pass was issued', async () => {
