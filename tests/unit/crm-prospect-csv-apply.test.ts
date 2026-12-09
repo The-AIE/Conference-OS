@@ -162,6 +162,7 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
     expect(mocks.acceptCrmContactCollision).toHaveBeenCalledWith({
       collisionId: 'col-1',
       eventId: 'evt-1',
+      organizationId: 'org-1',
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: 'fp-1',
     });

@@ -630,24 +630,28 @@ type CollisionDecisionInput = {
    * values.
    */
   expectedSnapshotFingerprint: string;
-  /** Authorized route event; includes main-compatible eventless backfill rows (#693). */
-  eventId?: string;
+  /** Trusted server context, resolved only after authorization; never take these from client input. */
+  organizationId: string;
+  /** A route event includes eventless backfill rows; null explicitly selects eventless rows only. */
+  eventId: string | null;
 };
 
 /** Resolve scope before inspecting state or freshness, outside any write transaction. */
 async function loadResolvableCollision(input: CollisionDecisionInput): Promise<
   { ok: true; row: CrmContactCollision } | { ok: false; error: string }
 > {
-  const organizationId = await getSiteOrganizationId();
-  if (!organizationId) return { ok: false, error: "Collision not found" };
+  const { organizationId, eventId } = input;
+  if (typeof organizationId !== "string" || !organizationId.trim() ||
+      (eventId !== null && (typeof eventId !== "string" || !eventId.trim()))) {
+    return { ok: false, error: "Collision not found" };
+  }
   const row = await prisma.crmContactCollision.findUnique({
     where: {
       id: input.collisionId,
       organizationId,
-      ...(input.eventId === undefined ? {} : {
-        // Main lets admins review eventless backfill rows from any event queue.
-        OR: [{ incomingEventId: input.eventId }, { incomingEventId: null }],
-      }),
+      // Main lets site admins review eventless backfill rows from any event queue.
+      OR: eventId === null ? [{ incomingEventId: null }]
+        : [{ incomingEventId: eventId }, { incomingEventId: null }],
     },
   });
   if (!row) return { ok: false, error: "Collision not found" };

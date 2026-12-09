@@ -86,9 +86,11 @@ The sponsor backfill can produce collisions with no event assignment. These rema
 reviewable from any event's collision queue by site admins, preserving the existing
 review surface and authorization. An organization-level queue is planned in
 [issue #693](https://github.com/The-AIE/Conference-OS/issues/693); it is not available
-in this release. Collision decisions remain restricted to this deployment's organization.
+in this release. Collisions assigned to deleted events currently have no review surface;
+resolve them before deleting their event. Collision decisions remain restricted to this deployment's organization.
 
-After the snapshot fingerprint format update, refresh any already-open collision
+Review freshness tokens are opaque digests; they do not contain the internal event ID or a
+second copy of the review details. After the format update, refresh any already-open collision
 review screen before deciding. Old fingerprints fail closed and cannot authorize a
 write. Reordering tags or role hints does not make a loaded review stale; changing
 an element does. Any change during the server's read-to-write interval still requires

@@ -41,7 +41,8 @@ import {
 } from '@/lib/crm/contact-spine';
 import {
   CRM_COLLISION_SNAPSHOT_SELECT,
-  buildCrmCollisionSnapshot,
+  projectCrmCollisionSnapshot,
+  crmCollisionSnapshotFingerprint,
   type CrmCollisionSnapshotFingerprintInput,
   crmCollisionSourceFingerprint,
 } from '@/lib/crm/local-core';
@@ -71,6 +72,11 @@ async function resolveEventBySlug(slug: string) {
     where: { slug },
     select: { id: true, slug: true },
   });
+}
+
+async function resolveCollisionContext(slug: string) {
+  const [event, organizationId] = await Promise.all([resolveEventBySlug(slug), getSiteOrganizationId()]);
+  return { event, organizationId };
 }
 
 function refreshCrm(slug: string, kind?: string, id?: string) {
@@ -820,8 +826,9 @@ export async function acceptCrmContactCollisionAction(
 ): Promise<ActionResult> {
   try {
     const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
+    const { event, organizationId } = await resolveCollisionContext(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    if (!organizationId) return { success: false, error: 'Collision not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
@@ -838,6 +845,7 @@ export async function acceptCrmContactCollisionAction(
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
       eventId: event.id,
+      organizationId,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -849,11 +857,11 @@ export async function acceptCrmContactCollisionAction(
           ? 'Collision accepted — contact linked'
           : 'Collision accepted — link already existed',
     };
-  } catch (error) {
-    log.error('acceptCrmContactCollisionAction failed:', error);
+  } catch {
+    log.error('acceptCrmContactCollisionAction failed');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Accept failed',
+      error: 'Accept failed',
     };
   }
 }
@@ -869,8 +877,9 @@ export async function rejectCrmContactCollisionAction(
 ): Promise<ActionResult> {
   try {
     const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
+    const { event, organizationId } = await resolveCollisionContext(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    if (!organizationId) return { success: false, error: 'Collision not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
@@ -885,15 +894,16 @@ export async function rejectCrmContactCollisionAction(
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
       eventId: event.id,
+      organizationId,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
     return { success: true, message: 'Collision rejected' };
-  } catch (error) {
-    log.error('rejectCrmContactCollisionAction failed:', error);
+  } catch {
+    log.error('rejectCrmContactCollisionAction failed');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Reject failed',
+      error: 'Reject failed',
     };
   }
 }
@@ -909,8 +919,9 @@ export async function skipCrmContactCollisionAction(
 ): Promise<ActionResult> {
   try {
     const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
+    const { event, organizationId } = await resolveCollisionContext(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    if (!organizationId) return { success: false, error: 'Collision not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
@@ -925,15 +936,16 @@ export async function skipCrmContactCollisionAction(
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
       eventId: event.id,
+      organizationId,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
     return { success: true, message: 'Collision skipped for now' };
-  } catch (error) {
-    log.error('skipCrmContactCollisionAction failed:', error);
+  } catch {
+    log.error('skipCrmContactCollisionAction failed');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Skip failed',
+      error: 'Skip failed',
     };
   }
 }
@@ -964,9 +976,8 @@ export async function listCrmContactCollisionsAction(
 > {
   try {
     await requireEventPermission('event:manage', { eventSlug: slug });
-    const event = await resolveEventBySlug(slug);
+    const { event, organizationId } = await resolveCollisionContext(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    const organizationId = await getSiteOrganizationId();
     if (!organizationId) return { success: true, rows: [], truncated: false };
 
     // Fetch one row beyond the ceiling to distinguish a full page from a truly truncated queue.
@@ -990,7 +1001,7 @@ export async function listCrmContactCollisionsAction(
     if (truncated) {
       log.error(
         `listCrmContactCollisionsAction: hit the ${CRM_COLLISION_QUEUE_CEILING}-row ` +
-          `ceiling for org ${organizationId} — unresolved collisions beyond this ` +
+          `ceiling — unresolved collisions beyond this ` +
           `page are not shown.`,
       );
     }
@@ -998,24 +1009,24 @@ export async function listCrmContactCollisionsAction(
       success: true,
       truncated,
       rows: rows.map((r): CrmCollisionReviewRow => {
-        const snapshot = buildCrmCollisionSnapshot(r);
+        const fields = projectCrmCollisionSnapshot(r);
         // Drop only the internal event scope from the shared projection, never spread a DB row.
-        const { incomingEventId, ...visible } = snapshot.fields;
+        const { incomingEventId, ...visible } = fields;
         void incomingEventId;
         return {
           ...visible,
           id: r.id,
           status: r.status,
           createdAt: r.createdAt.toISOString(),
-          snapshotFingerprint: snapshot.fingerprint,
+          snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
         };
       }),
     };
-  } catch (error) {
-    log.error('listCrmContactCollisionsAction failed:', error);
+  } catch {
+    log.error('listCrmContactCollisionsAction failed');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to load collisions',
+      error: 'Failed to load collisions',
     };
   }
 }

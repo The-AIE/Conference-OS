@@ -65,7 +65,7 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
       await db.crmContactCollision.create({ data: {
         organizationId, contactId: contact.id, source: 'csv_import', sourceLabel: 'CSV import',
         sourceFingerprint: event.slug, incomingEmail: contact.email,
-        incomingFirstName: 'Charles', incomingLastName: 'Babbage', incomingPhone: null,
+        incomingFirstName: 'Charles', incomingLastName: 'Babbage', incomingPhone: '+15550100',
         incomingTags: ['vip', 'speaker'], incomingRoleHints: ['sponsor'],
         incomingSubjectKind: 'PARTNER', incomingSubjectId: event.slug, incomingEventId: event.id,
         existingFirstName: 'Ada', existingLastName: 'Lovelace',
@@ -100,6 +100,13 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
         'createdAt', 'snapshotFingerprint',
       ].sort());
       expect(JSON.stringify(listed)).not.toContain(events[1 - index].id);
+      expect(JSON.stringify(listed)).not.toContain(event.id);
+      expect(listed.rows[0].snapshotFingerprint).toMatch(/^sha256:[a-f0-9]{64}$/);
+      for (const value of [rows[index].incomingEmail, rows[index].incomingPhone,
+        rows[index].incomingFirstName, rows[index].incomingLastName,
+        rows[index].existingFirstName, rows[index].existingLastName]) {
+        expect(listed.rows[0].snapshotFingerprint).not.toContain(value);
+      }
     }
   });
 
@@ -270,10 +277,52 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
     ['reject', rejectCrmContactCollision, 'rejected'],
     ['skip', skipCrmContactCollision, 'skipped'],
   ] as const;
+  it.each(serviceDecisions)('requires explicit %s scope and rejects cross-event states before freshness inspection', async (_name, decide) => {
+    const [row] = await fixture();
+    for (const status of ['open', 'skipped', 'accepted', 'rejected']) {
+      await db.crmContactCollision.update({ where: { id: row.id }, data: { status } });
+      for (const expectedSnapshotFingerprint of [crmCollisionSnapshotFingerprint(row), 'stale']) {
+        for (const eventId of [undefined, null, events[1].id]) {
+          const before = await state();
+          expect(await decide({ organizationId, eventId, collisionId: row.id,
+            resolvedByUserId: 'reviewer', expectedSnapshotFingerprint } as never))
+            .toEqual({ ok: false, error: 'Collision not found' });
+          expect(await state()).toEqual(before);
+        }
+      }
+    }
+  });
+
+  it.each(decisions)('refuses an incomplete runtime snapshot during %s even when a missing nullable field changes concurrently', async (_name, decide) => {
+    for (const field of ['incomingEmail', 'incomingPhone'] as const) {
+      const [baseline] = await fixture();
+      const row = await db.crmContactCollision.update({ where: { id: baseline.id }, data: { incomingPhone: null } });
+      const token = crmCollisionSnapshotFingerprint(row);
+      const writer = getDb().newClient();
+      let before: Awaited<ReturnType<typeof state>>;
+      try {
+        const read = db.crmContactCollision.findUnique.bind(db.crmContactCollision);
+        const reader: { findUnique: (args: Prisma.CrmContactCollisionFindUniqueArgs) => Promise<CrmContactCollision | null> } = db.crmContactCollision;
+        vi.spyOn(reader, 'findUnique').mockImplementationOnce(async (args) => {
+          const snapshot = await read(args);
+          await writer.crmContactCollision.update({ where: { id: row.id }, data: { [field]: 'changed' } });
+          before = await state();
+          if (snapshot) Reflect.deleteProperty(snapshot, field);
+          return snapshot;
+        });
+        expect(await decide(events[0].slug, row.id, token)).toMatchObject({ success: false });
+        expect(await state()).toEqual(before!);
+      } finally {
+        await writer.$disconnect();
+        vi.restoreAllMocks();
+      }
+    }
+  });
+
   it.each(serviceDecisions)('applies internal eventless %s to a production backfill snapshot', async (name, decide, status) => {
     const row = await backfillFixture();
     const before = await state();
-    expect(await decide({ collisionId: row.id, resolvedByUserId: 'reviewer', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
+    expect(await decide({ organizationId, eventId: null, collisionId: row.id, resolvedByUserId: 'reviewer', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
       .toMatchObject({ ok: true });
     const after = await state();
     expect(after.collisions[0]).toMatchObject({ status, resolvedByUserId: 'reviewer', resolvedAt: expect.any(Date) });
@@ -309,7 +358,7 @@ describeWithPostgres('CRM collision production actions (#471)', (getDb) => {
               return snapshot;
             });
           }
-          expect(await decide({ collisionId: row.id, resolvedByUserId: 'reviewer', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
+          expect(await decide({ organizationId, eventId: null, collisionId: row.id, resolvedByUserId: 'reviewer', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
             .toMatchObject({ ok: false });
           expect(await state()).toEqual(before!);
         } finally {

@@ -5,6 +5,7 @@
 
 /** Keep local CRM and contact helpers independent of Prisma so unit tests need no database. */
 
+import { createHash } from "node:crypto";
 import { invokePipelineStageTransition } from "@/lib/crm/pipeline-hooks";
 import { toPipelineStageKey } from "@/lib/crm/registry";
 import type { CrmContactCollision, CrmPipelineStage, Prisma } from "@prisma/client";
@@ -203,31 +204,22 @@ export const CRM_COLLISION_SNAPSHOT_SELECT = Object.fromEntries(
   CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, true]),
 ) as { [Field in keyof CrmCollisionSnapshotFingerprintInput]: true };
 
-/**
- * One projection for fingerprinting, client shaping, and the atomic claim. Set-like arrays have a
- * canonical fingerprint; the claim deliberately compares exact freshly read storage, so even a
- * reorder during the read-to-write interval fails closed. Never normalize meaningful scalars.
- */
-export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
-  // This assertion only projects the tuple's known keys, never Prisma predicates or extra columns.
-  const fields = Object.fromEntries(
-    CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, input[field]]),
-  ) as CrmCollisionSnapshotFingerprintInput;
-  const where: Prisma.CrmContactCollisionWhereInput = {};
-  const values = [];
+/** Validate every tuple key before serialization or Prisma can turn missing values into wildcards. */
+function assertCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput): void {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("Invalid collision snapshot");
+  }
   for (const field of CRM_COLLISION_SNAPSHOT_FIELDS) {
-    // Exhaustive classification keeps Json, enum-list, and relation additions from becoming raw
-    // predicates. Each assignment is checked against the actual Prisma field filter type.
+    const value = input[field];
+    let valid: boolean;
     switch (field) {
       case "incomingTags":
       case "incomingRoleHints":
-        where[field] = { equals: fields[field] };
-        values.push([...new Set(fields[field])].sort());
+        valid = Array.isArray(value) && Array.from(value).every((item) => typeof item === "string");
         break;
       case "incomingEmail":
       case "source":
-        where[field] = fields[field];
-        values.push(fields[field]);
+        valid = typeof value === "string";
         break;
       case "incomingFirstName":
       case "incomingLastName":
@@ -238,19 +230,42 @@ export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprint
       case "existingFirstName":
       case "existingLastName":
       case "sourceLabel":
-        where[field] = fields[field];
-        values.push(fields[field]);
+        valid = value === null || typeof value === "string";
         break;
       default:
         throw new Error(`Unsupported collision snapshot field: ${field satisfies never}`);
     }
+    if (!Object.hasOwn(input, field) || !valid) throw new Error("Invalid collision snapshot");
   }
-  // JSON preserves scalar/null and array boundaries, including commas and separators in free text.
-  return { fields, where, fingerprint: JSON.stringify(values) };
 }
 
+/** Select only the validated contract; extra database columns must never reach the client. */
+export function projectCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
+  assertCrmCollisionSnapshot(input);
+  return Object.fromEntries(
+    CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, input[field]]),
+  ) as CrmCollisionSnapshotFingerprintInput;
+}
+
+/** Exact storage predicates for the atomic claim, without computing an unused digest. */
+export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
+  const fields = projectCrmCollisionSnapshot(input);
+  const where: Prisma.CrmContactCollisionWhereInput = {
+    ...fields,
+    incomingTags: { equals: fields.incomingTags },
+    incomingRoleHints: { equals: fields.incomingRoleHints },
+  };
+  return { where };
+}
+
+/** Opaque, versioned freshness token. Never emit or log the canonical snapshot material. */
 export function crmCollisionSnapshotFingerprint(input: CrmCollisionSnapshotFingerprintInput): string {
-  return buildCrmCollisionSnapshot(input).fingerprint;
+  assertCrmCollisionSnapshot(input);
+  const values = CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
+    const value = input[field];
+    return Array.isArray(value) ? [...new Set(value)].sort() : value;
+  });
+  return `sha256:${createHash("sha256").update(JSON.stringify(values)).digest("hex")}`;
 }
 
 /**
