@@ -70,6 +70,7 @@ import {
 import {
   buildSideBySideFields,
   enrichCrmContact,
+  ENRICHMENT_FAILURE_MESSAGE,
   ENRICHMENT_SAFE_TIMEOUT_MS,
   getContactEnrichmentView,
   getLeadEnrichmentForSponsor,
@@ -278,7 +279,8 @@ describe("enrichCrmContact", () => {
     };
     setEnrichmentProvider(failing);
     const result = await enrichCrmContact("c1");
-    expect(result).toEqual({ ok: false, error: "provider down" });
+    expect(result).toEqual({ ok: false, error: ENRICHMENT_FAILURE_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("provider down");
     expect(mocks.crmContactEnrichmentUpsert).not.toHaveBeenCalled();
   });
 });
