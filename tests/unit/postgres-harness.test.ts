@@ -20,6 +20,7 @@ import {
   assertHarnessDatabaseUrl,
   assertMigrateChildEnv,
   createDefaultChildProcessRunner,
+  createSetsidPostgresRunner,
   describeWithPostgres,
   harnessPgPoolConfig,
   missingPostgresBinaries,
@@ -1182,6 +1183,7 @@ describe("describeWithPostgres", () => {
   });
 
   it("runs required startup and cleanup without setsid when PostgreSQL binaries exist", async () => {
+    const attempts: Array<{ command: string; args: string[] }> = [];
     const commands: Array<{
       command: string;
       args: string[];
@@ -1193,6 +1195,7 @@ describe("describeWithPostgres", () => {
       options: { timeout?: number },
       callback: (error: Error | null, stdout: string, stderr: string) => void,
     ) => {
+      attempts.push({ command, args });
       if (command === "setsid") {
         const error = Object.assign(new Error("spawn setsid ENOENT"), { code: "ENOENT" });
         callback(error, "", "");
@@ -1208,14 +1211,19 @@ describe("describeWithPostgres", () => {
       lookup: presentLookup,
       env: { COS_REQUIRE_POSTGRES: "1" },
       registrar: recorded.api,
-      runChild: createDefaultChildProcessRunner(exec),
+      runChild: createSetsidPostgresRunner(exec),
       createClient: () => fakePrismaClient(),
     });
 
     expect(recorded.suites[0]?.skipped).toBe(false);
     await recorded.suites[0]?.beforeAll?.();
     await recorded.suites[0]?.afterAll?.();
-    expect(commands.some(({ command }) => command === "setsid")).toBe(false);
+    expect(attempts.filter(({ command }) => command === "setsid")).toEqual([
+      {
+        command: "setsid",
+        args: expect.arrayContaining([join(BIN_DIR, "pg_ctl"), "start"]),
+      },
+    ]);
     expect(commands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ command: join(BIN_DIR, "initdb"), timeout: 60_000 }),
