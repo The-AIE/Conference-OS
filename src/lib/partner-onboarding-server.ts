@@ -12,6 +12,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { IdentityActor } from "@/lib/identity/types";
+import { withSerializableRetry } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -141,7 +142,7 @@ export type PartnerOnboardingPorts = {
     }
   ) => Promise<void>;
   findInvite: (id: string) => Promise<(InviteRow & { eventId: string | null }) | null>;
-  redeemInvite: (invite: InviteRow, clerkUserId: string) => Promise<boolean>;
+  redeemInvite: (invite: InviteRow, clerkUserId: string) => Promise<boolean | "resumed">;
   sendExistingUserEmail: (input: {
     inviteId: string;
     to: string;
@@ -359,7 +360,11 @@ export async function redeemPartnerOnboardingInviteWith(
     inviteId: invite.id,
     sponsorId: invite.sponsorId,
   });
-  if (!await ports.redeemInvite(invite, input.sessionUserId)) return fail("invite_revoked");
+  const redeemed = await ports.redeemInvite(invite, input.sessionUserId);
+  if (!redeemed) return fail("invite_revoked");
+  if (redeemed === "resumed") {
+    return { ok: true, redirectTo: postRedeemRedirectPath(invite.id), resumed: true };
+  }
 
   if (invite.clerkInvitationId) {
     await ports.clerk.revokeInvitation(invite.clerkInvitationId);
@@ -532,15 +537,20 @@ export function createPrismaPartnerOnboardingPorts(
       };
     },
     async redeemInvite(invite, clerkUserId) {
-      return prisma.$transaction(async (tx) => {
+      return withSerializableRetry(async (tx) => {
         const current = await tx.partnerOnboardingInvite.findUnique({
           where: { id: invite.id }, include: { sponsor: { include: { contacts: true } } },
         });
         const now = new Date();
-        if (!current || current.status !== "PENDING" || current.revokedAt || current.completedAt ||
+        if (!current || current.revokedAt || current.completedAt ||
             current.wizardStep === "complete" || !(current.expiresAt > now) ||
             current.sponsorId !== invite.sponsorId || current.email !== invite.email ||
             !emailIsOnSponsorRecord(current.email, current.sponsor, current.sponsor.contacts)) return false;
+        if (current.status === "REDEEMED") {
+          return current.clerkUserId === clerkUserId && current.sponsor.clerkUserId === clerkUserId
+            ? "resumed" as const : false;
+        }
+        if (current.status !== "PENDING") return false;
         const bound = await tx.sponsor.updateMany({
           where: { id: current.sponsorId, OR: [{ clerkUserId: null }, { clerkUserId }] }, data: { clerkUserId },
         });
@@ -549,7 +559,7 @@ export function createPrismaPartnerOnboardingPorts(
           where: { id: current.id }, data: { status: "REDEEMED", redeemedAt: now, clerkUserId },
         });
         return true;
-      }, { isolationLevel: "Serializable" });
+      });
     },
     async sendExistingUserEmail(input) {
       const delivery = await sendEmail({

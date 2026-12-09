@@ -446,6 +446,26 @@ describe('derived inventory counts', () => {
 });
 
 describe('serializable reservations', () => {
+  it.each([true, false])('inventory keeps four attempts and shared bounded backoff (exhaust=%s)', async exhaust => {
+    const conflict = { code: '40001' };
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    db.transaction.mockRejectedValue(conflict);
+    if (!exhaust) db.transaction.mockRejectedValueOnce(conflict).mockImplementationOnce(async run => run({}));
+    try {
+      const result = runInventoryTransaction(async () => 'committed');
+      if (exhaust) await expect(result).rejects.toBe(conflict);
+      else await expect(result).resolves.toBe('committed');
+      expect(db.transaction).toHaveBeenCalledTimes(exhaust ? 4 : 2);
+      const delays = timer.mock.calls.map(call => call[1]);
+      expect(delays).toHaveLength(exhaust ? 3 : 1);
+      delays.forEach((delay, i) => {
+        expect(delay).toBeGreaterThanOrEqual(25 * (i + 1));
+        expect(delay).toBeLessThanOrEqual(25 * (i + 1) + 25);
+      });
+      if (exhaust) expect(db.revalidateTag).not.toHaveBeenCalled();
+    } finally { timer.mockRestore(); }
+  });
+
   it('does not invalidate when a transaction callback rejects and rolls back', async () => {
     const rollback = new Error('race loser');
     db.transaction.mockImplementationOnce(

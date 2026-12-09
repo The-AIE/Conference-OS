@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import { createLogger } from "@/lib/logger";
 import { getCurrentUser } from '@/lib/auth';
 import { requireEventPermission } from '@/lib/event-permission';
@@ -22,9 +23,12 @@ const log = createLogger("slug-sponsorship-actions");
 interface ActionResult {
   success: boolean;
   error?: string;
+  code?: string;
+  status?: number;
 }
 
 function fail(error: unknown): ActionResult {
+  if (isPrismaSerializationConflict(error)) return { success: false, ...SERIALIZABLE_CONFLICT };
   log.error('Sponsorship action failed:', error);
   return {
     success: false,
@@ -628,7 +632,7 @@ export async function allocateCompTicketsAction(
     };
   } catch (error) {
     const failed = fail(error);
-    return { success: false, error: failed.error };
+    return failed;
   }
 }
 

@@ -5,12 +5,25 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { ERROR_CODES } from "@/lib/errors";
+import { isDriverSerializationConflict, retrySerializationConflict } from "@/lib/serializable-retry-policy";
+
+/** Server-action representation of the existing retryable HTTP conflict. */
+export const SERIALIZABLE_CONFLICT = {
+  error: ERROR_CODES.ERR_API_006.message,
+  code: ERROR_CODES.ERR_API_006.code,
+  status: ERROR_CODES.ERR_API_006.httpStatus,
+} as const;
 
 /**
  * Pass optional maxWait and timeout overrides to Prisma transactions while preserving Prisma
  * defaults when either is omitted.
  */
 export type SerializableRetryOptions = {
+  /** Existing contended paths retain their bounded attempt budgets. */
+  attempts?: 3 | 4 | 5;
+  /** Driver conflicts are opt-in for inventory and public session signup. */
+  classifier?: "prisma" | "driver";
   /**
    * Max time (ms) the interactive transaction callback is allowed to run
    * before Prisma aborts it. Prisma's own default is 5000ms.
@@ -24,29 +37,26 @@ export type SerializableRetryOptions = {
 };
 
 /**
- * Run read-modify-write work in a Serializable transaction with up to two retries on Prisma P2034
- * conflicts so concurrent JSON merges cannot silently lose updates. Allow explicit maxWait and
- * timeout overrides for long cascades such as event deletion while preserving Prisma defaults for
- * other callers.
+ * Run transaction-local work at Serializable isolation. External effects belong after this promise
+ * resolves. Defaults to three attempts; inventory and public signup retain four/five respectively.
  */
 export async function withSerializableRetry<T>(
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
   options?: SerializableRetryOptions,
 ): Promise<T> {
-  const MAX_ATTEMPTS = 3;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    try {
-      return await prisma.$transaction(fn, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
-        ...(options?.maxWait !== undefined ? { maxWait: options.maxWait } : {}),
-      });
-    } catch (error) {
-      const isConflict =
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2034";
-      if (!isConflict || attempt === MAX_ATTEMPTS) throw error;
-    }
-  }
-  throw new Error("withSerializableRetry: unreachable");
+  return retrySerializationConflict(() => prisma.$transaction(fn, {
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    ...(options?.timeout !== undefined ? { timeout: options.timeout } : {}),
+    ...(options?.maxWait !== undefined ? { maxWait: options.maxWait } : {}),
+  }), error => isPrismaSerializationConflict(error, options?.classifier), options?.attempts);
+}
+
+/** Strict by default; driver mode recognizes bounded PostgreSQL/Prisma adapter cause chains. */
+export function isPrismaSerializationConflict(
+  error: unknown,
+  classifier: "prisma" | "driver" = "prisma",
+): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") return true;
+  if (classifier === "prisma") return false;
+  return isDriverSerializationConflict(error);
 }
