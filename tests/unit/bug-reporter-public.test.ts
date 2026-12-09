@@ -354,6 +354,13 @@ describe('BugReporter launcher (#2341)', () => {
   });
 
   it('does not call the public route when the signed-in action succeeds', async () => {
+    let resolveAction!: (value: { success: true; id: string }) => void;
+    actions.submitBugReportAction.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAction = resolve;
+        }),
+    );
     document.cookie = 'cos-demo-session=1; path=/';
     render(createElement(BugReporterInner, { auth: signedIn }));
     await act(async () => {});
@@ -369,9 +376,17 @@ describe('BugReporter launcher (#2341)', () => {
       expect(actions.submitBugReportAction).toHaveBeenCalledTimes(1);
     });
     expect(fetch).not.toHaveBeenCalled();
-    expect(
-      screen.getByText('Thanks — your report was submitted.'),
-    ).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+
+    await act(async () => {
+      resolveAction({ success: true, id: 'signed-in-report' });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe(
+        'Thanks — your report was submitted.',
+      );
+    });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('does not retry when the action returns a validation error', async () => {
