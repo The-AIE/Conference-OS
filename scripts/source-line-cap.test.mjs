@@ -4,7 +4,14 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -13,6 +20,7 @@ import { ESLint } from "eslint";
 import {
   auditSourceLineBaseline,
   baselineRatchetProblems,
+  countEffectiveLines,
   loadSourceLineBaseline,
   loadOriginMainBaseline,
 } from "./source-line-cap.mjs";
@@ -43,6 +51,10 @@ const eslint = new ESLint({
 
 function effectiveSource(lines) {
   return Array.from({ length: lines }, (_, index) => `void ${index};`).join("\n");
+}
+
+function sourceWithLeadingDirective(directive, lines) {
+  return `${directive}\n${effectiveSource(lines)}`;
 }
 
 function grandfatheredEntry() {
@@ -83,6 +95,35 @@ test("ESLint rejects a new 601-effective-line source file", async () => {
   assert.match(messages[0].message, /601/);
   assert.equal(messages[0].severity, 2);
 });
+
+for (const directive of [
+  "/* eslint-disable */",
+  "/* eslint-disable max-lines, source-lines/max-lines */",
+]) {
+  test(`inline directive cannot hide source lines: ${directive}`, (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "source-line-cap-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(path.join(root, "src"));
+
+    const overCapPath = "src/directive-fixture.ts";
+    const overCapSource = sourceWithLeadingDirective(directive, 601);
+    writeFileSync(path.join(root, overCapPath), overCapSource);
+
+    assert.equal(countEffectiveLines(overCapSource, overCapPath), 601);
+    const overCapAudit = auditSourceLineBaseline({ root, entries: [] });
+    assert.deepEqual(overCapAudit.inventory, [{ path: overCapPath, lines: 601 }]);
+    assert.deepEqual(overCapAudit.problems, [
+      `${overCapPath}: 601 effective lines exceeds 600 but is missing from the baseline`,
+    ]);
+
+    const atCapSource = sourceWithLeadingDirective(directive, 600);
+    writeFileSync(path.join(root, overCapPath), atCapSource);
+
+    assert.equal(countEffectiveLines(atCapSource, overCapPath), 600);
+    const atCapAudit = auditSourceLineBaseline({ root, entries: [] });
+    assert.deepEqual(atCapAudit, { inventory: [], problems: [] });
+  });
+}
 
 test("a baseline file may not gain one effective line", async () => {
   const entry = grandfatheredEntry();
