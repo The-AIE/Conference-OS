@@ -9,6 +9,7 @@ import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
+import { collisionReviewEventScope } from '@/lib/crm/collision-review-scope';
 import {
   isValidCrmNoteBody,
   isValidCrmTagName,
@@ -965,7 +966,7 @@ export type CrmCollisionReviewRow = Omit<CrmCollisionSnapshotFingerprintInput, '
 const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
 /**
- * Review the authorized event and main-compatible eventless backfill rows. Report truncation so
+ * Review the authorized event and main-compatible eventless/deleted-event rows. Report truncation so
  * a bounded result cannot make an unresolved backlog appear empty.
  */
 export async function listCrmContactCollisionsAction(
@@ -984,7 +985,7 @@ export async function listCrmContactCollisionsAction(
     const fetched = await prisma.crmContactCollision.findMany({
       where: {
         organizationId,
-        OR: [{ incomingEventId: event.id }, { incomingEventId: null }],
+        OR: await collisionReviewEventScope(event.id, prisma),
         status: { in: ['open', 'skipped'] },
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
@@ -1009,9 +1010,8 @@ export async function listCrmContactCollisionsAction(
       success: true,
       truncated,
       rows: rows.map((r): CrmCollisionReviewRow => {
-        const fields = projectCrmCollisionSnapshot(r);
         // Drop only the internal event scope from the shared projection, never spread a DB row.
-        const { incomingEventId, ...visible } = fields;
+        const { incomingEventId, ...visible } = projectCrmCollisionSnapshot(r);
         void incomingEventId;
         return {
           ...visible,

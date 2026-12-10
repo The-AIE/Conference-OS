@@ -7,6 +7,7 @@ import "server-only";
 
 import type { CrmContactCollision, CrmSubjectKind, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { collisionReviewEventScope } from "@/lib/crm/collision-review-scope";
 import { createLogger } from "@/lib/logger";
 import {
   type CrmCollisionSnapshotFingerprintInput,
@@ -632,7 +633,7 @@ type CollisionDecisionInput = {
   expectedSnapshotFingerprint: string;
   /** Trusted server context, resolved only after authorization; never take these from client input. */
   organizationId: string;
-  /** A route event includes eventless backfill rows; null explicitly selects eventless rows only. */
+  /** A route event preserves main's eventless/deleted-event review; null selects only eventless rows. */
   eventId: string | null;
 };
 
@@ -649,12 +650,14 @@ async function loadResolvableCollision(input: CollisionDecisionInput): Promise<
     where: {
       id: input.collisionId,
       organizationId,
-      // Main lets site admins review eventless backfill rows from any event queue.
-      OR: eventId === null ? [{ incomingEventId: null }]
-        : [{ incomingEventId: eventId }, { incomingEventId: null }],
+      OR: await collisionReviewEventScope(eventId, prisma),
     },
   });
-  if (!row) return { ok: false, error: "Collision not found" };
+  // A stale token must not reveal a snapshot reassigned outside the requested event.
+  if (!row || (row.incomingEventId !== null && row.incomingEventId !== eventId &&
+    crmCollisionSnapshotFingerprint(row) !== input.expectedSnapshotFingerprint)) {
+    return { ok: false, error: "Collision not found" };
+  }
   // Skip is a deferral, not a terminal decision.
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };

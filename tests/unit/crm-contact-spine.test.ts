@@ -77,6 +77,11 @@ function id(prefix: string) {
   return `${prefix}-${store.nextId}`;
 }
 
+function matchesEventScope(value: string | null, filter: string | null | { notIn: string[] }) {
+  return filter !== null && typeof filter === 'object'
+    ? value !== null && !filter.notIn.includes(value) : value === filter;
+}
+
 vi.mock('@/lib/crm/enrichment', () => ({
   enrichCrmContactSafe: vi.fn(async () => undefined),
   enrichCrmContact: vi.fn(async () => undefined),
@@ -106,7 +111,9 @@ vi.mock('next/cache', () => ({
 
 vi.mock('@/lib/db', () => {
   const prismaMock = {
-      event: {
+    event: {
+      findMany: vi.fn(async ({ where }: { where: { id: { not: string } } }) =>
+        ['evt-1', 'evt-2'].filter((id) => id !== where.id.not).map((id) => ({ id }))),
         findUnique: vi.fn(async ({ where }: { where: { slug: string } }) => ({
           id: where.slug === 'other-conf' ? 'evt-2' : 'evt-1', slug: where.slug,
         })),
@@ -276,7 +283,7 @@ vi.mock('@/lib/db', () => {
             take,
             select,
           }: {
-            where: { organizationId: string; incomingEventId?: string; OR?: { incomingEventId: string | null }[]; status: { in: string[] } };
+          where: { organizationId: string; incomingEventId?: string; OR?: { incomingEventId: string | null | { notIn: string[] } }[]; status: { in: string[] } };
             take: number;
             select: Record<string, boolean>;
           }) =>
@@ -285,7 +292,7 @@ vi.mock('@/lib/db', () => {
                 (row) =>
                   row.organizationId === where.organizationId &&
                   (where.incomingEventId === undefined || row.incomingEventId === where.incomingEventId) &&
-                  (!where.OR || where.OR.some((scope) => row.incomingEventId === scope.incomingEventId)) &&
+              (!where.OR || where.OR.some((scope) => matchesEventScope(row.incomingEventId, scope.incomingEventId))) &&
                   where.status.in.includes(row.status),
               )
               .slice(0, take)
@@ -305,7 +312,7 @@ vi.mock('@/lib/db', () => {
             where: {
               id?: string;
               organizationId?: string;
-              OR?: { incomingEventId: string | null }[];
+            OR?: { incomingEventId: string | null | { notIn: string[] } }[];
               organizationId_sourceFingerprint?: {
                 organizationId: string;
                 sourceFingerprint: string;
@@ -314,7 +321,7 @@ vi.mock('@/lib/db', () => {
           }) => {
             if (where.id) return store.collisions.find((c) => c.id === where.id &&
               (where.organizationId === undefined || c.organizationId === where.organizationId) &&
-              (!where.OR || where.OR.some((scope) => c.incomingEventId === scope.incomingEventId))) ?? null;
+          (!where.OR || where.OR.some((scope) => matchesEventScope(c.incomingEventId, scope.incomingEventId)))) ?? null;
             const key = where.organizationId_sourceFingerprint;
             if (!key) return null;
             return (
@@ -741,6 +748,30 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
       }
       vi.mocked(prisma.crmContactCollision.findMany).mockRejectedValueOnce(new Error(privateMessage));
       expect(await listCrmContactCollisionsAction('example-conf')).toEqual({ success: false, error: 'Failed to load collisions' });
+      expect(logged).toHaveBeenCalledTimes(4);
+      for (const call of logged.mock.calls) {
+        const entry = JSON.parse(String(call[0]));
+        expect(Object.keys(entry).sort()).toEqual(['env', 'level', 'message', 'scope', 'service', 'time']);
+        expect(entry.message).toMatch(/^(accept|reject|skip|list)CrmContactCollisions?Action failed$/);
+      }
+    } finally { logged.mockRestore(); }
+  });
+
+  it('fails closed with static diagnostics when the live-event exclusion query fails', async () => {
+    await seedCsvCollision();
+    const row = store.collisions[0];
+    const fingerprint = crmCollisionSnapshotFingerprint(row);
+    const before = structuredClone(store);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (const [name, decide] of decisions) {
+        vi.mocked(prisma.event.findMany).mockRejectedValueOnce(new Error(JSON.stringify({ ...row, fingerprint, provider: 'private-provider-text' })));
+        expect(await decide('example-conf', row.id, fingerprint)).toEqual({ success: false,
+          error: { accept: 'Accept failed', reject: 'Reject failed', skip: 'Skip failed' }[name] });
+      }
+      vi.mocked(prisma.event.findMany).mockRejectedValueOnce(new Error(JSON.stringify(row)));
+      expect(await listCrmContactCollisionsAction('example-conf')).toEqual({ success: false, error: 'Failed to load collisions' });
+      expect(store).toEqual(before);
       expect(logged).toHaveBeenCalledTimes(4);
       for (const call of logged.mock.calls) {
         const entry = JSON.parse(String(call[0]));

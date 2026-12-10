@@ -70,9 +70,9 @@ lawful basis. An imported contact is not marketing consent.
 ## Review contact collisions
 
 1. Open **CRM → Review collisions** as a site admin. The queue shows collisions
-   for the current event plus collisions with no event assignment. Accept, Reject,
-   and Skip cannot act on another event's assigned collision; open that event's CRM
-   instead.
+   for the current event plus collisions with no event assignment or a deleted event.
+   Accept, Reject, and Skip cannot act on another live event's assigned collision;
+   open that event's CRM instead.
 2. Compare the existing subject with incoming name, email, organization, role,
    source, and tags.
 3. Choose **Accept** only when the records represent the same real subject and
@@ -86,8 +86,12 @@ The sponsor backfill can produce collisions with no event assignment. These rema
 reviewable from any event's collision queue by site admins, preserving the existing
 review surface and authorization. An organization-level queue is planned in
 [issue #693](https://github.com/The-AIE/Conference-OS/issues/693); it is not available
-in this release. Collisions assigned to deleted events currently have no review surface;
-resolve them before deleting their event. Collision decisions remain restricted to this deployment's organization.
+in this release. Collisions assigned to deleted events also remain visible to site admins
+from these queues, as on main. They can be rejected or skipped without changing their stored
+event assignment. Acceptance still rolls back if it would recreate a link to the deleted
+event; this release adds no post-deletion linking policy. Collision decisions remain
+restricted to this deployment's organization. Other live events' collisions appear only
+in their own event queue.
 
 Review freshness tokens are opaque digests; they do not contain the internal event ID or a
 second copy of the review details. After the format update, refresh any already-open collision
