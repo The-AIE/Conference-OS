@@ -554,21 +554,40 @@ function budgetError(limit) {
   return new ContentSyncError("SOURCE_BUDGET", { source: "recordings", limit });
 }
 
+async function requestWithinBudget({ fetchImpl, signal, deadline, budgetMs, request }) {
+  const remaining = deadline == null ? DEFAULTS.timeoutMs : Math.max(1, deadline - Date.now());
+  const timeoutMs = Math.min(DEFAULTS.timeoutMs, remaining);
+  const clampedToDeadline = deadline != null && timeoutMs === remaining;
+  let clampedTimeoutFired = false;
+  const requestFetch = (url, init) => {
+    const markClampedTimeout = () => {
+      if (init.signal.aborted && !signal?.aborted) clampedTimeoutFired = true;
+    };
+    if (clampedToDeadline) init?.signal?.addEventListener("abort", markClampedTimeout, { once: true });
+    return (fetchImpl ?? globalThis.fetch)(url, init);
+  };
+
+  try {
+    const result = await request({ fetchImpl: requestFetch, timeoutMs });
+    if (clampedTimeoutFired || signal?.aborted || (deadline != null && Date.now() >= deadline)) {
+      throw budgetError(budgetMs);
+    }
+    return result;
+  } catch (err) {
+    if (clampedTimeoutFired) throw budgetError(budgetMs);
+    throw err;
+  }
+}
+
 export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, meetupGroup, afterDateTime, signal, deadline, budgetMs = RECORDINGS_BUDGET_MS } = {}) {
   const group = assertMeetupGroup(meetupGroup);
   const events = [];
   let cursor = null;
   for (let page = 0; page < MEETUP_MAX_PAGES; page += 1) {
     if (signal?.aborted || (deadline != null && Date.now() >= deadline)) throw budgetError(budgetMs);
-    const left = deadline != null ? Math.max(1, deadline - Date.now()) : DEFAULTS.timeoutMs;
-    const { nodes, hasNextPage, endCursor } = await fetchMeetupPastPage({
-      fetchImpl,
-      url,
-      meetupGroup: group,
-      cursor,
-      afterDateTime,
-      signal,
-      timeoutMs: Math.min(DEFAULTS.timeoutMs, left),
+    const { nodes, hasNextPage, endCursor } = await requestWithinBudget({
+      fetchImpl, signal, deadline, budgetMs,
+      request: ({ fetchImpl: requestFetch, timeoutMs }) => fetchMeetupPastPage({ fetchImpl: requestFetch, url, meetupGroup: group, cursor, afterDateTime, signal, timeoutMs }),
     });
     events.push(...nodes);
     if (!hasNextPage) return events;
@@ -669,11 +688,9 @@ export async function syncRecordings({ previous, syncedAt = new Date().toISOStri
 
 async function syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal, deadline, budgetMs, source }) {
   if (signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
-  const rssBody = await fetchYoutubeRss({
-    fetchImpl,
-    url: source.youtubeRssUrl,
-    signal,
-    timeoutMs: Math.min(DEFAULTS.timeoutMs, Math.max(1, deadline - Date.now())),
+  const rssBody = await requestWithinBudget({
+    fetchImpl, signal, deadline, budgetMs,
+    request: ({ fetchImpl: requestFetch, timeoutMs }) => fetchYoutubeRss({ fetchImpl: requestFetch, url: source.youtubeRssUrl, signal, timeoutMs }),
   });
   if (signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
   const videos = parseYoutubeRss(rssBody);
