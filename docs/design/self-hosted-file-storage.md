@@ -15,10 +15,10 @@ actual codebase, not assumed.
 
 | Piece | Size |
 |---|---|
-| File router (`src/app/api/uploadthing/core.ts`) | 827 lines, **6 distinct upload endpoints**: `projectTaskAttachment`, `eventImage`, `bugReportScreenshot`, `profileAvatar`, `aiAgentAvatar`, `organizationImage` |
+| File router (`src/lib/uploadthing/router.ts`, `task-attachment.ts`) | **9 distinct upload endpoints**: `projectTaskAttachment`, `eventImage`, `bugReportScreenshot`, `profileAvatar`, `speakerHeadshot`, `aiAgentAvatar`, `organizationImage`, `organizationVideo`, `testimonialVideo` |
 | Client-side consumers | 8 components use `UploadButton`/`UploadDropzone`/`useUploadThing` directly: profile form, organization branding, event details/image settings, AI-agent avatar, public-page settings, project task attachments, bug reporter |
 | Server-side programmatic uploads | `UTApi` used in 2 places for a *different* pattern than the browser flow: `src/lib/uploadthing-cleanup.ts` (`deleteFiles`, orphan cleanup) and `src/lib/support/attachments.ts` (`uploadFilesFromUrl`, ingesting inbound support-desk email attachments server-side — no browser involved) |
-| Security-relevant surface | `isAllowedUploadThingUrl()` in `src/lib/project-collab-core.ts` is an **SSRF/spoof guard** — only accepts URLs on `utfs.io`/`uploadthing.com`/`ufs.sh`. Duplicated/referenced in 5 files (`core.ts`, `event-image-upload.ts`, `bug-report-screenshot-upload.ts`, `project-collab-core.ts`, `security-headers.ts` — the last is likely CSP `img-src`/`connect-src` allowlisting the same hosts). This is real security logic, not boilerplate — the replacement needs an equivalent guard for whatever new host serves files. |
+| Security-relevant surface | `isAllowedUploadThingUrl()` in `src/lib/project-collab-core.ts` is an **SSRF/spoof guard** — only accepts URLs on `utfs.io`/`uploadthing.com`/`ufs.sh`. Upload validation, including `src/lib/uploadthing/task-attachment.ts`, uses this shared guard; `security-headers.ts` separately configures CSP hosts. This is real security logic, not boilerplate — the replacement needs an equivalent guard for whatever new host serves files. |
 | Config | One env var, `UPLOADTHING_TOKEN`; two npm deps, `uploadthing` + `@uploadthing/react` |
 
 **This is a real migration, not a config swap.** Two genuinely different

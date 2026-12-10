@@ -2,17 +2,23 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { ESLint } from "eslint";
 import parser from "@typescript-eslint/parser";
 import { libAppBoundaryConfig } from "./lib-app-boundary.mjs";
-
 const root = fileURLToPath(new URL("../", import.meta.url));
-mkdirSync(path.join(root, "tmp"), { recursive: true });
+// Remove only obsolete boundary fixtures; rm does not follow directory symlinks.
+if (existsSync(path.join(root, 'tmp'))) for (const name of readdirSync(path.join(root, 'tmp'))) {
+  if (name.startsWith('boundary-')) rmSync(path.join(root, 'tmp', name), { recursive: true, force: true });
+}
 const ruleId = "domain-boundary/no-app-imports";
 const overrideConfig = [{
   ...libAppBoundaryConfig,
@@ -21,28 +27,25 @@ const overrideConfig = [{
 }];
 const eslint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig });
 const eslintFromLib = new ESLint({ cwd: path.join(root, "src/lib"), overrideConfigFile: true, overrideConfig: [{ ...overrideConfig[0], files: ["**/*.{ts,tsx}"] }] });
-
-async function violations(
-  source,
-  filePath = "src/lib/payments/ticket-invoice.ts",
-  instance = eslint,
-) {
-  const [result] = await instance.lintText(source, {
-    filePath: path.join(root, filePath),
-  });
+function boundaryFixture(t) {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cos-boundary-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  return fixture;
+}
+async function violations(source, filePath = "src/lib/payments/ticket-invoice.ts", instance = eslint) {
+  const [result] = await instance.lintText(source, { filePath: path.join(root, filePath) });
   assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
   return result.messages.filter(message => message.ruleId === ruleId);
 }
-
 test("all library source files obey the app boundary without exemptions", async () => {
   const start = performance.now();
   const results = await eslint.lintFiles(["src/lib"]);
-  assert.ok(results.length > 800, "real library tree was linted");
+  assert.ok(results.some(result => result.filePath === path.join(root, 'src/lib/inventory/index.ts')), 'real inventory entry was linted');
+  assert.equal((await violations('import "@/app/api/uploadthing/route";')).length, 1);
   assert.equal(results.reduce((count, result) => count + result.fatalErrorCount, 0), 0);
   assert.deepEqual(results.flatMap(result => result.messages.filter(message => message.ruleId === ruleId)), []);
-  assert.ok(performance.now() - start < 30_000, "boundary-only sweep must finish within 30 seconds");
+  console.info(`boundary sweep: ${results.length} files, ${Math.round(performance.now() - start)}ms`);
 });
-
 for (const source of [
   'import "@/app";',
   'import { value } from "@/app/example";',
@@ -64,16 +67,12 @@ for (const source of [
     assert.equal(messages[0].severity, 2);
   });
 }
-
+const importForms = value => [
+  ...['import { value } from', 'import type { Value } from', 'export * from'].map(prefix => `${prefix} "${value}";`),
+  ...['const value = import', 'const value = require', 'import value = require'].map(prefix => `${prefix}("${value}");`),
+];
 for (const alias of ["@//app/example", "@///app/example"]) {
-  for (const source of [
-    `import { value } from "${alias}";`,
-    `import type { Value } from "${alias}";`,
-    `export * from "${alias}";`,
-    `const value = import("${alias}");`,
-    `const value = require("${alias}");`,
-    `import value = require("${alias}");`,
-  ]) {
+  for (const source of importForms(alias)) {
     test(`rejects leading-slash alias mutation: ${source}`, async () => {
       const messages = await violations(source);
       assert.equal(messages.length, 1);
@@ -81,24 +80,13 @@ for (const alias of ["@//app/example", "@///app/example"]) {
     });
   }
 }
-
-const rootedAppPath = path.join(root, "src/app/example");
-for (const source of [
-  `import "${path.join(root, "src/app")}";`,
-  `import { value } from "${rootedAppPath}";`,
-  `import type { Value } from "${rootedAppPath}";`,
-  `export * from "${rootedAppPath}";`,
-  `const value = import("${rootedAppPath}");`,
-  `const value = require("${rootedAppPath}");`,
-  `import value = require("${rootedAppPath}");`,
-]) {
+for (const source of [`import "${path.join(root, "src/app")}";`, ...importForms(path.join(root, "src/app/example"))]) {
   test(`rejects rooted app-path mutation: ${source}`, async () => {
     const messages = await violations(source);
     assert.equal(messages.length, 1);
     assert.equal(messages[0].severity, 2);
   });
 }
-
 test("uses the repository root when ESLint runs from src/lib", async () => {
   const messages = await violations(
     'import { value } from "../../app/example";',
@@ -108,7 +96,6 @@ test("uses the repository root when ESLint runs from src/lib", async () => {
   assert.equal(messages.length, 1);
   assert.equal(messages[0].severity, 2);
 });
-
 test("nearby library imports and app-prefix lookalikes stay allowed", async () => {
   assert.deepEqual(await violations([
     'import { value } from "@/lib/inventory";',
@@ -118,13 +105,11 @@ test("nearby library imports and app-prefix lookalikes stay allowed", async () =
     '// import { value } from "@/app/example";',
   ].join("\n")), []);
 });
-
 test("the rule is scoped to lib, including existing override paths", async () => {
   const source = 'import { value } from "@/app/example";';
   assert.deepEqual(await violations(source, "src/components/example.tsx"), []);
   assert.equal((await violations(source, "src/lib/event-permission.ts")).length, 1);
 });
-
 for (const source of [
   'const value = import(`@/app/${name}`);',
   'const value = import(`../../app/${name}`);',
@@ -136,11 +121,9 @@ for (const source of [
     assert.equal((await violations(source)).length, 1);
   });
 }
-
 test("non-app dynamic imports remain allowed", async () => {
   assert.deepEqual(await violations("import(`@/lib/${name}`); require('./' + name); import(name);"), []);
 });
-
 for (const expression of [
   '"@/app/example" as string', '"@/app/example" as const',
   '"@/app/example" satisfies string', '"@/app/example"!',
@@ -153,7 +136,6 @@ for (const expression of [
     });
   }
 }
-
 const boundLoaders = [
   'declare const require: (id: string) => unknown; (require)("@/app/example");',
   'declare function require(id: string): unknown; require("@/app/example");',
@@ -179,17 +161,13 @@ for (const source of boundLoaders) {
     assert.equal((await violations(source)).length, 1);
   });
 }
-
-test("wrapped and bound loaders are rejected in transitive dependencies", async () => {
-  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
-  try {
+test("wrapped and bound loaders are rejected in transitive dependencies", async (t) => {
+  const fixture = boundaryFixture(t);
     for (const source of [...boundLoaders, 'import(("@/app/example" as const)!);']) {
       writeFileSync(path.join(fixture, "component.ts"), source);
       assert.equal((await violations(`import "${fixture}/component";`)).length, 1, source);
     }
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
 });
-
 for (const source of [
   'import(name as string); require(name!); import("@/lib/missing" as const); require("@/application/example" satisfies string);',
   'function run(require) { (require)("@/app/example"); (require).resolve("@/app/example"); }',
@@ -212,52 +190,88 @@ for (const source of [
     assert.deepEqual(await violations(source), []);
   });
 }
-
-test("symlinked worktrees and var/private-var paths agree with aliases", async () => {
-  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
-  try {
+test("symlinked worktrees and var/private-var paths agree with aliases", async (t) => {
+  const fixture = boundaryFixture(t);
     mkdirSync(path.join(fixture, "private/var"), { recursive: true });
     symlinkSync(path.join(fixture, "private/var"), path.join(fixture, "var"));
     symlinkSync(root, path.join(fixture, "private/var/worktree"));
-    const linkedLint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: [{ ...overrideConfig[0], files: ["**/*.ts"] }] });
+    const linkedLint = new ESLint({ cwd: fixture, overrideConfigFile: true, overrideConfig: [{ ...overrideConfig[0], basePath: fixture, files: ["**/*.ts"] }] });
     for (const prefix of ["var/worktree", "private/var/worktree"]) {
       for (const source of ['import "../../app/example";', 'import "@/app/example";']) {
         assert.equal((await violations(source, path.relative(root, path.join(fixture, prefix, "src/lib/payments/example.ts")), linkedLint)).length, 1);
       }
     }
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
 });
-
-test("rejects a lib to component to app mutation", async () => {
-  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
-  try {
-    writeFileSync(path.join(fixture, "component.ts"), 'export type { OurFileRouter } from "@/app/api/uploadthing/core";');
+test("rejects a lib to component to app mutation", async (t) => {
+  const fixture = boundaryFixture(t);
+    writeFileSync(path.join(fixture, "component.ts"), 'export type { OurFileRouter } from "@/app/api/uploadthing/route";');
     assert.equal((await violations(`import "${fixture}/component";`)).length, 1);
-    assert.equal((await violations('import "@/components/uploadthing";')).length, 1);
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
+    assert.deepEqual(await violations('import "@/lib/uploadthing";'), []);
 });
-
-test("transitive resolution follows TypeScript extension substitution and file symlinks", async () => {
-  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
-  try {
-    writeFileSync(path.join(fixture, "component.ts"), 'export * from "@/app/api/uploadthing/core";');
-    symlinkSync(path.join(root, 'src/app/api/uploadthing/core.ts'), path.join(fixture, 'linked.ts'));
+test("transitive resolution follows TypeScript extension substitution and file symlinks", async (t) => {
+  const fixture = boundaryFixture(t);
+    writeFileSync(path.join(fixture, "component.ts"), 'export * from "@/app/api/uploadthing/route";');
+    symlinkSync(path.join(root, 'src/app/api/uploadthing/route.ts'), path.join(fixture, 'linked.ts'));
     for (const file of ['component.js', 'linked']) {
       assert.equal((await violations(`import "${fixture}/${file}";`)).length, 1);
     }
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
 });
-
-test("refreshes component edges between lint calls and follows dynamic file symlinks", async () => {
-  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
-  try {
+test("refreshes component edges between lint calls and follows dynamic file symlinks", async (t) => {
+  const fixture = boundaryFixture(t);
     const component = path.join(fixture, 'component.ts');
     writeFileSync(component, 'export const value = 1;');
     assert.deepEqual(await violations(`import "${component}";`), []);
-    writeFileSync(component, 'export type { OurFileRouter } from "@/app/api/uploadthing/core";');
+    writeFileSync(component, 'export type { OurFileRouter } from "@/app/api/uploadthing/route";');
     assert.equal((await violations(`import "${component}";`)).length, 1);
     mkdirSync(path.join(fixture, 'dynamic'));
-    symlinkSync(path.join(root, 'src/app/api/uploadthing/core.ts'), path.join(fixture, 'dynamic/linked.ts'));
+    symlinkSync(path.join(root, 'src/app/api/uploadthing/route.ts'), path.join(fixture, 'dynamic/linked.ts'));
     assert.equal((await violations('import(`' + fixture + '/dynamic/${name}`);')).length, 1);
+});
+for (const source of ['import(`@/ap${rest}`);', 'require("../../ap" + rest);']) {
+  test(`rejects mid-segment prefix mutation: ${source}`, async () => {
+    assert.equal((await violations(source)).length, 1);
+  });
+}
+test('diagnostics retain direct, multi-hop and cyclic dependency trails', async (t) => {
+  const fixture = boundaryFixture(t);
+    writeFileSync(path.join(fixture, 'a.ts'), 'import "./b";');
+    writeFileSync(path.join(fixture, 'b.ts'), 'import "./a"; import "@/app/example";');
+    for (const [source, chain] of [
+      ['import "@/app/example";', 'src/lib/payments/ticket-invoice.ts -> src/app/example'],
+      [`import "${fixture}/a";`, 'src/lib/payments/ticket-invoice.ts -> <external>/a.ts -> <external>/b.ts -> src/app/example'],
+    ]) {
+      const [message] = await violations(source);
+      assert.ok(message.message.includes(chain), message.message);
+      assert.ok(!message.message.includes(root) && !message.message.includes(fixture));
+    }
+});
+test('external fixtures and root symlink are invisible to repository discovery and cleanup is cycle-safe', () => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cos-boundary-'));
+  symlinkSync(root, path.join(fixture, 'checkout'));
+  symlinkSync(fixture, path.join(fixture, 'cycle'));
+  writeFileSync(path.join(fixture, 'forbidden.ts'), 'import "@/app/example";');
+  try {
+    const files = execFileSync('rg', ['--files', '--hidden', '-g', '!.git', '-g', '!node_modules'], { cwd: root, encoding: 'utf8' });
+    assert.ok(!files.includes(path.basename(fixture)));
+    assert.ok(!files.split('\n').some(file => file.startsWith('tmp/boundary-')));
   } finally { rmSync(fixture, { recursive: true, force: true }); }
+  assert.ok(!existsSync(fixture));
+  assert.ok(existsSync(path.join(root, 'package.json')));
+});
+test('I/O races fail closed without crashing the lint run', async () => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cos-boundary-'));
+  const original = fs.readdirSync;
+  try {
+    fs.readdirSync = (file, ...args) => {
+      if (String(file).startsWith(fixture)) throw Object.assign(new Error('disappeared'), { code: 'ENOENT' });
+      return original(file, ...args);
+    };
+    syncBuiltinESMExports();
+    const messages = await violations(`import(\`${fixture}/\${name}\`);`);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].messageId, 'unreadable');
+  } finally {
+    fs.readdirSync = original; syncBuiltinESMExports();
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });

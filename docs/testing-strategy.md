@@ -600,3 +600,9 @@ npm start
 
 Existing encrypted data requires its original key; the verification launcher inherits configured values.
 `scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.
+
+The lib/app boundary uses `scripts/module-dependencies.mjs`: TypeScript parses extended config paths and resolves literal modules.
+Unlike the closed-file split guards, it follows filesystem imports, including types, rejects unresolved app paths, and expands dynamic prefixes from their parent directory.
+Build/vendor trees are excluded; unreadable local dependencies fail lint. Diagnostics include the dependency trail.
+Resolution and proven-safe closures are reused only while watched file, directory, symlink and configuration stamps agree.
+Cycles become safe only after the entire reachable search completes. Boundary fixtures live outside checkout discovery.

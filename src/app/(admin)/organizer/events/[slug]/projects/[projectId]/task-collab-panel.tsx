@@ -18,7 +18,7 @@ import {
   resolveMemberDisplay,
   type ConfirmGateState,
 } from '@/lib/project-collab-core';
-import { UploadButton } from '@/components/uploadthing';
+import { UploadButton } from '@/lib/uploadthing';
 import {
   addTaskNoteAction,
   deleteTaskAttachmentAction,

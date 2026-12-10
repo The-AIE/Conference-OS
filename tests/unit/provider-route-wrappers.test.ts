@@ -40,7 +40,7 @@ vi.mock("uploadthing/next", () => ({
   }),
 }));
 
-vi.mock("@/app/api/uploadthing/core", () => ({ ourFileRouter: {} }));
+vi.mock("@/lib/uploadthing/router", () => ({ ourFileRouter: {} }));
 
 import {
   GET as inngestGet,

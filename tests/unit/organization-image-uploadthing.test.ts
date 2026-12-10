@@ -47,7 +47,7 @@ vi.mock('@/lib/activity-write-server', () => ({
   recordActivity: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
-import { ourFileRouter } from '@/app/api/uploadthing/core';
+import { ourFileRouter } from '@/lib/uploadthing/router';
 
 const ADMIN = {
   id: 'user_admin_1',

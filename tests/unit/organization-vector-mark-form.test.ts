@@ -15,7 +15,7 @@ vi.mock('../../src/app/(admin)/organizer/organization/actions', () => ({
   saveOrganization: vi.fn(),
 }));
 
-vi.mock('@/components/uploadthing', () => ({
+vi.mock('@/lib/uploadthing', () => ({
   UploadButton: mocks.uploadButton,
 }));
 

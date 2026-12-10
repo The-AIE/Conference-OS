@@ -58,7 +58,7 @@ vi.mock('@/lib/uploadthing-cleanup', () => ({
   deleteUploadThingFiles: mocks.deleteUploadThingFiles,
 }));
 
-import { ourFileRouter } from '@/app/api/uploadthing/core';
+import { ourFileRouter } from '@/lib/uploadthing/router';
 
 const metadata = {
   userId: 'user_1',

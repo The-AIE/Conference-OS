@@ -11,7 +11,7 @@
  *   src/lib/ingest-external-images.ts
  *
  * Uploads reuse the same UploadThing provider as the #1099 `eventImage`
- * route (`src/app/api/uploadthing/core.ts` / `src/lib/event-image-upload.ts`)
+ * route (`src/lib/uploadthing/router.ts` / `src/lib/event-image-upload.ts`)
  * via `UTApi.uploadFiles`. MIME/size caps match that route for images;
  * slide decks use the project-attachment allowlist (PDF/PPTX).
  *

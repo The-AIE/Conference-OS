@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { FieldHelp, fieldHelpDescribedById } from "@/components/field-help";
-import { UploadButton } from "@/components/uploadthing";
+import { UploadButton } from "@/lib/uploadthing";
 import { extractUploadRejectionMessage } from "@/lib/project-collab-core";
 import { resolveAvatarUrl } from "@/lib/person-avatar";
 

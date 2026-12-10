@@ -5,7 +5,7 @@
 
 import type { NextRequest } from 'next/server';
 import { createRouteHandler } from 'uploadthing/next';
-import { ourFileRouter } from './core';
+import { ourFileRouter } from '@/lib/uploadthing/router';
 import { wrapProviderHandler } from '@/lib/api-validation';
 
 const handlers = createRouteHandler({
