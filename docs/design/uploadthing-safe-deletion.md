@@ -15,10 +15,12 @@ decision.
 The source references below are deliberately **illustrative, not exhaustive**.
 They are examples of upload producers, database columns, readers, writers,
 copy paths, clear paths, and aliases—not a coverage ledger. A hand-maintained
-list is not an acceptable rollout gate: a later implementation unit must
-generate its inventory from the Prisma schema plus named source contracts and
-continuously fail when a relevant writer, reader, copy, or clear path is
-untracked.
+list is not an acceptable rollout gate. The later implementation unit owns a
+two-sided generator: it derives candidate storage from the Prisma schema,
+discovers relevant source sites, and reconciles every discovered site to a
+named source contract. Its checker must fail closed when an upload completion,
+writer, reader, copy, clear, erasure, cascade, or provider-deletion call is
+uncontracted, including a new writer or copy into an existing URL column.
 
 ## Conclusions
 
@@ -111,12 +113,14 @@ contracts.
   `src/lib/homepage-testimonials.ts:32-100`;
   `src/app/(public)/events/[eventSlug]/me/directory/actions.ts:52-137`).
 - Data-subject erasure declares `CfpSubmission.photoUrl` in the primary-model
-  policy (`src/lib/data-subject-rights/primary-models.ts:66-70`) and performs
-  the write through the `CfpSubmission` branch of `applyErasureDelta`
+  policy (`src/lib/data-subject-rights/primary-models.ts:66-70`). The
+  transactional dispatcher calls `applyErasureDelta`
+  (`src/lib/data-subject-rights/erasure-pass.ts:27-39`), whose closed
+  `CfpSubmission` branch performs the write
   (`src/lib/data-subject-rights/erasure-adapters.ts:91-104`). The illustrative
-  erasure acceptance case must enter through the real planner/dispatcher path,
-  detach the reference atomically, and retain erasure ownership, row-count,
-  idempotency, and verification protections.
+  erasure acceptance case must enter through that dispatcher, detach the
+  reference atomically, and retain erasure ownership, row-count, idempotency,
+  and verification protections.
 - Registration transfer bulk-clears an avatar URL
   (`src/app/(public)/events/[eventSlug]/register/transfer/actions.ts:261-289`).
   Whether that slot is managed remains an owner/backfill decision.
@@ -143,21 +147,30 @@ are the only callers or cleanup paths.
 
 Implementation begins with a red-first, machine-generated inventory. Its
 artifact and checker become the authoritative rollout gate; this note does not.
-The generator must:
+The implementation unit must:
 
 1. derive candidate URL/key scalar fields and JSON leaves from the Prisma
    schema;
-2. combine them with named source contracts for provider completions, direct
-   uploads, writers, live readers, server copies, bulk clears and erasures,
-   cascades, and provider-deletion calls;
-3. require each candidate or contract to have an explicit disposition: managed
-   reference, ordinary/external URL, historical evidence, authoritatively
-   unmanaged legacy value, or documented exclusion;
-4. fail when the schema or a named source contract changes without an updated
-   disposition and implementation acceptance case; and
-5. run continuously in the gate controlling managed-deletion activation.
+2. use checked-in discovery rules over repository source to find upload
+   completions, direct uploads, writers, live readers, server copies, bulk
+   clears, erasures, cascades, and provider-deletion calls that can touch a
+   candidate slot or provider object;
+3. reconcile every discovered site to a stable named source contract, and
+   fail closed on an unmatched site, an unresolved dynamically constructed
+   access, or a contract whose discovered source no longer agrees with it;
+4. require every candidate and every discovered site to have an explicit
+   disposition and an implementation acceptance case. Dispositions include a
+   managed reference, ordinary/external URL, historical evidence,
+   authoritatively unmanaged legacy value, or documented exclusion;
+5. prove red-first that adding a writer or copy into an already-known URL
+   column, without its own contract, disposition, and acceptance case, fails
+   even though the Prisma schema is unchanged; and
+6. run the generated checker continuously in the gate controlling
+   managed-deletion activation.
 
-The first red fixture demonstrates that an untracked source contract fails.
+The red fixtures also exercise uncontracted sites from the other discovery
+classes. A schema-only diff check, a hand-named source list, or a fixed example
+count cannot satisfy this gate.
 Seed examples include accepted-CFP scheduling, media-partner approval,
 `saveFirstRunOrgIdentity`, the CFP erasure dispatcher, support promotion,
 ingestion cache reuse, and registration-avatar clearing. These examples do not
@@ -336,44 +349,71 @@ unfence.
 Current best-effort cleanup remains live until guarded cutover; intermediate
 units stay dark.
 
-1. **475-D2 — owner decisions and additive ledger schema.** Owner choices cover
-   schema shape, retention, confirmation, legacy/backfill, shared references,
-   support promotion, and MCP non-apply policy. No production path uses it.
-2. **475-D3 — pure transitions and concurrency tests.** Red cases cover
-   attach-after-fence, replay, races, stale generation/worker, and cascade
-   bypass. No provider call is live.
-3. **475-D4 — keyed attachment adoption and dark outbox.** Keyed rows become
-   typed references or ambiguous/unmanaged blockers. Tests prove that the fence
-   and operation commit before a fake provider runs.
-4. **475-D5 — reservation at discovered producers.** The generated inventory
-   first fails on an intentionally untracked producer contract. Discovered
-   callbacks/direct uploads receive dispositions and acceptance coverage. No
-   capability or outbox path is exposed.
-5. **475-D6 — scalar writers, copies, aliases, and clears.** The gate fails on
-   an untracked writer, reader, copy, or clear contract. Seed cases include
-   `submitBugReportAction`, accepted-CFP scheduling, media-partner approval,
-   lineup synchronization, `saveOrganization`, profile PUT,
-   `saveFirstRunOrgIdentity`, ingestion reuse, support promotion, directory and
-   testimonial aliases, and registration-avatar clearing. The CFP erasure case
-   must run from `src/lib/data-subject-rights/primary-models.ts:66-70` through
-   the `CfpSubmission` branch of `applyErasureDelta` in
-   `src/lib/data-subject-rights/erasure-adapters.ts:91-104`; a direct mock
-   update is not acceptance evidence. These are seed cases. The generated
-   artifact, not a fixed fixture count, determines coverage.
-6. **475-D7 — JSON and batch adoption.** Generated contracts identify relevant
-   JSON and batch/CAS paths; tests cover references, reuse, promotion, failure,
-   and rollback.
-7. **475-D8 — retry/reconciliation under approved provider policy.** Fake
-   provider cases cover exception, timeout, lost/undocumented response, missing
-   key, duplicate delivery, lease expiry, and late workers. The worker stays
-   dark.
-8. **475-D9 — legacy classification and guarded rollout.** Generated inventory
-   checks must be green against the then-current schema/source. Classification
-   tests cover unknown, external, other-app, ambiguous, and managed outcomes
-   without a hand-maintained total. Dry-run evidence, backfill, adoption,
-   worker readiness, rollback control, and reconciliation evidence precede
-   cutover. Hosted provider access needs separate authorization and is outside
-   D1.
+1. **475-D2 — owner decisions, generated-gate bootstrap, and additive ledger
+schema.** Depends on D1 and the recorded owner approvals. Before schema or
+ledger implementation, red fixtures must make the generated fail-closed gate
+reject uncontracted sites in its discovery classes, including a writer or copy
+into an unchanged URL column. The unit then adds the generator, named-contract
+dispositions, and acceptance cases for every site it discovers.
+Owner choices cover schema shape, retention, confirmation, legacy/backfill,
+shared references, support promotion, and MCP non-apply policy. No production
+path uses the ledger.
+2. **475-D3 — pure transitions and concurrency tests.** Depends on D2 and its
+green generated inventory. Before transition implementation, red acceptance
+cases tied to the discovered contracts cover attach-after-fence, replay,
+races, stale generations, stale outcome writes, and cascade bypass. Each
+discovered transition/cascade site needs a disposition and case. No provider
+call is live.
+3. **475-D4 — keyed attachment adoption and dark outbox.** Depends on D3 and a
+green generated inventory. Before adoption, a red acceptance case must show a
+fake provider can run before the fence and durable operation commit; the
+implementation must make that case pass by refusing the call until both have
+committed, including rollback and replacement paths. Every discovered keyed
+writer, cascade, and deletion-call site needs a disposition and case. Keyed
+rows become typed references or ambiguous/unmanaged blockers.
+4. **475-D5 — reservation at discovered producers.** Depends on D4 and a green
+generated inventory. Before producer changes, red acceptance cases add an
+uncontracted upload completion and direct upload and require the generated
+gate to reject each. Every discovered producer receives a disposition and
+case. No capability or outbox path is exposed.
+5. **475-D6 — scalar writers, copies, aliases, erasures, and clears.** Depends
+on D5 and a green generated inventory. Before path changes, red acceptance
+cases add an uncontracted writer, reader, copy, clear, and erasure site and
+require the generated gate to reject each. Every discovered site receives a
+disposition and case. Seed cases include `submitBugReportAction`, accepted-CFP
+scheduling, media-partner approval, lineup synchronization,
+`saveOrganization`, profile PUT, `saveFirstRunOrgIdentity`, ingestion reuse,
+support promotion, directory and testimonial aliases, and registration-avatar
+clearing. The CFP erasure case must run from
+`src/lib/data-subject-rights/primary-models.ts:66-70` through
+`executeErasurePass` in `src/lib/data-subject-rights/erasure-pass.ts:27-39`
+and the `CfpSubmission` branch of `applyErasureDelta` in
+`src/lib/data-subject-rights/erasure-adapters.ts:91-104`; a direct mock update
+is not acceptance evidence. These are seed cases, not a fixed fixture total.
+6. **475-D7 — JSON and batch adoption.** Depends on D6 and a green generated
+inventory. Before adoption, red acceptance cases add uncontracted JSON-leaf,
+batch, and CAS sites and require the generated gate to reject them; every
+discovered site receives a disposition and case. Contract cases then cover
+references, reuse, promotion, failure, and rollback.
+7. **475-D8 — retry/reconciliation under approved provider policy.** Depends
+on D7, owner-approved provider policy, and a green generated inventory. Before
+worker implementation, red acceptance cases must show a stale or late worker
+can write an outcome after its lease/attempt token is superseded; the
+implementation must make those writes fail. Generated discovery must also
+reject an uncontracted provider-deletion or outcome-write site, and every
+discovered site needs a disposition and case. Fake-provider cases cover
+exception, timeout, lost/undocumented response, missing key, duplicate
+delivery, and lease expiry. The worker stays dark.
+8. **475-D9 — legacy classification and guarded rollout.** Depends on D8 and
+requires the generated inventory to be green against the then-current schema
+and source. Before rollout work, red acceptance cases must show that an
+unclassified candidate, an uncontracted discovered site, or a site without an
+acceptance case blocks activation. Classification cases cover unknown,
+external, other-app, ambiguous, and managed outcomes without a hand-maintained
+total. Every discovered rollout-relevant site needs a disposition and case.
+Dry-run evidence, backfill, adoption, worker readiness, rollback control, and
+reconciliation evidence precede cutover. Hosted provider access needs separate
+authorization and is outside D1.
 
 ## Owner decisions blocking implementation
 
