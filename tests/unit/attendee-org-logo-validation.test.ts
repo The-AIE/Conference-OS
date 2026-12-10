@@ -7,9 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   permission: vi.fn(), event: vi.fn(), find: vi.fn(), create: vi.fn(), update: vi.fn(),
-  aggregate: vi.fn(), revalidate: vi.fn(),
+  aggregate: vi.fn(), revalidate: vi.fn(), headers: vi.fn(),
 }));
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: mocks.permission }));
+vi.mock('next/headers', () => ({ headers: mocks.headers }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('@/lib/db', () => ({ prisma: {
   event: { findUnique: mocks.event },
@@ -28,12 +29,10 @@ const accepted: Array<[string | null, string | null]> = [
   [null, null], ['', null], ['  \n ', null],
   [' /org-marks/acme.svg?theme=dark#mark ', '/org-marks/acme.svg?theme=dark#mark'],
   ['/org-marks/ACME.SVG', '/org-marks/ACME.SVG'],
-  ['https://staging.example.org:8443/org-marks/acme.svg?q=1#x', '/org-marks/acme.svg?q=1#x'],
   ['https://install.example.org/logo.png?q=1#x', '/logo.png?q=1#x'],
   ['https://INSTALL.EXAMPLE.ORG:443/logo.png', '/logo.png'],
   ['https://event.example.org/logo.png?q=1#x', '/logo.png?q=1#x'],
   ['https://EVENT.EXAMPLE.ORG./logo.png', '/logo.png'],
-  ['https://event.example.org:8443/logo.png', '/logo.png'],
   [' https://images.unsplash.com/logo.png?x=1#y ', 'https://images.unsplash.com/logo.png?x=1#y'],
   ['https://remote.example.org/logo.png', 'https://remote.example.org/logo.png'],
   ['https://a.b.ufs.sh/logo.png', 'https://a.b.ufs.sh/logo.png'],
@@ -42,6 +41,8 @@ const accepted: Array<[string | null, string | null]> = [
   ['https://a.b.ufs.sh//logo.png', 'https://a.b.ufs.sh//logo.png'],
 ];
 const rejected = [
+  'https://staging.example.org:8443/org-marks/acme.svg?q=1#x',
+  'https://event.example.org:8443/logo.png',
   '//other.example.org/logo.png', 'https://event.example.org//other.example.org/logo.png',
   'https://arbitrary.example.net//logo.png', 'https://images.unsplash.com.evil.test//logo.png',
   'https://images.unsplash.com:8443//logo.png', 'http://images.unsplash.com//logo.png',
@@ -72,6 +73,7 @@ const rejected = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.headers.mockResolvedValue(new Headers());
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://INSTALL.example.org:443/');
   vi.stubEnv('IMAGE_REMOTE_HOSTS', 'remote.example.org,localhost,x.local,x.internal,home.arpa,123.456');
   mocks.event.mockResolvedValue({ id: 'evt-1', slug: 'conference', customDomain: ' HTTPS://Event.Example.Org./path ' });
@@ -182,6 +184,7 @@ for (const mode of ['create', 'update'] as const) {
       const result = await save('https://staging.example.org/logo.png');
       expect(JSON.parse(JSON.stringify(result))).toEqual({
         success: false,
+      field: 'logo',
         error: 'Organization logo URL host "staging.example.org" is not allowed by this site’s image policy.',
       });
       expect(mocks.create).not.toHaveBeenCalled();
@@ -210,3 +213,42 @@ for (const mode of ['create', 'update'] as const) {
     });
   });
 }
+
+for (const mode of ['create', 'update'] as const) {
+  for (const transport of ['direct', 'form'] as const) {
+    const save = (name = 'After', logoUrl = '/org-marks/acme.svg') => mode === 'create'
+      ? (transport === 'form' ? createAttendeeOrganizationForForm : createAttendeeOrganization)('evt-1', { name, logoUrl })
+      : (transport === 'form' ? updateAttendeeOrganizationForForm : updateAttendeeOrganization)('evt-1', 'org-1', { name, logoUrl });
+    it(`${mode} ${transport} authorizes exactly once before a successful write`, async () => {
+      await save();
+      expect(mocks.permission).toHaveBeenCalledExactlyOnceWith('event:manage', { eventId: 'evt-1' });
+      expect((mode === 'create' ? mocks.create : mocks.update).mock.calls[0][0].data.logoUrl).toBe('/org-marks/acme.svg');
+    });
+    it(`${mode} ${transport} denies before all data and request reads`, async () => {
+      mocks.permission.mockRejectedValueOnce(new Error('Forbidden'));
+      await expect(save()).rejects.toThrow('Forbidden');
+      expect(mocks.permission).toHaveBeenCalledTimes(1);
+      for (const read of [mocks.event, mocks.find, mocks.headers, mocks.create, mocks.update]) expect(read).not.toHaveBeenCalled();
+    });
+    it(`${mode} ${transport} uses trusted request origin without accepting a form origin`, async () => {
+      mocks.headers.mockResolvedValue(new Headers({ 'x-csp-request-origin': 'https://preview-144.vercel.app' }));
+      const result = await save('After', 'https://preview-144.vercel.app/brand.png');
+      expect(transport === 'form' && 'organization' in result ? result.organization.logoUrl : 'logoUrl' in result && result.logoUrl).toBe('/brand.png');
+      const data = { name: 'After', logoUrl: 'https://denied.example.org/logo.png', currentOrigin: 'https://denied.example.org' };
+      await expect(createAttendeeOrganization('evt-1', data)).rejects.toThrow('image policy');
+    });
+    it.each([['', 'Organization name is required.'], ['x'.repeat(201), 'Organization name is too long.']])(`${mode} ${transport} classifies name validation: %s`, async (name, error) => {
+      if (transport === 'form') expect(await save(name)).toEqual({ success: false, field: 'name', error });
+      else await expect(save(name)).rejects.toThrow(error);
+      expect(mocks.create).not.toHaveBeenCalled();
+      expect(mocks.update).not.toHaveBeenCalled();
+    });
+  }
+}
+
+it('rejects a deleted organization without returning a logo error or writing', async () => {
+  mocks.find.mockResolvedValue(null);
+  await expect(updateAttendeeOrganizationForForm('evt-1', 'org-1', { name: 'After', logoUrl: '/org-marks/acme.svg' })).rejects.toThrow('Organization not found.');
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(mocks.headers).not.toHaveBeenCalled();
+});

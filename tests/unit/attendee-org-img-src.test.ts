@@ -2,18 +2,29 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+let matchesImagePolicy: typeof import('@/lib/security-headers').imgSrcAllowsUrl;
+
+function imgSrcAllowsUrl(value: string, origin: string): boolean {
+  try {
+    const url = normalizeOptionalHttpUrl(value, { kind: 'image', asUrl: true });
+    return !!url && matchesImagePolicy(url, origin);
+  } catch { return false; }
+}
+
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules();
   vi.stubEnv('IMAGE_REMOTE_HOSTS', 'remote.example.org,x.local,x.internal,home.arpa,123.456');
   vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', `pk_test_${btoa('clerk.example.org$')}`);
   vi.stubEnv('UPLOADTHING_TOKEN', '');
+  matchesImagePolicy = (await import('@/lib/security-headers')).imgSrcAllowsUrl;
 });
 afterEach(() => vi.unstubAllEnvs());
 
 it('evaluates every emitted image source kind without changing policy', async () => {
-  const { buildContentSecurityPolicy, imgSrcAllowsUrl } = await import('@/lib/security-headers');
+  const { buildContentSecurityPolicy } = await import('@/lib/security-headers');
   const directive = buildContentSecurityPolicy({ nonce: 'test-nonce' }).split('; ').find(s => s.startsWith('img-src '))!;
   const sources = directive.split(' ').slice(1);
   expect(sources).toEqual(expect.arrayContaining(["'self'", 'data:', 'blob:', 'https://remote.example.org', 'https://clerk.example.org', 'https://*.ufs.sh']));
@@ -46,14 +57,13 @@ it.each([
   ...['localhost','x.local','x.internal','home.arpa','127.0.0.1','[::1]','123.456','2130706433']
     .map(host => `https://${host}/logo.png`),
 ])('rejects unsafe or non-policy image source %s even as self', async url => {
-  const { imgSrcAllowsUrl } = await import('@/lib/security-headers');
   expect(imgSrcAllowsUrl(url, 'https://install.example.org')).toBe(false);
   if (/local|internal|arpa|127|::|123|213/.test(url)) {
     expect(imgSrcAllowsUrl(url, new URL(url).origin)).toBe(false);
   }
 });
 it('retains media behavior and does not let the image list broaden media', async () => {
-  const { mediaSrcAllowsUrl, imgSrcAllowsUrl } = await import('@/lib/security-headers');
+  const { mediaSrcAllowsUrl } = await import('@/lib/security-headers');
   expect(mediaSrcAllowsUrl('/video.mp4')).toBe(true);
   expect(mediaSrcAllowsUrl('https://utfs.io/video.mp4')).toBe(true);
   expect(mediaSrcAllowsUrl('https://utfs.io:8443/video.mp4')).toBe(false);
@@ -73,5 +83,23 @@ it.each([
   ['http://cdn.example.org/logo.png', 'https://cdn.example.org', false],
 ])('matches scheme and effective port: %s against %s', async (url, source, expected) => {
   const { imageSourceAllowsUrl } = await import('@/lib/csp-url');
-  expect(imageSourceAllowsUrl(url, 'https://install.example.org', [source])).toBe(expected);
+  let allowed = false;
+  try {
+    const parsed = normalizeOptionalHttpUrl(url, { kind: 'image', asUrl: true });
+    allowed = !!parsed && imageSourceAllowsUrl(parsed, 'https://install.example.org', [source]);
+  } catch { /* Invalid images fail before CSP matching. */ }
+  expect(allowed).toBe(expected);
+});
+
+it.each([
+  ['https://install.example.org/logo.png', 'https://install.example.org', true],
+  ['https://preview-144.vercel.app/logo.png', 'https://preview-144.vercel.app', true],
+  ['https://www.install.example.org/logo.png', 'https://www.install.example.org', true],
+  ['https://www.install.example.org/logo.png', 'https://install.example.org', false],
+  ['https://install.example.org/logo.png', 'https://www.install.example.org', false],
+  ['https://preview-144.vercel.app:8443/logo.png', 'https://preview-144.vercel.app', false],
+  ['http://localhost:3111/logo.png', 'http://localhost:3111', false],
+  ['https://localhost:3111/logo.png', 'https://localhost:3111', false],
+])('composes validation and literal self matching: %s at %s', (input, origin, expected) => {
+  expect(imgSrcAllowsUrl(input, origin)).toBe(expected);
 });

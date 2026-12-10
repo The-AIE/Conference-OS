@@ -10,6 +10,7 @@ import {
   buildContentSecurityPolicy,
   createCspNonce,
   CSP_NONCE_HEADER,
+  CSP_REQUEST_ORIGIN_HEADER,
 } from "@/lib/security-headers";
 import {
   isPlatformHost,
@@ -64,6 +65,7 @@ async function rewriteCustomDomainHost(
       request: {
         headers: (() => {
           const h = new Headers(req.headers);
+          h.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);
           h.set(CSP_NONCE_HEADER, nonce);
           h.set("Content-Security-Policy", csp);
           h.set("x-event-custom-domain", host);

@@ -9,6 +9,8 @@ import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { HttpUrlValidationError } from "@/lib/url-validation";
 import { normalizeAttendeeOrgLogo } from "@/lib/attendee-org-logo";
+import { headers } from "next/headers";
+import { CSP_REQUEST_ORIGIN_HEADER } from "@/lib/security-headers";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export type AttendeeOrganizationDto = {
@@ -17,6 +19,8 @@ export type AttendeeOrganizationDto = {
   logoUrl: string | null;
   displayOrder: number;
 };
+
+class OrganizationNameError extends Error {}
 
 function revalidateEventPublicSurfaces(slug: string) {
   revalidatePath(`/organizer/events/${slug}/settings`);
@@ -28,7 +32,13 @@ export async function createAttendeeOrganization(
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
   await requireEventPermission("event:manage", { eventId });
+  return createAuthorizedOrganization(eventId, data);
+}
 
+async function createAuthorizedOrganization(
+  eventId: string,
+  data: { name: string; logoUrl: string | null }
+): Promise<AttendeeOrganizationDto> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, slug: true, customDomain: true },
@@ -36,11 +46,12 @@ export async function createAttendeeOrganization(
   if (!event) throw new Error('Event not found');
 
   const name = data.name?.trim() ?? '';
-  if (!name) throw new Error('Organization name is required.');
-  if (name.length > 200) throw new Error('Organization name is too long.');
+  if (!name) throw new OrganizationNameError('Organization name is required.');
+  if (name.length > 200) throw new OrganizationNameError('Organization name is too long.');
 
   const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
     installOrigin: resolvePublicAppOrigin(),
+    currentOrigin: (await headers()).get(CSP_REQUEST_ORIGIN_HEADER) ?? undefined,
     customDomain: event.customDomain,
   });
 
@@ -74,7 +85,14 @@ export async function updateAttendeeOrganization(
   data: { name: string; logoUrl?: string | null }
 ): Promise<AttendeeOrganizationDto> {
   await requireEventPermission("event:manage", { eventId });
+  return updateAuthorizedOrganization(eventId, orgId, data);
+}
 
+async function updateAuthorizedOrganization(
+  eventId: string,
+  orgId: string,
+  data: { name: string; logoUrl?: string | null }
+): Promise<AttendeeOrganizationDto> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, slug: true, customDomain: true },
@@ -87,11 +105,12 @@ export async function updateAttendeeOrganization(
   if (!existing) throw new Error('Organization not found.');
 
   const name = data.name?.trim() ?? '';
-  if (!name) throw new Error('Organization name is required.');
-  if (name.length > 200) throw new Error('Organization name is too long.');
+  if (!name) throw new OrganizationNameError('Organization name is required.');
+  if (name.length > 200) throw new OrganizationNameError('Organization name is too long.');
 
   const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
     installOrigin: resolvePublicAppOrigin(),
+    currentOrigin: (await headers()).get(CSP_REQUEST_ORIGIN_HEADER) ?? undefined,
     customDomain: event.customDomain,
     existingLogoUrl: existing.logoUrl,
   });
@@ -112,9 +131,9 @@ export async function updateAttendeeOrganization(
 
 type AttendeeOrganizationFormResult =
   | { success: true; organization: AttendeeOrganizationDto }
-  | { success: false; error: string };
+  | { success: false; field: 'name' | 'logo'; error: string };
 
-// Expected logo validation failures must cross the production Server Action
+// Expected field validation failures must cross the production Server Action
 // boundary as data; Next.js redacts thrown errors. Other failures still throw.
 export async function createAttendeeOrganizationForForm(
   eventId: string,
@@ -122,9 +141,10 @@ export async function createAttendeeOrganizationForForm(
 ): Promise<AttendeeOrganizationFormResult> {
   await requireEventPermission("event:manage", { eventId });
   try {
-    return { success: true, organization: await createAttendeeOrganization(eventId, data) };
+    return { success: true, organization: await createAuthorizedOrganization(eventId, data) };
   } catch (error) {
-    if (error instanceof HttpUrlValidationError) return { success: false, error: error.message };
+    if (error instanceof HttpUrlValidationError) return { success: false, field: 'logo', error: error.message };
+    if (error instanceof OrganizationNameError) return { success: false, field: 'name', error: error.message };
     throw error;
   }
 }
@@ -136,9 +156,10 @@ export async function updateAttendeeOrganizationForForm(
 ): Promise<AttendeeOrganizationFormResult> {
   await requireEventPermission("event:manage", { eventId });
   try {
-    return { success: true, organization: await updateAttendeeOrganization(eventId, orgId, data) };
+    return { success: true, organization: await updateAuthorizedOrganization(eventId, orgId, data) };
   } catch (error) {
-    if (error instanceof HttpUrlValidationError) return { success: false, error: error.message };
+    if (error instanceof HttpUrlValidationError) return { success: false, field: 'logo', error: error.message };
+    if (error instanceof OrganizationNameError) return { success: false, field: 'name', error: error.message };
     throw error;
   }
 }

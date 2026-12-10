@@ -72,7 +72,7 @@ export function HostedImageField({
     onChange(result.value);
   };
 
-  const previewable = value.trim() && !fieldError;
+  const previewable = value.trim() && !displayedError;
 
   return (
     <div className="space-y-1">

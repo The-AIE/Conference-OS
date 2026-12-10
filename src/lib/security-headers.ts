@@ -20,6 +20,9 @@ export type SecurityHeader = { key: string; value: string };
 /** Request header middleware sets so Server Components can read the nonce. */
 export const CSP_NONCE_HEADER = "x-nonce";
 
+/** Middleware overwrites this request header; action payloads cannot select CSP self. */
+export const CSP_REQUEST_ORIGIN_HEADER = "x-csp-request-origin";
+
 /** Standalone consent has no scripts; form-action would also block its validated OAuth redirect. */
 export const MCP_OAUTH_CONSENT_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
@@ -62,10 +65,11 @@ export const SCRIPT_SRC_HOSTS = [
 /** Base script hosts plus tracker hosts for vendors enabled in `env`. */
 export function effectiveScriptSrcHosts(
   env: NodeJS.ProcessEnv = process.env,
+  trackerScripts = trackerCspSources(env).script,
 ): string[] {
   return [
     ...SCRIPT_SRC_BEFORE_TRACKERS,
-    ...trackerCspSources(env).script,
+    ...trackerScripts,
     ...SCRIPT_SRC_AFTER_TRACKERS,
   ];
 }
@@ -650,7 +654,7 @@ export function mediaSrcAllowsUrl(url: string): boolean {
 }
 
 /** The exact img-src list emitted in the CSP; no separate organizer allowlist. */
-function imgSrcSources(): string[] {
+function imgSrcSources(trackerImages = trackerCspSources().img): string[] {
   return [
     "'self'",
     "data:",
@@ -660,7 +664,7 @@ function imgSrcSources(): string[] {
     "https://*.clerk.com",
     "https://*.clerk.accounts.dev",
     // Allow image hosts only for configured analytics vendors.
-    ...trackerCspSources().img,
+    ...trackerImages,
     "https://*.public.blob.vercel-storage.com",
     "https://utfs.io",
     "https://*.ufs.sh",
@@ -673,9 +677,9 @@ function imgSrcSources(): string[] {
   ];
 }
 
-/** Only public, credential-free HTTPS images can be supplied by an organizer. */
-export function imgSrcAllowsUrl(value: string | URL, installOrigin: string): boolean {
-  return imageSourceAllowsUrl(value, installOrigin, imgSrcSources());
+/** Match a canonically validated image against the emitted img-src sources. */
+export function imgSrcAllowsUrl(value: URL, currentOrigin: string): boolean {
+  return imageSourceAllowsUrl(value, currentOrigin, imgSrcSources());
 }
 
 /** Content-Security-Policy value for HTML/document responses (nonce required). */
@@ -705,7 +709,7 @@ export function buildContentSecurityPolicy(
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
-      ...withOptionalHost(effectiveScriptSrcHosts(), clerkFapi, "https"),
+      ...withOptionalHost(effectiveScriptSrcHosts(process.env, trackers.script), clerkFapi, "https"),
     ].join(" "),
     // Allow inline styles for Tailwind and runtime theme tags; script policy remains the primary XSS
     // boundary.
@@ -715,7 +719,7 @@ export function buildContentSecurityPolicy(
       "'unsafe-inline'",
       "https://fonts.googleapis.com",
     ].join(" "),
-    ["img-src", ...imgSrcSources()].join(" "),
+    ["img-src", ...imgSrcSources(trackers.img)].join(" "),
     ["media-src", "'self'", ...mediaSrcHostSources()].join(" "),
     [
       "font-src",

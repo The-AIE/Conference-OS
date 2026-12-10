@@ -60,13 +60,17 @@ Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
 `/org-marks/<filename>.svg` path. Upload MIME and size limits still apply.
 
 New or changed URLs must use public, credential-free HTTPS hosts allowed by the
-site’s image policy. Logos copied from this install, the edited event’s custom
-domain, or another environment’s `/org-marks/` path are saved as portable paths.
+site’s image policy. Logos copied from this install, the current serving origin,
+or the edited event’s HTTPS custom domain are saved as portable paths only when
+the effective origin and port match. External `/org-marks/` URLs must pass the
+image policy and remain absolute.
 After saving, the row shows the normalized values and Save becomes disabled
 until another edit. Other allowed external URLs stay absolute, including URLs
 whose path starts with two slashes. Portable paths cannot start with two slashes.
-A rejected URL keeps your draft and shows its validation message beside the logo field; correct the
-URL and save again. Clear the field to remove a logo. Saving unrelated fields
+A rejected URL keeps your draft, removes its preview, and shows its validation
+message beside the logo field; edit the URL to clear that error and save again.
+Name errors appear beside the name. Unexpected save failures show a safe retry
+message and keep your draft. Clear the field to remove a logo. Saving unrelated fields
 preserves an unchanged legacy URL, but does not repair it or guarantee it loads.
 
 ## Public navigation

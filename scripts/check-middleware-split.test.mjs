@@ -364,3 +364,26 @@ test("mutation proof recognizes only the exact middleware declaration guard path
     assert.equal(isGuardSensorFile(path), false, path);
   }
 });
+
+test("trusted CSP origin permits only exact request-URL assignments (#144)", () => {
+  for (const [name, binding] of [
+    ["src/lib/middleware/request-id.ts", "requestHeaders"],
+    ["src/lib/middleware/custom-domain.ts", "h"],
+  ]) {
+    const after = readFileSync(path.join(root, name), "utf8");
+    const assignment = `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);`;
+    assert.equal(after.split(assignment).length, 2, "one unconditional origin overwrite");
+    const before = after.replace(assignment, "");
+    const evaluate = (source, base = before) => evaluateSources(base, [{ name, source }]);
+    assert.equal(evaluate(after).status, "ok");
+    for (const replacement of [
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.headers.get("origin"));`,
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.hostname);`,
+      `if (!${binding}.has(CSP_REQUEST_ORIGIN_HEADER)) ${assignment}`,
+      `${binding}.set(CSP_NONCE_HEADER, req.nextUrl.origin);`,
+    ]) {
+      assert.equal(evaluate(after.replace(assignment, replacement)).status, "mismatch", replacement);
+    }
+    assert.equal(evaluate(after, before.replace("const nonce = createCspNonce();", 'const nonce = "fixed";')).status, "mismatch", "exact before is required too");
+  }
+});

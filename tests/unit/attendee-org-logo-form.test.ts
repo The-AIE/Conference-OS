@@ -32,7 +32,7 @@ function assertLinked(label: string) {
   expect(input.getAttribute('aria-invalid')).toBe('true');
 }
 it('shows the exact create error beside the associated field and keeps manual input', async () => {
-  mocks.create.mockResolvedValue(JSON.parse(JSON.stringify({ success: false, error })));
+  mocks.create.mockResolvedValue(JSON.parse(JSON.stringify({ success: false, field: 'logo', error })));
   setup(); change('Name', 'New'); change(logoLabel, 'https://staging.example.org/logo.png');
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   await screen.findByText(error);
@@ -42,7 +42,7 @@ it('shows the exact create error beside the associated field and keeps manual in
   expect(screen.queryByText(error)).toBeNull();
 });
 it('keeps update errors separate from the add field and other edit rows', async () => {
-  mocks.update.mockResolvedValue(JSON.parse(JSON.stringify({ success: false, error })));
+  mocks.update.mockResolvedValue(JSON.parse(JSON.stringify({ success: false, field: 'logo', error })));
   setup(); change('Logo for One', 'https://staging.example.org/logo.png');
   fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   await screen.findByText(error); assertLinked('Logo for One');
@@ -95,4 +95,72 @@ it('synchronizes the saved row to the normalized response and clears Save withou
   });
   expect((screen.getByLabelText('Logo for Two') as HTMLInputElement).value).toBe('/org-marks/draft.svg');
   expect((screen.getAllByRole('button', { name: 'Save' })[1] as HTMLButtonElement).disabled).toBe(false);
+});
+
+for (const mode of ['add', 'update'] as const) {
+  it.each(['network', 'deleted row', 'unexpected'])(`${mode} keeps ${'%s'} failures out of logo validation and preserves drafts`, async failure => {
+    const action = mode === 'add' ? mocks.create : mocks.update;
+    action.mockRejectedValueOnce(new Error('Private server detail: ' + failure));
+    setup();
+    const nameLabel = mode === 'add' ? 'Name' : 'Name for One';
+    const imageLabel = mode === 'add' ? logoLabel : 'Logo for One';
+    change(nameLabel, 'Draft'); change(imageLabel, 'https://images.unsplash.com/draft.png');
+    fireEvent.click(mode === 'add' ? screen.getByRole('button', { name: 'Add' }) : screen.getAllByRole('button', { name: 'Save' })[0]);
+    await screen.findByText(mode === 'add' ? 'Failed to add organization. Please try again.' : 'Failed to update organization. Please try again.');
+    expect(screen.queryByText(/Private server detail/)).toBeNull();
+    expect(screen.getByLabelText(imageLabel).getAttribute('aria-invalid')).toBeNull();
+    expect(screen.getByLabelText(nameLabel).getAttribute('aria-invalid')).toBeNull();
+    expect((screen.getByLabelText(imageLabel) as HTMLInputElement).value).toBe('https://images.unsplash.com/draft.png');
+    expect((screen.getByLabelText(nameLabel) as HTMLInputElement).value).toBe('Draft');
+  });
+  it(`${mode} associates a name failure only with its name field and clears it on edit`, async () => {
+    (mode === 'add' ? mocks.create : mocks.update).mockResolvedValueOnce({ success: false, field: 'name', error: 'Organization name is too long.' });
+    setup();
+    const nameLabel = mode === 'add' ? 'Name' : 'Name for One';
+    const imageLabel = mode === 'add' ? logoLabel : 'Logo for One';
+    change(nameLabel, 'x'.repeat(201));
+    fireEvent.click(mode === 'add' ? screen.getByRole('button', { name: 'Add' }) : screen.getAllByRole('button', { name: 'Save' })[0]);
+    const alert = await screen.findByText('Organization name is too long.');
+    expect(screen.getByLabelText(nameLabel).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText(nameLabel).getAttribute('aria-describedby')?.split(' ')).toContain(alert.id);
+    expect(screen.getByLabelText(imageLabel).getAttribute('aria-invalid')).toBeNull();
+    expect((screen.getByLabelText(nameLabel) as HTMLInputElement).value).toBe('x'.repeat(201));
+    change(nameLabel, 'Corrected');
+    expect(screen.queryByText('Organization name is too long.')).toBeNull();
+  });
+  it(`${mode} removes a rejected preview and reevaluates an edited candidate`, async () => {
+    (mode === 'add' ? mocks.create : mocks.update).mockResolvedValueOnce({ success: false, field: 'logo', error });
+    setup();
+    const label = mode === 'add' ? logoLabel : 'Logo for One';
+    if (mode === 'add') change('Name', 'Draft');
+    change(label, 'https://staging.example.org/logo.png');
+    fireEvent.click(mode === 'add' ? screen.getByRole('button', { name: 'Add' }) : screen.getAllByRole('button', { name: 'Save' })[0]);
+    await screen.findByText(error);
+    const field = screen.getByLabelText(label).closest('.space-y-1')!;
+    expect(field.querySelector('img')).toBeNull();
+    change(label, 'https://images.unsplash.com/new.png');
+    expect(field.querySelector('img')?.getAttribute('src')).toBe('https://images.unsplash.com/new.png');
+    expect(screen.queryByText(error)).toBeNull();
+  });
+}
+
+it.each(['add', 'update'])('keeps a rejected %s preview absent during a retry of the same URL', async mode => {
+  const action = mode === 'add' ? mocks.create : mocks.update;
+  action.mockResolvedValueOnce({ success: false, field: 'logo', error });
+  setup();
+  const label = mode === 'add' ? logoLabel : 'Logo for One';
+  const button = () => mode === 'add' ? screen.getByRole('button', { name: 'Add' }) : screen.getAllByRole('button', { name: 'Save' })[0];
+  if (mode === 'add') change('Name', 'Draft');
+  change(label, 'https://staging.example.org/logo.png');
+  fireEvent.click(button());
+  await screen.findByText(error);
+  let finish!: (result: unknown) => void;
+  action.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(button());
+  await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  const field = screen.getByLabelText(label).closest('.space-y-1')!;
+  expect(field.querySelector('img')).toBeNull();
+  finish({ success: false, field: 'name', error: 'Organization name is too long.' });
+  await screen.findByText('Organization name is too long.');
+  expect(field.querySelector('img')).toBeNull();
 });

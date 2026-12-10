@@ -56,11 +56,14 @@ export function normalizePublicHostname(url: URL, label: string) {
 /**
  * Normalize a user-entered HTTP(S) link without making a network request.
  * Empty values clear the field; invalid or unsafe schemes fail closed.
+ * asUrl returns the validated object for consumers that need its origin or path.
  */
+export function normalizeOptionalHttpUrl(value: unknown, options: HttpUrlValidationOptions & { asUrl: true }): URL | null;
+export function normalizeOptionalHttpUrl(value: unknown, options?: HttpUrlValidationOptions): string | null;
 export function normalizeOptionalHttpUrl(
   value: unknown,
-  options: HttpUrlValidationOptions = {}
-): string | null {
+  options: HttpUrlValidationOptions & { asUrl?: boolean } = {}
+): string | URL | null {
   const {
     label = 'URL',
     maxLength = DEFAULT_HTTP_URL_MAX_LENGTH,
@@ -82,6 +85,13 @@ export function normalizeOptionalHttpUrl(
     throw new HttpUrlValidationError(
       `${label} cannot contain whitespace or control characters.`
     );
+  }
+
+  if (kind === 'image' && trimmed.includes('\\')) {
+    throw new HttpUrlValidationError(`${label} cannot contain backslashes.`);
+  }
+  if (kind === 'image' && !/^https:\/\/[^/]/i.test(trimmed)) {
+    throw new HttpUrlValidationError(`${label} must use HTTPS.`);
   }
 
   let url: URL;
@@ -113,7 +123,7 @@ export function normalizeOptionalHttpUrl(
       `${label} must be ${maxLength.toLocaleString()} characters or fewer after normalization.`
     );
   }
-  return normalized;
+  return options.asUrl ? url : normalized;
 }
 
 /**
