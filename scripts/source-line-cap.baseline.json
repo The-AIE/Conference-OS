@@ -277,7 +277,7 @@
   },
   {
     "path": "src/lib/mcp-tools/registry.ts",
-    "lines": 874
+    "lines": 690
   },
   {
     "path": "src/lib/message-safety.ts",
