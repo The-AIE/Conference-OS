@@ -68,7 +68,9 @@ After saving, the row shows the normalized values and Save becomes disabled
 until another edit. Other allowed external URLs stay absolute, including URLs
 whose path starts with two slashes. Portable paths cannot start with two slashes.
 A rejected URL keeps your draft, removes its preview, and shows its validation
-message beside the logo field; edit the URL to clear that error and save again.
+message beside the logo field. Re-pasting the same URL or changing only surrounding
+whitespace keeps the error and preview suppressed. Enter a genuinely different
+URL to clear the error and save again.
 Name errors appear beside the name. Unexpected save failures show a safe retry
 message and keep your draft. Clear the field to remove a logo. Saving unrelated fields
 preserves an unchanged legacy URL, but does not repair it or guarantee it loads.

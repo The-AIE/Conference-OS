@@ -164,3 +164,58 @@ it.each(['add', 'update'])('keeps a rejected %s preview absent during a retry of
   await screen.findByText('Organization name is too long.');
   expect(field.querySelector('img')).toBeNull();
 });
+
+for (const mode of ['add', 'update'] as const) {
+  it.each(['re-paste', 'whitespace'])
+  (`${mode} keeps a rejected preview suppressed after %s until a new candidate is saved`, async edit => {
+    const action = mode === 'add' ? mocks.create : mocks.update;
+    action.mockResolvedValueOnce({ success: false, field: 'logo', error });
+    setup();
+    const label = mode === 'add' ? logoLabel : 'Logo for One';
+    const button = () => mode === 'add' ? screen.getByRole('button', { name: 'Add' }) : screen.getAllByRole('button', { name: 'Save' })[0];
+    const rejected = 'https://staging.example.org/logo.png';
+    // URL inputs strip ASCII whitespace in browsers, but preserve NBSP. Both
+    // forms reach the same trimmed server candidate without changing input type.
+    const initial = edit === 're-paste' ? `\u00a0${rejected}` : rejected;
+    const equivalent = edit === 're-paste' ? rejected : `${rejected}\u00a0`;
+    if (mode === 'add') change('Name', 'Draft');
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    expect(input.type).toBe('url');
+    change(label, initial);
+    fireEvent.click(button());
+    await screen.findByText(error);
+    const field = input.closest('.space-y-1')!;
+    expect(field.querySelector('img')).toBeNull();
+    change(label, equivalent);
+    expect(input.value).toBe(equivalent);
+    assertLinked(label);
+    expect(field.querySelector('img')).toBeNull();
+    change(label, `${rejected} `);
+    expect(input.value).toBe(rejected);
+    assertLinked(label);
+    expect(field.querySelector('img')).toBeNull();
+    change(label, rejected);
+    assertLinked(label);
+    expect(field.querySelector('img')).toBeNull();
+    const logoUrl = 'https://images.unsplash.com/new.png';
+    const organization = { ...initialOrgs[0], id: mode === 'add' ? 'new' : 'one', name: mode === 'add' ? 'Draft' : 'One', logoUrl };
+    action.mockResolvedValueOnce({ success: true, organization });
+    change(label, logoUrl);
+    expect(screen.queryByText(error)).toBeNull();
+    expect(field.querySelector('img')?.getAttribute('src')).toBe(logoUrl);
+    fireEvent.click(button());
+    await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+    expect(action.mock.calls[1].at(-1)).toEqual({ name: organization.name, logoUrl });
+    await waitFor(() => expect((screen.getByLabelText(`Logo for ${organization.name}`) as HTMLInputElement).value).toBe(logoUrl));
+  });
+}
+
+it('explains the upload limits and install-owned SVG path for every organization logo field', () => {
+  setup();
+  const hint = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing /org-marks/<filename>.svg path. SVG uploads are not accepted.';
+  for (const label of [logoLabel, 'Logo for One', 'Logo for Two']) {
+    const input = screen.getByLabelText(label);
+    expect(document.getElementById(`${input.id}-hint`)?.textContent).toBe(hint);
+    expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(`${input.id}-hint`);
+  }
+});

@@ -27,6 +27,8 @@ interface AttendeeOrganizationsSectionProps {
   initialOrgs: AttendeeOrganizationDto[];
 }
 
+const LOGO_HINT = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing /org-marks/<filename>.svg path. SVG uploads are not accepted.';
+
 /**
  * Manage public hero logos through the shared hosted-image upload or HTTPS URL field, validating
  * before the server action and storing either result in logoUrl. Omit the marquee when the list is
@@ -258,9 +260,13 @@ export default function AttendeeOrganizationsSection({
               kind="logo"
               id="attendee-org-new-logo"
               label="Logo (optional) — upload or paste a URL"
+              hint={LOGO_HINT}
               value={newLogoUrl}
               error={newLogoError}
-              onChange={(value) => { setNewLogoUrl(value); setNewLogoError(null); }}
+              onChange={(value) => {
+                if (value.trim() !== newLogoUrl.trim()) setNewLogoError(null);
+                setNewLogoUrl(value);
+              }}
               placeholder="https://example.com/logo.png"
               disabled={isBusy}
             />
@@ -367,9 +373,13 @@ function AttendeeOrgRow({
           kind="logo"
           id={`attendee-org-logo-${org.id}`}
           label={`Logo for ${org.name}`}
+          hint={LOGO_HINT}
           value={logoUrl}
           error={logoError}
-          onChange={(value) => { setLogoUrl(value); onLogoChange(); }}
+          onChange={(value) => {
+            if (value.trim() !== logoUrl.trim()) onLogoChange();
+            setLogoUrl(value);
+          }}
           placeholder="https://example.com/logo.png"
           disabled={disabled}
         />
