@@ -144,7 +144,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, add or remove a speaker on a session's lineup (`create_speaker`, `unlink_speaker_from_session`), and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
-| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
+| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `create_track`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
 | **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
@@ -206,6 +206,45 @@ public track list), `upsert_faq`, `update_event_page_config` (public landing pag
 hero, about, media, accent, section order — PATCH semantics, same validators
 and updatedAt guard as the organizer UI), `update_event_travel_content`
 (hotel blocks + transit; parking stays on the venue), plus **CRM** (below).
+
+**Create a track:** `create_track` requires Event Administrator or higher and
+uses the same event scope as `update_track`. Event-scoped keys can use only
+their pinned event; a supplied `eventId` must match. System-wide keys must
+supply a non-empty, existing `eventId`.
+
+The default is a **dry run**: inspect the prospective row, then send
+`confirm:true` or `dryRun:false` to commit. `confirm:true` commits even with
+`dryRun:true`, following the shared CRM write gate. Required `name` is trimmed
+and stored in its original spelling (1–120 Unicode code points). Optional
+`marketingDescription` is trimmed, blank becomes null, and accepts up to 600
+Unicode code points. `description` is separate operational text, also trimmed
+with blanks converted to null. `icon` accepts the shared track icon tokens or
+null (default); `orderIndex` is an integer from 0 to 999 (default 0); `listed`
+defaults to true and may be false. Unknown fields, including color, room,
+session, and seed provenance fields, are rejected.
+
+Within an event, names match by trimming and `toLocaleLowerCase("en-US")`.
+A match returns the persisted row unchanged with `created:false`, even if the
+request supplies different presentation fields. A new dry run returns
+`created:true` without inventing an id. A committed new row returns its id,
+name, description, icon, orderIndex, listed, marketingDescription, and
+`created:true`; responses never include `seedBatch`.
+
+Creation re-reads within a Serializable transaction and retries serialization
+conflicts using the shared bounded retry policy. The Track (`seedBatch:null`)
+and one `MCP_CREATE_TRACK` AuditLog (`entityType:track`) commit together; audit
+failure rolls both back. Only a new committed row triggers best-effort
+revalidation of `/` and `/events/<slug>`. Cache failure does not undo the commit;
+retrying the same normalized name returns the saved row. This coordinates MCP
+create calls; it does not impose uniqueness on organizer-created or renamed
+tracks, and does not repair pre-existing duplicates.
+
+Reverting the implementation does not remove committed tracks or audits.
+For post-revert cleanup, identify `MCP_CREATE_TRACK` audit rows and have an
+organizer delete only the intended tracks after confirming they have no
+dependent sessions. Preserve audit history. `update_track` keeps its existing
+presentation-only behavior, including rejecting `name` and its existing
+UTF-16 marketing-description limit.
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
 `create_api_key`, plus **pinned-install updates** (#1096): `install_status`
