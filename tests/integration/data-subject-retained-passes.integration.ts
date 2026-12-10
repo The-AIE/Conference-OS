@@ -12,7 +12,7 @@ import { discoverErasure } from "@/lib/data-subject-rights/erasure-discovery";
 import { executeErasurePass } from "@/lib/data-subject-rights/erasure-pass";
 import { verifyErasure } from "@/lib/data-subject-rights/erasure-verification";
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from "@/lib/data-subject-rights/requests";
-import { ERASURE_PROCESS_ACTION, ERASURE_VERIFIED_ACTION } from "@/lib/data-subject-rights/receipts";
+import { ERASURE_PROCESS_ACTION, ERASURE_VERIFIED_ACTION, ERASURE_RECEIPT_COVERAGE } from "@/lib/data-subject-rights/receipts";
 
 describeWithPostgres("earlier-pass projection continuity (#489)", getDb => {
  it("carries an unchanged selector-less session projection through a second pass", proofCase(async () => {
@@ -79,7 +79,7 @@ describeWithPostgres("earlier-pass projection continuity (#489)", getDb => {
    expect(await f.db.domainEvent.count({ where: { name: ERASURE_VERIFIED_ACTION, payload: { path: ["requestId"], equals: request.id } } })).toBe(tamper ? 0 : 1);
    if (!tamper) {
     const receipt = receipts[0].diff as { counts: { rowsUpdated: number }; pass: number; verifiedAt: string };
-    expect(receipt).toEqual({ subjectKey: subjectLedgerKey(email), requestId: request.id, status: "COMPLETED", pass: 2, verifiedAt: receipt.verifiedAt,
+    expect(receipt).toEqual({ subjectKey: subjectLedgerKey(email), requestId: request.id, status: "COMPLETED", pass: 2, verifiedAt: receipt.verifiedAt, coverageStatement: ERASURE_RECEIPT_COVERAGE,
      counts: { rowsUpdated: 2, registrationsUpdated: 0, scholarshipApplicationsUpdated: 0, virtualRegistrationsUpdated: 0, ticketOrdersUpdated: 0, groupSeatsUpdated: 0, cfpSubmissionsUpdated: 0, speakerCommsUpdated: 0, volunteerProfilesUpdated: 0, volunteerBenefitGrantsUpdated: 0 } });
     expect(Number.isFinite(Date.parse(receipt.verifiedAt))).toBe(true);
    }
