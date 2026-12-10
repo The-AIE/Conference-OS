@@ -1404,17 +1404,14 @@ export async function allocateCompTickets(
   const seats = await withSerializableRetry(
     async (tx) => {
       const current = await tx.eventSponsor.findFirst({
-        where: { id: es.id, eventId: data.eventId },
-        select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
+        where: { id: es.id, eventId: data.eventId }, select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
       });
       if (!current) throw new Error("Sponsorship not found for this event.");
       const existing = await tx.sponsorCompTicket.findMany({
-        where: { eventSponsorId: es.id },
-        select: { status: true },
+        where: { eventSponsorId: es.id }, select: { status: true },
       });
       const allotment = resolveCompAllotment({
-        tierTicketsIncluded: current.tier.ticketsIncluded,
-        customBenefits: current.customBenefits,
+        tierTicketsIncluded: current.tier.ticketsIncluded, customBenefits: current.customBenefits,
       });
       const usage = computeCompAllotmentUsage(allotment, existing);
       if (!usage.canAllocate(data.count)) {
