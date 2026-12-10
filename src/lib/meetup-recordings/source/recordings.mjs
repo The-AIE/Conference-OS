@@ -560,15 +560,10 @@ async function requestWithinBudget({ fetchImpl, signal, deadline, budgetMs, requ
   const clampedToDeadline = deadline != null && timeoutMs === remaining;
   let clampedTimeoutFired = false;
   const requestFetch = (url, init) => {
-    if (clampedToDeadline) {
-      init?.signal?.addEventListener(
-        "abort",
-        () => {
-          if (init.signal.aborted && !signal?.aborted) clampedTimeoutFired = true;
-        },
-        { once: true }
-      );
-    }
+    const markClampedTimeout = () => {
+      if (init.signal.aborted && !signal?.aborted) clampedTimeoutFired = true;
+    };
+    if (clampedToDeadline) init?.signal?.addEventListener("abort", markClampedTimeout, { once: true });
     return (fetchImpl ?? globalThis.fetch)(url, init);
   };
 
@@ -591,20 +586,8 @@ export async function fetchMeetupPastEvents({ fetchImpl, url = MEETUP_GQL_URL, m
   for (let page = 0; page < MEETUP_MAX_PAGES; page += 1) {
     if (signal?.aborted || (deadline != null && Date.now() >= deadline)) throw budgetError(budgetMs);
     const { nodes, hasNextPage, endCursor } = await requestWithinBudget({
-      fetchImpl,
-      signal,
-      deadline,
-      budgetMs,
-      request: ({ fetchImpl: requestFetch, timeoutMs }) =>
-        fetchMeetupPastPage({
-          fetchImpl: requestFetch,
-          url,
-          meetupGroup: group,
-          cursor,
-          afterDateTime,
-          signal,
-          timeoutMs,
-        }),
+      fetchImpl, signal, deadline, budgetMs,
+      request: ({ fetchImpl: requestFetch, timeoutMs }) => fetchMeetupPastPage({ fetchImpl: requestFetch, url, meetupGroup: group, cursor, afterDateTime, signal, timeoutMs }),
     });
     events.push(...nodes);
     if (!hasNextPage) return events;
@@ -706,17 +689,8 @@ export async function syncRecordings({ previous, syncedAt = new Date().toISOStri
 async function syncRecordingsWithinBudget({ previous, existing, syncedAt, fetchImpl, signal, deadline, budgetMs, source }) {
   if (signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
   const rssBody = await requestWithinBudget({
-    fetchImpl,
-    signal,
-    deadline,
-    budgetMs,
-    request: ({ fetchImpl: requestFetch, timeoutMs }) =>
-      fetchYoutubeRss({
-        fetchImpl: requestFetch,
-        url: source.youtubeRssUrl,
-        signal,
-        timeoutMs,
-      }),
+    fetchImpl, signal, deadline, budgetMs,
+    request: ({ fetchImpl: requestFetch, timeoutMs }) => fetchYoutubeRss({ fetchImpl: requestFetch, url: source.youtubeRssUrl, signal, timeoutMs }),
   });
   if (signal.aborted || Date.now() >= deadline) throw budgetError(budgetMs);
   const videos = parseYoutubeRss(rssBody);
