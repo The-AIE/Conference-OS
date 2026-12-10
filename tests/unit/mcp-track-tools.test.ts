@@ -324,3 +324,22 @@ describe("update_track (#1983)", () => {
     expect(toolsForRole("event_admin").map((t) => t.name)).toContain("update_track");
   });
 });
+
+
+describe("create_track registry (#104)", () => {
+  it("registers an event-tier write with update_track's ACL and only create fields", () => {
+    const tool = BY_NAME.get("create_track");
+    expect(tool).toMatchObject({ tier: "event", write: true });
+    expect(tool?.def.acl).toEqual(BY_NAME.get("update_track")?.def.acl);
+    expect(tool?.def.inputSchema.required).toEqual(["name"]);
+    expect(Object.keys(tool!.def.inputSchema.properties).sort()).toEqual([
+      "confirm", "description", "dryRun", "eventId", "icon", "listed",
+      "marketingDescription", "name", "orderIndex",
+    ]);
+  });
+
+  it("preserves update_track's UTF-16 marketing limit and rejection of name", async () => {
+    await expectRejected({ trackId: "track-builders", marketingDescription: "😀".repeat(301) }, "at most 600 characters");
+    await expectRejected({ trackId: "track-builders", name: "Renamed" }, "Unknown update_track field(s): name");
+  });
+});
