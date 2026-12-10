@@ -218,7 +218,18 @@ failure rolls back completion. This attests the verified snapshot: it does not b
 later product submissions. Retrying performs fresh discovery; a clean rerun leaves
 product aliases, capability tokens and timestamps unchanged while recording a new
 request and receipts. A crash before a pass commit rolls back that pass. A crash
-after it leaves the committed changes for the next authorized retry to verify.
+after it leaves the committed changes anonymized. Each completion receipt covers
+only its own execution. Rows anonymized in earlier committed passes of an
+interrupted execution may have lost their discovery selectors; the completing
+execution does not list or re-verify those rows. Its in-memory retained list also
+omits them. Retrying creates a new request record after the stale claim is retired;
+it does not replay the earlier request ID or restore its in-memory projections.
+
+Every new `data_subject.erasure_verified` audit receipt (`diff.coverageStatement`)
+and matching domain receipt (`payload.coverageStatement`) quotes this statement,
+including uninterrupted executions and no-op completions:
+
+> This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution may no longer be discoverable and are not re-verified or listed here.
 
 Financial values and relationship links are retained. Orders erase purchaser and
 billing fields independently. Shared and configuration rows remain unchanged except

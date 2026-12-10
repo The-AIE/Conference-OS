@@ -1,0 +1,27 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import { ERASURE_RECEIPT_COVERAGE, processReceipt } from "@/lib/data-subject-rights/receipts";
+
+it("pins the complete erasure coverage statement and quotes it in the operations guide", () => {
+  expect(typeof ERASURE_RECEIPT_COVERAGE).toBe("string");
+  expect(createHash("sha256").update(ERASURE_RECEIPT_COVERAGE).digest("hex")).toBe("b5b73d5c075752c70563f62b68d8236ee535dd9c2ad523f658e7426300d14bea");
+  const guide = readFileSync("docs/user/operations-admin-how-to.md", "utf8");
+  expect(guide).toContain(`> ${ERASURE_RECEIPT_COVERAGE}`);
+});
+
+it("includes the shared statement in every verified completion receipt", () => {
+  vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "e".repeat(64));
+  try {
+    for (const rowsUpdated of [0, 1]) {
+      const receipt = processReceipt({ subjectEmail: "coverage@example.invalid", requestId: "request_coverage",
+        status: "COMPLETED", pass: 1, verifiedAt: new Date(0).toISOString(), counts: { rowsUpdated } });
+      expect(receipt).toHaveProperty("coverageStatement", ERASURE_RECEIPT_COVERAGE);
+      expect(typeof receipt.coverageStatement).toBe("string");
+    }
+  } finally { vi.unstubAllEnvs(); }
+});

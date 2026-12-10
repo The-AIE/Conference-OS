@@ -10,6 +10,7 @@ import { subjectLedgerKey, subjectEmailLookupValues, processActor } from './alia
 import { DATA_SUBJECT_PROCESS_ACTIONS, ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION } from './email-lookup';
 export { ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION };
 export const ERASURE_VERIFIED_ACTION = DATA_SUBJECT_PROCESS_ACTIONS[3];
+export const ERASURE_RECEIPT_COVERAGE = "This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution may no longer be discoverable and are not re-verified or listed here.";
 // No caller-controlled token can approach the 254-byte indexed token limit.
 const token = z.string().max(128).regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/);
 const countNames = [
@@ -39,6 +40,8 @@ const receiptSchema = z.object({
     'DomainEvent', 'AuditLog',
   ]), z.number().int().nonnegative().max(5_000)).optional(),
   verifiedAt: z.iso.datetime().optional(),
+  // Fixed explanatory copy only; never request-derived recovery state.
+  coverageStatement: z.literal(ERASURE_RECEIPT_COVERAGE).optional(),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
   reason: z.union([z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_TRANSACTION_TIMEOUT', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED']), z.custom<RetentionReason>(isRetentionReason)]).optional(),
@@ -46,9 +49,10 @@ const receiptSchema = z.object({
 type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey' | 'modelCounts'> & { subjectEmail: string; modelCounts?: Record<string, number> };
 
 /** Only enumerated evidence reaches storage; no free text, snapshots or row-id arrays. */
-export function processReceipt(input: ReceiptInput) {
+export function processReceipt(input: ReceiptInput): z.output<typeof receiptSchema> {
   const { subjectEmail, ...evidence } = input;
-  return receiptSchema.parse({ ...evidence, subjectKey: subjectLedgerKey(subjectEmail) });
+  const receipt = receiptSchema.parse({ ...evidence, subjectKey: subjectLedgerKey(subjectEmail) });
+  return { ...receipt, ...(receipt.verifiedAt ? { coverageStatement: ERASURE_RECEIPT_COVERAGE } : {}) };
 }
 
 export { processActor } from './alias';
