@@ -10,7 +10,7 @@ import { subjectLedgerKey, subjectEmailLookupValues, processActor } from './alia
 import { DATA_SUBJECT_PROCESS_ACTIONS, ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION } from './email-lookup';
 export { ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION };
 export const ERASURE_VERIFIED_ACTION = DATA_SUBJECT_PROCESS_ACTIONS[3];
-export const ERASURE_RECEIPT_COVERAGE = "This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution may no longer be discoverable and are not re-verified or listed here.";
+export const ERASURE_RECEIPT_COVERAGE = "This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution and no longer discoverable are not re-verified or listed here. Rows that remain discoverable are inspected again.";
 // No caller-controlled token can approach the 254-byte indexed token limit.
 const token = z.string().max(128).regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/);
 const countNames = [

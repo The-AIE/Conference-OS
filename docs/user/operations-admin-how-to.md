@@ -219,17 +219,19 @@ later product submissions. Retrying performs fresh discovery; a clean rerun leav
 product aliases, capability tokens and timestamps unchanged while recording a new
 request and receipts. A crash before a pass commit rolls back that pass. A crash
 after it leaves the committed changes anonymized. Each completion receipt covers
-only its own execution. Rows anonymized in earlier committed passes of an
-interrupted execution may have lost their discovery selectors; the completing
-execution does not list or re-verify those rows. Its in-memory retained list also
-omits them. Retrying creates a new request record after the stale claim is retired;
+only rows inspected in its own execution. Rows anonymized in earlier committed
+passes of an interrupted execution may have lost their discovery selectors. Rows
+that are no longer discoverable are not listed or re-verified by the completing
+execution and are absent from its in-memory retained list. Rows that remain
+discoverable are inspected again and included in its retained list for verification.
+Retrying creates a new request record after the stale claim is retired;
 it does not replay the earlier request ID or restore its in-memory projections.
 
 Every new `data_subject.erasure_verified` audit receipt (`diff.coverageStatement`)
 and matching domain receipt (`payload.coverageStatement`) quotes this statement,
 including uninterrupted executions and no-op completions:
 
-> This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution may no longer be discoverable and are not re-verified or listed here.
+> This receipt covers only rows inspected in this execution. Rows anonymized by an earlier interrupted execution and no longer discoverable are not re-verified or listed here. Rows that remain discoverable are inspected again.
 
 Financial values and relationship links are retained. Orders erase purchaser and
 billing fields independently. Shared and configuration rows remain unchanged except

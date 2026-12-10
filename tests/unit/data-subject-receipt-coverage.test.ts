@@ -9,7 +9,7 @@ import { ERASURE_RECEIPT_COVERAGE, processReceipt } from "@/lib/data-subject-rig
 
 it("pins the complete erasure coverage statement and quotes it in the operations guide", () => {
   expect(typeof ERASURE_RECEIPT_COVERAGE).toBe("string");
-  expect(createHash("sha256").update(ERASURE_RECEIPT_COVERAGE).digest("hex")).toBe("b5b73d5c075752c70563f62b68d8236ee535dd9c2ad523f658e7426300d14bea");
+  expect(createHash("sha256").update(ERASURE_RECEIPT_COVERAGE).digest("hex")).toBe("a61db23397a37719bf0e75f10967f1478976534229e21cf087252b3c3c88a5a0");
   const guide = readFileSync("docs/user/operations-admin-how-to.md", "utf8");
   expect(guide).toContain(`> ${ERASURE_RECEIPT_COVERAGE}`);
 });
