@@ -6,8 +6,8 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { SpeakerCard, type SpeakerCardTalk } from "@/components/speaker-card";
-import { resolveCfpEligibility } from "@/lib/cfp-eligibility";
-import { buildCfpInvitationCopy, resolveCfpPublicCopy } from "@/lib/cfp-public-copy";
+import { normalizeOptionalDate } from "@/lib/optional-date";
+import { buildCfpInvitationCopy, buildSpeakerLineupCopy, resolveCfpPublicPresentation } from "@/lib/cfp-public-copy";
 import { getEventTypeCapabilities } from "@/lib/event-type";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
@@ -226,43 +226,29 @@ export default async function SpeakersPage({
   const isBroadside = visualTemplate === "broadside";
   const now = new Date();
   const showCfp = getEventTypeCapabilities(event.eventType).showCfp;
-  const eligibility = resolveCfpEligibility({
+  const presentation = resolveCfpPublicPresentation({
+    showCfp,
     cfpOpen: event.cfpOpen,
     cfpCloseDate: event.cfpCloseDate,
     status: event.status,
     endDate: event.endDate,
     now,
   });
-  const cfpCopy = resolveCfpPublicCopy({
-    cfpOpen: event.cfpOpen,
-    cfpCloseDate: event.cfpCloseDate,
-    status: event.status,
-    endDate: event.endDate,
-    now,
-  });
-  const invitation = buildCfpInvitationCopy({
+  const copy = presentation.featureOff ? null : presentation.copy;
+  const invitation = copy?.state === "open" ? buildCfpInvitationCopy({
     eventName: event.name,
     eventSlug: event.slug,
     cfpCloseDate: event.cfpCloseDate,
     startDate: event.startDate,
     timezone: event.timezone,
-  });
-  const showInvitation = showCfp && eligibility.eligible;
-  const showInterestList = showCfp && eligibility.reason === "not-open";
-  // The lineup sentence is a CFP claim, so every branch requires showCfp.
-  // A future lineup is also false once the event is over or the roster is
-  // already on the page. Types that hide the CFP keep the original empty line.
-  const showPendingLineup =
-    showCfp &&
-    (eligibility.reason === "not-open" || eligibility.reason === "closed") &&
-    publicSessions.length === 0;
-  const showEmptyRoster =
-    showCfp &&
-    (eligibility.reason === "event-ended" ||
-      eligibility.reason === "event-completed" ||
-      eligibility.reason === "event-cancelled") &&
-    publicSessions.length === 0;
-  const showSpeakersComingSoon = !showCfp && publicSessions.length === 0;
+  }) : null;
+  // Preserve the existing roster wording for terminal events. CFP status and CTAs come from copy.
+  const endDate = normalizeOptionalDate(event.endDate);
+  const terminalEvent = event.status === "CANCELLED" || event.status === "COMPLETED" ||
+    (endDate != null && now.getTime() > endDate.getTime());
+  const showPendingLineup = copy != null && copy.state !== "open" && !terminalEvent && publicSessions.length === 0;
+  const showEmptyRoster = copy != null && terminalEvent && publicSessions.length === 0;
+  const showSpeakersComingSoon = presentation.featureOff && publicSessions.length === 0;
 
   return (
     <div
@@ -271,6 +257,8 @@ export default async function SpeakersPage({
           ? "mx-auto max-w-4xl px-4 py-16 sm:px-6"
           : "container mx-auto px-4 py-12"
       }
+      data-cfp-state={copy?.state}
+      data-cfp-tense={copy?.tense}
       data-speaker-variant={
         isBroadside ? "portrait-editorial" : "flip-dense"
       }
@@ -296,7 +284,7 @@ export default async function SpeakersPage({
         </p>
       </div>
 
-      {showInvitation ? (
+      {invitation ? (
         <section
           className={
             isBroadside
@@ -323,6 +311,7 @@ export default async function SpeakersPage({
           >
             {invitation.body}
           </p>
+          <p className="mt-3 text-gray-700">{copy?.body}</p>
           <div
             className={
               isBroadside
@@ -331,16 +320,16 @@ export default async function SpeakersPage({
             }
           >
             <Link
-              href={invitation.primaryCta.href}
+              href={`/events/${event.slug}/cfp`}
               className="inline-flex min-h-11 items-center justify-center rounded-lg bg-nebula-600 px-6 py-2 font-semibold text-white hover:bg-nebula-700"
             >
-              {invitation.primaryCta.label}
+              Submit a talk
             </Link>
             <Link
-              href={invitation.secondaryCta.href}
+              href="/profile"
               className="inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 bg-white px-6 py-2 font-semibold text-gray-800 hover:bg-gray-50"
             >
-              {invitation.secondaryCta.label}
+              Create or manage your profile
             </Link>
           </div>
           <p
@@ -352,7 +341,7 @@ export default async function SpeakersPage({
           </p>
         </section>
       ) : showPendingLineup ? (
-        <p className="py-8 text-center text-muted-foreground">{invitation.lineup}</p>
+        <p className="py-8 text-center text-muted-foreground">{buildSpeakerLineupCopy(event)}</p>
       ) : showEmptyRoster ? (
         <p className="py-8 text-center text-muted-foreground">
           No speakers are listed for this event.
@@ -433,7 +422,14 @@ export default async function SpeakersPage({
         </section>
       )}
 
-      {showInterestList && (
+      {copy?.state === "closed" && (
+        <section className="mx-auto mt-8 max-w-3xl p-6 text-center" aria-labelledby="cfp-status-heading">
+          <h2 id="cfp-status-heading" className="text-2xl font-bold">{copy.heading}</h2>
+          <p className="mt-3 text-gray-700">{copy.body}</p>
+        </section>
+      )}
+
+      {copy?.showInterestList && (
         <section
           className="mx-auto mt-8 max-w-3xl rounded-xl border border-nebula-200 bg-nebula-50/60 p-6 sm:p-8"
           aria-labelledby="speak-cta-heading"
@@ -452,7 +448,7 @@ export default async function SpeakersPage({
             talk. A strong proposal is a specific story from work: what you
             built, what broke, and what you would do differently.
           </p>
-          <p className="mt-3 text-gray-700">{cfpCopy.body}</p>
+          <p className="mt-3 text-gray-700">{copy.body}</p>
           <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
             <Link
               href={`/events/${event.slug}/speak`}

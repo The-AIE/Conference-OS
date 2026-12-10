@@ -677,3 +677,25 @@ test("moved declarations preserve every eslint and TypeScript directive verbatim
     if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
   }
 });
+
+test('the exact #142 updateEvent exception rejects stale, broad, and unrelated drift', () => {
+  const file = 'src/lib/mcp-tools/handlers/events.ts';
+  const before = execFileSync('git', ['show', `origin/main:${file}`], { cwd: root, encoding: 'utf8' });
+  const files = loadWorkspaceFiles(root);
+  const after = files.find(entry => entry.name === file).source;
+  const evaluate = (oldSource, newSource) => evaluateSources(oldSource, [{ name: file, source: newSource }]);
+  assert.equal(evaluate(before, after).status, 'ok');
+  for (const [from, to] of [
+    ['"cfpOpen" in patch || "cfpCloseDate" in patch', '"cfpOpen" in patch'],
+    ['revalidatePath(`/organizer/events/${updated.slug}/settings`)', 'revalidatePath("/", "layout")'],
+    ['revalidatePath(path)', 'revalidatePath(`/events/${updated.slug}`)'],
+    ['name: (v) => str(v)', 'name: (v) => str(v).trim()'],
+  ]) {
+    const mutated = after.replace(from, to);
+    assert.notEqual(mutated, after, from);
+    assert.equal(evaluate(before, mutated).status, 'mismatch', from);
+  }
+  const changedBefore = before.replace('name: (v) => str(v)', 'name: (v) => str(v).trim()');
+  assert.notEqual(changedBefore, before);
+  assert.equal(evaluate(changedBefore, after).status, 'mismatch');
+});

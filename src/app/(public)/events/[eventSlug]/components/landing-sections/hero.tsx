@@ -31,7 +31,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
     ticketCtaExternal = false,
     ticketCtaKind,
     hasTicketTypes = false,
-    cfpOpen,
+    cfpPresentation = { featureOff: true },
     attendeeOrganizations = [],
     marqueeTile = 'standard',
     emphasizeVenue = false,
@@ -64,7 +64,9 @@ export function HeroSection(props: EventLandingSectionsProps) {
     hasTicketTypes,
     customHeroCta,
   });
-  const showSubmitTalkCta = shouldShowHeroSubmitTalkCta({ cfpOpen });
+  const showSubmitTalkCta = shouldShowHeroSubmitTalkCta({
+    cfpOpen: !cfpPresentation.featureOff && cfpPresentation.copy.state === "open",
+  });
   const isBroadside = visualTemplate === 'broadside';
 
   // Broadside: typographic / split magazine hero — no wallpaper, light ground.
