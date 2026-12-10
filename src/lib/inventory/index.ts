@@ -7,30 +7,27 @@ import { type Registration } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import {
-  activePendingWhere,
   cleanupExpiredPendingRegistrationsWithClient,
   createRegistrationWithInventoryClient,
-  INVENTORY_SOLD_STATUSES,
   runInventoryTransactionWithClient,
   type CreateRegistrationWithInventoryInput,
-  type InventoryScope,
 } from './transactions';
+
+import { activePendingWhere, INVENTORY_SOLD_STATUSES, type InventoryScope } from './reservations';
 
 export {
   checkoutExpiresAtFromReservation,
   checkoutSessionExpiresAt,
-  createRegistrationInInventoryTransaction,
   effectiveInventoryExpiresAt,
   expiredPendingWhere,
   hasActiveInventoryReservation,
   inventoryReservationExpiresAt,
-  INVENTORY_SOLD_STATUSES,
-  isInventorySerializationFailure,
   occupyingInventoryWhere,
   TicketInventoryError,
-  type CreateRegistrationWithInventoryInput,
+  INVENTORY_SOLD_STATUSES,
   type InventoryScope,
-} from './transactions';
+} from './reservations';
+export { createRegistrationInInventoryTransaction, isInventorySerializationFailure, type CreateRegistrationWithInventoryInput } from './transactions';
 
 export interface TicketInventoryCount {
   sold: number;

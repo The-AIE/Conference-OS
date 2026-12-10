@@ -13,7 +13,8 @@ import type * as InventoryModule from '@/lib/inventory';
 type ProviderMock = Mock<(...args: unknown[]) => Promise<unknown>>;
 import { NextRequest } from 'next/server';
 import { describeWithPostgres } from '../helpers/postgres-harness';
-import { cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
+import { cleanupExpiredPendingRegistrationsWithClient, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
+import { occupyingInventoryWhere } from '@/lib/inventory/reservations';
 const seam = vi.hoisted(() => ({ db: undefined as PrismaClient | undefined, stripe: {} as Record<string, unknown>, indexScans: false, audit: vi.fn() }));
 const transaction = new AsyncLocalStorage<boolean>();
 function signal() { let open!: () => void; const wait = new Promise<void>(resolve => { open = resolve; }); return { wait, open }; }

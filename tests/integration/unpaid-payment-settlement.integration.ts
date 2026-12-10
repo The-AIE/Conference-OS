@@ -7,7 +7,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { describeWithPostgres } from '../helpers/postgres-harness';
-import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
+import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistrationsWithClient, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
+import { occupyingInventoryWhere } from '@/lib/inventory/reservations';
 const seam = vi.hoisted(() => ({ attempts: 0, client: undefined as PrismaClient | undefined,
   barrier: undefined as ((tx: Prisma.TransactionClient) => Promise<void>) | undefined,
   refundGate: undefined as (() => Promise<void>) | undefined,

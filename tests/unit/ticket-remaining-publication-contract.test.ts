@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { executableInvalidationCount } from '../helpers/ticket-remaining-publication-counter';
+import { requiredInvocations, publicationContractSatisfied } from '../helpers/ticket-remaining-publication-counter';
 
 function source(path: string): string {
   return readFileSync(resolve(path), 'utf8');
@@ -54,28 +54,8 @@ describe('ticket remaining publication contract (#1832)', () => {
   });
 
   it('invokes count invalidation from every required inventory mutation boundary', () => {
-    const requiredInvocations = [
-      ['src/lib/inventory/index.ts', 3],
-      ['src/app/(admin)/organizer/events/[slug]/tickets/actions/_shared.ts', 1],
-      ['src/app/(admin)/organizer/events/[slug]/settings/actions/ticket-config.ts', 4],
-      ['src/app/(admin)/organizer/events/[slug]/settings/actions/details.ts', 1],
-      ['src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts', 3],
-      ['src/app/api/checkout/route.ts', 1],
-      ['src/app/api/checkout/group/route.ts', 1],
-      ['src/app/api/webhooks/stripe/route.ts', 2],
-      ['src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts', 3],
-      ['src/lib/eventbrite/write.ts', 1],
-      ['src/app/api/v1/events/[slug]/route.ts', 1],
-      ['src/lib/mcp-tools/handlers/events.ts', 1],
-    ] as const;
-
-    for (const [path, minimumCalls] of requiredInvocations) {
-      const invocations = executableInvalidationCount(source(path));
-      if (path === 'src/lib/inventory/index.ts') {
-        expect(invocations, path).toBe(minimumCalls);
-      } else {
-        expect(invocations, path).toBeGreaterThanOrEqual(minimumCalls);
-      }
+    for (const contract of requiredInvocations) {
+      expect(publicationContractSatisfied(source(contract[0]), contract), contract[0]).toBe(true);
     }
   });
 

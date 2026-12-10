@@ -4,15 +4,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
-import { cleanupExpiredPendingRegistrationsWithClient,
-  createRegistrationInInventoryTransaction,
-  createRegistrationWithInventoryClient,
-  occupyingInventoryWhere,
-  runInventoryTransactionWithClient,
-} from "@/lib/inventory/transactions";
+import { cleanupExpiredPendingRegistrationsWithClient, createRegistrationInInventoryTransaction, createRegistrationWithInventoryClient, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
+import { occupyingInventoryWhere } from '@/lib/inventory/reservations';
 import { describeWithPostgres } from "../helpers/postgres-harness";
 import { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
-import { activePendingWhere, expiredPendingWhere } from '@/lib/inventory/transactions';
+import { activePendingWhere, expiredPendingWhere } from '@/lib/inventory/reservations';
 import { getDiscountCodePageWithClient } from '@/lib/ticketing-data';
 import { parseDiscountCodeQuery } from '@/lib/ticketing-query';
 const HOUR = 60 * 60 * 1000;

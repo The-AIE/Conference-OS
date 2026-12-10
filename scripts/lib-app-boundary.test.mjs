@@ -3,28 +3,24 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { ESLint } from "eslint";
+import parser from "@typescript-eslint/parser";
+import { libAppBoundaryConfig } from "./lib-app-boundary.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+mkdirSync(path.join(root, "tmp"), { recursive: true });
 const ruleId = "domain-boundary/no-app-imports";
 const overrideConfig = [{
-  files: ["**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}"],
-  languageOptions: { parserOptions: { project: false, projectService: false } },
-  rules: {
-    "@typescript-eslint/await-thenable": "off",
-    "@typescript-eslint/no-floating-promises": "off",
-    "@typescript-eslint/no-misused-promises": "off",
-  },
+  ...libAppBoundaryConfig,
+  basePath: root,
+  languageOptions: { parser, parserOptions: { project: false, projectService: false } },
 }];
-const eslint = new ESLint({ cwd: root, overrideConfig });
-const eslintFromLib = new ESLint({
-  cwd: path.join(root, "src/lib"),
-  overrideConfig,
-});
+const eslint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig });
+const eslintFromLib = new ESLint({ cwd: path.join(root, "src/lib"), overrideConfigFile: true, overrideConfig: [{ ...overrideConfig[0], files: ["**/*.{ts,tsx}"] }] });
 
 async function violations(
   source,
@@ -39,15 +35,12 @@ async function violations(
 }
 
 test("all library source files obey the app boundary without exemptions", async () => {
-  const failures = [];
-  for (const file of readdirSync(path.join(root, "src/lib"), { recursive: true })) {
-    if (!/\.(?:[cm]?[jt]sx?)$/.test(file)) continue;
-    const filename = path.join("src/lib", file);
-    for (const message of await violations(readFileSync(path.join(root, filename), "utf8"), filename)) {
-      failures.push(`${filename}:${message.line}: ${message.message}`);
-    }
-  }
-  assert.deepEqual(failures, []);
+  const start = performance.now();
+  const results = await eslint.lintFiles(["src/lib"]);
+  assert.ok(results.length > 800, "real library tree was linted");
+  assert.equal(results.reduce((count, result) => count + result.fatalErrorCount, 0), 0);
+  assert.deepEqual(results.flatMap(result => result.messages.filter(message => message.ruleId === ruleId)), []);
+  assert.ok(performance.now() - start < 30_000, "boundary-only sweep must finish within 30 seconds");
 });
 
 for (const source of [
@@ -130,4 +123,69 @@ test("the rule is scoped to lib, including existing override paths", async () =>
   const source = 'import { value } from "@/app/example";';
   assert.deepEqual(await violations(source, "src/components/example.tsx"), []);
   assert.equal((await violations(source, "src/lib/event-permission.ts")).length, 1);
+});
+
+for (const source of [
+  'const value = import(`@/app/${name}`);',
+  'const value = import(`../../app/${name}`);',
+  "const value = require('@/app/' + name);",
+  "const value = require.resolve('@/app/example');",
+  "const value = createRequire(import.meta.url)('@/app/example');",
+]) {
+  test(`rejects non-literal/loader mutation: ${source}`, async () => {
+    assert.equal((await violations(source)).length, 1);
+  });
+}
+
+test("non-app dynamic imports remain allowed", async () => {
+  assert.deepEqual(await violations("import(`@/lib/${name}`); require('./' + name); import(name);"), []);
+});
+
+test("symlinked worktrees and var/private-var paths agree with aliases", async () => {
+  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
+  try {
+    mkdirSync(path.join(fixture, "private/var"), { recursive: true });
+    symlinkSync(path.join(fixture, "private/var"), path.join(fixture, "var"));
+    symlinkSync(root, path.join(fixture, "private/var/worktree"));
+    const linkedLint = new ESLint({ cwd: root, overrideConfigFile: true, overrideConfig: [{ ...overrideConfig[0], files: ["**/*.ts"] }] });
+    for (const prefix of ["var/worktree", "private/var/worktree"]) {
+      for (const source of ['import "../../app/example";', 'import "@/app/example";']) {
+        assert.equal((await violations(source, path.relative(root, path.join(fixture, prefix, "src/lib/payments/example.ts")), linkedLint)).length, 1);
+      }
+    }
+  } finally { rmSync(fixture, { recursive: true, force: true }); }
+});
+
+test("rejects a lib to component to app mutation", async () => {
+  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
+  try {
+    writeFileSync(path.join(fixture, "component.ts"), 'export type { OurFileRouter } from "@/app/api/uploadthing/core";');
+    assert.equal((await violations(`import "${fixture}/component";`)).length, 1);
+    assert.equal((await violations('import "@/components/uploadthing";')).length, 1);
+  } finally { rmSync(fixture, { recursive: true, force: true }); }
+});
+
+test("transitive resolution follows TypeScript extension substitution and file symlinks", async () => {
+  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
+  try {
+    writeFileSync(path.join(fixture, "component.ts"), 'export * from "@/app/api/uploadthing/core";');
+    symlinkSync(path.join(root, 'src/app/api/uploadthing/core.ts'), path.join(fixture, 'linked.ts'));
+    for (const file of ['component.js', 'linked']) {
+      assert.equal((await violations(`import "${fixture}/${file}";`)).length, 1);
+    }
+  } finally { rmSync(fixture, { recursive: true, force: true }); }
+});
+
+test("refreshes component edges between lint calls and follows dynamic file symlinks", async () => {
+  const fixture = mkdtempSync(path.join(root, "tmp/boundary-"));
+  try {
+    const component = path.join(fixture, 'component.ts');
+    writeFileSync(component, 'export const value = 1;');
+    assert.deepEqual(await violations(`import "${component}";`), []);
+    writeFileSync(component, 'export type { OurFileRouter } from "@/app/api/uploadthing/core";');
+    assert.equal((await violations(`import "${component}";`)).length, 1);
+    mkdirSync(path.join(fixture, 'dynamic'));
+    symlinkSync(path.join(root, 'src/app/api/uploadthing/core.ts'), path.join(fixture, 'dynamic/linked.ts'));
+    assert.equal((await violations('import(`' + fixture + '/dynamic/${name}`);')).length, 1);
+  } finally { rmSync(fixture, { recursive: true, force: true }); }
 });

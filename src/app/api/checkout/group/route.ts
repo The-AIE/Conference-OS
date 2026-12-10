@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { effectiveInventoryExpiresAt, runInventoryTransactionWithClient } from "@/lib/inventory/transactions";
+import { runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
+import { effectiveInventoryExpiresAt } from '@/lib/inventory/reservations';
 import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";

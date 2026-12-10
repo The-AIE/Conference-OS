@@ -13,10 +13,8 @@ import {
   type DiscountUsageClient,
   type UsableDiscount,
 } from '@/lib/discount-usage';
-import {
-  createRegistrationInInventoryTransaction,
-  occupyingInventoryWhere,
-} from '@/lib/inventory/transactions';
+import { createRegistrationInInventoryTransaction } from '@/lib/inventory/transactions';
+import { occupyingInventoryWhere } from '@/lib/inventory/reservations';
 
 const NOW = new Date('2026-11-25T12:00:00.000Z');
 
@@ -378,6 +376,18 @@ describe('createRegistrationInInventoryTransaction discount cap', () => {
     const countAt = calls.indexOf('registration.count');
     expect(countAt).toBeGreaterThanOrEqual(0);
     expect(createAt).toBeGreaterThan(countAt);
+  });
+
+  it.each(['   ', 123])('rejects malformed discount ids before any inventory write: %s', async discountCodeId => {
+    const tx = txFor(0);
+    await expect(createRegistrationInInventoryTransaction(tx, {
+      now: NOW,
+      data: { eventId: 'event-1', ticketTypeId: 'ticket-1', firstName: 'Test', lastName: 'Buyer',
+        email: 'buyer@example.test', discountCodeId: discountCodeId as string },
+    })).rejects.toEqual(expect.objectContaining({
+      name: 'DiscountNotUsableError', code: 'NOT_FOUND', message: 'Discount code not found',
+    }));
+    expect(calls).toEqual([]);
   });
 
   it('does not look up a discount when the registration has none', async () => {

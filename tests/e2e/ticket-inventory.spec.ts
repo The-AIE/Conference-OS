@@ -6,10 +6,8 @@ import { expect, test } from '@playwright/test';
 import { nanoid } from 'nanoid';
 
 import { createPrismaClient } from "@/lib/prisma-factory";
-import {
-  createRegistrationWithInventoryClient,
-  TicketInventoryError,
-} from '@/lib/inventory/transactions';
+import { createRegistrationWithInventoryClient } from '@/lib/inventory/transactions';
+import { TicketInventoryError } from '@/lib/inventory/reservations';
 
 const prisma = createPrismaClient();
 

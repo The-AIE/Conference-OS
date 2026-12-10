@@ -15,7 +15,7 @@ import { UNPAID_ORDER_HOLD_MS } from '@/lib/ticketing/inventory-policy';
 
 import { expiredPendingWhere, inventoryReservationExpiresAt, occupyingInventoryWhere, TicketInventoryError, type InventoryScope } from './reservations';
 
-export * from './reservations';
+import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
 
 type InventoryRegistrationClient = Pick<
   Prisma.TransactionClient,
@@ -79,11 +79,9 @@ export async function createRegistrationInInventoryTransaction(
   const eventId = input.data.eventId;
   const ticketTypeId = input.data.ticketTypeId;
 
-  // Enforce discount capacity before inventory writes. Load validation only for discounted purchases,
-  // letting import failures reject the transaction.
+  // Enforce discount capacity before inventory writes using the same transaction client.
   const discountCodeId = input.data.discountCodeId;
   if (typeof discountCodeId === 'string' && discountCodeId.trim()) {
-    const { assertDiscountUsable } = await import('@/lib/discount-usage');
     await assertDiscountUsable(tx, {
       eventId,
       discountCodeId,
@@ -91,7 +89,6 @@ export async function createRegistrationInInventoryTransaction(
       now,
     });
   } else if (discountCodeId != null && discountCodeId !== '') {
-    const { DiscountNotUsableError } = await import('@/lib/discount-usage');
     throw new DiscountNotUsableError('NOT_FOUND', 'Discount code not found');
   }
 
