@@ -22,15 +22,17 @@ const staffRules = [
   "To use an event’s check-in desk, staff also need an active assignment for that event.",
   "The role does not grant access to the general organizer workspace.",
   "Global administrators do not need a check-in assignment.",
-  "Before opening the desk, ask your event organizer to assign your immutable identity-provider user ID through the event’s **Check-in staff assignments** control.",
-  "An event member with `event:manage` permission (such as the event’s organizer/admin) or a global administrator can manage these assignments.",
+  "Before opening the desk, ask a global administrator to open the event’s organizer Check-in page and use the **Check-in staff assignments** control to assign your immutable identity-provider user ID.",
+  "Event members with `event:manage` permission cannot reach this control through the organizer page.",
   "Email addresses are not assignment identifiers.",
   "After upgrading, existing install-wide check-in staff also need an assignment for each event.",
   "Unassigned or revoked staff receive “Not assigned to this event”; ask the organizer to check the assignment before continuing.",
 ];
 const roleRules = [
   "Check-in staff | [Staff guide](./staff.md) | `/checkin`",
-  "Signed-in `checkin` role plus active assignment for the event, or global admin",
+  "A signed-in user with the `checkin` role can open the picker without an active assignment",
+  "entering an event desk requires an active assignment for that event",
+  "Global administrators are exempt from the assignment requirement.",
 ];
 const apiRules = [
   /\bBearer path requires checkin:write\b/,
@@ -49,9 +51,24 @@ function assertRules(text: string, rules: readonly (string | RegExp)[]) {
 
 it("describes the event assignment requirement in the staff guide", () => {
   assertRules(staff(), staffRules);
+  expect(staff()).not.toContain(
+    "An event member with `event:manage` permission (such as the event’s organizer/admin) or a global administrator can manage these assignments.",
+  );
 });
 it("describes check-in access in the user guide role table", () => {
   assertRules(role(), roleRules);
+});
+it("rejects an event-member-through-control claim", () => {
+  const original = staff();
+  const mutant = original.replace(
+    "Event members with `event:manage` permission cannot reach this control through the organizer page.",
+    "Event members with `event:manage` permission can reach this control through the organizer page.",
+  );
+  expect(mutant).not.toBe(original);
+  expect(mutant).toContain(
+    "Event members with `event:manage` permission can reach this control through the organizer page.",
+  );
+  expect(() => assertRules(mutant, staffRules)).toThrow();
 });
 it("pins independent check-in POST access rules and unchanged metadata", () => {
   const { notes, ...metadata } = post;

@@ -5,10 +5,10 @@ staff also need an active assignment for that event. The role does not grant
 access to the general organizer workspace. Global administrators do not need
 a check-in assignment.
 
-Before opening the desk, ask your event organizer to assign your immutable
-identity-provider user ID through the event’s **Check-in staff assignments**
-control. An event member with `event:manage` permission (such as the event’s
-organizer/admin) or a global administrator can manage these assignments.
+Before opening the desk, ask a global administrator to open the event’s
+organizer Check-in page and use the **Check-in staff assignments** control to
+assign your immutable identity-provider user ID. Event members with
+`event:manage` permission cannot reach this control through the organizer page.
 Email addresses are not assignment identifiers. After upgrading,
 existing install-wide check-in staff also need an assignment for each event.
 Unassigned or revoked staff receive “Not assigned to this event”; ask the
