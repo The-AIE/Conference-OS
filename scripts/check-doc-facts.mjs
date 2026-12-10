@@ -207,6 +207,8 @@ function boundaryText(text) {
   const spaces = (value) => value.replace(/[^\r\n]/g, ' ');
   const boundary = (value) => value.replace(/[^\r\n]/g, '\u001e');
   return text
+    .replace(/^ {0,3}#{1,6}(?:[ \t]+[^\r\n]*|[ \t]*)\r?\n/gm, (heading) =>
+      heading.replace(/\r?\n$/, (ending) => '\u001e'.repeat(ending.length)))
     .replace(/^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/gm, boundary)
     .replace(/(`+)[^`\r\n]+?\1/g, spaces)
     .replace(/<\/?p\b[^>]*>|<br\b[^>]*>/gi, boundary)
@@ -223,6 +225,8 @@ function masksHistoricalClaim(claim) {
 
 function startsWithCorrection(claim) {
   const renderedStart = claim
+    .replace(/<\/?(?:a|b|i|s|em|strong|del|span|ins|kbd|mark|strike)\b[^>]*>/gi, ' ')
+    .replace(/[\*_~]/g, ' ')
     .replace(/^\s*(?:(?:\*+|_+|~+|`+|[)\]}>'"’”])+|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>\s*)+/i, '')
     .trimStart();
   return /^(?:(?:and|but)\s+)?do\s+not\s+(?:replace|reintroduce)\b[^\r\n]{0,160}\b(?:prisma\s+)?db\s+push\b/i.test(renderedStart);
@@ -324,7 +328,7 @@ export function scanText(text, rules = RULES, { honorExemptions = true } = {}) {
   const lines = (honorExemptions ? maskExemptClaims(text) : text).split('\n');
   for (const [index, line] of lines.entries()) {
     const stripped = line.replace(/^\s*>\s?/, '');
-    if (honorExemptions && isExempt(stripped)) continue;
+    if (honorExemptions && isExempt(stripped) && !masksHistoricalClaim(sourceLines[index] ?? '')) continue;
     const nextLine = lines[index + 1] ?? '';
     const nextStripped = nextLine.replace(/^\s*>\s?/, '');
     for (const rule of rules) {
