@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 import {
   normalizeSupportListQueryValue,
   parseSupportPriorityFilter,
@@ -31,9 +32,6 @@ vi.mock('@/lib/db', () => {
     count: vi.fn(),
     deleteMany: vi.fn(),
   };
-  // Serialize interactive txs so concurrent callers cannot both pass a count-then-create
-  // (unit-harness stand-in for DB atomicity of prisma.$transaction).
-  let txLock: Promise<void> = Promise.resolve();
   const prisma = {
     event: { findUnique: vi.fn() },
     supportSavedView,
@@ -45,19 +43,7 @@ vi.mock('@/lib/db', () => {
     },
     eventMember: { findMany: vi.fn() },
     supportCaseViewer: { findMany: vi.fn() },
-    $transaction: vi.fn(async (fn: (tx: typeof prisma) => Promise<unknown>) => {
-      let release!: () => void;
-      const prev = txLock;
-      txLock = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      await prev;
-      try {
-        return await fn(prisma);
-      } finally {
-        release();
-      }
-    }),
+    $transaction: vi.fn(async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma)),
   };
   return { prisma };
 });
@@ -332,7 +318,13 @@ describe('support saved-view hardening (#924)', () => {
   });
 
   it('enforces the per-owner cap under concurrent creates at the boundary', async () => {
-    // Two simultaneous creates at count=24: only one may succeed (cap 25).
+    // Explicitly model a database conflict, not serialization via an in-memory lock.
+    // The real overlapping count/insert proof lives in the PostgreSQL suite (#474).
+    vi.mocked(prisma.$transaction).mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('simulated conflict', {
+        code: 'P2034', clientVersion: 'test',
+      }),
+    );
     let storeCount = 24;
     vi.mocked(prisma.supportSavedView.count).mockImplementation(
       (async () => storeCount) as never,
