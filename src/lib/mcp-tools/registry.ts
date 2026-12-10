@@ -11,9 +11,8 @@ import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { MCP_SITE_FOOTER_TOOLS } from "./site-footer";
 import { MCP_SITE_ANNOUNCEMENT_TOOLS } from "./site-announcement";
-import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
-import { whoami, getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
+import { whoami, getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, MCP_TRACK_WRITE_TOOLS, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 import { uploadEventImageTool } from "./upload-event-image";
 import { MCP_SESSION_SPEAKER_TOOLS } from "./session-speaker-tools";
 
@@ -427,30 +426,7 @@ const REGISTRY: ToolDescriptor[] = [
       true
     ),
   },
-  {
-    tier: "event",
-    write: true,
-    handler: updateTrack,
-    def: makeDef(
-      "update_track",
-      "Update a track's public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.",
-      {
-        type: "object",
-        properties: {
-          trackId: { type: "string", description: "The track ID (see list_tracks)" },
-          eventId: { type: "string", description: "Optional for an event-scoped key; required for a system-wide key. Must be the track's event" },
-          icon: { type: ["string", "null"], description: `One of: ${TRACK_ICON_TOKENS.join(", ")}; null clears` },
-          marketingDescription: { type: ["string", "null"], description: "Public track blurb, trimmed, at most 600 characters; blank or null clears" },
-          orderIndex: { type: "integer", description: "Display order, 0-999; ties sort by name" },
-          listed: { type: "boolean", description: "false keeps the track on the schedule but out of the public track list (e.g. keynotes)" },
-        },
-        required: ["trackId"],
-      },
-      "PATCH of the presentation fields the organizer track modal leaves alone (#1826) plus listed (#1983). Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Returns id, name, icon, orderIndex, listed, marketingDescription. Revalidates / and the track's event page. Audits MCP_UPDATE_TRACK with the patch and previous values. Requires event_admin or higher.",
-      "event",
-      true
-    ),
-  },
+  ...MCP_TRACK_WRITE_TOOLS,
   {
     tier: "event",
     write: true,
