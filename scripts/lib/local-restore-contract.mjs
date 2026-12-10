@@ -114,8 +114,10 @@ export function checkLocalRestoreContract(markdown) {
   const { tags, codeSpans } = markdown.anchorAnalysis;
   const inside = (index) => index >= markdown.records[start].start && index < markdown.records[end].start;
   const sourceLine = (index) => markdown.records.findIndex(({ end }) => index < end) + 1;
-  const pre = tags.find(({ text, index }) => inside(index) && /^<pre(?=[\s/>])/i.test(text));
-  if (pre) return fail("unapproved raw HTML pre block", sourceLine(pre.index));
+  // These containers preformat whole blocks; plaintext even ignores its closing
+  // tag in HTML. Reject their openers rather than authorizing a literal interior.
+  const pre = tags.find(({ text, index }) => inside(index) && /^<(?:pre|listing|plaintext)(?=[\s/>])/i.test(text));
+  if (pre) return fail(`unapproved raw HTML ${/^<([a-z]+)/i.exec(pre.text)[1].toLowerCase()} block`, sourceLine(pre.index));
 
   const span = codeSpans.find(({ index, text }) => inside(index) && !LOCAL_RESTORE_INLINE.has(text));
   if (span) return fail("unapproved inline code", sourceLine(span.index));

@@ -248,7 +248,7 @@ function frontMatterEnd(lines) {
   return -1;
 }
 const HTML_BLOCK_TAGS = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
-const HTML_BLOCK_TAG = new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t/>]|$)`, 'i');
+const HTML_BLOCK_TAG = new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t>]|/>|$)`, 'i');
 const COMPLETE_HTML_TAG = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ "'=<>`\t]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>[ \t]*$/;
 const BLANK_HTML_BLOCK_END = /^[ \t]*$/;
 function htmlBlockEnd(line, paragraphOpen) {

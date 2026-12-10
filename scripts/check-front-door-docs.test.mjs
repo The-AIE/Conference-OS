@@ -240,6 +240,24 @@ test('CommonMark type 6 and 7 HTML blocks mask headings through the ending blank
     'docs/html-inline.md': 'Paragraph starts\n<span>\n## Real heading\n[Go](#real-heading)\n',
   }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
 });
+
+test('type 6 HTML tag followers cannot hide rendered relative links', () => {
+  for (const opener of ['<div/foo>', '<div/', '</div/foo>', '<h2/id>']) {
+    for (const prefix of ['', '  ', '> ']) {
+      const source = `${prefix === '  ' ? '- item\n' : ''}${prefix}${opener}\n${prefix}[Missing](./missing.md)\n`;
+      inFixture({ 'docs/follower.md': source }, (root) => {
+        assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.filter(({ detail }) => detail === './missing.md (docs/missing.md)').map(({ code, line }) => ({ code, line })),
+          [{ code: 'broken-relative-link', line: prefix === '  ' ? 3 : 2 }], source);
+      });
+    }
+  }
+  for (const opener of ['<div>', '<div/>', '<div', '<div class=x>', '<div\tclass=x>', '</div>']) {
+    inFixture({ 'docs/follower.md': `${opener}\n[Hidden](./hidden.md)\n\n[Missing](./missing.md)\n` }, (root) => {
+      assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })),
+        [{ code: 'broken-relative-link', line: 4 }], opener);
+    });
+  }
+});
 test('fence masking and unclosed diagnostics come from the same container-aware parse', () => { for (const source of ['- item\n  ```\n  [Hidden](#missing)\n  ```\n', '```\n[Hidden](#missing)\n```\n', '> ```\n> [Hidden](#missing)\n> ```\n']) inFixture({ 'docs/fence.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], source)); inFixture({ 'docs/fence.md': '- item\n  ```\n  hidden\n```\n[After](#after)\n## Later\n[Later](#later)\n' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(codes(result), ['unclosed-fence']); assert.equal(result.violations[0].line, 4); }); });
 test('blank lines remain inside list-item fences and prose after the closer stays live', () => inFixture({ 'docs/list-fence.md': '1. Step\n   ```bash\n   echo a\n\n   # not a heading [hidden](./ignored.md)\n   ```\n\n[Missing](./missing.md)\n' }, (root) => assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })), [{ code: 'broken-relative-link', line: 8 }])));
 test('an unquoted blank ends a quoted fence while top-level blanks remain fenced', () => { for (const newline of ['\n', '\r\n']) inFixture({ 'docs/quoted-fence.md': `> \`\`\`${newline}> code${newline}${newline} [x](missing.md)${newline}` }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'], JSON.stringify(newline))); inFixture({ 'docs/top-fence.md': '```\ncode\n\n[x](missing.md)\n```\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [])); });

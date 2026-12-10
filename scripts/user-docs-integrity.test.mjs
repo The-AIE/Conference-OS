@@ -1212,3 +1212,95 @@ test("production anchor analysis uses HTML block state for backslash escapes", (
     assert.deepEqual(markdownAnalysis(inline, undefined, inline, paragraph.records, paragraph.states).tags, []);
   }
 });
+
+test("malformed type 6 openers expose restore fences in every container", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const heading = "## Upgrade and restore a local install";
+  for (const opener of ["<div/foo>", "<div/", "</div/foo>", "<h2/id>"]) {
+    for (const prefix of ["", "  ", "> "]) {
+      for (const client of ["dropdb", "pg_restore"]) await t.test(`${opener} ${JSON.stringify(prefix)} ${client}`, () => {
+        const block = `${prefix === "  " ? "- item\n" : ""}${[opener, "```bash", `${client} rejected-target`, "```"].map((line) => prefix + line).join("\n")}`;
+        const parsed = markdownReader(() => block)("fixture.md");
+        assert.deepEqual(parsed.fences, [{ line: prefix === "  " ? 3 : 2, info: "bash", lines: [`${client} rejected-target`], closed: true }]);
+        const source = guide.replace(heading, `${heading}\n\n${block}`);
+        assert.deepEqual(localRestoreViolations(source).map(({ code, line, detail }) => ({ code, line, detail })), [{
+          code: "local-restore-command-contract",
+          line: source.split("\n").findIndex((line) => line === `${prefix}\`\`\`bash`) + 1,
+          detail: "local restore command contract: unapproved shell fence: syntax, executable spelling or target changed",
+        }]);
+      });
+    }
+  }
+  for (const opener of ["<div>", "<div/>"]) {
+    for (const prefix of ["", "  ", "> "]) {
+      const block = `${prefix === "  " ? "- item\n" : ""}${[opener, "```bash", "dropdb rejected-target", "```", "</div>"].map((line) => prefix + line).join("\n")}`;
+      assert.deepEqual(markdownReader(() => block)("fixture.md").fences, []);
+      assert.deepEqual(localRestoreViolations(guide.replace(heading, `${heading}\n\n${block}\n`)), []);
+    }
+  }
+});
+
+test("the restore contract rejects legacy preformatted HTML containers", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  // pre/listing/plaintext are block preformatted containers; code/kbd/samp/tt
+  // and the raw text elements textarea/xmp already have literal checks below.
+  for (const tag of ["pre", "listing", "plaintext"]) {
+    const forms = [
+      `<${tag}>dropdb rejected-target</${tag}>`,
+      `<${tag}>\ndropdb rejected-target\n</${tag}>`,
+      `<${tag.toUpperCase()} class='sample'>pg_restore rejected-target</${tag.toUpperCase()}>`,
+      `<${tag}\tclass="sample">dropdb rejected-target</${tag} >`,
+      `<${tag}\n class="sample">dropdb rejected-target</${tag}>`,
+      `<${tag}\fclass="sample">dropdb rejected-target</${tag}>`,
+      `<${tag}>dropdb rejected-target`,
+      `<${tag}/>dropdb rejected-target</${tag}>`,
+      `<div><${tag}>dropdb rejected-target</${tag}></div>`,
+      `<${tag}>AGENTS.md</${tag}>`,
+    ];
+    for (const [index, form] of forms.entries()) await t.test(`${tag} form ${index}`, () => {
+      const source = guide.replace(end, `Recovery: ${form}\n\n${end}`);
+      assert.deepEqual(localRestoreViolations(source).map(({ line, detail }) => ({ line, detail })), [{
+        line: source.split("\n").findIndex((line) => line.startsWith("Recovery: ")) + 1,
+        detail: `local restore command contract: unapproved raw HTML ${tag} block`,
+      }]);
+    });
+  }
+});
+
+test("preformatted HTML rejection respects procedure boundaries and hidden text", async () => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  for (const tag of ["listing", "plaintext"]) {
+    const form = `<${tag}>dropdb rejected-target</${tag}>`;
+    for (const hidden of [`<!-- ${form} -->`, `Prose: \\<${tag}>dropdb rejected-target\\</${tag}>`, `</${tag}>`, `<${tag}-example>safe prose</${tag}-example>`]) {
+      assert.deepEqual(localRestoreViolations(guide.replace(end, `${hidden}\n\n${end}`)), [], hidden);
+    }
+    if (tag === "listing") assert.deepEqual(localRestoreViolations(`${form}\n\n${guide}`), []);
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `${end}\n\n${form}`)), []);
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `Recovery: <${tag}>\n\n${end}\n\n</${tag}>`)).map(({ detail }) => detail),
+      [`local restore command contract: unapproved raw HTML ${tag} block`]);
+  }
+  for (const tag of ["code", "kbd", "samp", "tt", "textarea", "xmp"]) {
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `Recovery: <${tag}>dropdb rejected-target</${tag}>\n\n${end}`)).map(({ detail }) => detail),
+      ["local restore command contract: unapproved inline code"]);
+    assert.deepEqual(localRestoreViolations(guide.replace(end, `Recovery: <${tag}>AGENTS.md</${tag}>\n\n${end}`)), []);
+  }
+});
+
+test("legacy preformatted blocks fail closed in lists and blockquotes", async (t) => {
+  const guide = await readFile(path.join(userDocsRoot, "self-hosting.md"), "utf8");
+  const end = "## 3. Upgrade a self-hosted install";
+  for (const tag of ["listing", "plaintext"]) {
+    for (const prefix of ["", "  ", "> "]) {
+      for (const closing of [true, false]) await t.test(`${tag} ${JSON.stringify(prefix)} closing=${closing}`, () => {
+        const block = `${prefix === "  " ? "- item\n" : ""}${[`<${tag}>`, "dropdb rejected-target", ...(closing ? [`</${tag}>`] : [])].map((line) => prefix + line).join("\n")}`;
+        const source = guide.replace(end, `${block}\n\n${end}`);
+        assert.deepEqual(localRestoreViolations(source).map(({ line, detail }) => ({ line, detail })), [{
+          line: source.split("\n").findIndex((line) => line === `${prefix}<${tag}>`) + 1,
+          detail: `local restore command contract: unapproved raw HTML ${tag} block`,
+        }]);
+      });
+    }
+  }
+});
