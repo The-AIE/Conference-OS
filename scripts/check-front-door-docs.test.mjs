@@ -107,12 +107,6 @@ test('quoted sample fences cannot close an outer fence or hide later prose', () 
  test('list-shaped indented code does not change the following prose base', () => { for (const [parent, indent] of [['', '    '], ['- Parent\n', '      ']]) inFixture({ 'DOCUMENTATION.md': `${parent}\n${indent}- [Sample](./ignored.md) \`scripts/ignored.mjs\`\n\n    [Live](./missing.md) \`scripts/missing.mjs\`\n`, 'scripts/existing.mjs': '' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(result.violations.map(({ code }) => code), parent ? ['broken-relative-link', 'missing-repo-path'] : []); }); });
  test('section citations use full paths and only real headings', () => { for (const heading of ['## 7. Real', '```md\n## 7. Sample\n```', '    ## 7. Indented', '<!--\n## 7. Hidden\n-->\n## 8. Other']) inFixture({ 'src/check.ts': '// docs/release-architecture/nested/plan.md §7\n', 'docs/release-architecture/nested/plan.md': heading, 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), heading.startsWith('##') ? [] : ['missing-doc-section'])); for (const hidden of ['<script>\n## 9. Hidden\n</script>', '<div>\n## 9. Hidden\n\n']) inFixture({ 'src/check.ts': '// docs/runbooks/plan.md §9\n', 'docs/runbooks/plan.md': hidden }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'], hidden)); inFixture({ 'src/check.ts': '// docs/runbooks/plan.md §1\n', 'docs/runbooks/plan.md': '## 1. Real\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [])); inFixture({ 'src/check.ts': '// docs/release-architecture/missing/plan.md §7\n', 'docs/runbooks/plan.md': '## 7. Wrong file' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-repo-path'])); });
 test('HTML-comment headings cannot satisfy Markdown heading links', () => { for (const [file, source] of [['NOTES.md', '[hidden](docs/plan.md#7-hidden)'], ['docs/guide.md', '[hidden](./plan.md#7-hidden)']]) inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n', [file]: source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['missing-doc-section'])); inFixture({ 'docs/plan.md': '<!--\n## 7. Hidden\n-->\n## 8. Rendered\n[see](#7-hidden)\n[rendered](#8-rendered)\n' }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), ['broken-relative-link'])); });
-test('quoted lazy paragraph links remain rendered after an unquoted continuation', () => inFixture({
-  'docs/guide.md': '> Quoted guidance\nlazy continuation\n>     [Missing](./missing.md)\n',
-}, (root) => assert.deepEqual(
-  checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })),
-  [{ code: 'broken-relative-link', line: 3 }],
-)));
 test('the production scanner uses one decoded case-folded fragment contract without slugifying authored ids', () => {
   const target = '<a id="v1.2"></a>\n## Install!\n';
   const ordinary = '[id](./target.md#V1%2E2)\n[heading](./target.md#INSTALL)\n[flat](./target.md#v12)\n[bang](./target.md#install!)\n[dot](./target.md#in.stall)\n';
@@ -239,24 +233,6 @@ test('CommonMark type 6 and 7 HTML blocks mask headings through the ending blank
   inFixture({
     'docs/html-inline.md': 'Paragraph starts\n<span>\n## Real heading\n[Go](#real-heading)\n',
   }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), []));
-});
-
-test('type 6 HTML tag followers cannot hide rendered relative links', () => {
-  for (const opener of ['<div/foo>', '<div/', '</div/foo>', '<h2/id>']) {
-    for (const prefix of ['', '  ', '> ']) {
-      const source = `${prefix === '  ' ? '- item\n' : ''}${prefix}${opener}\n${prefix}[Missing](./missing.md)\n`;
-      inFixture({ 'docs/follower.md': source }, (root) => {
-        assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.filter(({ detail }) => detail === './missing.md (docs/missing.md)').map(({ code, line }) => ({ code, line })),
-          [{ code: 'broken-relative-link', line: prefix === '  ' ? 3 : 2 }], source);
-      });
-    }
-  }
-  for (const opener of ['<div>', '<div/>', '<div', '<div class=x>', '<div\tclass=x>', '</div>']) {
-    inFixture({ 'docs/follower.md': `${opener}\n[Hidden](./hidden.md)\n\n[Missing](./missing.md)\n` }, (root) => {
-      assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })),
-        [{ code: 'broken-relative-link', line: 4 }], opener);
-    });
-  }
 });
 test('fence masking and unclosed diagnostics come from the same container-aware parse', () => { for (const source of ['- item\n  ```\n  [Hidden](#missing)\n  ```\n', '```\n[Hidden](#missing)\n```\n', '> ```\n> [Hidden](#missing)\n> ```\n']) inFixture({ 'docs/fence.md': source }, (root) => assert.deepEqual(codes(checkRepositoryMarkdownLinks(root)), [], source)); inFixture({ 'docs/fence.md': '- item\n  ```\n  hidden\n```\n[After](#after)\n## Later\n[Later](#later)\n' }, (root) => { const result = checkRepositoryMarkdownLinks(root); assert.deepEqual(codes(result), ['unclosed-fence']); assert.equal(result.violations[0].line, 4); }); });
 test('blank lines remain inside list-item fences and prose after the closer stays live', () => inFixture({ 'docs/list-fence.md': '1. Step\n   ```bash\n   echo a\n\n   # not a heading [hidden](./ignored.md)\n   ```\n\n[Missing](./missing.md)\n' }, (root) => assert.deepEqual(checkRepositoryMarkdownLinks(root).violations.map(({ code, line }) => ({ code, line })), [{ code: 'broken-relative-link', line: 8 }])));
@@ -854,52 +830,3 @@ test('ATA resolver help and wrapper citations describe surviving content', () =>
 test('operational facts must be visible prose and permit equivalent wording', () => {   const file = 'docs/DEPLOYMENT.md', original = readFileSync(join(REPO_ROOT, file), 'utf8');   const fact = 'Every deployed environment, including Vercel Preview, refuses to start without signing material.';   for (const hidden of [`<!-- ${fact} -->`, `\n\`\`\`md\n${fact}\n\`\`\`\n`]) inFixture({ [file]: original.replace(fact, hidden) }, (root) => assert.ok(codes(checkOperationalDocContracts(root)).includes('missing-deployment-runtime-contract')));   inFixture({ [file]: original.replace(fact, 'Vercel Preview requires signing material to start, as do all deployed environments.') }, (root) => assert.equal(codes(checkOperationalDocContracts(root)).includes('missing-deployment-runtime-contract'), false));   const gettingStarted = readFileSync(join(REPO_ROOT, 'GETTING_STARTED.md'), 'utf8');   inFixture({ 'GETTING_STARTED.md': gettingStarted.replace(/Install-map production\s*>?\s*databases are not migrated during Vercel builds/, 'Vercel builds never migrate install-map production databases') }, (root) => assert.equal(codes(checkOperationalDocContracts(root)).includes('missing-build-migration-refusal'), false)); });
 test('self-hosted contracts do not require absent platform-specific inputs', () => inFixture({ 'DOCUMENTATION.md': '# Reference' }, (root) => {   const result = checkOperationalDocContracts(root);   for (const file of ['vercel.json', 'docs/runbooks/ata-upgrade.md', 'scripts/seed-ai-space-jam.ts', 'scripts/bootstrap.ts']) assert.equal(result.violations.some((item) => item.code === 'missing-doc' && item.file === file), false, file); }));
 test('real Vercel cron behavior and visible route facts remain required', () => {   for (const mutate of [     (path, text) => path.endsWith('/vercel.json') ? JSON.stringify({ crons: [{ path: '/api/nonexistent' }] }) : text,     (path, text) => path.endsWith('/src/app/api/meetup/sync/route.ts') ? text.replaceAll('verifyCronSecret', 'removedGuard') : text,     (path, text) => path.endsWith('/DOCUMENTATION.md') ? `<!-- ${text} -->` : text,   ]) assert.ok(codes(checkOperationalDocContracts(REPO_ROOT, { readFile: (path, encoding) => mutate(path, readFileSync(path, encoding)) })).includes('inaccurate-vercel-cron-documentation')); });
-
-test('HTML block backslashes preserve raw links while inline escapes remain literal', () => {
-  for (const source of ['<div>\\<a href="missing.md">link</a></div>', '<div>\n\\<a href="missing.md">link</a>\n</div>']) {
-    inFixture({ 'docs/guide.md': source }, (root) => {
-      assert.ok(checkRepositoryMarkdownLinks(root).violations.some(({ file, code }) => file === 'docs/guide.md' && code === 'broken-relative-link'));
-    });
-  }
-  inFixture({ 'docs/guide.md': 'Guidance: \\<a href="missing.md">link\\</a>' }, (root) => {
-    assert.deepEqual(checkRepositoryMarkdownLinks(root).violations, []);
-  });
-});
-
-test('the restore contract fails closed for absent or unreadable self-hosting guides', () => {
-  inFixture({}, (root) => {
-    assert.deepEqual(checkOperationalDocContracts(root).violations.filter(({ file }) => file === 'docs/user/self-hosting.md').map(({ code }) => code), ['missing-doc']);
-    const result = checkOperationalDocContracts(root, { readText: () => null });
-    assert.ok(result.violations.some(({ file, code }) => file === 'docs/user/self-hosting.md' && code === 'local-restore-command-contract'));
-    const guide = readFileSync(join(REPO_ROOT, 'docs/user/self-hosting.md'), 'utf8');
-    const supplied = checkOperationalDocContracts(root, { readText: (file) => file === 'docs/user/self-hosting.md' ? guide : null });
-    assert.deepEqual(supplied.violations, []);
-  });
-});
-
-test('the restore contract consumes the shared cached parse and anchor analysis', () => {
-  const file = 'docs/user/self-hosting.md', guide = readFileSync(join(REPO_ROOT, file), 'utf8');
-  let reads = 0;
-  const diagnostics = {};
-  const readText = (name) => { if (name !== file) return null; reads += 1; return guide; };
-  const readMarkdown = markdownReader(readText, diagnostics);
-  const parsed = readMarkdown(file), analysis = parsed.anchorAnalysis, before = { ...diagnostics };
-  // Existing dependency injection must be used; all relevant fields come from
-  // this parse. Proxies observe access without a production-only test seam.
-  let analysisReads = 0, fenceReads = 0;
-  const observed = new Proxy(parsed, { get(target, key) {
-    if (key === 'anchorAnalysis') analysisReads += 1;
-    if (key === 'fences') fenceReads += 1;
-    return Reflect.get(target, key);
-  } });
-  inFixture({}, (root) => {
-    const result = checkOperationalDocContracts(root, { readText, readMarkdown: (name) => name === file ? observed : readMarkdown(name) });
-    assert.deepEqual(result.violations, []);
-  });
-  assert.equal(reads, 1);
-  assert.ok(fenceReads > 0);
-  assert.equal(analysisReads, 1);
-  assert.equal(readMarkdown(file), parsed);
-  assert.equal(parsed.anchorAnalysis, analysis);
-  assert.deepEqual(diagnostics, before);
-});

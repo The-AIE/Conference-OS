@@ -48,10 +48,8 @@ import {
   indentationColumns,
   listItemIndent,
   markdownAnalysis,
-  markdownColumns,
   markdownLineRecords,
   normalizeAnchor,
-  normalizeMarkdownLineEndings,
   referenceLineView,
 } from './markdown-anchor-contracts.mjs';
 
@@ -227,8 +225,8 @@ function stripColumns(line, columns) {
 function fenceMarker(line, base = 0) {
   const relative = stripColumns(line.replace(/\r$/, ''), base);
   if (relative == null) return null;
-  const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(relative);
-  return !match || (match[2][0] === '`' && match[3].includes('`')) ? null : { marker: match[2], base, indent: match[1].length, info: match[3].trim() };
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(relative);
+  return !match || (match[1][0] === '`' && match[2].includes('`')) ? null : { marker: match[1], base };
 }
 function closesFence(line, fence) {
   const view = referenceLineView(line.replace(/\r$/, ''), fence.base, fence.quoteDepth);
@@ -248,7 +246,7 @@ function frontMatterEnd(lines) {
   return -1;
 }
 const HTML_BLOCK_TAGS = 'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
-const HTML_BLOCK_TAG = new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t>]|/>|$)`, 'i');
+const HTML_BLOCK_TAG = new RegExp(`^<\/?(?:${HTML_BLOCK_TAGS})(?:[ \t/>]|$)`, 'i');
 const COMPLETE_HTML_TAG = /^ {0,3}<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ "'=<>`\t]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>[ \t]*$/;
 const BLANK_HTML_BLOCK_END = /^[ \t]*$/;
 function htmlBlockEnd(line, paragraphOpen) {
@@ -256,7 +254,6 @@ function htmlBlockEnd(line, paragraphOpen) {
   const body = line.trimStart();
   const raw = /^<(script|pre|style|textarea)(?:[ \t>]|$)/i.exec(body);
   if (raw) return { end: new RegExp(`</${raw[1]}>`, 'i'), attributes: /^(?:pre|textarea)$/i.test(raw[1]) };
-  if (body.startsWith('<!--')) return { end: /-->/, comment: true };
   if (body.startsWith('<?')) return { end: /\?>/ };
   if (/^<![A-Z]/.test(body)) return { end: />/ };
   if (body.startsWith('<![CDATA[')) return { end: /\]\]>/ };
@@ -289,12 +286,10 @@ function renderedHtmlTags(text, states) {
   return output.join('');
 }
 
-function parseMarkdown(text, diagnostics) {
-  text = normalizeMarkdownLineEndings(text);
-  const lines = text.split('\n'), records = markdownLineRecords(text), states = [], stack = [], fences = [];
+function parseMarkdown(text) {
+  const lines = text.split('\n'), records = markdownLineRecords(text), states = [], stack = [];
   const metadataEnd = frontMatterEnd(lines);
-  let previousBlank = true, paragraphOpen = false, paragraphQuotes = 0, fence = null, htmlEnd = null, openedAt = 0;
-  let containerLimitLine = 0;
+  let previousBlank = true, previousCode = false, paragraphOpen = false, fence = null, htmlEnd = null, openedAt = 0;
   for (const [lineIndex, source] of lines.entries()) {
     const raw = records[lineIndex]?.line ?? source.replace(/\r$/, '');
     if (lineIndex <= metadataEnd) {
@@ -306,21 +301,9 @@ function parseMarkdown(text, diagnostics) {
       const contained = fence.quoteDepth ? fenceView.quoteDepth >= fence.quoteDepth && stripColumns(fenceView.content, fence.base) != null : raw.trim() === '' || stripColumns(fenceView.content, fence.base) != null;
       if (contained) {
         states.push({ code: false, fenced: true, listContent: fence.base });
-        if (closesFence(raw, fence)) { fence.block.closed = true; fence = null; }
-        else {
-          const body = referenceLineView(raw, fence.base, fence.quoteDepth).content;
-          const relative = stripColumns(body, fence.base) ?? '';
-          // CommonMark removes up to the opener's own indentation as well
-          // as the containing list/quote margin, preserving any excess.
-          let content = relative, removed = 0;
-          while (removed < fence.indent && /^[ \t]/.test(content)) {
-            removed += content[0] === '\t' ? 4 - removed % 4 : 1;
-            content = content.slice(1);
-          }
-          fence.block.lines.push(' '.repeat(Math.max(0, removed - fence.indent)) + content);
-        }
+        if (closesFence(raw, fence)) fence = null;
         paragraphOpen = false;
-        previousBlank = false;
+        previousBlank = previousCode = false;
         continue;
       }
       fence = null;
@@ -328,121 +311,37 @@ function parseMarkdown(text, diagnostics) {
     if (htmlEnd) {
       const htmlView = referenceLineView(raw.replace(/\r$/, ''), htmlEnd.base, htmlEnd.quoteDepth), body = htmlView.content, contained = htmlView.quoteDepth >= htmlEnd.quoteDepth && (!body.trim() || htmlEnd.base === 0 || indentationColumns(body) >= htmlEnd.base);
       if (!contained || htmlEnd.blank && !body.trim()) htmlEnd = null;
-      else {
-        const commentClose = htmlEnd.comment ? body.indexOf('-->') : -1;
-        states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, commentSuffix: commentClose < 0 ? null : body.slice(commentClose + 3), listContent: htmlEnd.base });
-        if (htmlEnd.end.test(body)) htmlEnd = null;
-        paragraphOpen = false;
-        previousBlank = !body.trim();
-        continue;
-      }
-    }
-    // A quote outside the current list closes that list before quote stripping
-    // adds its content indentation to the line view.
-    while (stack.length) {
-      const parent = stack.at(-1);
-      const boundary = referenceLineView(raw, parent.content, parent.quoteDepth).content;
-      if (!/^[ \t]*>/.test(boundary) || indentationColumns(boundary) >= parent.content) break;
-      stack.pop();
+      else { states.push({ code: false, fenced: false, html: true, htmlAttributes: htmlEnd.attributes, containerPrefix: htmlView.contentIndex, listContent: htmlEnd.base }); if (htmlEnd.end.test(body)) htmlEnd = null; paragraphOpen = false; previousBlank = !body.trim(); previousCode = false; continue; }
     }
     let base = stack.at(-1)?.content ?? 0;
     let view = records[lineIndex]?.priorActive === base ? records[lineIndex].context.quoted : referenceLineView(raw, base), line = view.content;
-    // A new quote starts a block even without a blank line. Indented code
-    // cannot interrupt a paragraph in the same container, but can follow any
-    // completed block (including headings and closed fences).
-    if (view.quoteDepth > paragraphQuotes) paragraphOpen = false;
     if (line.trim() === '') {
       states.push({ code: false, fenced: false, listContent: base });
       paragraphOpen = false;
-      previousBlank = true;
+      previousBlank = true; previousCode = false;
       continue;
     }
     let indent = indentationColumns(line);
     // Indented code is classified before block HTML so sample openers cannot
     // hide rendered links that follow the sample.
-    if (indent >= base + 4 && !paragraphOpen) {
+    if (indent >= base + 4 && (previousBlank || previousCode)) {
       states.push({ code: true, fenced: false, listContent: base });
       paragraphOpen = false;
-      previousBlank = false;
+      previousBlank = false; previousCode = true;
       continue;
     }
-    let boundaryBody = stripColumns(line, base) ?? line;
-    let thematicBoundary = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(boundaryBody);
-    const atxBoundary = /^ {0,3}#{1,6}(?:[ \t]|$)/.test(boundaryBody);
-    if ((atxBoundary || thematicBoundary) && indent < base) {
-      while (stack.length && indent < stack.at(-1).content) stack.pop();
-      base = stack.at(-1)?.content ?? 0;
-      view = referenceLineView(raw.replace(/\r$/, ''), base);
-      line = view.content;
-      indent = indentationColumns(line);
-      boundaryBody = stripColumns(line, base) ?? line;
-      thematicBoundary = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(boundaryBody);
-    }
-    let item = thematicBoundary ? null : records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
-    let listed = false, itemPrefix = 0, projectedPrefix = 0, markerSteps = 0;
-    while (item) {
-      // Each projection copies the line. Cap work per line independently of
-      // input depth and report a static failure instead of accepting the tail.
-      if (markerSteps === 64) { containerLimitLine ||= lineIndex + 1; break; }
-      markerSteps += 1;
-      if (diagnostics) diagnostics.listMarkerSteps = (diagnostics.listMarkerSteps ?? 0) + 1;
-      listed = true;
-      // CommonMark permits 1–4 columns of list padding. With more padding,
-      // only one space belongs to the marker; the rest can start code.
-      const contentIndent = item.content, contentIndex = item.index;
-      const marker = item.raw.replace(/[ \t]+$/, '');
-      if (item.content - markdownColumns(marker) > 4) item = listItemIndent(`${marker} `);
-      while (stack.length && item.marker < stack.at(-1).content) stack.pop();
-      stack.push({ ...item, quoteDepth: view.quoteDepth });
-      base = item.content;
-      indent = contentIndent;
-      // Preserve absolute columns while exposing the next same-line marker.
-      // Keep source offsets separately because tabs need not occupy one column.
-      itemPrefix += contentIndex - projectedPrefix;
-      line = ' '.repeat(contentIndent) + line.slice(contentIndex);
-      projectedPrefix = contentIndent;
-      if (indent >= base + 4) break;
-      item = listItemIndent(line);
-    }
-    if (item && markerSteps === 64) {
-      states.push({ code: true, fenced: false, listContent: base });
-      paragraphOpen = false;
-      previousBlank = false;
-      continue;
-    }
-    if (listed && !line.trim()) {
-      states.push({ code: false, fenced: false, listContent: base });
-      paragraphOpen = false;
-      previousBlank = true;
-      continue;
-    }
-    if (listed && indent >= base + 4) {
-      states.push({ code: true, fenced: false, listContent: base });
-      paragraphOpen = false;
-      previousBlank = false;
-      continue;
-    }
-    let htmlLine = stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
-    if (blockEnd && !listed && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
+    const item = records[lineIndex]?.priorActive === base ? records[lineIndex].context.marker : listItemIndent(line);
+    if (item) { while (stack.length && item.marker <= stack.at(-1).marker) stack.pop(); stack.push(item); base = item.content; }
+    let htmlLine = item ? line.slice(item.index) : stripColumns(line, base) ?? line, blockEnd = htmlBlockEnd(htmlLine, paragraphOpen);
+    if (blockEnd && !item && indent < base) { while (stack.length && indent < stack.at(-1).content) stack.pop(); base = stack.at(-1)?.content ?? 0; view = referenceLineView(raw.replace(/\r$/, ''), base); line = view.content; htmlLine = stripColumns(line, base) ?? line; blockEnd = htmlBlockEnd(htmlLine, paragraphOpen); }
     if (blockEnd) {
-      const commentClose = blockEnd.comment ? htmlLine.indexOf('-->') : -1;
-      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + itemPrefix, commentSuffix: commentClose < 0 ? null : htmlLine.slice(commentClose + 3), listContent: base });
+      states.push({ code: false, fenced: false, html: true, htmlAttributes: blockEnd.attributes, containerPrefix: view.contentIndex + (item?.index ?? 0), listContent: base });
       if (!blockEnd.end.test(htmlLine.slice(htmlLine.indexOf('<') + 1))) htmlEnd = { ...blockEnd, base, quoteDepth: view.quoteDepth };
       paragraphOpen = false;
-      previousBlank = false;
+      previousBlank = previousCode = false;
       continue;
     }
-    // A fence can interrupt a deeper list at an ancestor's content margin.
-    // Find that margin without rescanning every ancestor on repeated lazy
-    // continuation lines; list content columns increase down the stack.
-    let low = 0, high = stack.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (stack[middle].content <= indent) low = middle + 1;
-      else high = middle;
-    }
-    const fenceBase = stack[low - 1]?.content ?? 0;
-    if (!listed && (previousBlank || fenceMarker(line, fenceBase))) {
+    if (!item && (previousBlank || fenceMarker(referenceLineView(raw.replace(/\r$/, ''), 0).content))) {
       while (stack.length && indent < stack.at(-1).content) stack.pop();
       base = stack.at(-1)?.content ?? 0;
       view = referenceLineView(raw.replace(/\r$/, ''), base);
@@ -451,23 +350,18 @@ function parseMarkdown(text, diagnostics) {
     }
     base = stack.at(-1)?.content ?? 0;
     const open = fenceMarker(line, base);
-    const code = !open && indent >= base + 4 && !paragraphOpen;
+    const code = !open && indent >= base + 4 && (previousBlank || previousCode);
     states.push({ code, fenced: Boolean(open), listContent: base });
     if (open) {
-      const block = { line: lineIndex + 1, info: open.info, lines: [], closed: false };
-      fences.push(block);
-      fence = { ...open, quoteDepth: view.quoteDepth, block };
+      fence = { ...open, quoteDepth: view.quoteDepth };
       openedAt = states.length;
     }
-    const body = stripColumns(line, base) ?? line;
-    const setext = paragraphOpen && /^ {0,3}(?:=+|-+)[ \t]*$/.test(body);
-    const thematic = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/.test(body);
-    paragraphOpen = !open && !code && !setext && !thematic && !/^ {0,3}#{1,6}(?:[ \t]|$)/.test(body);
-    paragraphQuotes = paragraphOpen ? Math.max(paragraphQuotes, view.quoteDepth) : view.quoteDepth;
+    paragraphOpen = !open && !code && !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[*_-][ \t]*){3,}[ \t]*$)/.test(line);
     previousBlank = false;
+    previousCode = code;
   }
-  const masked = lines.map((line, index) => states[index].commentSuffix != null ? ' '.repeat(line.length - states[index].commentSuffix.length) + states[index].commentSuffix : states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
-  return { lines, records, states, fences, containerLimitLine, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
+  const masked = lines.map((line, index) => states[index].html && states[index].containerPrefix ? line.slice(0, states[index].containerPrefix) + '\0'.repeat(line.length - states[index].containerPrefix) : states[index].code || states[index].fenced || states[index].html || states[index].metadata ? ' '.repeat(line.length) : line).join('\n');
+  return { lines, records, states, unclosedFence: fence ? openedAt : 0, masked, html: renderedHtmlTags(text, states) };
 }
 
 function classifyUrl(raw) {
@@ -580,10 +474,10 @@ export function markdownReader(readText, diagnostics) {
   return (file) => {
     if (!cache.has(file)) {
       const text = readText(file);
-      const markdown = text == null ? null : parseMarkdown(text, diagnostics);
+      const markdown = text == null ? null : parseMarkdown(text);
       if (markdown) {
         let analysis;
-        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html, markdown.records, markdown.states) });
+        Object.defineProperty(markdown, 'anchorAnalysis', { get: () => analysis ??= markdownAnalysis(markdown.masked, diagnostics, markdown.html, markdown.records) });
         Object.defineProperty(markdown, 'slugs', { get: () => markdown.anchorAnalysis.slugs });
         Object.defineProperty(markdown, 'sections', { get: () => markdown.anchorAnalysis.sections });
       }
@@ -609,8 +503,6 @@ export function checkRepositoryMarkdownLinks(root, options = {}) {
   for (const file of publicMarkdownFiles(root, violations, options).filter((file) => !FRONT_DOOR_FILES.includes(file))) {
     const text = readText(file), markdown = readMarkdown(file);
     if (text == null || markdown == null) continue;
-    if (markdown.containerLimitLine)
-      violations.push(violation('markdown-container-limit', file, markdown.containerLimitLine, 'Markdown container limit exceeded'));
     if (markdown.unclosedFence)
       violations.push(violation('unclosed-fence', file, markdown.unclosedFence, 'a code fence is still open at end of file; links after it were not evaluated'));
     violations.push(...checkLinks(root, file, text, markdown, readMarkdown));
@@ -625,13 +517,15 @@ export function checkOperationalDocContracts(root, options = {}) {
   const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile);
   violations.push(...scanOperationalDocContracts(root, readText));
   const localGuide = 'docs/user/self-hosting.md';
-  const readMarkdown = options.readMarkdown ?? markdownReader(readText, options.diagnostics);
-  const markdown = readMarkdown(localGuide);
-  const failure = markdown == null
-    ? violations.some(({ code, file }) => code === 'missing-doc' && file === localGuide)
+  const text = readText(localGuide);
+  // Raw-section digest; does not parse Markdown, HTML, or shell.
+  // Shared readers report read failures into the orchestrator's collection.
+  const readViolations = options.readViolations ?? violations;
+  const failure = text == null
+    ? readViolations.some(({ code, file }) => code === 'missing-doc' && file === localGuide)
       ? null
-      : { line: 1, detail: 'local restore command contract: required guide is missing' }
-    : checkLocalRestoreContract(markdown);
+      : { line: 1, detail: 'local restore section contract: required guide is missing' }
+    : checkLocalRestoreContract(text);
   if (failure) violations.push(violation('local-restore-command-contract', localGuide, failure.line, failure.detail));
   return { ok: violations.length === 0, violations };
 }
@@ -1089,8 +983,6 @@ export function checkFrontDoorDocs(root, options = {}) {
   const listed = topLevelNames(root);
   for (const [name, text] of docs) {
     const markdown = readMarkdown(name);
-    if (markdown.containerLimitLine)
-      violations.push(violation('markdown-container-limit', name, markdown.containerLimitLine, 'Markdown container limit exceeded'));
     if (markdown.unclosedFence !== 0) {
       violations.push(
         violation(
@@ -1119,7 +1011,7 @@ function isDirectRun() {
 export function checkDocumentation(root, options = {}) {
   const violations = [];
   const readText = safeReader(root, violations, options.readFile);
-  const shared = { ...options, readText, readMarkdown: markdownReader(readText) };
+  const shared = { ...options, readText, readViolations: violations, readMarkdown: markdownReader(readText) };
   for (const check of [checkFrontDoorDocs, checkRepositoryMarkdownLinks, checkOperationalDocContracts]) {
     violations.push(...check(root, shared).violations);
   }

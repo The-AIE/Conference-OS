@@ -3,8 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 const blank = (text) => text.replace(/[^\r\n]/g, " ");
-// Replacing bare CR preserves every source offset, including CRLF widths.
-export const normalizeMarkdownLineEndings = (text) => text.replace(/\r(?!\n)/g, "\n");
 export const markdownColumns = (indent = "") => [...indent].reduce((n, char) => char === "\t" ? n + 4 - n % 4 : n + 1, 0);
 export const indentationColumns = (text) => markdownColumns(text.match(/^[ \t]*/)?.[0] ?? "");
 export const listItemIndent = (line) => {
@@ -38,7 +36,6 @@ const atContentMargin = (body, active) => {
   return body.slice(leading.length);
 };
 export const markdownLineRecords = (markdown, diagnostics) => {
-  markdown = normalizeMarkdownLineEndings(markdown);
   const lines = markdown.match(/[^\n]*(?:\n|$)/g).filter(Boolean);
   const records = [];
   let active, previousBlank = true, offset = 0;
@@ -110,19 +107,12 @@ const commentEnds = (markdown, diagnostics) => {
 const maskInline = (markdown, diagnostics, records = markdownLineRecords(markdown, diagnostics)) => {
   if (records && diagnostics && diagnostics.structureSteps === undefined) diagnostics.structureSteps = records.length;
   const comments = commentEnds(markdown, diagnostics);
-  const codeSpans = [];
   let output = "", headingOutput = "", cursor = 0;
   while (cursor < markdown.length) {
     if (diagnostics) diagnostics.inlineSteps = (diagnostics.inlineSteps ?? 0) + 1;
     if (markdown[cursor] === "`" && !escapedBacktick(markdown, cursor)) {
       const end = codeEnd(markdown, cursor, records, diagnostics);
-      if (end !== undefined) {
-        const source = markdown.slice(cursor, end), width = source.match(/^`+/)[0].length;
-        let text = source.slice(width, -width).replace(/\r?\n/g, " ");
-        if (text.startsWith(" ") && text.endsWith(" ") && /[^ ]/.test(text)) text = text.slice(1, -1);
-        codeSpans.push({ index: cursor, end, text });
-        output += blank(source); headingOutput += source; cursor = end; continue;
-      }
+      if (end !== undefined) { const source = markdown.slice(cursor, end); output += blank(source); headingOutput += source; cursor = end; continue; }
     }
     if (markdown.startsWith("<!--", cursor) && !escapedBacktick(markdown, cursor)) {
       const end = comments.get(cursor), record = records[recordAt(records, cursor)], block = cursor === record.blockCommentStart, boundary = block ? markdown.length : inlineBoundary(cursor, records);
@@ -130,7 +120,7 @@ const maskInline = (markdown, diagnostics, records = markdownLineRecords(markdow
       if (block && end === undefined) { const hidden = blank(markdown.slice(cursor)); output += hidden; headingOutput += hidden; break; }
     }
     output += markdown[cursor]; headingOutput += markdown[cursor]; cursor += 1;
-  } return { visible: output, headings: headingOutput, records, codeSpans }; };
+  } return { visible: output, headings: headingOutput, records }; };
 const stripCompleteTags = (text) => {
   let output = "", emit = 0, opening = -1;
   for (let cursor = 0; cursor < text.length; cursor += 1) {
@@ -150,11 +140,11 @@ export function githubSlug(raw) {
     .replace(/(^|[^\p{L}\p{N}])_([^\s][\s\S]*?[^\s]|\S)_(?=$|[^\p{L}\p{N}])/gu, "$1$2");
   return emphasis.trim().toLowerCase().replace(/[`*~]/g, "").replace(/[^\p{L}\p{N}_\uE000 \t-]/gu, "").replace(/\uE000/g, "_").replace(/[ \t]/g, "-"); }
 export const normalizeAnchor = (anchor) => anchor.trim().toLowerCase();
-const htmlTags = (text, records, diagnostics, states) => {
+const htmlTags = (text, records, diagnostics) => {
   const tags = []; let raw;
   for (let start = text.indexOf("<"); start >= 0;) {
     if (diagnostics) diagnostics.htmlSteps = (diagnostics.htmlSteps ?? 0) + 1;
-    if ((!states?.[recordAt(records, start)]?.html && escapedBacktick(text, start)) || !/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
+    if (!/[A-Za-z/]/.test(text[start + 1] ?? "")) { start = text.indexOf("<", start + 1); continue; }
     let quote, end = start + 1, skipUntil = 0;
     const opensRaw = /^<(pre|textarea)(?:[\s>]|$)/i.exec(text.slice(start, start + 16))?.[1], quoteDepth = records?.[recordAt(records, start)]?.context.quoted.quoteDepth ?? 0;
     for (; end < text.length; end += 1) {
@@ -227,12 +217,10 @@ for (const tag of tags) for (const attribute of tag.text.matchAll(/\b(?:href|src
   if (diagnostics) { diagnostics.lineStartBuildSteps = visible.length; diagnostics.lineLookupSteps = lineLookupSteps; }
   return targets;
 };
-export function markdownAnalysis(rendered, diagnostics, explicit = rendered, records, states) {
-  rendered = normalizeMarkdownLineEndings(rendered);
-  explicit = normalizeMarkdownLineEndings(explicit);
+export function markdownAnalysis(rendered, diagnostics, explicit = rendered, records) {
   const inline = maskInline(rendered, diagnostics, records), visible = inline.visible;
   if (explicit !== rendered) { let reconstructed = ""; for (let index = 0; index < visible.length; index += 1) reconstructed += explicit[index] === '\0' ? visible[index] : explicit[index]; explicit = reconstructed; }
-  const tags = htmlTags(explicit, inline.records, diagnostics, states), headings = headingSlugsFromRendered(inline.headings, tags, inline.records);
+  const tags = htmlTags(explicit, inline.records, diagnostics), headings = headingSlugsFromRendered(inline.headings, tags, inline.records);
   const sections = new Set(headings.headings.filter(({ level }) => level === 2).map(({ label }) => /^(\d+)(?:\.|[ \t])/.exec(label)?.[1]).filter(Boolean));
-  return { slugs: headings.slugs, sections, tags, codeSpans: inline.codeSpans, links: linkTargetsFromRendered(visible, diagnostics, inline.records, tags) };
+  return { slugs: headings.slugs, sections, links: linkTargetsFromRendered(visible, diagnostics, inline.records, tags) };
 }
