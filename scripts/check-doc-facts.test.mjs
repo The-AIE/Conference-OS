@@ -163,6 +163,36 @@ test('historical warnings do not exempt independent prohibited claims', () => {
   );
 });
 
+test('rendered emphasis preserves narrowly scoped db push corrections', () => {
+  const corrections = [
+    'Historical note. Do **not** replace this sequence with `prisma db push`.',
+    'Historical note. Do __not__ replace this sequence with `prisma db push`.',
+    'Historical note. Do *not* reintroduce `db push` here.',
+    'Historical note. Do _not_ replace this sequence with `db push`.',
+    'Historical note. Do <strong>not</strong> replace this sequence with `prisma db push`.',
+    'Historical note. Do <em>not</em> reintroduce `db push` here.',
+  ];
+
+  for (const correction of corrections) assert.deepEqual(scanText(correction), [], correction);
+});
+
+test('formatted warnings do not create a broad db push exemption', () => {
+  const claims = [
+    ['Historical note. Do **not** skip `prisma db push` when shipping.', 1],
+    ['Historical note. Do __not__ forget that the build uses `db push`.', 1],
+    ['Historical note. Do <em>not</em> replace this sequence with migrate deploy. Use `db push`.', 1],
+    ['Historical note. Do *not* reintroduce the retired command. The build uses `db push`.', 1],
+  ];
+
+  for (const [text, line] of claims) {
+    assert.deepEqual(
+      scanText(text).map(({ ruleId, line: sourceLine }) => [ruleId, sourceLine]),
+      [['db-push', line]],
+      text,
+    );
+  }
+});
+
 test('rendered historical boundaries expose current claims at their source line', () => {
   const claims = [
     ['Historical note, **but** Meetup sync is a daily Inngest function.', 1],
@@ -191,6 +221,28 @@ test('rendered historical boundaries expose current claims at their source line'
   assert.deepEqual(
     scanText('Note, **but** Meetup sync is a daily Inngest function.').map(({ ruleId, line }) => [ruleId, line]),
     [['cron-ownership', 1]],
+  );
+});
+
+test('rendered ATX headings end their historical claim at the source newline', () => {
+  const claims = [
+    ['# Meetup sync daily Inngest function\nHistorical note.', 1],
+    ['### Historical note\nMeetup sync daily Inngest function.', 2],
+    ['###### Historical note ######\nMeetup sync daily Inngest function.', 2],
+  ];
+
+  for (const [text, line] of claims) {
+    assert.deepEqual(
+      scanText(text).map(({ ruleId, line: sourceLine }) => [ruleId, sourceLine]),
+      [['cron-ownership', line]],
+      text,
+    );
+  }
+
+  assert.equal(
+    scanText('Historical note about the old design\nMeetup sync daily Inngest function.').length,
+    0,
+    'an ordinary paragraph soft wrap remains one historical claim',
   );
 });
 
