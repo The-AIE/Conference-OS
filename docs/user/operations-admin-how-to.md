@@ -221,9 +221,12 @@ request and receipts. A crash before a pass commit rolls back that pass. A crash
 after it leaves the committed changes anonymized. Each completion receipt covers
 only rows inspected in its own execution. Rows anonymized in earlier committed
 passes of an interrupted execution may have lost their discovery selectors. Rows
-that are no longer discoverable are not listed or re-verified by the completing
-execution and are absent from its in-memory retained list. Rows that remain
-discoverable are inspected again and included in its retained list for verification.
+anonymized by an earlier interrupted execution that are no longer discoverable
+are not listed or re-verified by the completing execution and are absent from its
+in-memory retained list. Rows anonymized in the completing execution's own passes
+remain in its retained list and are re-verified after their selectors are cleared.
+Rows that remain discoverable are inspected again and included in its retained
+list for verification.
 Retrying creates a new request record after the stale claim is retired;
 it does not replay the earlier request ID or restore its in-memory projections.
 
