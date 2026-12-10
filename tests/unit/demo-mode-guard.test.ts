@@ -611,6 +611,10 @@ describe('Demo Mode Guard — wired into createRegistration', () => {
     expect(mocks.transactionRegistrationUpdateMany).not.toHaveBeenCalled();
     expect(mocks.transactionRegistrationAnswerCreateMany).not.toHaveBeenCalled();
     expect(mocks.transactionTermsAcceptanceCreate).not.toHaveBeenCalled();
+    expect(mocks.registrationCreate).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.registrationAnswerCreateMany).not.toHaveBeenCalled();
+    expect(mocks.termsAcceptanceCreate).not.toHaveBeenCalled();
     // Each retained post-guard boundary is called by the successful sibling below, so these
     // negatives fail if createRegistration gains a demo-event side effect after the guard.
     expect(mocks.linkPublicRegistrationToCrmSafe).not.toHaveBeenCalled();
