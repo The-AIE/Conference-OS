@@ -1,8 +1,18 @@
 # Check-in staff guide
 
-Check-in staff use a narrow onsite surface. The `checkin` role can open the
-event picker and check-in desk; it does not grant the general organizer
-workspace.
+The `checkin` role opens the event picker. To use an event’s check-in desk,
+staff also need an active assignment for that event. The role does not grant
+access to the general organizer workspace. Global administrators do not need
+a check-in assignment.
+
+Before opening the desk, ask a global administrator to open the event’s
+organizer Check-in page and use the **Check-in staff assignments** control to
+assign your immutable identity-provider user ID. Event members with
+`event:manage` permission cannot reach this control through the organizer page.
+Email addresses are not assignment identifiers. After upgrading,
+existing install-wide check-in staff also need an assignment for each event.
+Unassigned or revoked staff receive “Not assigned to this event”; ask the
+organizer to check the assignment before continuing.
 
 ![ConferenceOS check-in staff event picker](../../public/help/images/1.0/staff-checkin.jpg)
 
