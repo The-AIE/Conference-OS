@@ -19,6 +19,25 @@ trusted proxy configured, these forwarded headers are ignored and the request
 Host and protocol are used. For example, a trusted proxy terminating public
 `https://www.example.org` must send these headers even when its upstream uses HTTP:
 `X-Forwarded-Host: www.example.org` and `X-Forwarded-Proto: https`.
+
+**Upgrade behavior change:** previously, custom-domain routing used
+`X-Forwarded-Host` unconditionally. With the default `TRUSTED_PROXY_HOPS=0`,
+nginx/Caddy/ALB installations whose public host exists only in that header can
+now lose custom-domain routing. After TLS termination, the direct protocol may
+also be HTTP even when Host is preserved; the derived HTTP origin cannot classify
+a public HTTPS logo as CSP `self`. The application keeps ignoring untrusted
+forwarding and emits the non-fatal `untrusted_forwarding_ignored` configuration
+warning at most once per process when either forwarded host or protocol header
+arrives. The warning contains no request values or identifiers.
+
+For an origin isolated behind exactly one trusted proxy, set
+`TRUSTED_PROXY_HOPS=1`; for exactly two, set `TRUSTED_PROXY_HOPS=2`; for a longer
+chain, use its exact positive hop count. Apply the overwrite/preserve rules above
+for a single public host and protocol, and ensure each trusted proxy appends the
+real socket peer to `X-Forwarded-For`. Setting this value does not make a
+bypassable origin safe: first block direct access and shorter paths around the
+complete trusted chain. See the [upgrade note](../../CHANGELOG.md#unreleased).
+
 Middleware overwrites CSP origin metadata on matched requests. Logo actions
 ignore that raw header and recompute from Host and explicitly trusted forwarding;
 missing authority/protocol inputs fall back to the configured install origin.

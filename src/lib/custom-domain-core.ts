@@ -9,6 +9,11 @@
  */
 
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
+import { logWarn } from "@/lib/logger";
+
+// Share the latch across module instances in the same process, without request data.
+const warningKey = Symbol.for("conference-os.untrusted-forwarding-warning");
+const warningState = globalThis as typeof globalThis & { [warningKey]?: boolean };
 
 /** DNS label under which organizers publish the verification TXT value. */
 export const CUSTOM_DOMAIN_CHALLENGE_PREFIX = "_conferenceos-challenge";
@@ -173,6 +178,17 @@ export function customDomainChallengeHostname(domain: string): string {
 export function publicServingOrigin(request: { headers: Headers; nextUrl: Pick<URL, 'host' | 'protocol'> }): string | null {
   const hops = process.env.TRUSTED_PROXY_HOPS?.trim() || '0';
   const trustedProxy = process.env.VERCEL === '1' || (/^[1-9]\d*$/.test(hops) && Number.isSafeInteger(Number(hops)));
+  if (!trustedProxy && !warningState[warningKey] &&
+      (request.headers.has('x-forwarded-host') || request.headers.has('x-forwarded-proto'))) {
+    warningState[warningKey] = true;
+    try {
+      logWarn("Forwarded host/protocol headers ignored: no trusted proxy configured. Custom-domain routing and HTTPS logo self matching may be unavailable. For an isolated trusted proxy chain, set TRUSTED_PROXY_HOPS to its exact positive hop count and overwrite/preserve a single public host and protocol.", {
+        code: "untrusted_forwarding_ignored", scope: "public-serving-origin",
+      });
+    } catch {
+      // A diagnostic sink failure must not change routing or origin availability.
+    }
+  }
   const forwardedHost = trustedProxy ? request.headers.get('x-forwarded-host') : null;
   const host = forwardedHost ?? request.headers.get('host') ?? request.nextUrl.host;
   const protocol = (trustedProxy ? request.headers.get('x-forwarded-proto') : null) ?? request.nextUrl.protocol.slice(0, -1);
