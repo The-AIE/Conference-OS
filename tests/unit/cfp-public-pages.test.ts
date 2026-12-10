@@ -96,8 +96,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-for (const [surface, Page] of surfaces) {
-  describe(`${surface}: real rendered CFP presentation`, () => {
+describe.each(surfaces)('%s: real rendered CFP presentation', (surface, Page) => {
     it.each(fixtures)('$name', async ({ patch, state }) => {
       const row = event(patch);
       mocks.findUnique.mockResolvedValue(row);
@@ -182,8 +181,7 @@ for (const [surface, Page] of surfaces) {
         expect(renderToStaticMarkup(await Page({ params: params('second') }))).toBe(secondBefore);
       }
     });
-  });
-}
+});
 
 describe('wrapper capability boundary', () => {
   it.each([true, false])('featureOff overrides cfpOpen=%s', (cfpOpen) => {
@@ -214,8 +212,8 @@ describe('real exported metadata', () => {
     [{ endDate: PAST }, 'The call for proposals for Example Conf is closed.', 'Speak at Example Conf. The call for proposals is closed.'],
     [{ eventType: 'MEETUP', cfpOpen: false }, null, null],
   ] as const;
-  for (const [section, path, generate] of metadataPages) {
-    it.each(rows)(`${section}: %j`, async (patch, cfpDescription, speakDescription) => {
+  describe.each(metadataPages)('%s metadata', (section, path, generate) => {
+    it.each(rows)('renders metadata for %#', async (patch, cfpDescription, speakDescription) => {
       const row = event(patch);
       mocks.findUnique.mockImplementation(async ({ select }) => Object.fromEntries(
         Object.keys(select).map(key => [key, row[key as keyof typeof row]]),
@@ -230,7 +228,7 @@ describe('real exported metadata', () => {
         alternates: { canonical: `https://conf.example.test${path}` },
       });
     });
-    it(`${section}: event isolation after edits`, async () => {
+    it('isolates event edits', async () => {
       let first = event();
       const second = event({ slug: 'second', name: 'Second Event', cfpOpen: false });
       mocks.findUnique.mockImplementation(async ({ where }) => where.slug === 'second' ? second : first);
@@ -239,7 +237,7 @@ describe('real exported metadata', () => {
       await generate({ params: params() });
       expect(await generate({ params: params('second') })).toEqual(before);
     });
-  }
+  });
   it('landing makes no CFP claim', async () => {
     mocks.findUnique.mockResolvedValue(event());
     const open = await landingMetadata({ params: params() });

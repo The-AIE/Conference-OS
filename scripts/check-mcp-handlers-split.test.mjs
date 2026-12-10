@@ -31,6 +31,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // turns main red once the split merges (#372, #376).
 const PINNED_BASE_SHA = "c0bb334addb01272f5a2cf6b48731c9d8080822a";
 
+// The reviewed source of the #142 updateEvent declaration. Keep this immutable:
+// origin/main advances after review and shallow local clones may not contain it.
+const PINNED_CFP_BASE_SHA = "01f407c75aed0f0a00e56d81cfd8387ad2a25a0f";
+
 // Public names of src/lib/mcp-tools/handlers.ts at PINNED_BASE_SHA, in source
 // order. Generated from that blob before the split. The test re-reads the blob.
 const EXPECTED_EXPORTS = [
@@ -678,9 +682,11 @@ test("moved declarations preserve every eslint and TypeScript directive verbatim
   }
 });
 
-test('the exact #142 updateEvent exception rejects stale, broad, and unrelated drift', () => {
+test('the exact #142 updateEvent exception rejects stale, broad, and unrelated drift', (t) => {
+  assert.match(PINNED_CFP_BASE_SHA, /^[0-9a-f]{40}$/);
+  if (!requirePinnedCommits(t, [PINNED_CFP_BASE_SHA], { cwd: root })) return;
   const file = 'src/lib/mcp-tools/handlers/events.ts';
-  const before = execFileSync('git', ['show', `origin/main:${file}`], { cwd: root, encoding: 'utf8' });
+  const before = execFileSync('git', ['show', `${PINNED_CFP_BASE_SHA}:${file}`], { cwd: root, encoding: 'utf8' });
   const files = loadWorkspaceFiles(root);
   const after = files.find(entry => entry.name === file).source;
   const evaluate = (oldSource, newSource) => evaluateSources(oldSource, [{ name: file, source: newSource }]);
@@ -690,6 +696,7 @@ test('the exact #142 updateEvent exception rejects stale, broad, and unrelated d
     ['revalidatePath(`/organizer/events/${updated.slug}/settings`)', 'revalidatePath("/", "layout")'],
     ['revalidatePath(path)', 'revalidatePath(`/events/${updated.slug}`)'],
     ['name: (v) => str(v)', 'name: (v) => str(v).trim()'],
+    ['export async function updateEvent', 'async function updateEvent'],
   ]) {
     const mutated = after.replace(from, to);
     assert.notEqual(mutated, after, from);
