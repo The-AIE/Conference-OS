@@ -200,12 +200,27 @@ write one AuditLog row in the same transaction (`MCP_CREATE_SESSION_SPEAKER`,
 `invalid_input`, `conflict`, or `internal_error`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
-`update_track` (by `trackId`: icon token, marketing description, order, and
+`update_track` (by `trackId`: name, icon token, marketing description, order, and
 `listed` — false keeps a keynote-style track on the schedule but out of the
 public track list), `upsert_faq`, `update_event_page_config` (public landing page content:
 hero, about, media, accent, section order — PATCH semantics, same validators
 and updatedAt guard as the organizer UI), `update_event_travel_content`
 (hotel blocks + transit; parking stays on the venue), plus **CRM** (below).
+
+**Rename a track:** `update_track` accepts optional `name`, trimmed to 1–120
+Unicode code points using the shared `create_track` validator. Names are unique
+against other tracks in the same event after trimming and
+`toLocaleLowerCase("en-US")`; a clash returns exactly
+`Track name already exists in this event` without changing either track.
+A name-only update with the exact current case-sensitive spelling after trimming
+returns the existing row without a write, audit or revalidation. Casing-only
+changes persist the caller's trimmed spelling. Other supplied update fields
+still apply when the name is unchanged. The read, clash recheck, update and
+`MCP_UPDATE_TRACK` audit (previous and new name) share one Serializable
+transaction with bounded retries; an audit failure rolls back the rename.
+Revalidation runs only after commit. Event-key and resolved-event boundaries
+are unchanged. Public track links use `/events/[eventSlug]/tracks/[trackId]`;
+renaming changes display text, not the track ID or URL.
 
 **Create a track:** `create_track` requires Event Administrator or higher and
 uses the same event scope as `update_track`. Event-scoped keys can use only
@@ -235,16 +250,15 @@ conflicts using the shared bounded retry policy. The Track (`seedBatch:null`)
 and one `MCP_CREATE_TRACK` AuditLog (`entityType:track`) commit together; audit
 failure rolls both back. Only a new committed row triggers best-effort
 revalidation of `/` and `/events/<slug>`. Cache failure does not undo the commit;
-retrying the same normalized name returns the saved row. This coordinates MCP
-create calls; it does not impose uniqueness on organizer-created or renamed
-tracks, and does not repair pre-existing duplicates.
+retrying the same normalized name returns the saved row. These checks coordinate
+MCP creates and renames; organizer writes and pre-existing duplicates remain
+outside this guarantee.
 
 Reverting the implementation does not remove committed tracks or audits.
 For post-revert cleanup, identify `MCP_CREATE_TRACK` audit rows and have an
 organizer delete only the intended tracks after confirming they have no
-dependent sessions. Preserve audit history. `update_track` keeps its existing
-presentation-only behavior, including rejecting `name` and its existing
-UTF-16 marketing-description limit.
+dependent sessions. Preserve audit history. `update_track` retains its existing
+UTF-16 marketing-description limit alongside the rename behavior above.
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
 `create_api_key`, plus **pinned-install updates** (#1096): `install_status`

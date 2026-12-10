@@ -33,6 +33,7 @@ const { store, mocks } = vi.hoisted(() => ({
     update: vi.fn(),
     auditLogCreate: vi.fn(),
     revalidatePath: vi.fn(),
+    transaction: vi.fn(),
   },
 }));
 
@@ -40,6 +41,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     track: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update },
     auditLog: { create: mocks.auditLogCreate },
+    $transaction: mocks.transaction,
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
@@ -125,6 +127,18 @@ beforeEach(() => {
     }
   );
   mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
+  mocks.transaction.mockImplementation(async (fn) => {
+    const before = structuredClone(store.tracks);
+    try {
+      return await fn({
+        track: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update },
+        auditLog: { create: mocks.auditLogCreate },
+      });
+    } catch (error) {
+      store.tracks = before;
+      throw error;
+    }
+  });
 });
 
 function expectNoWrite() {
@@ -270,7 +284,6 @@ describe("update_track (#1983)", () => {
   });
 
   it("rejects unknown keys, even alongside valid ones", async () => {
-    await expectRejected({ trackId: "track-builders", name: "Renamed" }, "Unknown update_track field(s): name");
     await expectRejected(
       { trackId: "track-builders", listed: false, color: "#fff", seedBatch: "x" },
       "Unknown update_track field(s): color, seedBatch"
@@ -310,7 +323,7 @@ describe("update_track (#1983)", () => {
     const schema = tool!.def.inputSchema;
     expect(schema.required).toEqual(["trackId"]);
     expect(Object.keys(schema.properties).sort()).toEqual(
-      ["eventId", "icon", "listed", "marketingDescription", "orderIndex", "trackId"]
+      ["eventId", "icon", "listed", "marketingDescription", "name", "orderIndex", "trackId"]
     );
     expect(schema.properties.icon?.type).toEqual(["string", "null"]);
     expect(schema.properties.marketingDescription?.type).toEqual(["string", "null"]);
@@ -338,8 +351,102 @@ describe("create_track registry (#104)", () => {
     ]);
   });
 
-  it("preserves update_track's UTF-16 marketing limit and rejection of name", async () => {
+  it("preserves update_track's UTF-16 marketing limit and accepts name", async () => {
     await expectRejected({ trackId: "track-builders", marketingDescription: "😀".repeat(301) }, "at most 600 characters");
-    await expectRejected({ trackId: "track-builders", name: "Renamed" }, "Unknown update_track field(s): name");
+    expect(await updateTrack({ trackId: "track-builders", name: "Renamed" }, scopedCtx, EVENT_ID)).toMatchObject({ name: "Renamed" });
+  });
+});
+
+describe("update_track renames (#105)", () => {
+  it("publishes the exact rename contract in the tool definition", () => {
+    const tool = BY_NAME.get("update_track")!.def;
+    expect(tool.description).toBe("Update a track's name and public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.");
+    expect(tool.inputSchema.properties.name).toEqual({ type: "string", description: "Trimmed name, 1-120 Unicode code points; unique within the event after trimming and en-US lowercasing" });
+    expect(tool.behaviorSummary).toBe("PATCH of name and presentation fields. Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Name-only updates with the exact current trimmed spelling return unchanged without writes or revalidation; casing-only changes persist. A normalized clash with another track returns Track name already exists in this event. Returns id, name, icon, orderIndex, listed, marketingDescription. Atomically audits MCP_UPDATE_TRACK with the patch and previous values, then revalidates / and the track's event page. Requires event_admin or higher.");
+  });
+
+  it.each(["X", "a".repeat(120), "😀".repeat(120)])("persists a trimmed boundary name %s", async name => {
+    const before = { ...row("track-builders") };
+    const result = await updateTrack({ trackId: before.id, name: ` ${name} ` }, scopedCtx, EVENT_ID);
+    expect(result).toEqual(pick({ ...before, name }, TOOL_SELECT));
+    expect(row(before.id)).toEqual({ ...before, name });
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
+      action: "MCP_UPDATE_TRACK", entityId: before.id,
+      diff: { eventId: EVENT_ID, previous: { name: "Builders" }, patch: { name } },
+    });
+  });
+
+  it.each(["", " \t\n ", "a".repeat(121), "😀".repeat(121), null, 1, undefined])("rejects invalid name %j before any database access", async name => {
+    const before = structuredClone(store.tracks);
+    await expectRejected({ trackId: "track-builders", name }, "name must be a trimmed string of 1 to 120 Unicode code points");
+    expect(store.tracks).toEqual(before);
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.findMany).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses a normalized same-event collision and preserves the whole row", async () => {
+    row("track-agents").name = " İ ";
+    const before = structuredClone(store.tracks);
+    await expectRejected({ trackId: "track-builders", name: " i̇ ", listed: false }, "Track name already exists in this event");
+    expect(store.tracks).toEqual(before);
+  });
+
+  it("persists a casing-only rename with exactly one before/after audit", async () => {
+    expect(await updateTrack({ trackId: "track-builders", name: " BUILDERS " }, scopedCtx, EVENT_ID)).toEqual(pick(row("track-builders"), TOOL_SELECT));
+    expect(row("track-builders").name).toBe("BUILDERS");
+    expect(mocks.auditLogCreate.mock.calls.map(call => call[0].data.diff)).toEqual([
+      { eventId: EVENT_ID, principalType: "API_KEY", previous: { name: "Builders" }, patch: { name: "BUILDERS" } },
+    ]);
+  });
+
+  it("returns an exact trimmed no-op unchanged without writes, audit or revalidation", async () => {
+    const before = { ...row("track-builders") };
+    expect(await updateTrack({ trackId: before.id, name: " Builders " }, scopedCtx, EVENT_ID)).toEqual(pick(before, TOOL_SELECT));
+    expect(row(before.id)).toEqual(before);
+    expectNoWrite();
+  });
+
+  it("still applies other update fields alongside an unchanged name", async () => {
+    await updateTrack({ trackId: "track-builders", name: " Builders ", listed: false }, scopedCtx, EVENT_ID);
+    expect(row("track-builders")).toMatchObject({ name: "Builders", listed: false });
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows another event's normalized name without touching that event", async () => {
+    const foreign = { ...row("track-foreign") };
+    await updateTrack({ trackId: "track-builders", name: " FOREIGN " }, scopedCtx, EVENT_ID);
+    expect(row("track-builders").name).toBe("FOREIGN");
+    expect(row("track-foreign")).toEqual(foreign);
+  });
+
+  it.each([scopedCtx, systemCtx])("refuses a foreign track under resolved event scope for $role", async ctx => {
+    const before = structuredClone(store.tracks);
+    await expectRejected({ trackId: "track-foreign", eventId: OTHER_EVENT_ID, name: "Stolen" }, "Track is outside this API key's event scope", ctx, EVENT_ID);
+    expect(store.tracks).toEqual(before);
+  });
+
+  it("keeps an event key pinned even without the router event", async () => {
+    await expectRejected({ trackId: "track-foreign", name: "Stolen" }, "Track is outside this API key's event scope", scopedCtx, null);
+    expect(row("track-foreign").name).toBe("Foreign");
+  });
+
+  it("rolls back the rename on audit failure without revalidation", async () => {
+    const before = structuredClone(store.tracks);
+    mocks.auditLogCreate.mockRejectedValue(new Error("injected audit failure"));
+    await expect(updateTrack({ trackId: "track-builders", name: "Rollback" }, scopedCtx, EVENT_ID)).rejects.toThrow("injected audit failure");
+    expect(store.tracks).toEqual(before);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("exhausts the bounded serialization retries without changing the row", async () => {
+    const before = structuredClone(store.tracks);
+    const conflict = Object.assign(new Error("injected serialization conflict"), { code: "40001" });
+    mocks.transaction.mockRejectedValue(conflict);
+    await expect(updateTrack({ trackId: "track-builders", name: "Retry" }, scopedCtx, EVENT_ID)).rejects.toBe(conflict);
+    expect(mocks.transaction).toHaveBeenCalledTimes(3);
+    expect(store.tracks).toEqual(before);
+    expectNoWrite();
   });
 });

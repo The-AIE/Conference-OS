@@ -5,8 +5,8 @@
 import { prisma } from "../../db";
 import { TRACK_ICON_TOKENS } from "../../../components/homepage/track-icon-tokens";
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
-import { audit, auditLogCreateData, makeDef, reqStr, type ToolDescriptor } from "../_shared";
-import { readTrackPresentation, readCreateTrack, normalizeTrackName, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
+import { auditLogCreateData, makeDef, reqStr, type ToolDescriptor } from "../_shared";
+import { readTrackPresentation, readTrackName, readCreateTrack, normalizeTrackName, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
 import { crmWriteIsDryRun } from "../../mcp-crm";
 import { withSerializableRetry } from "../../prisma-retry";
 import type { Prisma } from "@prisma/client";
@@ -27,6 +27,7 @@ const TRACK_TOOL_SELECT = {
 const UPDATE_TRACK_KEYS: ReadonlySet<string> = new Set([
   "trackId",
   "eventId",
+  "name",
   "icon",
   "marketingDescription",
   "orderIndex",
@@ -34,6 +35,7 @@ const UPDATE_TRACK_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 type TrackPatch = {
+  name?: string;
   icon?: string | null;
   marketingDescription?: string | null;
   orderIndex?: number;
@@ -58,7 +60,8 @@ function readTrackPatch(params: Record<string, unknown>): TrackPatch {
   if (unknown.length > 0) {
     throw new Error(`Unknown update_track field(s): ${unknown.join(", ")}`);
   }
-  const patch = readTrackPresentation(params);
+  const patch: TrackPatch = readTrackPresentation(params);
+  if ("name" in params) patch.name = readTrackName(params.name);
   if (Object.keys(patch).length === 0) throw new Error("No updatable track fields provided");
   return patch;
 }
@@ -82,39 +85,41 @@ export async function updateTrack(
   const trackId = reqStr(params, "trackId");
   // Validate the whole input before any read, so bad input never probes rows.
   const patch = readTrackPatch(params);
-  const existing = await prisma.track.findUnique({
-    where: { id: trackId },
-    select: {
-      eventId: true,
-      event: { select: { slug: true } },
-      icon: true,
-      marketingDescription: true,
-      orderIndex: true,
-      listed: true,
-    },
-  });
-  if (!existing) throw new Error("Track not found");
-  // eventInScope pins an event-scoped key; the resolved eventId also pins a
-  // system-wide key or Clerk human to the event it named.
-  if (!eventInScope(ctx, existing.eventId) || (eventId !== null && eventId !== existing.eventId)) {
-    throw new Error("Track is outside this API key's event scope");
-  }
-
-  const updated = await prisma.track.update({
-    where: { id: trackId },
-    data: patch,
-    select: TRACK_TOOL_SELECT,
-  });
-  const previous = Object.fromEntries(
-    Object.keys(patch).map((key) => [key, existing[key as keyof TrackPatch]])
-  );
-  await revalidateTrackPages(existing.event.slug);
-  await audit(ctx, "MCP_UPDATE_TRACK", "track", trackId, {
-    eventId: existing.eventId,
-    patch,
-    previous,
-  });
-  return updated;
+  // Re-read the row and event predicate on every Serializable retry. Track and
+  // audit writes must commit together before cache invalidation runs.
+  const result = await withSerializableRetry(async tx => {
+    const existing = await tx.track.findUnique({
+      where: { id: trackId },
+      select: { ...TRACK_TOOL_SELECT, eventId: true, event: { select: { slug: true } } },
+    });
+    if (!existing) throw new Error("Track not found");
+    const { eventId: trackEventId, event, ...row } = existing;
+    // Preserve both the key's scope and the router's resolved target. Caller
+    // params.eventId never overrides either boundary.
+    if (!eventInScope(ctx, trackEventId) || (eventId !== null && eventId !== trackEventId)) {
+      throw new Error("Track is outside this API key's event scope");
+    }
+    if (patch.name === existing.name && Object.keys(patch).length === 1) {
+      return { row, slug: event.slug, changed: false };
+    }
+    if (patch.name !== undefined) {
+      const normalizedName = normalizeTrackName(patch.name);
+      const tracks = await tx.track.findMany({ where: { eventId: trackEventId }, select: { id: true, name: true } });
+      if (tracks.some(track => track.id !== trackId && normalizeTrackName(track.name) === normalizedName)) {
+        throw new Error("Track name already exists in this event");
+      }
+    }
+    const updated = await tx.track.update({ where: { id: trackId }, data: patch, select: TRACK_TOOL_SELECT });
+    const previous = Object.fromEntries(
+      Object.keys(patch).map(key => [key, existing[key as keyof TrackPatch]])
+    );
+    await tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_UPDATE_TRACK", "track", trackId, {
+      eventId: trackEventId, patch, previous,
+    }) });
+    return { row: updated, slug: event.slug, changed: true };
+  }, { classifier: "driver" });
+  if (result.changed) await revalidateTrackPages(result.slug);
+  return result.row;
 }
 
 
@@ -166,11 +171,12 @@ export const MCP_TRACK_WRITE_TOOLS: ToolDescriptor[] = [
     handler: updateTrack,
     def: makeDef(
       "update_track",
-      "Update a track's public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.",
+      "Update a track's name and public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.",
       {
         type: "object",
         properties: {
           trackId: { type: "string", description: "The track ID (see list_tracks)" },
+          name: { type: "string", description: "Trimmed name, 1-120 Unicode code points; unique within the event after trimming and en-US lowercasing" },
           eventId: { type: "string", description: "Optional for an event-scoped key; required for a system-wide key. Must be the track's event" },
           icon: { type: ["string", "null"], description: `One of: ${TRACK_ICON_TOKENS.join(", ")}; null clears` },
           marketingDescription: { type: ["string", "null"], description: `Public track blurb, trimmed, at most ${TRACK_MARKETING_DESCRIPTION_MAX} characters; blank or null clears` },
@@ -179,7 +185,7 @@ export const MCP_TRACK_WRITE_TOOLS: ToolDescriptor[] = [
         },
         required: ["trackId"],
       },
-      "PATCH of the presentation fields the organizer track modal leaves alone (#1826) plus listed (#1983). Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Returns id, name, icon, orderIndex, listed, marketingDescription. Revalidates / and the track's event page. Audits MCP_UPDATE_TRACK with the patch and previous values. Requires event_admin or higher.",
+      "PATCH of name and presentation fields. Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Name-only updates with the exact current trimmed spelling return unchanged without writes or revalidation; casing-only changes persist. A normalized clash with another track returns Track name already exists in this event. Returns id, name, icon, orderIndex, listed, marketingDescription. Atomically audits MCP_UPDATE_TRACK with the patch and previous values, then revalidates / and the track's event page. Requires event_admin or higher.",
       "event",
       true
     ),

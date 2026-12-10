@@ -11,6 +11,12 @@ skill.** Call `tools/list`: a key with no `mcpRole` is read-only; writing roles
 expose the matching write tools. Treat an MCP key as you would an admin login.
 See [MCP roles and permissions](../MCP-RBAC.md).
 
+Event Administrators can rename a track with `update_track`, using its `trackId`
+from `list_tracks` and a `name` of 1–120 Unicode code points after trimming.
+Another track in the same event cannot have the same trimmed name ignoring
+en-US casing. A casing-only change is saved and audited; submitting the exact
+current spelling alone is a no-op. Track links keep their IDs and URLs.
+
 There are two places agents show up:
 
 1. **You operating the platform** through an agent (this guide).

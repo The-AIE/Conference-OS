@@ -83,18 +83,23 @@ export function normalizeTrackName(name: string): string {
   return name.trim().toLocaleLowerCase("en-US");
 }
 
+export function readTrackName(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || [...value.trim()].length > 120) {
+    throw new Error("name must be a trimmed string of 1 to 120 Unicode code points");
+  }
+  return value.trim();
+}
+
 export function readCreateTrack(params: Record<string, unknown>) {
   const allowed = new Set(["eventId", "name", "description", "icon", "marketingDescription", "orderIndex", "listed", "dryRun", "confirm"]);
   const unknown = Object.keys(params).filter(key => !allowed.has(key));
   if (unknown.length) throw new Error(`Unknown create_track field(s): ${unknown.join(", ")}`);
-  if (typeof params.name !== "string" || !params.name.trim() || [...params.name.trim()].length > 120) {
-    throw new Error("name must be a trimmed string of 1 to 120 Unicode code points");
-  }
+  const name = readTrackName(params.name);
   if (params.description !== undefined && params.description !== null && typeof params.description !== "string") {
     throw new Error("description must be a string or null");
   }
   return {
-    name: params.name.trim(),
+    name,
     description: typeof params.description === "string" ? params.description.trim() || null : null,
     icon: null,
     marketingDescription: null,
