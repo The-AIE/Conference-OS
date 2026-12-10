@@ -29,6 +29,8 @@ import {
   postgresRequired,
   probeLoopbackPort,
   runConcurrentTransactions,
+  waitForPostgresCondition,
+  withPostgresClient,
   startThrowawayPostgres,
   type BinaryLookup,
   type BinaryName,
@@ -1253,5 +1255,54 @@ describe("describeWithPostgres", () => {
     await expect(recorded.suites[0]?.beforeAll?.()).rejects.toMatchObject({ phase: "initdb" });
     await recorded.suites[0]?.afterAll?.();
     expect(existsSync(runner.dirs[0])).toBe(false);
+  });
+});
+
+describe("bounded production-worker observation", () => {
+  it("times out a missed SQL observation with its diagnostic and disconnects the worker", async () => {
+    let disconnected = false;
+    const client = { $disconnect: async () => { disconnected = true; } } as unknown as PrismaClient;
+    const db = { newClient: () => client } as ThrowawayPostgres;
+    let probes = 0;
+    await expect(withPostgresClient(db, async () => {
+      await waitForPostgresCondition("assignment write never reached row lock", async () => {
+        probes += 1;
+        return false;
+      }, { timeoutMs: 40, intervalMs: 10 });
+    })).rejects.toThrow("PostgreSQL observation timed out after 40ms: assignment write never reached row lock");
+    expect(disconnected).toBe(true);
+    expect(probes).toBeGreaterThan(0);
+    expect(probes).toBeLessThanOrEqual(5); // Delay, not a tight loop.
+    const stoppedAt = probes;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(probes).toBe(stoppedAt);
+  });
+
+  it("bounds a probe that never settles and aborts all observers", async () => {
+    const controller = new AbortController();
+    const waiters = [1, 2].map(() => waitForPostgresCondition("released lock", async () => false,
+      { timeoutMs: 1_000, signal: controller.signal }));
+    controller.abort();
+    const results = await Promise.allSettled(waiters);
+    expect(results).toEqual([
+      { status: "rejected", reason: new Error("PostgreSQL observation aborted: released lock") },
+      { status: "rejected", reason: new Error("PostgreSQL observation aborted: released lock") },
+    ]);
+    await expect(waitForPostgresCondition("stuck probe", () => new Promise(() => undefined),
+      { timeoutMs: 20 })).rejects.toThrow("PostgreSQL observation timed out after 20ms: stuck probe");
+  });
+
+  it("disconnects each action immediately on success or failure", async () => {
+    const events: string[] = [];
+    let id = 0;
+    const db = { newClient: () => {
+      const worker = ++id;
+      return { $disconnect: async () => { events.push(`disconnect ${worker}`); } };
+    } } as unknown as ThrowawayPostgres;
+    expect(await withPostgresClient(db, async () => "saved")).toBe("saved");
+    expect(events).toEqual(["disconnect 1"]);
+    await expect(withPostgresClient(db, async () => { throw new Error("action failed"); }))
+      .rejects.toThrow("action failed");
+    expect(events).toEqual(["disconnect 1", "disconnect 2"]);
   });
 });
