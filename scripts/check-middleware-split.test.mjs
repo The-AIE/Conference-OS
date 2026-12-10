@@ -4,15 +4,52 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { isGuardSensorFile } from "./agent-quality-sensors-lib.mjs";
-import { evaluateSources } from "./check-middleware-split.mjs";
+import { evaluateSources, normalizeDeclarationText, parseTopLevel } from "./check-middleware-split.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+for (const [name, declaration, binding, beforeHash, currentHash, unsafeHash] of [
+  ["src/lib/middleware/request-id.ts", "nextWithCsp", "requestHeaders",
+    "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
+    "aa6a7bddab8b9c26ebf9a7e8abcea822391de91c053c7de0e41b389dc24a4ecb",
+    "6811f64312079e0aa8d17311cf0c6cf5eb54288de62cd7bd214280f519780b64"],
+  ["src/lib/middleware/custom-domain.ts", "rewriteCustomDomainHost", "h",
+    "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f",
+    "b1b368ad16e3b96b9bcd8a5aa136f06dc6e4a0bcd4b8f3a9ad04063bb66e537a",
+    "aa3d47f2ac18b6fda5e7fb8d35a2c6f7dcded3b9c44993f251d7966b5530bab1"],
+]) {
+  test(`rejects the superseded request-URL declaration for ${declaration} (#144)`, () => {
+    const before = execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" });
+    const current = readFileSync(path.join(root, name), "utf8");
+    const getDeclaration = source => {
+      const parsed = parseTopLevel(name, source);
+      assert.equal(parsed.ok, true);
+      return parsed.declarations.find(entry => entry.name === declaration).text;
+    };
+    const hash = source => createHash("sha256").update(normalizeDeclarationText(source)).digest("hex");
+    const baseDeclaration = getDeclaration(before);
+    const currentDeclaration = getDeclaration(current);
+    // Reconstruct the exact predecessor from origin/main, without reading another git object.
+    const unsafeDeclaration = baseDeclaration.replace(
+      `${binding}.set(CSP_NONCE_HEADER, nonce);`,
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);\n${binding}.set(CSP_NONCE_HEADER, nonce);`,
+    );
+    assert.equal(hash(baseDeclaration), beforeHash);
+    assert.equal(hash(currentDeclaration), currentHash);
+    assert.equal(hash(unsafeDeclaration), unsafeHash);
+    assert.equal(evaluateSources(before, [{ name, source: current }]).status, "ok");
+    const mutated = current.replace(currentDeclaration, unsafeDeclaration);
+    assert.notEqual(mutated, current);
+    assert.equal(evaluateSources(before, [{ name, source: mutated }]).status, "mismatch");
+  });
+}
 
 test("only the exact OAuth pathname additions to both CSP declarations are accepted (#518)", () => {
   // Literal pre-change declarations keep the test valid after #518 merges.

@@ -64,8 +64,10 @@ rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
 New or changed URLs must use public, credential-free HTTPS hosts allowed by the
 site’s image policy. Logos copied from this install or the current public serving
 origin become portable paths when the effective origin and port match. A stored
-custom domain alone does not qualify. Current custom-domain URLs whose paths
-would be mapped under `/events/<slug>` stay absolute to preserve their destination.
+custom domain alone does not qualify. URLs and submitted site paths that would
+be mapped under `/events/<slug>` on a custom domain stay absolute to preserve
+their destination. Static extension exclusions are case-sensitive: `Logo.svg`
+can stay portable, while `Logo.SVG` and `Logo.SvG` retain their serving origin.
 Other external `/org-marks/` URLs must pass the image policy and remain absolute.
 The saved site path can be edited (including its query string) or reused in Add.
 After saving, the row shows the normalized values and Save becomes disabled

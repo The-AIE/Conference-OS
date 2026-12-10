@@ -40,7 +40,7 @@ const original = { id: 'org-1', name: 'Before', logoUrl: 'https://legacy.example
 const accepted: Array<[string | null, string | null]> = [
   [null, null], ['', null], ['  \n ', null],
   [' /org-marks/acme.svg?theme=dark#mark ', '/org-marks/acme.svg?theme=dark#mark'],
-  ['/org-marks/ACME.SVG', '/org-marks/ACME.SVG'],
+  ['/org-marks/ACME.SVG', 'https://event.example.org/org-marks/ACME.SVG'],
   ['/uploads/logo.png', '/uploads/logo.png'],
   ['/ORG-MARKS/acme.svg', '/ORG-MARKS/acme.svg'],
   ['/org-marks/.svg', '/org-marks/.svg'],

@@ -13,8 +13,48 @@ import { nextWithCsp } from '@/lib/middleware/request-id';
 import { rewriteCustomDomainHost } from '@/lib/middleware/custom-domain';
 vi.mock('@/lib/middleware/event-access', () => ({ resolveEventAccessReference: async () => 'conference', enforceEventAccess: async () => null }));
 import { NextRequest } from 'next/server';
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
+import { config } from '@/middleware';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+it.each([
+  ['/org-marks/Logo.SVG', true],
+  ['/org-marks/Logo.SvG', true],
+  ['/org-marks/Logo.PNG?theme=dark#mark', true],
+  ['/org-marks/Logo.svg?theme=dark#mark', false],
+  ['/org-marks/Logo.png', false],
+  ['/org-marks/Logo.svg/extra', false],
+  ['/org-marks/Logo.svgJSON', false],
+  ['/org-marks/Logo.json', true],
+  ['/org-marks/Logo.SVG?download=.svg', true],
+  ['/events/other/Logo.svg', true],
+  ['/brand/dynamic', true],
+] as const)('preserves actual custom-domain routing for typed URLs and paths: %s', async (pathname, rewrites) => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  const currentOrigin = 'https://event.example.org';
+  const original = currentOrigin + pathname;
+  const matches = unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: original });
+  expect(matches).toBe(rewrites);
+  const route = async (url: string) => {
+    if (!unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })) return new URL(url).pathname;
+    const response = await rewriteCustomDomainHost(new NextRequest(url, { headers: { host: new URL(url).host } }));
+    return new URL(response?.headers.get('x-middleware-rewrite') ?? url).pathname;
+  };
+  expect(await route(original)).toBe((rewrites ? '/events/conference' : '') + new URL(original).pathname);
+  for (const input of [original, pathname]) {
+    const saved = normalizeAttendeeOrgLogo(input, { installOrigin: 'https://install.example.org', currentOrigin });
+    expect(saved).toBe(rewrites ? original : pathname);
+    expect(await route(new URL(saved!, currentOrigin).href)).toBe(await route(original));
+    if (saved!.startsWith('/')) expect(await route(new URL(saved!, currentOrigin).href)).toBe(new URL(original).pathname);
+  }
+});
+it.each(['https://install.example.org', 'https://preview-144.vercel.app'])('retains nonportable install and preview origins: %s', currentOrigin => {
+  for (const pathname of ['/org-marks/Logo.SVG', '/org-marks/Logo.SvG', '/brand/dynamic']) {
+    for (const input of [pathname, currentOrigin + pathname]) {
+      expect(normalizeAttendeeOrgLogo(input, { installOrigin: 'https://install.example.org', currentOrigin })).toBe(currentOrigin + pathname);
+    }
+  }
+});
 it('keeps the Edge security-header import graph free of generic URL validation and zod', () => {
   const seen = new Set<string>();
   function visit(file: string) {
