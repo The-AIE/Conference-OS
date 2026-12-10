@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { afterEach, expect, it, vi } from 'vitest';
+import { normalizeAttendeeOrgLogo } from '@/lib/attendee-org-logo';
 import * as trackers from '@/lib/tracker-hosts';
 import { buildContentSecurityPolicy } from '@/lib/security-headers';
 import { nextWithCsp } from '@/lib/middleware/request-id';
@@ -51,4 +52,64 @@ it('forwards the original serving origin on custom-domain rewrites', async () =>
   }));
   expect(response?.headers.get('x-middleware-request-x-csp-request-origin')).toBe('https://conference.example.org');
   expect(response?.headers.get('x-middleware-rewrite')).toBe('https://conference.example.org/events/conference/cfp');
+});
+
+it.each(['', ':443', ':8443'])('uses the public reverse-proxy origin with effective port %s', port => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  const response = nextWithCsp(new NextRequest('http://localhost:3000/organizer', { headers: {
+    host: 'localhost:3000', 'x-forwarded-host': `www.example.org${port}`, 'x-forwarded-proto': 'https',
+    'x-csp-request-origin': 'https://spoof.example.org',
+  } }));
+  const currentOrigin = response.headers.get('x-middleware-request-x-csp-request-origin')!;
+  expect(currentOrigin).toBe(`https://www.example.org${port === ':443' ? '' : port}`);
+  expect(normalizeAttendeeOrgLogo(currentOrigin + '/brand/logo.png', { installOrigin: 'https://example.org', currentOrigin })).toBe('/brand/logo.png');
+});
+it.each(['evil.example.org/path', 'user@evil.example.org', 'one.example.org,two.example.org', 'evil.example.org:bad', 'evil.example.org\\path'])('fails closed on malformed public authority %s', host => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  const response = nextWithCsp(new NextRequest('http://localhost:3000/organizer', { headers: {
+    'x-forwarded-host': host, 'x-forwarded-proto': 'https', 'x-csp-request-origin': 'https://spoof.example.org',
+  } }));
+  expect(response.headers.get('x-middleware-request-x-csp-request-origin')).toBe('');
+});
+it('ignores untrusted forwarded metadata and overwrites client origin metadata', () => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  const response = nextWithCsp(new NextRequest('https://install.example.org/organizer', { headers: {
+    host: 'install.example.org', 'x-forwarded-host': 'spoof.example.org', 'x-forwarded-proto': 'http',
+    'x-csp-request-origin': 'https://spoof.example.org',
+  } }));
+  expect(response.headers.get('x-middleware-request-x-csp-request-origin')).toBe('https://install.example.org');
+});
+
+it.each(['https,http', 'ftp', 'HTTPS', ''])('rejects malformed trusted protocols: %s', protocol => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  const response = nextWithCsp(new NextRequest('http://localhost:3000/organizer', { headers: { 'x-forwarded-host': 'www.example.org', 'x-forwarded-proto': protocol } }));
+  expect(response.headers.get('x-middleware-request-x-csp-request-origin')).toBe('');
+});
+it('shares public host resolution and path mapping with custom-domain rewrites', async () => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  const response = await rewriteCustomDomainHost(new NextRequest('http://localhost:3000/brand/dynamic', { headers: {
+    host: 'localhost:3000', 'x-forwarded-host': 'conference.example.org:8443', 'x-forwarded-proto': 'https',
+    'x-csp-request-origin': 'https://spoof.example.org',
+  } }));
+  expect(response?.headers.get('x-middleware-request-x-csp-request-origin')).toBe('https://conference.example.org:8443');
+  expect(response?.headers.get('x-middleware-rewrite')).toBe('http://localhost:3000/events/conference/brand/dynamic');
+});
+
+it('preserves custom-domain middleware mapping before and after saving a mapped image URL', async () => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  const original = 'https://event.example.org/events/other/logo.png';
+  const saved = normalizeAttendeeOrgLogo(original, {
+    installOrigin: 'https://install.example.org', currentOrigin: 'https://event.example.org',
+  });
+  const mapped = async (url: string) => (await rewriteCustomDomainHost(new NextRequest(url, {
+    headers: { host: 'event.example.org' },
+  })))?.headers.get('x-middleware-rewrite');
+  expect(saved).toBe(original);
+  expect(await mapped(original)).toBe('https://event.example.org/events/conference/events/other/logo.png');
+  expect(await mapped(saved!)).toBe(await mapped(original));
+});
+it.each([':80', ':8080'])('retains direct public HTTP effective port %s', port => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  const response = nextWithCsp(new NextRequest('http://localhost:3000/organizer', { headers: { host: `www.example.org${port}` } }));
+  expect(response.headers.get('x-middleware-request-x-csp-request-origin')).toBe(`http://www.example.org${port === ':80' ? '' : port}`);
 });

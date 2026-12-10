@@ -7,6 +7,7 @@
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { appError, isAppError, type PublicErrorBody } from "@/lib/errors";
 import { HttpUrlValidationError } from "@/lib/url-validation";
 import { normalizeAttendeeOrgLogo } from "@/lib/attendee-org-logo";
 import { headers } from "next/headers";
@@ -27,23 +28,15 @@ function revalidateEventPublicSurfaces(slug: string) {
   revalidatePath(`/events/${slug}`);
 }
 
-export async function createAttendeeOrganization(
-  eventId: string,
-  data: { name: string; logoUrl: string | null }
-): Promise<AttendeeOrganizationDto> {
-  await requireEventPermission("event:manage", { eventId });
-  return createAuthorizedOrganization(eventId, data);
-}
-
 async function createAuthorizedOrganization(
   eventId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true, customDomain: true },
+    select: { id: true, slug: true },
   });
-  if (!event) throw new Error('Event not found');
+  if (!event) throw appError('ERR_API_002');
 
   const name = data.name?.trim() ?? '';
   if (!name) throw new OrganizationNameError('Organization name is required.');
@@ -52,7 +45,6 @@ async function createAuthorizedOrganization(
   const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
     installOrigin: resolvePublicAppOrigin(),
     currentOrigin: (await headers()).get(CSP_REQUEST_ORIGIN_HEADER) ?? undefined,
-    customDomain: event.customDomain,
   });
 
   const maxOrder = await prisma.eventAttendeeOrganization.aggregate({
@@ -79,15 +71,6 @@ async function createAuthorizedOrganization(
   };
 }
 
-export async function updateAttendeeOrganization(
-  eventId: string,
-  orgId: string,
-  data: { name: string; logoUrl?: string | null }
-): Promise<AttendeeOrganizationDto> {
-  await requireEventPermission("event:manage", { eventId });
-  return updateAuthorizedOrganization(eventId, orgId, data);
-}
-
 async function updateAuthorizedOrganization(
   eventId: string,
   orgId: string,
@@ -95,14 +78,14 @@ async function updateAuthorizedOrganization(
 ): Promise<AttendeeOrganizationDto> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true, customDomain: true },
+    select: { id: true, slug: true },
   });
-  if (!event) throw new Error('Event not found');
+  if (!event) throw appError('ERR_API_002');
 
   const existing = await prisma.eventAttendeeOrganization.findFirst({
     where: { id: orgId, eventId: event.id },
   });
-  if (!existing) throw new Error('Organization not found.');
+  if (!existing) throw appError('ERR_API_002');
 
   const name = data.name?.trim() ?? '';
   if (!name) throw new OrganizationNameError('Organization name is required.');
@@ -111,7 +94,6 @@ async function updateAuthorizedOrganization(
   const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
     installOrigin: resolvePublicAppOrigin(),
     currentOrigin: (await headers()).get(CSP_REQUEST_ORIGIN_HEADER) ?? undefined,
-    customDomain: event.customDomain,
     existingLogoUrl: existing.logoUrl,
   });
 
@@ -131,37 +113,38 @@ async function updateAuthorizedOrganization(
 
 type AttendeeOrganizationFormResult =
   | { success: true; organization: AttendeeOrganizationDto }
-  | { success: false; field: 'name' | 'logo'; error: string };
+  | ({ success: false; field: 'name' | 'logo' } & PublicErrorBody);
 
-// Expected field validation failures must cross the production Server Action
-// boundary as data; Next.js redacts thrown errors. Other failures still throw.
-export async function createAttendeeOrganizationForForm(
+async function organizationResult(save: () => Promise<AttendeeOrganizationDto>): Promise<AttendeeOrganizationFormResult> {
+  try {
+    return { success: true, organization: await save() };
+  } catch (error) {
+    // Only curated field errors may override registry copy; unexpected errors
+    // never expose their message, even to a direct action caller.
+    if (error instanceof HttpUrlValidationError || error instanceof OrganizationNameError) {
+      return { success: false, field: error instanceof HttpUrlValidationError ? 'logo' : 'name',
+        ...appError('ERR_API_001', { message: error.message }).toPublicJSON() };
+    }
+    if (isAppError(error)) throw error;
+    throw appError('ERR_API_004');
+  }
+}
+
+export async function createAttendeeOrganization(
   eventId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationFormResult> {
   await requireEventPermission("event:manage", { eventId });
-  try {
-    return { success: true, organization: await createAuthorizedOrganization(eventId, data) };
-  } catch (error) {
-    if (error instanceof HttpUrlValidationError) return { success: false, field: 'logo', error: error.message };
-    if (error instanceof OrganizationNameError) return { success: false, field: 'name', error: error.message };
-    throw error;
-  }
+  return organizationResult(() => createAuthorizedOrganization(eventId, data));
 }
 
-export async function updateAttendeeOrganizationForForm(
+export async function updateAttendeeOrganization(
   eventId: string,
   orgId: string,
   data: { name: string; logoUrl?: string | null }
 ): Promise<AttendeeOrganizationFormResult> {
   await requireEventPermission("event:manage", { eventId });
-  try {
-    return { success: true, organization: await updateAuthorizedOrganization(eventId, orgId, data) };
-  } catch (error) {
-    if (error instanceof HttpUrlValidationError) return { success: false, field: 'logo', error: error.message };
-    if (error instanceof OrganizationNameError) return { success: false, field: 'name', error: error.message };
-    throw error;
-  }
+  return organizationResult(() => updateAuthorizedOrganization(eventId, orgId, data));
 }
 
 export async function deleteAttendeeOrganization(

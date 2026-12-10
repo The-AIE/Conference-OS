@@ -54,6 +54,8 @@ const APPROVED_DECLARATION_EDITS = new Map([
     },
     // #144: overwrite origin metadata from the serving request URL.
     { before: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82", after: "6811f64312079e0aa8d17311cf0c6cf5eb54288de62cd7bd214280f519780b64" },
+    // #144: derive public origin using the explicit trusted-proxy model.
+    { before: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82", after: "aa6a7bddab8b9c26ebf9a7e8abcea822391de91c053c7de0e41b389dc24a4ecb" },
   ]],
   ["withCspHeader", {
     before: "b6f292575de737aa92ae6a285fc609afaf6062c3ebe09a99079418888e41d44c",
@@ -66,6 +68,8 @@ const APPROVED_DECLARATION_EDITS = new Map([
     { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", },
     // #144: overwrite origin metadata from the serving request URL.
     { before: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", after: "aa3d47f2ac18b6fda5e7fb8d35a2c6f7dcded3b9c44993f251d7966b5530bab1" },
+    // #144: derive public origin using the explicit trusted-proxy model.
+    { before: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", after: "b1b368ad16e3b96b9bcd8a5aa136f06dc6e4a0bcd4b8f3a9ad04063bb66e537a" },
   ]],
 ]);
 

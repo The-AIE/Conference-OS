@@ -3,8 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Exact portable org-mark shape shared by the attendee form and its save boundary. */
-export function isAttendeeOrgMarkPath(value: string): boolean {
-  return /^\/org-marks\/[^/?#\\\s]+\.[sS][vV][gG](?:[?#][^\\\s]*)?$/.test(value) &&
-    !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+/** Root-relative paths whose browser resolution cannot change authority or traverse directories. */
+export function isAttendeeOrgLogoPath(value: string): boolean {
+  if (!/^\/(?!\/)/.test(value) || /[\\\s\u0000-\u001f\u007f-\u009f]/u.test(value)) return false;
+  try {
+    const parsed = new URL(value, 'https://portable.invalid');
+    return parsed.origin === 'https://portable.invalid' && parsed.pathname + parsed.search + parsed.hash === value;
+  } catch { return false; }
 }

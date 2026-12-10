@@ -16,6 +16,7 @@ import {
   isPlatformHost,
   mapCustomDomainPath,
   normalizeHostHeader,
+  publicServingOrigin,
 } from "@/lib/custom-domain-core";
 import { nextWithCsp, resolveRequestId, withCspHeader, withRequestId } from "./request-id";
 
@@ -23,9 +24,11 @@ import { nextWithCsp, resolveRequestId, withCspHeader, withRequestId } from "./r
 async function rewriteCustomDomainHost(
   req: NextRequest,
 ): Promise<NextResponse | null> {
-  const host = normalizeHostHeader(
-    req.headers.get("x-forwarded-host") ?? req.headers.get("host"),
-  );
+  // Routing requires an authority header; a request-URL fallback is metadata only.
+  if (!req.headers.has("host") && !req.headers.has("x-forwarded-host")) return null;
+  const servingOrigin = publicServingOrigin(req);
+  if (!servingOrigin) return withCspHeader(new NextResponse(null, { status: 400 }), req);
+  const host = normalizeHostHeader(new URL(servingOrigin).host);
   if (!host || isPlatformHost(host)) return null;
 
   // Never rewrite API, static, or auth surfaces through the event path.
@@ -65,7 +68,7 @@ async function rewriteCustomDomainHost(
       request: {
         headers: (() => {
           const h = new Headers(req.headers);
-          h.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);
+          h.set(CSP_REQUEST_ORIGIN_HEADER, servingOrigin);
           h.set(CSP_NONCE_HEADER, nonce);
           h.set("Content-Security-Policy", csp);
           h.set("x-event-custom-domain", host);

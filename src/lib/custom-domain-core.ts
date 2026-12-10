@@ -168,3 +168,21 @@ export function customDomainChallengeHostname(domain: string): string {
   }
   return `${CUSTOM_DOMAIN_CHALLENGE_PREFIX}.${normalized}`;
 }
+
+/** Public authority shared by domain routing and CSP metadata. Proxies must overwrite forwarded headers. */
+export function publicServingOrigin(request: { headers: Headers; nextUrl: Pick<URL, 'host' | 'protocol'> }): string | null {
+  const hops = process.env.TRUSTED_PROXY_HOPS?.trim() || '0';
+  const trustedProxy = process.env.VERCEL === '1' || (/^[1-9]\d*$/.test(hops) && Number.isSafeInteger(Number(hops)));
+  const forwardedHost = trustedProxy ? request.headers.get('x-forwarded-host') : null;
+  const host = forwardedHost ?? request.headers.get('host') ?? request.nextUrl.host;
+  const protocol = (trustedProxy ? request.headers.get('x-forwarded-proto') : null) ?? request.nextUrl.protocol.slice(0, -1);
+  if (!host || /[\s,/@?#\\]/.test(host) || !/^(http|https)$/.test(protocol)) return null;
+  // An explicit forwarded authority needs an explicit public protocol too.
+  if (forwardedHost && !request.headers.has('x-forwarded-proto')) return null;
+  try {
+    const url = new URL(`${protocol}://${host}`);
+    if (url.host.toLowerCase() !== host.toLowerCase() &&
+        `${url.hostname}:${protocol === 'https' ? '443' : '80'}`.toLowerCase() !== host.toLowerCase()) return null;
+    return url.origin;
+  } catch { return null; }
+}

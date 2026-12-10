@@ -22,13 +22,31 @@ vi.mock('@/lib/db', () => ({ prisma: {
 vi.mock('@/lib/public-app-url', async (original) => ({
   ...await original<typeof PublicAppUrl>(),
 }));
-import { createAttendeeOrganization, updateAttendeeOrganization, createAttendeeOrganizationForForm, updateAttendeeOrganizationForForm } from '@/app/(admin)/organizer/events/[slug]/settings/actions/attendee-orgs';
+import { createAttendeeOrganization as createAttendeeOrganizationForForm, updateAttendeeOrganization as updateAttendeeOrganizationForForm } from '@/app/(admin)/organizer/events/[slug]/settings/actions/attendee-orgs';
+
+// Preserve the existing DTO/write assertions while exercising the single public pair.
+async function createAttendeeOrganization(...args: Parameters<typeof createAttendeeOrganizationForForm>) {
+  const result = await createAttendeeOrganizationForForm(...args);
+  if (!result.success) throw new Error(result.error);
+  return result.organization;
+}
+async function updateAttendeeOrganization(...args: Parameters<typeof updateAttendeeOrganizationForForm>) {
+  const result = await updateAttendeeOrganizationForForm(...args);
+  if (!result.success) throw new Error(result.error);
+  return result.organization;
+}
 
 const original = { id: 'org-1', name: 'Before', logoUrl: 'https://legacy.example.org/logo.png', displayOrder: 2 };
 const accepted: Array<[string | null, string | null]> = [
   [null, null], ['', null], ['  \n ', null],
   [' /org-marks/acme.svg?theme=dark#mark ', '/org-marks/acme.svg?theme=dark#mark'],
   ['/org-marks/ACME.SVG', '/org-marks/ACME.SVG'],
+  ['/uploads/logo.png', '/uploads/logo.png'],
+  ['/ORG-MARKS/acme.svg', '/ORG-MARKS/acme.svg'],
+  ['/org-marks/.svg', '/org-marks/.svg'],
+  ['/org-marks/sub/acme.svg', '/org-marks/sub/acme.svg'],
+  ['/prefix/org-marks/acme.svg', '/prefix/org-marks/acme.svg'],
+  ['/org-marks/acme.svg/extra', '/org-marks/acme.svg/extra'],
   ['https://install.example.org/logo.png?q=1#x', '/logo.png?q=1#x'],
   ['https://INSTALL.EXAMPLE.ORG:443/logo.png', '/logo.png'],
   ['https://event.example.org/logo.png?q=1#x', '/logo.png?q=1#x'],
@@ -62,8 +80,8 @@ const rejected = [
   'https://images.unsplash.com\\logo.png', 'https://images.unsplash.com/a\nb.png',
   'not a url', 'https:images.unsplash.com/logo.png', 'https:///images.unsplash.com/logo.png',
   'data:image/png;base64,AAAA', 'blob:https://images.unsplash.com/logo',
-  '/uploads/logo.png', '/ORG-MARKS/acme.svg', '/org-marks/.svg', '/org-marks/sub/acme.svg',
-  '/prefix/org-marks/acme.svg', '/org-marks/acme.svg/extra',
+
+
   'https://staging.example.org/org-marks/sub/acme.svg',
   'https://staging.example.org/ORG-MARKS/acme.svg', 'https://install.example.org//other.example.org/logo.png',
   ...['localhost', 'x.localhost', 'x.local', 'x.internal', 'home.arpa', 'x.home.arpa',
@@ -73,7 +91,7 @@ const rejected = [
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.headers.mockResolvedValue(new Headers());
+  mocks.headers.mockResolvedValue(new Headers({ 'x-csp-request-origin': 'https://event.example.org' }));
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://INSTALL.example.org:443/');
   vi.stubEnv('IMAGE_REMOTE_HOSTS', 'remote.example.org,localhost,x.local,x.internal,home.arpa,123.456');
   mocks.event.mockResolvedValue({ id: 'evt-1', slug: 'conference', customDomain: ' HTTPS://Event.Example.Org./path ' });
@@ -97,7 +115,7 @@ for (const mode of ['create', 'update'] as const) {
         ? { data: { eventId: 'evt-1', name: 'After', logoUrl: expected, displayOrder: 3 } }
         : { where: { id: 'org-1' }, data: { name: 'After', logoUrl: expected } });
       expect(mocks.event).toHaveBeenCalledExactlyOnceWith({
-        where: { id: 'evt-1' }, select: { id: true, slug: true, customDomain: true },
+        where: { id: 'evt-1' }, select: { id: true, slug: true },
       });
     });
     it.each(rejected)('rejects %s before every write', async (input) => {
@@ -132,7 +150,8 @@ it.each(['http://localhost/old.png', '/old-relative.png', 'https://install.examp
   await updateAttendeeOrganization('evt-1', 'org-1', { name: 'After', logoUrl });
   expect(mocks.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 'org-1' }, data: { name: 'After' } });
 });
-it('uses only the edited event custom domain', async () => {
+it('does not trust a stored domain without current request evidence', async () => {
+  mocks.headers.mockResolvedValue(new Headers());
   mocks.event.mockResolvedValue({ id: 'evt-1', slug: 'conference', customDomain: null });
   await expect(createAttendeeOrganization('evt-1', { name: 'After', logoUrl: 'https://event.example.org/logo.png' })).rejects.toThrow('event.example.org');
   expect(mocks.create).not.toHaveBeenCalled();
@@ -144,7 +163,7 @@ it.each([
   ['x'.repeat(2049), 'Organization logo URL must be 2,048 characters or fewer.'],
   ['https://images.unsplash.com/a\nb.png', 'Organization logo URL cannot contain whitespace, backslashes or control characters.'],
   ['not a url', 'Organization logo URL cannot contain whitespace, backslashes or control characters.'],
-  ['http://images.unsplash.com/logo.png', 'Organization logo URL must be a valid HTTPS address or an /org-marks/ SVG path.'],
+  ['http://images.unsplash.com/logo.png', 'Organization logo URL must be a valid HTTPS address or a safe site path starting with one slash.'],
   ['https://user@images.unsplash.com/logo.png', 'Organization logo URL cannot contain credentials.'],
   ['https://install.example.org//other.example.org/logo.png', 'Organization logo URL must use a root-relative path with one leading slash.'],
 ])('pins the complete validation message for %s', async (logoUrl, message) => {
@@ -183,7 +202,7 @@ for (const mode of ['create', 'update'] as const) {
     it('returns the exact host error as serializable data without writing', async () => {
       const result = await save('https://staging.example.org/logo.png');
       expect(JSON.parse(JSON.stringify(result))).toEqual({
-        success: false,
+        success: false, code: 'ERR_API_001',
       field: 'logo',
         error: 'Organization logo URL host "staging.example.org" is not allowed by this site’s image policy.',
       });
@@ -200,7 +219,7 @@ for (const mode of ['create', 'update'] as const) {
     });
     it('keeps unexpected failures out of the validation envelope', async () => {
       mocks.event.mockRejectedValueOnce(new Error('Unexpected database failure'));
-      await expect(save('/org-marks/acme.svg')).rejects.toThrow('Unexpected database failure');
+      await expect(save('/org-marks/acme.svg')).rejects.toThrow('Internal server error');
       expect(mocks.create).not.toHaveBeenCalled();
       expect(mocks.update).not.toHaveBeenCalled();
     });
@@ -238,7 +257,7 @@ for (const mode of ['create', 'update'] as const) {
       await expect(createAttendeeOrganization('evt-1', data)).rejects.toThrow('image policy');
     });
     it.each([['', 'Organization name is required.'], ['x'.repeat(201), 'Organization name is too long.']])(`${mode} ${transport} classifies name validation: %s`, async (name, error) => {
-      if (transport === 'form') expect(await save(name)).toEqual({ success: false, field: 'name', error });
+      if (transport === 'form') expect(await save(name)).toEqual({ success: false, field: 'name', code: 'ERR_API_001', error });
       else await expect(save(name)).rejects.toThrow(error);
       expect(mocks.create).not.toHaveBeenCalled();
       expect(mocks.update).not.toHaveBeenCalled();
@@ -248,7 +267,13 @@ for (const mode of ['create', 'update'] as const) {
 
 it('rejects a deleted organization without returning a logo error or writing', async () => {
   mocks.find.mockResolvedValue(null);
-  await expect(updateAttendeeOrganizationForForm('evt-1', 'org-1', { name: 'After', logoUrl: '/org-marks/acme.svg' })).rejects.toThrow('Organization not found.');
+  await expect(updateAttendeeOrganizationForForm('evt-1', 'org-1', { name: 'After', logoUrl: '/org-marks/acme.svg' })).rejects.toThrow('Not found');
   expect(mocks.update).not.toHaveBeenCalled();
   expect(mocks.headers).not.toHaveBeenCalled();
+});
+
+it('exports one create/update endpoint pair with the registry error contract', async () => {
+  const actions = await import('@/app/(admin)/organizer/events/[slug]/settings/actions/attendee-orgs');
+  expect(Object.keys(actions).filter(key => /^(create|update)Attendee/.test(key)).sort()).toEqual(['createAttendeeOrganization', 'updateAttendeeOrganization']);
+  expect(await actions.createAttendeeOrganization('evt-1', { name: '', logoUrl: null })).toEqual({ success: false, field: 'name', code: 'ERR_API_001', error: 'Organization name is required.' });
 });

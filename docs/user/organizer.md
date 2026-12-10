@@ -57,13 +57,17 @@ responsibility.
 
 In event settings, add or edit organizations shown beneath the public event hero.
 Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
-`/org-marks/<filename>.svg` path. Upload MIME and size limits still apply.
+site path starting with one `/`, including `/org-marks/<filename>.svg`. Paths
+with backslashes, whitespace, control characters, or directory traversal are
+rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
 
 New or changed URLs must use public, credential-free HTTPS hosts allowed by the
-site’s image policy. Logos copied from this install, the current serving origin,
-or the edited event’s HTTPS custom domain are saved as portable paths only when
-the effective origin and port match. External `/org-marks/` URLs must pass the
-image policy and remain absolute.
+site’s image policy. Logos copied from this install or the current public serving
+origin become portable paths when the effective origin and port match. A stored
+custom domain alone does not qualify. Current custom-domain URLs whose paths
+would be mapped under `/events/<slug>` stay absolute to preserve their destination.
+Other external `/org-marks/` URLs must pass the image policy and remain absolute.
+The saved site path can be edited (including its query string) or reused in Add.
 After saving, the row shows the normalized values and Save becomes disabled
 until another edit. Other allowed external URLs stay absolute, including URLs
 whose path starts with two slashes. Portable paths cannot start with two slashes.

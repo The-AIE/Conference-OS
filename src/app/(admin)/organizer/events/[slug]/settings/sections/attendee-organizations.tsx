@@ -8,14 +8,14 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { urlFieldError } from '@/lib/url-field-guard';
-import { isAttendeeOrgMarkPath } from '@/lib/attendee-org-logo-path';
+import { isAttendeeOrgLogoPath } from '@/lib/attendee-org-logo-path';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { HostedImageField } from '@/components/hosted-image-field';
 import {
-  createAttendeeOrganizationForForm,
+  createAttendeeOrganization,
   deleteAttendeeOrganization,
   reorderAttendeeOrganizations,
-  updateAttendeeOrganizationForForm,
+  updateAttendeeOrganization,
   type AttendeeOrganizationDto,
 } from '../actions';
 // Reuse ConfirmDialog before permanently removing an attendee organization because the delete has
@@ -27,7 +27,7 @@ interface AttendeeOrganizationsSectionProps {
   initialOrgs: AttendeeOrganizationDto[];
 }
 
-const LOGO_HINT = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing /org-marks/<filename>.svg path. SVG uploads are not accepted.';
+const LOGO_HINT = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing site path starting with one / (including /org-marks/<filename>.svg). SVG uploads are not accepted.';
 
 /**
  * Manage public hero logos through the shared hosted-image upload or HTTPS URL field, validating
@@ -91,7 +91,7 @@ export default function AttendeeOrganizationsSection({
     // Validate the organization logo URL before invoking the server action.
     const logoError = urlFieldError(newLogoUrl, {
       label: 'Organization logo URL',
-      allowSiteRelativePath: isAttendeeOrgMarkPath(newLogoUrl.trim()),
+      allowSiteRelativePath: isAttendeeOrgLogoPath(newLogoUrl.trim()),
     });
     if (logoError) {
       setNewLogoError(logoError);
@@ -100,7 +100,7 @@ export default function AttendeeOrganizationsSection({
     }
     setIsBusy(true);
     try {
-      const result = await createAttendeeOrganizationForForm(eventId, {
+      const result = await createAttendeeOrganization(eventId, {
         name,
         logoUrl: newLogoUrl,
       });
@@ -132,7 +132,7 @@ export default function AttendeeOrganizationsSection({
     setStatuses((prev) => ({ ...prev, [org.id]: null }));
     const logoError = patch.logoUrl.trim() === org.logoUrl ? undefined : urlFieldError(patch.logoUrl, {
       label: 'Organization logo URL',
-      allowSiteRelativePath: isAttendeeOrgMarkPath(patch.logoUrl.trim()),
+      allowSiteRelativePath: isAttendeeOrgLogoPath(patch.logoUrl.trim()),
     });
     if (logoError) {
       setLogoErrors((prev) => ({ ...prev, [org.id]: logoError }));
@@ -141,7 +141,7 @@ export default function AttendeeOrganizationsSection({
     }
     setIsBusy(true);
     try {
-      const result = await updateAttendeeOrganizationForForm(eventId, org.id, {
+      const result = await updateAttendeeOrganization(eventId, org.id, {
         name: patch.name,
         logoUrl: patch.logoUrl,
       });

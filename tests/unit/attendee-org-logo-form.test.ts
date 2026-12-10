@@ -9,7 +9,7 @@ import { render, screen } from '../helpers/component-render';
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn() }));
 vi.mock('@/app/(admin)/organizer/events/[slug]/settings/actions', () => ({
-  createAttendeeOrganizationForForm: mocks.create, updateAttendeeOrganizationForForm: mocks.update,
+  createAttendeeOrganization: mocks.create, updateAttendeeOrganization: mocks.update,
   deleteAttendeeOrganization: vi.fn(), reorderAttendeeOrganizations: vi.fn(),
 }));
 vi.mock('@/lib/uploadthing', () => ({ UploadButton: () => null }));
@@ -51,7 +51,7 @@ it('keeps update errors separate from the add field and other edit rows', async 
   expect((screen.getByLabelText('Logo for One') as HTMLInputElement).value).toBe('https://staging.example.org/logo.png');
   expect((screen.getAllByRole('button', { name: 'Save' })[0] as HTMLButtonElement).disabled).toBe(false);
 });
-it.each(['/org-marks/new.svg?x=1#mark', '/org-marks/NEW.SVG'])('passes a portable org mark through the client guard: %s', async logoUrl => {
+it.each(['/org-marks/new.svg?x=1#mark', '/org-marks/NEW.SVG', '/uploads/logo.png', '/org-marks/sub/logo.svg', '/org-marks/.svg'])('passes a safe portable logo through the client guard: %s', async logoUrl => {
   mocks.create.mockResolvedValue({ success: true, organization: { id: 'new', name: 'New', logoUrl, displayOrder: 2 } });
   setup(); change('Name', 'New'); change(logoLabel, logoUrl);
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -62,7 +62,7 @@ it.each(['/org-marks/new.svg?x=1#mark', '/org-marks/NEW.SVG'])('passes a portabl
   expect((screen.getByLabelText(logoLabel) as HTMLInputElement).value).toBe('');
   expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
 });
-it.each(['/uploads/logo.png', '//evil.example/logo.svg', '/\\evil.example/logo.svg', '/org-marks/sub/logo.svg', '/org-marks/.svg'])('rejects other relative inputs before calling an action: %s', async logoUrl => {
+it.each(['relative/logo.png', '//evil.example/logo.svg', '/\\evil.example/logo.svg', '/a/../logo.svg', '/org-marks/%2e%2e/logo.svg'])('rejects other relative inputs before calling an action: %s', async logoUrl => {
   setup(); change('Name', 'New'); change(logoLabel, logoUrl);
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   expect(mocks.create).not.toHaveBeenCalled();
@@ -212,10 +212,27 @@ for (const mode of ['add', 'update'] as const) {
 
 it('explains the upload limits and install-owned SVG path for every organization logo field', () => {
   setup();
-  const hint = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing /org-marks/<filename>.svg path. SVG uploads are not accepted.';
+  const hint = 'Upload a PNG, JPG, or WebP (max 4MB), paste an allowed HTTPS image URL, or use an existing site path starting with one / (including /org-marks/<filename>.svg). SVG uploads are not accepted.';
   for (const label of [logoLabel, 'Logo for One', 'Logo for Two']) {
     const input = screen.getByLabelText(label);
     expect(document.getElementById(`${input.id}-hint`)?.textContent).toBe(hint);
     expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(`${input.id}-hint`);
   }
+});
+
+it('edits and adds the portable raster value returned by a save', async () => {
+  mocks.update.mockResolvedValueOnce({ success: true, organization: { ...initialOrgs[0], logoUrl: '/brand/logo.png' } });
+  setup(); change('Logo for One', 'https://install.example.org/brand/logo.png');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  await waitFor(() => expect((screen.getByLabelText('Logo for One') as HTMLInputElement).value).toBe('/brand/logo.png'));
+  mocks.update.mockResolvedValueOnce({ success: true, organization: { ...initialOrgs[0], logoUrl: '/brand/logo.png?v=2' } });
+  change('Logo for One', '/brand/logo.png?v=2');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith('event-1', 'one', { name: 'One', logoUrl: '/brand/logo.png?v=2' }));
+  await waitFor(() => expect((screen.getAllByRole('button', { name: 'Save' })[0] as HTMLButtonElement).disabled).toBe(true));
+  mocks.create.mockResolvedValueOnce({ success: true, organization: { id: 'new', name: 'New', logoUrl: '/brand/logo.png?v=2', displayOrder: 2 } });
+  change('Name', 'New'); change(logoLabel, '/brand/logo.png?v=2');
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await screen.findByLabelText('Logo for New');
+  expect(mocks.create).toHaveBeenCalledWith('event-1', { name: 'New', logoUrl: '/brand/logo.png?v=2' });
 });

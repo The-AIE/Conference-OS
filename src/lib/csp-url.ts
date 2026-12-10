@@ -48,8 +48,7 @@ export function isAllowedHttpsSrc(
 }
 
 /** Match an already-validated image URL against the policy served at currentOrigin. */
-export function imageSourceAllowsUrl(url: URL, currentOrigin: string, sources: readonly string[]): boolean {
-  return sources.some(source => source === "'self'"
-    ? url.origin === currentOrigin
-    : hostPatternMatches(url, source));
+export function imageSourceAllowsUrl(url: URL, currentOrigin: string, sources: readonly string[]): 'self' | 'host' | false {
+  if (sources.includes("'self'") && url.origin === currentOrigin) return 'self';
+  return sources.some(source => hostPatternMatches(url, source)) ? 'host' : false;
 }

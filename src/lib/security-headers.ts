@@ -678,7 +678,7 @@ function imgSrcSources(trackerImages = trackerCspSources().img): string[] {
 }
 
 /** Match a canonically validated image against the emitted img-src sources. */
-export function imgSrcAllowsUrl(value: URL, currentOrigin: string): boolean {
+export function imgSrcAllowsUrl(value: URL, currentOrigin: string): 'self' | 'host' | false {
   return imageSourceAllowsUrl(value, currentOrigin, imgSrcSources());
 }
 

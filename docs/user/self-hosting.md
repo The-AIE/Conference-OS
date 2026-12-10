@@ -10,6 +10,18 @@ This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL,
 
 Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exact number of trusted proxies that append the real socket peer, and only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution. Follow the [rate-limiting proxy rule](../runbooks/rate-limiting.md#trusted-client-ip).
 
+For public-origin detection and custom-domain routing, `VERCEL=1` or a positive
+`TRUSTED_PROXY_HOPS` also enables `X-Forwarded-Host` and `X-Forwarded-Proto`.
+Every trusted proxy must preserve the edge's single public host (including any
+non-default port) and `http`/`https` protocol values; the edge must overwrite
+client-supplied values. Header lists and malformed values fail closed. With no
+trusted proxy configured, these forwarded headers are ignored and the request
+Host and protocol are used. For example, a trusted proxy terminating public
+`https://www.example.org` must send these headers even when its upstream uses HTTP:
+`X-Forwarded-Host: www.example.org` and `X-Forwarded-Proto: https`.
+Middleware overwrites CSP origin metadata on every request; organizer input
+cannot supply it. This uses the same isolated-origin trust requirement above.
+
 1. `npm ci`
 
    Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.

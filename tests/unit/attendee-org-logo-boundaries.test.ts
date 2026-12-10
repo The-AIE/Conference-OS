@@ -4,6 +4,7 @@
  */
 import { afterEach, expect, it, vi } from 'vitest';
 import { normalizeAttendeeOrgLogo } from '@/lib/attendee-org-logo';
+import * as validation from '@/lib/url-validation';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
 const context = { installOrigin: 'https://install.example.org', customDomain: 'event.example.org' };
@@ -16,7 +17,7 @@ it('preserves allowed external org-mark URLs and rejects denied ones', () => {
 });
 it.each([
   ['https://install.example.org:443/org-marks/acme.svg', context, '/org-marks/acme.svg'],
-  ['https://event.example.org:443/logo.png?q=1#x', context, '/logo.png?q=1#x'],
+  ['https://event.example.org:443/logo.png?q=1#x', { ...context, currentOrigin: 'https://event.example.org' }, '/logo.png?q=1#x'],
   ['https://install.example.org:8443/org-marks/acme.svg', { ...context, installOrigin: 'https://install.example.org:8443' }, '/org-marks/acme.svg'],
 ])('drops only equivalent origins: %s', (input, ctx, expected) => {
   expect(normalizeAttendeeOrgLogo(input, ctx)).toBe(expected);
@@ -36,9 +37,49 @@ it('does not alias www and apex or weaken local development validation', () => {
     expect(() => normalizeAttendeeOrgLogo(input, local)).toThrow();
   }
 });
-it.each(['https:images.unsplash.com/logo.png', 'https:///images.unsplash.com/logo.png', 'https://images.unsplash.com\\logo.png'])('enforces the image contract in the canonical validator: %s', value => {
-  expect(() => normalizeOptionalHttpUrl(value, { kind: 'image' })).toThrow();
+it.each(['https:images.unsplash.com/logo.png', 'https:///images.unsplash.com/logo.png', 'https://images.unsplash.com\\logo.png'])('repairs shared images and strictly validates attendee images: %s', value => {
+  expect(normalizeOptionalHttpUrl(value, { kind: 'image' })).toBe('https://images.unsplash.com/logo.png');
+  expect(() => normalizeAttendeeOrgLogo(value, context)).toThrow();
 });
 it('enforces canonical raw length before trimming', () => {
   expect(() => normalizeAttendeeOrgLogo(' '.repeat(2048) + 'https://images.unsplash.com/logo.png', context)).toThrow('2,048');
+});
+
+it('does not treat a stored pre-DNS domain as a serving origin', () => {
+  expect(() => normalizeAttendeeOrgLogo('https://event.example.org/logo.png', context)).toThrow('image policy');
+  vi.stubEnv('IMAGE_REMOTE_HOSTS', 'event.example.org');
+  expect(normalizeAttendeeOrgLogo('https://event.example.org/logo.png', context)).toBe('https://event.example.org/logo.png');
+});
+it.each(['https:/images.unsplash.com/x.png', 'https:///images.unsplash.com/x.png', 'https://images.unsplash.com\\x.png'])('keeps WHATWG repair at the shared boundary only: %s', input => {
+  expect(normalizeOptionalHttpUrl(input, { kind: 'image' })).toBe('https://images.unsplash.com/x.png');
+  expect(() => normalizeAttendeeOrgLogo(input, context)).toThrow();
+});
+it.each(['not-a-url', 'example.com/logo.png'])('reports an invalid shared address accurately: %s', input => {
+  expect(() => normalizeOptionalHttpUrl(input, { kind: 'image' })).toThrow('URL must be a valid HTTP(S) address.');
+});
+it('round trips a saved portable raster path through edit and create', () => {
+  const saved = normalizeAttendeeOrgLogo('https://install.example.org/brand/logo.png', context)!;
+  expect(saved).toBe('/brand/logo.png');
+  expect(normalizeAttendeeOrgLogo(saved + '?v=2', { ...context, existingLogoUrl: saved })).toBe('/brand/logo.png?v=2');
+  expect(normalizeAttendeeOrgLogo(saved, context)).toBe(saved);
+});
+
+it('keeps mapped current-domain URLs absolute and static paths portable', () => {
+  const active = { ...context, currentOrigin: 'https://event.example.org' };
+  expect(normalizeAttendeeOrgLogo('https://event.example.org/brand/dynamic', active)).toBe('https://event.example.org/brand/dynamic');
+  expect(normalizeAttendeeOrgLogo('https://event.example.org/brand/logo.png', active)).toBe('/brand/logo.png');
+});
+
+it.each(['address', 'protocol', 'whitespace'] as const)('maps typed validation code %s independently of wording', code => {
+  const spy = vi.spyOn(validation, 'normalizeOptionalHttpUrl').mockImplementationOnce(() => {
+    throw new validation.HttpUrlValidationError('Changed shared wording', code);
+  });
+  try {
+    expect(() => normalizeAttendeeOrgLogo('https://images.unsplash.com/logo.png', context)).toThrow(code === 'whitespace'
+      ? 'Organization logo URL cannot contain whitespace, backslashes or control characters.'
+      : 'Organization logo URL must be a valid HTTPS address or a safe site path starting with one slash.');
+  } finally { spy.mockRestore(); }
+});
+it('preserves current-domain image paths matched by the explicit events middleware route', () => {
+  expect(normalizeAttendeeOrgLogo('https://event.example.org/events/other/logo.png', { ...context, currentOrigin: 'https://event.example.org' })).toBe('https://event.example.org/events/other/logo.png');
 });

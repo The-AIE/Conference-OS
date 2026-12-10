@@ -365,24 +365,29 @@ test("mutation proof recognizes only the exact middleware declaration guard path
   }
 });
 
-test("trusted CSP origin permits only exact request-URL assignments (#144)", () => {
-  for (const [name, binding] of [
-    ["src/lib/middleware/request-id.ts", "requestHeaders"],
-    ["src/lib/middleware/custom-domain.ts", "h"],
+test("trusted CSP origin permits only exact public-origin assignments (#144)", () => {
+  for (const [name, binding, expression] of [
+    ["src/lib/middleware/request-id.ts", "requestHeaders", 'publicServingOrigin(req) ?? ""'],
+    ["src/lib/middleware/custom-domain.ts", "h", "servingOrigin"],
   ]) {
     const after = readFileSync(path.join(root, name), "utf8");
-    const assignment = `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);`;
+    const assignment = `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, ${expression});`;
     assert.equal(after.split(assignment).length, 2, "one unconditional origin overwrite");
-    const before = after.replace(assignment, "");
+    const before = execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" });
     const evaluate = (source, base = before) => evaluateSources(base, [{ name, source }]);
     assert.equal(evaluate(after).status, "ok");
     for (const replacement of [
       `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.headers.get("origin"));`,
       `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.hostname);`,
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);`,
       `if (!${binding}.has(CSP_REQUEST_ORIGIN_HEADER)) ${assignment}`,
-      `${binding}.set(CSP_NONCE_HEADER, req.nextUrl.origin);`,
+      `${binding}.set(CSP_NONCE_HEADER, ${expression});`,
+      "",
     ]) {
-      assert.equal(evaluate(after.replace(assignment, replacement)).status, "mismatch", replacement);
+      assert.equal(evaluate(after.replace(assignment, replacement), after).status, "mismatch", replacement);
+    }
+    if (name.endsWith("custom-domain.ts")) {
+      assert.equal(evaluate(after.replace('const servingOrigin = publicServingOrigin(req);', 'const servingOrigin = req.nextUrl.origin;')).status, "mismatch");
     }
     assert.equal(evaluate(after, before.replace("const nonce = createCspNonce();", 'const nonce = "fixed";')).status, "mismatch", "exact before is required too");
   }

@@ -8,7 +8,7 @@ import { z } from 'zod';
 export const DEFAULT_HTTP_URL_MAX_LENGTH = 2_048;
 
 export class HttpUrlValidationError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code: 'invalid' | 'whitespace' | 'address' | 'protocol' = 'invalid') {
     super(message);
     this.name = 'HttpUrlValidationError';
   }
@@ -83,15 +83,8 @@ export function normalizeOptionalHttpUrl(
   if (!trimmed) return null;
   if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
     throw new HttpUrlValidationError(
-      `${label} cannot contain whitespace or control characters.`
+      `${label} cannot contain whitespace or control characters.`, 'whitespace'
     );
-  }
-
-  if (kind === 'image' && trimmed.includes('\\')) {
-    throw new HttpUrlValidationError(`${label} cannot contain backslashes.`);
-  }
-  if (kind === 'image' && !/^https:\/\/[^/]/i.test(trimmed)) {
-    throw new HttpUrlValidationError(`${label} must use HTTPS.`);
   }
 
   let url: URL;
@@ -99,11 +92,11 @@ export function normalizeOptionalHttpUrl(
     url = new URL(trimmed);
   } catch {
     throw new HttpUrlValidationError(
-      `${label} must be a valid HTTP(S) address.`
+      `${label} must be a valid HTTP(S) address.`, 'address'
     );
   }
   if (kind === 'image' && url.protocol !== 'https:') {
-    throw new HttpUrlValidationError(`${label} must use HTTPS.`);
+    throw new HttpUrlValidationError(`${label} must use HTTPS.`, 'protocol');
   }
   if (
     kind === 'link' &&
@@ -150,7 +143,7 @@ export function normalizeOptionalRtmpUrl(
   if (!trimmed) return null;
   if (/[\s\u0000-\u001f\u007f-\u009f]/u.test(trimmed)) {
     throw new HttpUrlValidationError(
-      `${label} cannot contain whitespace or control characters.`
+      `${label} cannot contain whitespace or control characters.`, 'whitespace'
     );
   }
 

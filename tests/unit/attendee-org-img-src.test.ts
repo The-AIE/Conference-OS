@@ -3,13 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
-import type * as SecurityHeaders from '@/lib/security-headers';
-let matchesImagePolicy: typeof SecurityHeaders.imgSrcAllowsUrl;
+import type * as AttendeeOrgLogo from '@/lib/attendee-org-logo';
+let normalizeLogo: typeof AttendeeOrgLogo.normalizeAttendeeOrgLogo;
 
 function imgSrcAllowsUrl(value: string, origin: string): boolean {
   try {
-    const url = normalizeOptionalHttpUrl(value, { kind: 'image', asUrl: true });
-    return !!url && matchesImagePolicy(url, origin);
+    return !!normalizeLogo(value, { installOrigin: 'https://unused.example.org', currentOrigin: origin });
   } catch { return false; }
 }
 
@@ -20,7 +19,7 @@ beforeEach(async () => {
   vi.stubEnv('IMAGE_REMOTE_HOSTS', 'remote.example.org,x.local,x.internal,home.arpa,123.456');
   vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', `pk_test_${btoa('clerk.example.org$')}`);
   vi.stubEnv('UPLOADTHING_TOKEN', '');
-  matchesImagePolicy = (await import('@/lib/security-headers')).imgSrcAllowsUrl;
+  normalizeLogo = (await import('@/lib/attendee-org-logo')).normalizeAttendeeOrgLogo;
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -87,7 +86,7 @@ it.each([
   let allowed = false;
   try {
     const parsed = normalizeOptionalHttpUrl(url, { kind: 'image', asUrl: true });
-    allowed = !!parsed && imageSourceAllowsUrl(parsed, 'https://install.example.org', [source]);
+    allowed = !!parsed && !!imageSourceAllowsUrl(parsed, 'https://install.example.org', [source]);
   } catch { /* Invalid images fail before CSP matching. */ }
   expect(allowed).toBe(expected);
 });
@@ -103,4 +102,12 @@ it.each([
   ['https://localhost:3111/logo.png', 'https://localhost:3111', false],
 ])('composes validation and literal self matching: %s at %s', (input, origin, expected) => {
   expect(imgSrcAllowsUrl(input, origin)).toBe(expected);
+});
+
+it('uses the self classification on the production normalization path', async () => {
+  const policy = await import('@/lib/security-headers');
+  const spy = vi.spyOn(policy, 'imgSrcAllowsUrl');
+  expect(normalizeLogo('https://serving.example.org/logo.png', { installOrigin: 'https://install.example.org', currentOrigin: 'https://serving.example.org' })).toBe('/logo.png');
+  expect(spy).toHaveReturnedWith('self');
+  spy.mockRestore();
 });
