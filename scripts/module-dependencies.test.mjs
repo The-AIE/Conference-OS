@@ -35,3 +35,30 @@ test('dependency parsing ignores comments and strings but retains types and dyna
     { value: '@/app/z', kind: 'require', dynamic: false },
   ]);
 });
+
+test('wrapped specifiers preserve dependency values, prefixes and source ranges', () => {
+  const source = 'import((("@/app/" as const) satisfies string)! + name); require(<string>"@/app/example");';
+  const edges = moduleDependencies(source, 'example.ts');
+  assert.deepEqual(edges.map(({ value, dynamic }) => ({ value, dynamic })), [
+    { value: '@/app/', dynamic: true }, { value: '@/app/example', dynamic: false },
+  ]);
+  assert.deepEqual(edges.map(({ start, end }) => source.slice(start, end)), [
+    '(("@/app/" as const) satisfies string)! + name', '<string>"@/app/example"',
+  ]);
+});
+
+for (const extension of ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs']) {
+  test(`loader bindings respect lexical scope in ${extension}`, () => {
+    const edges = moduleDependencies(`
+      import { createRequire as make } from 'node:module';
+      const req = make(import.meta.url);
+      function nested() { (req)('@/app/example'); }
+      function shadow(req, require, make) {
+        req('@/app/fake'); (require).resolve('@/app/fake');
+        make(import.meta.url)('@/app/fake');
+      }
+      (require).resolve('@/lib/example');
+    `, `example.${extension}`);
+    assert.deepEqual(edges.map(({ value }) => value), ['node:module', '@/app/example', '@/lib/example']);
+  });
+}

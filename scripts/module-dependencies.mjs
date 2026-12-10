@@ -28,6 +28,8 @@ export function resolveImport(value, filename) {
   return target && canonicalPath(target);
 }
 function prefix(node) {
+  if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node) || ts.isTypeAssertionExpression(node)) return prefix(node.expression);
   if (ts.isStringLiteralLike(node)) return { value: node.text, dynamic: false };
   if (ts.isTemplateExpression(node)) return { value: node.head.text, dynamic: true };
   if (ts.isParenthesizedExpression(node)) return prefix(node.expression);
@@ -38,11 +40,75 @@ function prefix(node) {
   return null;
 }
 function named(node, name) { return ts.isIdentifier(node) && node.text === name; }
-function requireCall(node) {
-  return named(node, 'require') ||
-    (ts.isPropertyAccessExpression(node) && named(node.expression, 'require') && node.name.text === 'resolve') ||
-    (ts.isCallExpression(node) && (named(node.expression, 'createRequire') ||
-      (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'createRequire')));
+function unparenthesized(node) {
+  return ts.isParenthesizedExpression(node) ? unparenthesized(node.expression) : node;
+}
+function commonJsLoader(file) {
+  let checker;
+  function declarations(node) {
+    // Bind only this source, lazily. TypeScript handles hoisting, catch/loop
+    // scopes and shadowing; no module resolution or filesystem reads are needed.
+    checker ??= ts.createProgram([file.fileName], { noResolve: true, noLib: true, allowJs: true }, {
+      getSourceFile: name => name === file.fileName ? file : undefined,
+      getDefaultLibFileName: () => '', getCurrentDirectory: () => '',
+      getCanonicalFileName: name => name, useCaseSensitiveFileNames: () => true,
+      getNewLine: () => '\n', fileExists: () => false, readFile: () => undefined,
+      writeFile: () => {},
+    }).getTypeChecker();
+    // Erased declarations do not shadow a runtime built-in loader.
+    return (checker.getSymbolAtLocation(node)?.declarations ?? []).filter(declaration =>
+      !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) &&
+      !ts.isTypeOnlyImportDeclaration(declaration));
+  }
+  function builtin(node, name) {
+    return named(node, name) && declarations(node).length === 0;
+  }
+  function moduleName(node) {
+    return node && ts.isStringLiteralLike(node) && ['module', 'node:module'].includes(node.text);
+  }
+  function moduleImport(declaration) {
+    for (let parent = declaration.parent; parent; parent = parent.parent) {
+      if (ts.isImportDeclaration(parent)) return moduleName(parent.moduleSpecifier);
+    }
+    return false;
+  }
+  function moduleObject(node) {
+    node = unparenthesized(node);
+    return (ts.isIdentifier(node) && declarations(node).some(declaration =>
+      (ts.isNamespaceImport(declaration) || ts.isImportClause(declaration)) && moduleImport(declaration))) ||
+      (ts.isCallExpression(node) && builtin(unparenthesized(node.expression), 'require') && moduleName(node.arguments[0]));
+  }
+  function factory(node) {
+    node = unparenthesized(node);
+    if (builtin(node, 'createRequire')) return true;
+    if (ts.isPropertyAccessExpression(node)) return node.name.text === 'createRequire' && moduleObject(node.expression);
+    return ts.isIdentifier(node) && declarations(node).some(declaration => {
+      if (ts.isImportSpecifier(declaration)) {
+        return (declaration.propertyName ?? declaration.name).text === 'createRequire' && moduleImport(declaration);
+      }
+      if (ts.isBindingElement(declaration) && named(declaration.propertyName ?? declaration.name, 'createRequire')) {
+        const binding = declaration.parent;
+        return ts.isObjectBindingPattern(binding) && ts.isVariableDeclaration(binding.parent) &&
+          binding.parent.initializer && moduleObject(binding.parent.initializer);
+      }
+      return false;
+    });
+  }
+  function createdLoader(node) {
+    node = unparenthesized(node);
+    return ts.isCallExpression(node) && factory(node.expression);
+  }
+  function loader(node) {
+    node = unparenthesized(node);
+    return builtin(node, 'require') || createdLoader(node) ||
+      (ts.isIdentifier(node) && declarations(node).some(declaration =>
+        ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) &&
+        declaration.initializer && createdLoader(declaration.initializer)));
+  }
+  return node => {
+    node = unparenthesized(node);
+    return loader(node) || (ts.isPropertyAccessExpression(node) && node.name.text === 'resolve' && loader(node.expression));
+  };
 }
 /**
  * @typedef {{ value: string, dynamic: boolean, kind: string, start: number, end: number }} Dependency
@@ -52,6 +118,7 @@ function requireCall(node) {
  */
 export function moduleDependencies(source, filename) {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
+  const requireCall = commonJsLoader(file);
   const dependencies = [];
   function add(node, kind) {
     if (!node) return;
