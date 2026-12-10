@@ -6,6 +6,7 @@
  */
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
+import { cfpPublicRevalidationPaths } from "@/lib/cfp-public-copy";
 import { revalidatePath } from "next/cache";
 
 export async function updateCfpConfig(
@@ -27,6 +28,7 @@ export async function updateCfpConfig(
     },
   });
 
+  for (const path of cfpPublicRevalidationPaths(updated.slug)) revalidatePath(path);
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return updated;
 }

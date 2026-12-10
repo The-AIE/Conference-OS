@@ -36,14 +36,34 @@ export function formatCfpCloseDate(date: Date): string {
   }).format(date);
 }
 
-export function resolveCfpPublicCopy(input: {
+export type ResolveCfpPublicCopyInput = {
   cfpOpen: boolean;
   cfpCloseDate: Date | string | null | undefined;
   now: Date;
   /** Treat omitted status and end date as neutral when resolving eligibility. */
   status?: string | null;
   endDate?: Date | string | null;
-}): CfpPublicCopy {
+};
+
+export type CfpPublicPresentation =
+  | { featureOff: true }
+  | { featureOff: false; copy: CfpPublicCopy };
+
+export function resolveCfpPublicPresentation(
+  input: { showCfp: boolean } & ResolveCfpPublicCopyInput,
+): CfpPublicPresentation {
+  return input.showCfp
+    ? { featureOff: false, copy: resolveCfpPublicCopy(input) }
+    : { featureOff: true };
+}
+
+/** Internal rewrite destinations also cover custom-domain visits. */
+export function cfpPublicRevalidationPaths(slug: string): string[] {
+  const root = `/events/${slug}`;
+  return [root, `${root}/cfp`, `${root}/speak`, `${root}/speakers`];
+}
+
+export function resolveCfpPublicCopy(input: ResolveCfpPublicCopyInput): CfpPublicCopy {
   const closeDate = normalizeOptionalDate(input.cfpCloseDate);
   const closeLabel = closeDate ? formatCfpCloseDate(closeDate) : null;
   const eligibility = resolveCfpEligibility({
@@ -110,10 +130,6 @@ export function buildCfpInvitationCopy(input: {
 }): CfpInvitationCopy {
   const timeZone = safeTimeZone(input.timezone);
   const closeDate = normalizeOptionalDate(input.cfpCloseDate);
-  const startDate = normalizeOptionalDate(input.startDate);
-  const year = startDate
-    ? new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric' }).format(startDate)
-    : null;
   const collecting = closeDate
     ? `We're collecting speaker submissions through ${throughMonthYear(closeDate, timeZone)}.`
     : "We're collecting speaker submissions now.";
@@ -124,9 +140,7 @@ export function buildCfpInvitationCopy(input: {
   return {
     heading: 'Call for proposals is open',
     body: `We want the best and brightest speakers for ${input.eventName}. ${collecting}${selections} We expect a large number of submissions this year, so please be patient.`,
-    lineup: year
-      ? `The ${year} speaker lineup will be announced after selections.`
-      : 'The speaker lineup will be announced after selections.',
+    lineup: buildSpeakerLineupCopy(input),
     primaryCta: {
       label: 'Submit a talk',
       href: `/events/${input.eventSlug}/cfp`,
@@ -136,6 +150,20 @@ export function buildCfpInvitationCopy(input: {
       href: '/profile',
     },
   };
+}
+
+/** Existing pending-roster prose, independent of an open-CFP invitation. */
+export function buildSpeakerLineupCopy(input: {
+  startDate?: Date | string | null;
+  timezone?: string | null;
+}): string {
+  const startDate = normalizeOptionalDate(input.startDate);
+  const year = startDate
+    ? new Intl.DateTimeFormat('en-US', { timeZone: safeTimeZone(input.timezone), year: 'numeric' }).format(startDate)
+    : null;
+  return year
+    ? `The ${year} speaker lineup will be announced after selections.`
+    : 'The speaker lineup will be announced after selections.';
 }
 
 function safeTimeZone(timeZone: string | null | undefined): string {

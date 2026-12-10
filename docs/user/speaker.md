@@ -12,6 +12,13 @@ session proposal form._
 
 ## Submit a proposal
 
+The landing CFP section, CFP page, Call for Speakers page, and Speakers page
+share the event's CFP status. Before the call opens, use the speaker interest
+link or form to request a notification. Once the call is closed, or the event
+is cancelled, completed, or ended, these surfaces offer neither a submission
+nor a speaker-interest action. Event types without a CFP show neither action.
+An open call states its closing date when one is configured.
+
 1. Open `/events/<event-slug>/cfp` while the call for proposals is open.
 2. Read the event's themes, formats, levels, deadlines, and any example talks.
 3. Enter accurate speaker information, biography, organization, and public
