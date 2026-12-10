@@ -77,11 +77,6 @@ function id(prefix: string) {
   return `${prefix}-${store.nextId}`;
 }
 
-function matchesEventScope(value: string | null, filter: string | null | { notIn: string[] }) {
-  return filter !== null && typeof filter === 'object'
-    ? value !== null && !filter.notIn.includes(value) : value === filter;
-}
-
 vi.mock('@/lib/crm/enrichment', () => ({
   enrichCrmContactSafe: vi.fn(async () => undefined),
   enrichCrmContact: vi.fn(async () => undefined),
@@ -112,8 +107,6 @@ vi.mock('next/cache', () => ({
 vi.mock('@/lib/db', () => {
   const prismaMock = {
     event: {
-      findMany: vi.fn(async ({ where }: { where: { id: { not: string } } }) =>
-        ['evt-1', 'evt-2'].filter((id) => id !== where.id.not).map((id) => ({ id }))),
         findUnique: vi.fn(async ({ where }: { where: { slug: string } }) => ({
           id: where.slug === 'other-conf' ? 'evt-2' : 'evt-1', slug: where.slug,
         })),
@@ -283,7 +276,7 @@ vi.mock('@/lib/db', () => {
             take,
             select,
           }: {
-          where: { organizationId: string; incomingEventId?: string; OR?: { incomingEventId: string | null | { notIn: string[] } }[]; status: { in: string[] } };
+          where: { organizationId: string; incomingEventId?: string; status: { in: string[] } };
             take: number;
             select: Record<string, boolean>;
           }) =>
@@ -292,7 +285,6 @@ vi.mock('@/lib/db', () => {
                 (row) =>
                   row.organizationId === where.organizationId &&
                   (where.incomingEventId === undefined || row.incomingEventId === where.incomingEventId) &&
-              (!where.OR || where.OR.some((scope) => matchesEventScope(row.incomingEventId, scope.incomingEventId))) &&
                   where.status.in.includes(row.status),
               )
               .slice(0, take)
@@ -312,7 +304,7 @@ vi.mock('@/lib/db', () => {
             where: {
               id?: string;
               organizationId?: string;
-            OR?: { incomingEventId: string | null | { notIn: string[] } }[];
+              incomingEventId?: string;
               organizationId_sourceFingerprint?: {
                 organizationId: string;
                 sourceFingerprint: string;
@@ -321,7 +313,7 @@ vi.mock('@/lib/db', () => {
           }) => {
             if (where.id) return store.collisions.find((c) => c.id === where.id &&
               (where.organizationId === undefined || c.organizationId === where.organizationId) &&
-          (!where.OR || where.OR.some((scope) => matchesEventScope(c.incomingEventId, scope.incomingEventId)))) ?? null;
+              (where.incomingEventId === undefined || c.incomingEventId === where.incomingEventId)) ?? null;
             const key = where.organizationId_sourceFingerprint;
             if (!key) return null;
             return (
@@ -734,6 +726,23 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     } finally { claim.mockRestore(); }
   });
 
+  it('fails closed with a static identifier-free diagnostic when a listed snapshot is invalid', async () => {
+    await seedCsvCollision();
+    const row = { ...store.collisions[0] };
+    Reflect.deleteProperty(row, 'incomingEmail');
+    vi.mocked(prisma.crmContactCollision.findMany).mockResolvedValueOnce([row] as never);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await listCrmContactCollisionsAction('example-conf'))
+        .toEqual({ success: false, error: 'Failed to load collisions' });
+      expect(logged).toHaveBeenCalledTimes(1);
+      const entry = JSON.parse(String(logged.mock.calls[0][0]));
+      expect(Object.keys(entry).sort()).toEqual(['env', 'level', 'message', 'scope', 'service', 'time']);
+      expect(entry.message).toBe('listCrmContactCollisionsAction failed');
+      expect(JSON.stringify(entry)).not.toContain('ada@example.com');
+    } finally { logged.mockRestore(); }
+  });
+
   it('returns and logs only static failure diagnostics for database errors on every review action', async () => {
     await seedCsvCollision();
     const row = store.collisions[0];
@@ -748,30 +757,6 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
       }
       vi.mocked(prisma.crmContactCollision.findMany).mockRejectedValueOnce(new Error(privateMessage));
       expect(await listCrmContactCollisionsAction('example-conf')).toEqual({ success: false, error: 'Failed to load collisions' });
-      expect(logged).toHaveBeenCalledTimes(4);
-      for (const call of logged.mock.calls) {
-        const entry = JSON.parse(String(call[0]));
-        expect(Object.keys(entry).sort()).toEqual(['env', 'level', 'message', 'scope', 'service', 'time']);
-        expect(entry.message).toMatch(/^(accept|reject|skip|list)CrmContactCollisions?Action failed$/);
-      }
-    } finally { logged.mockRestore(); }
-  });
-
-  it('fails closed with static diagnostics when the live-event exclusion query fails', async () => {
-    await seedCsvCollision();
-    const row = store.collisions[0];
-    const fingerprint = crmCollisionSnapshotFingerprint(row);
-    const before = structuredClone(store);
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    try {
-      for (const [name, decide] of decisions) {
-        vi.mocked(prisma.event.findMany).mockRejectedValueOnce(new Error(JSON.stringify({ ...row, fingerprint, provider: 'private-provider-text' })));
-        expect(await decide('example-conf', row.id, fingerprint)).toEqual({ success: false,
-          error: { accept: 'Accept failed', reject: 'Reject failed', skip: 'Skip failed' }[name] });
-      }
-      vi.mocked(prisma.event.findMany).mockRejectedValueOnce(new Error(JSON.stringify(row)));
-      expect(await listCrmContactCollisionsAction('example-conf')).toEqual({ success: false, error: 'Failed to load collisions' });
-      expect(store).toEqual(before);
       expect(logged).toHaveBeenCalledTimes(4);
       for (const call of logged.mock.calls) {
         const entry = JSON.parse(String(call[0]));
@@ -863,10 +848,11 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     }
   });
 
-  it('lists the route event plus main-compatible eventless rows with exactly the public payload', async () => {
+  it('lists only the route event with exactly the public payload', async () => {
     await seedCsvCollision();
     store.collisions.push({ ...store.collisions[0], id: 'other-collision', incomingEventId: 'evt-2', incomingSubjectId: 'other-subject' });
     store.collisions.push({ ...store.collisions[0], id: 'unscoped-collision', incomingEventId: null });
+    store.collisions.push({ ...store.collisions[0], id: 'deleted-collision', incomingEventId: 'deleted-event' });
     for (const [slug, expectedId, excludedEvent] of [
       ['example-conf', store.collisions[0].id, 'evt-2'],
       ['other-conf', 'other-collision', 'evt-1'],
@@ -874,7 +860,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
       const listed = await listCrmContactCollisionsAction(slug);
       expect(listed.success).toBe(true);
       if (!listed.success) throw new Error('listing failed');
-      expect(listed.rows.map((row) => row.id)).toEqual([expectedId, 'unscoped-collision']);
+      expect(listed.rows.map((row) => row.id)).toEqual([expectedId]);
       expect(Object.keys(listed.rows[0]).sort()).toEqual([
         'id', 'status', 'source', 'sourceLabel', 'incomingEmail', 'incomingFirstName',
         'incomingLastName', 'incomingCompanyName', 'incomingJobTitle', 'incomingPhone',
@@ -901,6 +887,23 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     }
     expect(await decide('example-conf', 'missing', 'stale'))
       .toEqual({ success: false, error: 'Collision not found' });
+  });
+
+  it.each(decisions)('excludes unassigned and deleted-event rows from %s before freshness or status inspection', async (_name, decide) => {
+    await seedCsvCollision();
+    const row = store.collisions[0];
+    for (const incomingEventId of [null, 'deleted-event']) {
+      row.incomingEventId = incomingEventId;
+      for (const status of ['open', 'skipped', 'accepted', 'rejected']) {
+        row.status = status;
+        for (const token of [crmCollisionSnapshotFingerprint(row), 'stale']) {
+          const before = structuredClone(store);
+          expect(await decide('example-conf', row.id, token))
+            .toEqual({ success: false, error: 'Collision not found' });
+          expect(store).toEqual(before);
+        }
+      }
+    }
   });
 
   it.each(decisions)('refuses cross-organization %s with a current fingerprint and no writes', async (_name, decide) => {
@@ -957,7 +960,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
   ] as const;
   it('requires organization and event scope in every production decision signature', () => {
     for (const [, decide] of serviceDecisions) {
-      expectTypeOf<Parameters<typeof decide>[0]>().toExtend<{ organizationId: string; eventId: string | null }>();
+      expectTypeOf<Parameters<typeof decide>[0]>().toExtend<{ organizationId: string; eventId: string }>();
     }
   });
 
@@ -965,7 +968,7 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
     await seedCsvCollision();
     const row = store.collisions[0];
     for (const scope of [{}, { organizationId: store.orgId }, { eventId: 'evt-1' },
-      { organizationId: store.orgId, eventId: undefined }, { organizationId: store.orgId, eventId: '' },
+      { organizationId: store.orgId, eventId: null }, { organizationId: store.orgId, eventId: undefined }, { organizationId: store.orgId, eventId: '' },
       { organizationId: store.orgId, eventId: 42 }, { organizationId: null, eventId: 'evt-1' }]) {
       const before = structuredClone(store);
       const read = vi.mocked(prisma.crmContactCollision.findUnique).mock.calls.length;
@@ -985,45 +988,6 @@ describe('CSV collision listing fingerprint contract (#471)', () => {
       resolvedByUserId: 'user-1', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
       .toMatchObject({ ok: true });
     expect(prisma.organization.findFirst).not.toHaveBeenCalled();
-  });
-
-  it.each(serviceDecisions)('supports eventless %s in the internal service and preserves main listing access', async (name, decide, status) => {
-    await seedCsvCollision();
-    const row = store.collisions[0];
-    Object.assign(row, { source: 'backfill', sourceLabel: 'sponsor', incomingEventId: null,
-      incomingSubjectKind: 'SPONSOR_CONTACT', incomingSubjectKindKey: null, incomingSubjectId: 'sponsor-fixture' });
-    const before = structuredClone(store);
-    expect(await listCrmContactCollisionsAction('example-conf'))
-      .toMatchObject({ success: true, rows: [{ id: row.id }], truncated: false });
-    expect(await decide({ organizationId: store.orgId, eventId: null, collisionId: row.id, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(row) }))
-      .toMatchObject({ ok: true });
-    expect(row.status).toBe(status);
-    if (name === 'accept') {
-      expect(store.contacts[0]).toMatchObject({ firstName: 'Ada', companyName: 'Difference Engine', phone: '+15550100' });
-      expect(store.links).toMatchObject([{ eventId: null, subjectKind: 'SPONSOR_CONTACT', subjectId: 'sponsor-fixture' }]);
-    } else {
-      expect(store.contacts).toEqual(before.contacts);
-      expect(store.links).toEqual(before.links);
-    }
-  });
-
-  it.each(serviceDecisions)('refuses stale and concurrent eventless %s snapshots without writes', async (_name, decide) => {
-    for (const field of [...snapshotFields, 'organizationId'] as const) {
-      for (const interval of ['after-list', 'after-read']) {
-        resetStore();
-        await seedCsvCollision();
-        const row = store.collisions[0];
-        row.incomingEventId = null;
-        const original = structuredClone(row);
-        const value = row[field];
-        Object.assign(row, { [field]: Array.isArray(value) ? [...value, 'changed'] : `${value ?? ''}changed` });
-        if (interval === 'after-read') vi.mocked(prisma.crmContactCollision.findUnique).mockResolvedValueOnce(original as never);
-        const before = structuredClone(store);
-        expect(await decide({ organizationId: store.orgId, eventId: null, collisionId: row.id, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(original) }))
-          .toMatchObject({ ok: false });
-        expect(store).toEqual(before);
-      }
-    }
   });
 
   it.each(decisions)('guards every snapshot field before and during the atomic %s claim', async (_name, decide) => {

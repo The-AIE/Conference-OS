@@ -7,7 +7,6 @@ import "server-only";
 
 import type { CrmContactCollision, CrmSubjectKind, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { collisionReviewEventScope } from "@/lib/crm/collision-review-scope";
 import { createLogger } from "@/lib/logger";
 import {
   type CrmCollisionSnapshotFingerprintInput,
@@ -633,8 +632,8 @@ type CollisionDecisionInput = {
   expectedSnapshotFingerprint: string;
   /** Trusted server context, resolved only after authorization; never take these from client input. */
   organizationId: string;
-  /** A route event preserves main's eventless/deleted-event review; null selects only eventless rows. */
-  eventId: string | null;
+  /** The authorized route event; unassigned rows have no review surface here. */
+  eventId: string;
 };
 
 /** Resolve scope before inspecting state or freshness, outside any write transaction. */
@@ -643,21 +642,17 @@ async function loadResolvableCollision(input: CollisionDecisionInput): Promise<
 > {
   const { organizationId, eventId } = input;
   if (typeof organizationId !== "string" || !organizationId.trim() ||
-      (eventId !== null && (typeof eventId !== "string" || !eventId.trim()))) {
+      (typeof eventId !== "string" || !eventId.trim())) {
     return { ok: false, error: "Collision not found" };
   }
   const row = await prisma.crmContactCollision.findUnique({
     where: {
       id: input.collisionId,
       organizationId,
-      OR: await collisionReviewEventScope(eventId, prisma),
+      incomingEventId: eventId,
     },
   });
-  // A stale token must not reveal a snapshot reassigned outside the requested event.
-  if (!row || (row.incomingEventId !== null && row.incomingEventId !== eventId &&
-    crmCollisionSnapshotFingerprint(row) !== input.expectedSnapshotFingerprint)) {
-    return { ok: false, error: "Collision not found" };
-  }
+  if (!row) return { ok: false, error: "Collision not found" };
   // Skip is a deferral, not a terminal decision.
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };

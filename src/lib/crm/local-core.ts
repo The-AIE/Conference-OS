@@ -247,7 +247,7 @@ export function projectCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerpri
   ) as CrmCollisionSnapshotFingerprintInput;
 }
 
-/** Exact storage predicates for the atomic claim, without computing an unused digest. */
+/** Exact storage predicates for the atomic claim, derived from the same projection as the token. */
 export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
   const fields = projectCrmCollisionSnapshot(input);
   const where: Prisma.CrmContactCollisionWhereInput = {
@@ -260,9 +260,9 @@ export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprint
 
 /** Opaque, versioned freshness token. Never emit or log the canonical snapshot material. */
 export function crmCollisionSnapshotFingerprint(input: CrmCollisionSnapshotFingerprintInput): string {
-  assertCrmCollisionSnapshot(input);
+  const fields = projectCrmCollisionSnapshot(input);
   const values = CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
-    const value = input[field];
+    const value = fields[field];
     return Array.isArray(value) ? [...new Set(value)].sort() : value;
   });
   return `sha256:${createHash("sha256").update(JSON.stringify(values)).digest("hex")}`;
