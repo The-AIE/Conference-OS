@@ -11,6 +11,8 @@ import test from "node:test";
 import ts from "typescript";
 import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 import {
+  APPROVED_TRACK_ENTRIES,
+  APPROVED_TRACK_EXPORTS,
   BARREL_PATH,
   MODULE_LINE_CAP,
   assessParseDiagnostics,
@@ -64,6 +66,14 @@ const EXPECTED_EXPORTS = [
   "createEvent",
   "createApiKeyTool",
 ];
+const EXPECTED_LIVE_EXPORTS = [...EXPECTED_EXPORTS, ...APPROVED_TRACK_EXPORTS];
+
+function assertFrozenLiveExports(files) {
+  const live = assertBarrelExportsResolve(files);
+  assert.equal(live.ok, true, live.error);
+  assert.deepEqual([...live.names].sort(), [...EXPECTED_LIVE_EXPORTS].sort());
+  assert.equal(new Set(live.names).size, live.names.length);
+}
 
 function gitRunner(args) {
   try {
@@ -586,7 +596,7 @@ test("the frozen export list is the pinned blob and the live barrel", (t) => {
   const files = loadWorkspaceFiles(root);
   const live = assertBarrelExportsResolve(files);
   assert.equal(live.ok, true, live.error);
-  assert.deepEqual([...live.names].sort(), [...EXPECTED_EXPORTS].sort());
+  assert.deepEqual([...live.names].sort(), [...EXPECTED_LIVE_EXPORTS].sort());
   assert.equal(new Set(live.names).size, live.names.length);
 
   const barrel = files.find((file) => file.name === BARREL_PATH);
@@ -629,9 +639,9 @@ test("the barrel keeps no implementation declarations and every module is at mos
     parsed.declarations.map((decl) => decl.name),
     [],
   );
-  assert.equal(parsed.reexports.length, EXPECTED_EXPORTS.length);
-  assert.equal(parsed.exportNames.length, EXPECTED_EXPORTS.length);
-  assert.deepEqual([...parsed.exportNames].sort(), [...EXPECTED_EXPORTS].sort());
+  assert.equal(parsed.reexports.length, EXPECTED_LIVE_EXPORTS.length);
+  assert.equal(parsed.exportNames.length, EXPECTED_LIVE_EXPORTS.length);
+  assert.deepEqual([...parsed.exportNames].sort(), [...EXPECTED_LIVE_EXPORTS].sort());
   const expectedFiles = [
     "cfp.ts",
     "events.ts",
@@ -675,5 +685,108 @@ test("moved declarations preserve every eslint and TypeScript directive verbatim
     assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: plain }]).status, "mismatch", `removed ${directive}`);
     assert.equal(evaluateSources(plain, [{ name: "part.ts", source: guarded }]).status, "mismatch", `added ${directive}`);
     if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
+  }
+});
+
+test("the track allowance is exactly four literal entries and two additive exports", () => {
+  assert.deepEqual(APPROVED_TRACK_ENTRIES, {
+    TRACK_MARKETING_DESCRIPTION_MAX: "src/lib/track-management.ts",
+    readTrackPresentation: "src/lib/track-management.ts",
+    createTrack: "src/lib/mcp-tools/handlers/tracks.ts",
+    MCP_TRACK_WRITE_TOOLS: "src/lib/mcp-tools/handlers/tracks.ts",
+  });
+  assert.deepEqual(APPROVED_TRACK_EXPORTS, ["createTrack", "MCP_TRACK_WRITE_TOOLS"]);
+  assertFrozenLiveExports(loadWorkspaceFiles(root));
+});
+
+test("an arbitrary fifth declaration and every allowance prefix-neighbor fail", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, "ok");
+  for (const name of ["arbitraryFifth", "TRACK_MARKETING_DESCRIPTION_MAX_extra", "readTrackPresentationExtra", "createTrackExtra", "MCP_TRACK_WRITE_TOOLS_EXTRA", "normalizeTrackName", "readCreateTrack"]) {
+    for (const target of ["src/lib/mcp-tools/handlers/tracks.ts", "src/lib/track-management.ts"]) {
+      const mutated = files.map((file) => file.name === target
+        ? { ...file, source: `${file.source}\nfunction ${name}() {}\n` } : file);
+      const result = evaluateSources(base, mutated);
+      assert.equal(result.status, "mismatch", `${target}: ${name}`);
+      assert.ok(result.problems.includes(`mismatch: ${name} is new`));
+    }
+  }
+});
+
+test("a fifth barrel export fails even when it resolves to a pinned declaration", () => {
+  const files = loadWorkspaceFiles(root);
+  assertFrozenLiveExports(files);
+  const mutated = files.map((file) => {
+    if (file.name === BARREL_PATH) return { ...file, source: `${file.source}\nexport { readTrackPatch } from "./handlers/tracks";\n` };
+    if (file.name === "src/lib/mcp-tools/handlers/tracks.ts") return { ...file, source: `${file.source}\nexport { readTrackPatch };\n` };
+    return file;
+  });
+  assert.equal(assertBarrelExportsResolve(mutated).ok, true);
+  assert.throws(() => assertFrozenLiveExports(mutated), assert.AssertionError);
+});
+
+test("unapproved external re-exports and shared prefix-neighbors cannot resolve", () => {
+  const files = loadWorkspaceFiles(root);
+  assertFrozenLiveExports(files);
+  for (const [before, after] of [
+    ['export { TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";', 'export { TRACK_MARKETING_DESCRIPTION_MAX } from "../../unapproved-track-management";'],
+    ['export { TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";', 'export { TRACK_MARKETING_DESCRIPTION_MAX } from "unapproved-package";'],
+  ]) {
+    const mutated = files.map((file) => file.name === "src/lib/mcp-tools/handlers/tracks.ts"
+      ? { ...file, source: file.source.replace(before, after) } : file);
+    assert.notDeepEqual(mutated, files);
+    const result = assertBarrelExportsResolve(mutated);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /cannot resolve/);
+  }
+  for (const name of ["readTrackPresentationExtra", "normalizeTrackName", "readCreateTrack"]) {
+    const mutated = files.map((file) => file.name === BARREL_PATH
+      ? { ...file, source: `${file.source}\nexport { ${name} } from "../track-management";\n` } : file);
+    const result = assertBarrelExportsResolve(mutated);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /does not export/);
+  }
+});
+
+test("removing any of the 44 pinned declarations still fails after the track allowance", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, "ok");
+  for (const { name } of parseTopLevel(BARREL_PATH, base).declarations) {
+    const target = files.find((file) => parseTopLevel(file.name, file.source).declarations.some((decl) => decl.name === name));
+    assert.ok(target, name);
+    const tree = ts.createSourceFile(target.name, target.source, ts.ScriptTarget.Latest, true);
+    const node = tree.statements.find((statement) => {
+      const binding = ts.isVariableStatement(statement) ? statement.declarationList.declarations[0].name : statement.name;
+      return binding && ts.isIdentifier(binding) && binding.text === name;
+    });
+    assert.ok(node, name);
+    const mutated = files.map((file) => file === target ? {
+      ...file, source: file.source.slice(0, node.getFullStart()) + file.source.slice(node.end),
+    } : file);
+    assert.notEqual(evaluateSources(base, mutated).status, "ok", name);
+  }
+});
+
+test("edits to the extracted pinned validator, wrapper, and bounds still fail", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, "ok");
+  for (const [target, before, after] of [
+    ["src/lib/track-management.ts", "= 600", "= 601"],
+    ["src/lib/track-management.ts", "= 999", "= 998"],
+    ["src/lib/track-management.ts", ' = "utf16"', ' = "codePoints"'],
+    ["src/lib/track-management.ts", "value < 0", "value < 1"],
+    ["src/lib/mcp-tools/handlers/tracks.ts", "readTrackPresentation(params)", 'readTrackPresentation(params, "codePoints")'],
+    ["src/lib/mcp-tools/handlers/tracks.ts", "Object.keys(patch).length === 0", "Object.keys(patch).length === 1"],
+  ]) {
+    const mutated = files.map((file) => file.name === target
+      ? { ...file, source: file.source.replace(before, after) } : file);
+    assert.notDeepEqual(mutated, files, before);
+    assert.equal(evaluateSources(base, mutated).status, "mismatch", before);
   }
 });

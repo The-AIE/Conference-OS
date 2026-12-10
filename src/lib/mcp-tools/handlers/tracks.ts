@@ -118,19 +118,19 @@ export async function updateTrack(
 }
 
 
-const CREATE_TRACK_SELECT = { ...TRACK_TOOL_SELECT, description: true } as const;
-
-/** Find by the exact JavaScript normalization, including legacy padded names. */
-async function findNamedTrack(client: Pick<Prisma.TransactionClient, "track">, eventId: string, name: string) {
-  const tracks = await client.track.findMany({ where: { eventId }, select: CREATE_TRACK_SELECT, orderBy: { id: "asc" } });
-  return tracks.find(track => normalizeTrackName(track.name) === normalizeTrackName(name));
-}
-
 export async function createTrack(
   params: Record<string, unknown>,
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
+  const CREATE_TRACK_SELECT = { ...TRACK_TOOL_SELECT, description: true } as const;
+
+  /** Find by the exact JavaScript normalization, including legacy padded names. */
+  async function findNamedTrack(client: Pick<Prisma.TransactionClient, "track">, eventId: string, name: string) {
+    const tracks = await client.track.findMany({ where: { eventId }, select: CREATE_TRACK_SELECT, orderBy: { id: "asc" } });
+    return tracks.find(track => normalizeTrackName(track.name) === normalizeTrackName(name));
+  }
+
   const data = readCreateTrack(params);
   // The router's resolved target is authoritative, never a caller fallback.
   if (!eventId?.trim()) throw new Error("eventId is required");
