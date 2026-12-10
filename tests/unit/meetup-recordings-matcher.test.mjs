@@ -956,6 +956,79 @@ test("RSS and Meetup failures one millisecond before the shared deadline keep th
   }
 });
 
+test("a Meetup response-body failure one millisecond before the deadline stays API unreachable", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(BUDGET_CLOCK_START);
+  let rejectBody;
+  let bodySignal;
+  try {
+    const result = syncRecordings({
+      previous: previousOf([]),
+      syncedAt: "2026-09-25T11:00:00.000Z",
+      budgetMs: 250,
+      fetchImpl: async (url, init) => {
+        if (String(url).includes("videos.xml")) {
+          return response(rss(entry({ id: "aaaaaaaaaaa", title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" })));
+        }
+        bodySignal = init?.signal;
+        return {
+          ...response(""),
+          text: () =>
+            new Promise((_, reject) => {
+              rejectBody = reject;
+            }),
+        };
+      },
+    }).then(
+      () => null,
+      (error) => error
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(249);
+    rejectBody(new Error("controlled body failure"));
+    const error = await result;
+    assert.equal(error?.code, "API_UNREACHABLE");
+    assert.equal(bodySignal?.aborted, false);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+test("the ordinary Meetup request timeout remains API unreachable within the shared budget", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(BUDGET_CLOCK_START);
+  let requestSignal;
+  try {
+    const result = syncRecordings({
+      previous: previousOf([]),
+      syncedAt: "2026-09-25T11:00:00.000Z",
+      fetchImpl: async (url, init) => {
+        if (String(url).includes("videos.xml")) {
+          return response(rss(entry({ id: "aaaaaaaaaaa", title: RSS_VIBE, published: "2026-09-16T17:29:57+00:00" })));
+        }
+        requestSignal = init?.signal;
+        return new Promise((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted", "AbortError")), { once: true });
+        });
+      },
+    }).then(
+      () => null,
+      (error) => error
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(15_000);
+    const error = await result;
+    assert.equal(error?.code, "API_UNREACHABLE");
+    assert.equal(requestSignal?.aborted, true);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
 test("RSS and Meetup clamped requests reject as source budget at and just after the deadline", async () => {
   for (const source of ["rss", "meetup"]) {
     await settleBudgetBoundary({ source, advanceMs: 250 });
