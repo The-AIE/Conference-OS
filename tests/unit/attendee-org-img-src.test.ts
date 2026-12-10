@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
-let matchesImagePolicy: typeof import('@/lib/security-headers').imgSrcAllowsUrl;
+import type * as SecurityHeaders from '@/lib/security-headers';
+let matchesImagePolicy: typeof SecurityHeaders.imgSrcAllowsUrl;
 
 function imgSrcAllowsUrl(value: string, origin: string): boolean {
   try {
