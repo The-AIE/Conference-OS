@@ -14,8 +14,8 @@ are called out as owner decisions below.
 
 1. ConferenceOS has **12 upload-producing completion paths**: nine FileRouter
    `onUploadComplete` callbacks and three server-side upload functions. They can
-   populate or be copied/aliased into **34 durable database columns across 17
-   models (35 JSON/scalar leaf paths)**. Only `ProjectTaskAttachment.fileKey`
+   populate or be copied/aliased into **36 durable database columns across 17
+   models (37 JSON/scalar leaf paths)**. Only `ProjectTaskAttachment.fileKey`
    stores a provider key as a
    first-class column. The MCP audit payload also stores a key in JSON. Most
    families keep only the ordinary HTTPS URL and discard the key.
@@ -185,7 +185,7 @@ that ConferenceOS owns a provider object.
 | `EventPageConfig.heroPosterUrl` | URL | MCP (same schema range; mapping `src/lib/event-image-field-write.ts:146-157`). |
 | `BugReport.screenshotUrl` | URL | Screenshot callback is handed to `submitBugReportAction`, the live durable writer (`prisma/schema.prisma:2973-2992`; `src/app/(admin)/organizer/bug-reports/actions.ts:125-153`). Both anonymous/public routes omit or refuse screenshots and persist null. |
 | `UserProfile.avatarUrl` | URL | Profile avatar (`prisma/schema.prisma:2083-2101`). |
-| `CfpSubmission.photoUrl` | URL | Headshot route and ingestion (`prisma/schema.prisma:1040-1062`). |
+| `CfpSubmission.photoUrl` | URL / managed-URL alias | Headshot route and ingestion (`prisma/schema.prisma:1040-1062`). The speaker action also accepts a pasted URL after only the broad UploadThing-host predicate (`src/app/(public)/speaker/actions.ts:19-21,55-65,83-102`), so a URL copied from another managed family is a live alias until adopted/classified. |
 | `CfpSubmission.slidesUrl` | URL | Ingestion (`prisma/schema.prisma:1049-1062`; target `src/lib/ingest-external-images.ts:74`). |
 | `Organization.logoUrl` | URL | Organization image and ingestion (`prisma/schema.prisma:321-330`). |
 | `Organization.faviconUrl` | URL | Organization image (same schema range). |
@@ -204,15 +204,16 @@ that ConferenceOS owns a provider object.
 | `Session.recordingUrl` | live URL / managed-URL alias | Schedule create/update accepts a normalized, live-checked recording URL and the public virtual-session view embeds it (`prisma/schema.prisma:1269-1305`; `src/app/(admin)/organizer/events/[slug]/schedule/actions.ts:284-313,340-366,477-486,553-569`; `src/app/(public)/events/[eventSlug]/virtual/[sessionId]/virtual-session-client.tsx:123-131`). A URL copied from a task attachment or any managed family remains a live alias until adopted/classified. |
 | `SupportCaseMessage.attachmentsJson[].url` | live URL in JSON | Support attachment pipeline (`prisma/schema.prisma:4426-4455`; type/write `src/lib/support/attachments.ts:18-24,93-100`). |
 | `UnroutedInboundEmail.rawPayload.attachmentsJson[].url` | live URL in JSON | Held support payload may later be promoted (`prisma/schema.prisma:4574-4589`; `src/lib/support/unrouted-inbound.ts:108-115,180-190`). |
-| `DirectoryProfile.photoUrl` | live URL / managed-URL alias | Directory settings accept only the configured UploadThing host, normalize, upsert, and render the value (`prisma/schema.prisma:3196-3219`; `src/app/(public)/events/[eventSlug]/me/directory/actions.ts:52-137`; `src/lib/directory-profile.ts:349-394,480-506,639-681`; `src/app/(public)/events/[eventSlug]/directory/page.tsx:75-112`). It can therefore retain an install-owned object even though its UI accepts a pasted URL rather than an upload capability. |
+| `DirectoryProfile.photoUrl` | live URL / managed-URL alias | Directory settings normalize, upsert, and render the value (`prisma/schema.prisma:3196-3219`; `src/app/(public)/events/[eventSlug]/me/directory/actions.ts:52-137`; `src/lib/directory-profile.ts:349-394,480-506,639-681`; `src/app/(public)/events/[eventSlug]/directory/page.tsx:75-112`). Its predicate is only the broad UploadThing-host check, not configured-app ownership, so it may contain another app's URL or an install-owned URL copied from another family. Either case is unproven until adopted/classified. |
 | `EventTestimonial.avatarUrl` | live URL / managed-URL alias | Organizer create/update accepts an arbitrary normalized image URL and the public testimonial card renders it (`prisma/schema.prisma:2553-2577`; `src/app/(admin)/organizer/reviews/actions.ts:67-122,126-181`; `src/components/testimonial-scroller.tsx:45-60`). A URL copied from a task attachment or another managed family is a live alias and must conservatively block deletion until adopted/classified. |
-| `EventTestimonial.mediaUrl` | live URL / managed-URL alias | The same organizer create/update actions normalize and persist an arbitrary media URL, and public testimonial components render or link it (`prisma/schema.prisma:2549-2577`; `src/app/(admin)/organizer/reviews/actions.ts:83-147,152-167`; `src/components/testimonial-scroller.tsx:45-99`; `src/components/testimonials-section.tsx:37-72`). It may contain a `testimonialVideo`, task-attachment, or other managed URL and must block deletion until adopted/classified. |
+| `EventTestimonial.mediaUrl` | live URL / managed-URL alias | The organizer form and create/update actions accept, normalize, and persist an arbitrary media URL (`prisma/schema.prisma:2549-2577`; `src/app/(admin)/organizer/events/[slug]/settings/sections/reviews.tsx:67-109,220-246`; `src/app/(admin)/organizer/reviews/actions.ts:67-125,133-167`). Event/cross-event loaders map it into public cards, whose scroller/section render or link it (`src/lib/testimonials.ts:11-48,116-188`; `src/components/testimonial-scroller.tsx:38-104`; `src/components/testimonials-section.tsx:30-79`). The separate homepage loader and packet builder also select and publish it when the row is a valid video (`src/lib/homepage-testimonials.ts:32-43,82-100`; `src/lib/homepage-testimonial-packet.ts:38-62,79-101`). It may contain a `testimonialVideo`, task-attachment, or other managed URL and must block deletion until adopted/classified. |
+| `EventTestimonial.captionsUrl` | live URL / managed-URL alias | The homepage query selects it and the packet builder requires it for an approved highlighted video, validates it with the same broad UploadThing-host predicate, and publishes it as `captionsSrc` (`prisma/schema.prisma:2549-2577`; `src/lib/homepage-testimonials.ts:32-43,82-100`; `src/lib/homepage-testimonial-packet.ts:38-62,79-101`). No current production application writer was discovered, but an existing/database-imported value is a live dependency and a pasted canonical managed URL must block deletion until adopted/classified. |
+| `EventTestimonial.mediaPosterUrl` | live URL / managed-URL alias | The same homepage query and packet builder select, validate, and publish this optional video poster (`prisma/schema.prisma:2549-2577`; `src/lib/homepage-testimonials.ts:32-43,82-100`; `src/lib/homepage-testimonial-packet.ts:38-62,79-101`). No current production application writer was discovered, but an existing/database-imported value is a live dependency and a pasted canonical managed URL must block deletion until adopted/classified. |
 
-That is 34 Prisma columns. `AuditLog.diff` contributes two leaf paths, producing
-35 scalar/JSON leaf paths. `EventTestimonial.captionsUrl` and
-`mediaPosterUrl` (`prisma/schema.prisma:2568-2577`) are ordinary manual URL
-fields today with no discovered UploadThing/task-attachment hand-off, so they
-are excluded from the current UploadThing-produced-or-aliased storage total.
+That is 36 Prisma columns. `AuditLog.diff` contributes two leaf paths, producing
+37 scalar/JSON leaf paths. A missing application writer does not make an
+existing live URL safe to ignore: all three testimonial media slots are read by
+public surfaces and are therefore in the alias inventory.
 
 The headshot write graph is broader than ingestion. CFP create and owned
 headshot replacement write `CfpSubmission.photoUrl`
@@ -261,16 +262,20 @@ These are not durable ownership records:
    `src/app/(admin)/organizer/events/[slug]/projects/actions.ts:483-512`,
    `src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts:112-166`).
 4. `isAllowedUploadThingUrl` is only a protocol/hostname allowlist
-   (`src/lib/project-collab-core.ts:156-171`). It is used by the router and URL
-   validators; it does not prove this app owns a key or that the URL is live.
+   (`src/lib/project-collab-core.ts:156-171`). It accepts `utfs.io` and its
+   subdomains, `uploadthing.com` and its subdomains, and every `*.ufs.sh` app
+   host. It is used by router and URL validators; it neither identifies the
+   configured install/app nor proves the install owns a key or that a URL is
+   live.
    Ingestion adds an app-id/key-shape check
    (`src/lib/ingest-external-images.ts:559-599`), but still stores no key.
-5. There is no query spanning the 34 storage columns, no normalized reference
+5. There is no query spanning the 36 storage columns, no normalized reference
    registry, no fence check in any URL writer, and no database constraint that
    couples a stored managed URL to a provider key. The coverage searches above
    find no other key-based reference check.
 6. URL reuse creates aliases outside the originating producer family. In
-   particular, `EventTestimonial.avatarUrl`, `EventTestimonial.mediaUrl`,
+   particular, all four `EventTestimonial` URL slots (`avatarUrl`, `mediaUrl`,
+   `captionsUrl`, and `mediaPosterUrl`), `CfpSubmission.photoUrl`,
    `DirectoryProfile.photoUrl`, and `Session.recordingUrl` can hold and render
    an install-owned URL without its key. Calling such a value “manual” or
    “unmanaged” does not make deletion safe: until its ownership is
@@ -347,8 +352,8 @@ schema decision.
 
 - `id` opaque reservation id; `provider = UPLOADTHING`; `providerKey` unique;
   canonical `url`; app/tenant identity; content metadata; creator/route.
-- `state`: `RESERVED`, `ATTACHED`, `DELETE_FENCED`, `DELETE_IN_FLIGHT`,
-  `DELETE_CONFIRMED`, or `DELETE_UNKNOWN`.
+- `state`: `RESERVED`, `ATTACHED`, `ATTACH_FENCED`, `DELETE_FENCED`,
+  `DELETE_IN_FLIGHT`, `DELETE_CONFIRMED`, or `DELETE_UNKNOWN`.
 - monotonically increasing `generation`; immutable `fencedAt`; optional
   reservation expiry; deletion operation id, claim/lease metadata, attempt
   count, last outcome class, and timestamps.
@@ -370,17 +375,25 @@ must not accept the provider key as client authority.
 
 ### Invariants
 
-1. A managed URL can be written only while its locked `UploadObject` is
-   `RESERVED` or `ATTACHED`, with a valid attach capability/generation.
-2. Every live target/dependency containing a managed URL has exactly one
-   matching `UploadReference` committed atomically with that target. An
-   `ATTACHED` object has at least one reference and may have multiple references
-   only under an approved multi-reference policy. Every reference points to the
-   canonical URL/key row.
-3. `DELETE_FENCED` and later states are irreversible and reject all attaches,
-   including callback replays and stale browser forms.
-4. Provider deletion is never called before the fence transaction commits and
-   proves the reference count is zero.
+1. A new or changed managed URL can be written only while its locked
+   `UploadObject` is `RESERVED` or `ATTACHED`, with a valid attach capability
+   or an authorized server-internal copy transition. An unchanged-value save
+   follows B0 and needs neither a fresh browser capability nor a new reference.
+2. Every newly admitted or authoritatively adopted live target/dependency
+   containing a managed URL has exactly one matching `UploadReference` committed
+   atomically with that target. An `ATTACHED` object has at least one reference
+   and may have multiple references only under an approved accounting policy.
+   Every reference points to the canonical URL/key row. The only interim
+   exception is an unadopted legacy alias: it has no normalized reference yet,
+   forces `ATTACH_FENCED`, and blocks deletion until adoption/classification.
+3. `ATTACH_FENCED` and every delete state reject all browser-capability
+   attaches, including callback replays and stale forms. `ATTACH_FENCED` is not
+   deletion authority: it records zero normalized references plus a live alias
+   blocker. `DELETE_FENCED` and later states are irreversible.
+4. Provider deletion is never called before `DELETE_FENCED` and its operation
+   commit, proving the normalized reference count is zero and no authoritatively
+   known or conservatively classified live alias remains. `ATTACH_FENCED` never
+   authorizes a provider call.
 5. A stale worker can only act on the same immutable provider key and deletion
    operation. A key is never restored or repurposed, so a late provider call
    cannot delete a newly attached object.
@@ -388,10 +401,12 @@ must not accept the provider key as client authority.
    UploadThing URL is accepted only through its reservation; an unknown owned
    URL is rejected or left explicitly unmanaged under an owner-approved legacy
    policy.
-7. A canonical URL found in an unadopted live alias slot, including
-   `EventTestimonial.avatarUrl`, `EventTestimonial.mediaUrl`,
-   `DirectoryProfile.photoUrl`, or `Session.recordingUrl`, blocks fencing and
-   provider deletion. This remains true when the same blob has a normalized
+7. A canonical URL found in an unadopted live alias slot, including any of
+   `EventTestimonial.avatarUrl`, `mediaUrl`, `captionsUrl`, or `mediaPosterUrl`,
+   `CfpSubmission.photoUrl`, `DirectoryProfile.photoUrl`, or
+   `Session.recordingUrl`, blocks `DELETE_FENCED` and provider deletion. The
+   object moves to or remains `ATTACH_FENCED` when it otherwise has zero
+   normalized references. This remains true when the same blob has a normalized
    reference through another field. A point-in-time URL scan alone cannot close
    a race with a writer: provider deletion stays disabled until every such writer
    is reservation-aware or rejects install-owned URLs without a reservation, and
@@ -425,16 +440,33 @@ must not accept the provider key as client authority.
    for another target requires an explicitly allowed multi-reference policy.
 4. On replacement, attach the new object first in A, remove the old reference,
    and clear/change the old product field in the same transaction. If the old
-   object’s reference count reaches zero, set its irreversible fence and
-   increment its generation **and create the generation-bound unique deletion
-   operation/outbox row in A**, exactly as transaction F does. The operation is
-   unique for the old object and new generation; an idempotent replay reuses that
-   operation, while a conflicting identity fails closed. Never defer that
-   zero-reference fence or operation to a later transaction: doing so would leave
-   an old attach capability usable or a committed fence with no work for the
-   worker to claim. Never delete the old blob before the new
-   field/reference/fence/operation commit. The later provider call is not part of
-   transaction A and is never database-atomic.
+   object's normalized reference count reaches zero, invalidate its old attach
+   capability by incrementing its generation in A. Then apply the same alias
+   decision as F: with no live alias blocker, commit `DELETE_FENCED` plus the
+   generation-bound unique deletion operation; with a live alias blocker,
+   commit `ATTACH_FENCED` and no deletion operation. In either case the product
+   replacement and old-target detach commit; A does not abort merely because an
+   alias blocks deletion. An idempotent replay reuses the resulting state and,
+   when present, operation; conflicting identity fails closed. Never leave the
+   old object `ATTACHED` with zero references, never make the old capability
+   usable again, and never delete the old blob before A commits. The later
+   provider call is not part of transaction A and is never database-atomic.
+
+#### B0. Unchanged-value pass-through
+
+1. A full-object save that submits the exact stored managed URL to the exact
+   same target slot is not a new attach. In the writer's transaction, lock/read
+   that slot and its reference, verify the stored value still equals the
+   object's canonical URL and the reference is consistent, then preserve both.
+   It must not demand a fresh browser capability, silently clear the value, or
+   reject the otherwise valid save.
+2. If the submitted URL differs, the stored value/reference is missing or
+   inconsistent, or the target is new, B0 does not apply. Use capability attach,
+   authorized server-side copy, or the legacy fail-closed classification path.
+   `saveOrganization` rewrites all seven media fields on every save
+   (`src/app/(admin)/organizer/organization/actions.ts:34-78`), and profile PUT
+   upserts the entire parsed object (`src/app/api/profile/route.ts:69-87`), so
+   both require this rule before managed-reference enforcement is activated.
 
 #### B1. Authorized server-side reference copy
 
@@ -451,11 +483,13 @@ must not accept the provider key as client authority.
    `UploadReference` atomically; retain the source reference. A source detach or
    fence races through the same locks, so no unreferenced interval is exposed.
    The copy is a second live reference, not new deletion authority.
-4. This transition remains disabled unless the owner approves the applicable
-   multi-reference policy. That prerequisite is not decided by this design. If
-   the policy is absent, fail closed rather than copy a managed URL. Accepted-CFP
-   headshot scheduling and other server-side copy paths must use this transition
-   once approved; ordinary external URLs remain outside managed deletion.
+4. This transition is required for accepted-CFP scheduling, CFP-to-lineup
+   addition, lineup/primary synchronization, ingestion cache reuse, and support
+   hold-to-case promotion. It is also the only permitted managed-object path for
+   any future server-side copy; ordinary external URLs remain outside managed
+   deletion. Which named shared-reference flows and accounting model are
+   approved remains owner-gated, but these existing legitimate shared families
+   cannot be implemented as blanket single-reference.
 
 #### B2. Reject an uploaded file before attachment
 
@@ -483,12 +517,21 @@ must not accept the provider key as client authority.
 3. Before rollout, every URL alias writer must be reservation-aware or reject
    an install-owned URL without a reservation. If authoritative legacy
    classification finds any unadopted live column equal to the canonical URL,
-   treat it as a reference and refuse to fence. Do not use a best-effort scan
-   as the concurrency boundary.
-4. If zero normalized or conservatively classified references remain, set
+   F commits the requested target detach, increments the generation so every
+   old attach capability is unusable, sets `ATTACH_FENCED`, and creates no
+   deletion operation. The blob remains provider-live. Do not use a best-effort
+   scan as the concurrency boundary.
+4. Alias adoption/backfill and a periodic reconciler explicitly re-evaluate
+   each `ATTACH_FENCED` object under the same object/alias-writer locks. If a
+   live alias is adopted, create its typed reference atomically and return the
+   object to `ATTACHED` without restoring any old capability. If every blocker
+   is authoritatively gone, atomically advance to `DELETE_FENCED` and create the
+   unique operation. Ambiguity leaves `ATTACH_FENCED` and alerts; it never
+   authorizes deletion.
+5. If zero normalized or conservatively classified references remain, set
    `DELETE_FENCED`, `fencedAt`, increment `generation`, and
    create a unique deletion operation/outbox row. Commit F.
-5. A domain row cascade is not sufficient by itself. Cascades must either also
+6. A domain row cascade is not sufficient by itself. Cascades must either also
    remove typed references and fence objects transactionally, or deletion code
    must enumerate/lock them before the cascade.
 
@@ -590,66 +633,69 @@ URLs and begin deletion remains HOLD.
 | `eventImage` settings (`Event`, `EventPageConfig`) | Callback must return opaque reservation capability, not merely URL. Settings writes accept capability and attach atomically. MCP uses the same service directly. |
 | Generic `eventImage` logos (`Sponsor`, `EventSponsor`, `EventAttendeeOrganization`) | All four UI families must carry the capability through their distinct actions; direct/pasted external URLs remain ordinary. Shared component alone is insufficient because each domain writer must create its typed reference. |
 | Bug screenshots | The real writer, `submitBugReportAction`, must attach the reservation in the BugReport create transaction. Its UI callers must carry the capability; tests must exercise that action, not either null-only anonymous/public route. Cancelled/abandoned report uploads remain `RESERVED` for owner-approved expiry fencing. |
-| Profile avatar | Profile PUT attaches/replaces under the authenticated owner. Clearing avatar detaches/fences old object only when no other refs remain. |
+| Profile avatar | Profile PUT attaches/replaces under the authenticated owner. Because PUT upserts the full parsed profile, an unchanged avatar uses B0 pass-through. Clearing avatar detaches/fences the old object only when no other references or alias blockers remain. |
 | Directory profile photo | `saveDirectoryProfileAction`/`upsertDirectoryProfile` must create, transfer, or clear the reference with `DirectoryProfile.photoUrl`; until that writer accepts a reservation, it must reject an install-owned URL rather than create an untracked alias. Provider deletion cannot be enabled while either behavior can be bypassed. |
-| Speaker headshot / CFP / session copies | CFP create/replacement, accepted-CFP scheduling, CFP-to-lineup addition, organizer flat/lineup editors, primary-row synchronization, MCP editors, and ingestion must create, transfer, preserve, or clear the corresponding reference in the same transaction as every `CfpSubmission.photoUrl`, `Session.speakerPhoto`, and `SessionSpeaker.imageUrl` write. Replacing the CFP source detaches only that slot; unchanged session copies keep their references. Shared/copy URLs require explicit multi-reference accounting, not duplicated deletion authority. |
+| Speaker headshot / CFP / session copies | CFP create/replacement (including the `updateSubmissionPhoto` pasted-URL path), accepted-CFP scheduling, CFP-to-lineup addition, organizer flat/lineup editors, primary-row synchronization, MCP editors, and ingestion must create, transfer, preserve, or clear the corresponding reference in the same transaction as every `CfpSubmission.photoUrl`, `Session.speakerPhoto`, and `SessionSpeaker.imageUrl` write. Replacing the CFP source detaches only that slot; unchanged session copies keep their references. Shared/copy URLs require explicit multi-reference accounting, not duplicated deletion authority. |
 | Session recording alias | Schedule create/update can save and the public virtual-session view can embed an install-owned URL copied from another family. Until authoritative classification/reference adoption is complete, any `Session.recordingUrl` equal to an object's canonical URL blocks fencing/provider deletion. The writer must ultimately attach/copy through an authorized reservation transition or reject install-owned URLs without one. |
 | AI-agent avatar | Event settings action attaches/replaces. |
-| Organization image/video | Each of seven destination fields is a separate target slot. One returned capability may attach only to the selected field unless the owner approves multi-use. |
+| Organization image/video | Each of seven destination fields is a separate target slot. One returned capability may attach only to the selected field unless the owner approves multi-use. Because `saveOrganization` rewrites all seven fields on every save, each unchanged value uses B0 pass-through. |
 | Testimonial upload route | It currently has no production consumer. Either remove/disable it in a later code unit or make completion create a reservation and require testimonial actions to attach it. Retention for unattached uploads is owner-gated. |
-| Testimonial aliases | `createEventTestimonial` and `updateEventTestimonial` can save a managed URL copied from another family into `avatarUrl` or `mediaUrl`. Until authoritative alias classification plus reference adoption is complete, either field matching an object's canonical URL blocks fencing/provider deletion. The writers must ultimately attach/copy through an authorized reservation transition or reject install-owned URLs without one. |
+| Testimonial aliases | `createEventTestimonial` and `updateEventTestimonial` can save a managed URL copied from another family into `avatarUrl` or `mediaUrl`. The homepage also reads `mediaUrl`, `captionsUrl`, and `mediaPosterUrl`; no current application writer for the latter two was discovered, but existing/imported values remain live. Until authoritative alias classification plus reference adoption is complete, any of the four URL fields matching an object's canonical URL blocks `DELETE_FENCED` and leaves it `ATTACH_FENCED`. Every writer/importer must ultimately attach/copy through an authorized transition or reject install-owned URLs without one. |
 | MCP event image | Reserve immediately after upload; `apply=true` attaches in the field/audit transaction. `apply=false` remains reserved/unattached with an explicit caller-visible expiry policy. Audit key/URL are historical, not blockers to deletion. |
 | External-image ingestion | Preserve the upload key and reservation. Each compare-and-swap URL rewrite must create a reference in the same transaction. Cached one-upload/many-row behavior creates multiple references. Failed CAS leaves a reserved orphan for reconciliation. |
 | Support attachments | Preserve each returned key. Attach one reference per JSON element in both held and case-message payloads; promotion must transfer/create references transactionally. Decide whether held + promoted copies are two live refs. |
+| Data-subject erasure and bulk nulling | The erasure catalog currently nulls `BugReport.screenshotUrl`, `CfpSubmission.photoUrl`, `DirectoryProfile.photoUrl`, `UserProfile.avatarUrl`, `Session.speakerPhoto`, and `SessionSpeaker.imageUrl` (`src/lib/data-subject-rights/coverage-models.ts:131-138,257-267,280-287,351-359`) through the closed `updateMany` dispatcher (`src/lib/data-subject-rights/erasure-adapters.ts:91-150`). Each managed value must detach its reference and enter the F state decision atomically with the protected erasure write. Registration transfer also bulk-clears `Registration.avatarUrl` (`src/app/(public)/events/[eventSlug]/register/transfer/actions.ts:261-289`); if that slot is ever authoritatively managed/adopted, the same detach rule applies. The UploadThing integration must preserve the erasure catalog's ownership, serializable-pass, idempotency, row-count, and post-commit verification contracts; it must not broaden subject selection or weaken a protected erasure guard. Whether erasure completion requires confirmed provider deletion, how a legitimately shared blob is replaced for other subjects, and how an ambiguous provider outcome is reported are schema/product/provider owner decisions, not decided here. Until then, the safe interim result is the value/reference detached, old attaches fenced, provider deletion attempted only after zero references and aliases, and no false claim that an unknown provider outcome completed blob erasure. |
 | Legacy URL-only rows | Mark unmanaged and never delete until owner approves authoritative app ownership/key backfill and conflict policy. Host allowlisting is insufficient. |
 
 ## Dependency-ordered implementation children (all remain HOLD)
 
-Every child starts red and is independently reviewable. No child may enable
-provider deletion until all earlier safety gates it depends on are green. In
-particular, reservation code remains dark until every legacy direct-delete
-caller is unable to bypass the fence. The activation contract must fail closed
-if any producer could expose a D5-managed URL while
-`task-collab-actions.ts:185-192` or another direct provider call remains live.
-Database locking protects ledger transitions; it does not make a provider
-network call atomic and is not used to justify this order.
+Every child starts red and is independently reviewable. The current
+best-effort provider cleanup remains live through D2-D8; those children build
+and test the replacement behind a dark activation gate. D9 is the only live
+cutover, and it may route a family to the outbox only when that family's
+reservations/references or authoritative backfill exist and the worker can
+claim its operations. Thus no intermediate phase strands rejected uploads or
+user-deleted attachments in public storage solely because the new worker is
+disabled. The activation contract fails closed if a managed capability can be
+exposed while a legacy direct-delete path can race it. Database locking protects
+ledger transitions; it does not make a provider network call atomic and is not
+used to justify this order.
 
 1. **475-D2 — owner decisions and additive ledger schema.**
    Red-first acceptance: schema/model tests fail because no immutable
    reservation, state/generation constraint, reference uniqueness, or durable
    deletion operation exists. Owner must choose retention, confirmation,
-   legacy/backfill, multi-reference, support-promotion, and `apply=false`
-   policies. Green: additive migration/model contract encodes irreversible
-   fences and no production path uses it yet.
+   legacy/backfill, named shared-reference accounting, support-promotion, and
+   `apply=false` policies. Green: additive migration/model contract encodes
+   `ATTACH_FENCED`, irreversible deletion fences, and durable operations; no
+   production path uses it yet.
 2. **475-D3 — pure transition service and concurrency tests.**
    Red-first acceptance: tests demonstrate attach-after-fence, replay
    resurrection, detach/attach races, stale generation, stale worker CAS, and
    cascade bypass. Green: transaction service enforces invariants with injected
    transaction clients; no provider call is enabled.
-3. **475-D4 — fenced detach/outbox and legacy-bypass shutdown, provider-disabled.**
-   Red-first acceptance: attachment/task/event/cascade tests prove F commits
+3. **475-D4 — keyed-attachment adoption and dark outbox scaffold.**
+   Red-first acceptance: fixtures for existing `ProjectTaskAttachment.fileKey`
+   rows fail until each can be deterministically represented by an
+   `UploadObject` plus typed reference or is classified ambiguous/unmanaged and
+   blocked from deletion. Attachment/task/event/cascade tests prove F commits
    zero references plus an irreversible operation before a fake provider could
-   run. A replacement contract test proves transaction A atomically commits the
-   new field/reference and old fence/generation-bound unique deletion operation;
-   rollback exposes neither a partial replacement nor a claimable operation, and
-   a fence without its operation fails. An activation-contract test fails
-   whenever a reservation-producing path
-   can be exposed while `task-collab-actions.ts:185-192`, router rejection, MCP
-   rejection, task deletion, event deletion, or any other legacy direct-delete
-   path can still call UploadThing outside the fence. Green: those paths use the
-   transition/outbox service, and both the worker and every managed-object
-   producer activation remain disabled. No test treats a database lock as
-   atomic with the provider call.
-4. **475-D5 — reservation at all 12 producers, behind the D4 gate.**
+   run. Replacement tests cover both old-object outcomes: `DELETE_FENCED` plus
+   operation when no alias exists, and `ATTACH_FENCED` with no operation and an
+   unusable old capability when an alias blocks deletion. Green: the backfill,
+   transition, and outbox paths are testable but not live; all current
+   best-effort cleanup callers remain unchanged and active. No test treats a
+   database lock as atomic with the provider call.
+4. **475-D5 — reservation at all 12 producers, still dark.**
    Red-first acceptance: one test per producer proves an upload cannot return an
    attachable managed URL/capability without a committed reservation and proves
    key/URL mismatch fails. Rejection tests cover all route failure classes and
    prove no provider call occurs until a compatible zero-reference reservation
    is transactionally fenced; replay of an attached key never fences it. A
-   rollout-order test proves no D5 reservation/capability can be exposed unless
-   the D4 legacy-bypass gate is green. Green: all callbacks/direct uploads
-   preserve keys; failed reservation never reaches a domain writer or direct
-   provider cleanup.
+   rollout-order test proves no D5 reservation/capability or rejection-outbox
+   path can be exposed before D9. Green: all callbacks/direct uploads can
+   preserve keys and reserve under the dark gate; production continues using
+   today's best-effort rejection cleanup until the worker-backed D9 cutover.
 5. **475-D6 — scalar domain and alias reference adoption.**
    Red-first acceptance: one test per scalar family proves stale/fenced
    capability rejection and atomic field+reference create/replace/clear. Tests
@@ -663,21 +709,39 @@ network call atomic and is not used to justify this order.
    destination value atomically; it must expose neither an unreferenced interval
    nor a copy when the owner-approved multi-reference policy is absent. The
    source-replacement case must preserve references for unchanged session copies.
+   Red-first tests for accepted-CFP scheduling, CFP-to-lineup addition,
+   lineup/primary synchronization, ingestion cache reuse, and support promotion
+   require the named server-copy transition rather than a browser capability.
+   Full-object save tests prove `saveOrganization` and profile PUT accept an
+   unchanged valid managed value without a fresh capability and preserve its
+   reference; changed or inconsistent values still fail closed.
    A directory-action test proves `DirectoryProfile.photoUrl`
    either creates/transfers/clears its reference or rejects an install-owned URL
    without a reservation. A regression fixture that saves one blob as both a
    task attachment and each of `EventTestimonial.avatarUrl`,
-   `EventTestimonial.mediaUrl`, `DirectoryProfile.photoUrl`, and
+   `EventTestimonial.mediaUrl`, `EventTestimonial.captionsUrl`,
+   `EventTestimonial.mediaPosterUrl`, `CfpSubmission.photoUrl`,
+   `DirectoryProfile.photoUrl`, and
    `Session.recordingUrl` must keep provider deletion blocked until every
    matching alias is authoritatively adopted/classified and detached. Fixtures
    also cover the same blob referenced through more than one of those fields.
+   Erasure acceptance cases cover atomic field/reference detach for
+   `BugReport.screenshotUrl`, `CfpSubmission.photoUrl`,
+   `DirectoryProfile.photoUrl`, `UserProfile.avatarUrl`,
+   `Session.speakerPhoto`, and `SessionSpeaker.imageUrl`; they preserve all
+   existing erasure ownership, row-count, retry/idempotency, and verification
+   assertions and prove no dangling reference can retain the blob indefinitely.
+   A registration-transfer case covers an adopted `Registration.avatarUrl`
+   bulk clear without changing whether that field is eligible for adoption.
    Green: task, event/page, bug, user profile, directory profile,
    CFP/session speaker, agent, organization, sponsor, attendee-organization, and
    testimonial/session-recording alias writers cannot bypass the service for
    managed URLs.
 6. **475-D7 — JSON and batch adoption.**
    Red-first acceptance: support hold/promotion and ingestion CAS tests expose
-   each JSON/row reference, cached multi-reference upload, failure, and rollback.
+   each JSON/row reference, cached multi-reference upload, failure, and rollback;
+   cache reuse and hold-to-case promotion use the authorized server-copy/
+   transfer transition without a browser capability.
    Green: support and ingestion never lose keys and JSON elements have matching
    normalized references.
 7. **475-D8 — retry worker and reconciliation under approved provider policy.**
@@ -686,14 +750,22 @@ network call atomic and is not used to justify this order.
    and late worker. Green: one-key attempts, durable evidence, backoff, alerts,
    and permanent tombstones work without relying on a global DB lock. This child
    is blocked until the owner approves how any provider response can confirm
-   deletion.
+   deletion. Green means the worker is ready to claim operations but no
+   production cleanup caller is routed to the outbox before D9.
 8. **475-D9 — legacy classification/backfill and guarded rollout.**
-   Red-first acceptance: fixtures for every one of the 34 columns prove unknown,
+   Red-first acceptance: fixtures for every one of the 36 columns prove unknown,
    external, other-app, ambiguous, and managed classifications default to no
-   deletion except authoritatively managed rows. Green: reviewed dry-run counts,
-   rollback/disable switch, and reconciliation evidence exist before deletion is
-   enabled. Hosted provider inventory/backfill requires separately authorized
-   access and is not part of D1.
+   deletion except authoritatively managed rows; the alias fixtures include all
+   four testimonial URL fields and the pasted CFP headshot path. Green requires
+   reviewed dry-run counts, keyed-attachment adoption/backfill, reservations and
+   reference writers for every activated family, worker readiness, rollback/
+   disable switch, and reconciliation evidence. Only then does one guarded
+   cutover activate capability exposure and atomically reroute router/MCP
+   rejection plus attachment/task/event deletion from current best-effort calls
+   to the fenced outbox while enabling the worker. If any prerequisite is false,
+   current best-effort cleanup stays active and the new path stays dark. Hosted
+   provider inventory/backfill requires separately authorized access and is not
+   part of D1.
 
 ## Owner-gated decisions blocking implementation
 
@@ -702,8 +774,14 @@ network call atomic and is not used to justify this order.
 2. Define reservation expiry/retention for abandoned browser uploads,
    `testimonialVideo`, MCP `apply=false`, failed ingestion CAS, and failed
    support ingestion.
-3. Decide whether multi-reference is allowed generally or only for named flows,
-   and how support held/promoted payloads count references.
+3. Choose which existing shared-reference flows the ledger supports and how
+   each is accounted: accepted-CFP/session/lineup copies and ingestion's cached
+   one-upload/many-row behavior already require multiple legitimate references,
+   so a blanket single-reference answer is not viable for those families. The
+   remaining product choice is whether other named flows may share an object,
+   whether support held + promoted payloads are one transferred reference or
+   two live references, and whether organization/testimonial capabilities may
+   be reused across target slots.
 4. Obtain a primary provider contract or choose a conservative local policy for
    confirmation, missing keys, retries, and permanent `DELETE_UNKNOWN` rows.
 5. Decide whether soft deletion/recovery is a product requirement. UploadThing's
@@ -716,6 +794,10 @@ network call atomic and is not used to justify this order.
    blob also referenced through an already adopted field.
 7. Define operator alerting, retry limits, tombstone retention, and evidence
    visible in admin/runbooks.
+8. Define the erasure completion contract for shared blobs and ambiguous
+   provider outcomes: whether completion waits for confirmed provider deletion,
+   how remaining legitimate references are replaced if blob deletion is
+   required, and what evidence/status is exposed while deletion is unknown.
 
 Implementation remains **HOLD**. The current code must not broaden cleanup to
 URL-only families, add a global database lock, or infer that a provider blob is
