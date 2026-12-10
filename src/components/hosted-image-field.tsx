@@ -29,6 +29,7 @@ export type HostedImageFieldProps = {
   disabled?: boolean;
   inputClassName?: string;
   hint?: string;
+  error?: string | null;
 };
 
 const DEFAULT_INPUT_CLASS =
@@ -49,13 +50,15 @@ export function HostedImageField({
   disabled = false,
   inputClassName,
   hint,
+  error,
 }: HostedImageFieldProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const describedBy = fieldError ? `${hintId} ${errorId}` : hintId;
+  const displayedError = fieldError ?? error;
+  const describedBy = displayedError ? `${hintId} ${errorId}` : hintId;
   const helpText = hint ?? hostedImageHint(kind);
 
   const applyNext = (next: string) => {
@@ -84,7 +87,7 @@ export function HostedImageField({
           disabled={disabled}
           placeholder={placeholder}
           aria-describedby={describedBy}
-          aria-invalid={fieldError ? true : undefined}
+          aria-invalid={displayedError ? true : undefined}
           onChange={(e) => applyNext(e.target.value)}
           className={inputClassName ?? DEFAULT_INPUT_CLASS}
         />
@@ -156,9 +159,9 @@ export function HostedImageField({
       <p id={hintId} className="text-xs text-gray-500">
         {helpText}
       </p>
-      {fieldError ? (
+      {displayedError ? (
         <p id={errorId} role="alert" className="text-xs text-red-300">
-          {fieldError}
+          {displayedError}
         </p>
       ) : null}
       {previewable ? (

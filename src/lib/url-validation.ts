@@ -20,7 +20,7 @@ export interface HttpUrlValidationOptions {
   kind?: 'link' | 'image';
 }
 
-function normalizePublicHostname(url: URL, label: string) {
+export function normalizePublicHostname(url: URL, label: string) {
   const parsedHostname = url.hostname.toLowerCase();
   const hostname = parsedHostname.endsWith('.')
     ? parsedHostname.slice(0, -1)
@@ -50,7 +50,7 @@ function normalizePublicHostname(url: URL, label: string) {
       `${label} must use a public DNS hostname.`
     );
   }
-  url.hostname = hostname;
+  return hostname;
 }
 
 /**
@@ -105,7 +105,7 @@ export function normalizeOptionalHttpUrl(
   if (url.username || url.password) {
     throw new HttpUrlValidationError(`${label} cannot contain credentials.`);
   }
-  normalizePublicHostname(url, label);
+  url.hostname = normalizePublicHostname(url, label);
 
   const normalized = url.toString();
   if (normalized.length > maxLength) {
@@ -161,7 +161,7 @@ export function normalizeOptionalRtmpUrl(
   if (url.username || url.password) {
     throw new HttpUrlValidationError(`${label} cannot contain credentials.`);
   }
-  normalizePublicHostname(url, label);
+  url.hostname = normalizePublicHostname(url, label);
   const normalized = url.toString();
   if (normalized.length > maxLength) {
     throw new HttpUrlValidationError(

@@ -7,7 +7,9 @@
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
-import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { HttpUrlValidationError } from "@/lib/url-validation";
+import { normalizeAttendeeOrgLogo } from "@/lib/attendee-org-logo";
+import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export type AttendeeOrganizationDto = {
   id: string;
@@ -29,7 +31,7 @@ export async function createAttendeeOrganization(
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, customDomain: true },
   });
   if (!event) throw new Error('Event not found');
 
@@ -37,9 +39,9 @@ export async function createAttendeeOrganization(
   if (!name) throw new Error('Organization name is required.');
   if (name.length > 200) throw new Error('Organization name is too long.');
 
-  const logoUrl = normalizeOptionalHttpUrl(data.logoUrl?.trim() || null, {
-    label: 'Organization logo URL',
-    kind: 'image',
+  const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
+    installOrigin: resolvePublicAppOrigin(),
+    customDomain: event.customDomain,
   });
 
   const maxOrder = await prisma.eventAttendeeOrganization.aggregate({
@@ -69,13 +71,13 @@ export async function createAttendeeOrganization(
 export async function updateAttendeeOrganization(
   eventId: string,
   orgId: string,
-  data: { name: string; logoUrl: string | null }
+  data: { name: string; logoUrl?: string | null }
 ): Promise<AttendeeOrganizationDto> {
   await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, customDomain: true },
   });
   if (!event) throw new Error('Event not found');
 
@@ -88,14 +90,15 @@ export async function updateAttendeeOrganization(
   if (!name) throw new Error('Organization name is required.');
   if (name.length > 200) throw new Error('Organization name is too long.');
 
-  const logoUrl = normalizeOptionalHttpUrl(data.logoUrl?.trim() || null, {
-    label: 'Organization logo URL',
-    kind: 'image',
+  const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
+    installOrigin: resolvePublicAppOrigin(),
+    customDomain: event.customDomain,
+    existingLogoUrl: existing.logoUrl,
   });
 
   const row = await prisma.eventAttendeeOrganization.update({
     where: { id: orgId },
-    data: { name, logoUrl },
+    data: { name, ...(logoUrl === undefined ? {} : { logoUrl }) },
   });
 
   revalidateEventPublicSurfaces(event.slug);
@@ -105,6 +108,39 @@ export async function updateAttendeeOrganization(
     logoUrl: row.logoUrl,
     displayOrder: row.displayOrder,
   };
+}
+
+type AttendeeOrganizationFormResult =
+  | { success: true; organization: AttendeeOrganizationDto }
+  | { success: false; error: string };
+
+// Expected logo validation failures must cross the production Server Action
+// boundary as data; Next.js redacts thrown errors. Other failures still throw.
+export async function createAttendeeOrganizationForForm(
+  eventId: string,
+  data: { name: string; logoUrl: string | null }
+): Promise<AttendeeOrganizationFormResult> {
+  await requireEventPermission("event:manage", { eventId });
+  try {
+    return { success: true, organization: await createAttendeeOrganization(eventId, data) };
+  } catch (error) {
+    if (error instanceof HttpUrlValidationError) return { success: false, error: error.message };
+    throw error;
+  }
+}
+
+export async function updateAttendeeOrganizationForForm(
+  eventId: string,
+  orgId: string,
+  data: { name: string; logoUrl?: string | null }
+): Promise<AttendeeOrganizationFormResult> {
+  await requireEventPermission("event:manage", { eventId });
+  try {
+    return { success: true, organization: await updateAttendeeOrganization(eventId, orgId, data) };
+  } catch (error) {
+    if (error instanceof HttpUrlValidationError) return { success: false, error: error.message };
+    throw error;
+  }
 }
 
 export async function deleteAttendeeOrganization(

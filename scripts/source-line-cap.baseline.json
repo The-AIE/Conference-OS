@@ -312,10 +312,6 @@
     "lines": 1034
   },
   {
-    "path": "src/lib/security-headers.ts",
-    "lines": 624
-  },
-  {
     "path": "src/lib/services/sponsorship.ts",
     "lines": 1413
   },

@@ -8,12 +8,13 @@ import { useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { urlFieldError } from '@/lib/url-field-guard';
+import { isAttendeeOrgMarkPath } from '@/lib/attendee-org-logo-path';
 import { HostedImageField } from '@/components/hosted-image-field';
 import {
-  createAttendeeOrganization,
+  createAttendeeOrganizationForForm,
   deleteAttendeeOrganization,
   reorderAttendeeOrganizations,
-  updateAttendeeOrganization,
+  updateAttendeeOrganizationForForm,
   type AttendeeOrganizationDto,
 } from '../actions';
 // Reuse ConfirmDialog before permanently removing an attendee organization because the delete has
@@ -40,6 +41,8 @@ export default function AttendeeOrganizationsSection({
   const [isBusy, setIsBusy] = useState(false);
   const [newName, setNewName] = useState('');
   const [newLogoUrl, setNewLogoUrl] = useState('');
+  const [newLogoError, setNewLogoError] = useState<string | null>(null);
+  const [logoErrors, setLogoErrors] = useState<Record<string, string | null>>({});
   const [pendingDelete, setPendingDelete] =
     useState<AttendeeOrganizationDto | null>(null);
 
@@ -78,26 +81,32 @@ export default function AttendeeOrganizationsSection({
     // Validate the organization logo URL before invoking the server action.
     const logoError = urlFieldError(newLogoUrl, {
       label: 'Organization logo URL',
-      allowSiteRelativePath: false,
+      allowSiteRelativePath: isAttendeeOrgMarkPath(newLogoUrl.trim()),
     });
+    setNewLogoError(logoError ?? null);
     if (logoError) {
       toast.error(logoError);
       return;
     }
     setIsBusy(true);
     try {
-      const row = await createAttendeeOrganization(eventId, {
+      const result = await createAttendeeOrganizationForForm(eventId, {
         name,
-        logoUrl: newLogoUrl.trim() || null,
+        logoUrl: newLogoUrl,
       });
-      setOrgs((prev) => [...prev, row]);
+      if (!result.success) {
+        setNewLogoError(result.error);
+        toast.error(result.error);
+        return;
+      }
+      setOrgs((prev) => [...prev, result.organization]);
       setNewName('');
       setNewLogoUrl('');
       toast.success('Organization added');
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to add organization'
-      );
+      const message = error instanceof Error ? error.message : 'Failed to add organization';
+      setNewLogoError(message);
+      toast.error(message);
     } finally {
       setIsBusy(false);
     }
@@ -107,26 +116,33 @@ export default function AttendeeOrganizationsSection({
     org: AttendeeOrganizationDto,
     patch: { name: string; logoUrl: string }
   ) => {
-    const logoError = urlFieldError(patch.logoUrl, {
+    const logoError = patch.logoUrl.trim() === org.logoUrl ? undefined : urlFieldError(patch.logoUrl, {
       label: 'Organization logo URL',
-      allowSiteRelativePath: false,
+      allowSiteRelativePath: isAttendeeOrgMarkPath(patch.logoUrl.trim()),
     });
+    setLogoErrors((prev) => ({ ...prev, [org.id]: logoError ?? null }));
     if (logoError) {
       toast.error(logoError);
       return;
     }
     setIsBusy(true);
     try {
-      const row = await updateAttendeeOrganization(eventId, org.id, {
+      const result = await updateAttendeeOrganizationForForm(eventId, org.id, {
         name: patch.name,
-        logoUrl: patch.logoUrl.trim() || null,
+        logoUrl: patch.logoUrl,
       });
+      if (!result.success) {
+        setLogoErrors((prev) => ({ ...prev, [org.id]: result.error }));
+        toast.error(result.error);
+        return;
+      }
+      const row = result.organization;
       setOrgs((prev) => prev.map((o) => (o.id === row.id ? row : o)));
       toast.success('Organization updated');
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to update organization'
-      );
+      const message = error instanceof Error ? error.message : 'Failed to update organization';
+      setLogoErrors((prev) => ({ ...prev, [org.id]: message }));
+      toast.error(message);
     } finally {
       setIsBusy(false);
     }
@@ -187,6 +203,8 @@ export default function AttendeeOrganizationsSection({
               disabled={isBusy}
               onMove={move}
               onSave={handleUpdate}
+              logoError={logoErrors[org.id]}
+              onLogoChange={() => setLogoErrors((prev) => ({ ...prev, [org.id]: null }))}
               onDelete={requestDelete}
             />
           ))}
@@ -220,7 +238,8 @@ export default function AttendeeOrganizationsSection({
               id="attendee-org-new-logo"
               label="Logo (optional) — upload or paste a URL"
               value={newLogoUrl}
-              onChange={setNewLogoUrl}
+              error={newLogoError}
+              onChange={(value) => { setNewLogoUrl(value); setNewLogoError(null); }}
               placeholder="https://example.com/logo.png"
               disabled={isBusy}
             />
@@ -258,6 +277,8 @@ function AttendeeOrgRow({
   onMove,
   onSave,
   onDelete,
+  logoError,
+  onLogoChange,
 }: {
   org: AttendeeOrganizationDto;
   eventId: string;
@@ -270,6 +291,8 @@ function AttendeeOrgRow({
     patch: { name: string; logoUrl: string }
   ) => void;
   onDelete: (org: AttendeeOrganizationDto) => void;
+  logoError?: string | null;
+  onLogoChange: () => void;
 }) {
   const [name, setName] = useState(org.name);
   const [logoUrl, setLogoUrl] = useState(org.logoUrl ?? '');
@@ -313,7 +336,8 @@ function AttendeeOrgRow({
           id={`attendee-org-logo-${org.id}`}
           label={`Logo for ${org.name}`}
           value={logoUrl}
-          onChange={setLogoUrl}
+          error={logoError}
+          onChange={(value) => { setLogoUrl(value); onLogoChange(); }}
           placeholder="https://example.com/logo.png"
           disabled={disabled}
         />

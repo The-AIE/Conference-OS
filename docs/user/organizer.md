@@ -53,6 +53,19 @@ Code of Conduct, and Accessibility information before sending people to a live
 registration flow. Policy and legal content remain the operator's
 responsibility.
 
+### Attendee organization logos
+
+In event settings, add or edit organizations shown beneath the public event hero.
+Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
+`/org-marks/<filename>.svg` path. Upload MIME and size limits still apply.
+
+New or changed URLs must use public, credential-free HTTPS hosts allowed by the
+site’s image policy. Logos copied from this install, the edited event’s custom
+domain, or another environment’s `/org-marks/` path are saved as portable paths.
+A rejected URL shows its validation message beside the logo field; correct the
+URL and save again. Clear the field to remove a logo. Saving unrelated fields
+preserves an unchanged legacy URL, but does not repair it or guarantee it loads.
+
 ## Public navigation
 
 Open `/organizer/events/<event-slug>/navigation` to rename, reorder, group,
