@@ -13,7 +13,7 @@ import {
   createRegistrationInInventoryTransaction,
   createRegistrationWithInventoryClient,
   runInventoryTransactionWithClient,
-} from "@/app/(public)/events/[eventSlug]/register/inventory-core";
+} from "@/lib/inventory/transactions";
 import {
   assertDiscountUsable,
   DiscountNotUsableError,

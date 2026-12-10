@@ -37,7 +37,7 @@ vi.mock('sonner', () => ({
   toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
 
-vi.mock('@/lib/uploadthing', () => ({
+vi.mock('@/components/uploadthing', () => ({
   UploadButton: ({
     onClientUploadComplete,
     content,

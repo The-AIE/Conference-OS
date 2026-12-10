@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   submitCfpProposal: vi.fn(),
 }));
 
-vi.mock('@/lib/uploadthing', () => ({
+vi.mock('@/components/uploadthing', () => ({
   UploadButton: () => null,
 }));
 

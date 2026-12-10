@@ -7,7 +7,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { describeWithPostgres } from '../helpers/postgres-harness';
-import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
 const seam = vi.hoisted(() => ({ attempts: 0, client: undefined as PrismaClient | undefined,
   barrier: undefined as ((tx: Prisma.TransactionClient) => Promise<void>) | undefined,
   refundGate: undefined as (() => Promise<void>) | undefined,
@@ -30,8 +30,8 @@ vi.mock('next/cache', () => ({ revalidateTag: vi.fn(), revalidatePath: vi.fn() }
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: async () => 'organizer' }));
 vi.mock('@/lib/integrations/slack-notifications', () => ({ notifySlackRegistrationConfirmed: vi.fn(), retryFailedSlackRegistrationConfirmation: vi.fn() }));
 vi.mock('@/lib/integrations/discord-notifications', () => ({ notifyDiscordRegistrationConfirmed: vi.fn(), retryFailedDiscordRegistrationConfirmation: vi.fn() }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOriginal => ({
-  ...await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>(),
+vi.mock('@/lib/inventory', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/inventory')>(),
   runInventoryTransaction: async (operation: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
     let first = true; return runInventoryTransactionWithClient(seam.client!, async tx => { seam.attempts++;
       if (first && seam.barrier) { first = false; await seam.barrier(tx); }

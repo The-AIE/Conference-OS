@@ -11,7 +11,7 @@ import {
   type TicketsConfig,
 } from "@/components/homepage/tickets-config";
 import type { HomeRenderContext } from "@/components/homepage-renderers";
-import { getTicketInventoryCounts } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { getTicketInventoryCounts } from "@/lib/inventory";
 import { hasExternalTicketConfigured } from "@/lib/external-ticket";
 import { formatPublishedTicketRemainingLabel } from "@/lib/public-availability-messaging";
 import { getPublicTicketRemainingCounts } from "@/lib/public-ticket-remaining";

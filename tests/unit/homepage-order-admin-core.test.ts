@@ -9,7 +9,7 @@ import {
   moveHomepageRow,
   validateHomepageOrderSaveInput,
   type HomepageAdminRow,
-} from '@/app/(admin)/organizer/organization/homepage/homepage-order-core';
+} from '@/lib/homepage/order-core';
 import {
   HOMEPAGE_SECTION_TYPES,
   isHomepageSectionType,

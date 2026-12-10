@@ -12,7 +12,7 @@
  * non-null caps fail closed, and an outside read is only an early rejection.
  */
 import type { Prisma } from '@prisma/client';
-import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { occupyingInventoryWhere } from '@/lib/inventory/reservations';
 
 export type DiscountNotUsableCode = 'NOT_FOUND' | 'EXPIRED' | 'USAGE_LIMIT';
 

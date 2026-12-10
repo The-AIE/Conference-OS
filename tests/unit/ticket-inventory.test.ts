@@ -35,7 +35,7 @@ import {
   isInventorySerializationFailure,
   occupyingInventoryWhere,
   runInventoryTransaction,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/lib/inventory';
 
 type InventoryRow = {
   id: string;

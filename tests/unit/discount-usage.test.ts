@@ -16,7 +16,7 @@ import {
 import {
   createRegistrationInInventoryTransaction,
   occupyingInventoryWhere,
-} from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+} from '@/lib/inventory/transactions';
 
 const NOW = new Date('2026-11-25T12:00:00.000Z');
 

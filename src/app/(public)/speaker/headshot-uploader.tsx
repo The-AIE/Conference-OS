@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
-import { UploadButton } from '@/lib/uploadthing';
+import { UploadButton } from '@/components/uploadthing';
 import { updateSubmissionPhoto } from './actions';
 
 function httpsPhotoPreview(value: string | null): string | null {

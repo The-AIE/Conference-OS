@@ -4,7 +4,7 @@
  */
 import { inngest } from "./client";
 import { prisma } from "@/lib/db";
-import { cleanupExpiredPendingRegistrationsWithClient, runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
+import { cleanupExpiredPendingRegistrationsWithClient, runInventoryTransactionWithClient } from "@/lib/inventory/transactions";
 import { invalidatePublicTicketRemainingCounts } from "@/lib/public-ticket-remaining-cache";
 
 export const expiredTicketHolds = inngest.createFunction(

@@ -8,7 +8,7 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma, ScholarshipCategory, ScholarshipStatus } from '@prisma/client';
-import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { getTicketInventoryCounts } from '@/lib/inventory';
 import { aggregateSelfIdField } from '@/lib/scholarship-self-id';
 import { isScholarshipLocation } from '@/lib/scholarship-location';
 import ScholarshipManagementClient from './scholarships-client';

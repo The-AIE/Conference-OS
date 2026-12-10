@@ -9,7 +9,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
 import { isMediaRegistrationStatus } from '@/lib/media-registration';
-import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { getTicketInventoryCounts } from '@/lib/inventory';
 import MediaManagementClient from './media-client';
 
 interface MediaPageProps {

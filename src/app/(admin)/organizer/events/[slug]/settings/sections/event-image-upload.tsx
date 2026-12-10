@@ -5,7 +5,7 @@
  */
 
 import { toast } from 'sonner';
-import { UploadButton } from '@/lib/uploadthing';
+import { UploadButton } from '@/components/uploadthing';
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
 import type { EventImageKind } from '@/lib/event-image-upload';
 

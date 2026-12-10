@@ -65,7 +65,7 @@ import {
 import {
   getTicketInventoryCounts,
   type TicketInventoryCount,
-} from './register/inventory';
+} from '@/lib/inventory';
 // Use the organization's homepage builder and renderers for the featured event's composed landing
 // page.
 import { RENDERERS } from '@/components/homepage-renderers';

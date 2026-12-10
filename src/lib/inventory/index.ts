@@ -14,7 +14,7 @@ import {
   runInventoryTransactionWithClient,
   type CreateRegistrationWithInventoryInput,
   type InventoryScope,
-} from './inventory-core';
+} from './transactions';
 
 export {
   checkoutExpiresAtFromReservation,
@@ -30,7 +30,7 @@ export {
   TicketInventoryError,
   type CreateRegistrationWithInventoryInput,
   type InventoryScope,
-} from './inventory-core';
+} from './transactions';
 
 export interface TicketInventoryCount {
   sold: number;

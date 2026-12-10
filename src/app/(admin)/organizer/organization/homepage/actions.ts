@@ -25,7 +25,7 @@ import {
 import {
   validateHomepageOrderSaveInput,
   type HomepageSavedRow,
-} from './homepage-order-core';
+} from '@/lib/homepage/order-core';
 
 export type SaveHomepageOrderResult =
   | { ok: true; rows: HomepageSavedRow[] }

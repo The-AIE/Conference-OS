@@ -33,7 +33,7 @@ vi.mock('@/lib/registration-answer-encryption', () => ({
 vi.mock('@/lib/community-opt-in', () => ({
   captureCommunityOptInAfterRegistration: vi.fn(),
 }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   createRegistrationInInventoryTransaction: mocks.createRegistration,
   runInventoryTransaction: mocks.runInventoryTransaction,
   TicketInventoryError: class TicketInventoryError extends Error {},

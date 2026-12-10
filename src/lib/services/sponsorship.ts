@@ -47,7 +47,7 @@ import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
   TicketInventoryError,
-} from "@/app/(public)/events/[eventSlug]/register/inventory";
+} from "@/lib/inventory";
 import { assertNoActiveRegistration } from "@/lib/registrations/existing";
 import {
   validateRegistrationAnswers,

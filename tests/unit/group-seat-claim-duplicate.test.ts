@@ -34,7 +34,7 @@ vi.mock('@/lib/registrations/recovery-email', () => ({
   scheduleRegistrationRecoveryEmail: mocks.scheduleRecovery,
 }));
 vi.mock('@/lib/resend', () => ({ sendEmail: vi.fn() }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   runInventoryTransaction: mocks.runInventoryTransaction,
   createRegistrationInInventoryTransaction: vi.fn(),
   occupyingInventoryWhere: vi.fn(),

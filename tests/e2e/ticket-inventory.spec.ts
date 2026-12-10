@@ -9,7 +9,7 @@ import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   createRegistrationWithInventoryClient,
   TicketInventoryError,
-} from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+} from '@/lib/inventory/transactions';
 
 const prisma = createPrismaClient();
 

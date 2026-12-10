@@ -111,7 +111,7 @@ vi.mock('next/cache', () => ({
   revalidateTag: mocks.revalidateTag,
 }));
 
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   getTicketInventoryCounts: mocks.getTicketInventoryCounts,
   cleanupExpiredPendingRegistrations: vi.fn(),
   occupyingInventoryWhere: vi.fn(),

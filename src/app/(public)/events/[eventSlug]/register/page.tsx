@@ -13,7 +13,7 @@ import {
 import {
   cleanupExpiredPendingRegistrations,
   getTicketInventoryCounts,
-} from './inventory';
+} from '@/lib/inventory';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import {
   annotatePublicTicketsWithLadders,

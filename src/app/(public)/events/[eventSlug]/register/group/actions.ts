@@ -14,7 +14,7 @@ import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
   TicketInventoryError,
-} from "../inventory";
+} from "@/lib/inventory";
 import {
   assertDiscountUsable,
   DiscountNotUsableError,

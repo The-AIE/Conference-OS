@@ -9,10 +9,10 @@ import { cleanupExpiredPendingRegistrationsWithClient,
   createRegistrationWithInventoryClient,
   occupyingInventoryWhere,
   runInventoryTransactionWithClient,
-} from "@/app/(public)/events/[eventSlug]/register/inventory-core";
+} from "@/lib/inventory/transactions";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 import { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
-import { activePendingWhere, expiredPendingWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { activePendingWhere, expiredPendingWhere } from '@/lib/inventory/transactions';
 import { getDiscountCodePageWithClient } from '@/lib/ticketing-data';
 import { parseDiscountCodeQuery } from '@/lib/ticketing-query';
 const HOUR = 60 * 60 * 1000;

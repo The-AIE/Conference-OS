@@ -27,7 +27,7 @@ import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
   TicketInventoryError,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/lib/inventory';
 import {
   AlreadyRegisteredError,
   assertNoActiveRegistration,

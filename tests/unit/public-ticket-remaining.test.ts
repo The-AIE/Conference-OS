@@ -25,7 +25,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   getTicketInventoryCounts: mocks.getTicketInventoryCounts,
 }));
 

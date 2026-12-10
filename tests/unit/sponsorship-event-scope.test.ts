@@ -193,7 +193,7 @@ vi.mock("@/lib/org-partner-contacts", () => ({
   ensurePrimaryFromEmbedded: vi.fn(),
 }));
 
-vi.mock("@/app/(public)/events/[eventSlug]/register/inventory", () => ({
+vi.mock("@/lib/inventory", () => ({
   createRegistrationInInventoryTransaction: createRegistration,
   runInventoryTransaction: async (fn: (tx: unknown) => unknown) => fn(prismaProxy),
   TicketInventoryError: class TicketInventoryError extends Error {},

@@ -27,7 +27,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
-vi.mock('../inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   runInventoryTransaction: vi.fn(),
   createRegistrationInInventoryTransaction: vi.fn(),
   occupyingInventoryWhere: vi.fn(),

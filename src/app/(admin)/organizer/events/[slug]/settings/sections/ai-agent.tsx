@@ -11,7 +11,7 @@ import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
 import { urlFieldError } from '@/lib/url-field-guard';
 import { updateAiAgent } from '../actions';
 import { toast } from 'sonner';
-import { UploadButton } from '@/lib/uploadthing';
+import { UploadButton } from '@/components/uploadthing';
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
 
 interface AiAgentSectionProps {

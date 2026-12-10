@@ -9,11 +9,11 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type Stripe from 'stripe';
 import type * as LoggerModule from '@/lib/logger';
 import type * as RetryModule from '@/lib/prisma-retry';
-import type * as InventoryModule from '@/app/(public)/events/[eventSlug]/register/inventory';
+import type * as InventoryModule from '@/lib/inventory';
 type ProviderMock = Mock<(...args: unknown[]) => Promise<unknown>>;
 import { NextRequest } from 'next/server';
 import { describeWithPostgres } from '../helpers/postgres-harness';
-import { cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
 const seam = vi.hoisted(() => ({ db: undefined as PrismaClient | undefined, stripe: {} as Record<string, unknown>, indexScans: false, audit: vi.fn() }));
 const transaction = new AsyncLocalStorage<boolean>();
 function signal() { let open!: () => void; const wait = new Promise<void>(resolve => { open = resolve; }); return { wait, open }; }
@@ -28,7 +28,7 @@ vi.mock('@/lib/prisma-retry', async importOriginal => {
   const original = await importOriginal<typeof RetryModule>();
   return { ...original, withSerializableRetry: <T>(work: (tx: Prisma.TransactionClient) => Promise<T>, options?: Parameters<typeof original.withSerializableRetry>[1]) => original.withSerializableRetry(tx => transaction.run(true, () => work(tx)), options) };
 });
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOriginal => ({
+vi.mock('@/lib/inventory', async importOriginal => ({
   ...await importOriginal<typeof InventoryModule>(),
   runInventoryTransaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => runInventoryTransactionWithClient(seam.db!, async tx => { if (seam.indexScans) await tx.$executeRaw`SET LOCAL enable_seqscan = off`; return transaction.run(true, () => work(tx)); }),
 }));

@@ -40,7 +40,7 @@ vi.mock('@/lib/registration-questions', () => ({
 // writes), not `prisma.event.findUnique` — this action never calls that
 // directly. Capture the real transaction entrypoint so the blocked-request
 // test below proves the correct boundary was never crossed.
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   createRegistrationInInventoryTransaction: vi.fn(),
   runInventoryTransaction: mocks.runInventoryTransaction,
   TicketInventoryError: class extends Error {},

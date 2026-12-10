@@ -16,7 +16,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
-import { occupyingInventoryWhere } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
+import { occupyingInventoryWhere } from "@/lib/inventory/reservations";
 import {
   EventSponsorCustomBenefitsNotFoundError,
   updateEventSponsorCustomBenefits,

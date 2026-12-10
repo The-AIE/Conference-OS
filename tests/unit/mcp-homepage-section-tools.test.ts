@@ -54,7 +54,7 @@ import { addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConf
 import { toolsForRole } from "../../src/lib/mcp-tools/registry";
 import { addHomepageSectionByKey, parseAddHomepageSectionInput } from "@/lib/homepage-write";
 import { HOMEPAGE_SECTION_KEY_PATTERN, HOMEPAGE_SECTION_TYPES } from "@/lib/homepage-section-types";
-import { HOMEPAGE_ADMIN_MAX_ROWS } from "@/app/(admin)/organizer/organization/homepage/homepage-order-core";
+import { HOMEPAGE_ADMIN_MAX_ROWS } from "@/lib/homepage/order-core";
 import { saveHomepageConfig } from "@/app/(admin)/organizer/organization/homepage/actions";
 import { run as runHomepageSeed } from "../../scripts/seed-homepage-sections";
 

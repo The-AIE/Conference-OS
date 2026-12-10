@@ -6,7 +6,7 @@
  */
 import { prisma } from "@/lib/db";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
-import { getTicketInventoryCounts } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { getTicketInventoryCounts } from "@/lib/inventory";
 import { isTicketRoleKind, resolveTicketRoleFields, type TicketRoleKind } from "@/lib/ticket-role";
 import { assignTierOrdersByPosition, normalizeTierGroup, validateLadderMembership, type TierProgressionRule } from "@/lib/ticket-tiers";
 import { log, revalidateEventTickets } from "./_shared";

@@ -13,7 +13,7 @@ import {
   checkoutExpiresAtFromReservation,
   effectiveInventoryExpiresAt,
   hasActiveInventoryReservation,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/lib/inventory';
 import {
   errorResponse,
   formatErrorForUser,

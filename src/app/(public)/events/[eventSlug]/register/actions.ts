@@ -19,7 +19,7 @@ import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
   TicketInventoryError,
-} from './inventory';
+} from '@/lib/inventory';
 import {
   assertDiscountUsable,
   DiscountNotUsableError,

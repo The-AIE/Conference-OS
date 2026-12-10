@@ -49,11 +49,11 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
 }));
 
 vi.mock(
-  '@/app/(public)/events/[eventSlug]/register/inventory',
+  '@/lib/inventory',
   async (importOriginal) => {
     const original = await importOriginal<
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
-      typeof import('@/app/(public)/events/[eventSlug]/register/inventory')
+      typeof import('@/lib/inventory')
     >();
     return {
       ...original,
@@ -66,7 +66,7 @@ import {
   GET,
   POST,
 } from '@/app/api/v1/events/[slug]/registrations/route';
-import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { TicketInventoryError } from '@/lib/inventory';
 
 const createdRegistration = {
   id: 'registration-1',

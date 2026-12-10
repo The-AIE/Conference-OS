@@ -9,7 +9,7 @@ import GroupRegistrationClient from "./group-client";
 import {
   cleanupExpiredPendingRegistrations,
   getTicketInventoryCounts,
-} from "../inventory";
+} from "@/lib/inventory";
 import { getRegistrationAvailability } from "../availability";
 import { RegistrationUnavailable } from "../registration-unavailable";
 import {

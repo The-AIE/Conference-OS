@@ -17,7 +17,7 @@ import { HOMEPAGE_SECTION_TYPES, isHomepageSectionType } from '@/lib/homepage-se
 import HomepageAddSectionForm from './homepage-add-section-form';
 import HomepageOrderClient from './homepage-order-client';
 import type { HomepageConfigAdminRow } from './homepage-config-admin-core';
-import { HOMEPAGE_ADMIN_MAX_ROWS } from './homepage-order-core';
+import { HOMEPAGE_ADMIN_MAX_ROWS } from '@/lib/homepage/order-core';
 
 export const metadata: Metadata = {
   title: 'Homepage order and visibility',

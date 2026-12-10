@@ -19,7 +19,7 @@ function importInNode(source: string) {
 it("loads the inventory entry point used by Playwright without server-only aliases", () => {
   const result = importInNode(`
     const assert = require("node:assert/strict");
-    const inventory = require("./src/app/(public)/events/[eventSlug]/register/inventory-core.ts");
+    const inventory = require("./src/lib/inventory/transactions.ts");
     assert.equal(typeof inventory.createRegistrationWithInventoryClient, "function");
     assert.equal(inventory.isInventorySerializationFailure({ code: "40001" }), true);
   `);

@@ -96,7 +96,7 @@ vi.mock('@/lib/public-preview-queries', () => ({
   loadEventFeaturedSpeakers: async () => [],
   loadEventPaidSponsors: async () => [],
 }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   getTicketInventoryCounts: async () => new Map(),
 }));
 

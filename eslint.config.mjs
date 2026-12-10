@@ -6,6 +6,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import tseslint from "typescript-eslint";
+import { libAppBoundaryConfig } from "./scripts/lib-app-boundary.mjs";
 import {
   loadSourceLineBaseline,
   sourceLineCapConfig,
@@ -100,6 +101,7 @@ const eslintConfig = defineConfig([
   // Source files cap at 600 non-blank, non-comment lines. Existing large
   // modules are held to the exact effective-line counts in the baseline.
   ...sourceLineCapConfig(sourceLineBaseline),
+  libAppBoundaryConfig,
   // Logger implementations write JSON lines via console (intentional).
   {
     files: ["src/lib/logger.ts", "src/lib/client-errors.ts"],

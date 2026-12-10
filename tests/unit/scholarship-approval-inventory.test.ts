@@ -42,11 +42,11 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock(
-  '@/app/(public)/events/[eventSlug]/register/inventory',
+  '@/lib/inventory',
   async (importOriginal) => {
     const original = await importOriginal<
       // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- #1322: import() type in test mock
-      typeof import('@/app/(public)/events/[eventSlug]/register/inventory')
+      typeof import('@/lib/inventory')
     >();
     return {
       ...original,
@@ -59,7 +59,7 @@ vi.mock(
 
 import { updateScholarshipStatus } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 import { DUPLICATE_REGISTRATION_ORGANIZER_MESSAGE } from '@/lib/registrations/existing';
-import { TicketInventoryError } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { TicketInventoryError } from '@/lib/inventory';
 
 const application = {
   id: 'app-1',

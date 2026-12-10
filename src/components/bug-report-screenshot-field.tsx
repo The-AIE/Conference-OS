@@ -15,7 +15,7 @@ import { useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
-import { UploadButton } from '@/lib/uploadthing';
+import { UploadButton } from '@/components/uploadthing';
 
 export type BugReportScreenshotFieldProps = {
   value: string;

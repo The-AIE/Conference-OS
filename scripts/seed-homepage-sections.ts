@@ -40,7 +40,7 @@ import {
 } from '@/lib/disposable-database-stamp';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import { slugify } from '@/lib/slug';
-import { HOMEPAGE_ADMIN_MAX_ROWS } from '@/app/(admin)/organizer/organization/homepage/homepage-order-core';
+import { HOMEPAGE_ADMIN_MAX_ROWS } from '@/lib/homepage/order-core';
 import { isProductionDatabaseHost } from './database-env-guard.mjs';
 import { isMainModule } from './lib/is-main.mjs';
 import { makeSeedBatch } from './seed-batch';

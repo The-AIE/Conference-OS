@@ -7,7 +7,7 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 import { unstable_cache } from 'next/cache';
 import { prisma } from '@/lib/db';
-import { getTicketInventoryCounts } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { getTicketInventoryCounts } from '@/lib/inventory';
 import { annotatePublicTicketsWithLadders } from '@/lib/public-tickets';
 import {
   hasExternalTicketConfigured,

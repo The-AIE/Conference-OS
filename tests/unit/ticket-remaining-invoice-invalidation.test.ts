@@ -30,8 +30,8 @@ vi.mock('@/lib/event-permission', () => ({
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/stripe', () => ({ getStripe: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>()),
+vi.mock('@/lib/inventory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inventory')>()),
   cleanupExpiredPendingRegistrations: vi.fn(),
   occupyingInventoryWhere: vi.fn(),
   runInventoryTransaction: mocks.runInventoryTransaction,

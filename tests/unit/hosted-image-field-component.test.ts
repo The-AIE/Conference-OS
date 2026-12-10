@@ -31,7 +31,7 @@ vi.mock('sonner', () => ({
   toast,
 }));
 
-vi.mock('@/lib/uploadthing', () => ({
+vi.mock('@/components/uploadthing', () => ({
   UploadButton: (props: UploadHandlers) => {
     uploadHandlers.latest = props;
     return createElement(

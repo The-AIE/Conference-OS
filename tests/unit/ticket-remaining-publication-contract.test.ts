@@ -54,7 +54,7 @@ describe('ticket remaining publication contract (#1832)', () => {
 
   it('invokes count invalidation from every required inventory mutation boundary', () => {
     const requiredInvocations = [
-      ['src/app/(public)/events/[eventSlug]/register/inventory.ts', 3],
+      ['src/lib/inventory/index.ts', 3],
       ['src/app/(admin)/organizer/events/[slug]/tickets/actions/_shared.ts', 1],
       ['src/app/(admin)/organizer/events/[slug]/settings/actions/ticket-config.ts', 4],
       ['src/app/(admin)/organizer/events/[slug]/settings/actions/details.ts', 1],

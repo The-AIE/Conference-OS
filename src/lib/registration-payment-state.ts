@@ -20,7 +20,7 @@ import {
 } from '@/lib/activity-write';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { prisma } from '@/lib/db';
-import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { runInventoryTransactionWithClient } from '@/lib/inventory/transactions';
 import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';

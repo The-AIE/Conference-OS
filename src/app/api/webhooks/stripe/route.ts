@@ -12,7 +12,7 @@ import {
   hasActiveInventoryReservation,
   occupyingInventoryWhere,
   runInventoryTransaction,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/lib/inventory';
 import {
   notifySlackRegistrationConfirmed,
   retryFailedSlackRegistrationConfirmation,

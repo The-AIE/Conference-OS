@@ -22,7 +22,7 @@ import {
   type CfpStep,
 } from '@/lib/cfp-form-steps';
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
-import { UploadButton } from '@/lib/uploadthing';
+import { UploadButton } from '@/components/uploadthing';
 import { submitCfpProposal } from './actions';
 
 /** Preview only https URLs. A typed `javascript:` or `data:` value must not become an img src. */

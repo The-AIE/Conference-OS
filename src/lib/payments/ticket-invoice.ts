@@ -9,7 +9,7 @@ import { stripe, getStripe } from '@/lib/stripe';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
-import { runInventoryTransaction, hasActiveInventoryReservation, occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { runInventoryTransaction, hasActiveInventoryReservation, occupyingInventoryWhere } from '@/lib/inventory';
 
 export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient, invoiceId: string, eventId?: string, stripePaymentId?: string) {
   const invoice = await tx.ticketInvoice.findFirst({

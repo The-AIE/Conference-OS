@@ -20,7 +20,7 @@ vi.mock('@/lib/api-auth', () => ({
   apiResponse: (data: unknown) => Response.json({ data }),
   apiError: (error: string, status: number) => Response.json({ error }, { status }),
 }));
-vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   cleanupExpiredPendingRegistrations: vi.fn(),
   getTicketInventoryCounts: vi.fn().mockResolvedValue(new Map([['ticket-1', { sold: 1, held: 0, occupied: 1, remaining: 9 }]])),
 }));

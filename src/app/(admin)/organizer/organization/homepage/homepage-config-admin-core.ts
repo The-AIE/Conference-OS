@@ -6,7 +6,7 @@
 import { types as nodeTypes } from 'node:util';
 
 import { MAX_HOMEPAGE_CONFIG_BYTES } from '@/lib/homepage-config-schema';
-import type { HomepageAdminRow } from './homepage-order-core';
+import type { HomepageAdminRow } from '@/lib/homepage/order-core';
 
 const MAX_IDENTIFIER_LENGTH = 200;
 const MAX_TIMESTAMP_LENGTH = 64;

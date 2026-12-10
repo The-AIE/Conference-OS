@@ -143,7 +143,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   createRegistrationInInventoryTransaction:
     mocks.createRegistrationInInventoryTransaction,
   occupyingInventoryWhere: vi.fn().mockReturnValue({}),

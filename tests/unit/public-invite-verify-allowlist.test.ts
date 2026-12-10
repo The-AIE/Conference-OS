@@ -338,7 +338,7 @@ vi.mock('@/lib/registration-verify-server', () => ({
   applyPhoneVerification: mocks.applyPhoneVerification,
   issueAndSendContactVerification: mocks.issueAndSendContactVerification,
 }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/lib/inventory', () => ({
   createRegistrationInInventoryTransaction: mocks.createRegistration,
   runInventoryTransaction: mocks.runInventoryTransaction,
   TicketInventoryError: mocks.TicketInventoryError,

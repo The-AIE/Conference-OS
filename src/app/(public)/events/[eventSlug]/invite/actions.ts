@@ -23,7 +23,7 @@ import {
   createRegistrationInInventoryTransaction,
   runInventoryTransaction,
   TicketInventoryError,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/lib/inventory';
 import { publiclyPurchasableTicketTypeWhere } from '@/lib/public-tickets';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';

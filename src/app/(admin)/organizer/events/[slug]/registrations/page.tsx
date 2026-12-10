@@ -12,7 +12,7 @@ import {
   parseRegistrationQuery,
   type SearchParamsRecord,
 } from '@/lib/ticketing-query';
-import { cleanupExpiredPendingRegistrations } from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { cleanupExpiredPendingRegistrations } from '@/lib/inventory';
 import { TicketingNav } from '../ticketing-ui';
 import RegistrationsManagerClient from './registrations-manager';
 

@@ -17,7 +17,7 @@ import {
 } from '@/lib/organization-form';
 import { isServerActionBodySizeError } from '@/lib/url-field-guard';
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
-import { UploadButton } from '@/lib/uploadthing';
+import { UploadButton } from '@/components/uploadthing';
 
 /** Favicon aspect-ratio tolerance: within 5% of square is accepted. */
 const FAVICON_SQUARE_TOLERANCE = 0.05;

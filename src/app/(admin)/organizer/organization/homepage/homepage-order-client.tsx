@@ -19,7 +19,7 @@ import type {
 import {
   moveHomepageRow,
   type HomepageOrderSaveInput,
-} from './homepage-order-core';
+} from '@/lib/homepage/order-core';
 
 function HomepageConfigEditor({
   organizationId,

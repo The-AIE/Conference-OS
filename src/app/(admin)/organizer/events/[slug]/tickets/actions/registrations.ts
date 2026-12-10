@@ -11,7 +11,7 @@ import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
 import { getStripe } from "@/lib/stripe";
-import { occupyingInventoryWhere, hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { occupyingInventoryWhere, hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, runInventoryTransaction, TicketInventoryError } from "@/lib/inventory";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import { log, revalidateEventTickets } from "./_shared";

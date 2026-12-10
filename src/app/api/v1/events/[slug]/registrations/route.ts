@@ -13,7 +13,7 @@ import {
   createRegistrationWithInventory,
   isInventorySerializationFailure,
   TicketInventoryError,
-} from "@/app/(public)/events/[eventSlug]/register/inventory";
+} from "@/lib/inventory";
 import { validateApiKey, apiResponse, apiError } from "@/lib/api-auth";
 import {
   isNextControlFlowError,

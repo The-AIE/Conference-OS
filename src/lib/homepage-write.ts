@@ -28,7 +28,7 @@ import {
 import {
   HOMEPAGE_ADMIN_MAX_ROWS,
   type HomepageSavedRow,
-} from '@/app/(admin)/organizer/organization/homepage/homepage-order-core';
+} from '@/lib/homepage/order-core';
 
 export const HOMEPAGE_STALE_MESSAGE =
   'These homepage sections changed in another tab. Reload the page before saving.';

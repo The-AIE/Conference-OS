@@ -13,7 +13,7 @@ import { TicketingNav } from '../ticketing-ui';
 import {
   cleanupExpiredPendingRegistrations,
   getTicketInventoryCounts,
-} from '@/app/(public)/events/[eventSlug]/register/inventory';
+} from '@/lib/inventory';
 
 interface TicketsPageProps {
   params: Promise<{
