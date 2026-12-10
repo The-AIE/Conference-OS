@@ -20,6 +20,11 @@ session proposal form._
    and learning outcome.
 5. Review every field before submitting and keep the confirmation.
 
+Choosing first-time speaker hides the past-talk video and slides URL fields,
+disables their validation, and excludes those keys from your submission. Your
+typed drafts are preserved only while this form remains mounted; refreshing
+the page or unmounting the form does not preserve them.
+
 Next to the submit button, the form says that submitting agrees to
 speaker-program email about the event. That sentence is the notice. There
 is no separate checkbox.
