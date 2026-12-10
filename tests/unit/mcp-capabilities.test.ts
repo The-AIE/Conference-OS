@@ -226,6 +226,10 @@ describe("listMcpCapabilities", () => {
     expect(speaker).not.toContain("update_event");
 
     const event = toolsForRole("event_admin").map((t) => t.name);
+    expect(event).toContain("list_projects");
+    expect(event).toContain("get_project");
+    expect(event).toContain("list_project_templates");
+    expect(event).toContain("get_event_plan");
     // update_event (now with startDate/endDate) stays event tier.
     expect(event).toContain("update_event");
     expect(
