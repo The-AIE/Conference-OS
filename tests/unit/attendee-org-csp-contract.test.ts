@@ -41,18 +41,26 @@ it.each([
     return new URL(response?.headers.get('x-middleware-rewrite') ?? url).pathname;
   };
   expect(await route(original)).toBe((rewrites ? '/events/conference' : '') + new URL(original).pathname);
-  for (const input of [original, pathname]) {
-    const saved = normalizeAttendeeOrgLogo(input, { installOrigin: 'https://install.example.org', currentOrigin });
-    expect(saved).toBe(rewrites ? original : pathname);
-    expect(await route(new URL(saved!, currentOrigin).href)).toBe(await route(original));
-    if (saved!.startsWith('/')) expect(await route(new URL(saved!, currentOrigin).href)).toBe(new URL(original).pathname);
+  const portable = ['/org-marks/Logo.svg?theme=dark#mark', '/org-marks/Logo.png'].includes(pathname);
+  const ctx = { installOrigin: 'https://install.example.org', currentOrigin };
+  if (!portable) {
+    expect(() => normalizeAttendeeOrgLogo(pathname, ctx)).toThrow();
+    expect(() => normalizeAttendeeOrgLogo(original, ctx)).toThrow('image policy');
+    vi.stubEnv('IMAGE_REMOTE_HOSTS', 'event.example.org');
   }
+  const saved = normalizeAttendeeOrgLogo(original, ctx);
+  expect(saved).toBe(portable ? pathname : original);
+  expect(await route(new URL(saved!, currentOrigin).href)).toBe(await route(original));
+  if (portable) expect(normalizeAttendeeOrgLogo(pathname, ctx)).toBe(pathname);
 });
 it.each(['https://install.example.org', 'https://preview-144.vercel.app'])('retains nonportable install and preview origins: %s', currentOrigin => {
+  const ctx = { installOrigin: 'https://install.example.org', currentOrigin, customDomain: 'event.example.org' };
   for (const pathname of ['/org-marks/Logo.SVG', '/org-marks/Logo.SvG', '/brand/dynamic']) {
-    for (const input of [pathname, currentOrigin + pathname]) {
-      expect(normalizeAttendeeOrgLogo(input, { installOrigin: 'https://install.example.org', currentOrigin })).toBe(currentOrigin + pathname);
-    }
+    expect(() => normalizeAttendeeOrgLogo(pathname, ctx)).toThrow();
+    vi.stubEnv('IMAGE_REMOTE_HOSTS', '');
+    expect(() => normalizeAttendeeOrgLogo(currentOrigin + pathname, ctx)).toThrow('image policy');
+    vi.stubEnv('IMAGE_REMOTE_HOSTS', new URL(currentOrigin).hostname);
+    expect(normalizeAttendeeOrgLogo(currentOrigin + pathname, ctx)).toBe(currentOrigin + pathname);
   }
 });
 it('keeps the Edge security-header import graph free of generic URL validation and zod', () => {
@@ -137,6 +145,7 @@ it('shares public host resolution and path mapping with custom-domain rewrites',
 
 it('preserves custom-domain middleware mapping before and after saving a mapped image URL', async () => {
   vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  vi.stubEnv('IMAGE_REMOTE_HOSTS', 'event.example.org');
   const original = 'https://event.example.org/events/other/logo.png';
   const saved = normalizeAttendeeOrgLogo(original, {
     installOrigin: 'https://install.example.org', currentOrigin: 'https://event.example.org',
@@ -152,4 +161,27 @@ it.each([':80', ':8080'])('retains direct public HTTP effective port %s', port =
   vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
   const response = nextWithCsp(new NextRequest('http://localhost:3000/organizer', { headers: { host: `www.example.org${port}` } }));
   expect(response.headers.get('x-middleware-request-x-csp-request-origin')).toBe(`http://www.example.org${port === ':80' ? '' : port}`);
+});
+
+it.each([
+  { 'x-forwarded-host': 'event.example.org,event.example.org', 'x-forwarded-proto': 'https' },
+  { 'x-forwarded-host': 'event.example.org', 'x-forwarded-proto': 'https,https' },
+  { 'x-forwarded-host': 'event.example.org/path', 'x-forwarded-proto': 'https' },
+  { 'x-forwarded-host': 'event.example.org' },
+  { 'x-forwarded-proto': 'https' },
+])('isolates malformed forwarding from unrelated routes: %j', async forwarding => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://install.example.org');
+  for (const host of ['install.example.org', 'event.example.org']) {
+    for (const pathname of ['/api/v1/events', '/api/webhooks/stripe', '/api/inngest', '/api/health', '/_next/static/a.js', '/organizer', '/sign-in']) {
+      expect(await rewriteCustomDomainHost(new NextRequest(`https://${host}${pathname}`, {
+        headers: { host, ...forwarding } as Record<string, string>,
+      }))).toBeNull();
+    }
+    const response = await rewriteCustomDomainHost(new NextRequest(`https://${host}/`, {
+      headers: { host, ...forwarding } as Record<string, string>,
+    }));
+    if (host === 'install.example.org') expect(response).toBeNull();
+    else { expect(response?.status).toBe(400); expect(response?.headers.has('x-middleware-rewrite')).toBe(false); }
+  }
 });

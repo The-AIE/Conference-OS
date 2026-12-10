@@ -19,8 +19,10 @@ trusted proxy configured, these forwarded headers are ignored and the request
 Host and protocol are used. For example, a trusted proxy terminating public
 `https://www.example.org` must send these headers even when its upstream uses HTTP:
 `X-Forwarded-Host: www.example.org` and `X-Forwarded-Proto: https`.
-Middleware overwrites CSP origin metadata on every request; organizer input
-cannot supply it. This uses the same isolated-origin trust requirement above.
+Middleware overwrites CSP origin metadata on matched requests. Logo actions
+ignore that raw header and recompute from Host and explicitly trusted forwarding;
+missing authority/protocol inputs fall back to the configured install origin.
+This uses the same isolated-origin trust requirement above.
 
 1. `npm ci`
 

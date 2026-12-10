@@ -22,7 +22,7 @@ for (const [name, declaration, binding, beforeHash, currentHash, unsafeHash] of 
     "6811f64312079e0aa8d17311cf0c6cf5eb54288de62cd7bd214280f519780b64"],
   ["src/lib/middleware/custom-domain.ts", "rewriteCustomDomainHost", "h",
     "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f",
-    "b1b368ad16e3b96b9bcd8a5aa136f06dc6e4a0bcd4b8f3a9ad04063bb66e537a",
+    "8a57cd300e1d32189a9d5b7f7b6accc2647858b120385026b87fd736a7cc562a",
     "aa3d47f2ac18b6fda5e7fb8d35a2c6f7dcded3b9c44993f251d7966b5530bab1"],
 ]) {
   test(`rejects the superseded request-URL declaration for ${declaration} (#144)`, () => {
@@ -424,6 +424,15 @@ test("trusted CSP origin permits only exact public-origin assignments (#144)", (
       assert.equal(evaluate(after.replace(assignment, replacement), after).status, "mismatch", replacement);
     }
     if (name.endsWith("custom-domain.ts")) {
+      for (const [from, to] of [
+        ['directHeaders.delete("x-forwarded-host");', ''],
+        ['directHeaders.delete("x-forwarded-proto");', ''],
+        ['pathname.startsWith("/api/")', 'false'],
+        ['isPlatformHost(new URL(directOrigin).hostname)', 'true'],
+      ]) {
+        assert.ok(after.includes(from));
+        assert.equal(evaluate(after.replace(from, to), after).status, "mismatch", from);
+      }
       assert.equal(evaluate(after.replace('const servingOrigin = publicServingOrigin(req);', 'const servingOrigin = req.nextUrl.origin;')).status, "mismatch");
     }
     assert.equal(evaluate(after, before.replace("const nonce = createCspNonce();", 'const nonce = "fixed";')).status, "mismatch", "exact before is required too");

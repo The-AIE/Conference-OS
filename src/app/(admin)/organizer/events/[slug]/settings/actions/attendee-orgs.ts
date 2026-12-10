@@ -11,7 +11,7 @@ import { appError, isAppError, type PublicErrorBody } from "@/lib/errors";
 import { HttpUrlValidationError } from "@/lib/url-validation";
 import { normalizeAttendeeOrgLogo } from "@/lib/attendee-org-logo";
 import { headers } from "next/headers";
-import { CSP_REQUEST_ORIGIN_HEADER } from "@/lib/security-headers";
+import { publicServingOrigin } from "@/lib/custom-domain-core";
 import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export type AttendeeOrganizationDto = {
@@ -22,6 +22,13 @@ export type AttendeeOrganizationDto = {
 };
 
 class OrganizationNameError extends Error {}
+
+async function logoContext(customDomain: string | null) {
+  const installOrigin = resolvePublicAppOrigin();
+  // Raw x-csp-request-origin is forgeable on matcher-excluded action paths.
+  const currentOrigin = publicServingOrigin({ headers: await headers(), nextUrl: new URL(installOrigin) });
+  return { installOrigin, currentOrigin: currentOrigin || undefined, customDomain };
+}
 
 function revalidateEventPublicSurfaces(slug: string) {
   revalidatePath(`/organizer/events/${slug}/settings`);
@@ -34,7 +41,7 @@ async function createAuthorizedOrganization(
 ): Promise<AttendeeOrganizationDto> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, customDomain: true },
   });
   if (!event) throw appError('ERR_API_002');
 
@@ -43,8 +50,7 @@ async function createAuthorizedOrganization(
   if (name.length > 200) throw new OrganizationNameError('Organization name is too long.');
 
   const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
-    installOrigin: resolvePublicAppOrigin(),
-    currentOrigin: (await headers()).get(CSP_REQUEST_ORIGIN_HEADER) ?? undefined,
+    ...await logoContext(event.customDomain),
   });
 
   const maxOrder = await prisma.eventAttendeeOrganization.aggregate({
@@ -78,7 +84,7 @@ async function updateAuthorizedOrganization(
 ): Promise<AttendeeOrganizationDto> {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, customDomain: true },
   });
   if (!event) throw appError('ERR_API_002');
 
@@ -92,8 +98,7 @@ async function updateAuthorizedOrganization(
   if (name.length > 200) throw new OrganizationNameError('Organization name is too long.');
 
   const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
-    installOrigin: resolvePublicAppOrigin(),
-    currentOrigin: (await headers()).get(CSP_REQUEST_ORIGIN_HEADER) ?? undefined,
+    ...await logoContext(event.customDomain),
     existingLogoUrl: existing.logoUrl,
   });
 
@@ -126,7 +131,7 @@ async function organizationResult(save: () => Promise<AttendeeOrganizationDto>):
         ...appError('ERR_API_001', { message: error.message }).toPublicJSON() };
     }
     if (isAppError(error)) throw error;
-    throw appError('ERR_API_004');
+    throw appError('ERR_API_004', { cause: error });
   }
 }
 

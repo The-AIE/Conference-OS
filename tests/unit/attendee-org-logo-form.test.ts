@@ -51,7 +51,7 @@ it('keeps update errors separate from the add field and other edit rows', async 
   expect((screen.getByLabelText('Logo for One') as HTMLInputElement).value).toBe('https://staging.example.org/logo.png');
   expect((screen.getAllByRole('button', { name: 'Save' })[0] as HTMLButtonElement).disabled).toBe(false);
 });
-it.each(['/org-marks/new.svg?x=1#mark', '/org-marks/NEW.SVG', '/uploads/logo.png', '/org-marks/sub/logo.svg', '/org-marks/.svg'])('passes a safe portable logo through the client guard: %s', async logoUrl => {
+it.each(['/org-marks/new.svg?x=1#mark', '/uploads/logo.png', '/org-marks/sub/logo.svg', '/org-marks/.svg'])('passes a safe portable logo through the client guard: %s', async logoUrl => {
   mocks.create.mockResolvedValue({ success: true, organization: { id: 'new', name: 'New', logoUrl, displayOrder: 2 } });
   setup(); change('Name', 'New'); change(logoLabel, logoUrl);
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -62,7 +62,7 @@ it.each(['/org-marks/new.svg?x=1#mark', '/org-marks/NEW.SVG', '/uploads/logo.png
   expect((screen.getByLabelText(logoLabel) as HTMLInputElement).value).toBe('');
   expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
 });
-it.each(['relative/logo.png', '//evil.example/logo.svg', '/\\evil.example/logo.svg', '/a/../logo.svg', '/org-marks/%2e%2e/logo.svg'])('rejects other relative inputs before calling an action: %s', async logoUrl => {
+it.each(['/org-marks/NEW.SVG', '/api/action.png', '/sign-out', '/', 'relative/logo.png', '//evil.example/logo.svg', '/\\evil.example/logo.svg', '/a/../logo.svg', '/org-marks/%2e%2e/logo.svg'])('rejects other relative inputs before calling an action: %s', async logoUrl => {
   setup(); change('Name', 'New'); change(logoLabel, logoUrl);
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   expect(mocks.create).not.toHaveBeenCalled();

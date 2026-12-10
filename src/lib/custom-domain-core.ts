@@ -178,7 +178,7 @@ export function publicServingOrigin(request: { headers: Headers; nextUrl: Pick<U
   const protocol = (trustedProxy ? request.headers.get('x-forwarded-proto') : null) ?? request.nextUrl.protocol.slice(0, -1);
   if (!host || /[\s,/@?#\\]/.test(host) || !/^(http|https)$/.test(protocol)) return null;
   // An explicit forwarded authority needs an explicit public protocol too.
-  if (forwardedHost && !request.headers.has('x-forwarded-proto')) return null;
+  if (trustedProxy && request.headers.has('x-forwarded-host') !== request.headers.has('x-forwarded-proto')) return null;
   try {
     const url = new URL(`${protocol}://${host}`);
     if (url.host.toLowerCase() !== host.toLowerCase() &&

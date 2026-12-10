@@ -40,13 +40,11 @@ const original = { id: 'org-1', name: 'Before', logoUrl: 'https://legacy.example
 const accepted: Array<[string | null, string | null]> = [
   [null, null], ['', null], ['  \n ', null],
   [' /org-marks/acme.svg?theme=dark#mark ', '/org-marks/acme.svg?theme=dark#mark'],
-  ['/org-marks/ACME.SVG', 'https://event.example.org/org-marks/ACME.SVG'],
   ['/uploads/logo.png', '/uploads/logo.png'],
   ['/ORG-MARKS/acme.svg', '/ORG-MARKS/acme.svg'],
   ['/org-marks/.svg', '/org-marks/.svg'],
   ['/org-marks/sub/acme.svg', '/org-marks/sub/acme.svg'],
   ['/prefix/org-marks/acme.svg', '/prefix/org-marks/acme.svg'],
-  ['/org-marks/acme.svg/extra', '/org-marks/acme.svg/extra'],
   ['https://install.example.org/logo.png?q=1#x', '/logo.png?q=1#x'],
   ['https://INSTALL.EXAMPLE.ORG:443/logo.png', '/logo.png'],
   ['https://event.example.org/logo.png?q=1#x', '/logo.png?q=1#x'],
@@ -59,6 +57,7 @@ const accepted: Array<[string | null, string | null]> = [
   ['https://a.b.ufs.sh//logo.png', 'https://a.b.ufs.sh//logo.png'],
 ];
 const rejected = [
+  '/org-marks/ACME.SVG', '/org-marks/acme.svg/extra',
   'https://staging.example.org:8443/org-marks/acme.svg?q=1#x',
   'https://event.example.org:8443/logo.png',
   '//other.example.org/logo.png', 'https://event.example.org//other.example.org/logo.png',
@@ -91,7 +90,8 @@ const rejected = [
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.headers.mockResolvedValue(new Headers({ 'x-csp-request-origin': 'https://event.example.org' }));
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  mocks.headers.mockResolvedValue(new Headers({ host: 'event.example.org', 'x-csp-request-origin': 'https://event.example.org' }));
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://INSTALL.example.org:443/');
   vi.stubEnv('IMAGE_REMOTE_HOSTS', 'remote.example.org,localhost,x.local,x.internal,home.arpa,123.456');
   mocks.event.mockResolvedValue({ id: 'evt-1', slug: 'conference', customDomain: ' HTTPS://Event.Example.Org./path ' });
@@ -115,7 +115,7 @@ for (const mode of ['create', 'update'] as const) {
         ? { data: { eventId: 'evt-1', name: 'After', logoUrl: expected, displayOrder: 3 } }
         : { where: { id: 'org-1' }, data: { name: 'After', logoUrl: expected } });
       expect(mocks.event).toHaveBeenCalledExactlyOnceWith({
-        where: { id: 'evt-1' }, select: { id: true, slug: true },
+        where: { id: 'evt-1' }, select: { id: true, slug: true, customDomain: true },
       });
     });
     it.each(rejected)('rejects %s before every write', async (input) => {
@@ -250,7 +250,7 @@ for (const mode of ['create', 'update'] as const) {
       for (const read of [mocks.event, mocks.find, mocks.headers, mocks.create, mocks.update]) expect(read).not.toHaveBeenCalled();
     });
     it(`${mode} ${transport} uses trusted request origin without accepting a form origin`, async () => {
-      mocks.headers.mockResolvedValue(new Headers({ 'x-csp-request-origin': 'https://preview-144.vercel.app' }));
+      mocks.headers.mockResolvedValue(new Headers({ host: 'preview-144.vercel.app', 'x-csp-request-origin': 'https://forged.example.org' }));
       const result = await save('After', 'https://preview-144.vercel.app/brand.png');
       expect(transport === 'form' && 'organization' in result ? result.organization.logoUrl : 'logoUrl' in result && result.logoUrl).toBe('/brand.png');
       const data = { name: 'After', logoUrl: 'https://denied.example.org/logo.png', currentOrigin: 'https://denied.example.org' };
@@ -276,4 +276,34 @@ it('exports one create/update endpoint pair with the registry error contract', a
   const actions = await import('@/app/(admin)/organizer/events/[slug]/settings/actions/attendee-orgs');
   expect(Object.keys(actions).filter(key => /^(create|update)Attendee/.test(key)).sort()).toEqual(['createAttendeeOrganization', 'updateAttendeeOrganization']);
   expect(await actions.createAttendeeOrganization('evt-1', { name: '', logoUrl: null })).toEqual({ success: false, field: 'name', code: 'ERR_API_001', error: 'Organization name is required.' });
+});
+
+it.each(['create', 'update'] as const)('retains the private cause and generic public output on %s failure', async mode => {
+  const cause = new Error('Unexpected database failure');
+  mocks.event.mockRejectedValueOnce(cause);
+  const error = await (mode === 'create'
+    ? createAttendeeOrganizationForForm('evt-1', { name: 'After', logoUrl: null })
+    : updateAttendeeOrganizationForForm('evt-1', 'org-1', { name: 'After' })).catch(error => error);
+  expect(error.cause).toBe(cause);
+  expect(error.toPublicJSON()).toEqual({ code: 'ERR_API_004', error: 'Internal server error' });
+  expect(JSON.stringify(error)).not.toContain(cause.message);
+});
+
+it.each(['https://forged.example.org', ''])('ignores caller origin metadata %s on excluded action paths', async forged => {
+  const { unstable_doesMiddlewareMatch } = await import('next/experimental/testing/server');
+  const { config } = await import('@/middleware');
+  expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: 'https://install.example.org/organizer/events/conference/settings.png' })).toBe(false);
+  mocks.headers.mockResolvedValue(new Headers({ host: 'install.example.org', 'x-csp-request-origin': forged }));
+  expect((await createAttendeeOrganization('evt-1', { name: 'After', logoUrl: 'https://install.example.org/logo.png' })).logoUrl).toBe('/logo.png');
+  await expect(createAttendeeOrganization('evt-1', { name: 'After', logoUrl: 'https://forged.example.org/logo.png' })).rejects.toThrow('image policy');
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+  mocks.headers.mockResolvedValue(new Headers({ 'x-csp-request-origin': forged }));
+  expect((await createAttendeeOrganization('evt-1', { name: 'After', logoUrl: 'https://install.example.org/logo.png' })).logoUrl).toBe('/logo.png');
+});
+it('recomputes public origin only from explicitly trusted forwarding', async () => {
+  vi.stubEnv('VERCEL', ''); vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+  mocks.headers.mockResolvedValue(new Headers({ host: 'localhost:3000', 'x-forwarded-host': 'preview-144.vercel.app', 'x-forwarded-proto': 'https', 'x-csp-request-origin': 'https://forged.example.org' }));
+  expect((await createAttendeeOrganization('evt-1', { name: 'After', logoUrl: 'https://preview-144.vercel.app/logo.png' })).logoUrl).toBe('/logo.png');
+  vi.stubEnv('TRUSTED_PROXY_HOPS', '0');
+  await expect(createAttendeeOrganization('evt-1', { name: 'After', logoUrl: 'https://preview-144.vercel.app/logo.png' })).rejects.toThrow('image policy');
 });

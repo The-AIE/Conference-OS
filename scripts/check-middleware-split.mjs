@@ -65,7 +65,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   ["rewriteCustomDomainHost", [
     { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", },
     // #144: derive public origin using the explicit trusted-proxy model.
-    { before: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", after: "b1b368ad16e3b96b9bcd8a5aa136f06dc6e4a0bcd4b8f3a9ad04063bb66e537a" },
+    { before: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", after: "8a57cd300e1d32189a9d5b7f7b6accc2647858b120385026b87fd736a7cc562a" },
   ]],
 ]);
 

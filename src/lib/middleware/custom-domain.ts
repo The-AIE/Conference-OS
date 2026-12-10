@@ -26,11 +26,6 @@ async function rewriteCustomDomainHost(
 ): Promise<NextResponse | null> {
   // Routing requires an authority header; a request-URL fallback is metadata only.
   if (!req.headers.has("host") && !req.headers.has("x-forwarded-host")) return null;
-  const servingOrigin = publicServingOrigin(req);
-  if (!servingOrigin) return withCspHeader(new NextResponse(null, { status: 400 }), req);
-  const host = normalizeHostHeader(new URL(servingOrigin).host);
-  if (!host || isPlatformHost(host)) return null;
-
   // Never rewrite API, static, or auth surfaces through the event path.
   const { pathname } = req.nextUrl;
   if (
@@ -43,6 +38,20 @@ async function rewriteCustomDomainHost(
   ) {
     return null;
   }
+
+  const servingOrigin = publicServingOrigin(req);
+  if (!servingOrigin) {
+    // Malformed forwarding cannot select a domain. A direct platform request
+    // can still continue without using any of that metadata.
+    const directHeaders = new Headers(req.headers);
+    directHeaders.delete("x-forwarded-host");
+    directHeaders.delete("x-forwarded-proto");
+    const directOrigin = publicServingOrigin({ headers: directHeaders, nextUrl: req.nextUrl });
+    if (directOrigin && isPlatformHost(new URL(directOrigin).hostname)) return null;
+    return withCspHeader(new NextResponse(null, { status: 400 }), req);
+  }
+  const host = normalizeHostHeader(new URL(servingOrigin).host);
+  if (!host || isPlatformHost(host)) return null;
 
   try {
     const slug = await resolveEventAccessReference('domain', host);

@@ -65,9 +65,42 @@ it('round trips a saved portable raster path through edit and create', () => {
 });
 
 it('keeps mapped current-domain URLs absolute and static paths portable', () => {
+  vi.stubEnv('IMAGE_REMOTE_HOSTS', 'event.example.org');
   const active = { ...context, currentOrigin: 'https://event.example.org' };
   expect(normalizeAttendeeOrgLogo('https://event.example.org/brand/dynamic', active)).toBe('https://event.example.org/brand/dynamic');
   expect(normalizeAttendeeOrgLogo('https://event.example.org/brand/logo.png', active)).toBe('/brand/logo.png');
+});
+
+it.each(['address', 'protocol', 'whitespace'] as const)('pins reachable typed validation code %s', code => {
+  const input = { address: 'https://[', protocol: 'http://images.unsplash.com/logo.png', whitespace: 'https://images.unsplash.com/a b.png' }[code];
+  expect(() => normalizeAttendeeOrgLogo(input, context)).toThrow(code === 'whitespace'
+    ? 'Organization logo URL cannot contain whitespace, backslashes or control characters.'
+    : 'Organization logo URL must be a valid HTTPS address or a safe site path starting with one slash.');
+});
+it('preserves current-domain image paths matched by the explicit events middleware route', () => {
+  vi.stubEnv('IMAGE_REMOTE_HOSTS', 'event.example.org');
+  expect(normalizeAttendeeOrgLogo('https://event.example.org/events/other/logo.png', { ...context, currentOrigin: 'https://event.example.org' })).toBe('https://event.example.org/events/other/logo.png');
+});
+
+it.each(['/', '/api', '/api/sign-out.png', '/sign-out', '/sign-out/logo.png', '/organizer/logo.png', '/events/other/logo.png', '/trpc/logo.png', '/apix/logo.png', '/trpcfoo/logo.png', '/brand/dynamic', '/brand/logo.PNG', '/brand/logo.SvG', '/brand/logo.svg/extra', '/brand/logo.svgJSON', '/brand/a%2fb.svg', '/brand/a%5cb.svg', '/brand/%2e%2e/logo.svg'])('refuses non-asset portable input %s', input => {
+  expect(() => normalizeAttendeeOrgLogo(input, { ...context, currentOrigin: 'https://event.example.org' })).toThrow();
+});
+it.each(['/brand/conferenceos-mark.svg', '/hero-space-bg.webp', '/help/images/1.0/public-event-home.jpg', '/org-marks/acme.svg?v=2#mark', '/uploads/logo.png'])('keeps real static image paths portable: %s', input => {
+  expect(normalizeAttendeeOrgLogo(input, context)).toBe(input);
+});
+it.each([
+  ['https://event.example.org', 'https://event.example.org/brand/dynamic'],
+  ['https://install.example.org', 'https://install.example.org/events/conference/logo.png'],
+  ['https://www.install.example.org', 'https://www.install.example.org/brand/Logo.SVG'],
+])('requires nonportable URL %s to work on all event origins', (currentOrigin, input) => {
+  const ctx = { ...context, currentOrigin };
+  expect(() => normalizeAttendeeOrgLogo(input, ctx)).toThrow('image policy');
+  vi.stubEnv('IMAGE_REMOTE_HOSTS', new URL(input).hostname);
+  expect(normalizeAttendeeOrgLogo(input, ctx)).toBe(input);
+});
+it('checks the custom domain even when the organizer saves from the platform', () => {
+  expect(() => normalizeAttendeeOrgLogo('https://install.example.org/brand/dynamic', context)).toThrow('image policy');
+  expect(normalizeAttendeeOrgLogo('https://images.unsplash.com/dynamic', context)).toBe('https://images.unsplash.com/dynamic');
 });
 
 it.each(['address', 'protocol', 'whitespace'] as const)('maps typed validation code %s independently of wording', code => {
@@ -79,7 +112,4 @@ it.each(['address', 'protocol', 'whitespace'] as const)('maps typed validation c
       ? 'Organization logo URL cannot contain whitespace, backslashes or control characters.'
       : 'Organization logo URL must be a valid HTTPS address or a safe site path starting with one slash.');
   } finally { spy.mockRestore(); }
-});
-it('preserves current-domain image paths matched by the explicit events middleware route', () => {
-  expect(normalizeAttendeeOrgLogo('https://event.example.org/events/other/logo.png', { ...context, currentOrigin: 'https://event.example.org' })).toBe('https://event.example.org/events/other/logo.png');
 });

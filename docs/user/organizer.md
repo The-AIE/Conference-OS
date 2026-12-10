@@ -57,17 +57,18 @@ responsibility.
 
 In event settings, add or edit organizations shown beneath the public event hero.
 Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
-site path starting with one `/`, including `/org-marks/<filename>.svg`. Paths
-with backslashes, whitespace, control characters, or directory traversal are
-rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
+static image path starting with one `/`, including `/org-marks/<filename>.svg`.
+Paths must end in lowercase `.jpg`, `.jpeg`, `.webp`, `.png`, `.gif`, `.svg`, or
+`.ico`. Application/API routes, encoded path characters, backslashes, whitespace,
+control characters, and directory traversal are rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
 
 New or changed URLs must use public, credential-free HTTPS hosts allowed by the
 site’s image policy. Logos copied from this install or the current public serving
 origin become portable paths when the effective origin and port match. A stored
-custom domain alone does not qualify. URLs and submitted site paths that would
-be mapped under `/events/<slug>` on a custom domain stay absolute to preserve
-their destination. Static extension exclusions are case-sensitive: `Logo.svg`
-can stay portable, while `Logo.SVG` and `Logo.SvG` retain their serving origin.
+custom domain alone does not qualify. Nonportable URLs, including mapped event
+routes and uppercase or mixed-case extensions, remain absolute only if the image
+policy allows them on the install, current serving origin, and stored event
+custom domain. Otherwise they are rejected. Nonportable site paths are rejected.
 Other external `/org-marks/` URLs must pass the image policy and remain absolute.
 The saved site path can be edited (including its query string) or reused in Add.
 After saving, the row shows the normalized values and Save becomes disabled

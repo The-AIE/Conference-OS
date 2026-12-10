@@ -20,7 +20,7 @@ export interface HttpUrlValidationOptions {
   kind?: 'link' | 'image';
 }
 
-export function normalizePublicHostname(url: URL, label: string) {
+function normalizePublicHostname(url: URL, label: string) {
   const parsedHostname = url.hostname.toLowerCase();
   const hostname = parsedHostname.endsWith('.')
     ? parsedHostname.slice(0, -1)
