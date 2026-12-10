@@ -53,7 +53,11 @@ import {
   referenceLineView,
 } from './markdown-anchor-contracts.mjs';
 
-import { checkLocalRestoreContract } from './lib/local-restore-contract.mjs';
+import {
+  LOCAL_RESTORE_GUIDE,
+  LOCAL_RESTORE_REVIEWED_COPY,
+  checkLocalRestoreContract,
+} from './lib/local-restore-contract.mjs';
 
 export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
 const CITED_PATH_FILES = new Set(['DOCUMENTATION.md', 'docs/DEPLOYMENT.md', 'docs/api/inventory.md', 'docs/runbooks/ata-upgrade.md']);
@@ -453,20 +457,30 @@ function filesUnder(root, rel = '', pattern = /\.md$/, violations = [], options 
 }
 
 function safeReader(root, violations, readFile = readFileSync) {
+  return safeReaders(root, violations, readFile).readText;
+}
+
+function safeReaders(root, violations, readFile = readFileSync) {
   const cache = new Map();
-  return (file) => {
+  const readBytes = (file) => {
     if (cache.has(file)) return cache.get(file);
     const abs = resolve(root, file);
-    let text = null;
+    let value = null;
     if (!insideRoot(root, abs)) {
       violations.push(violation('path-escapes-repo', file, 1, 'read target escapes repository'));
     } else {
-      try { text = readFile(abs, 'utf8'); }
-      catch (error) { violations.push(violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`)); }
+      try {
+        const result = readFile(abs);
+        value = Buffer.isBuffer(result) ? result : Buffer.from(result);
+      } catch (error) {
+        violations.push(violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`));
+      }
     }
-    cache.set(file, text);
-    return text;
+    cache.set(file, value);
+    return value;
   };
+  const readText = (file) => readBytes(file)?.toString('utf8') ?? null;
+  return { readBytes, readText };
 }
 
 export function markdownReader(readText, diagnostics) {
@@ -514,19 +528,24 @@ export function checkRepositoryMarkdownLinks(root, options = {}) {
 }
 
 export function checkOperationalDocContracts(root, options = {}) {
-  const violations = [], readText = options.readText ?? safeReader(root, violations, options.readFile);
+  const violations = [];
+  const readers = options.readText && options.readBytes
+    ? options
+    : safeReaders(root, violations, options.readFile);
+  const readText = options.readText ?? readers.readText;
+  const readBytes = options.readBytes ?? readers.readBytes;
   violations.push(...scanOperationalDocContracts(root, readText));
-  const localGuide = 'docs/user/self-hosting.md';
-  const text = readText(localGuide);
-  // Raw-section digest; does not parse Markdown, HTML, or shell.
-  // Shared readers report read failures into the orchestrator's collection.
-  const readViolations = options.readViolations ?? violations;
-  const failure = text == null
-    ? readViolations.some(({ code, file }) => code === 'missing-doc' && file === localGuide)
-      ? null
-      : { line: 1, detail: 'local restore section contract: required guide is missing' }
-    : checkLocalRestoreContract(text);
-  if (failure) violations.push(violation('local-restore-command-contract', localGuide, failure.line, failure.detail));
+  const live = readBytes(LOCAL_RESTORE_GUIDE);
+  const reviewed = readBytes(LOCAL_RESTORE_REVIEWED_COPY);
+  if (live != null && reviewed != null) {
+    const failure = checkLocalRestoreContract(live, reviewed);
+    if (failure) violations.push(violation(
+      'local-restore-command-contract',
+      LOCAL_RESTORE_GUIDE,
+      failure.line,
+      failure.detail,
+    ));
+  }
   return { ok: violations.length === 0, violations };
 }
 
@@ -1010,8 +1029,8 @@ function isDirectRun() {
 
 export function checkDocumentation(root, options = {}) {
   const violations = [];
-  const readText = safeReader(root, violations, options.readFile);
-  const shared = { ...options, readText, readViolations: violations, readMarkdown: markdownReader(readText) };
+  const { readBytes, readText } = safeReaders(root, violations, options.readFile);
+  const shared = { ...options, readBytes, readText, readMarkdown: markdownReader(readText) };
   for (const check of [checkFrontDoorDocs, checkRepositoryMarkdownLinks, checkOperationalDocContracts]) {
     violations.push(...check(root, shared).violations);
   }

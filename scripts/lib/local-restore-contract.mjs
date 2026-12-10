@@ -3,46 +3,37 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { createHash } from "node:crypto";
+export const LOCAL_RESTORE_GUIDE = "docs/user/self-hosting.md";
+export const LOCAL_RESTORE_REVIEWED_COPY = "scripts/fixtures/self-hosting.reviewed.md";
 
-const START = "## Upgrade and restore a local install";
-const END = "## 3. Upgrade a self-hosted install";
+const REVIEW_REQUIRED = "any edit to the guide requires reviewing and updating the committed copy in the same PR";
 
-// SHA-256 of the reviewed raw section, INCLUDING both boundary lines. Any
-// other section edit requires reviewing the entire procedure and deliberately
-// updating this digest in the same PR. No Markdown, HTML or shell is parsed.
-export const LOCAL_RESTORE_SHA256 = "0c4523c29798e7606d8002045ab04f045200e9952ece73ae8819c87a179c6943";
-
-// Complete substitution list: two cosmetic prose spellings only. Neither
-// variant nor canonical form occurs in a published command. No command,
-// target, port, or path can vary.
-export const LOCAL_RESTORE_PROSE_SUBSTITUTIONS = Object.freeze([
-  Object.freeze(["Ctrl+C", "Ctrl-C"]),
-  Object.freeze(["Next.js’s", "Next.js's"]),
-]);
-
-/**
- * Whitespace contract: CRLF becomes LF; trailing ASCII spaces/tabs on each
- * line are removed. Preserve leading/interior whitespace, blank-line count,
- * wrapping, bare CR and every other Unicode character. In particular, never
- * trim indentation or collapse whitespace inside quoted command arguments.
- * Bounds are unique literal source lines, not inferred rendered headings.
- */
-export function checkLocalRestoreContract(text) {
-  const fail = (reason, line = 1) => ({ line, detail: `local restore section contract: ${reason}` });
-  const lines = text.replaceAll("\r\n", "\n").split("\n").map((line) => line.replace(/[ \t]+$/, ""));
-  const starts = [], ends = [];
-  for (const [index, line] of lines.entries()) {
-    if (line === START) starts.push(index);
-    if (line === END) ends.push(index);
+function lineForByte(source, end) {
+  let line = 1;
+  for (let index = 0; index < end; index += 1) {
+    if (source[index] === 0x0a) line += 1;
   }
-  const start = starts[0], end = ends[0];
-  if (starts.length !== 1 || ends.length !== 1 || end <= start)
-    return fail("expected exactly one ordered pair of literal boundary lines", (start ?? 0) + 1);
-  let section = lines.slice(start, end + 1).join("\n");
-  for (const [variant, canonical] of LOCAL_RESTORE_PROSE_SUBSTITUTIONS) section = section.replaceAll(variant, canonical);
-  const actual = createHash("sha256").update(section, "utf8").digest("hex");
-  if (actual !== LOCAL_RESTORE_SHA256)
-    return fail(`SHA-256 mismatch; expected ${LOCAL_RESTORE_SHA256}, actual ${actual}; review the entire section and update LOCAL_RESTORE_SHA256 in the same PR`, start + 1);
-  return null;
+  return line;
+}
+
+/** Compare the complete files as raw bytes. No text or Markdown normalization is permitted. */
+export function checkLocalRestoreContract(liveValue, reviewedValue) {
+  if (!Buffer.isBuffer(liveValue) || !Buffer.isBuffer(reviewedValue)) {
+    throw new TypeError("local restore contract inputs must be raw byte buffers");
+  }
+  const live = liveValue;
+  const reviewed = reviewedValue;
+  const sharedLength = Math.min(live.length, reviewed.length);
+  let index = 0;
+  while (index < sharedLength && live[index] === reviewed[index]) index += 1;
+  if (index === live.length && index === reviewed.length) return null;
+
+  const line = lineForByte(live, index);
+  let reason = `raw bytes first differ at line ${line}`;
+  if (index === live.length) reason = `live guide ends before the reviewed copy at line ${line}`;
+  else if (index === reviewed.length) reason = `live guide has added bytes beginning at line ${line}`;
+  return {
+    line,
+    detail: `local restore whole-guide raw-byte contract: ${reason}; ${REVIEW_REQUIRED}`,
+  };
 }
