@@ -104,7 +104,7 @@ describe('saved-view production action/retry seam (#474)', () => {
     });
     expect(await saveSupportViewAction('demo', input)).toEqual({
       success: false, code: SERIALIZABLE_CONFLICT.code,
-      error: 'Saved view could not created because another change was in progress. Try again.',
+      error: 'Saved view could not be created because another change was in progress. Try again.',
     });
     expectLocalTransaction(3);
     expect(committed).toBe(0);
@@ -162,12 +162,90 @@ describe('saved-view production action/retry seam (#474)', () => {
     });
     expect(await saveSupportViewAction('demo', input)).toEqual({
       success: false, code: SERIALIZABLE_CONFLICT.code,
-      error: 'Saved view could not created because another change was in progress. Try again.',
+      error: 'Saved view could not be created because another change was in progress. Try again.',
     });
     expectLocalTransaction(3);
     expect(committed).toBe(0);
     expect(refreshSupport).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
     expect(mocks.log).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['direct SQLSTATE 40001', () => Object.assign(new Error('private database diagnostic'), { code: '40001' })],
+    ['driver cause SQLSTATE 40001', () => Object.assign(new Error('private database diagnostic'), {
+      name: 'DriverAdapterError', cause: { code: '40001' },
+    })],
+    ['driver TransactionWriteConflict message', () => Object.assign(new Error('TransactionWriteConflict'), {
+      name: 'DriverAdapterError',
+    })],
+  ])('%s retries at commit and refreshes only the successful commit', async (_, makeConflict) => {
+    mocks.transaction.mockImplementationOnce(async callback => {
+      await callback(tx);
+      expect(refreshSupport).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+      throw makeConflict();
+    });
+    expect(await saveSupportViewAction('demo', input)).toEqual({
+      success: true, id: 'view', message: 'Saved view “My view”',
+    });
+    expectLocalTransaction(2);
+    expect(mocks.count).toHaveBeenCalledTimes(2);
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(committed).toBe(1);
+    expect(refreshSupport).toHaveBeenCalledExactlyOnceWith('demo');
+    expect(revalidatePath).toHaveBeenCalledTimes(3);
+    expect(mocks.log).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['direct SQLSTATE 40001', () => Object.assign(new Error('private database diagnostic'), { code: '40001' })],
+    ['driver cause SQLSTATE 40001', () => Object.assign(new Error('private database diagnostic'), {
+      name: 'DriverAdapterError', cause: { code: '40001' },
+    })],
+    ['driver TransactionWriteConflict message', () => Object.assign(new Error('TransactionWriteConflict'), {
+      name: 'DriverAdapterError',
+    })],
+  ])('%s exhaustion returns the exact safe conflict message', async (_, makeConflict) => {
+    mocks.transaction.mockImplementation(async callback => {
+      await callback(tx);
+      throw makeConflict();
+    });
+    expect(await saveSupportViewAction('demo', input)).toEqual({
+      success: false, code: SERIALIZABLE_CONFLICT.code,
+      error: 'Saved view could not be created because another change was in progress. Try again.',
+    });
+    expectLocalTransaction(3);
+    expect(mocks.count).toHaveBeenCalledTimes(3);
+    expect(mocks.create).toHaveBeenCalledTimes(3);
+    expect(committed).toBe(0);
+    expect(refreshSupport).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.log).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unrelated driver adapter error', Object.assign(new Error('private database diagnostic'), { name: 'DriverAdapterError' })],
+    ['unrelated driver adapter cause', Object.assign(new Error('private database diagnostic'), {
+      name: 'DriverAdapterError', cause: { kind: 'UniqueConstraintViolation' },
+    })],
+    ['unrelated SQLSTATE', Object.assign(new Error('private database diagnostic'), { code: '23505' })],
+    ['unrelated driver SQLSTATE cause', Object.assign(new Error('private database diagnostic'), {
+      name: 'DriverAdapterError', cause: { code: '23505' },
+    })],
+    ['generic error', new Error('private database diagnostic')],
+  ])('%s runs once and preserves the safe generic failure', async (_, error) => {
+    mocks.transaction.mockImplementation(async callback => {
+      await callback(tx);
+      throw error;
+    });
+    expect(await saveSupportViewAction('demo', input)).toEqual({ success: false, error: 'Failed to save view' });
+    expectLocalTransaction(1);
+    expect(mocks.count).toHaveBeenCalledTimes(1);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(committed).toBe(0);
+    expect(mocks.log.mock.calls).toEqual([['saveSupportViewAction failed:']]);
+    expect(refreshSupport).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });

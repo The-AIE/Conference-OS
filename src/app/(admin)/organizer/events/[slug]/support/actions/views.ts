@@ -130,7 +130,7 @@ export async function saveSupportViewAction(
       return {
         success: false,
         code: SERIALIZABLE_CONFLICT.code,
-        error: 'Saved view could not created because another change was in progress. Try again.',
+        error: 'Saved view could not be created because another change was in progress. Try again.',
       };
     }
     if (outcome.limited) {
