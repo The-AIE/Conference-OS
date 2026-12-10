@@ -144,6 +144,73 @@ test('historical framing keeps historical claims clean without hiding current cl
   );
 });
 
+test('historical warnings do not exempt independent prohibited claims', () => {
+  assert.deepEqual(
+    scanText('Historical note. Do not forget Meetup sync daily Inngest function.').map(({ ruleId, line }) => [ruleId, line]),
+    [['cron-ownership', 1]],
+  );
+  assert.deepEqual(
+    scanText('Superseded design. Do not skip prisma db push when shipping.').map(({ ruleId, line }) => [ruleId, line]),
+    [['db-push', 1]],
+  );
+  assert.equal(
+    scanText('Historical migration names were reconciled. Do not pass the raw URL, and do not replace this sequence with `prisma db push`.').length,
+    0,
+  );
+  assert.equal(
+    scanText('**Historical note.** Do not replace this sequence with prisma db push.').length,
+    0,
+  );
+});
+
+test('rendered historical boundaries expose current claims at their source line', () => {
+  const claims = [
+    ['Historical note, **but** Meetup sync is a daily Inngest function.', 1],
+    ['Historical note <em>but</em> Meetup sync is a daily Inngest function.', 1],
+    ['Historical note <strong>but</strong> Meetup sync is a daily Inngest function.', 1],
+    ['Historical note<br>Meetup sync is a daily Inngest function.', 1],
+    ['Historical note&nbsp;but Meetup sync is a daily Inngest function.', 1],
+    ['Historical note&#32;but Meetup sync is a daily Inngest function.', 1],
+    ['Historical note.[^1] Meetup sync is a daily Inngest function.', 1],
+    ['Historical note.[history] Meetup sync is a daily Inngest function.', 1],
+    ['Historical note.” Meetup sync is a daily Inngest function.', 1],
+    ['Historical note\n>Meetup sync is a daily Inngest function.', 2],
+    ['Historical note\n>>Meetup sync is a daily Inngest function.', 2],
+    ['Historical note\n---\nMeetup sync is a daily Inngest function.', 3],
+    ['Historical note\n***\nMeetup sync is a daily Inngest function.', 3],
+    ['Historical note\n    Meetup sync is a daily Inngest function.', 2],
+    ['Historical note\n\tMeetup sync is a daily Inngest function.', 2],
+    ['<p>Historical note.</p>\n<p>Meetup sync is a daily Inngest function.</p>', 2],
+    ['Historical note | Meetup sync is a daily Inngest function |', 1],
+  ];
+
+  for (const [text, line] of claims) {
+    assert.deepEqual(scanText(text).map(({ ruleId, line: sourceLine }) => [ruleId, sourceLine]), [['cron-ownership', line]], text);
+  }
+
+  assert.deepEqual(
+    scanText('Note, **but** Meetup sync is a daily Inngest function.').map(({ ruleId, line }) => [ruleId, line]),
+    [['cron-ownership', 1]],
+  );
+});
+
+test('historical masking preserves abbreviations, inline code, soft wraps, and opt-out behavior', () => {
+  assert.equal(scanText('Historical: old tools, e.g. db push, retired.').length, 0);
+  assert.equal(scanText('Historical: old tools, i.e. db push, retired.').length, 0);
+  assert.equal(scanText('Historical: old tools vs. db push, retired.').length, 0);
+  assert.equal(scanText('Historical: see `a|b` and then db push path.').length, 0);
+  assert.equal(scanText(`Historical: see \`${'a'.repeat(50_000)}|b\` and then db push path.`).length, 0);
+  assert.equal(scanText('Historical: the old design said\nMeetup sync is a daily Inngest function.').length, 0);
+  assert.deepEqual(
+    scanText('| Historical note | Meetup sync daily Inngest function |').map(({ ruleId, line }) => [ruleId, line]),
+    [['cron-ownership', 1]],
+  );
+  assert.deepEqual(
+    scanText('Historical: Meetup sync is a daily Inngest function.', RULES, { honorExemptions: false }).map(({ ruleId, line }) => [ruleId, line]),
+    [['cron-ownership', 1]],
+  );
+});
+
 test('flags the invented API_SECRET_KEY', () => {
   const v = scanText('| `API_SECRET_KEY` | Internal API authentication |');
   assert.equal(v.length, 1);

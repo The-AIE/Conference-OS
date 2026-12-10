@@ -201,25 +201,45 @@ export function isExempt(line) {
 }
 
 const HISTORICAL_MARKERS = ['historical', 'Historical', 'superseded', 'Superseded'];
-const CLAIM_BOUNDARIES = /[.!?;](?=(?:(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*\([^\r\n)]*\)(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*|(?:[*_~`)\]}>'"]|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>)*)(?:\s|$))|,(?=\s+(?:and|but)\b)|\bbut\b(?=\s)|\|+|\r?\n(?=[^\S\r\n]*\r?\n|[^\S\r\n]*(?:(?:#{1,6}|[-+*]|\d+[.)]|>)\s|(?:`{3,}|~{3,})))/gi;
+const CLAIM_BOUNDARIES = /[.!?;](?=[)\]}>'"’”]*(?:\s|$))|,(?=\s+(?:and|but)\b)|\bbut\b(?=\s|$)|\|+|\u001e+|\r?\n(?=[^\S\r\n]*\r?\n|(?: {4}|\t)| {0,3}(?:(?:#{1,6}|[-+*]|\d+[.)])\s|>+\s?|(?:`{3,}|~{3,}))|\u001e)/gi;
+
+function boundaryText(text) {
+  const spaces = (value) => value.replace(/[^\r\n]/g, ' ');
+  const boundary = (value) => value.replace(/[^\r\n]/g, '\u001e');
+  return text
+    .replace(/^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/gm, boundary)
+    .replace(/(`+)[^`\r\n]+?\1/g, spaces)
+    .replace(/<\/?p\b[^>]*>|<br\b[^>]*>/gi, boundary)
+    .replace(/<\/?(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>/gi, spaces)
+    .replace(/&(?:nbsp|thinsp|ensp|emsp|#0*(?:32|160)|#x0*(?:20|a0));/gi, spaces)
+    .replace(/]\([^\r\n)]*\)/g, spaces)
+    .replace(/(?<=[.!?;])\[[^\]\r\n]+]/g, spaces)
+    .replace(/[\*_~]/g, ' ');
+}
 
 function masksHistoricalClaim(claim) {
   return HISTORICAL_MARKERS.some((marker) => claim.includes(marker));
 }
 
 function startsWithCorrection(claim) {
-  return /^\s*(?:(?:and|but)\s+)?do\s+(?:\*\*)?not\b/i.test(claim);
+  const renderedStart = claim
+    .replace(/^\s*(?:(?:\*+|_+|~+|`+|[)\]}>'"’”])+|<\/(?:a|b|i|s|em|strong|del|code|span|ins|kbd|mark|strike)\b[^>]*>\s*)+/i, '')
+    .trimStart();
+  return /^(?:(?:and|but)\s+)?do\s+not\s+(?:replace|reintroduce)\b[^\r\n]{0,160}\b(?:prisma\s+)?db\s+push\b/i.test(renderedStart);
 }
 
 function maskScopedClaims(text, shouldMask) {
   let start = 0;
   let masked = '';
 
-  for (const boundary of text.matchAll(CLAIM_BOUNDARIES)) {
+  const renderedBoundaries = boundaryText(text);
+  for (const boundary of renderedBoundaries.matchAll(CLAIM_BOUNDARIES)) {
+    if (boundary[0] === '.' && /(?:\be\.g|\bi\.e|\bvs)\.$/i.test(renderedBoundaries.slice(Math.max(0, boundary.index - 4), boundary.index + 1))) continue;
     const end = boundary.index + boundary[0].length;
     const claim = text.slice(start, end);
+    const sourceBoundary = text.slice(end - boundary[0].length, end);
     masked += shouldMask(claim)
-      ? `${claim.slice(0, -boundary[0].length).replace(/[^\r\n]/g, ' ')}${boundary[0]}`
+      ? `${claim.slice(0, -boundary[0].length).replace(/[^\r\n]/g, ' ')}${sourceBoundary}`
       : claim;
     start = end;
   }
