@@ -150,6 +150,25 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 `tools/list` only advertises the tools the calling principal's role is allowed
 to call, so an agent never sees a tool it can't use.
 
+### Project and event-plan reads
+
+`event_admin` and `cos_admin` can call these read-only tools. Event-scoped keys
+inherit their event when `eventId` is omitted; conflicting targets are refused.
+System-wide keys must supply `eventId`, including for the global template list.
+
+| Tool | Inputs | Response |
+|---|---|---|
+| `list_projects` | `eventId?`, `limit?` (integer 1–200, default 50) | `{projects}` ordered by status then newest creation; each has `id`, `name`, `description`, `color`, `status`, `createdAt`, `taskCount`, `doneTaskCount`. |
+| `get_project` | `eventId?`, `projectId` | `{project, tasks, milestones}` with template provenance, task section labels and superseded tasks; no template contents, members or viewer. Tasks retain sort order then creation order; milestones retain sort order then due date. |
+| `list_project_templates` | `eventId?` | `{templates}` ordered by name, with only `id`, `name`, `description`, `itemCount`. Reads persisted rows without seeding. |
+| `get_event_plan` | `eventId?`, `projectId` | `{plan}` (null if absent) after an event-scoped project check. Includes sections/tables, live figures with displayed `meta` and `unavailable`, dependants and documents with URLs. Excludes document `notes` and `unavailableRoomSet`. |
+
+Dates serialize as ISO strings, with nullable dates remaining null. Unknown and
+cross-event project IDs both return `Project not found`. Loader and live-figure
+failures return `Project data unavailable`; malformed stored tables become empty
+and malformed figure bindings are omitted. A successful call writes the standard
+`MCP_TOOL_CALL` audit entry only; refusals and failed reads write no audit entry.
+
 ## Event scoping
 
 Scoping is enforced by `ApiKey.eventId` (API keys) or by requiring an explicit
