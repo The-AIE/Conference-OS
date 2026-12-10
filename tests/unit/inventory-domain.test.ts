@@ -53,9 +53,18 @@ describe('inventory domain producer (#412 unit 1)', () => {
   it('retains the exact publication guard entry and detects a missing invalidation', () => {
     const guard = readFileSync('tests/unit/ticket-remaining-publication-contract.test.ts', 'utf8');
     expect(guard).toContain("['src/lib/inventory/index.ts', 3]");
+    expect(guard).toContain("path === 'src/lib/inventory/index.ts'");
     const producer = readFileSync('src/lib/inventory/index.ts', 'utf8');
     const count = (source: string) => source.match(/\binvalidatePublicTicketRemainingCounts\(\);/g)?.length ?? 0;
+    const countExecutable = (source: string) => count(
+      source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''),
+    );
+    const mutation = producer.replace(
+      'if (expired > 0) invalidatePublicTicketRemainingCounts();',
+      '// invalidatePublicTicketRemainingCounts();',
+    );
     expect(count(producer)).toBe(3);
-    expect(count(producer.replace('invalidatePublicTicketRemainingCounts();', ''))).toBe(2);
+    expect(count(mutation)).toBe(3);
+    expect(countExecutable(mutation)).toBe(2);
   });
 });

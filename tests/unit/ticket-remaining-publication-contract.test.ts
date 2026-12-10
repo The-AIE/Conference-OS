@@ -11,6 +11,15 @@ function source(path: string): string {
   return readFileSync(resolve(path), 'utf8');
 }
 
+function executableInvalidationCount(contents: string): number {
+  const withoutComments = contents
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '');
+  return withoutComments.match(
+    /\binvalidatePublicTicketRemainingCounts\(\);/g,
+  )?.length ?? 0;
+}
+
 describe('ticket remaining publication contract (#1832)', () => {
   it('stores an additive default-off TicketType opt-in with a matching migration', () => {
     const schema = source('prisma/schema.prisma');
@@ -69,12 +78,12 @@ describe('ticket remaining publication contract (#1832)', () => {
     ] as const;
 
     for (const [path, minimumCalls] of requiredInvocations) {
-      const invocations = source(path).match(
-        /\binvalidatePublicTicketRemainingCounts\(\);/g,
-      );
-      expect(invocations?.length ?? 0, path).toBeGreaterThanOrEqual(
-        minimumCalls,
-      );
+      const invocations = executableInvalidationCount(source(path));
+      if (path === 'src/lib/inventory/index.ts') {
+        expect(invocations, path).toBe(minimumCalls);
+      } else {
+        expect(invocations, path).toBeGreaterThanOrEqual(minimumCalls);
+      }
     }
   });
 
