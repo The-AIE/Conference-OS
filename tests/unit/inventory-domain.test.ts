@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as inventory from '@/lib/inventory';
 import * as transactions from '@/lib/inventory/transactions';
 import * as reservations from '@/lib/inventory/reservations';
+import { executableInvalidationCount } from '../helpers/ticket-remaining-publication-counter';
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 
@@ -54,17 +55,22 @@ describe('inventory domain producer (#412 unit 1)', () => {
     const guard = readFileSync('tests/unit/ticket-remaining-publication-contract.test.ts', 'utf8');
     expect(guard).toContain("['src/lib/inventory/index.ts', 3]");
     expect(guard).toContain("path === 'src/lib/inventory/index.ts'");
+    expect(guard).toContain(
+      "from '../helpers/ticket-remaining-publication-counter'",
+    );
     const producer = readFileSync('src/lib/inventory/index.ts', 'utf8');
     const count = (source: string) => source.match(/\binvalidatePublicTicketRemainingCounts\(\);/g)?.length ?? 0;
-    const countExecutable = (source: string) => count(
-      source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''),
-    );
     const mutation = producer.replace(
       'if (expired > 0) invalidatePublicTicketRemainingCounts();',
-      '// invalidatePublicTicketRemainingCounts();',
+      [
+        '// invalidatePublicTicketRemainingCounts();',
+        'const publishRemainingInventory = invalidatePublicTicketRemainingCounts;',
+        'if (expired > 0) publishRemainingInventory();',
+      ].join('\n  '),
     );
     expect(count(producer)).toBe(3);
+    expect(executableInvalidationCount(producer)).toBe(3);
     expect(count(mutation)).toBe(3);
-    expect(countExecutable(mutation)).toBe(2);
+    expect(executableInvalidationCount(mutation)).toBe(2);
   });
 });

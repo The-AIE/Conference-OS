@@ -6,18 +6,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { executableInvalidationCount } from '../helpers/ticket-remaining-publication-counter';
 
 function source(path: string): string {
   return readFileSync(resolve(path), 'utf8');
-}
-
-function executableInvalidationCount(contents: string): number {
-  const withoutComments = contents
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/.*$/gm, '');
-  return withoutComments.match(
-    /\binvalidatePublicTicketRemainingCounts\(\);/g,
-  )?.length ?? 0;
 }
 
 describe('ticket remaining publication contract (#1832)', () => {
