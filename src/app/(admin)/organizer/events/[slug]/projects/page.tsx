@@ -7,6 +7,8 @@ export const dynamic = 'force-dynamic';
 import { notFound } from 'next/navigation';
 import { resolveClerkAdminRole } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { loadProjectList } from '@/lib/project-loaders';
+import { toProjectListPage } from '@/lib/project-page-adapters';
 import {
   hasDemoPreviewViewAccess,
   requireEventScopedPageAccess,
@@ -43,30 +45,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     'tasks:manage'
   );
 
-  const projects = await prisma.project.findMany({
-    where: { eventId: event.id },
-    orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      color: true,
-      status: true,
-      createdAt: true,
-      _count: { select: { tasks: true } },
-    },
-  });
-
-  // Filter DONE tasks inside the grouped query so the database does not aggregate statuses that the
-  // page discards.
-  const doneCounts = await prisma.projectTask.groupBy({
-    by: ['projectId'],
-    where: { projectId: { in: projects.map((p) => p.id) }, status: 'DONE' },
-    _count: { _all: true },
-  });
-  const doneByProject = new Map<string, number>(
-    doneCounts.map((row) => [row.projectId, row._count._all])
-  );
+  const data = await loadProjectList(event.id);
 
   // Upsert curated playbook defaults before listing templates for the picker.
   const templates = await ensureAndListProjectTemplates();
@@ -81,15 +60,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
         event.startDate ? event.startDate.toISOString().slice(0, 10) : null
       }
       templates={templates}
-      projects={projects.map((p) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        color: p.color,
-        status: p.status,
-        taskCount: p._count.tasks,
-        doneCount: doneByProject.get(p.id) ?? 0,
-      }))}
+      projects={toProjectListPage(data)}
     />
   );
 }
