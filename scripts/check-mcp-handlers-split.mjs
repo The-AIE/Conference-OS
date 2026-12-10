@@ -15,7 +15,8 @@
  * Every top-level function, const/let/var, type, interface, class, and enum
  * in the before file must appear exactly once in `handlers.ts` plus
  * `handlers/*.ts`, with identical TypeScript-printer output after removing
- * comments. Imports and `export { Name }` lists are not declarations.
+ * comments, except for the exact complete-declaration hash pairs below.
+ * Imports and `export { Name }` lists are not declarations.
  * `export *` and renamed exports fail closed: their names cannot be checked.
  * The four literal #104 entries below permit the shared track extraction and
  * create_track surface. The extracted update body is derived from the pinned
@@ -36,6 +37,7 @@
  * requires the barrel to be declaration-free and at most 500 lines.
  */
 
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -47,6 +49,12 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 export const BARREL_PATH = "src/lib/mcp-tools/handlers.ts";
 export const MODULE_DIR = "src/lib/mcp-tools/handlers";
 export const MODULE_LINE_CAP = 500;
+
+// #142: only the complete before/after updateEvent declarations are accepted.
+// Further cache, write, permission, or directive changes still fail closed.
+const APPROVED_DECLARATION_EDITS = new Map([
+  ["updateEvent", { before: "559f771db1643bcad3abb3f4925d551554e6565538bac7a73b803b76c3ce3ebd", after: "516b08cb2d00f57f833b537beaf695963c434ee22dbbd0ec524778eb8e38e62c" }],
+]);
 
 const TRACKS_PATH = `${MODULE_DIR}/tracks.ts`;
 const TRACK_VALIDATOR_PATH = "src/lib/track-management.ts";
@@ -558,9 +566,13 @@ export function evaluateSources(baseSource, afterFiles) {
     if (found.kind !== decl.kind) {
       problems.push(`mismatch: ${decl.name} kind ${decl.kind} became ${found.kind}`);
     }
+    const approved = APPROVED_DECLARATION_EDITS.get(decl.name);
+    const exactEdit = approved &&
+      createHash("sha256").update(decl.text).digest("hex") === approved.before &&
+      createHash("sha256").update(found.text).digest("hex") === approved.after;
     const expectedText = decl.name === "readTrackPatch" && extracted && found.file === TRACKS_PATH
       ? extraction.wrapper : decl.text;
-    if (found.text !== expectedText) {
+    if (found.text !== expectedText && !exactEdit) {
       problems.push(`mismatch: ${decl.name} text differs (${found.file}: ${firstDifference(decl.text, found.text)})`);
     }
   }

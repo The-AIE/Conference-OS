@@ -93,7 +93,14 @@ export async function updateEvent(
   });
   // Status/end-date changes can make a tier public or ineligible immediately.
   invalidatePublicTicketRemainingCounts();
-  if (previous) await revalidateEventPage(updated.slug);
+  if ("cfpOpen" in patch || "cfpCloseDate" in patch) {
+    const { cfpPublicRevalidationPaths } = await import("../../cfp-public-copy");
+    const { revalidatePath } = await import("next/cache");
+    for (const path of cfpPublicRevalidationPaths(updated.slug)) revalidatePath(path);
+    revalidatePath(`/organizer/events/${updated.slug}/settings`);
+  } else if (previous) {
+    await revalidateEventPage(updated.slug);
+  }
   await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, {
     eventId: evId,
     patch: {

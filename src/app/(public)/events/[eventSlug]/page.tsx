@@ -47,6 +47,7 @@ import {
 } from '@/lib/public-preview-queries';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
+import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
 import { buildEventMetadata } from '@/lib/event-metadata';
 import {
   isEventRegistrationClosed,
@@ -396,6 +397,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const typePresentation = getEventTypePresentation(event.eventType);
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
+  const cfpPresentation = resolveCfpPublicPresentation({ ...event, showCfp: typeCapabilities.showCfp, now });
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
   // Share one registration-closed predicate across capacity copy, ticket actions, and hero sharing.
   const registrationClosed = isEventRegistrationClosed({
@@ -456,7 +458,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       (sponsorsByTier.length > 0 || communityPartnerRows.length > 0),
     // Show tickets band only when there's a real, purchasable destination.
     ticketSaleOpen: showTicketsBand,
-    cfpOpen: typeCapabilities.showCfp && event.cfpOpen,
+    cfpOpen: !cfpPresentation.featureOff,
     scholarshipOpen: event.scholarshipOpen,
     hasTracks,
     hasSizzleVideo: Boolean(sizzle.videoUrl?.trim()),
@@ -540,12 +542,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
             siteChrome,
           )}
           marqueeTile={siteChrome.marquee.tile}
-          cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
+          cfpPresentation={cfpPresentation}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
-          showScheduleCta={
-            typeCapabilities.showScheduleCta && scheduleIsPublished
-          }
+          showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished}
           emphasizeVenue={typeCapabilities.emphasizeVenue}
           scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}
           scheduleCtaLabel={typeCapabilities.scheduleCtaLabel}

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { CfpPublicPresentation } from '@/lib/cfp-public-copy';
 import { useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle, Mic2 } from 'lucide-react';
@@ -11,14 +12,14 @@ import { CheckCircle, Mic2 } from 'lucide-react';
 interface SpeakInterestClientProps {
   eventSlug: string;
   eventName: string;
-  cfpOpen: boolean;
+  presentation: CfpPublicPresentation;
   cfpHref: string;
 }
 
 export function SpeakInterestClient({
   eventSlug,
   eventName,
-  cfpOpen,
+  presentation,
   cfpHref,
 }: SpeakInterestClientProps) {
   const [name, setName] = useState('');
@@ -29,13 +30,16 @@ export function SpeakInterestClient({
   const [done, setDone] = useState(false);
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
 
-  if (cfpOpen) {
+  if (presentation.featureOff) return null;
+  const { copy } = presentation;
+
+  if (copy.state === 'open') {
     return (
-      <div className="rounded-2xl border border-nebula-200 bg-nebula-50 p-6 text-center sm:p-8">
+      <div className="rounded-2xl border border-nebula-200 bg-nebula-50 p-6 text-center sm:p-8" data-cfp-state={copy.state} data-cfp-tense={copy.tense}>
         <Mic2 className="mx-auto mb-3 h-10 w-10 text-nebula-600" aria-hidden />
-        <h2 className="text-xl font-bold text-gray-900">CFP is open</h2>
+        <h2 className="text-xl font-bold text-gray-900">{copy.heading}</h2>
         <p className="mt-2 text-sm text-gray-600">
-          The call for speakers for {eventName} is live. Submit your proposal now.
+          {copy.body}
         </p>
         <Link
           href={cfpHref}
@@ -43,6 +47,15 @@ export function SpeakInterestClient({
         >
           Submit a talk proposal
         </Link>
+      </div>
+    );
+  }
+
+  if (!copy.showInterestList) {
+    return (
+      <div className="rounded-2xl border border-gray-200 bg-white p-6 text-center sm:p-8" data-cfp-state={copy.state} data-cfp-tense={copy.tense}>
+        <h2 className="text-xl font-bold text-gray-900">{copy.heading}</h2>
+        <p className="mt-2 text-sm text-gray-600">{copy.body}</p>
       </div>
     );
   }
@@ -104,11 +117,11 @@ export function SpeakInterestClient({
   }
 
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8">
+    <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8" data-cfp-state={copy.state} data-cfp-tense={copy.tense}>
       <h2 className="text-xl font-bold text-gray-900">Notify me when CFP opens</h2>
       <p className="mt-1 text-sm text-gray-600">
-        Leave your email and we&apos;ll send one note when submissions open.
-        Opening Fall 2026 — no exact date yet.
+        Leave your email and we&apos;ll send one note when submissions open.{' '}
+        {copy.body}
       </p>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
