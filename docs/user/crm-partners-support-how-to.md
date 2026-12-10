@@ -69,7 +69,7 @@ lawful basis. An imported contact is not marketing consent.
 
 ## Review contact collisions
 
-1. Open **CRM → Review collisions** for the event assigned to the collision.
+1. Open **CRM → Review collisions**.
 2. Compare the existing subject with incoming name, email, organization, role,
    source, and tags.
 3. Choose **Accept** only when the records represent the same real subject and
@@ -82,9 +82,11 @@ lawful basis. An imported contact is not marketing consent.
 Review freshness tokens are opaque digests; they do not contain the internal event ID or a
 second copy of the review details. After the format update, refresh any already-open collision
 review screen before deciding. Old fingerprints fail closed and cannot authorize a
-write. Reordering tags or role hints does not make a loaded review stale; changing
-an element does. Any change during the server's read-to-write interval still requires
-a refresh and retry.
+write. Changes to tags or role hints, including reordering or adding/removing duplicates,
+make a loaded review stale. Changes to any reviewed or acceptance-consumed snapshot field
+require a refresh and retry, including changes during the server's read-to-write interval.
+The existing event pages list collisions across the organization, including eventless,
+other-event, and deleted-event rows.
 
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.

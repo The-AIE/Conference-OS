@@ -5,6 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
+import { appError, mapDatabaseError } from "@/lib/errors";
 import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
@@ -41,9 +42,7 @@ import {
 } from '@/lib/crm/contact-spine';
 import {
   CRM_COLLISION_SNAPSHOT_SELECT,
-  projectCrmCollisionSnapshot,
   crmCollisionSnapshotFingerprint,
-  type CrmCollisionSnapshotFingerprintInput,
   crmCollisionSourceFingerprint,
 } from '@/lib/crm/local-core';
 import {
@@ -72,11 +71,6 @@ async function resolveEventBySlug(slug: string) {
     where: { slug },
     select: { id: true, slug: true },
   });
-}
-
-async function resolveCollisionContext(slug: string) {
-  const [event, organizationId] = await Promise.all([resolveEventBySlug(slug), getSiteOrganizationId()]);
-  return { event, organizationId };
 }
 
 function refreshCrm(slug: string, kind?: string, id?: string) {
@@ -824,11 +818,10 @@ export async function acceptCrmContactCollisionAction(
   collisionId: string,
   expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
+  const userId = await requireEventPermission('event:manage', { eventSlug: slug });
   try {
-    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const { event, organizationId } = await resolveCollisionContext(slug);
+    const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    if (!organizationId) return { success: false, error: 'Collision not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
@@ -844,8 +837,6 @@ export async function acceptCrmContactCollisionAction(
       collisionId,
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
-      eventId: event.id,
-      organizationId,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -857,12 +848,10 @@ export async function acceptCrmContactCollisionAction(
           ? 'Collision accepted — contact linked'
           : 'Collision accepted — link already existed',
     };
-  } catch {
-    log.error('acceptCrmContactCollisionAction failed');
-    return {
-      success: false,
-      error: 'Accept failed',
-    };
+  } catch (error) {
+    // Keep the cause for server debugging; the logger serializes only this safe error and stack.
+    log.error('acceptCrmContactCollisionAction failed', appError(mapDatabaseError(error)?.code ?? 'ERR_API_004', { cause: error }));
+    return { success: false, error: 'Accept failed' };
   }
 }
 
@@ -875,11 +864,10 @@ export async function rejectCrmContactCollisionAction(
   collisionId: string,
   expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
+  const userId = await requireEventPermission('event:manage', { eventSlug: slug });
   try {
-    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const { event, organizationId } = await resolveCollisionContext(slug);
+    const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    if (!organizationId) return { success: false, error: 'Collision not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
@@ -893,18 +881,14 @@ export async function rejectCrmContactCollisionAction(
       collisionId,
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
-      eventId: event.id,
-      organizationId,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
     return { success: true, message: 'Collision rejected' };
-  } catch {
-    log.error('rejectCrmContactCollisionAction failed');
-    return {
-      success: false,
-      error: 'Reject failed',
-    };
+  } catch (error) {
+    // Keep the cause for server debugging; the logger serializes only this safe error and stack.
+    log.error('rejectCrmContactCollisionAction failed', appError(mapDatabaseError(error)?.code ?? 'ERR_API_004', { cause: error }));
+    return { success: false, error: 'Reject failed' };
   }
 }
 
@@ -917,11 +901,10 @@ export async function skipCrmContactCollisionAction(
   collisionId: string,
   expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
+  const userId = await requireEventPermission('event:manage', { eventSlug: slug });
   try {
-    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
-    const { event, organizationId } = await resolveCollisionContext(slug);
+    const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
-    if (!organizationId) return { success: false, error: 'Collision not found' };
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
@@ -935,29 +918,37 @@ export async function skipCrmContactCollisionAction(
       collisionId,
       resolvedByUserId: userId,
       expectedSnapshotFingerprint,
-      eventId: event.id,
-      organizationId,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
     return { success: true, message: 'Collision skipped for now' };
-  } catch {
-    log.error('skipCrmContactCollisionAction failed');
-    return {
-      success: false,
-      error: 'Skip failed',
-    };
+  } catch (error) {
+    // Keep the cause for server debugging; the logger serializes only this safe error and stack.
+    log.error('skipCrmContactCollisionAction failed', appError(mapDatabaseError(error)?.code ?? 'ERR_API_004', { cause: error }));
+    return { success: false, error: 'Skip failed' };
   }
 }
 
-export type CrmCollisionReviewRow = Omit<CrmCollisionSnapshotFingerprintInput, 'incomingEventId'> & {
+export type CrmCollisionReviewRow = {
   id: string;
   status: string;
+  source: string;
+  sourceLabel: string | null;
+  incomingEmail: string;
+  incomingFirstName: string | null;
+  incomingLastName: string | null;
+  incomingCompanyName: string | null;
+  incomingJobTitle: string | null;
+  /** Show the incoming phone in the modal because acceptance applies it to the contact. */
+  incomingPhone: string | null;
+  incomingTags: string[];
+  incomingRoleHints: string[];
+  existingFirstName: string | null;
+  existingLastName: string | null;
   createdAt: string;
   /**
    * Return this fingerprint unchanged on same-person, different-person, or skip decisions for the
-   * server freshness check. Its shared field projection covers every fingerprint input, including
-   * incomingEventId.
+   * server freshness check. The digest includes internal link fields without exposing them.
    */
   snapshotFingerprint: string;
 };
@@ -965,8 +956,8 @@ export type CrmCollisionReviewRow = Omit<CrmCollisionSnapshotFingerprintInput, '
 const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
 /**
- * Review collisions assigned to the authorized event. Report truncation so
- * a bounded result cannot make an unresolved backlog appear empty.
+ * List collisions for the deployment's organization, as contacts share identity across events.
+ * Report truncation so a bounded result cannot make an unresolved backlog appear empty.
  */
 export async function listCrmContactCollisionsAction(
   slug: string,
@@ -974,17 +965,17 @@ export async function listCrmContactCollisionsAction(
   | { success: true; rows: CrmCollisionReviewRow[]; truncated: boolean }
   | { success: false; error: string }
 > {
+  await requireEventPermission('event:manage', { eventSlug: slug });
   try {
-    await requireEventPermission('event:manage', { eventSlug: slug });
-    const { event, organizationId } = await resolveCollisionContext(slug);
+    const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
+    const organizationId = await getSiteOrganizationId();
     if (!organizationId) return { success: true, rows: [], truncated: false };
 
     // Fetch one row beyond the ceiling to distinguish a full page from a truly truncated queue.
     const fetched = await prisma.crmContactCollision.findMany({
       where: {
         organizationId,
-        incomingEventId: event.id,
         status: { in: ['open', 'skipped'] },
       },
       orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
@@ -1008,26 +999,29 @@ export async function listCrmContactCollisionsAction(
     return {
       success: true,
       truncated,
-      rows: rows.map((r): CrmCollisionReviewRow => {
-        // Drop only the internal event scope from the shared projection, never spread a DB row.
-        const snapshot = projectCrmCollisionSnapshot(r);
-        const { incomingEventId, ...visible } = snapshot;
-        void incomingEventId;
-        return {
-          ...visible,
-          id: r.id,
-          status: r.status,
-          createdAt: r.createdAt.toISOString(),
-          snapshotFingerprint: crmCollisionSnapshotFingerprint(snapshot),
-        };
-      }),
+      rows: rows.map((r): CrmCollisionReviewRow => ({
+        id: r.id,
+        status: r.status,
+        source: r.source,
+        sourceLabel: r.sourceLabel,
+        incomingEmail: r.incomingEmail,
+        incomingFirstName: r.incomingFirstName,
+        incomingLastName: r.incomingLastName,
+        incomingCompanyName: r.incomingCompanyName,
+        incomingJobTitle: r.incomingJobTitle,
+        incomingPhone: r.incomingPhone,
+        incomingTags: r.incomingTags,
+        incomingRoleHints: r.incomingRoleHints,
+        existingFirstName: r.existingFirstName,
+        existingLastName: r.existingLastName,
+        createdAt: r.createdAt.toISOString(),
+        snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
+      })),
     };
-  } catch {
-    log.error('listCrmContactCollisionsAction failed');
-    return {
-      success: false,
-      error: 'Failed to load collisions',
-    };
+  } catch (error) {
+    // Keep the cause for server debugging; the logger serializes only this safe error and stack.
+    log.error('listCrmContactCollisionsAction failed', appError(mapDatabaseError(error)?.code ?? 'ERR_API_004', { cause: error }));
+    return { success: false, error: 'Failed to load collisions' };
   }
 }
 

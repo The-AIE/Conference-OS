@@ -172,13 +172,13 @@ export function crmCollisionSourceFingerprint(input: {
   return `${input.source}:${input.subjectKind}:${input.subjectId}`;
 }
 
-/**
- * Ordered contract for listing, fingerprinting, and atomically claiming a reviewed snapshot.
- * The input type and every consumer derive from this tuple. Classify new fields in the typed
- * builder below; unsupported predicates must fail typechecking rather than silently drift.
- * Phone and event scope are included because acceptance uses them after claiming the row.
- */
+/** Fields reviewed or consumed by a decision, including every import-refreshable value. */
 export const CRM_COLLISION_SNAPSHOT_FIELDS = [
+  "organizationId",
+  "contactId",
+  "incomingSubjectKind",
+  "incomingSubjectKindKey",
+  "incomingSubjectId",
   "incomingEmail",
   "incomingFirstName",
   "incomingLastName",
@@ -204,68 +204,30 @@ export const CRM_COLLISION_SNAPSHOT_SELECT = Object.fromEntries(
   CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, true]),
 ) as { [Field in keyof CrmCollisionSnapshotFingerprintInput]: true };
 
-/** Validate every tuple key before serialization or Prisma can turn missing values into wildcards. */
-function assertCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput): void {
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("Invalid collision snapshot");
-  }
-  for (const field of CRM_COLLISION_SNAPSHOT_FIELDS) {
-    const value = input[field];
-    let valid: boolean;
-    switch (field) {
-      case "incomingTags":
-      case "incomingRoleHints":
-        valid = Array.isArray(value) && Array.from(value).every((item) => typeof item === "string");
-        break;
-      case "incomingEmail":
-      case "source":
-        valid = typeof value === "string";
-        break;
-      case "incomingFirstName":
-      case "incomingLastName":
-      case "incomingCompanyName":
-      case "incomingJobTitle":
-      case "incomingPhone":
-      case "incomingEventId":
-      case "existingFirstName":
-      case "existingLastName":
-      case "sourceLabel":
-        valid = value === null || typeof value === "string";
-        break;
-      default:
-        throw new Error(`Unsupported collision snapshot field: ${field satisfies never}`);
-    }
-    if (!Object.hasOwn(input, field) || !valid) throw new Error("Invalid collision snapshot");
-  }
-}
-
-/** Select only the validated contract; extra database columns must never reach the client. */
-export function projectCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
-  assertCrmCollisionSnapshot(input);
-  return Object.fromEntries(
-    CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => [field, input[field]]),
-  ) as CrmCollisionSnapshotFingerprintInput;
-}
-
-/** Exact storage predicates for the atomic claim, derived from the same projection as the token. */
+/** Project once; Prisma supplies the types, but absent values must never become query wildcards. */
 export function buildCrmCollisionSnapshot(input: CrmCollisionSnapshotFingerprintInput) {
-  const fields = projectCrmCollisionSnapshot(input);
+  const entries = CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
+    const value = input[field];
+    if (!Object.hasOwn(input, field) || value === undefined) {
+      throw new Error("Invalid collision snapshot");
+    }
+    return [field, value] as const;
+  });
+  const fields = Object.fromEntries(entries) as CrmCollisionSnapshotFingerprintInput;
   const where: Prisma.CrmContactCollisionWhereInput = {
     ...fields,
     incomingTags: { equals: fields.incomingTags },
     incomingRoleHints: { equals: fields.incomingRoleHints },
   };
-  return { where };
+  // Exact order and multiplicity match Prisma array equality. Never emit the serialized material.
+  const fingerprint = `sha256:${createHash("sha256")
+    .update(JSON.stringify(entries.map(([, value]) => value))).digest("hex")}`;
+  return { fingerprint, where };
 }
 
-/** Opaque, versioned freshness token. Never emit or log the canonical snapshot material. */
+/** Opaque, versioned freshness token for callers that only need to display a review. */
 export function crmCollisionSnapshotFingerprint(input: CrmCollisionSnapshotFingerprintInput): string {
-  const fields = projectCrmCollisionSnapshot(input);
-  const values = CRM_COLLISION_SNAPSHOT_FIELDS.map((field) => {
-    const value = fields[field];
-    return Array.isArray(value) ? [...new Set(value)].sort() : value;
-  });
-  return `sha256:${createHash("sha256").update(JSON.stringify(values)).digest("hex")}`;
+  return buildCrmCollisionSnapshot(input).fingerprint;
 }
 
 /**
