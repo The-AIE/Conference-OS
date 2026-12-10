@@ -45,10 +45,12 @@ export function normalizeAttendeeOrgLogo(value: unknown, context: LogoContext): 
     throw new HttpUrlValidationError(`${label} must be 2,048 characters or fewer after normalization.`);
   }
 
-  // A portable value must never become a protocol-relative URL on render.
-  if (portable.startsWith('//')) throw new HttpUrlValidationError(`${label} must use a root-relative path with one leading slash.`);
   if (isAttendeeOrgMarkPath(portable) || url.origin === context.installOrigin ||
-      url.hostname === normalizeCustomDomain(context.customDomain)) return portable;
+      url.hostname === normalizeCustomDomain(context.customDomain)) {
+    // A portable value must never become a protocol-relative URL on render.
+    if (portable.startsWith('//')) throw new HttpUrlValidationError(`${label} must use a root-relative path with one leading slash.`);
+    return portable;
+  }
   if (!imgSrcAllowsUrl(url, context.installOrigin)) {
     throw new HttpUrlValidationError(`${label} host "${url.hostname}" is not allowed by this site’s image policy.`);
   }

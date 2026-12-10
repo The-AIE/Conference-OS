@@ -37,8 +37,17 @@ const accepted: Array<[string | null, string | null]> = [
   [' https://images.unsplash.com/logo.png?x=1#y ', 'https://images.unsplash.com/logo.png?x=1#y'],
   ['https://remote.example.org/logo.png', 'https://remote.example.org/logo.png'],
   ['https://a.b.ufs.sh/logo.png', 'https://a.b.ufs.sh/logo.png'],
+  ['https://images.unsplash.com//logo.png?x=1#y', 'https://images.unsplash.com//logo.png?x=1#y'],
+  ['https://remote.example.org//logo.png', 'https://remote.example.org//logo.png'],
+  ['https://a.b.ufs.sh//logo.png', 'https://a.b.ufs.sh//logo.png'],
 ];
 const rejected = [
+  '//other.example.org/logo.png', 'https://event.example.org//other.example.org/logo.png',
+  'https://arbitrary.example.net//logo.png', 'https://images.unsplash.com.evil.test//logo.png',
+  'https://images.unsplash.com:8443//logo.png', 'http://images.unsplash.com//logo.png',
+  'https://user:pass@images.unsplash.com//logo.png',
+  ...['localhost', 'x.local', 'x.internal', 'home.arpa', '127.0.0.1', '[::1]']
+    .map(host => `https://${host}//logo.png`),
   'https://staging.example.org/logo.png', 'https://arbitrary.example.net/logo.png',
   'https://install.example.org.evil.test/logo.png', 'https://install.example.org:8443/logo.png',
   'https://other-event.example.org/logo.png', 'https://event.example.org.evil.test/logo.png',

@@ -62,7 +62,10 @@ Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
 New or changed URLs must use public, credential-free HTTPS hosts allowed by the
 site’s image policy. Logos copied from this install, the edited event’s custom
 domain, or another environment’s `/org-marks/` path are saved as portable paths.
-A rejected URL shows its validation message beside the logo field; correct the
+After saving, the row shows the normalized values and Save becomes disabled
+until another edit. Other allowed external URLs stay absolute, including URLs
+whose path starts with two slashes. Portable paths cannot start with two slashes.
+A rejected URL keeps your draft and shows its validation message beside the logo field; correct the
 URL and save again. Clear the field to remove a logo. Saving unrelated fields
 preserves an unchanged legacy URL, but does not repair it or guarantee it loads.
 

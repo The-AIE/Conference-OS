@@ -139,6 +139,7 @@ export default function AttendeeOrganizationsSection({
       const row = result.organization;
       setOrgs((prev) => prev.map((o) => (o.id === row.id ? row : o)));
       toast.success('Organization updated');
+      return row;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to update organization';
       setLogoErrors((prev) => ({ ...prev, [org.id]: message }));
@@ -289,7 +290,7 @@ function AttendeeOrgRow({
   onSave: (
     org: AttendeeOrganizationDto,
     patch: { name: string; logoUrl: string }
-  ) => void;
+  ) => Promise<AttendeeOrganizationDto | undefined>;
   onDelete: (org: AttendeeOrganizationDto) => void;
   logoError?: string | null;
   onLogoChange: () => void;
@@ -345,7 +346,13 @@ function AttendeeOrgRow({
       <div className="flex shrink-0 flex-row gap-2 sm:flex-col">
         <button
           type="button"
-          onClick={() => onSave(org, { name, logoUrl })}
+          onClick={async () => {
+            const saved = await onSave(org, { name, logoUrl });
+            if (saved) {
+              setName(saved.name);
+              setLogoUrl(saved.logoUrl ?? '');
+            }
+          }}
           disabled={disabled || !dirty || !name.trim()}
           className="rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-600/30 disabled:opacity-40"
         >
