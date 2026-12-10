@@ -17,6 +17,7 @@ import {
   DemoModeMutationError,
 } from '@/lib/demo-mode-guard';
 import { tryAwardKarma } from '@/lib/karma';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import {
   cancelSessionReminder,
@@ -73,6 +74,9 @@ export async function signUpForSession(
   input: SessionSignupInput
 ): Promise<SessionSignupActionResult> {
   try {
+    const rateLimit = await assertPublicActionRateLimit('public:session-signup', 'publicForm');
+    if (!rateLimit.ok) return { success: false, error: rateLimit.error };
+
     const user = await requirePageActor(`/events/${eventSlug}/schedule`).catch(
       () => null
     );
@@ -83,8 +87,8 @@ export async function signUpForSession(
       };
     }
 
-    // Bot classification before any database call. It follows the session
-    // gate: a signed-out caller is refused before the classifier or Prisma.
+    // Rate limiting precedes the session gate and bot classification;
+    // signed-out callers are still refused before the classifier.
     const bot = await assertNotBot();
     if (!bot.ok) return { success: false, error: bot.error };
 
