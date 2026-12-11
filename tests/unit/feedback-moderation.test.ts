@@ -4,7 +4,7 @@
  */
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { createFeedbackHarness } from "../fixtures/mcp-feedback-fixture";
+import { unpublishedSessionFixture, unpublishedScheduleFixture, createFeedbackHarness } from "../fixtures/mcp-feedback-fixture";
 const mocks = vi.hoisted(() => ({
   client: undefined as unknown,
   revalidate: vi.fn(),
@@ -231,4 +231,42 @@ it("fills quote pages across hidden profile contexts without exposing scan posit
   });
   expect(second.rows.map((r) => r.id)).toEqual(["q-03", "q-00"]);
   expect(second.nextCursor).toBeNull();
+});
+
+const publicQuery = { eventId: "event-a", view: "public" as const, cursor: null, pageSize: 1 };
+it.each(["session", "schedule"])("hides reviews for unpublished %s while retaining moderation access", async gate => {
+  if (gate === "session") h.state.session[0] = structuredClone(unpublishedSessionFixture);
+  else h.state.event[0] = structuredClone(unpublishedScheduleFixture);
+  expect(await readers.listSessionReviewsForEvent(db, publicQuery)).toEqual({ rows: [], nextCursor: null });
+  const queue = await readers.listSessionReviewsForEvent(db, { ...publicQuery, view: "moderation", pageSize: 100 });
+  expect(queue.rows.map(r => r.id)).toEqual(["sr-event-a-REJECTED", "sr-event-a-PENDING", "sr-event-a-APPROVED"]);
+});
+it.each(["window", "membership", "profile"])("completed quotes retain the public speaker %s gate", async gate => {
+  const session = h.state.session[0];
+  if (gate === "window") session.startTime = session.endTime = new Date("2027-01-01");
+  if (gate === "membership") session.eventId = "event-b";
+  if (gate === "profile") session.speakerName = null;
+  expect(await readers.listPullQuotesForEvent(db, publicQuery)).toEqual({ rows: [], nextCursor: null });
+});
+it.each([
+  { kind: "testimonial", read: readers.listTestimonialsForEvent, model: "eventTestimonial", id: "tm-event-a-APPROVED-yes",
+    keys: "id eventId authorName authorRole authorTitle avatarUrl quote rating mediaUrl mediaType isHighlighted",
+    privateKeys: ["status", "consentedAt", "createdAt", "updatedAt", "source", "orderIndex", "captionsUrl", "mediaPosterUrl"] },
+  { kind: "quote", read: readers.listPullQuotesForEvent, model: "sessionPullQuote", id: "pq-event-a-PUBLISHED",
+    keys: "id quoteText speakerName sessionId",
+    privateKeys: ["status", "createdAt", "updatedAt", "source", "sourceExcerpt", "displayOrder", "publishedAt"] },
+])("shapes exact public $kind keys and retains private pagination and moderation fields", async ({ read, model, id, keys, privateKeys }) => {
+  const original = h.state[model].find(r => r.id === id)!;
+  h.state[model].push({ ...original, id: "zz-copy" });
+  const first = await read(db, publicQuery);
+  expect(first.rows.map(r => r.id)).toEqual(["zz-copy"]);
+  expect(Object.keys(first.rows[0]).sort()).toEqual(keys.split(" ").sort());
+  const { decodeKeysetCursor } = await import("@/lib/list-pagination");
+  expect(decodeKeysetCursor(first.nextCursor)).toEqual({ id: "zz-copy", v: (original.createdAt as Date).toISOString() });
+  const second = await read(db, { ...publicQuery, cursor: decodeKeysetCursor(first.nextCursor) });
+  expect(second.rows.map(r => r.id)).toEqual([id]);
+  expect(Object.keys(second.rows[0]).sort()).toEqual(keys.split(" ").sort());
+  expect(second.nextCursor).toBeNull();
+  const queue = await read(db, { ...publicQuery, view: "moderation" });
+  expect(queue.rows[0]).toMatchObject(Object.fromEntries(privateKeys.map(key => [key, original[key]])));
 });

@@ -54,7 +54,7 @@ export const EVENT_REVIEW_FEEDBACK_SELECT = {
   status: true,
   source: true,
 } as const satisfies Prisma.EventReviewSelect;
-// status/consent support the canonical public filter; createdAt supports keyset pagination.
+// Public DTO fields; moderation and cursor metadata are selected separately.
 export const TESTIMONIAL_PUBLIC_SELECT = {
   id: true,
   eventId: true,
@@ -67,12 +67,12 @@ export const TESTIMONIAL_PUBLIC_SELECT = {
   mediaUrl: true,
   mediaType: true,
   isHighlighted: true,
-  createdAt: true,
-  status: true,
-  consentedAt: true,
 } as const satisfies Prisma.EventTestimonialSelect;
 export const TESTIMONIAL_FEEDBACK_SELECT = {
   ...TESTIMONIAL_PUBLIC_SELECT,
+  createdAt: true,
+  status: true,
+  consentedAt: true,
   captionsUrl: true,
   mediaPosterUrl: true,
   source: true,
@@ -85,10 +85,10 @@ export const PULL_QUOTE_PUBLIC_SELECT = {
   quoteText: true,
   speakerName: true,
   sessionId: true,
-  createdAt: true,
 } as const satisfies Prisma.SessionPullQuoteSelect;
 export const PULL_QUOTE_FEEDBACK_SELECT = {
   ...PULL_QUOTE_PUBLIC_SELECT,
+  createdAt: true,
   eventId: true,
   status: true,
   source: true,
@@ -151,8 +151,11 @@ export async function listSessionReviewsForEvent(
   db: FeedbackDb,
   q: Query<ReviewStatus>,
 ) {
-  if (q.view === "public" && !(await publicEvent(db, q.eventId)))
-    return page<SessionReviewPublicRow>([], q.pageSize);
+  if (q.view === "public") {
+    const event = await publicEvent(db, q.eventId);
+    if (!event || !isSchedulePublished(event.scheduleStatus))
+      return page<SessionReviewPublicRow>([], q.pageSize);
+  }
   const where: Prisma.SessionReviewWhereInput = {
     AND: [
       {
@@ -160,7 +163,9 @@ export async function listSessionReviewsForEvent(
         sessionId: q.sessionId,
         status: q.status,
       },
-      q.view === "public" ? { status: "APPROVED" } : {},
+      q.view === "public"
+        ? { status: "APPROVED", session: { isPublished: true } }
+        : {},
       position(q.cursor),
     ],
   };
@@ -216,7 +221,7 @@ export async function listTestimonialsForEvent(
   q: Query<ReviewStatus>,
 ) {
   if (q.view === "public" && !(await publicEvent(db, q.eventId)))
-    return page<TestimonialPublicRow>([], q.pageSize);
+    return { rows: [] as TestimonialPublicRow[], nextCursor: null };
   const where: Prisma.EventTestimonialWhereInput = {
     AND: [
       { eventId: q.eventId, status: q.status },
@@ -227,21 +232,51 @@ export async function listTestimonialsForEvent(
     ],
   };
   const args = { where, orderBy: [...orderBy], take: q.pageSize + 1 };
-  return q.view === "public"
-    ? page(
-        await db.eventTestimonial.findMany({
-          ...args,
-          select: TESTIMONIAL_PUBLIC_SELECT,
-        }),
-        q.pageSize,
-      )
-    : page(
-        await db.eventTestimonial.findMany({
-          ...args,
-          select: TESTIMONIAL_FEEDBACK_SELECT,
-        }),
-        q.pageSize,
-      );
+  if (q.view === "moderation")
+    return page(
+      await db.eventTestimonial.findMany({
+        ...args,
+        select: TESTIMONIAL_FEEDBACK_SELECT,
+      }),
+      q.pageSize,
+    );
+  const result = page(
+    await db.eventTestimonial.findMany({
+      ...args,
+      select: { ...TESTIMONIAL_PUBLIC_SELECT, createdAt: true },
+    }),
+    q.pageSize,
+  );
+  return {
+    ...result,
+    rows: result.rows.map(
+      ({
+        id,
+        eventId,
+        authorName,
+        authorRole,
+        authorTitle,
+        avatarUrl,
+        quote,
+        rating,
+        mediaUrl,
+        mediaType,
+        isHighlighted,
+      }): TestimonialPublicRow => ({
+        id,
+        eventId,
+        authorName,
+        authorRole,
+        authorTitle,
+        avatarUrl,
+        quote,
+        rating,
+        mediaUrl,
+        mediaType,
+        isHighlighted,
+      }),
+    ),
+  };
 }
 export async function listPullQuotesForEvent(
   db: FeedbackDb,
@@ -265,9 +300,9 @@ export async function listPullQuotesForEvent(
     );
   const event = await publicEvent(db, q.eventId);
   if (!event || !isSchedulePublished(event.scheduleStatus))
-    return page<PullQuotePublicRow>([], q.pageSize);
+    return { rows: [] as PullQuotePublicRow[], nextCursor: null };
   // Scan bounded batches until enough reachable rows exist. Hidden positions never escape.
-  const eligible: PullQuotePublicRow[] = [];
+  const eligible: (PullQuotePublicRow & { createdAt: Date })[] = [];
   const reachable = new Map<string, boolean>();
   let cursor = q.cursor;
   while (eligible.length <= q.pageSize) {
@@ -284,11 +319,10 @@ export async function listPullQuotesForEvent(
       },
       orderBy: [...orderBy],
       take: q.pageSize + 1,
-      select: PULL_QUOTE_PUBLIC_SELECT,
+      select: { ...PULL_QUOTE_PUBLIC_SELECT, createdAt: true },
     });
     for (const row of rows) {
-      let visible =
-        event.status === "COMPLETED" || reachable.get(row.sessionId);
+      let visible = reachable.get(row.sessionId);
       if (visible === undefined) {
         const session = await db.session.findFirst({
           where: { id: row.sessionId, eventId: q.eventId, isPublished: true },
@@ -320,5 +354,16 @@ export async function listPullQuotesForEvent(
     const last = rows.at(-1)!;
     cursor = { id: last.id, v: last.createdAt.toISOString() };
   }
-  return page(eligible, q.pageSize);
+  const result = page(eligible, q.pageSize);
+  return {
+    ...result,
+    rows: result.rows.map(
+      ({ id, quoteText, speakerName, sessionId }): PullQuotePublicRow => ({
+        id,
+        quoteText,
+        speakerName,
+        sessionId,
+      }),
+    ),
+  };
 }

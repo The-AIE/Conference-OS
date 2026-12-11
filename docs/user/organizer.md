@@ -308,6 +308,8 @@ A tokenized report link grants access to the report without an organizer sign-in
 
 On the event reviews page, status and highlight changes appear after a successful save. If the save fails or conflicts with another update, the page shows an error and keeps the previous local value.
 
+The shared public feedback readers include approved session reviews only when the session and schedule are published. Completed-event pull quotes still require a reachable public speaker profile and a session within the event window. Public testimonial and pull-quote rows omit internal moderation, consent, and pagination timestamps; moderation readers retain those fields.
+
 - Reconcile attendance and unresolved support work.
 - Complete sponsor benefits and consent-governed lead handling.
 - Publish only approved recordings, slides, reviews, and recap material.
