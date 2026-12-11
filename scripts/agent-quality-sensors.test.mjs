@@ -1399,6 +1399,7 @@ test("enforcement-chain lists the analyzer, workflow, and tests that police the 
   assert.deepEqual(
     [...MUTATION_PROOF_ENFORCEMENT_PATHS],
     [
+      "scripts/lib-app-boundary.mjs",
       "scripts/lib/operator-identifiers.mjs",
       "scripts/check-middleware-split.mjs",
       "src/lib/marketing-consent-contract.ts",
