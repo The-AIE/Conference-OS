@@ -40,7 +40,7 @@ export interface McpInputSchema {
    */
   properties: Record<
     string,
-    { type: string | string[]; description?: string; items?: { type: string } }
+    { type: string | string[]; description?: string; enum?: string[]; minimum?: number; maximum?: number; items?: { type: string } }
   >;
   required?: string[];
 }

@@ -144,11 +144,29 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, add or remove a speaker on a session's lineup (`create_speaker`, `unlink_speaker_from_session`), and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
-| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `create_track`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
-| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
+| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `create_track`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`, plus event-targeted venue/room reads `list_venues` and `list_rooms`. **Also the role for Clerk `mcpAdmin` humans.** |
+| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `create_venue`, `update_venue`, `create_room`, `update_room` (shared venue/room writes require an unscoped key), `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
 to call, so an agent never sees a tool it can't use.
+
+### Venue and room permissions
+
+Shared venue writes are system operations, even when an event uses the venue.
+Event-tier access permits only the two event-targeted reads below. Unknown
+Events return `Event not found.`; existing events without a venue return `[]`.
+Reads exclude Wi-Fi passwords and booth data. Writes reject event targets,
+Wi-Fi fields and booth fields, and default to a preview. `confirm:true` or
+`dryRun:false` applies; `confirm:true` with `dryRun:true` is invalid.
+
+| Tool | Tier | Mode | Caller and target |
+|---|---|---|---|
+| `list_venues` | event | read | event_admin or cos_admin; authorized event required. |
+| `list_rooms` | event | read | event_admin or cos_admin; authorized event required. |
+| `create_venue` | system | write | Unscoped cos_admin API key only; no event target. |
+| `update_venue` | system | write | Unscoped cos_admin API key only; no event target. |
+| `create_room` | system | write | Unscoped cos_admin API key only; no event target. |
+| `update_room` | system | write | Unscoped cos_admin API key only; no event target. |
 
 ### Project and event-plan reads
 
@@ -295,7 +313,8 @@ dependent sessions. Preserve audit history. `update_track` retains its existing
 UTF-16 marketing-description limit alongside the rename behavior above.
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
-`create_api_key`, plus **pinned-install updates** (#1096): `install_status`
+`create_api_key`, `create_venue`, `update_venue`, `create_room`, `update_room`
+(the four shared venue/room writers require an unscoped key), plus **pinned-install updates** (#1096): `install_status`
 (read-only; safe to call by mistake) and `promote_install` (same gates as
 the organizer Updates button — this Production install only, blessed
 `release` ancestor that is a strict forward of current, any
