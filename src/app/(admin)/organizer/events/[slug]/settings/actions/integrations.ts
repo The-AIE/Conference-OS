@@ -421,7 +421,7 @@ export async function updateAiAgent(
     if (isNextControlFlowError(error)) throw error;
     if (!writing && error instanceof HttpUrlValidationError) return settingsRefusal('avatar_url');
     const missing = error !== null && typeof error === 'object' && 'code' in error && error.code === 'P2025';
-    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', code: writing ? 'ERR_DB_001' : 'settings_prepare_failed', ...settingsErrorContext(error) });
+    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', outcome: writing ? 'ERR_DB_001' : 'settings_prepare_failed', ...settingsErrorContext(error) });
     return !writing || missing ? settingsRefusal('not_saved') : { ok: false, error: SETTINGS_UNCERTAIN };
   }
   revalidatePath(`/organizer/events/${updated.slug}/settings`);

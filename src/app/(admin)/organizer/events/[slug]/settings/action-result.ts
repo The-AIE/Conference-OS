@@ -35,7 +35,7 @@ export function serializableSettingsData(value: unknown, seen = new Set<unknown>
 export function settingsErrorContext(error: unknown) {
   try {
     const kind = error instanceof TypeError ? 'TypeError' : error instanceof RangeError ? 'RangeError' : error instanceof Error ? 'Error' : 'unknown';
-    const code = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
-    return { kind, ...(typeof code === 'string' && (isErrorCode(code) || ['P1001', 'P2002', 'P2025', 'P2034'].includes(code)) ? { code } : {}) };
+    const errorCode = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+    return { kind, ...(typeof errorCode === 'string' && (isErrorCode(errorCode) || ['P1001', 'P2002', 'P2025', 'P2034'].includes(errorCode)) ? { errorCode } : {}) };
   } catch { return { kind: 'unreadable' }; }
 }
