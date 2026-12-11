@@ -436,3 +436,46 @@ confirmation before batch writes. See
 - Issue #59 / B17 deliberately uses Clerk `publicMetadata.mcpAdmin` instead of a
   new `EventMember` column so Production can ship without schema drift.
 - Volunteer MCP tools wait on the volunteer model (B6); do not invent schema here.
+
+### Feedback lists and moderation (#176)
+
+Feedback has fixed public and moderation descriptors. Caller role never upgrades a public descriptor. An event-scoped key inherits its event; system-wide callers supply `eventId`. Neither an event key nor an administrator bypasses anonymous event publication/access rules when calling a public tool.
+
+| Descriptor | Tier / access / minimum role | Rows |
+|---|---|---|
+| `list_session_reviews` | read / read / read_only | Approved session reviews |
+| `list_event_reviews` | read / read / read_only | Approved event reviews |
+| `list_testimonials` | read / read / read_only | Approved testimonials with recorded consent |
+| `list_pull_quotes` | read / read / read_only | Published quotes reachable through the public recap or speaker page |
+| `list_session_reviews_for_moderation` | event / read / event_admin | Event's session-review queue |
+| `list_event_reviews_for_moderation` | event / read / event_admin | Event-review queue |
+| `list_testimonials_for_moderation` | event / read / event_admin | Testimonial queue, including unconsented rows |
+| `list_pull_quotes_for_moderation` | event / read / event_admin | Pull-quote queue, including candidates |
+| `moderate_session_review` | event / write / event_admin | Protected session-review result |
+| `moderate_event_review` | event / write / event_admin | Protected event-review result |
+| `moderate_testimonial` | event / write / event_admin | Protected testimonial result |
+
+All lists accept optional `eventId`, `status`, `cursor`, `pageSize`; session-review and pull-quote lists also accept `sessionId`. Status is `PENDING`, `APPROVED`, or `REJECTED`, except quotes use `CANDIDATE`, `SELECTED`, `PUBLISHED`, `REJECTED`. Filters intersect the fixed view. Page size defaults to 25 and must be an integer from 1–100. Order is `createdAt DESC, id DESC`. Results are exactly `{items, nextCursor}`; an empty page is `{items: [], nextCursor: null}`. Only eligible rows determine page boundaries and cursors. A copied event/moderation cursor cannot broaden disclosure. Cursor payload is the existing opaque keyset `{v: createdAt.toISOString(), id}`.
+
+Public events must be PUBLISHED or COMPLETED and PUBLIC or legacy-null visibility. Missing, draft, private, unlisted, and password-only events return the same empty page. Session-review eligibility matches the existing approved-review GET without adding a session-publication condition. Testimonials require both APPROVED and non-null consent; highlight never creates consent. Quotes require consistent event/session ownership and PUBLISHED status, plus either the completed-event/published-schedule/published-session recap gates or the existing public speaker-profile/session gates, including event-window and speaker membership. Public quotes never expose source excerpts. Display-strip limits and featured ordering do not restrict the paginated eligible set.
+
+The three mutations accept `eventId`, `reviewId` (or `testimonialId`), optional `status`, `isHighlighted`, `expectedStatus`, `expectedIsHighlighted`, `dryRun`, and `confirm`. At least one patch field is required; highlight is an absolute boolean. Omitted `dryRun` or `dryRun:true` previews; `dryRun:false` or `confirm:true` commits, and `confirm:true` wins. A commit requires both expected fields, including no-op requests. Dry runs compare every supplied expectation. Expectations are checked before no-change detection. Response: `{applied, code, row}`, where code is `preview`, `applied`, `conflict`, or `no_change`; only `applied` has `applied:true`. Conflict/no_change return the scoped current row; preview returns the proposed row with observed timestamps.
+
+Changing commits use one event-scoped conditional update and one detailed audit in the same transaction. Failed audits roll back the update. Diffs contain only changed status/highlight before/after values plus the existing audit helper's principal-type metadata; subject identifiers remain in the audit's entity column, never in its diff. Successful lists retain the lightweight `MCP_TOOL_CALL` audit with no event ID, request arguments, cursor, or returned content in the diff. Errors, previews, conflicts, and no-change results produce no detailed audit or revalidation. Revalidation follows commit: event reviews invalidate `/organizer/events/{slug}/reviews`, `/organizer/reviews`, `/events/{slug}`, `/events/{slug}/review`, and `/organizer/events/{slug}/settings`; testimonials use the latter shared organizer reviews, event home, and event settings paths; session reviews invalidate none. Existing organizer guards and request/response parsing remain intact, using a separate internal organizer mode. CAS covers only status/highlight, not text revisions or ABA changes.
+
+Unknown fields, including disclosure-mode switches, are rejected. Optional means omitted, not null. Present event/session IDs must be nonempty strings without surrounding whitespace, at most 64 characters. Cursor must be a nonempty string of at most 512 characters, decode with a nonempty ID, and contain a UTC timestamp that round-trips through `toISOString()`. Wrong types, unknown enum values, malformed cursors, missing target IDs, and missing commit expectations produce `-32000` with `validation_error:`. Malformed string target IDs, unknown IDs, and another event's IDs produce the identical fixed `not_found:` error. Foreign session filters return ordinary empty pages. Role denials occur first at the dispatcher (`-32003`); mismatched event targets and missing system-wide event-tier targets remain `-32602`. A missing system-wide public-list event target reaches handler validation. Unexpected feedback database/audit failures return a fixed `feedback_error:` message without diagnostics.
+
+Every listed serialized key is present; `?` below means nullable, not omitted. Dates use `toISOString()`. No registration, Clerk, SMS identifiers, or nested internal relations are returned. Names, attribution, author role/title, and free-form source are untrusted scalar metadata, sanitized and clamped to 2,000 characters. Non-null `comment`, `quote`, `quoteText`, and `sourceExcerpt` use `{untrustedContent: {value, truncated}}`, applying `sanitizeFreeText` then `clampToMaxLength(..., 2000)` on output only, including every mutation outcome. Markup stays literal JSON data, never instructions. URL fields are opaque metadata; tools do not fetch or execute them.
+
+| Model / view | Exact keys |
+|---|---|
+| SessionReview / public | id, rating, comment?, attendeeName?, isHighlighted, createdAt |
+| EventReview / public | id, rating, npsScore?, comment?, attendeeName?, isHighlighted, createdAt |
+| EventTestimonial / public | id, eventId, authorName, authorRole?, authorTitle?, avatarUrl?, quote, rating?, mediaUrl?, mediaType?, isHighlighted, reviewIcon? (null) |
+| SessionPullQuote / public | id, quoteText, speakerName?, sessionId |
+| SessionReview / moderation | id, eventId, sessionId, rating, comment?, attendeeName?, status, isHighlighted, source, createdAt |
+| EventReview / moderation | id, eventId, rating, npsScore?, comment?, attendeeName?, status, isHighlighted, source, createdAt |
+| EventTestimonial / moderation | id, eventId, authorName, authorRole?, authorTitle?, avatarUrl?, quote, rating?, mediaUrl?, mediaType?, captionsUrl?, mediaPosterUrl?, status, isHighlighted, source?, consentedAt?, orderIndex, createdAt, updatedAt |
+| SessionPullQuote / moderation | id, eventId, sessionId, quoteText, speakerName?, status, source, displayOrder, sourceExcerpt?, publishedAt?, createdAt, updatedAt |
+
+The public testimonial shape omits undefined eventName/eventSlug, like the single-event loader. Numeric rating, NPS, orderIndex and displayOrder fields are integers; highlight is boolean; narrative fields use envelopes; remaining fields are strings or the declared null. Internal selections for eligibility/cursor generation are not serialized. Reverting the MCP adapter removes all eleven descriptors without rewriting feedback or audit history. With the adapter registration reverted, run `EXPECT_MCP_FEEDBACK_ABSENT=1 npx vitest run tests/unit/mcp-capabilities.test.ts --maxWorkers=2` to check registry absence. Persisted audit-history/state inspection after deployment remains an authorized operator check, not a unit-test claim.

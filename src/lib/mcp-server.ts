@@ -273,7 +273,7 @@ export async function handleMcpRequest(
       // Read calls are audited lightly; writes carry their own detailed audit
       // rows inside each handler.
       if (!tool.write) {
-        await audit(ctx, "MCP_TOOL_CALL", "mcp_tool", toolName, {
+        await audit(ctx, "MCP_TOOL_CALL", "mcp_tool", toolName, tool.auditWithoutArguments ? {} : {
           eventId: authz.eventId,
           params: toolParams,
         });
@@ -285,7 +285,10 @@ export async function handleMcpRequest(
         result: { content: [{ type: "text", text: JSON.stringify(result) }] },
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Internal error";
+      const rawMessage = err instanceof Error ? err.message : "Internal error";
+      const message = tool.auditWithoutArguments && rawMessage !== "validation_error: Invalid feedback arguments"
+        ? "feedback_error: Feedback operation failed"
+        : rawMessage;
       return {
         jsonrpc: "2.0",
         id,

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { canUseSiteContentTool, isDeniedMcpTool, MCP_SCOPE_HOMEPAGE_WRITE, roleCanReach, type McpAuthContext } from "../mcp-acl";
+import { MCP_FEEDBACK_TOOLS } from "../mcp-feedback";
 import { MCP_CRM_TOOLS } from "../mcp-crm";
 import { MCP_EXPENSE_TOOLS } from "../mcp-expenses";
 import { MCP_POLICY_TOOLS } from "../mcp-policies";
@@ -20,6 +21,7 @@ import { MCP_READ_TOOLS } from './read-registry';
 import { listProjects, getProject, getProjectTemplates, getEventPlan } from './projects';
 
 const REGISTRY: ToolDescriptor[] = [
+  ...MCP_FEEDBACK_TOOLS,
   {
     tier: 'event', write: false, handler: listProjects,
     def: makeDef('list_projects', 'List projects in an authorized event', {
@@ -712,9 +714,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = REGISTRY.map((t) => t.def
 /** Only the tools a given role is permitted to see/call. */
 
 export function toolsForRole(role: McpAuthContext["role"]): McpToolDefinition[] {
-  return REGISTRY.filter(
-    (t) => !isDeniedMcpTool(t.def.name) && roleCanReach(role, t.tier)
-  ).map((t) => t.def);
+  return REGISTRY.filter((t) => !isDeniedMcpTool(t.def.name) && roleCanReach(role, t.tier)).map((t) => t.def);
 }
 
 /**

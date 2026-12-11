@@ -344,3 +344,18 @@ If a previously issued card Checkout Session is paid for an invoice registration
 Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
 
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
+
+### Feedback through MCP
+
+The four `list_session_reviews`, `list_event_reviews`, `list_testimonials`, and
+`list_pull_quotes` tools return only already-public content, even for administrators.
+To inspect pending/rejected feedback, unconsented testimonials, or quote candidates,
+use the corresponding `_for_moderation` tool with an Event Administrator or higher
+MCP role and an authorized event. Approval or highlighting does not grant consent.
+
+`moderate_session_review`, `moderate_event_review`, and `moderate_testimonial` preview
+by default. Read the moderation queue, then supply its `expectedStatus` and
+`expectedIsHighlighted` values with `confirm: true` to commit. A conflict requires
+reading the current row before deciding again. These tools do not edit feedback
+text, grant consent, delete rows, or publish pull quotes. See the
+[feedback MCP contract](../MCP-RBAC.md#feedback-lists-and-moderation-176) for schemas.

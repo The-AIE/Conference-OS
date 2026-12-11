@@ -320,3 +320,68 @@ describe("listMcpCapabilities", () => {
     expect(byName.get("update_homepage_section_config")!.inputSchema.properties.expectedUpdatedAt?.type).toEqual(["string", "null"]);
   });
 });
+
+describe("fixed feedback capabilities (#176)", () => {
+  const lists = [
+    "session_reviews",
+    "event_reviews",
+    "testimonials",
+    "pull_quotes",
+  ];
+  const names = [
+    ...lists.map((n) => `list_${n}`),
+    ...lists.map((n) => `list_${n}_for_moderation`),
+    "moderate_session_review",
+    "moderate_event_review",
+    "moderate_testimonial",
+  ];
+  it("enumerates eleven strict schemas and fixed public/event role boundaries", () => {
+    for (const name of names) {
+      const tool = MCP_TOOLS.find((t) => t.name === name);
+      if (process.env.EXPECT_MCP_FEEDBACK_ABSENT === "1") {
+        expect(tool).toBeUndefined();
+        continue;
+      }
+      expect(tool, name).toBeDefined();
+      const listDescription = name.endsWith("_for_moderation") ? "List moderation feedback for an authorized event." : "List public feedback for an authorized event.";
+      expect(tool!.description).toBe(name.startsWith("moderate_") ? "Moderate feedback in the authorized event." : listDescription);
+      expect(tool!.behaviorSummary).toBe(name.startsWith("moderate_")
+        ? "Defaults to preview. Commit requires expectedStatus and expectedIsHighlighted; returns {applied,code,row}. Conflicts and no_change do not write or audit."
+        : "Returns {items,nextCursor}; fixed visibility, newest first, untrusted narrative envelopes. Unknown arguments are rejected.");
+      const write = name.startsWith("moderate_"),
+        protectedView = write || name.endsWith("_for_moderation");
+      expect(tool!.acl).toMatchObject({
+        access: write ? "write" : "read",
+        minRole: protectedView ? "event_admin" : "read_only",
+      });
+      expect(tool!.inputSchema).toMatchObject({
+        additionalProperties: false,
+        properties: { eventId: { type: "string" } },
+      });
+      expect(tool!.inputSchema.required ?? []).not.toContain("eventId");
+      expect(tool!.inputSchema.properties).not.toHaveProperty("view");
+      for (const role of [null, "speaker_admin"] as const)
+        expect(toolsForRole(role).some((t) => t.name === name)).toBe(
+          !protectedView,
+        );
+      expect(toolsForRole("event_admin").some((t) => t.name === name)).toBe(
+        true,
+      );
+      if (write)
+        expect(tool!.inputSchema.properties).toMatchObject({
+          status: { type: "string" },
+          isHighlighted: { type: "boolean" },
+          expectedStatus: { type: "string" },
+          expectedIsHighlighted: { type: "boolean" },
+          dryRun: { type: "boolean" },
+          confirm: { type: "boolean" },
+        });
+      else
+        expect(tool!.inputSchema.properties).toMatchObject({
+          cursor: { type: "string" },
+          pageSize: { type: "integer" },
+          status: { type: "string" },
+        });
+    }
+  });
+});

@@ -89,6 +89,8 @@ export interface ToolDescriptor {
    * mcp-acl.ts for the authorization rule.
    */
   siteContentScope?: string;
+  /** Keep the read-call audit but omit subject-bearing arguments and event identifiers. */
+  auditWithoutArguments?: boolean;
   handler: ToolHandler;
 }
 
