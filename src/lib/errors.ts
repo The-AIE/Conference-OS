@@ -8,6 +8,7 @@
  * vocabulary. Keep AppError creation independent of external error-tracking services.
  */
 
+import { VOLUNTEER_RECORDS_BLOCK_DELETE } from "./event-lifecycle-policy";
 import { NextResponse } from "next/server";
 
 /** Major product areas covered by the registry. */
@@ -318,6 +319,17 @@ export const ERROR_CODES = {
     summary: "Valid request rejected because of current state (duplicate, already-open, already-processed)",
   },
 
+  // Action refusals share this registry; clients render local copy by code across rolling releases.
+  ERR_API_007: { code: "ERR_API_007", message: "Changes were not saved. Check your access and try again.", httpStatus: 422, area: "api", summary: "Save refused before writing" },
+  ERR_API_008: { code: "ERR_API_008", message: "Event logo URL must be a site-relative path or a valid public HTTPS web address.", httpStatus: 422, area: "api", summary: "Invalid branding URL" },
+  ERR_API_009: { code: "ERR_API_009", message: "Travel settings were not saved. Give every hotel a name or remove its row.", httpStatus: 422, area: "api", summary: "Invalid travel content" },
+  ERR_API_010: { code: "ERR_API_010", message: "External ticket URL must be a valid HTTPS web address.", httpStatus: 422, area: "api", summary: "Invalid ticket URL" },
+  ERR_API_011: { code: "ERR_API_011", message: "Agent avatar URL must be a valid web address.", httpStatus: 422, area: "api", summary: "Invalid avatar URL" },
+  ERR_API_012: { code: "ERR_API_012", message: "ROI values must be realistic (100,000 or less).", httpStatus: 422, area: "api", summary: "Invalid justification ROI" },
+  ERR_API_013: { code: "ERR_API_013", message: VOLUNTEER_RECORDS_BLOCK_DELETE, httpStatus: 409, area: "api", summary: "Preserved volunteer records prevent event deletion" },
+  ERR_API_014: { code: "ERR_API_014", message: "Event was not deleted. Invoice cancellation could not be completed.", httpStatus: 409, area: "api", summary: "Event deletion stopped before its transaction" },
+  ERR_INT_004: { code: "ERR_INT_004", message: "The webhook provider rejected the test message. Check that the webhook still exists and allows messages.", httpStatus: 422, area: "integration", summary: "Webhook test refused" },
+
   // ── Database ────────────────────────────────────────────────────────
   ERR_DB_001: {
     code: "ERR_DB_001",
@@ -578,4 +590,10 @@ export function formatErrorForUser(
 ): string {
   const def = ERROR_CODES[code];
   return `${message ?? def.message} (${code})`;
+}
+
+/** Minimal server-action envelope. Refusals carry registry codes; server prose is not trusted by clients. */
+export type ActionResult<T> = { ok: true; data: T } | { ok: false; code?: ErrorCode; error: string };
+export function actionFailure(code: ErrorCode): ActionResult<never> & { ok: false } {
+  return { ok: false, code, error: getErrorDefinition(code).message };
 }

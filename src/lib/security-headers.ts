@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR } from "./security-headers-policy";
 import { parseFragment } from "parse5";
 import type { DefaultTreeAdapterTypes, ParserError } from "parse5";
 import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
@@ -233,8 +234,7 @@ export function createCspNonce(): string {
  * `<script src>` list. Render-time sanitizing is the security boundary;
  * this string is save-path UX only.
  */
-export const CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR =
-  "Custom snippets must be <script src> tags from an approved host. Contact support to add a new provider.";
+export { CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR };
 
 const ALLOWED_CUSTOM_SCRIPT_ATTRS = new Set(["src", "async", "defer"]);
 

@@ -125,7 +125,7 @@ describeWithPostgres('primary release fixtures remain independent (#541)', (getD
     const db = getDb().client;
     const jam = await db.event.findUniqueOrThrow({ where: { slug: 'ai-space-jam' } });
     const settings = { agentEnabled: true, agentName: 'Demo guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: jam.supportEmail };
-    await updateAiAgent(jam.id, settings);
+    expect(await updateAiAgent(jam.id, settings)).toEqual({ ok: true, data: null });
     expect((await db.event.findUniqueOrThrow({ where: { id: jam.id } })).supportEmail).toBe(jam.supportEmail);
     const tier = await db.sponsorTier.findFirstOrThrow({ where: { eventId: jam.id } });
     await db.sponsorTier.update({ where: { id: tier.id }, data: { maxSponsors: null } });
@@ -134,7 +134,7 @@ describeWithPostgres('primary release fixtures remain independent (#541)', (getD
     expect((await db.eventSponsor.findUniqueOrThrow({ where: { id: saved.id }, include: { sponsor: true } })).sponsor).toMatchObject({ website: input.website, contactEmail: input.contactEmail });
     const ordinary = await db.event.findUniqueOrThrow({ where: { slug: 'example-conf-2027' } });
     const count = await db.sponsor.count();
-    await expect(updateAiAgent(ordinary.id, settings)).rejects.toThrow('Support email looks like a placeholder');
+    await expect(updateAiAgent(ordinary.id, settings)).resolves.toEqual({ ok: false, error: 'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.' });
     await expect(addSponsorToEvent(ordinary.id, input)).rejects.toThrow('placeholder');
     expect(await db.sponsor.count()).toBe(count);
     expect(await db.event.findUniqueOrThrow({ where: { id: ordinary.id } })).toEqual(ordinary);

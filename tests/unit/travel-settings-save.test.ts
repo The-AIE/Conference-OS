@@ -15,10 +15,11 @@
  */
 
 import { createElement } from 'react';
-import { fireEvent } from '@testing-library/react';
+import { sanitizeTravelContent } from '@/lib/event-travel-content'; import { updateEventTravelContent as realSave } from '@/app/(admin)/organizer/events/[slug]/settings/actions/travel'; import { act, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '../helpers/component-render';
 
+const db = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() })); vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: db.read }, eventPageConfig: { upsert: db.write } } })); vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn() })); vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 const updateEventTravelContentMock = vi.fn(
   async (
     _eventId: string,
@@ -48,7 +49,9 @@ const { default: TravelSection } = await import(
 );
 
 const EVENT = { id: 'event-1', slug: 'devconf' };
+const mountTravel = (parkingInfo?: string) => render(createElement(TravelSection, { event: EVENT, pageConfig: null, venue: parkingInfo ? { parkingInfo } : null, venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms', }));
 
+const submitHotel = (bookingUrl: string) => { mountTravel(); fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' })); fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } }); fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: bookingUrl } }); fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' })); };
 describe('organizer Travel settings — save path (#9)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -109,6 +112,8 @@ describe('organizer Travel settings — save path (#9)', () => {
       name: 'Marriott Marquis',
       rate: '$189/night',
     });
+  }); it.each([ ['schemeless domain', 'rooms.example/book'], ['whitespace-only optional link', '   '], ])('submits a %s for authoritative shared normalization', async (_case, bookingUrl) => { submitHotel(bookingUrl); await vi.waitFor(() => expect(updateEventTravelContentMock).toHaveBeenCalledTimes(1)); expect(updateEventTravelContentMock.mock.calls[0][1].hotels[0]).toMatchObject({ bookingUrl }); expect(toastErrorMock).not.toHaveBeenCalled();
+  expect(toastSuccessMock).toHaveBeenCalledTimes(1); }); it('refuses an unsafe booking-link scheme without calling the action', async () => { submitHotel('javascript:alert(1)'); await vi.waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1)); expect(updateEventTravelContentMock).not.toHaveBeenCalled(); expect(toastSuccessMock).not.toHaveBeenCalled();
   });
 
   it('refuses to save a hotel row with a blank name (client-side validation)', async () => {
@@ -247,6 +252,7 @@ describe('organizer Travel settings — save path (#9)', () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     fireEvent.click(screen.getByRole('link', { name: 'Venue & Rooms' }));
     expect(confirmSpy).toHaveBeenCalled();
+    expect((screen.getByLabelText('Rate') as HTMLInputElement).value).toBe('$199/night'); expect(toastSuccessMock).toHaveBeenCalledWith('Submitted travel settings saved; newer edits remain unsaved.');
     confirmSpy.mockRestore();
   });
 
@@ -272,3 +278,10 @@ describe('organizer Travel settings — save path (#9)', () => {
     expect(screen.queryByLabelText(/parking/i)).toBeNull();
   });
 });
+it.each(['rooms.example/book', 'https://127.0.0.1/private', 'https://user:pass@rooms.example/book'])('displays exactly the persisted normalized snapshot for %s', async bookingUrl => {
+  vi.clearAllMocks(); db.read.mockResolvedValue({ id: EVENT.id, slug: EVENT.slug }); db.write.mockImplementation(async ({ update }) => ({ travelContent: update.travelContent, updatedAt: new Date('2027-01-01') })); updateEventTravelContentMock.mockImplementationOnce(async (id, data) => { const result = await realSave(id, data as Parameters<typeof realSave>[1]); if ('ok' in result) throw new Error('Unexpected refusal');
+  return result; }); mountTravel(); fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' })); fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' Hotel ' } }); fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: bookingUrl } }); fireEvent.change(screen.getByLabelText('Transit info'), { target: { value: ' Station ' } }); const deadline = screen.getByLabelText('Booking deadline');
+  deadline.setAttribute('type', 'text'); fireEvent.change(deadline, { target: { value: '2027-02-30' } }); await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' })); });
+  expect(db.write).toHaveBeenCalledTimes(1); const persisted = db.write.mock.calls[0][0].update.travelContent; expect(persisted).toEqual(sanitizeTravelContent(updateEventTravelContentMock.mock.calls[0][1])); expect(persisted.hotels[0].bookingDeadline).toBe(null); expect(screen.getByText('Hotel blocks, transit info, and parking for the public event page. Saves replace all travel content; the last save wins. Empty or invalid optional fields are omitted.')).toBeTruthy();
+  for (const [label, key] of [['Name', 'name'], ['Booking URL', 'bookingUrl'], ['Booking deadline', 'bookingDeadline']] as const) expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(persisted.hotels[0][key] ?? ''); expect((screen.getByLabelText('Transit info') as HTMLTextAreaElement).value).toBe(persisted.transitInfo); expect(toastSuccessMock).toHaveBeenCalledWith('Travel settings saved. Review the normalized hotel fields below.');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false); fireEvent.click(screen.getByRole('link', { name: 'Venue & Rooms' })); expect(confirm).not.toHaveBeenCalled(); confirm.mockRestore(); });

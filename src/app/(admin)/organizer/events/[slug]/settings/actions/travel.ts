@@ -14,6 +14,8 @@ import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 // Reuse the travel writer shared with the update_event_travel_content MCP tool.
+import { actionFailure } from '@/lib/errors';
+import { normalizeTravelContentForSave } from '@/lib/event-travel-content';
 import { writeEventTravelContent } from '@/lib/event-page-config-write';
 
 export async function updateEventTravelContent(
@@ -38,18 +40,21 @@ export async function updateEventTravelContent(
     select: { id: true, slug: true },
   });
   if (!event) {
-    throw new Error('Event not found');
+    return actionFailure('ERR_API_002');
   }
 
-  const { travelContent, updatedAt } = await writeEventTravelContent(
-    event.id,
-    data
-  );
+  // Normalize the entire submitted snapshot once. Optional hotel fields that are empty or invalid
+  // clear at field level; they must not turn a valid full-form replacement into a whole-save
+  // refusal or discard other hotels/transit content. The writer defensively applies this same
+  // sanitizer again before its single persistence call.
+  const normalized = normalizeTravelContentForSave(data);
+  if (!normalized) return actionFailure('ERR_API_009');
+  const saved = await writeEventTravelContent(event.id, normalized);
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   // Revalidate the event landing page because travel renders as a section there. No standalone
   // /travel route needs revalidation.
   revalidatePath(`/events/${event.slug}`);
 
-  return { travelContent, updatedAt };
+  return saved;
 }

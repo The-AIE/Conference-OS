@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation } from "../settings-mutation";
 import { useState } from 'react';
 import type { Event } from '@prisma/client';
 import { updateBranding } from '../actions';
@@ -77,7 +77,7 @@ function ColorField({
 }
 
 export default function BrandingSection({ event, siteIcons }: BrandingSectionProps) {
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation("branding");
   const [logoUrl, setLogoUrl] = useState(event.logoUrl || '');
   /** Optional square mark used only for the tab icon; empty = generate from logo. */
   const [faviconSourceUrl, setFaviconSourceUrl] = useState(event.logoUrl || '');
@@ -108,6 +108,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
   };
 
   const handleSave = async () => {
+    if (locked()) return;
     for (const [label, v] of [
       ['Primary color', primary],
       ['Accent color', accent],
@@ -142,6 +143,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
     // No Event.faviconUrl column: custom square mark is stored as logoUrl when
     // the organizer chooses "dedicated favicon" without a separate header logo,
     // or they keep a square logo that works for both. Prefer from-logo mode.
+    let successMessage = 'Branding updated';
     let logoToSave = logoUrl.trim() || null;
     if (faviconMode === 'custom') {
       const custom = faviconSourceUrl.trim();
@@ -158,13 +160,12 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
         // Store the dedicated mark as logoUrl so /events/[slug]/icon uses it.
         // Wordmarks for the landing page can still live on EventPageConfig.logoUrl.
         logoToSave = custom;
-        toast.message('Saved square mark as the event logo (tab icon source). Set Public page → Logo if you still need a wide wordmark on the landing page.');
+        successMessage = 'Saved square mark as the event logo (tab icon source). Set Public page → Logo if you still need a wide wordmark on the landing page.';
       }
     }
 
-    setIsLoading(true);
-    try {
-      await updateBranding(event.id, {
+    await run(
+      () => updateBranding(event.id, {
         logoUrl: logoToSave,
         themePrimaryColor: primary || null,
         themeAccentColor: accent || null,
@@ -172,18 +173,9 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
         themeFont: font === 'geist' ? null : font,
         themeButtonStyle: buttonStyle === 'pill' ? null : buttonStyle,
         visualTemplate,
-      });
-      toast.success('Branding updated');
-    } catch (error) {
-      toast.error('Failed to update branding');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "branding",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+      }),
+      {  success: successMessage },
+    );
   };
 
   // Build icon previews from the same URL helper used by the public event head so paths cannot drift.

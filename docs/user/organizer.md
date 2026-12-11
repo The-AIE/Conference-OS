@@ -53,6 +53,15 @@ Code of Conduct, and Accessibility information before sending people to a live
 registration flow. Policy and legal content remain the operator's
 responsibility.
 
+AI Agent, Travel, Slack, Discord, Danger Zone, Branding, CFP, Tickets, Policies,
+Venue & Rooms, Tracking, and Convince Your Boss confirm the action result before
+showing success. If a save cannot be confirmed, check the current saved value
+before retrying. Draft fields remain available, including edits made while a
+request is pending. New policy, track and ticket-type fields are locked during creation; a confirmed create clears and closes the form. Validation refusals mean nothing was saved. In Venue & Rooms, **Save venue** resubmits the selected venue.
+Connection tests send once per click; they do not retry automatically.
+Slack and Discord show pending feedback on the active action and disable both buttons.
+The Convince Your Boss preview remains available when publication is confirmed or uncertain. Uncertain saves keep the submitted publish choice; definite refusals restore the previous choice. After confirmed deletion, a recovery link can reopen the events list with confirmation if navigation stalls.
+
 ### Attendee organization logos
 
 In event settings, add or edit organizations shown beneath the public event hero.
@@ -362,3 +371,5 @@ Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
 values excluded from audit diffs. Existing equipment arrays and objects survive
 unrelated room edits. Legacy scalar equipment is preserved until a checkbox is
 changed, which replaces it with the selected equipment flags.
+
+Travel saves replace the full travel snapshot; the last save wins. On confirmation, the editor displays the normalized saved fields unless you edited the draft while saving. Empty or invalid optional hotel fields are omitted. Newer edits stay unsaved and remain in the editor.

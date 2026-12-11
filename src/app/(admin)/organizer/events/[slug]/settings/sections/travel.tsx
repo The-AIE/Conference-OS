@@ -13,7 +13,9 @@ import { useRef, useState, type MouseEvent } from 'react';
 import type { Event, EventPageConfig, Venue } from '@prisma/client';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { captureClientError } from '@/lib/client-errors';
+import { useSettingsMutation } from "../settings-mutation";
+import type { SettingsData } from "../action-result";
+import { travelResult } from "../settings-adapters";
 import {
   generateHotelBlockId,
   sanitizeTravelContent,
@@ -52,7 +54,7 @@ export default function TravelSection({
   const initial = sanitizeTravelContent(pageConfig?.travelContent);
   const [hotels, setHotels] = useState<TravelHotelBlock[]>(initial.hotels);
   const [transitInfo, setTransitInfo] = useState(initial.transitInfo ?? '');
-  const [isSaving, setIsSaving] = useState(false);
+  const { pending: isSaving, run, locked } = useSettingsMutation("travel");
   // Track unsaved travel changes before the full navigation to Venue & Rooms so the handoff cannot
   // silently discard them.
   const [isDirty, setIsDirty] = useState(false);
@@ -108,6 +110,7 @@ export default function TravelSection({
   };
 
   const handleSave = async () => {
+    if (locked()) return;
     for (const hotel of hotels) {
       if (!hotel.name.trim()) {
         toast.error('Every hotel block needs a name (or remove the row).');
@@ -132,38 +135,35 @@ export default function TravelSection({
       }
     }
 
-    setIsSaving(true);
     savingRef.current = true;
     editedDuringSaveRef.current = false;
     try {
-      await updateEventTravelContent(event.id, {
-        hotels: hotels.map((hotel) => ({
-          id: hotel.id,
-          name: hotel.name,
-          rate: hotel.rate,
-          bookingDeadline: hotel.bookingDeadline,
-          bookingUrl: hotel.bookingUrl,
-          address: hotel.address,
-          notes: hotel.notes,
-        })),
-        transitInfo: transitInfo.trim() || null,
-      });
-      // Preserve local input after saving because a response may arrive after the visitor has typed newer
-      // values. Keep dirty state when any edit occurred during the request so those unsent changes still
-      // trigger navigation warnings.
-      setIsDirty(editedDuringSaveRef.current);
-      toast.success('Travel settings saved');
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Failed to save travel settings'
+      await run<{ travelContent: SettingsData }>(
+        () =>
+          updateEventTravelContent(event.id, {
+            hotels: hotels.map((hotel) => ({
+              id: hotel.id,
+              name: hotel.name,
+              rate: hotel.rate,
+              bookingDeadline: hotel.bookingDeadline,
+              bookingUrl: hotel.bookingUrl,
+              address: hotel.address,
+              notes: hotel.notes,
+            })),
+            transitInfo: transitInfo.trim() || null,
+          }),
+        {
+          adapt: travelResult, success: () => editedDuringSaveRef.current ? "Submitted travel settings saved; newer edits remain unsaved." : "Travel settings saved. Review the normalized hotel fields below.",
+          onSuccess: (data) => {
+            if (!editedDuringSaveRef.current) {
+              const saved = sanitizeTravelContent(data.travelContent);
+              setHotels(saved.hotels); setTransitInfo(saved.transitInfo ?? '');
+            }
+            setIsDirty(editedDuringSaveRef.current);
+          },
+        },
       );
-      captureClientError({
-        code: 'ERR_CLI_002',
-        message: error instanceof Error ? error.message : 'A client request failed',
-        source: 'travel-settings',
-      });
     } finally {
-      setIsSaving(false);
       savingRef.current = false;
     }
   };
@@ -175,8 +175,8 @@ export default function TravelSection({
       <div>
         <h2 className="text-xl font-semibold text-white">Travel</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Hotel blocks, transit info, and parking for the public Travel page.
-          Empty fields are omitted from the public page — no placeholders.
+          Hotel blocks, transit info, and parking for the public event page.
+          Saves replace all travel content; the last save wins. Empty or invalid optional fields are omitted.
         </p>
       </div>
 

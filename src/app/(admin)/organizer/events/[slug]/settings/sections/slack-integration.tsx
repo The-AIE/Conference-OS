@@ -5,7 +5,8 @@
  */
 
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { integrationResult, integrationErrors } from "../settings-adapters";
 import type {
   SlackSettingsDto,
   SlackTriggerName,
@@ -56,8 +57,9 @@ export default function SlackIntegrationSection({
 }) {
   const [settings, setSettings] = useState(initialSettings);
   const [webhookUrl, setWebhookUrl] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
+  const { pending: saving, pendingAction, run } = useSettingsMutation("slack-integration");
+  const settingsUnchanged = useSettingsSnapshot(settings);
+  const webhookUnchanged = useSettingsSnapshot(webhookUrl);
 
   const toggleTrigger = (trigger: SlackTriggerName, checked: boolean) => {
     setSettings((current) => ({
@@ -69,41 +71,31 @@ export default function SlackIntegrationSection({
   };
 
   const handleSave = async () => {
-    setSaving(true);
-    try {
-      const result = await updateSlackIntegration(eventId, {
-        webhookUrl,
-        enabled: settings.enabled,
-        triggers: settings.triggers,
-      });
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      setSettings(result.settings);
-      setWebhookUrl('');
-      toast.success('Slack integration updated');
-    } catch {
-      toast.error('Failed to update Slack integration');
-    } finally {
-      setSaving(false);
-    }
+    await run<{ configured: boolean; enabled: boolean; triggers: SlackTriggerName[] }>(
+      () =>
+        updateSlackIntegration(eventId, {
+          webhookUrl,
+          enabled: settings.enabled,
+          triggers: settings.triggers,
+        }),
+      {
+        adapt: integrationResult,
+        safeErrors: integrationErrors("Slack"),
+        success: "Slack integration updated",
+        onSuccess: (data) => {
+          setSettings((current) => settingsUnchanged() ? data : { ...current, configured: data.configured });
+          if (webhookUnchanged()) setWebhookUrl("");
+        },
+      },
+    );
   };
 
   const handleTest = async () => {
-    setTesting(true);
-    try {
-      const result = await testSlackIntegration(eventId);
-      if (result.success) {
-        toast.success('Test message delivered to Slack');
-      } else {
-        toast.error(result.error || 'Slack test message failed');
-      }
-    } catch {
-      toast.error('Slack test message failed');
-    } finally {
-      setTesting(false);
-    }
+    await run(() => testSlackIntegration(eventId), {
+      action: "test", adapt: (value) => integrationResult(value, true),
+      safeErrors: integrationErrors("Slack"),
+      success: "Test message delivered to Slack",
+    });
   };
 
   return (
@@ -131,7 +123,6 @@ export default function SlackIntegrationSection({
             autoComplete="new-password"
             value={webhookUrl}
             onChange={(event) => setWebhookUrl(event.target.value)}
-            disabled={saving || testing}
             placeholder={
               settings.configured
                 ? '•••••••• saved — enter a new URL to replace'
@@ -156,7 +147,6 @@ export default function SlackIntegrationSection({
                 enabled: event.target.checked,
               }))
             }
-            disabled={saving || testing}
             className="mt-1 rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
           />
           <span>
@@ -181,7 +171,6 @@ export default function SlackIntegrationSection({
                 onChange={(event) =>
                   toggleTrigger(option.value, event.target.checked)
                 }
-                disabled={saving || testing}
                 className="mt-1 rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500 disabled:opacity-50"
               />
               <span>
@@ -200,18 +189,18 @@ export default function SlackIntegrationSection({
           <button
             type="button"
             onClick={handleSave}
-            disabled={saving || testing}
+            disabled={saving}
             className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
           >
-            {saving ? 'Saving…' : 'Save Slack settings'}
+            {pendingAction === 'save' ? 'Saving…' : 'Save Slack settings'}
           </button>
           <button
             type="button"
             onClick={handleTest}
-            disabled={!settings.configured || saving || testing}
+            disabled={!settings.configured || saving}
             className="rounded-lg border border-gray-600 bg-gray-700 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-600 disabled:opacity-50"
           >
-            {testing ? 'Sending…' : 'Send test message'}
+            {pendingAction === 'test' ? 'Sending…' : 'Send test message'}
           </button>
         </div>
       </div>

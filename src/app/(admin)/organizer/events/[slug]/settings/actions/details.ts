@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { settingsWriteFailure } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/prisma-retry";
@@ -234,15 +235,10 @@ export async function updateEventVenue(eventId: string, venueId: string | null) 
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: { venueId },
-    include: {
-      venue: {
-        include: {
-          rooms: { where: { isActive: true }, orderBy: { name: 'asc' } },
-        },
-      },
-    },
-  });
+    select: { slug: true },
+  }).catch(settingsWriteFailure);
+  if ('ok' in updated) return updated;
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
-  return updated;
+  return { ok: true as const, data: null };
 }

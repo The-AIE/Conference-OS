@@ -4,9 +4,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { settingsWriteFailure } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { actionFailure } from "@/lib/errors";
+import { HttpUrlValidationError } from "@/lib/url-validation";
 import { normalizeExternalTicketUrl } from "@/lib/external-ticket";
 import { resolveTicketRoleFields, type TicketRoleKind } from "@/lib/ticket-role";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
@@ -35,7 +38,7 @@ export async function createTicketType(
     isVendor: data.isVendor,
   });
 
-  const ticketType = await prisma.ticketType.create({
+  await prisma.ticketType.create({
     data: {
       eventId,
       name: data.name,
@@ -63,7 +66,7 @@ export async function createTicketType(
   }
   invalidatePublicTicketRemainingCounts();
 
-  return ticketType;
+  return { ok: true as const, data: null };
 }
 
 export async function updateTicketType(
@@ -116,11 +119,12 @@ export async function deleteTicketType(ticketTypeId: string) {
   const ticketType = await prisma.ticketType.delete({
     where: { id: ticketTypeId },
     include: { event: { select: { slug: true } } },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in ticketType) return ticketType;
 
   revalidatePath(`/organizer/events/${ticketType.event.slug}/settings`);
   invalidatePublicTicketRemainingCounts();
-  return ticketType;
+  return { ok: true as const, data: null };
 }
 
 export async function updateEventTicketConfig(
@@ -143,14 +147,14 @@ export async function updateEventTicketConfig(
   try {
     externalTicketUrl = normalizeExternalTicketUrl(data.externalTicketUrl);
   } catch (error) {
-    throw new Error(
-      error instanceof Error ? error.message : 'Invalid external ticket URL'
-    );
+    if (error instanceof HttpUrlValidationError) return actionFailure('ERR_API_010');
+    throw error;
   }
 
   // ticketTransferCutoffAt is inert. Do not persist it even when a forged request supplies it,
   // because form visibility is not a security boundary.
   const updated = await prisma.event.update({
+    select: { slug: true },
     where: { id: eventId },
     data: {
       totalCapacity: data.totalCapacity,
@@ -158,11 +162,12 @@ export async function updateEventTicketConfig(
       externalTicketUrl,
       ticketTransfersEnabled: data.ticketTransfersEnabled,
     },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in updated) return updated;
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/events/${updated.slug}`);
   revalidatePath(`/events/${updated.slug}/register`);
   invalidatePublicTicketRemainingCounts();
-  return updated;
+  return { ok: true as const, data: null };
 }

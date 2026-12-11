@@ -356,6 +356,10 @@ test("dynamic template-expression titles fail closed when introduced or transfor
     metadata: metadata("- Test-integrity: intentional #695"),
   });
   assert.equal(accepted.passed, true);
+  const fixture = 'describe.each([{ name: "provider" }])("$name integration", () => { it.each([true, false])("result %s", () => { expect(true).toBe(true); }); });';
+  const enumerable = parseTestSource(fixture, "tests/unit/inline.test.ts");
+  assert.deepEqual(enumerable.definitions.map(({ title }) => title), ["$name integration", "result %s"]);
+  assert.equal(enumerable.unsupportedDefinitions.length, 0);
 });
 
 test("computed global test registration is unsupported and fails closed", () => {

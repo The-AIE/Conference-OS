@@ -37,14 +37,13 @@ it('renders reserved sponsor destinations only for the identified demo event', a
 it('re-saves demo support settings using database provenance and refuses caller-supplied provenance', async () => {
   let stored = { ...demo, supportEmail: email };
   db.update.mockImplementation(({ data }) => { stored = { ...stored, ...data }; return Promise.resolve(stored); });
-  await updateAiAgent(demo.id, settings);
+  expect(await updateAiAgent(demo.id, settings)).toEqual({ ok: true, data: null });
   expect(stored.supportEmail).toBe(email); expect(db.update).toHaveBeenCalledTimes(1);
   db.update.mockClear();
   db.findUnique.mockResolvedValue({ ...demo, seedBatch: null });
-  await expect(updateAiAgent(demo.id, { ...settings, ...demo })).rejects.toThrow('Support email looks like a placeholder');
+  await expect(updateAiAgent(demo.id, { ...settings, ...demo })).resolves.toEqual({ ok: false, error: 'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.' });
   expect(db.update).not.toHaveBeenCalled();
   db.permission.mockRejectedValue(new Error('denied'));
   db.findUnique.mockClear();
-  await expect(updateAiAgent(demo.id, settings)).rejects.toThrow('denied');
-  expect(db.findUnique).not.toHaveBeenCalled();
+  await expect(updateAiAgent(demo.id, settings)).rejects.toThrow('denied'); expect(db.findUnique).not.toHaveBeenCalled(); expect(db.update).not.toHaveBeenCalled(); db.permission.mockResolvedValue(undefined); db.update.mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR')); await expect(updateAiAgent(demo.id, { ...settings, supportEmail: null })).resolves.toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' }); expect(db.update).toHaveBeenCalledTimes(1);
 });

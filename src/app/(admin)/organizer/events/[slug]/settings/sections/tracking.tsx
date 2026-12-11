@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation } from "../settings-mutation";
+import { trackingResult, TRACKING_FAILURE } from "../settings-adapters";
 import { useState } from 'react';
 import type { Event } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
@@ -58,13 +59,14 @@ function Field({
 }
 
 export default function TrackingSection({ event }: TrackingSectionProps) {
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation("tracking");
   const [ga, setGa] = useState(event.gaMeasurementId || '');
   const [pixel, setPixel] = useState(event.metaPixelId || '');
   const [li, setLi] = useState(event.linkedinPartnerId || '');
   const [custom, setCustom] = useState(event.customHeadScripts || '');
 
   const handleSave = async () => {
+    if (locked()) return;
     if (ga.trim() && !safeGaMeasurementId(ga)) {
       toast.error('GA4 Measurement ID should look like G-XXXXXXXXXX');
       return;
@@ -77,29 +79,15 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
       toast.error('LinkedIn Partner ID should be numeric, e.g. 1234567');
       return;
     }
-    setIsLoading(true);
-    try {
-      const result = await updateTracking(event.id, {
+    await run(
+      () => updateTracking(event.id, {
         gaMeasurementId: ga.trim() || null,
         metaPixelId: pixel.trim() || null,
         linkedinPartnerId: li.trim() || null,
         customHeadScripts: custom.trim() || null,
-      });
-      if (result.ok === false) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success('Tracking configuration updated');
-    } catch (error) {
-      toast.error('Failed to update tracking configuration');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "tracking",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+      }),
+      { adapt: trackingResult, success: "Tracking configuration updated", safeErrors: [TRACKING_FAILURE] },
+    );
   };
 
   return (

@@ -4,6 +4,9 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { VOLUNTEER_RECORDS_BLOCK_DELETE } from "@/lib/event-lifecycle-policy";
+import { isNextControlFlowError } from "@/lib/next-control-flow";
+import { actionFailure, appError, isAppError, type ActionResult } from "@/lib/errors";
 import { STRIPE_INVOICE_ORDER_WHERE } from '@/lib/ticketing/inventory-policy';
 import { voidStripeInvoiceForOrder, assertInvoiceCancellationReady } from '@/lib/payments/ticket-invoice';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
@@ -21,13 +24,6 @@ import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remai
 
 const log = createLogger('event-settings-actions');
 
-/**
- * Volunteer program, profile, waiver, and grant rows use onDelete: Restrict.
- * A saved config alone is enough. Disabling the program does not lift this.
- */
-const VOLUNTEER_RECORDS_BLOCK_DELETE =
-  'This event cannot be deleted because volunteer program records are preserved. A saved program, profile, waiver version, acceptance, or benefit grant stays with the event. Disabling applications does not remove those records.';
-
 const VOLUNTEER_FK_MARKERS = [
   'VolunteerProgram',
   'VolunteerProfile',
@@ -38,7 +34,7 @@ const VOLUNTEER_FK_MARKERS = [
 
 export type DeleteEventResult =
   | { ok: true }
-  | { ok: false; code: 'volunteer_records'; message: string };
+  | { ok: false; code: 'volunteer_records'; message: string } | (ActionResult<never> & { ok: false });
 
 /** Thrown inside the delete transaction so Prisma rolls the transaction back. */
 class VolunteerRecordsPreventDeletion extends Error {
@@ -105,9 +101,14 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   if (await eventHasPreservedVolunteerRecords(prisma, eventId)) {
     return { ok: false, code: 'volunteer_records', message: VOLUNTEER_RECORDS_BLOCK_DELETE };
   }
-  const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
   const voided = new Map<string, string | null>();
-  for (const order of invoiceOrders) voided.set(order.id, await voidStripeInvoiceForOrder(order.id));
+  try {
+    const invoiceOrders = await prisma.ticketOrder.findMany({ where: { eventId, ...STRIPE_INVOICE_ORDER_WHERE }, select: { id: true } });
+    for (const order of invoiceOrders) voided.set(order.id, await voidStripeInvoiceForOrder(order.id));
+  } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
+    return actionFailure('ERR_API_014');
+  }
 
   // Collect all attachment keys and delete the event in one SERIALIZABLE transaction so racing upload
   // inserts cannot lose their cleanup keys; allow a bounded 30 seconds for the cascade while
@@ -136,10 +137,10 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
           if (foreignKeyText(error) !== null) {
             log.error(
               'deleteEvent rolled back on an unrelated foreign key',
-              error,
-              { eventId },
+              undefined,
+              { code: 'ERR_API_006' },
             );
-            throw new Error('Failed to delete event.');
+            throw appError('ERR_API_006');
           }
           throw error;
         }
@@ -148,6 +149,7 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
       { timeout: 30_000 },
     );
   } catch (error) {
+    if (isAppError(error) && error.code === 'ERR_API_006') return actionFailure(error.code);
     if (error instanceof VolunteerRecordsPreventDeletion) {
       return {
         ok: false,

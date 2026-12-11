@@ -32,7 +32,7 @@ import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  requireAdmin: vi.fn(),
+  requireAdmin: vi.fn(), invoiceOrders: vi.fn(async () => []),
   attachmentFindMany: vi.fn(),
   eventDelete: vi.fn(),
   deleteUploadThingFiles: vi.fn(),
@@ -71,7 +71,7 @@ vi.mock('@/lib/db', () => ({
     volunteerWaiverVersion: { findFirst: mocks.versionFindFirst },
     volunteerWaiverAcceptance: { findFirst: mocks.acceptanceFindFirst },
     volunteerBenefitGrant: { findFirst: mocks.grantFindFirst },
-    ticketOrder: { findMany: async () => [] },
+    ticketOrder: { findMany: mocks.invoiceOrders },
     // Real `withSerializableRetry` (unmocked) calls prisma.$transaction(fn,
     // {isolationLevel, ...}); running `fn` against a single shared mock tx
     // proves the read and the delete are the SAME transaction client, and
@@ -264,9 +264,7 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
     );
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await expect(deleteEvent('event_other_fk')).rejects.toThrow(
-      'Failed to delete event.',
-    );
+    await expect(deleteEvent('event_other_fk')).resolves.toEqual({ ok: false, code: 'ERR_API_006', error: 'Request conflicts with current resource state' });
 
     expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
@@ -277,4 +275,10 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
     );
     errorSpy.mockRestore();
   });
+});
+
+it('refuses event deletion before dispatch when invoice preparation fails', async () => {
+  mocks.invoiceOrders.mockRejectedValueOnce(new Error('PRIVATE_INVOICE'));
+  expect(await deleteEvent('event')).toEqual({ ok: false, code: 'ERR_API_014', error: 'Event was not deleted. Invoice cancellation could not be completed.' });
+  expect(mocks.eventDelete).not.toHaveBeenCalled(); expect(mocks.transactionOptions).not.toHaveBeenCalled(); expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
 });

@@ -13,6 +13,8 @@
 import { useState } from 'react';
 import type { Event, EventJustificationConfig } from '@prisma/client';
 import { toast } from 'sonner';
+import { useSettingsMutation } from "../settings-mutation";
+import { declaredSuccess } from "../settings-adapters";
 import { ExternalLink, Plus, X } from 'lucide-react';
 import {
   DEFAULT_VALUE_BULLETS,
@@ -38,14 +40,10 @@ export default function ConvinceYourBossSection({
   justificationConfig,
 }: Props) {
   const [enabled, setEnabled] = useState(justificationConfig?.enabled ?? false);
-  // Tracks what's actually persisted, separate from the checkbox's local
-  // state — the "Preview the page" link must never point at a URL that's
-  // still 404ing because only the rest of the form (bullets, ROI, etc.) is
-  // gated behind the manual "Save changes" button below.
+  // Keep the preview available when publication may have committed.
   const [savedEnabled, setSavedEnabled] = useState(
     justificationConfig?.enabled ?? false
   );
-  const [togglingEnabled, setTogglingEnabled] = useState(false);
   const [bullets, setBullets] = useState<string[]>(() => {
     const parsed = parseValueBullets(justificationConfig?.valueBullets);
     return parsed.length > 0 ? parsed : [...DEFAULT_VALUE_BULLETS];
@@ -71,7 +69,7 @@ export default function ConvinceYourBossSection({
   const [closingOverride, setClosingOverride] = useState(
     justificationConfig?.closingOverride ?? ''
   );
-  const [saving, setSaving] = useState(false);
+  const { pending: saving, pendingAction, run, locked } = useSettingsMutation("convince-your-boss");
 
   const roiIncomplete =
     showRoiMath &&
@@ -85,72 +83,39 @@ export default function ConvinceYourBossSection({
     setBullets((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleSave() {
-    setSaving(true);
-    try {
-      await updateEventJustificationConfig(event.id, {
-        enabled,
-        valueBullets: bullets,
-        roiHourlyRate: roiHourlyRate.trim() ? Number(roiHourlyRate) : null,
-        roiHoursSavedPerWeek: roiHoursSavedPerWeek.trim()
-          ? Number(roiHoursSavedPerWeek)
-          : null,
-        showRoiMath,
-        showKnowledgeShare,
-        receiptLine,
-        introOverride,
-        closingOverride,
-      });
-      setSavedEnabled(enabled);
-      toast.success('Convince Your Boss settings saved');
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : 'Could not save settings'
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  // The publish checkbox saves itself the moment it's toggled, independent
-  // of the rest of the form's manual "Save changes" — checking the box is
-  // the one action an organizer expects to take effect immediately (it's
-  // phrased as "publish", not "stage a change"), and the page going live is
-  // the whole point of checking it. Everything else on this form (bullets,
-  // ROI inputs, overrides) still batches behind the explicit save button.
-  async function handleToggleEnabled(next: boolean) {
+  async function save(next: boolean, success: string, action: "save" | "publish" = "save") {
+    if (locked()) return;
+    const previousEnabled = enabled;
+    let refused = false;
     setEnabled(next);
-    setTogglingEnabled(true);
-    try {
-      await updateEventJustificationConfig(event.id, {
-        enabled: next,
-        valueBullets: bullets,
-        roiHourlyRate: roiHourlyRate.trim() ? Number(roiHourlyRate) : null,
-        roiHoursSavedPerWeek: roiHoursSavedPerWeek.trim()
-          ? Number(roiHoursSavedPerWeek)
-          : null,
-        showRoiMath,
-        showKnowledgeShare,
-        receiptLine,
-        introOverride,
-        closingOverride,
-      });
-      setSavedEnabled(next);
-      toast.success(
-        next
-          ? 'Convince Your Boss page is now live'
-          : 'Convince Your Boss page unpublished'
-      );
-    } catch (error) {
-      setEnabled(!next);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : 'Could not update the publish state'
-      );
-    } finally {
-      setTogglingEnabled(false);
-    }
+    const confirmed = await run(
+      () =>
+        updateEventJustificationConfig(event.id, {
+          enabled: next,
+          valueBullets: bullets,
+          roiHourlyRate: roiHourlyRate.trim() ? Number(roiHourlyRate) : null,
+          roiHoursSavedPerWeek: roiHoursSavedPerWeek.trim()
+            ? Number(roiHoursSavedPerWeek)
+            : null,
+          showRoiMath,
+          showKnowledgeShare,
+          receiptLine,
+          introOverride,
+          closingOverride,
+        }),
+      {
+        action, adapt: declaredSuccess, success,
+        onSuccess: () => setSavedEnabled(next),
+        onRefusal: (message) => { refused = true; setEnabled(previousEnabled); toast.error(message); },
+      },
+    );
+    if (!confirmed && !refused && next) setSavedEnabled(true);
+  }
+  async function handleSave() {
+    await save(enabled, 'Convince Your Boss settings saved');
+  }
+  async function handleToggleEnabled(next: boolean) {
+    await save(next, next ? 'Convince Your Boss page is now live' : 'Convince Your Boss page unpublished', 'publish');
   }
 
   return (
@@ -170,7 +135,7 @@ export default function ConvinceYourBossSection({
         <input
           type="checkbox"
           checked={enabled}
-          disabled={togglingEnabled}
+          disabled={saving}
           onChange={(e) => handleToggleEnabled(e.target.checked)}
           className="mt-1 h-4 w-4"
         />
@@ -188,9 +153,8 @@ export default function ConvinceYourBossSection({
         </span>
       </label>
 
-      {togglingEnabled ? (
-        <p className="text-sm text-gray-400">Saving…</p>
-      ) : savedEnabled ? (
+      {pendingAction === 'publish' && <p className="text-sm text-gray-400">Saving…</p>}
+      {savedEnabled ? (
         <a
           href={`/events/${event.slug}/convince-your-boss`}
           target="_blank"
@@ -370,7 +334,7 @@ export default function ConvinceYourBossSection({
         disabled={saving}
         className="rounded bg-nebula-600 px-4 py-2 font-medium text-white transition hover:bg-nebula-700 disabled:opacity-50"
       >
-        {saving ? 'Saving…' : 'Save changes'}
+        {pendingAction === 'save' ? 'Saving…' : 'Save changes'}
       </button>
     </div>
   );

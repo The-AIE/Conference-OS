@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation } from "../settings-mutation";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, EventPolicy } from '@prisma/client';
@@ -13,7 +13,6 @@ import {
   createCustomPolicy,
   deleteCustomPolicy,
 } from '../actions';
-import { toast } from 'sonner';
 import { Trash2, Plus } from 'lucide-react';
 
 interface PoliciesSectionProps {
@@ -33,7 +32,7 @@ const builtInPolicies = [
 
 export default function PoliciesSection({ event }: PoliciesSectionProps) {
   const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, pendingAction, run, locked } = useSettingsMutation("policies");
   const [showCreateCustomPolicy, setShowCreateCustomPolicy] = useState(false);
 
   const [builtInContent, setBuiltInContent] = useState({
@@ -53,41 +52,31 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
   });
 
   const handleSaveBuiltInPolicies = async () => {
-    setIsLoading(true);
-    try {
-      await updatePolicies(event.id, {
+    await run(
+      () => updatePolicies(event.id, {
         termsOfService: builtInContent.termsOfService || null,
         codeOfConduct: builtInContent.codeOfConduct || null,
         refundPolicy: builtInContent.refundPolicy || null,
         privacyPolicy: builtInContent.privacyPolicy || null,
         photoPolicy: builtInContent.photoPolicy || null,
         accessibilityPolicy: builtInContent.accessibilityPolicy || null,
-      });
-      toast.success('Policies updated successfully');
-    } catch (error) {
-      toast.error('Failed to update policies');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "policies",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+      }),
+      {  success: "Policies updated successfully" },
+    );
   };
 
   const handleCreateCustomPolicy = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setIsLoading(true);
-
-    try {
-      await createCustomPolicy(event.id, {
+    const confirmed = await run(
+      () => createCustomPolicy(event.id, {
         title: customPolicyForm.title,
         body: customPolicyForm.body,
         isPublished: customPolicyForm.isPublished,
         displayOrder: customPolicyForm.displayOrder,
-      });
-      toast.success('Custom policy created');
+      }),
+      { action: "create", success: "Custom policy created" },
+    );
+    if (confirmed) {
       setCustomPolicyForm({
         title: '',
         body: '',
@@ -96,36 +85,17 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
       });
       setShowCreateCustomPolicy(false);
       router.refresh();
-    } catch (error) {
-      toast.error('Failed to create custom policy');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "policies",
-      });
-    } finally {
-      setIsLoading(false);
     }
   };
 
   const handleDeleteCustomPolicy = async (id: string) => {
+    if (locked()) return;
     if (!confirm('Are you sure you want to delete this custom policy?')) return;
 
-    setIsLoading(true);
-    try {
-      await deleteCustomPolicy(id);
-      toast.success('Custom policy deleted');
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to delete custom policy');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "policies",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(() => deleteCustomPolicy(id), {
+      action: "delete", success: "Custom policy deleted",
+      onSuccess: () => router.refresh(),
+    });
   };
 
   return (
@@ -163,7 +133,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
               disabled={isLoading}
               className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
-              {isLoading ? 'Saving...' : 'Save Policies'}
+              {pendingAction === 'save' ? 'Saving...' : 'Save Policies'}
             </button>
           </div>
         </div>
@@ -176,6 +146,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
             </h3>
             {!showCreateCustomPolicy && (
               <button
+                disabled={isLoading}
                 onClick={() => setShowCreateCustomPolicy(true)}
                 className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
               >
@@ -190,6 +161,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
               onSubmit={handleCreateCustomPolicy}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
+              <fieldset disabled={isLoading} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-gray-300 mb-1">
                   Policy Title
@@ -268,16 +240,18 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                   disabled={isLoading}
                   className="flex-1 rounded bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
                 >
-                  {isLoading ? 'Creating...' : 'Create'}
+                  {pendingAction === 'create' ? 'Creating...' : 'Create'}
                 </button>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setShowCreateCustomPolicy(false)}
                   className="rounded bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
                 >
                   Cancel
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
 
@@ -301,6 +275,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                           </span>
                         )}
                         <button
+                          aria-label={`Delete ${policy.title}`}
                           onClick={() => handleDeleteCustomPolicy(policy.id)}
                           disabled={isLoading}
                           className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"
