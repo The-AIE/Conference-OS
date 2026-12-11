@@ -33,7 +33,7 @@ const builtInPolicies = [
 
 export default function PoliciesSection({ event }: PoliciesSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation("policies");
+  const { pending: isLoading, pendingAction, run, locked } = useSettingsMutation("policies");
   const [showCreateCustomPolicy, setShowCreateCustomPolicy] = useState(false);
 
   const [builtInContent, setBuiltInContent] = useState({
@@ -75,7 +75,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
         isPublished: customPolicyForm.isPublished,
         displayOrder: customPolicyForm.displayOrder,
       }),
-      { adapt: rowResult, success: "Custom policy created" },
+      { action: "create", adapt: rowResult, success: "Custom policy created" },
     );
     if (confirmed) {
       setCustomPolicyForm({
@@ -94,8 +94,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
     if (!confirm('Are you sure you want to delete this custom policy?')) return;
 
     await run(() => deleteCustomPolicy(id), {
-      adapt: rowResult,
-      success: "Custom policy deleted",
+      adapt: rowResult, success: "Custom policy deleted",
       onSuccess: () => router.refresh(),
     });
   };
@@ -135,7 +134,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
               disabled={isLoading}
               className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
-              {isLoading ? 'Saving...' : 'Save Policies'}
+              {pendingAction === 'save' ? 'Saving...' : 'Save Policies'}
             </button>
           </div>
         </div>
@@ -242,7 +241,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                   disabled={isLoading}
                   className="flex-1 rounded bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
                 >
-                  {isLoading ? 'Creating...' : 'Create'}
+                  {pendingAction === 'create' ? 'Creating...' : 'Create'}
                 </button>
                 <button
                   type="button"
@@ -278,7 +277,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                         )}
                         <button
                           aria-label={`Delete ${policy.title}`}
-                    onClick={() => handleDeleteCustomPolicy(policy.id)}
+                          onClick={() => handleDeleteCustomPolicy(policy.id)}
                           disabled={isLoading}
                           className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"
                         >

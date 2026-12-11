@@ -7,6 +7,7 @@
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { isNextControlFlowError } from "@/lib/next-control-flow";
 import { settingsRefusal } from "@/lib/settings-contract";
 import { HttpUrlValidationError } from "@/lib/url-validation";
 import { normalizeExternalTicketUrl } from "@/lib/external-ticket";
@@ -159,7 +160,11 @@ export async function updateEventTicketConfig(
       externalTicketUrl,
       ticketTransfersEnabled: data.ticketTransfersEnabled,
     },
+  }).catch(error => {
+    if (!isNextControlFlowError(error) && error?.code === 'P2025') return null;
+    throw error;
   });
+  if (!updated) return settingsRefusal('not_saved');
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/events/${updated.slug}`);

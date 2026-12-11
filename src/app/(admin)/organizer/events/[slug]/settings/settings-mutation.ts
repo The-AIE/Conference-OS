@@ -14,12 +14,11 @@ type Section = "branding" | "cfp-config" | "tickets" | "policies" | "tracking" |
 type ResultOptions = { section?: Section; action?: "save" | "test" | "publish" | "create" | "delete"; caught?: unknown; success: string; safeErrors?: readonly string[]; onRefusal?: (message: string) => void };
 /** The only toast classifier. Adapters supply data, never toast or retry. */
 export function handleSettingsActionResult(result: unknown, options: ResultOptions): result is { ok: true; data: SettingsData } {
-  let message = SETTINGS_UNCERTAIN;
+  let message = SETTINGS_UNCERTAIN, recognized = false;
   try {
     if (settingsRecord(result) && Object.hasOwn(result, "ok")) {
       if (result.ok === true && Object.hasOwn(result, "data") && serializableSettingsData(result.data)) {
-        toast.success(options.success);
-        return true;
+        toast.success(options.success); return true;
       }
       if (result.ok === false && Object.hasOwn(result, "error") && typeof result.error === "string") {
         if (Object.hasOwn(result, "code")) {
@@ -27,11 +26,11 @@ export function handleSettingsActionResult(result: unknown, options: ResultOptio
             ((isErrorCode(result.code) && result.error === getErrorDefinition(result.code).message) ||
               (Object.hasOwn(SETTINGS_REFUSALS, result.code) && result.error === SETTINGS_REFUSALS[result.code as keyof typeof SETTINGS_REFUSALS]))
           ) message = result.error;
-        } else if (options.safeErrors?.includes(result.error)) message = result.error;
+        } else if (options.safeErrors?.includes(result.error)) { message = result.error; recognized = true; }
       }
     }
   } catch (error) { options = { ...options, caught: error }; }
-  if (message === SETTINGS_UNCERTAIN) captureClientError({ code: "ERR_CLI_002", source: `settings:${options.section ?? "unknown"}:${options.action ?? "save"}`, message, context: settingsErrorContext(options.caught) });
+  if (message === SETTINGS_UNCERTAIN && !recognized) captureClientError({ code: "ERR_CLI_002", source: `settings:${options.section ?? "unknown"}:${options.action ?? "save"}`, message, context: settingsErrorContext(options.caught) });
   if (message !== SETTINGS_UNCERTAIN && options.onRefusal) options.onRefusal(message);
   else toast.error(message);
   return false;
@@ -51,8 +50,7 @@ export function useSettingsMutation(section: Section) {
     options: ResultOptions & { adapt?: (value: unknown) => unknown; onSuccess?: (data: T) => void },
   ) {
     if (lock.current) return false;
-    lock.current = true;
-    setPending(options.action ?? "save");
+    lock.current = true; setPending(options.action ?? "save");
     try {
       let result: unknown, caught: unknown;
       try {
@@ -63,8 +61,7 @@ export function useSettingsMutation(section: Section) {
         caught = error; // A rejection may follow commit; capture only safe diagnostics.
       }
       if (!handleSettingsActionResult(result, { ...options, section, caught })) return false;
-      options.onSuccess?.(result.data as T);
-      return true;
+      options.onSuccess?.(result.data as T); return true;
     } finally {
       lock.current = false; setPending(null);
     }

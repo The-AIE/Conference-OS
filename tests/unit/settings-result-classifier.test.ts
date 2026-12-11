@@ -31,8 +31,7 @@ it('accepts a null-prototype envelope and rejects cycles', () => {
   expect(classify(Object.assign(Object.create(null), { ok: true, data: null }), options)).toBe(true);
   const cycle: unknown[] = []; cycle.push(cycle); expect(classify({ ok: true, data: cycle }, options)).toBe(false); oneError(U); });
 it('rejects an enumerable array index getter without invoking it', () => {
-  let calls = 0; const data: unknown[] = [];
-  Object.defineProperty(data, 0, { enumerable: true, get() { calls += 1; return null; } });
+  let calls = 0; const data: unknown[] = []; Object.defineProperty(data, 0, { enumerable: true, get() { calls += 1; return null; } });
   expect(classify({ ok: true, data }, options)).toBe(false); expect(calls).toBe(0); expect(toast.success).not.toHaveBeenCalled(); oneError(U); });
 it.each([{ ok: false, error: 'safe message' }, { ok: false, code: 'ERR_AUTH_002', error: getErrorDefinition('ERR_AUTH_002').message }])('shows only declared or registry-matched safe text %#', result => {
   expect(classify(result, options)).toBe(false); oneError(result.error); expect(toast.success).not.toHaveBeenCalled(); });
@@ -44,8 +43,7 @@ const safeMessages = Object.fromEntries(['Slack', 'Discord'].map(provider => [pr
 it.each(Object.entries(safeMessages).flatMap(([provider, messages]) => messages.map(message => [provider, message] as const)))('shows the exact fixed %s integration error %s', (provider, message) => {
   expect(classify(adapt({ success: false, error: message }), { success: 'Saved', safeErrors: errors(provider as 'Slack' | 'Discord') })).toBe(false); oneError(message); });
 it.each([
-  ['Slack', 'Invalid Slack configuration.'],
-  ['Discord', 'Enter a valid Discord Webhook URL before saving this integration'],
+  ['Slack', 'Invalid Slack configuration.'], ['Discord', 'Enter a valid Discord Webhook URL before saving this integration'],
   ['Slack', 'Slack rejected the message (500)'], ['Discord', 'Discord rejected the message (429)'], ['Slack', 'database connection failed'],
   ['Discord', 'raw webhook provider response'],
 ] as const)('keeps near-miss or raw %s integration error uncertain: %s', (provider, message) => {
@@ -53,8 +51,7 @@ it.each([
 it.each(['redirect', 'notFound', 'rejection', 'malformed'])('preserves control flow or captures one sanitized failure: %s', async kind => {
   let failure: unknown = new Error(S);
   try { if (kind === 'redirect') redirect('/sign-in'); if (kind === 'notFound') notFound(); } catch (error) { failure = error; }
-  const { result } = renderHook(() => useSettingsMutation('branding'));
-  const action = vi.fn(async () => { if (kind !== 'malformed') throw failure; return { ok: true }; });
+  const { result } = renderHook(() => useSettingsMutation('branding')); const action = vi.fn(async () => { if (kind !== 'malformed') throw failure; return { ok: true }; });
   await act(async () => {
     const run = result.current.run(action, options);
     if (kind === 'redirect' || kind === 'notFound') await expect(run).rejects.toBe(failure);
@@ -65,8 +62,7 @@ it.each(['redirect', 'notFound', 'rejection', 'malformed'])('preserves control f
 });
 it.each([403, 404])('recognizes a provider refusal by code despite prose drift: %s', status => {
   expect(classify(adapt({ success: false, code: 'provider_rejected', status, error: S }, true), options)).toBe(false);
-  oneError('The webhook provider rejected the test message. Check that the webhook still exists and allows messages.');
-  expect(capture).not.toHaveBeenCalled(); });
+  oneError('The webhook provider rejected the test message. Check that the webhook still exists and allows messages.'); expect(capture).not.toHaveBeenCalled(); });
 it('rejects unknown integration codes and uses the shared trigger definition without server imports', () => {
   expect(adapt({ success: false, code: 'unknown', error: 'Slack not configured' }, true)).toBeUndefined(); expect(adapt({ success: true, settings: { configured: true, enabled: true, triggers: TRIGGERS } })).toEqual({ ok: true, data: { configured: true, enabled: true, triggers: TRIGGERS } });
   expect(adapt({ success: true, settings: { configured: true, enabled: true, triggers: ['unknown'] } })).toBeUndefined(); });

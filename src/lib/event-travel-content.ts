@@ -73,10 +73,10 @@ function cleanDateOnly(value: unknown): string | null {
 }
 
 function cleanUrl(value: unknown): string | null {
-  const trimmed = cleanString(value, 2000);
+  const trimmed = typeof value === 'string' ? value.trim() : null;
   if (!trimmed) return null;
   try {
-    const normalized = normalizeSchemelessBareDomain(trimmed);
+    const normalized = normalizeSchemelessBareDomain(trimmed).slice(0, 2000).trimEnd();
     const parsed = new URL(normalized);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:'
       ? normalized
@@ -152,29 +152,15 @@ export function sanitizeTravelContent(raw: unknown): EventTravelContent {
   return { hotels, transitInfo };
 }
 
-/**
- * Normalize a full-form organizer replacement, or reject it when any hotel row has no usable
- * name. Optional fields retain the sanitizer's field-level contract: valid values normalize and
- * empty/invalid values clear without discarding the rest of the submitted travel content.
- */
-export function normalizeTravelContentForSave(
-  raw: unknown
-): EventTravelContent | null {
+/** Reject unnamed rows in a full replacement; optional fields use the shared sanitizer. */
+export function normalizeTravelContentForSave(raw: unknown): EventTravelContent | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.hotels)) return null;
 
-  const hotels: TravelHotelBlock[] = [];
-  for (const rawHotel of obj.hotels) {
-    const hotel = sanitizeHotelBlock(rawHotel);
-    if (!hotel) return null;
-    hotels.push(hotel);
-  }
-
-  return {
-    hotels: hotels.slice(0, MAX_HOTEL_BLOCKS),
-    transitInfo: cleanString(obj.transitInfo, MAX_LONG_FIELD_LEN),
-  };
+  const hotels = Array.from(obj.hotels, sanitizeHotelBlock);
+  if (!hotels.every((hotel): hotel is TravelHotelBlock => hotel !== null)) return null;
+  return { hotels: hotels.slice(0, MAX_HOTEL_BLOCKS), transitInfo: cleanString(obj.transitInfo, MAX_LONG_FIELD_LEN) };
 }
 
 /** Alias — read path and write path share one sanitizer by design (both

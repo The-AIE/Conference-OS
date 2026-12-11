@@ -5,7 +5,7 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { AI_PLACEHOLDER_ERROR } from "../action-result";
+import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN } from "../action-result";
 import { useState } from 'react';
 import type { Event } from '@prisma/client';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
@@ -48,10 +48,7 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
         agentAvatarUrl: agentAvatarUrl || null,
         supportEmail: supportEmail || null,
       }),
-      {
-        success: "AI agent configuration updated",
-        safeErrors: [AI_PLACEHOLDER_ERROR],
-      },
+      { success: "AI agent configuration updated", safeErrors: [AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN] },
     );
   };
 

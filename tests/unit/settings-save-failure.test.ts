@@ -9,15 +9,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen } from '../helpers/component-render';
 const mocks = vi.hoisted(() => ({
-  updateAiAgent: vi.fn(), updateEventTravelContent: vi.fn(), updateSlackIntegration: vi.fn(), testSlackIntegration: vi.fn(), deleteEvent: vi.fn(),
+  serverLog: vi.fn(), write: vi.fn(), updateAiAgent: vi.fn(), updateEventTravelContent: vi.fn(), updateSlackIntegration: vi.fn(), testSlackIntegration: vi.fn(), deleteEvent: vi.fn(),
   updateDiscordIntegration: vi.fn(), testDiscordIntegration: vi.fn(),
   success: vi.fn(), error: vi.fn(), push: vi.fn(), refresh: vi.fn(), capture: vi.fn(), }));
 vi.mock('@/app/(admin)/organizer/events/[slug]/settings/actions', () => mocks);
+vi.mock('@/lib/db', () => ({ prisma: { event: { update: mocks.write } } }));
+vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn() }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: mocks.serverLog }) }));
 vi.mock('sonner', () => ({ toast: { success: mocks.success, error: mocks.error } }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push, refresh: mocks.refresh }) }));
 vi.mock('@/lib/client-errors', () => ({ captureClientError: mocks.capture }));
 vi.mock('@/lib/uploadthing', () => ({ UploadButton: () => null }));
 vi.mock('@/components/field-help', () => ({ FieldHelp: () => null, fieldHelpDescribedById: () => undefined }));
+import { updateAiAgent as realAiSave } from '@/app/(admin)/organizer/events/[slug]/settings/actions/integrations';
 import AiAgent from '@/app/(admin)/organizer/events/[slug]/settings/sections/ai-agent';
 import Travel from '@/app/(admin)/organizer/events/[slug]/settings/sections/travel';
 import Slack from '@/app/(admin)/organizer/events/[slug]/settings/sections/slack-integration';
@@ -81,3 +86,13 @@ describe.each(providers)('$name provider integration', ({ name, Component, testA
 it.each([['travel_conflict', 'Travel content was updated elsewhere. Reload and try again.'], ['travel_invalid', 'Travel settings were not saved. Check hotel names, booking links, and dates.']])('renders definite travel refusal %s once and keeps the draft', async (code, error) => {
   mocks.updateEventTravelContent.mockResolvedValueOnce({ ok: false, code, error }); cases[1].mount(); change(input('Transit info'), 'Draft'); await act(async () => { fireEvent.click(button('Save travel settings')); });
   expect(mocks.error).toHaveBeenCalledExactlyOnceWith(error); expect(mocks.capture).not.toHaveBeenCalled(); expect(mocks.success).not.toHaveBeenCalled(); expect(input('Transit info').value).toBe('Draft'); });
+
+it('counts one safe telemetry event across the real AI write rejection and form classifier', async () => {
+  mocks.write.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR provider database HTTP 503'), { code: 'P1001', response: 'RAW_PROVIDER_RESPONSE', subject: 'SUBJECT_DATA_SENTINEL' }));
+  mocks.updateAiAgent.mockImplementationOnce(realAiSave); cases[0].mount(); change(input('Agent Name'), 'Draft'); await act(async () => { fireEvent.click(button('Save Configuration')); }); expect(mocks.write).toHaveBeenCalledTimes(1); expect(mocks.updateAiAgent).toHaveBeenCalledTimes(1);
+  expect(mocks.serverLog.mock.calls.length + mocks.capture.mock.calls.length).toBe(1);
+  expect(mocks.serverLog).toHaveBeenCalledExactlyOnceWith('AI settings save failed', undefined, { stage: 'write', outcome: 'ERR_DB_001', kind: 'Error', errorCode: 'P1001' });
+  expect(mocks.capture).not.toHaveBeenCalled(); expect(mocks.error).toHaveBeenCalledExactlyOnceWith(UNCERTAIN); expect(mocks.success).not.toHaveBeenCalled();
+  expect(JSON.stringify([mocks.serverLog.mock.calls, mocks.capture.mock.calls, mocks.error.mock.calls])).not.toMatch(/SENTINEL_INTERNAL_ERROR|provider|database|HTTP|503|RAW_PROVIDER_RESPONSE|SUBJECT_DATA_SENTINEL|event-1/);
+  expect(input('Agent Name').value).toBe('Draft'); expect(button('Save Configuration').disabled).toBe(false);
+});

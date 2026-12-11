@@ -36,7 +36,7 @@ interface TicketsSectionProps {
 
 export default function TicketsSection({ event }: TicketsSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation("tickets");
+  const { pending: isLoading, pendingAction, run, locked } = useSettingsMutation("tickets");
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   const [totalCapacity, setTotalCapacity] = useState(
@@ -104,7 +104,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
           : null,
         espTagId: null,
       }),
-      { adapt: rowResult, success: "Ticket type created" },
+      { action: "create", adapt: rowResult, success: "Ticket type created" },
     );
     if (confirmed) {
       setCreateForm({
@@ -129,8 +129,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     if (!confirm('Are you sure you want to delete this ticket type?')) return;
 
     await run(() => deleteTicketType(id), {
-      adapt: rowResult,
-      success: "Ticket type deleted",
+      adapt: rowResult, success: "Ticket type deleted",
       onSuccess: () => router.refresh(),
     });
   };
@@ -283,7 +282,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
               disabled={isLoading}
               className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
-              {isLoading ? 'Saving...' : 'Save Configuration'}
+              {pendingAction === 'save' ? 'Saving...' : 'Save Configuration'}
             </button>
           </div>
         </div>
@@ -549,7 +548,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   disabled={isLoading}
                   className="flex-1 rounded bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
                 >
-                  {isLoading ? 'Creating...' : 'Create'}
+                  {pendingAction === 'create' ? 'Creating...' : 'Create'}
                 </button>
                 <button
                   type="button"

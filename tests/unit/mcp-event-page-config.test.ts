@@ -87,6 +87,7 @@ import {
   EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE,
   EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE,
 } from "../../src/lib/event-page-config-write";
+import { normalizeTravelContentForSave } from "@/lib/event-travel-content";
 import { travelResult } from "../../src/app/(admin)/organizer/events/[slug]/settings/settings-adapters";
 
 const EVENT_ID = "event-1";
@@ -547,27 +548,30 @@ describe("update_event_travel_content (#1956)", () => {
     ).toBe("Replaced wholesale");
   });
 
+  it.each([1992, 1993, 2000])('organizer upsert preserves the accepted boundary URL and trailing token (%s)', async length => {
+    const bookingUrl = 'rooms.example/'.padEnd(1988, 'x') + 'TAIL' + 'z'.repeat(length - 1992);
+    const accepted = normalizeTravelContentForSave({ hotels: [{ id: 'boundary', name: 'Hotel', bookingUrl }] })!;
+    const result = await adminUpdateEventTravelContent(EVENT_ID, accepted), persisted = mocks.configUpsert.mock.calls[0][0].update.travelContent;
+    expect(mocks.configUpsert).toHaveBeenCalledTimes(1); expect(persisted).toEqual(accepted);
+    expect(persisted.hotels[0].bookingUrl).toBe('https://' + bookingUrl.slice(0, 1992));
+    expect(persisted.hotels[0].bookingUrl.endsWith('TAIL')).toBe(true); expect(result).toEqual({ travelContent: persisted, updatedAt: T1 });
+  });
+
   it("organizer save normalizes optional hotel fields without discarding other hotels or transit", async () => {
     const result = await adminUpdateEventTravelContent(EVENT_ID, {
-      hotels: [
-        { id: "bare", name: "  Bare Domain Hotel  ", bookingUrl: "rooms.example/book", bookingDeadline: "2026-02-30" },
-        { id: "blank", name: "Blank Link Hotel", bookingUrl: "   ", bookingDeadline: "2027-01-20" },
-      ],
+      hotels: [{ id: "bare", name: "  Bare Domain Hotel  ", bookingUrl: "rooms.example/book", bookingDeadline: "2026-02-30" },
+        { id: "blank", name: "Blank Link Hotel", bookingUrl: "   ", bookingDeadline: "2027-01-20" }],
       transitInfo: "  Take the airport train.  ",
     });
     expect(mocks.configUpsert).toHaveBeenCalledTimes(1);
     expect(mocks.configUpdateMany).not.toHaveBeenCalled();
     const persisted = mocks.configUpsert.mock.calls[0][0].update.travelContent;
     expect(persisted).toEqual({
-      hotels: [
-        { id: "bare", name: "Bare Domain Hotel", rate: null, bookingDeadline: null, bookingUrl: "https://rooms.example/book", address: null, notes: null },
-        { id: "blank", name: "Blank Link Hotel", rate: null, bookingDeadline: "2027-01-20", bookingUrl: null, address: null, notes: null },
-      ],
+      hotels: [{ id: "bare", name: "Bare Domain Hotel", rate: null, bookingDeadline: null, bookingUrl: "https://rooms.example/book", address: null, notes: null },
+        { id: "blank", name: "Blank Link Hotel", rate: null, bookingDeadline: "2027-01-20", bookingUrl: null, address: null, notes: null }],
       transitInfo: "Take the airport train.",
     });
-    expect(result).toEqual({ travelContent: persisted, updatedAt: T1 });
-    expect(travelResult(result)).toEqual({ ok: true, data: null });
-    expect(mocks.revalidatePath).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ travelContent: persisted, updatedAt: T1 }); expect(travelResult(result)).toEqual({ ok: true, data: null }); expect(mocks.revalidatePath).toHaveBeenCalledTimes(2);
   });
 
   it("rejects when neither field is provided, without writing", async () => {

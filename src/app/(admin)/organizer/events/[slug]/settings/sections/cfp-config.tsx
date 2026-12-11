@@ -25,7 +25,7 @@ interface CfpConfigSectionProps {
 
 export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation("cfp-config");
+  const { pending: isLoading, pendingAction, run, locked } = useSettingsMutation("cfp-config");
   const [cfpOpen, setCfpOpen] = useState(event.cfpOpen);
   const [scholarshipOpen, setScholarshipOpen] = useState(event.scholarshipOpen);
   const [cfpCloseDate, setCfpCloseDate] = useState(
@@ -77,8 +77,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
     if (!confirm('Are you sure you want to delete this track?')) return;
 
     await run(() => deleteTrack(id), {
-      adapt: rowResult,
-      success: "Track deleted",
+      adapt: rowResult, success: "Track deleted",
       onSuccess: () => router.refresh(),
     });
   };
@@ -161,7 +160,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
               disabled={isLoading}
               className="rounded-lg bg-blue-600 px-6 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
-              {isLoading ? 'Saving...' : 'Save Configuration'}
+              {pendingAction === 'save' ? 'Saving...' : 'Save Configuration'}
             </button>
           </div>
         </div>
@@ -265,7 +264,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                   disabled={isLoading}
                   className="flex-1 rounded bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
                 >
-                  {isLoading ? 'Creating...' : 'Create'}
+                  {pendingAction === 'create' ? 'Creating...' : 'Create'}
                 </button>
                 <button
                   type="button"

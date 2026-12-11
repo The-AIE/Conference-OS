@@ -408,12 +408,9 @@ export async function updateAiAgent(
     updated = await prisma.event.update({
       where: { id: eventId },
       data: {
-        agentEnabled: data.agentEnabled,
-        agentName: data.agentName,
-        agentContext: data.agentContext,
-        agentGreeting: data.agentGreeting,
-        agentAvatarUrl,
-        supportEmail: data.supportEmail,
+        agentEnabled: data.agentEnabled, agentName: data.agentName,
+        agentContext: data.agentContext, agentGreeting: data.agentGreeting,
+        agentAvatarUrl, supportEmail: data.supportEmail,
       },
     });
 

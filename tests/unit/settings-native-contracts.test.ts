@@ -30,17 +30,12 @@ for (const [provider, save, test] of [ ['Slack', updateSlackIntegration, testSla
     expect(await test('event')).toEqual({ success, skipped: !success, error: success ? undefined : 'provider fixture', ...(success ? {} : { code: 'provider_rejected' }) }); expect(mock.send).toHaveBeenCalledTimes(1); expect(mock.saved).not.toHaveBeenCalled();
     expect(mock.revalidate).not.toHaveBeenCalled(); });
   it(`${provider} retains rejected authorization and provider boundaries`, async () => {
-    mock.permission.mockRejectedValueOnce(new Error('denied'));
-    await expect(save('event', { enabled: true, triggers: [] })).rejects.toThrow('denied');
-    expect(mock.event).not.toHaveBeenCalled();
-    mock.send.mockRejectedValueOnce(new Error('provider fixture'));
-    await expect(test('event')).rejects.toThrow('provider fixture');
-    expect(mock.send).toHaveBeenCalledTimes(1); expect(mock.revalidate).not.toHaveBeenCalled(); });
+    mock.permission.mockRejectedValueOnce(new Error('denied')); await expect(save('event', { enabled: true, triggers: [] })).rejects.toThrow('denied'); expect(mock.event).not.toHaveBeenCalled();
+    mock.send.mockRejectedValueOnce(new Error('provider fixture')); await expect(test('event')).rejects.toThrow('provider fixture'); expect(mock.send).toHaveBeenCalledTimes(1); expect(mock.revalidate).not.toHaveBeenCalled(); });
 }
 it('retains the excluded ESP rejection contract', async () => {
   await expect(updateEspIntegration('event', { espProvider: null, espListId: null, espEnabled: false })).rejects.toThrow('ESP provider and list ID are managed under Site Admin → ESP. Event settings no longer accept ESP edits.');
 });
 it.each([[updateSlackIntegration, testSlackIntegration, 'Slack'], [updateDiscordIntegration, testDiscordIntegration, 'Discord']] as const)('keeps provider-specific missing refusals: %#', async (save, test, provider) => {
-  mock.event.mockResolvedValue(null);
-  for (const result of [await save('event', { enabled: false, triggers: [] }), await test('event')]) expect(result).toEqual({ success: false, error: `${provider} event unavailable` });
+  mock.event.mockResolvedValue(null); for (const result of [await save('event', { enabled: false, triggers: [] }), await test('event')]) expect(result).toEqual({ success: false, error: `${provider} event unavailable` });
   expect(mock.saved).not.toHaveBeenCalled(); expect(mock.send).not.toHaveBeenCalled(); });

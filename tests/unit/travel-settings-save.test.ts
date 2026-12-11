@@ -53,6 +53,12 @@ const mountTravel = (parkingInfo?: string) => render(createElement(TravelSection
   venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
 }));
 
+const submitHotel = (bookingUrl: string) => {
+  mountTravel(); fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
+  fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: bookingUrl } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' }));
+};
 describe('organizer Travel settings — save path (#9)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -119,11 +125,7 @@ describe('organizer Travel settings — save path (#9)', () => {
     ['schemeless domain', 'rooms.example/book'],
     ['whitespace-only optional link', '   '],
   ])('submits a %s for authoritative shared normalization', async (_case, bookingUrl) => {
-    mountTravel();
-    fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
-    fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: bookingUrl } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' }));
+    submitHotel(bookingUrl);
 
     await vi.waitFor(() => expect(updateEventTravelContentMock).toHaveBeenCalledTimes(1));
     expect(updateEventTravelContentMock.mock.calls[0][1].hotels[0]).toMatchObject({ bookingUrl });
@@ -132,11 +134,7 @@ describe('organizer Travel settings — save path (#9)', () => {
   });
 
   it('refuses an unsafe booking-link scheme without calling the action', async () => {
-    mountTravel();
-    fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
-    fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: 'javascript:alert(1)' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' }));
+    submitHotel('javascript:alert(1)');
 
     await vi.waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1));
     expect(updateEventTravelContentMock).not.toHaveBeenCalled();

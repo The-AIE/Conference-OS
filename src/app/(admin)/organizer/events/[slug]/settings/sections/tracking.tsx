@@ -86,11 +86,7 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
         linkedinPartnerId: li.trim() || null,
         customHeadScripts: custom.trim() || null,
       }),
-      {
-        adapt: trackingResult,
-        success: "Tracking configuration updated",
-        safeErrors: [TRACKING_FAILURE],
-      },
+      { adapt: trackingResult, success: "Tracking configuration updated", safeErrors: [TRACKING_FAILURE] },
     );
   };
 

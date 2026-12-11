@@ -37,9 +37,7 @@ export async function updateEventJustificationConfig(
     where: { id: eventId },
     select: { id: true, slug: true },
   });
-  if (!event) {
-    throw new Error('Event not found');
-  }
+  if (!event) return settingsRefusal('not_saved');
 
   const { parseValueBullets } = await import(
     '@/lib/justification-letter'

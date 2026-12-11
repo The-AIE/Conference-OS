@@ -34,6 +34,7 @@ export async function updateBranding(
     logoParsed = (() => {
       const raw = data.logoUrl?.trim() ?? '';
       if (!raw) return null;
+      if (raw.includes('\\')) throw new HttpUrlValidationError('Invalid logo path');
       if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
       return normalizeOptionalHttpUrl(raw, {
         label: 'Event logo URL',
@@ -49,9 +50,7 @@ export async function updateBranding(
     where: { id: eventId },
     select: { features: true },
   });
-  if (!existing) {
-    throw new Error('Event not found');
-  }
+  if (!existing) return settingsRefusal('not_saved');
 
   const template = isVisualTemplateId(data.visualTemplate)
     ? data.visualTemplate

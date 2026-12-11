@@ -137,7 +137,29 @@ const venueInput = {
 };
 
 const aiSettings = { agentEnabled: true, agentName: 'Guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: null };
+const brandingSettings = { logoUrl: null, themePrimaryColor: null, themeAccentColor: null, themeDarkBg: null, themeFont: null, themeButtonStyle: null };
+const justificationSettings = { enabled: true, valueBullets: [], roiHourlyRate: null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null };
+const ticketSettings = { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: null };
+const missingActions = [
+  { name: 'branding', run: () => updateBranding('event-1', brandingSettings), write: mocks.eventUpdate },
+  { name: 'justification', run: () => updateEventJustificationConfig('event-1', justificationSettings), write: mocks.justification },
+  { name: 'ticket', run: () => updateEventTicketConfig('event-1', ticketSettings), write: mocks.eventUpdate },
+];
 describe('URL save action boundaries', () => {
+  it.each(missingActions)('returns a definite refusal without a claimed write for missing $name', async ({ name, run }) => {
+    if (name !== 'ticket') mocks.eventFindUnique.mockResolvedValueOnce(null);
+    if (name === 'ticket') mocks.eventUpdate.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR'), { code: 'P2025' }));
+    await expect(run()).resolves.toEqual({ ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' });
+    expect(mocks.eventUpdate).toHaveBeenCalledTimes(name === 'ticket' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+  it.each(missingActions)('keeps write-unknown, post-write and Next control flow uncertain for $name', async ({ run, write }) => {
+    const failure = new Error('SENTINEL_INTERNAL_ERROR'); write.mockRejectedValueOnce(failure);
+    await expect(run()).rejects.toBe(failure); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    mocks.revalidatePath.mockImplementationOnce(() => { throw failure; }); await expect(run()).rejects.toBe(failure);
+    let control: unknown; try { notFound(); } catch (error) { control = Object.assign(error as object, { code: 'P2025' }); }
+    write.mockRejectedValueOnce(control); await expect(run()).rejects.toBe(control);
+    expect(write).toHaveBeenCalledTimes(3);
+  });
   it.each(['ticket-url', 'roi', 'bullets', 'avatar', 'missing-row'] as const)('preserves known settings validation and truncation: %s', async kind => {
     let result: unknown;
     if (kind === 'ticket-url') result = await updateEventTicketConfig('event-1', { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: 'foo' });
@@ -152,32 +174,24 @@ describe('URL save action boundaries', () => {
     expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
   });
   it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => {
-    const result = await updateAiAgent('event-1', aiSettings);
-    expect(result).toEqual({ ok: true, data: null });
-    expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true);
-    expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
+    const result = await updateAiAgent('event-1', aiSettings); expect(result).toEqual({ ok: true, data: null });
+    expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true); expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
   });
   it.each([['authorization', 'ERR_AUTH_002'], ['database', 'P1001']] as const)('returns a safe AI failure before commit on %s failure', async (stage, errorCode) => {
     const failure = Object.assign(new Error('SENTINEL_INTERNAL_ERROR provider database HTTP 503'), { code: errorCode, response: 'RAW_PROVIDER_RESPONSE', subject: 'SUBJECT_DATA_SENTINEL' });
     (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(failure);
-    const result = await updateAiAgent('event-1', aiSettings);
-    expect(result).toEqual(stage === 'authorization' ? { ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' } : { ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
+    const result = await updateAiAgent('event-1', aiSettings); expect(result).toEqual(stage === 'authorization' ? { ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' } : { ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
     expect(mocks.log).toHaveBeenCalledTimes(1); expect(mocks.log.mock.calls[0][2]).toEqual({ stage: stage === 'authorization' ? 'prepare' : 'write', outcome: stage === 'authorization' ? 'settings_prepare_failed' : 'ERR_DB_001', kind: 'Error', errorCode }); expect(JSON.stringify(mocks.log.mock.calls)).not.toMatch(/SENTINEL_INTERNAL_ERROR|provider|database|HTTP|503|RAW_PROVIDER_RESPONSE|SUBJECT_DATA_SENTINEL/);
-    expect(mocks.revalidatePath).not.toHaveBeenCalled();
-    expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled(); expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
   });
   it.each(['expired session', 'permission redirect', 'not found'])('preserves AI authorization control flow for %s', async kind => {
-    let control: unknown;
-    try { if (kind === 'not found') notFound(); else redirect(kind === 'expired session' ? '/sign-in' : '/organizer'); } catch (error) { control = error; }
-    mocks.requireAdmin.mockRejectedValueOnce(control);
-    await expect(updateAiAgent('event-1', aiSettings)).rejects.toBe(control);
-    expect(mocks.requireEventPermission).toHaveBeenCalledExactlyOnceWith('event:manage', { eventId: 'event-1' });
+    let control: unknown; try { if (kind === 'not found') notFound(); else redirect(kind === 'expired session' ? '/sign-in' : '/organizer'); } catch (error) { control = error; }
+    mocks.requireAdmin.mockRejectedValueOnce(control); await expect(updateAiAgent('event-1', aiSettings)).rejects.toBe(control); expect(mocks.requireEventPermission).toHaveBeenCalledExactlyOnceWith('event:manage', { eventId: 'event-1' });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
   it('does not declare a failed AI save when post-commit revalidation rejects', async () => {
     mocks.revalidatePath.mockImplementationOnce(() => { throw new Error('SENTINEL_INTERNAL_ERROR'); });
-    await expect(updateAiAgent('event-1', aiSettings)).rejects.toThrow('SENTINEL_INTERNAL_ERROR');
-    expect(mocks.eventUpdate).toHaveBeenCalledTimes(1);
+    await expect(updateAiAgent('event-1', aiSettings)).rejects.toThrow('SENTINEL_INTERNAL_ERROR'); expect(mocks.eventUpdate).toHaveBeenCalledTimes(1);
   });
   beforeEach(() => {
     vi.clearAllMocks();
@@ -208,13 +222,11 @@ describe('URL save action boundaries', () => {
   });
 
   it.each(['http://cdn.example.com/logo.png', 'cdn.example.com/logo.png',
-    'https://user:pass@cdn.example.com/logo.png', 'https://10.0.0.5/logo.png',
+    'https://user:pass@cdn.example.com/logo.png', 'https://10.0.0.5/logo.png', '/\\evil.example/logo.png',
   ])('returns a stable refusal before any branding Prisma call: %s', async logoUrl => {
-    const result = await updateBranding('event-1', { logoUrl, themePrimaryColor: null,
-      themeAccentColor: null, themeDarkBg: null, themeFont: null, themeButtonStyle: null });
+    const result = await updateBranding('event-1', { ...brandingSettings, logoUrl });
     expect(result).toEqual({ ok: false, code: 'branding_url', error: 'Event logo URL must be a site-relative path or a valid public HTTPS web address.' });
-    expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it('normalizes every editable event link before saving', async () => {

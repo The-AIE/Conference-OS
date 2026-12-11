@@ -152,8 +152,7 @@ export default function TravelSection({
             transitInfo: transitInfo.trim() || null,
           }),
         {
-          adapt: travelResult,
-          success: "Travel settings saved",
+          adapt: travelResult, success: "Travel settings saved",
           onSuccess: () => setIsDirty(editedDuringSaveRef.current),
         },
       );

@@ -10,9 +10,9 @@
  * when ticket tiers change.
  */
 
-import { toast } from 'sonner';
 import { useState } from 'react';
 import type { Event, EventJustificationConfig } from '@prisma/client';
+import { toast } from 'sonner';
 import { useSettingsMutation } from "../settings-mutation";
 import { declaredSuccess } from "../settings-adapters";
 import { ExternalLink, Plus, X } from 'lucide-react';
@@ -104,8 +104,7 @@ export default function ConvinceYourBossSection({
           closingOverride,
         }),
       {
-        action, adapt: declaredSuccess,
-        success,
+        action, adapt: declaredSuccess, success,
         onSuccess: () => setSavedEnabled(next),
         onRefusal: (message) => { refused = true; setEnabled(previousEnabled); toast.error(message); },
       },
