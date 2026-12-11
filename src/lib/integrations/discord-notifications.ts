@@ -9,12 +9,19 @@ import type { DiscordTrigger } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   sendDiscordMessage,
+  normalizeDiscordWebhookUrl,
   type DiscordMessageInput,
   type SendDiscordResult,
 } from '@/lib/integrations/discord';
 import { reachedTicketMilestones } from '@/lib/integrations/slack-notifications';
 import { openSecret, SECRET_AAD } from '@/lib/secrets-encryption';
 import { logError } from '@/lib/logger';
+import {
+  claimNotificationDelivery,
+  settleNotificationDelivery,
+  type DeliveryClaimStore,
+  type NotificationDeliveryClaim,
+} from '@/lib/integrations/notification-delivery-claims';
 
 const CONFIRMED_REGISTRATION_STATUSES = [
   'GROUP_RESERVED',
@@ -22,45 +29,10 @@ const CONFIRMED_REGISTRATION_STATUSES = [
   'CHECKED_IN',
 ] as const;
 
-interface DeliveryClaimStore {
-  create(input: {
-    eventId: string;
-    integrationId: string;
-    trigger: DiscordTrigger;
-    idempotencyKey: string;
-    claimedAt: Date;
-  }): Promise<{ id: string }>;
-  reclaimFailed(input: {
-    eventId: string;
-    idempotencyKey: string;
-    claimedAt: Date;
-  }): Promise<number>;
-  findId(input: {
-    eventId: string;
-    idempotencyKey: string;
-  }): Promise<string | null>;
-}
+export type DiscordDeliveryClaim = NotificationDeliveryClaim;
 
-export type DiscordDeliveryClaim =
-  | { claimed: true; deliveryId: string; retry: boolean }
-  | { claimed: false; duplicate: true };
-
-function isUniqueConstraintError(error: unknown): boolean {
-  return Boolean(
-    error &&
-      typeof error === 'object' &&
-      'code' in error &&
-      error.code === 'P2002'
-  );
-}
-
-/**
- * Create is protected by @@unique([eventId, idempotencyKey]). A provider
- * rejection is stored as FAILED; a later producer retry may atomically reclaim
- * only that state. SENT and in-flight PENDING rows can never be reclaimed.
- */
-export async function claimDiscordDelivery(
-  store: DeliveryClaimStore,
+export function claimDiscordDelivery(
+  store: DeliveryClaimStore<DiscordTrigger>,
   input: {
     eventId: string;
     integrationId: string;
@@ -69,30 +41,10 @@ export async function claimDiscordDelivery(
     claimedAt?: Date;
   }
 ): Promise<DiscordDeliveryClaim> {
-  const claimedAt = input.claimedAt ?? new Date();
-  try {
-    const delivery = await store.create({ ...input, claimedAt });
-    return { claimed: true, deliveryId: delivery.id, retry: false };
-  } catch (error) {
-    if (!isUniqueConstraintError(error)) throw error;
-  }
-
-  const reclaimed = await store.reclaimFailed({
-    eventId: input.eventId,
-    idempotencyKey: input.idempotencyKey,
-    claimedAt,
-  });
-  if (reclaimed !== 1) return { claimed: false, duplicate: true };
-
-  const deliveryId = await store.findId({
-    eventId: input.eventId,
-    idempotencyKey: input.idempotencyKey,
-  });
-  if (!deliveryId) throw new Error('Reclaimed Discord delivery was not found');
-  return { claimed: true, deliveryId, retry: true };
+  return claimNotificationDelivery(store, input, 'Reclaimed Discord delivery was not found');
 }
 
-const prismaClaimStore: DeliveryClaimStore = {
+const prismaClaimStore: DeliveryClaimStore<DiscordTrigger> = {
   async create(input) {
     return prisma.discordDelivery.create({
       data: {
@@ -186,28 +138,26 @@ export async function deliverDiscordEvent(
         SECRET_AAD.DISCORD_WEBHOOK_URL
       );
     } catch {
-      return {
-        success: false,
-        error: 'Stored Discord webhook could not be decrypted',
-      };
+      const error = 'Stored Discord webhook could not be decrypted';
+      await settleNotificationDelivery(prisma.discordDelivery, claim.deliveryId, {
+        status: 'FAILED', error,
+      });
+      return { success: false, error };
     }
 
+    const canSend = Boolean(webhookUrl && normalizeDiscordWebhookUrl(webhookUrl));
     const result = await sendDiscordMessage({
       webhookUrl,
       message: input.message,
     });
-    const status = result.success ? 'SENT' : 'FAILED';
-    const error = result.success
-      ? null
-      : (result.error ?? 'Discord delivery failed').slice(0, 200);
-    await prisma.discordDelivery.updateMany({
-      where: { id: claim.deliveryId, status: 'PENDING' },
-      data: {
-        status,
-        sentAt: result.success ? new Date() : null,
-        lastError: error,
-      },
-    });
+    // A request without a response may already have reached the provider.
+    // Keep its claim PENDING so producer replay cannot send it again.
+    if (canSend && !result.success && result.status === undefined) return result;
+    await settleNotificationDelivery(prisma.discordDelivery, claim.deliveryId,
+      result.success
+        ? { status: 'SENT' }
+        : { status: 'FAILED', error: result.error ?? 'Discord delivery failed' }
+    );
     return result;
   } catch {
     // The domain mutation has already committed before this helper is called.
