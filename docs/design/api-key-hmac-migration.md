@@ -15,8 +15,8 @@ No secret value, environment file, production data, or hosted service was inspec
 | D1: storage | Retain bcrypt; add an independently indexed HMAC representation with an explicit secret id | Schema owner selects columns versus related lookup records, constraints, and additive migration review. No schema is selected here. |
 | D2: secret source | Purpose-specific server material with immutable ids and a bounded verification ring; do not reuse provider/encryption/erasure secrets | Owner identifies the configuration source, responsible custodian, entropy/encoding validation, isolation, provisioning, and rotation/retention policy. No new variable name or value is proposed. |
 | D3: rotation | One writing id plus one previous verifying id initially; retain older material until covered keys migrate, expire, or are deliberately revoked | Owner approves ring bound, exact retirement window, treatment of nonexpiring keys, emergency revocation and restoration procedure. |
-| D4: rollback | Keep bcrypt for every issued key throughout the compatibility phase, including new keys | Owner approves compatibility duration and minimum rollback build; HMAC-only issuance is a later explicit gate. |
-| D5: usage metadata | Best-effort post-response write, with a database-enforced rolling 60-second throttle | Owner accepts crash-loss and approximate usage timestamps described below. This is not an audit trail. |
+| D4: rollback | Keep bcrypt for every issued key throughout the compatibility phase, including new keys | Owner approves legacy-only acceptance cutoff and issuance rule, compatibility duration, and minimum rollback build. Unlimited legacy acceptance leaves the DB-writer bypass open; HMAC-only issuance is a later explicit gate. |
+| D5: usage metadata | Best-effort post-response write, with a database-enforced rolling 60-second throttle | Owner must accept or reject crash-loss, unbounded staleness, and actively used connectors being marked unused and exposed to organizer revocation. The optional monotonic coalescing rule below is part of this held proposal, not an approved timestamp policy. |
 | D6: rollout | Separate reviewed schema, secret provisioning, and implementation work after design approval | Tier C domain review, red-first tests, local integration evidence and owner release authorization; D1 does not authorize them. |
 
 These questions block implementation of issue acceptance items 1–2, **not completion
@@ -84,11 +84,19 @@ Issue #414 AC1 binds this design to keyed HMAC. Because tokens contain 192 rando
 bits, unkeyed SHA-256 would also provide indexed lookup and resistance to a
 read-only database disclosure, without secret custody, rotation, retirement, or
 key-ring availability costs. HMAC additionally prevents an actor with database
-write access but without server material from planting a digest for a token that
-actor chose. AC1 deliberately selects that DB-writer-forgery resistance despite
-the added custody and outage surface. The keyed choice is settled; who holds the
-material, its source, retention window, and rollback window remain owner-held D2,
-D3, and D4 decisions.
+write access but without server material from computing a valid HMAC for a token
+that actor chose. **That property is bounded to HMAC verification, not the whole
+verifier while legacy-only rows remain accepted.** A DB writer can insert a chosen
+bcrypt credential or erase a row's HMAC representation and replace its bcrypt hash
+and prefix, then authenticate through legacy fallback. With unlimited legacy
+acceptance this bypass persists indefinitely. HMAC also does not bind mutable
+scope/role fields. AC1 selects keyed HMAC, but does not establish whole-verifier
+DB-writer protection during compatibility. D4 must explicitly settle the legacy
+acceptance cutoff and allowed issuance modes; D2/D3/D4 retain custody, retention,
+and rollback decisions. A row-created-at cutoff alone is not a defense against a
+writer who can also change that timestamp. Ending legacy acceptance (or a separately
+approved boundary the DB writer cannot forge) is required before claiming that
+stronger credential-planting protection. No cutoff or new policy is chosen here.
 
 1. Parse exactly as today. Capture auth time once. Compute a digest for each
    allowed verifying id exactly once and retain it for candidate comparison
@@ -101,11 +109,15 @@ D3, and D4 decisions.
    Do not recompute the HMAC. Database equality is candidate selection, **not** the
    verification contract. A malformed stored digest, mismatch, or stored unknown
    or retired id denies that row only as an invalid credential, never tries its
-   retained bcrypt hash, and consumes one existing `api:key-fail` attempt just like
-   another syntactically valid unmatched token. A key-ring/configuration fault
-   (missing or invalid required material, malformed ring, or duplicate configured
-   ids) instead makes the verifier unhealthy and fails closed through the existing
-   generic service error; it is not charged as an invalid credential.
+   retained bcrypt hash. An ordinary digest mismatch in a colliding prefix bucket
+   is a skip, not a failed request. Charge the existing `api:key-fail` budget **once
+   per request only if no candidate authenticates**, after exhausting eligible
+   candidates; never per row, on eventual success, or on a matching key's scope
+   denial. A key-ring/configuration fault (missing or invalid required material,
+   malformed ring, or duplicate configured ids) instead makes the verifier unhealthy.
+   It throws the fixed service error specified below, without a failure-budget
+   charge. Validate the entire required ring before any candidate authentication:
+   even a valid legacy-only bcrypt key fails closed while the ring is unhealthy.
 3. If no HMAC candidate matched and the ring is healthy, query the existing prefix
    bucket, retaining active/expiry checks and all colliding candidates. A concurrent
    request may have migrated a row between these two reads: apply the canonical
@@ -141,12 +153,53 @@ D3, and D4 decisions.
    on all instances must understand both ids before the writing id changes.
    Alternative A replaces the expected old id/digest atomically; B installs the
    current representation under parent/id uniqueness and retains allowed previous
-   rows until their retirement window closes.
+   rows until their retirement window closes. For A, every HMAC-aware reader,
+   including a rollback reader, must retain valid material for every id on a
+   still-accepted row. Reverting the writing id does not undo replacements; retained
+   bcrypt cannot rescue an unknown-id row in a dual reader. See the rollback invariant
+   below; A/B and the retention duration remain owner-held.
 7. Both ordinary and OAuth issuers (and the CLI) must initially persist bcrypt
    **and** HMAC atomically. No half-written new key may be returned. In a declared
    legacy-only rollout/rollback mode, issuance remains bcrypt-only; a missing
    required HMAC configuration in dual mode fails issuance, never silently changes
    its mode. Ordinary and OAuth scope/TTL behavior remains exactly as observed.
+
+### Verifier-unhealthy caller contract (proposed, not implemented)
+
+The verifier **throws** `appError("ERR_API_004")` with the registry's fixed
+`"Internal server error"` message, no cause, raw configuration, or database text.
+It does not return a `NextResponse`. This deliberately uses existing catch paths:
+no ring error is misclassified as invalid credentials, a syntax/domain error, or a
+storage exception. Actual storage exceptions retain their current propagation.
+All entries below are HTTP **500**, with no authentication-failure limiter charge
+or retry/rate-limit headers added by this fault. The REST envelope is exactly
+`{success: false, data: null, meta: null, error: <message>}`:
+
+| Caller under `/api/v1` | Fixed REST `error` message |
+|---|---|
+| GET /events | Failed to fetch events |
+| POST /events | Failed to create event |
+| GET /events/[slug] | Failed to fetch event |
+| PATCH /events/[slug] | Failed to update event |
+| GET /events/[slug]/rooms | Failed to fetch rooms |
+| POST /events/[slug]/rooms | Failed to create room |
+| GET /events/[slug]/faq | Failed to fetch FAQ items |
+| POST /events/[slug]/faq | Failed to create FAQ item |
+| GET /events/[slug]/registrations | Failed to fetch registrations |
+| POST /events/[slug]/registrations | Failed to create registration |
+| GET /events/[slug]/scholarships | Failed to fetch scholarship applications |
+| POST /events/[slug]/scholarships | Failed to create scholarship application |
+| GET /events/[slug]/stats | Failed to fetch event stats |
+
+Check-in POST/GET instead return exactly
+`{success: false, message: "Internal server error"}` at 500. A ring fault thrown
+on check-in's API-key branch cannot fall through to its session alternative.
+MCP POST/GET catch the thrown fault and use `errorResponseFromUnknown`, returning
+exactly `{error: "Internal server error", code: "ERR_API_004"}` at 500. This is
+**not** a JSON-RPC envelope: `resolveMcpAuth` rewrites returned auth responses,
+not thrown errors. Non-API-key Clerk/session paths remain outside this verifier.
+The unhealthy ring blocks all API-key authentication, including legacy-only keys;
+a stored unknown/retired id instead skips only that row without bcrypt fallback.
 
 A migration never writes scopes, role, event, expiry, creator or active status.
 Bearer replay remains possible until expiry/revocation, as today; this is not a
@@ -213,7 +266,7 @@ must choose retain-until-migrated versus deliberate revoke/reissue and the exact
 window. Old material cannot derive a new digest without the plaintext token.
 
 Unknown/missing required id, invalid material, or duplicate ids makes dual mode
-unhealthy: fail closed with an existing generic service-error contract, no public
+unhealthy: throw the fixed verifier-unhealthy error above, no public
 fallback, no opportunistic downgrade. Existing legacy-only operation can remain in
 its deliberately selected phase before enabling HMAC. Rollback must explicitly
 select a compatible build/mode; it is never triggered by a malicious token or
@@ -224,17 +277,22 @@ restoring compromised material is not a safe rollback.
 In that configuration paragraph, an unknown or missing **required configured** id
 means a malformed declared ring, not a value found on one stored row. A missing or
 invalid required material value, malformed ring, or duplicate configured id makes
-the verifier unhealthy and fails closed through the existing generic service error,
-without bcrypt fallback or an `api:key-fail` charge. In contrast, a stored row
+the verifier unhealthy and throws the fixed verifier-unhealthy error above,
+including for legacy-only keys, without bcrypt fallback or an `api:key-fail` charge. In contrast, a stored row
 carrying an unknown or retired id is a row-local invalid credential: deny only that
-credential, never bcrypt-fallback, consume one existing `api:key-fail` attempt, and
-leave unrelated API keys and MCP requests unaffected.
+candidate, never bcrypt-fallback, and leave unrelated valid API keys usable. Only
+if no candidate authenticates does the request consume one `api:key-fail` attempt.
 
 ## `lastUsedAt`: post-response, at most once per rolling minute
 
-Reuse Next.js `after()` already used by [S21](#s21). The installed Next 16.5 guide at
-`node_modules/next/dist/docs/app/api-reference/functions/after.md` states it is
-best-effort, in-process, bounded by request max duration, and not retried on shutdown.
+Reuse Next.js `after()` already used by [S21](#s21). The public
+[`after` reference](https://nextjs.org/docs/app/api-reference/functions/after)
+describes work after the response and the platform's default/configured maximum
+route duration. Use that public reference rather than an installation-local docs
+path, which varies across Next 16 distributions.
+Treat callbacks as best-effort in-process work: this proposal supplies no durable
+queue or retry on process termination. Loss assumptions below are requirements
+for D5 approval, not a delivery guarantee from the framework.
 Schedule immediately after the existing required-scope success point; downstream
 MCP connector/tool denial still counts as usage, as it does now.
 
@@ -260,17 +318,25 @@ least 60 seconds apart under arbitrarily stalled transactions, this scheme canno
 promise that and requires a different approved design. No new storage is needed
 for the proposed timestamp-advance contract.
 
-An optional bounded per-process map coalesces in-flight callbacks by row id and
-suppresses schedules only until the UPDATE's returned persisted UTC timestamp plus
-60 seconds. Callback completion time and the application clock must not establish
-or extend that deadline. A database no-op must
-not start or extend suppression: clear its pending entry in `finally`, so a later
-use can schedule immediately and an eligible use at the persisted timestamp's next
-60-second boundary is not hidden. This map is an optimization only: eviction,
-multiple processes and process restarts must not weaken the database predicate.
-Clear failed pending entries in `finally`, too; bound map size and age; a failed
-callback can retry on a later request without tight retries. Do not perform an extra
-durable limiter write per authentication just to avoid this write.
+An optional bounded per-process map coalesces in-flight callbacks by row id.
+For a successful committed UPDATE returning a persisted UTC timestamp, record
+monotonic `t0` immediately before submitting the UPDATE and `t1` when its committed
+result arrives. Suppress new schedules for at most
+`max(0, 60_000 - (t1 - t0))` milliseconds from `t1` (equivalently, only until
+`t0 + 60_000`). This subtracts the entire query/lock/commit delivery duration;
+it may retry early, and the database predicate remains authoritative. Never
+compare the returned DB timestamp to `Date.now()` or convert it into a local
+wall-clock deadline. The returned value confirms a write, not a local clock epoch.
+A result arriving 60 seconds or more after submission adds no suppression.
+This conservative monotonic rule is a D5 proposal, not an approved policy.
+A database no-op or failure must not start or extend suppression: clear the pending
+entry in `finally`, so later use can schedule immediately. Bound pending entry
+lifetime and map size; eviction, processes and restarts cannot weaken the database
+predicate. The same monotonic clock measures start, completion and later checks;
+wall-clock skew/steps cannot extend suppression. No extra durable limiter write
+per authentication is proposed. Database-clock jumps and callback delays can still
+make wall-clock usage approximate; D5 must accept that consequence or request a
+different design. The timestamp-advance contract is not a physical-commit interval.
 
 Proposed accepted loss: under healthy scheduling, usage resolution is about one
 minute plus callback delay. A process crash/shutdown/max-duration timeout may lose
@@ -279,8 +345,14 @@ use **permanently**. Repeated failure can leave arbitrarily stale usage; there i
 no guaranteed one-minute crash-loss bound. Restarts rebuild empty maps; next use
 retries against persisted time. Graceful shutdown relies on `after` lifetime support,
 not a custom timer or blocking flush. Database failures never fail authentication.
-D5 approval must acknowledge that usage is approximate; the unused-connector UI
-currently consumes this field [S07](#s07), so later implementation updates its guide.
+D5 approval must name both consumers: `listApiKeys` returns `lastUsedAt` for the
+key list [S01](#s01), and `isUnusedConnection` uses `lastUsedAt ?? createdAt` for
+the unused-connector flag [S07](#s07). Repeated callback failure can therefore mark
+an actively used connector unused and expose it to revocation by an organizer
+acting on that flag. Stale list timestamps can also mislead usage decisions.
+This exact consequence remains owner-held under D5; a later implementation must
+update the guide. Restoring synchronous writes only repairs timestamps on future
+use; it cannot recover lost observations or undo an organizer's revocation.
 
 Emit aggregate counts for scheduled/coalesced/written/no-op/dropped/failed, plus
 callback-duration and authentication-path histograms. Use fixed operation/outcome
@@ -295,9 +367,9 @@ to logger/Sentry. These counters describe usage loss without changing auth budge
 | DB-only disclosure | Random 192-bit tokens remain impractical to guess; HMAC adds server-material separation. Prefix leaks 32 token bits today. Keeping bcrypt for rollback retains its existing offline verifier exposure. |
 | Timing probes | Fixed-format digest verification uses canonical constant-time compare; no JavaScript digest equality as final verifier. Whole-request latency is not constant: misses, DB work, bcrypt fallback and migration differ. Do not claim otherwise. |
 | Prefix collision / CPU exhaustion | Legacy fallback must handle every matching candidate. Current failure budget runs after bcrypt; preserve it, document residual cost rather than altering policy here. |
-| DB tampering or root compromise | HMAC is not a signature over scope/role fields. A DB writer can change authorization data; server compromise can capture live tokens. This migration does not solve those threats. |
+| DB tampering or root compromise | HMAC is not a signature over scope/role fields. A DB writer can change authorization data and, while legacy-only acceptance remains enabled, plant a chosen bcrypt key or erase HMAC fields to downgrade a row. HMAC-only verification prevents computing a chosen-token digest without material, not these compatibility attacks. Server compromise can capture live tokens. This migration does not solve those threats. |
 | Races / replay | No cached active decisions, no resurrecting upsert, unchanged replay and revocation snapshot semantics, atomic migration and usage predicates. |
-| Secret loss / downgrade | Explicit compatibility mode, retain bcrypt and verification ids, fail closed in dual mode; no silent fallback for malformed HMAC records. |
+| Secret loss / downgrade | Explicit compatibility mode, retain bcrypt and verification ids, fail closed in dual mode; no silent fallback for malformed HMAC records. Erasing the representation entirely still reaches legacy fallback; D4 must settle the acceptance cutoff/issuance rule before a whole-verifier DB-writer claim is possible. |
 | Telemetry leakage | Only fixed labels and aggregate measurements; no raw errors, hashes or identifiers. |
 
 ## Staged delivery and rollback
@@ -319,10 +391,22 @@ to logger/Sentry. These counters describe usage loss without changing auth budge
    must prevent a late old-representation commit. HMAC-only issuance/removal of
    bcrypt is a separately reviewed policy/schema step, not part of the first transition.
 
-Rollback before retirement: disable migration/dual issuance through the approved
-rollout mechanism, return to the bcrypt-compatible build, leave additive storage
-intact and keep every bcrypt hash and old secret id. Reverting to the current code
-also restores its synchronous usage writes; that cost/failure behavior is known.
+Rollback invariant for A: every HMAC-aware reader must retain valid material for
+**every id referenced by any still-accepted row**, including ids introduced after
+the rollback build. Reverting the writing id alone does not restore an overwritten
+old digest. Fence/drain new-id writers and prove zero remaining accepted rows for
+that id before removing its material; otherwise a dual-reader rollback strands
+those keys and must be rejected as incompatible. Retention lasts through both
+coverage and the owner-approved rollback window, whichever ends later. Nonexpiring
+or unused keys can require indefinite retention unless deliberately revoked/reissued.
+D1/D2/D3/D4 still hold A/B, material custody, retention duration and rollback window.
+B needs its own coverage proof; this invariant does not select A or B.
+
+Rollback to the original bcrypt-only reader is a distinct compatibility path:
+disable migration/dual issuance through the approved rollout mechanism, leave
+additive storage intact and keep every bcrypt hash and required secret id for a
+subsequent dual-reader rollout. It restores legacy downgrade exposure too.
+Reverting to the current code also restores its synchronous usage writes; that cost/failure behavior is known.
 Rollback after HMAC-only issuance cannot use today's reader: it requires a retained
 dual reader and matching material, or explicit revoke/reissue. Never drop storage,
 rewrite bcrypt, or “recover” tokens from digests. Provisioning, switches and deadlines
@@ -346,19 +430,19 @@ their behavior remains unchanged before D5 approval.
 
 | Acceptance | Required failing evidence before implementation | Expected test scope |
 |---|---|---|
-| Candidate selection / issuance | Prefix collisions still authenticate; all three issuers produce atomic dual records; HMAC lookup uses allowed id/digest and retains scopes/TTL/token format | Existing api-auth and MCP OAuth unit suites; new api-key lifecycle unit suite |
+| Candidate selection / issuance | Put migrated mismatches and unknown/retired-id rows before a valid legacy candidate in one prefix bucket: authenticate with zero failure-budget calls, including more than 20 repetitions. With no authenticating candidate, assert exactly one charge regardless of bucket size; scope denial charges zero. Under a healthy ring, all three issuers produce atomic dual records; HMAC lookup uses allowed id/digest and retains scopes/TTL/token format | Existing api-auth and MCP OAuth unit suites; new api-key lifecycle unit suite |
 | Constant-time contract | Exactly one HMAC computed per allowed ring id and retained through lookup; canonical lowercase-hex storage checks precede `timingSafeCompare(stored, computed)`; same/wrong byte at first/middle/last and invalid length/encoding reject without throw. Spy on primitive/helper contract, **no timing threshold assertion** | HMAC signing helper tests; proposed API-key hash unit suite |
 | Wrong token / inactive / expiry | Wrong token, colliding prefix, revoked key and expiry equal to now deny; failed attempts consume exactly current budget; no migration/usage on failures | Existing api-auth tests, rate-limit suites, local auth integration |
 | Authorization parity | Scope denial remains 403 and does not consume failure budget; event/role/connector restrictions and JSON-RPC/REST errors/headers unchanged; success MCP limiter still fail-open | Existing mcp-auth-resolver, mcp-key-scope, mcp-route-rate-limit, mcp-www-authenticate suites and v1 callers |
 | Legacy migration | Valid legacy authentication produces HMAC only after comparison and required scope; retains bcrypt. Wrong/scope-denied token never migrates | API-key hash/auth unit and integration suites |
 | Concurrent first use | Barrier-synchronized two valid auths, same row; exactly one representation, both valid. Force migration between HMAC miss and prefix read: neither request falsely denies. Include revoke/delete during CAS, unique conflict with another row, and rotation versus migration; no resurrection or authorization-field changes | Proposed local API-key migration integration suite with actual constraints/transactions |
 | Migration failure | Timeout, DB rejection, CAS zero and unique conflict preserve independently valid auth; future call retries; no plaintext queued/logged | Auth unit and migration integration suites |
-| Rotation / fail closed | Current and previous ids verify; successful old-id use migrates; missing/invalid required material, malformed ring, and duplicate configured ids make the verifier unhealthy and return the existing generic service error without bcrypt or `api:key-fail`. Separately, a stored unknown/retired id denies only that row as invalid, performs no bcrypt fallback, consumes exactly one `api:key-fail` attempt, and leaves another valid key usable. Failed rotation write leaves old verification usable. Barrier-synchronize a previous-representation CAS paused before commit: after the write fence/drain completes, it cannot commit; the final aggregate coverage check runs after the drain, and retirement occurs only on zero coverage. Rollback cannot re-enable that writer across the fence without first restoring compatible material/readers under the approved procedure | Hash/auth unit and migration integration suites |
-| Usage throttle | Many callbacks/processes, minute-boundary calls 1 ms apart, null value, 59,999/60,000 ms boundaries, restarts, map eviction and DB lock wait: timestamp advances at least 60,000 ms apart. With PostgreSQL session `TimeZone` set non-UTC, assert the `TIMESTAMP(3)` value is stored/read as UTC and the 60-second predicate uses that same UTC basis across an old application-clock row. Force a database no-op immediately before the persisted timestamp's eligibility boundary, then prove it adds no suppression and the first eligible later use schedules a write. Add callback-latency and skewed-application-clock cases proving successful suppression expires at returned persisted UTC timestamp plus 60 seconds, not callback completion or application time | Proposed usage unit and actual PostgreSQL usage integration suites |
+| Rotation / fail closed | Current and previous ids verify; successful old-id use migrates; missing/invalid required material, malformed ring, and duplicate configured ids make the verifier unhealthy and throw the fixed `ERR_API_004` error without bcrypt or `api:key-fail`, even for a valid legacy-only key. Assert all REST messages/envelopes, check-in POST/GET and MCP POST/GET exactly as specified above. Separately, a stored unknown/retired id skips only that row without bcrypt fallback; charge exactly once only when no candidate authenticates, and leave another valid key usable. Failed rotation write leaves old verification usable. Barrier-synchronize a previous-representation CAS paused before commit: after the write fence/drain completes, it cannot commit; the final aggregate coverage check runs after the drain, and retirement occurs only on zero coverage. Rollback cannot re-enable that writer across the fence without first restoring compatible material/readers under the approved procedure | Hash/auth unit and migration integration suites |
+| Usage throttle | Many callbacks/processes, minute-boundary calls 1 ms apart, null value, 59,999/60,000 ms boundaries, restarts, map eviction and DB lock wait: timestamp advances at least 60,000 ms apart. With PostgreSQL session `TimeZone` set non-UTC, assert the `TIMESTAMP(3)` value is stored/read as UTC and the 60-second predicate uses that same UTC basis across an old application-clock row. Force a database no-op immediately before the persisted timestamp's eligibility boundary, then prove it adds no suppression and the first eligible later use schedules a write. Inject monotonic and wall clocks separately: ±5-minute wall skew and forward/backward wall-clock steps leave suppression unchanged. For UPDATE round trips of 0, 15, and 65 seconds, assert at most 60, 45, and 0 seconds of suppression after the committed result, expiring at monotonic submission + 60 seconds. Delayed callback start does not backdate the DB write; no-op/failure adds zero suppression. Do not compare DB timestamps to application wall time | Proposed usage unit and actual PostgreSQL usage integration suites |
 | Response independence | Deferred callback promise never resolves, write rejects, scheduler throws: auth resolves first with same identity; assertions inspect response before releasing callback; downstream MCP denial keeps scheduling point | Usage unit and MCP route suites with injected scheduler |
-| Loss / telemetry | Drop callbacks on simulated crash/shutdown; next use recovers, no false guarantee of finite crash loss. Capture all telemetry and assert only allowed fixed labels, no fixture secrets/identifiers | Usage unit suite |
-| Rollback | Dual-issued and migrated tokens authenticate under original bcrypt reader; active/expiry/scope remain effective; new HMAC-only record rejects old-reader rollout prerequisite | Local compatibility integration and auth unit suites |
-| Latency | Run harness below before/after; report distributions and sample counts without wall-clock test thresholds; later include storage/migration/callback and concurrent load costs separately | D1 benchmark and later authorized integration benchmark |
+| Loss / telemetry | Drop callbacks on simulated crash/shutdown and repeated failures; show stale `listApiKeys` output and `isUnusedConnection` flagging an actively used connector unused. Document resulting organizer revocation risk; next use recovers only if still active, and rollback cannot restore lost observations or revoked access. No false guarantee of finite crash loss. Capture all telemetry and assert only allowed fixed labels, no fixture secrets/identifiers | Usage unit suite |
+| Rollback | Dual-issued and migrated tokens authenticate under original bcrypt reader; active/expiry/scope remain effective; new HMAC-only record rejects old-reader rollout prerequisite. For A, migrate one key and issue another under a new id, revert only the writer, then run a dual reader: both authenticate with retained new-id material; a reader lacking it denies with no bcrypt and fails the rollback prerequisite. Fence/drain before zero-coverage removal, and prove no late writer restores that id. Test the owner-selected legacy cutoff/issuance rule when approved; demonstrate planted legacy credentials remain accepted before it, so compatibility is not claimed to prevent DB-writer forgery | Local compatibility integration and auth unit suites |
+| Latency | The standalone synthetic CPU sample below is not production verification. After implementation, separately measure actual authentication, storage/migration/callback and concurrent load costs with distributions/sample counts and no wall-clock test thresholds | Later authorized production-path integration benchmark; D1 supplies no such proof |
 
 Expected later implementation files: `src/lib/api-auth.ts`, `src/lib/api-keys.ts`,
 `src/lib/mcp-oauth.ts`, `scripts/mint-mcp-key.mjs`; a proposed API-key helper directory
@@ -366,7 +450,7 @@ under src/lib for hashing/storage/usage (names finalized after approval); tests 
 tests/unit and tests/integration; selected schema/migration in its own reviewed PR;
 matching API/MCP user guide for approximate last use. Existing mcp-auth, ACL and
 rate-limit modules should need parity tests, not policy changes. D1 changes only
-this document, its index link and the benchmark test.
+this document, its index link and the standalone benchmark artifact.
 
 Proposed new test filenames (not yet present or authorized for implementation):
 
@@ -378,51 +462,40 @@ tests/integration/api-key-migration.integration.ts
 tests/integration/api-key-usage.integration.ts
 ```
 
-## Reproducible local evidence
+## Reproducible synthetic CPU sample (not production verification)
 
-Ordinary PR/full-suite command (one untimed bcrypt sanity comparison; timed loops
-are skipped):
-
-```sh
-npx vitest run --maxWorkers=2 --silent=false --disableConsoleIntercept tests/unit/api-auth-design-benchmark.test.ts
-```
-
-Explicit local benchmark opt-in (no configuration, network, or database needed):
+The standalone [benchmark](../../tests/load/api-auth-design-benchmark.ts) is outside
+the required unit suite. Its default mode checks only the benchmark's fixture and
+sketch wiring, without timed loops:
 
 ```sh
-RUN_API_AUTH_DESIGN_BENCHMARK=1 npx vitest run --maxWorkers=2 --silent=false --disableConsoleIntercept tests/unit/api-auth-design-benchmark.test.ts
+node --import tsx tests/load/api-auth-design-benchmark.ts
 ```
 
-On Node v22.23.5, 2026-12-10, the isolated run reported:
+Opt in to real timed bcrypt cost-10 comparisons and HMAC computation/comparison:
 
-| Path | Samples after 3 warmups per case | Observed p50 |
-|---|---:|---:|
-| Current `validateApiKey`, one matching bcrypt candidate | 31 | 78.413195 ms |
-| Current `validateApiKey`, four colliding candidates, match last | 31 | 301.911484 ms |
-| Test-only HMAC lookup + canonical verification | 1001 | 0.011406 ms |
+```sh
+RUN_API_AUTH_DESIGN_BENCHMARK=1 node --import tsx tests/load/api-auth-design-benchmark.ts
+```
 
-The committed [benchmark](../../tests/unit/api-auth-design-benchmark.test.ts) imports
-real `validateApiKey`, real bcrypt cost 10 and the canonical HMAC computation and
-constant-time comparison helpers. The ordinary suite keeps one untimed bcrypt
-authentication plus positive and found-candidate-negative HMAC sanity assertions;
-only the explicit environment opt-in runs the warmups and timed sample loops.
-Only Prisma lookup/update are mocked. Requests and row hashes are prepared before
-timing; the baseline includes auth parsing, real compares, scope check and awaited
-mock usage write. Fixtures are deterministic token strings, fixed public bcrypt
-salt, three distinct colliding-prefix rows, and public HMAC material constructed in the test. No production data or secret
-is consumed or printed. Each sample asserts success; wrong-token checks are untimed.
-p50 is the sorted middle sample. There is no timing pass/fail budget;
-the runner's timeout is only a hung-test guard.
+Neither mode calls `validateApiKey`, a database, a route, or a future HMAC verifier.
+The bcrypt cases measure sequential primitive comparisons (one candidate and four
+colliding-prefix candidates with the match last). The HMAC sketch uses the real
+`computeSignature` and `timingSafeCompare` helpers, an asynchronous in-memory map,
+and an explicit 64-character lowercase-hex boundary. Its forced found-candidate
+mismatch and malformed representations check the sketch only. They are **not**
+authentication regression coverage or evidence for the future acceptance map.
+Existing production authentication unit assertions remain in `api-auth.test.ts`.
 
-The HMAC sketch computes each presented token's lookup digest once, uses an async
-in-memory digest map, then constant-time compares the stored and computed digests.
-Its wrong-token record is deliberately indexed under the computed lookup digest but
-contains a different stored digest, so the negative exercises comparison rather
-than a map miss. It is
-strictly test-only and does not implement migration, schema choice or runtime auth.
-This is a CPU/unit comparison, **not** an end-to-end forecast or proof of hosted
-performance. DB indexing, network latency, rotation ring size, cold starts, contention,
-legacy collisions and migration writes remain to measure after authorization.
+Each timed case has 3 warmups, then 31 bcrypt or 1001 HMAC samples. Each sample
+asserts acceptance; p50 is the sorted middle sample. Public deterministic fixtures
+are prepared before timing; no configuration, network, database or secret values
+are loaded. Only aggregate durations/counts are printed. There is no latency
+pass/fail threshold. The previously reported `validateApiKey` mock timings are
+removed because the standalone primitive workload is different. Re-run the opt-in
+command to obtain the current machine's sample; do not infer application speedups.
+DB indexing, parsing, scope checks, usage writes, network latency, rotation ring
+size, cold starts, contention and migration remain unmeasured here.
 
 ## Pinned source evidence
 

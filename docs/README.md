@@ -69,9 +69,8 @@ that policy without duplicating live tracker state. `npm run status` prints a
 current report when authenticated GitHub access is available; it is not a
 committed status ledger.
 
-Design documents:
-
-- [API-key HMAC migration design (414-D1; implementation HOLD)](design/api-key-hmac-migration.md)
+Browse the [design documents directory](design/) for the complete set of design
+proposals, including the API-key HMAC migration (414-D1; implementation HOLD).
 
 ## Facts that are settled, so nothing should contradict them
 
