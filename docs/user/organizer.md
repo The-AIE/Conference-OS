@@ -354,7 +354,9 @@ capacities must be positive integers or unset,
 and soft capacity cannot exceed a set hard capacity. Changed rows and their
 audit entries commit together; unchanged retries do not create audit entries.
 Unchanged legacy text can be resubmitted without shortening it; newly edited text
-must fit the field limits. Blank optional text saves as unset, and blank or omitted
+must fit the field limits. A room capacity edit preserves an unchanged legacy name
+or notes, even when that text exceeds the current length limit.
+Blank optional text saves as unset, and blank or omitted
 organizer country defaults to USA. Agent updates preserve omitted fields.
 Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
 values excluded from audit diffs. Existing equipment arrays and objects survive

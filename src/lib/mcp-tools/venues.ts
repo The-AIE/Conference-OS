@@ -41,7 +41,12 @@ function readTool(name: 'list_venues' | 'list_rooms'): ToolDescriptor {
       if (!rooms && parsed.data.venueId !== undefined) throw new Error('VALIDATION: list_venues accepts eventId only.');
       const targetEventId = parsed.data.eventId ?? eventId;
       if (!targetEventId) throw new Error('VALIDATION: eventId is required.');
-      return rooms ? listEventRooms(targetEventId, parsed.data.venueId) : listEventVenues(targetEventId);
+      try {
+        return await (rooms ? listEventRooms(targetEventId, parsed.data.venueId) : listEventVenues(targetEventId));
+      } catch (error) {
+        if (error instanceof Error && ['Event not found.', 'Venue not found.'].includes(error.message)) throw error;
+        throw new Error('Failed to read venues.');
+      }
     },
   };
 }

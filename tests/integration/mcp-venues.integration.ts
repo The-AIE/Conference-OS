@@ -42,6 +42,22 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
     data(await call('update_room', { id, ...patch, confirm: true }));
     expect(await db.room.findUniqueOrThrow({ where: { id } })).toMatchObject({ capacity: null, softCapacity: 0, ...patch });
   });
+  it.each([['name', 201], ['notes', 2001]] as const)('organizer capacity edit preserves legacy room %s and audits only capacity', async (field, length) => {
+    const { db, room } = await fixture();
+    const legacy = 'x'.repeat(length);
+    const before = await db.room.update({ where: { id: room.id }, data: { [field]: legacy } });
+    expect(await organizer.updateRoom({ id: room.id, [field]: legacy, capacity: 30 })).toEqual({ success: true });
+    const saved = await db.room.findUniqueOrThrow({ where: { id: room.id } });
+    expect(saved).toEqual({ ...before, capacity: 30 });
+    const audits = await db.auditLog.findMany({ where: { entityId: room.id } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ action: 'UPDATE_ROOM', diff: { capacity: { before: 20, after: 30 } } });
+    expect(Object.keys(audits[0].diff as object)).toEqual(['capacity']);
+    expect(JSON.stringify(audits)).not.toContain(legacy);
+    expect(await organizer.updateRoom({ id: room.id, [field]: 'y'.repeat(length), capacity: 40 })).toEqual({ success: false, error: field === 'name' ? 'Name is invalid.' : 'Notes is invalid.' });
+    expect(await db.room.findUniqueOrThrow({ where: { id: room.id } })).toEqual(saved);
+    expect(await db.auditLog.count({ where: { entityId: room.id } })).toBe(1);
+  });
   it.each([{ capacity: 5 }, { softCapacity: 21 }, { capacity: 5, softCapacity: 6 }, { softCapacity: 0 }])('rejects invalid resulting capacity patch %j without writes', async patch => {
     const { db, room } = await fixture();
     const count = await db.auditLog.count();

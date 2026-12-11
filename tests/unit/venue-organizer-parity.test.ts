@@ -133,3 +133,26 @@ it('formats nested organizer fields safely and preserves the MCP machine contrac
   expect(organizerVenueError(unknown, 'Failed to create room')).toBe('A submitted field is invalid.');
   expect(organizerVenueError(new Error('private validation failure'), 'Failed to create room')).toBe('Failed to create room');
 });
+it.each([['name', 201], ['notes', 2001]] as const)('organizer preserves unchanged legacy room %s during a capacity edit', async (field, length) => {
+  const legacy = 'x'.repeat(length);
+  const stored = { id: 'r', venueId: 'v', name: 'Room', roomType: 'BREAKOUT', capacity: 20, softCapacity: 10, [field]: legacy };
+  mocks.room.findFirst.mockResolvedValue(stored);
+  mocks.room.update.mockImplementation(async ({ data }) => ({ ...stored, ...data }));
+  expect(await updateRoom({ id: 'r', [field]: legacy, capacity: 30 })).toEqual({ success: true });
+  expect(await mocks.room.update.mock.results[0].value).toMatchObject({ [field]: legacy, capacity: 30, softCapacity: 10 });
+  expect(mocks.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.room.findFirst.mock.invocationCallOrder[0]);
+  expect(mocks.auditLog.create).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({ action: 'UPDATE_ROOM', diff: { capacity: { before: 20, after: 30 } } }) });
+  expect(JSON.stringify(mocks.auditLog.create.mock.calls)).not.toContain(legacy);
+  vi.clearAllMocks();
+  expect(await updateRoom({ id: 'r', [field]: 'y'.repeat(length), capacity: 30 })).toEqual({ success: false, error: field === 'name' ? 'Name is invalid.' : 'Notes is invalid.' });
+  expect(mocks.room.update).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+  expect(await updateRoom({ id: 'r', [field]: legacy, capacity: 5 })).toEqual({ success: false, error: 'Soft capacity cannot exceed capacity' });
+  expect(mocks.room.update).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});
+it.each([
+  [{ name: '' }, 'Name, Capacity are invalid.'],
+  [{ notes: 'x'.repeat(2001) }, 'Capacity, Notes are invalid.'],
+] as const)('classifies mixed room validation failures safely: %j', async (patch, error) => {
+  expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'BREAKOUT', capacity: 0, ...patch })).toEqual({ success: false, error });
+  expect(mocks.room.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});

@@ -64,7 +64,7 @@ export function parseVenueInput<T>(schema: z.ZodType<T>, input: unknown): T {
   const paths = parsed.error.issues.flatMap(issue => issue.code === 'unrecognized_keys' ? issue.keys : [issue.path.join('.') || 'input']);
   // Do not reflect field values or arbitrary supplied property names into errors/logs.
   const fields = [...new Set(paths.map(path => /^[a-zA-Z][a-zA-Z0-9.]{0,199}$/.test(path) ? path : 'input'))];
-  if (paths.some(path => path === 'capacity' || path === 'softCapacity')) throw new VenueValidationError(fields, 'capacity', 'Capacity must be a positive whole number when set');
+  if (paths.every(path => path === 'capacity' || path === 'softCapacity')) throw new VenueValidationError(fields, 'capacity', 'Capacity must be a positive whole number when set');
   const requiredFields = new Set(['name', 'address', 'city', 'state', 'zip']);
   const onlyRequiredFailures = parsed.error.issues.every(issue => {
     const path = issue.path.join('.');

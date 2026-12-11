@@ -37,6 +37,34 @@ function noBusiness() {
   for (const model of [db.venue, db.room, db.event]) for (const method of [model.findMany, model.findFirst, model.findUnique]) expect(method).not.toHaveBeenCalled();
   expect(db.$transaction).not.toHaveBeenCalled(); expect(db.$queryRaw).not.toHaveBeenCalled();
 }
+it.each([
+  [{ name: '' }, 'VALIDATION: name, capacity: Invalid field'],
+  [{ notes: 'x'.repeat(2001) }, 'VALIDATION: capacity, notes: Invalid field'],
+] as const)('classifies mixed MCP room validation failures safely: %j', async (patch, message) => {
+  expect((await call('create_room', { ...creates.create_room, capacity: 0, ...patch, confirm: true })).error).toEqual({ code: -32000, message });
+  noBusiness();
+});
+it.each(['list_venues', 'list_rooms'])('%s hides unknown event read failures at the MCP boundary', async tool => {
+  db.event.findUnique.mockRejectedValue(new Error('Invalid prisma.event.findUnique() invocation: private-host'));
+  const response = await call(tool, {}, scoped);
+  expect(response.error).toEqual({ code: -32000, message: 'Failed to read venues.' });
+  expect(JSON.stringify(response)).not.toMatch(/prisma|private-host|invocation/);
+  expect(db.room.findMany).not.toHaveBeenCalled(); noWrites();
+});
+it('list_rooms hides unknown room read failures at the MCP boundary', async () => {
+  db.room.findMany.mockRejectedValue(new Error('Invalid prisma.room.findMany() invocation: private-host'));
+  const response = await call('list_rooms', {}, scoped);
+  expect(response.error).toEqual({ code: -32000, message: 'Failed to read venues.' });
+  expect(JSON.stringify(response)).not.toMatch(/prisma|private-host|invocation/); noWrites();
+});
+it.each(['list_venues', 'list_rooms'])('%s preserves typed authorization and scope denials before reads', async tool => {
+  for (const role of [null, 'speaker_admin'] as const) {
+    expect((await call(tool, {}, { ...scoped, role })).error).toEqual({ code: -32003, message: 'This tool requires the Event Administrator role or higher.' });
+    noBusiness();
+  }
+  expect((await call(tool, { eventId: 'event-b' }, scoped)).error).toEqual({ code: -32602, message: "eventId does not match this API key's event scope." });
+  noBusiness();
+});
 beforeEach(() => {
   vi.resetAllMocks();
   db.venue.findUnique.mockResolvedValue(Object.fromEntries(Object.entries(venue).filter(([key]) => key !== 'rooms'))); db.venue.findFirst.mockResolvedValue(venue); db.venue.findMany.mockResolvedValue([venue]);

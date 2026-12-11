@@ -117,6 +117,14 @@ function updateRoomRow({ id, venueId, ...patch }: z.infer<typeof roomUpdate>, ct
     if (!ctx.dryRun) await client.$queryRaw(Prisma.sql`SELECT "id" FROM "Room" WHERE "id" = ${id} FOR UPDATE`);
     const current = await client.room.findFirst({ where: { id, ...(venueId ? { venueId } : {}) }, select: ROOM_SELECT });
     if (!current) throw new Error('Room not found.');
+    if (ctx.wifi) {
+      // Organizer forms resubmit legacy text; compare against the locked row before validation.
+      const unchanged = Object.fromEntries(Object.entries(patch).filter(([key, value]) =>
+        ['name', 'floor', 'building', 'notes'].includes(key) && typeof value === 'string' && value === current[key as keyof typeof current]));
+      const changed = Object.fromEntries(Object.entries(patch).filter(([key]) => !Object.hasOwn(unchanged, key)));
+      const { id: _id, venueId: _venueId, ...validated } = parseVenueInput(roomUpdate, { id, venueId, ...changed });
+      patch = { ...unchanged, ...validated };
+    }
     const wouldBe = { ...current, ...patch };
     if (patch.capacity !== undefined || patch.softCapacity !== undefined) validateMergedRoom(wouldBe);
     return finish<RoomRow>(client, ctx, current, wouldBe, patch,
@@ -146,6 +154,6 @@ export async function createRoom(input: CreateRoomInput, actorId: string): Promi
   return { success: true, roomId: 'id' in saved ? saved.id : undefined };
 }
 export async function updateRoom(input: UpdateRoomInput, actorId: string): Promise<ActionResult> {
-  await updateRoomRow(parseVenueInput(roomUpdate, input), organizerContext(actorId, 'UPDATE_ROOM', 'room'));
+  await updateRoomRow({ ...input, ...parseVenueInput(roomUpdate.pick({ id: true, venueId: true }), { id: input.id, venueId: input.venueId }) }, organizerContext(actorId, 'UPDATE_ROOM', 'room'));
   return { success: true };
 }
