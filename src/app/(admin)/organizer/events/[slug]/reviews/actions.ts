@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
-import { moderateEventReview, revalidateFeedback } from '@/lib/feedback-moderation';
+import { committedFeedbackHighlight, moderateEventReview, revalidateFeedback } from '@/lib/feedback-moderation';
 
 const ALLOWED: ReviewStatus[] = [
   ReviewStatus.PENDING,
@@ -53,8 +54,10 @@ export async function setEventReviewStatus(
 
 export async function toggleEventReviewHighlight(
   reviewId: string,
-  eventSlug: string
+  eventSlug: string,
+  isHighlighted: boolean
 ) {
+  isHighlighted = z.boolean().parse(isHighlighted);
   await requireEventPermission('event:manage', { eventSlug });
 
   const existing = await prisma.eventReview.findFirst({
@@ -62,14 +65,12 @@ export async function toggleEventReviewHighlight(
       id: reviewId,
       event: { slug: eventSlug },
     },
-    select: { id: true, eventId: true, isHighlighted: true },
+    select: { eventId: true },
   });
   if (!existing) throw new Error('Conference review not found for this event');
 
-  const next = !existing.isHighlighted;
-  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { isHighlighted: next }, null, { kind: 'organizer' }));
-  revalidateFeedback(result);
-  return { success: true as const, isHighlighted: next };
+  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { isHighlighted }, null, { kind: 'organizer' }));
+  return committedFeedbackHighlight(result);
 }
 
 export async function deleteEventReview(reviewId: string, eventSlug: string) {

@@ -144,6 +144,18 @@ export function revalidateFeedback(result: {
 }) {
   for (const path of result.paths) revalidatePath(path);
 }
+// Call only after the transaction resolves: cache failure cannot uncommit the write.
+export function committedFeedbackHighlight(result: Result<State>) {
+  let warning: string | undefined;
+  try {
+    revalidateFeedback(result);
+  } catch {
+    // Preserve confirmed state while reporting the failed post-commit side effect.
+    warning = "Highlight saved, but pages could not refresh.";
+  }
+  return { committed: true as const, isHighlighted: result.row.isHighlighted, warning };
+}
+
 export function moderateSessionReview(
   db: FeedbackDb,
   eventId: string,

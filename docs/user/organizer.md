@@ -306,7 +306,7 @@ A tokenized report link grants access to the report without an organizer sign-in
 
 ## After the event
 
-On the event reviews page, status and highlight changes appear after a successful save. If the save fails or conflicts with another update, the page shows an error and keeps the previous local value.
+On the event reviews page, status and highlight changes appear after a confirmed save. Highlight controls in the site-wide reviews workspace also reflect the confirmed value. If page refresh fails after a highlight is saved, the control keeps the saved value and shows “Highlight saved, but pages could not refresh.” Repeating the same request preserves that value. If the write fails or conflicts with another update, the page shows an error and keeps the previous local value.
 
 The shared public feedback readers include approved session reviews only when the session and schedule are published. Completed-event pull quotes still require a reachable public speaker profile and a session within the event window. Public testimonial and pull-quote rows omit internal moderation, consent, and pagination timestamps; moderation readers retain those fields.
 

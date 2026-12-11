@@ -72,6 +72,7 @@ const STATUS_OPTIONS: Array<ReviewStatus | 'ALL'> = [
 ];
 
 type KindTab = 'testimonials' | 'conference';
+type Run = (fn: () => Promise<{ warning?: string; success?: true; committed?: true; isHighlighted?: boolean }>, ok: string, highlightKey?: string) => void;
 
 export function ReviewsAdminClient({
   rows,
@@ -81,13 +82,26 @@ export function ReviewsAdminClient({
 }: Props) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [highlights, setHighlights] = useState<Record<string, boolean>>({});
+  const [incoming, setIncoming] = useState({ rows, conferenceRows });
+  if (incoming.rows !== rows || incoming.conferenceRows !== conferenceRows) {
+    setIncoming({ rows, conferenceRows });
+    // Retain confirmed writes across stale refreshes; release overrides once acknowledged.
+    setHighlights(prev => {
+      const next = { ...prev };
+      for (const [kind, incoming] of [['testimonials', rows], ['conference', conferenceRows]] as const)
+        for (const row of incoming)
+          if (next[`${kind}:${row.id}`] === row.isHighlighted) delete next[`${kind}:${row.id}`];
+      return next;
+    });
+  }
   const [kind, setKind] = useState<KindTab>('conference');
   const [eventId, setEventId] = useState(initialFilters.eventId);
   const [status, setStatus] = useState(initialFilters.status || 'ALL');
   const [rating, setRating] = useState(initialFilters.rating || 'ALL');
 
   const filteredTestimonials = useMemo(() => {
-    return rows.filter((row) => {
+    return rows.map(row => ({ ...row, isHighlighted: highlights[`testimonials:${row.id}`] ?? row.isHighlighted })).filter((row) => {
       if (eventId && eventId !== 'ALL' && row.eventId !== eventId) return false;
       if (status && status !== 'ALL' && row.status !== status) return false;
       if (rating && rating !== 'ALL') {
@@ -96,10 +110,10 @@ export function ReviewsAdminClient({
       }
       return true;
     });
-  }, [rows, eventId, status, rating]);
+  }, [rows, highlights, eventId, status, rating]);
 
   const filteredConference = useMemo(() => {
-    return conferenceRows.filter((row) => {
+    return conferenceRows.map(row => ({ ...row, isHighlighted: highlights[`conference:${row.id}`] ?? row.isHighlighted })).filter((row) => {
       if (eventId && eventId !== 'ALL' && row.eventId !== eventId) return false;
       if (status && status !== 'ALL' && row.status !== status) return false;
       if (rating && rating !== 'ALL') {
@@ -108,7 +122,7 @@ export function ReviewsAdminClient({
       }
       return true;
     });
-  }, [conferenceRows, eventId, status, rating]);
+  }, [conferenceRows, highlights, eventId, status, rating]);
 
   const applyFilters = () => {
     const params = new URLSearchParams();
@@ -119,11 +133,15 @@ export function ReviewsAdminClient({
     router.push(qs ? `/organizer/reviews?${qs}` : '/organizer/reviews');
   };
 
-  const run = (fn: () => Promise<unknown>, ok: string) => {
+  const run: Run = (fn, ok, highlightKey) => {
     startTransition(async () => {
       try {
-        await fn();
-        toast.success(ok);
+        const result = await fn();
+        const { isHighlighted } = result;
+        if (highlightKey && result.committed && isHighlighted !== undefined)
+          setHighlights(prev => ({ ...prev, [highlightKey]: isHighlighted }));
+        if (result.warning) toast.error(result.warning);
+        else toast.success(ok);
         router.refresh();
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Action failed');
@@ -258,7 +276,7 @@ function TestimonialsTable({
 }: {
   rows: AdminTestimonialRow[];
   pending: boolean;
-  run: (fn: () => Promise<unknown>, ok: string) => void;
+  run: Run;
 }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-gray-700">
@@ -359,8 +377,9 @@ function TestimonialsTable({
                       disabled={pending}
                       onClick={() =>
                         run(
-                          () => toggleTestimonialHighlight(row.id),
-                          row.isHighlighted ? 'Unhighlighted' : 'Highlighted'
+                          () => toggleTestimonialHighlight(row.id, !row.isHighlighted),
+                          row.isHighlighted ? 'Unhighlighted' : 'Highlighted',
+                          `testimonials:${row.id}`
                         )
                       }
                       label={row.isHighlighted ? 'Unhighlight' : 'Highlight'}
@@ -398,7 +417,7 @@ function ConferenceTable({
 }: {
   rows: AdminConferenceReviewRow[];
   pending: boolean;
-  run: (fn: () => Promise<unknown>, ok: string) => void;
+  run: Run;
 }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-gray-700">
@@ -498,8 +517,9 @@ function ConferenceTable({
                       disabled={pending}
                       onClick={() =>
                         run(
-                          () => toggleConferenceReviewHighlight(row.id),
-                          row.isHighlighted ? 'Unhighlighted' : 'Highlighted'
+                          () => toggleConferenceReviewHighlight(row.id, !row.isHighlighted),
+                          row.isHighlighted ? 'Unhighlighted' : 'Highlighted',
+                          `conference:${row.id}`
                         )
                       }
                       label={row.isHighlighted ? 'Unhighlight' : 'Highlight'}

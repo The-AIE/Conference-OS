@@ -19,9 +19,9 @@ const actions = [
   { name: "event status", model: "eventReview", highlight: false, call: (id: string) => setEventReviewStatus(id, "REJECTED", "event-a") },
   { name: "conference status", model: "eventReview", highlight: false, call: (id: string) => setConferenceReviewStatus(id, "REJECTED") },
   { name: "testimonial status", model: "eventTestimonial", highlight: false, call: (id: string) => setTestimonialStatus(id, "REJECTED") },
-  { name: "event highlight", model: "eventReview", highlight: true, call: (id: string) => toggleEventReviewHighlight(id, "event-a") },
-  { name: "conference highlight", model: "eventReview", highlight: true, call: (id: string) => toggleConferenceReviewHighlight(id) },
-  { name: "testimonial highlight", model: "eventTestimonial", highlight: true, call: (id: string) => toggleTestimonialHighlight(id) },
+  { name: "event highlight", model: "eventReview", highlight: true, call: (id: string) => toggleEventReviewHighlight(id, "event-a", true) },
+  { name: "conference highlight", model: "eventReview", highlight: true, call: (id: string) => toggleConferenceReviewHighlight(id, true) },
+  { name: "testimonial highlight", model: "eventTestimonial", highlight: true, call: (id: string) => toggleTestimonialHighlight(id, true) },
 ] as const;
 it.each(actions)("$name rejects a competing commit at the no-change read before client success or invalidation", async ({ model, highlight, call }) => {
   const h = createFeedbackHarness();

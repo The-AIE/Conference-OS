@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
 import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
-import { moderateEventReview, moderateTestimonial, revalidateFeedback } from '@/lib/feedback-moderation';
+import { committedFeedbackHighlight, moderateEventReview, moderateTestimonial, revalidateFeedback } from '@/lib/feedback-moderation';
 import { assertClean } from '@/lib/moderation';
 import { clampRating, isReviewIconKey } from '@/lib/review-icons';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
@@ -36,17 +37,17 @@ export async function setTestimonialStatus(
   return { success: true as const };
 }
 
-export async function toggleTestimonialHighlight(testimonialId: string) {
+export async function toggleTestimonialHighlight(testimonialId: string, isHighlighted: boolean) {
+  isHighlighted = z.boolean().parse(isHighlighted);
   await requireSiteAdmin();
   const existing = await prisma.eventTestimonial.findUnique({
     where: { id: testimonialId },
-    select: { eventId: true, isHighlighted: true, event: { select: { slug: true } } },
+    select: { eventId: true },
   });
   if (!existing) throw new Error('Testimonial not found');
 
-  const result = await prisma.$transaction(tx => moderateTestimonial(tx, existing.eventId, testimonialId, { isHighlighted: !existing.isHighlighted }, null, { kind: 'organizer' }));
-  revalidateFeedback(result);
-  return { success: true as const, isHighlighted: !existing.isHighlighted };
+  const result = await prisma.$transaction(tx => moderateTestimonial(tx, existing.eventId, testimonialId, { isHighlighted }, null, { kind: 'organizer' }));
+  return committedFeedbackHighlight(result);
 }
 
 export async function deleteTestimonial(testimonialId: string) {
@@ -198,24 +199,17 @@ export async function setConferenceReviewStatus(
   return { success: true as const };
 }
 
-export async function toggleConferenceReviewHighlight(reviewId: string) {
+export async function toggleConferenceReviewHighlight(reviewId: string, isHighlighted: boolean) {
+  isHighlighted = z.boolean().parse(isHighlighted);
   await requireSiteAdmin();
   const existing = await prisma.eventReview.findUnique({
     where: { id: reviewId },
-    select: {
-      eventId: true,
-      isHighlighted: true,
-      event: { select: { slug: true } },
-    },
+    select: { eventId: true },
   });
   if (!existing) throw new Error('Conference review not found');
 
-  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { isHighlighted: !existing.isHighlighted }, null, { kind: 'organizer' }));
-  revalidateFeedback(result);
-  return {
-    success: true as const,
-    isHighlighted: !existing.isHighlighted,
-  };
+  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { isHighlighted }, null, { kind: 'organizer' }));
+  return committedFeedbackHighlight(result);
 }
 
 export async function deleteConferenceReview(reviewId: string) {
