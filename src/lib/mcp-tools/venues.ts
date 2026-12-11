@@ -33,10 +33,11 @@ function readTool(name: 'list_venues' | 'list_rooms'): ToolDescriptor {
     tier: 'event', write: false,
     def: makeDef(name, description, { type: 'object', properties: { eventId: text, ...(rooms ? { venueId: text } : {}) } }, description, 'event', false),
     handler: async (params, _ctx, eventId) => {
-      const parsed = (rooms ? selectors : selectors.omit({ venueId: true })).safeParse(params);
-      if (!parsed.success || (params.eventId !== undefined && params.venueId !== undefined)) throw new Error('VALIDATION: Supply eventId or venueId, not both.');
-      if (!eventId) throw new Error('VALIDATION: eventId is required.');
-      return rooms ? listEventRooms(eventId, params.venueId as string | undefined) : listEventVenues(eventId);
+      const parsed = selectors.safeParse(params);
+      if (!parsed.success || (!rooms && parsed.data.venueId !== undefined) || (parsed.data.eventId !== undefined && parsed.data.venueId !== undefined)) throw new Error('VALIDATION: Supply eventId or venueId, not both.');
+      const targetEventId = parsed.data.eventId ?? eventId;
+      if (!targetEventId) throw new Error('VALIDATION: eventId is required.');
+      return rooms ? listEventRooms(targetEventId, parsed.data.venueId) : listEventVenues(targetEventId);
     },
   };
 }

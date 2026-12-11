@@ -90,8 +90,19 @@ describe('venue MCP contract #172', () => {
   it('validates selectors before reads and hides foreign/unknown venues', async () => {
     expect((await call('list_rooms', { venueId: 'v' })).error?.code).toBe(-32602); noBusiness();
     expect((await call('list_rooms', { eventId: 'event-a', venueId: 'v' }, scoped)).error?.message).toContain('VALIDATION'); noBusiness();
+    for (const args of [{ eventId: ' ' }, { eventId: 1 }, { venueId: ' ' }, { venueId: 1 }]) {
+      expect((await call('list_rooms', args, args.eventId === undefined ? scoped : admin)).error?.message).toMatch(/VALIDATION|eventId is required/); noBusiness();
+    }
     for (const venueId of ['foreign', 'unknown']) expect((await call('list_rooms', { venueId }, scoped)).error).toEqual({ code: -32000, message: 'Venue not found.' });
     data(await call('list_rooms', { venueId: 'v' }, scoped));
+    expect(db.event.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: 'event-a' } }));
+    vi.clearAllMocks();
+    data(await call('list_venues', { eventId: '  event-a  ' }));
+    expect(db.event.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'event-a' } }));
+    vi.clearAllMocks();
+    data(await call('list_rooms', { venueId: '  v  ' }, scoped));
+    expect(db.event.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'event-a' } }));
+    expect(db.room.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { venueId: 'v' } }));
   });
   it.each(Object.keys(writes))('%s rejects all event principals before handler', async name => {
     for (const role of [null, 'speaker_admin', 'event_admin', 'cos_admin'] as const) {
