@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { appRoot, repositoryRoot, boundaryCause, createModuleGraph, moduleDependencies, within, displayPath } from './module-dependencies.mjs';
-
 const isLib = file => within(file, `${repositoryRoot}/src/lib`);
 const graph = createModuleGraph(undefined, { stop: isLib });
 const isApp = file => within(file, appRoot);

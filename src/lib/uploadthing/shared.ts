@@ -8,14 +8,10 @@ import { prisma } from '@/lib/db';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 export const f = createUploadthing();
 export const log = createLogger('uploadthing');
-
 /**
- * Check ProjectTaskAttachment ownership before deleting a rejected provider file, because another
- * callback may have committed an attachment for the same fileKey. Skip keys found in that table;
- * references from other tables and writes after this check are not protected. A replay rejected after
- * another route saves its URL can therefore delete that route's referenced provider file. Keep cleanup
- * failures from masking the rejection result. A follow-up expands ownership checks to every upload
- * route and avoids provider deletion when the key is missing.
+ * Skip keys already owned by ProjectTaskAttachment. Other tables' references and writes after
+ * this query are not protected; rejected replays can delete those routes' files. Cleanup failures
+ * must not mask rejection. Missing keys retain the cleanup helper's existing behavior.
  */
 export async function rejectUploadedFile<T extends { ok: false; error: string }>(
   fileKey: string | null | undefined,
@@ -26,9 +22,7 @@ export async function rejectUploadedFile<T extends { ok: false; error: string }>
       where: { fileKey },
       select: { id: true },
     });
-    if (owner) {
-      return result;
-    }
+    if (owner) return result;
   }
   await deleteUploadThingFiles([fileKey]).catch(() => undefined);
   return result;

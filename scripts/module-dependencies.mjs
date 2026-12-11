@@ -6,7 +6,6 @@ import { readFileSync, realpathSync, statSync, lstatSync, readdirSync } from 'no
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-
 export const repositoryRoot = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 export const appRoot = realpathSync(path.join(repositoryRoot, 'src/app'));
 export function within(filename, root) {
@@ -66,7 +65,6 @@ function commonJsLoader(file) {
         (ts.isPropertyAccessExpression(callee) && callee.name.text === 'createRequire')) aliases.add(node.name.text);
     else if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'bind') bindings.push([node.name.text, callee.expression]);
   }
-
   function declarations(node) {
     // Bind lazily: TypeScript handles hoisting and lexical shadowing.
     if (!checker) dependencyStats.programs++;
@@ -154,7 +152,6 @@ export function moduleDependencies(source, filename) {
 }
 const extensions = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
 const ignored = new Set(['.git', '.next', 'node_modules', 'dist', 'build', 'vendor', 'coverage', 'out', '.vercel', '.turbo', 'test-results', 'playwright-report']);
-
 export function displayPath(file, root = repositoryRoot) {
   return within(file, root) ? path.relative(root, file).split(path.sep).join('/') : `<external>/${path.basename(file)}`;
 }
@@ -165,7 +162,7 @@ export function boundaryCause(error) {
 }
 export function createModuleGraph(readSource = file => readFileSync(file, 'utf8'), { root = repositoryRoot, stop = () => false } = {}) {
   const excluded = file => within(file, root) && !within(file, path.join(root, 'src')) && path.relative(root, file).split(path.sep).some(part => ignored.has(part));
-  let active = false, options, canonical, observations, resolved, safe;
+  let active = false, options, canonical, observations, listings, resolved, safe;
   const stats = { parses: 0, resolutions: 0, visits: 0, realpaths: 0, observations: 0 };
   function checked(operation, file, run) {
     try { return run(); } catch (error) {
@@ -178,7 +175,10 @@ export function createModuleGraph(readSource = file => readFileSync(file, 'utf8'
     return checked('inspect', file, () => {
       try {
         const link = lstatSync(file), stat = statSync(file);
-        return { stamp: `${link.ino}:${link.ctimeMs}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`, stat };
+        // Existence probes do not depend on unrelated directory entries or metadata.
+        const stamp = stat.isDirectory() && !link.isSymbolicLink() ? `${stat.ino}:${stat.mode}`
+          : `${link.ino}:${link.ctimeMs}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+        return { stamp, stat };
       } catch (error) {
         if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return { stamp: error.code };
         throw error;
@@ -205,11 +205,14 @@ export function createModuleGraph(readSource = file => readFileSync(file, 'utf8'
   };
   function snapshot(run) {
     if (active) return run();
-    canonical = new Map(); observations = new Map(); resolved = new Map(); safe = new Map(); options = undefined;
+    canonical = new Map(); observations = new Map(); listings = new Map(); resolved = new Map(); safe = new Map(); options = undefined;
     active = true;
     try {
       const result = run();
       for (const [file, value] of observations) if (observe(file).stamp !== value.stamp) {
+        checked('changed', file, () => { throw Object.assign(new Error(), { code: 'CHANGED' }); });
+      }
+      for (const [file, names] of listings) if (JSON.stringify(list(file)) !== JSON.stringify(names)) {
         checked('changed', file, () => { throw Object.assign(new Error(), { code: 'CHANGED' }); });
       }
       return result;
@@ -254,7 +257,8 @@ export function createModuleGraph(readSource = file => readFileSync(file, 'utf8'
       seen.add(canonical);
       if (stat?.isFile() && extensions.has(path.extname(canonical))) files.add(canonical);
       else if (stat?.isDirectory()) {
-        for (const name of checked('read directory', file, () => readdirSync(file)).sort()) if (name.startsWith(filter)) walk(path.join(file, name));
+        if (!listings.has(file)) listings.set(file, list(file));
+        for (const name of listings.get(file)) if (name.startsWith(filter)) walk(path.join(file, name));
       }
     }
     // Even an existing basename may be only part of a longer segment.
@@ -262,6 +266,7 @@ export function createModuleGraph(readSource = file => readFileSync(file, 'utf8'
     else walk(path.dirname(prefix), path.basename(prefix));
     return [...files].sort();
   }
+  function list(file) { return checked('read directory', file, () => readdirSync(file)).sort(); }
   function targets(edge, filename) {
     filename = real(filename);
     const key = JSON.stringify([filename, edge.value, edge.dynamic]);

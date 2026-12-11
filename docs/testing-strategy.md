@@ -605,6 +605,6 @@ The lib/app rule checks every `src/lib` file directly and walks non-lib intermed
 It stops at other lib files, which are independently linted; unrestricted components may still import app modules.
 TypeScript resolves extended config aliases and extension substitutions. ESLint import patterns alone cannot cover those paths,
 symlinks, dynamic prefixes, or bound CommonJS loaders. The bounded graph rejects unresolved app targets and reports complete trails.
-Source parsing is shared by exact content; filesystem, resolution and cycle-safe closure proofs last only one walk, with a final stamp check.
+Source parsing is shared by exact content; filesystem, resolution and cycle-safe closure proofs last only one walk, with a final stamp check of files, symlinks, missing candidates, and enumerated directory entries. Unrelated directory metadata changes do not invalidate existence probes.
 Ignores are repository-relative and never hide `src` or `generated` sources. Failures expose operation/code/path, never source text.
 Fixtures use their own OS temporary directories and Git discovery; tests require no ripgrep.

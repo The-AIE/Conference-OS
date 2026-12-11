@@ -4,11 +4,11 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ts from 'typescript';
 import path from 'node:path';
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createModuleGraph, repositoryRoot, moduleDependencies, dependencyStats, boundaryCause } from './module-dependencies.mjs';
-
 test('actual inventory graph is acyclic even with static discount validation', () => {
   const transaction = path.join(repositoryRoot, 'src/lib/inventory/transactions.ts');
   const discount = path.join(repositoryRoot, 'src/lib/discount-usage.ts');
@@ -22,7 +22,6 @@ test('actual inventory graph is acyclic even with static discount validation', (
     (file === reservations ? '\nexport * from "./transactions";' : ''));
   assert.deepEqual(mutated.reaches(discount, file => file === transaction), [discount, reservations, transaction]);
 });
-
 test('dependency parsing ignores comments and strings but retains types and dynamic prefixes', () => {
   assert.deepEqual(moduleDependencies(`
     // import '@/app/fake';
@@ -38,7 +37,6 @@ test('dependency parsing ignores comments and strings but retains types and dyna
     { value: '@/app/z', kind: 'require', dynamic: false },
   ]);
 });
-
 test('wrapped specifiers preserve dependency values, prefixes and source ranges', () => {
   const source = 'import((("@/app/" as const) satisfies string)! + name); require(<string>"@/app/example");';
   const edges = moduleDependencies(source, 'example.ts');
@@ -49,7 +47,6 @@ test('wrapped specifiers preserve dependency values, prefixes and source ranges'
     '(("@/app/" as const) satisfies string)! + name', '<string>"@/app/example"',
   ]);
 });
-
 for (const extension of ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs']) {
   test(`loader bindings respect lexical scope in ${extension}`, () => {
     const edges = moduleDependencies(`
@@ -65,7 +62,6 @@ for (const extension of ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs']) 
     assert.deepEqual(edges.map(({ value }) => value), ['node:module', '@/app/example', '@/lib/example']);
   });
 }
-
 function fixture(t) {
   const root = mkdtempSync(path.join(tmpdir(), 'cos-graph-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -122,15 +118,18 @@ test('dynamic expansion filters files, mid-segment prefixes, ignored trees and d
   assert.ok(graph.targets(edge('#/ap', true), from).includes(path.join(root, 'src/app/page.ts')));
   assert.deepEqual(graph.targets(edge('#/application/', true), from), [path.join(root, 'src/application/ok.ts')]);
 });
-
 test('upload helpers and their component consumers have no transitive app dependency', () => {
   const graph = createModuleGraph();
+  for (const file of ['router', 'task-attachment']) {
+    const source = ts.createSourceFile(`${file}.ts`, readFileSync(path.join(repositoryRoot, `src/lib/uploadthing/${file}.ts`), 'utf8'), ts.ScriptTarget.Latest);
+    assert.ok(source.statements.some(node => ts.isImportDeclaration(node) && node.moduleSpecifier.text === './shared' && node.importClause?.namedBindings?.elements?.some(binding => binding.name.text === 'rejectUploadedFile')));
+  }
+  assert.ok(graph.dependencies(path.join(repositoryRoot, 'src/lib/uploadthing/shared.ts')).every(edge => !['./router', './task-attachment'].includes(edge.value)));
   const isApp = file => file.startsWith(path.join(repositoryRoot, 'src/app') + path.sep);
   for (const name of ['src/lib/uploadthing/index.ts', 'src/components/hosted-image-field.tsx', 'src/components/bug-report-screenshot-field.tsx']) {
     assert.equal(graph.reaches(path.join(repositoryRoot, name), isApp), null);
   }
 });
-
 test('resolution invalidates when symlinks and extended path mappings change', t => {
   const { root, write, graph } = fixture(t), from = path.join(root, 'from.ts');
   write('base.json', JSON.stringify({ compilerOptions: { paths: { '#/*': ['./one/*'] } } }));
@@ -144,19 +143,17 @@ test('resolution invalidates when symlinks and extended path mappings change', t
   rmSync(path.join(root, 'link')); symlinkSync(path.join(root, 'two'), path.join(root, 'link'));
   assert.deepEqual(graph.targets(edge('./link/value.js'), from), [path.join(root, 'two/value.ts')]);
 });
-
-for (const parent of ['build', 'dist', 'vendor', 'coverage']) {
+for (const parent of ['build', 'out', 'dist', 'vendor', 'generated', 'coverage']) {
   test(`checkout under ${parent} retains generated source edges`, t => {
     const { root, write } = fixture(t), nested = path.join(root, parent);
     write(`${parent}/tsconfig.json`, '{}');
-    write(`${parent}/src/lib/a.ts`, 'import "./generated/b";');
-    write(`${parent}/src/lib/generated/b.ts`, 'import "../../app/missing";');
+    write(`${parent}/src/lib/a.ts`, `import "./reports/${parent}/b";`);
+    write(`${parent}/src/lib/reports/${parent}/b.ts`, 'import "../../../app/missing";');
     const graph = createModuleGraph(undefined, { root: nested });
     assert.deepEqual(graph.reaches(path.join(nested, 'src/lib/a.ts'), f => f.includes('/src/app/')),
-      ['src/lib/a.ts', 'src/lib/generated/b.ts', 'src/app/missing'].map(f => path.join(nested, f)));
+      ['src/lib/a.ts', `src/lib/reports/${parent}/b.ts`, 'src/app/missing'].map(f => path.join(nested, f)));
   });
 }
-
 test('parsing is shared by exact content; ordinary calls never create a checker', () => {
   const before = { ...dependencyStats }, file = 'cache-test.ts';
   moduleDependencies('import { createRequire } from "module"; const plain = make.bind(null); plain();', file);
@@ -191,7 +188,6 @@ test('failure causes distinguish malformed config, missing source and programmer
   const denied = createModuleGraph(() => { throw Object.assign(new Error('private identifier'), { code: 'EACCES' }); }, { root });
   assert.throws(() => denied.dependencies(from), error => boundaryCause(error) === 'read EACCES: from.ts');
 });
-
 test('boundary walks only non-lib intermediates; other library files are checked independently', t => {
   const { root, write } = fixture(t), lib = path.join(root, 'src/lib/b.ts'), component = path.join(root, 'src/components/c.ts');
   write('src/lib/b.ts', 'import "#/app/page";'); write('src/components/c.ts', 'import "#/app/page";');
@@ -199,4 +195,16 @@ test('boundary walks only non-lib intermediates; other library files are checked
   assert.equal(graph.reaches(lib, app), null); assert.equal(graph.stats.parses, 0);
   assert.deepEqual(graph.targets(edge('#/app/page'), lib), [path.join(root, 'src/app/page')]);
   assert.deepEqual(graph.reaches(component, app), [component, path.join(root, 'src/app/page')]);
+});
+test('directory probes ignore unrelated siblings but enumerated dependencies remain stamped', t => {
+  const { root, write, graph } = fixture(t), from = path.join(root, 'from.ts');
+  write('value.ts', 'export {};'); write('dynamic/existing.ts', 'export {};');
+  graph.snapshot(() => {
+    assert.deepEqual(graph.targets(edge('./value'), from), [path.join(root, 'value.ts')]);
+    write('unrelated.log', 'scan output');
+  });
+  assert.throws(() => graph.snapshot(() => {
+    graph.targets(edge('./dynamic/', true), from);
+    write('dynamic/new.ts', 'import "#/app/page";');
+  }), error => /changed CHANGED:/.test(boundaryCause(error)));
 });

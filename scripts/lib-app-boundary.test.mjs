@@ -14,6 +14,7 @@ import test from "node:test";
 import { ESLint } from "eslint";
 import parser from "@typescript-eslint/parser";
 import { libAppBoundaryConfig } from "./lib-app-boundary.mjs";
+import { isGuardSensorFile } from "./agent-quality-sensors-lib.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const ruleId = "domain-boundary/no-app-imports";
 const overrideConfig = [{
@@ -34,6 +35,7 @@ async function violations(source, filePath = "src/lib/payments/ticket-invoice.ts
   return result.messages.filter(message => message.ruleId === ruleId);
 }
 test("all library source files obey the app boundary without exemptions", async () => {
+  assert.ok(isGuardSensorFile("scripts/lib-app-boundary.mjs"), "boundary enforcement must be an executable mutation subject");
   const start = performance.now();
   const results = await eslint.lintFiles(["src/lib"]);
   assert.ok(results.some(result => result.filePath === path.join(root, 'src/lib/inventory/index.ts')), 'real inventory entry was linted');
@@ -241,18 +243,25 @@ test('diagnostics retain direct, multi-hop and cyclic dependency trails', async 
     }
 });
 test('external fixtures and root symlink are invisible to repository discovery and cleanup is cycle-safe', () => {
+  mkdirSync(path.join(root, 'tmp'), { recursive: true });
+  const sentinel = mkdtempSync(path.join(root, 'tmp/boundary-sentinel-'));
   const fixture = mkdtempSync(path.join(tmpdir(), 'cos-boundary-'));
+  const bin = path.join(fixture, 'bin'); mkdirSync(bin);
+  symlinkSync(process.env.PATH.split(path.delimiter).map(dir => path.join(dir, 'git')).find(existsSync), path.join(bin, 'git'));
+  const env = { ...process.env, PATH: bin };
   symlinkSync(root, path.join(fixture, 'checkout'));
   symlinkSync(fixture, path.join(fixture, 'cycle'));
   writeFileSync(path.join(fixture, 'forbidden.ts'), 'import "@/app/example";');
   try {
-    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
+    assert.throws(() => execFileSync('rg', ['--version'], { env }), { code: 'ENOENT' });
+    execFileSync(process.execPath, ['--test', '--test-name-pattern=^uses the repository root', 'scripts/lib-app-boundary.test.mjs'], { cwd: root, env });
+    assert.ok(existsSync(sentinel), 'import-time cleanup must preserve unrelated boundary directories');
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, env, encoding: 'utf8' });
     assert.ok(files.split('\n').includes('src/lib/inventory/index.ts'));
     assert.ok(!files.includes(path.basename(fixture)));
-    const discovered = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: path.join(fixture, 'checkout'), encoding: 'utf8' });
+    const discovered = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: path.join(fixture, 'checkout'), env, encoding: 'utf8' });
     assert.equal(discovered, files);
-
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
+  } finally { rmSync(fixture, { recursive: true, force: true }); rmSync(sentinel, { recursive: true, force: true }); }
   assert.ok(!existsSync(fixture));
   assert.ok(existsSync(path.join(root, 'package.json')));
 });
