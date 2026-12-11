@@ -15,18 +15,65 @@ import { evaluateSources, normalizeDeclarationText, parseTopLevel } from "./chec
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-for (const [name, declaration, binding, beforeHash, currentHash, unsafeHash] of [
-  ["src/lib/middleware/request-id.ts", "nextWithCsp", "requestHeaders",
+const CURRENT_CUSTOM_DOMAIN_ROUTING = `  // Routing requires an authority header; a request-URL fallback is metadata only.
+  if (!req.headers.has("host") && !req.headers.has("x-forwarded-host")) return null;
+  // Never rewrite API, static, or auth surfaces through the event path.
+  const { pathname } = req.nextUrl;
+  if (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/_next") ||
+    pathname.startsWith("/sign-in") ||
+    pathname.startsWith("/sign-up") ||
+    pathname.startsWith("/embed/") ||
+    pathname.startsWith("/organizer")
+  ) {
+    return null;
+  }
+
+  const servingOrigin = publicServingOrigin(req);
+  if (!servingOrigin) {
+    // Malformed forwarding cannot select a domain. A direct platform request
+    // can still continue without using any of that metadata.
+    const directHeaders = new Headers(req.headers);
+    directHeaders.delete("x-forwarded-host");
+    directHeaders.delete("x-forwarded-proto");
+    const directOrigin = publicServingOrigin({ headers: directHeaders, nextUrl: req.nextUrl });
+    if (directOrigin && isPlatformHost(new URL(directOrigin).hostname)) return null;
+    return withCspHeader(new NextResponse(null, { status: 400 }), req);
+  }
+  const host = normalizeHostHeader(new URL(servingOrigin).host);
+  if (!host || isPlatformHost(host)) return null;`;
+
+const PREDECESSOR_CUSTOM_DOMAIN_ROUTING = `  const host = normalizeHostHeader(
+    req.headers.get("x-forwarded-host") ?? req.headers.get("host"),
+  );
+  if (!host || isPlatformHost(host)) return null;
+
+  // Never rewrite API, static, or auth surfaces through the event path.
+  const { pathname } = req.nextUrl;
+  if (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/_next") ||
+    pathname.startsWith("/sign-in") ||
+    pathname.startsWith("/sign-up") ||
+    pathname.startsWith("/embed/") ||
+    pathname.startsWith("/organizer")
+  ) {
+    return null;
+  }`;
+
+for (const [name, declaration, binding, approvedOrigin, reverseEdits, beforeHash, currentHash, unsafeHash] of [
+  ["src/lib/middleware/request-id.ts", "nextWithCsp", "requestHeaders", "publicServingOrigin(req) ?? \"\"", [],
     "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
     "aa6a7bddab8b9c26ebf9a7e8abcea822391de91c053c7de0e41b389dc24a4ecb",
     "6811f64312079e0aa8d17311cf0c6cf5eb54288de62cd7bd214280f519780b64"],
-  ["src/lib/middleware/custom-domain.ts", "rewriteCustomDomainHost", "h",
+  ["src/lib/middleware/custom-domain.ts", "rewriteCustomDomainHost", "h", "servingOrigin",
+    [[CURRENT_CUSTOM_DOMAIN_ROUTING, PREDECESSOR_CUSTOM_DOMAIN_ROUTING]],
     "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f",
     "8a57cd300e1d32189a9d5b7f7b6accc2647858b120385026b87fd736a7cc562a",
     "aa3d47f2ac18b6fda5e7fb8d35a2c6f7dcded3b9c44993f251d7966b5530bab1"],
 ]) {
   test(`rejects the superseded request-URL declaration for ${declaration} (#144)`, () => {
-    const before = execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" });
     const current = readFileSync(path.join(root, name), "utf8");
     const getDeclaration = source => {
       const parsed = parseTopLevel(name, source);
@@ -34,9 +81,15 @@ for (const [name, declaration, binding, beforeHash, currentHash, unsafeHash] of 
       return parsed.declarations.find(entry => entry.name === declaration).text;
     };
     const hash = source => createHash("sha256").update(normalizeDeclarationText(source)).digest("hex");
-    const baseDeclaration = getDeclaration(before);
     const currentDeclaration = getDeclaration(current);
-    // Reconstruct the exact predecessor from origin/main, without reading another git object.
+    const approvedStatement = `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, ${approvedOrigin});`;
+    // Reverse the exact approved edit so this stays valid when origin/main already contains it.
+    let baseDeclaration = currentDeclaration;
+    for (const [approved, predecessor] of [[approvedStatement, ""], ...reverseEdits]) {
+      assert.equal(baseDeclaration.split(approved).length, 2);
+      baseDeclaration = baseDeclaration.replace(approved, predecessor);
+    }
+    const before = current.replace(currentDeclaration, baseDeclaration);
     const unsafeDeclaration = baseDeclaration.replace(
       `${binding}.set(CSP_NONCE_HEADER, nonce);`,
       `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);\n${binding}.set(CSP_NONCE_HEADER, nonce);`,
@@ -48,6 +101,8 @@ for (const [name, declaration, binding, beforeHash, currentHash, unsafeHash] of 
     const mutated = current.replace(currentDeclaration, unsafeDeclaration);
     assert.notEqual(mutated, current);
     assert.equal(evaluateSources(before, [{ name, source: mutated }]).status, "mismatch");
+    assert.equal(evaluateSources(current, [{ name, source: current }]).status, "ok", "post-merge baseline");
+    assert.equal(evaluateSources(current, [{ name, source: mutated }]).status, "mismatch");
   });
 }
 
