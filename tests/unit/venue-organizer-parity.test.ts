@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/event-permission', () => ({ requireSiteAdmin: mocks.site, requireEventPermission: mocks.event }));
 vi.mock('@/lib/db', () => ({ prisma: mocks }));
 import { VENUE_SELECT, ROOM_SELECT } from '@/lib/services/venues';
+import { organizerVenueError, VenueValidationError } from '@/lib/services/venue-validation';
 import { handleMcpRequest } from '@/lib/mcp-server';
 import { getVenues, createVenue, updateVenue, createRoom, updateRoom } from '@/app/(admin)/organizer/venues/actions';
 const fields = { name: 'Venue', address: 'Street', city: 'City', state: 'State', zip: '12345', country: 'USA', wifiNetwork: 'Guest', wifiPassword: 'fixture-only' };
@@ -104,4 +105,26 @@ it('organizer errors retain required fields and URL reasons and hide unknown fai
   mocks.venue.create.mockRejectedValue(new Error('private database failure'));
   expect(await createVenue(fields)).toEqual({ success: false, error: 'Failed to create venue' });
   expect(mocks.venue.update).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});
+it.each([
+  ['name', 'x'.repeat(201), 'Name is invalid.'],
+  ['address', 'x'.repeat(201), 'Address is invalid.'],
+  ['parkingInfo', 'x'.repeat(2001), 'Parking information is invalid.'],
+] as const)('organizer venue validation identifies invalid %s without writing', async (field, value, error) => {
+  expect(await createVenue({ ...fields, [field]: value })).toEqual({ success: false, error });
+  expect(mocks.venue.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});
+it('organizer room validation identifies invalid room type and equipment without writing', async () => {
+  expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'INVALID' as 'BREAKOUT' })).toEqual({ success: false, error: 'Room type is invalid.' });
+  expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'BREAKOUT', avEquipment: 'projector' as never })).toEqual({ success: false, error: 'AV equipment is invalid.' });
+  expect(mocks.room.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});
+it('formats nested organizer fields safely and preserves the MCP machine contract', () => {
+  const nested = new VenueValidationError(['avEquipment.0'], 'invalid', 'Invalid field');
+  expect(organizerVenueError(nested, 'Failed to create room')).toBe('AV equipment is invalid.');
+  expect(nested.machineMessage()).toBe('VALIDATION: avEquipment.0: Invalid field');
+
+  const unknown = new VenueValidationError(['hostile.value'], 'invalid', 'Invalid field');
+  expect(organizerVenueError(unknown, 'Failed to create room')).toBe('A submitted field is invalid.');
+  expect(organizerVenueError(new Error('private validation failure'), 'Failed to create room')).toBe('Failed to create room');
 });

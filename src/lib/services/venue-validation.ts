@@ -37,8 +37,21 @@ export class VenueValidationError extends Error {
   constructor(readonly fields: string[], readonly reason: 'required' | 'invalid' | 'capacity' | 'softCapacity' | 'url', message: string) { super(message); }
   machineMessage() { return `VALIDATION: ${this.fields.join(', ')}: ${this.reason === 'url' ? 'Invalid URL' : this.reason === 'required' ? 'Invalid field' : this.message}`; }
 }
+const organizerFieldLabels: Record<string, string> = {
+  name: 'Name', address: 'Address', city: 'City', state: 'State', zip: 'Zip', country: 'Country',
+  website: 'Website', mapUrl: 'Map URL', parkingInfo: 'Parking information', accessibilityInfo: 'Accessibility information',
+  emergencyContact: 'Emergency contact', floorPlanUrl: 'Floor plan URL', wifiNetwork: 'Wi-Fi network', wifiPassword: 'Wi-Fi password',
+  id: 'Identifier', venueId: 'Venue', capacity: 'Capacity', softCapacity: 'Soft capacity', roomType: 'Room type',
+  floor: 'Floor', building: 'Building', avEquipment: 'AV equipment', accessibleEntrance: 'Accessible entrance', notes: 'Notes', isActive: 'Active status',
+};
 export function organizerVenueError(error: unknown, fallback: string): string {
-  if (error instanceof VenueValidationError) return error.reason === 'required' && fallback.endsWith('room') ? 'Room name is required' : error.message;
+  if (error instanceof VenueValidationError) {
+    if (error.reason === 'required' && fallback.endsWith('room')) return 'Room name is required';
+    if (error.reason !== 'invalid') return error.message;
+    const labels = [...new Set(error.fields.map(field => organizerFieldLabels[field.split('.')[0]]).filter((label): label is string => Boolean(label)))];
+    if (!labels.length) return 'A submitted field is invalid.';
+    return labels.length === 1 ? `${labels[0]} is invalid.` : `${labels.join(', ')} are invalid.`;
+  }
   if (error instanceof Error && ['Unauthorized', 'Forbidden', 'Venue not found.', 'Room not found.'].includes(error.message)) return error.message;
   return fallback;
 }
