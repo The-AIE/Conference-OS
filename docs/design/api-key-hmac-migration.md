@@ -172,9 +172,20 @@ purpose-specific source. This document names neither a new variable nor a secret
 policy; D2 must specify the actual source and loading interface before coding.
 
 Proposed rotation sequence: provision current and previous material to all readers;
-validate the complete ring; switch issuance/migration writing id; migrate only on
-successful auth; count remaining representations by id in restricted administrative
-queries (do not log rows/ids); retire previous only after its coverage obligation ends.
+validate the complete ring; switch issuance/migration to the current writing id;
+and migrate only on successful auth. Before the final coverage check, establish an
+owner-approved write fence or drain barrier for the previous representation: stop
+previous-representation writers, drain every write that began before the barrier,
+and reject or abort any stale CAS that reaches its commit point afterward. Only then
+count remaining representations by id in restricted administrative queries and
+retire previous material when the count is zero and its coverage obligation has
+ended. The check and telemetry stay aggregate: do not log row ids, key ids, key
+material, subjects or record contents. Keep the barrier through retirement so no
+previous representation can commit after the final check. Rollback before retirement
+must cancel retirement and retain compatible readers/material before deliberately
+lifting or replacing the barrier; rollback after retirement must not re-enable an
+old-writing build or mode unless the required material and compatibility are safely
+restored under the owner-approved procedure.
 Nonexpiring legacy keys mean **no finite retirement window can be inferred**. D3
 must choose retain-until-migrated versus deliberate revoke/reissue and the exact
 window. Old material cannot derive a new digest without the plaintext token.
@@ -214,11 +225,14 @@ promise that and requires a different approved design. No new storage is needed
 for the proposed timestamp-advance contract.
 
 An optional bounded per-process map coalesces in-flight callbacks by row id and
-suppresses schedules for 60 seconds after a successful write/no-op. It is an
-optimization only: eviction, multiple processes and process restarts must not weaken
-the database predicate. Clear pending entries in `finally`; bound map size and age;
-a failed callback can retry on a later request without tight retries. Do not perform
-an extra durable limiter write per authentication just to avoid this write.
+suppresses schedules for 60 seconds after a successful write. A database no-op must
+not start or extend suppression: clear its pending entry in `finally`, so a later
+use can schedule immediately and an eligible use at the persisted timestamp's next
+60-second boundary is not hidden. This map is an optimization only: eviction,
+multiple processes and process restarts must not weaken the database predicate.
+Clear failed pending entries in `finally`, too; bound map size and age; a failed
+callback can retry on a later request without tight retries. Do not perform an extra
+durable limiter write per authentication just to avoid this write.
 
 Proposed accepted loss: under healthy scheduling, usage resolution is about one
 minute plus callback delay. A process crash/shutdown/max-duration timeout may lose
@@ -261,9 +275,11 @@ to logger/Sentry. These counters describe usage loss without changing auth budge
    new/migrated key. Observe aggregate HMAC/legacy latency, migration failures,
    unchanged auth denial/rate outcomes and usage-write counts. Do not publish hosted
    improvements until measured under an authorized environment and load profile.
-5. **Retirement:** only after owner-approved window and coverage evidence, rotate
-   and retire old ids; HMAC-only issuance/removal of bcrypt is a separately reviewed
-   policy/schema step, not part of the first transition.
+5. **Retirement:** after the owner-approved window, fence or drain old-representation
+   writers, wait for pre-barrier writes to finish, and take the final aggregate
+   coverage check. Only zero coverage permits retiring old material, and the barrier
+   must prevent a late old-representation commit. HMAC-only issuance/removal of
+   bcrypt is a separately reviewed policy/schema step, not part of the first transition.
 
 Rollback before retirement: disable migration/dual issuance through the approved
 rollout mechanism, return to the bcrypt-compatible build, leave additive storage
@@ -290,8 +306,8 @@ fake clocks/schedulers and a disposable local PostgreSQL for database concurrenc
 | Legacy migration | Valid legacy authentication produces HMAC only after comparison and required scope; retains bcrypt. Wrong/scope-denied token never migrates | API-key hash/auth unit and integration suites |
 | Concurrent first use | Barrier-synchronized two valid auths, same row; exactly one representation, both valid. Force migration between HMAC miss and prefix read: neither request falsely denies. Include revoke/delete during CAS, unique conflict with another row, and rotation versus migration; no resurrection or authorization-field changes | Proposed local API-key migration integration suite with actual constraints/transactions |
 | Migration failure | Timeout, DB rejection, CAS zero and unique conflict preserve independently valid auth; future call retries; no plaintext queued/logged | Auth unit and migration integration suites |
-| Rotation / fail closed | Current and previous ids verify; successful old-id use migrates; unknown/retired/missing/duplicate ids deny in dual mode; ring outage cannot silently choose bcrypt; failed rotation write leaves old verification usable | Hash/auth unit and migration integration suites |
-| Usage throttle | Many callbacks/processes, minute-boundary calls 1 ms apart, null value, 59,999/60,000 ms boundaries, restarts, map eviction and DB lock wait: timestamp advances at least 60,000 ms apart | Proposed usage unit and actual PostgreSQL usage integration suites |
+| Rotation / fail closed | Current and previous ids verify; successful old-id use migrates; unknown/retired/missing/duplicate ids deny in dual mode; ring outage cannot silently choose bcrypt; failed rotation write leaves old verification usable. Barrier-synchronize a previous-representation CAS paused before commit: after the write fence/drain completes, it cannot commit; the final aggregate coverage check runs after the drain, and retirement occurs only on zero coverage. Rollback cannot re-enable that writer across the fence without first restoring compatible material/readers under the approved procedure | Hash/auth unit and migration integration suites |
+| Usage throttle | Many callbacks/processes, minute-boundary calls 1 ms apart, null value, 59,999/60,000 ms boundaries, restarts, map eviction and DB lock wait: timestamp advances at least 60,000 ms apart. Force a database no-op immediately before the persisted timestamp's eligibility boundary, then prove it adds no suppression and the first eligible later use schedules a write; successful writes still coalesce for 60 seconds | Proposed usage unit and actual PostgreSQL usage integration suites |
 | Response independence | Deferred callback promise never resolves, write rejects, scheduler throws: auth resolves first with same identity; assertions inspect response before releasing callback; downstream MCP denial keeps scheduling point | Usage unit and MCP route suites with injected scheduler |
 | Loss / telemetry | Drop callbacks on simulated crash/shutdown; next use recovers, no false guarantee of finite crash loss. Capture all telemetry and assert only allowed fixed labels, no fixture secrets/identifiers | Usage unit suite |
 | Rollback | Dual-issued and migrated tokens authenticate under original bcrypt reader; active/expiry/scope remain effective; new HMAC-only record rejects old-reader rollout prerequisite | Local compatibility integration and auth unit suites |
