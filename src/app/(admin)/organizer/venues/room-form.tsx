@@ -5,7 +5,7 @@
  */
 
 import { useState } from 'react';
-import type { Room } from '@prisma/client';
+import type { Prisma, Room } from '@prisma/client';
 import { type RoomType } from '@prisma/client';
 import { validateRoomCapacityField } from '@/lib/room-capacity';
 import { createRoom, updateRoom } from './actions';
@@ -40,6 +40,11 @@ const AV_EQUIPMENT_OPTIONS = [
   'SOUND_SYSTEM',
 ];
 
+function equipmentEnabled(value: Prisma.JsonValue, equipment: string): boolean {
+  return Array.isArray(value) ? value.includes(equipment)
+    : value !== null && typeof value === 'object' && value[equipment] === true;
+}
+
 export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) {
   const [formData, setFormData] = useState({
     name: room?.name || '',
@@ -52,7 +57,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
     accessibleEntrance: room?.accessibleEntrance || false,
     notes: room?.notes || '',
     isActive: room?.isActive ?? true,
-    avEquipment: (room?.avEquipment as string[]) || [],
+    avEquipment: (room?.avEquipment ?? null) as Prisma.JsonObject | Prisma.JsonArray | null,
   });
 
   const [isLoading, setIsLoading] = useState(false);
@@ -61,9 +66,11 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
   const handleEquipmentToggle = (equipment: string) => {
     setFormData((prev) => ({
       ...prev,
-      avEquipment: prev.avEquipment.includes(equipment)
-        ? prev.avEquipment.filter((e) => e !== equipment)
-        : [...prev.avEquipment, equipment],
+      avEquipment: Array.isArray(prev.avEquipment)
+        ? prev.avEquipment.includes(equipment)
+          ? prev.avEquipment.filter((e) => e !== equipment)
+          : [...prev.avEquipment, equipment]
+        : { ...prev.avEquipment, [equipment]: !equipmentEnabled(prev.avEquipment, equipment) },
     }));
   };
 
@@ -99,7 +106,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
           accessibleEntrance: formData.accessibleEntrance,
           notes: formData.notes.trim() || undefined,
           isActive: formData.isActive,
-          avEquipment: Object.fromEntries(AV_EQUIPMENT_OPTIONS.map(eq => [eq, formData.avEquipment.includes(eq)])),
+          avEquipment: formData.avEquipment,
         });
 
         if (!result.success) {
@@ -118,7 +125,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
           accessibleEntrance: formData.accessibleEntrance,
           notes: formData.notes.trim() || undefined,
           isActive: formData.isActive,
-          avEquipment: Object.fromEntries(AV_EQUIPMENT_OPTIONS.map(eq => [eq, formData.avEquipment.includes(eq)])),
+          avEquipment: formData.avEquipment,
         });
 
         if (!result.success) {
@@ -269,7 +276,7 @@ export function RoomForm({ venueId, room, onSuccess, onCancel }: RoomFormProps) 
             <label key={equipment} className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
-                checked={formData.avEquipment.includes(equipment)}
+                checked={equipmentEnabled(formData.avEquipment, equipment)}
                 onChange={() => handleEquipmentToggle(equipment)}
                 disabled={isLoading}
                 className="rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500"

@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 /**
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -7,6 +8,12 @@ import { expect, it, vi } from 'vitest';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
+import { createElement } from 'react';
+import { fireEvent, waitFor } from '@testing-library/react';
+import { render, screen } from '../helpers/component-render';
+import { RoomForm } from '@/app/(admin)/organizer/venues/room-form';
+vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn(), requireSiteAdmin: vi.fn() }));
+import { createRoom } from '@/lib/services/venues';
 import { handleMcpRequest } from '@/lib/mcp-server';
 const ctx = { keyId: 'venue-integration-principal', role: 'cos_admin' as const, eventId: null, scopes: ['mcp'] };
 async function call(name: string, args: Record<string, unknown>) {
@@ -19,11 +26,63 @@ function data(response: Awaited<ReturnType<typeof call>>) {
 describeWithPostgres('venue MCP real transactions #172', getDb => {
   async function fixture() {
     const db = getDb().client; state.client = db;
-    const venue = await db.venue.create({ data: { name: randomUUID(), address: 'Street', city: 'City', state: 'State', wifiPassword: 'fixture-only' } });
+    const venue = await db.venue.create({ data: { name: randomUUID(), address: 'Street', city: 'City', state: 'State', zip: '12345', wifiPassword: 'fixture-only' } });
     const room = await db.room.create({ data: { venueId: venue.id, name: 'Zulu', capacity: 20, softCapacity: 10, avEquipment: { screen: true } } });
     const event = await db.event.create({ data: { name: 'Venue proof', slug: randomUUID(), startDate: new Date(), endDate: new Date(), venueId: venue.id } });
     return { db, venue, room, event };
   }
+  it.each([{ notes: 'Repair' }, { capacity: 5 }, { softCapacity: 5 }, { softCapacity: null }])('updates organizer-created zero with patch %j', async patch => {
+    const { db, venue } = await fixture();
+    const created = await createRoom({ venueId: venue.id, name: 'Zero', roomType: 'BREAKOUT', softCapacity: 0 });
+    expect(created.success).toBe(true);
+    const id = created.roomId!;
+    const original = await db.room.findUniqueOrThrow({ where: { id } });
+    expect(data(await call('update_room', { id, ...patch })).wouldBe).toMatchObject({ capacity: null, softCapacity: 0, ...patch });
+    expect(await db.room.findUniqueOrThrow({ where: { id } })).toEqual(original);
+    data(await call('update_room', { id, ...patch, confirm: true }));
+    expect(await db.room.findUniqueOrThrow({ where: { id } })).toMatchObject({ capacity: null, softCapacity: 0, ...patch });
+  });
+  it.each([{ capacity: 5 }, { softCapacity: 21 }, { capacity: 5, softCapacity: 6 }, { softCapacity: 0 }])('rejects invalid resulting capacity patch %j without writes', async patch => {
+    const { db, room } = await fixture();
+    const count = await db.auditLog.count();
+    for (const confirm of [false, true]) {
+      expect((await call('update_room', { id: room.id, ...patch, confirm })).error?.message).toContain('VALIDATION');
+      expect(await db.room.findUniqueOrThrow({ where: { id: room.id } })).toEqual(room);
+      expect(await db.auditLog.count()).toBe(count);
+    }
+  });
+  it.each([null, '', ' ', '\u00a0\u2003\u202f', '\ufeff', '\u0085'])('rejects invalid postal code %j without writes in preview and apply', async zip => {
+    const { db, venue } = await fixture();
+    const count = await db.auditLog.count();
+    for (const confirm of [false, true]) {
+      expect((await call('update_venue', { id: venue.id, zip, confirm })).error?.message).toContain('VALIDATION');
+      expect(await db.venue.findUniqueOrThrow({ where: { id: venue.id } })).toEqual(venue);
+      expect(await db.auditLog.count()).toBe(count);
+    }
+  });
+  it.each([null, 'Replacement Contact, +1 202 555 0199'])('keeps contact values out of persisted audit on replacement %j', async emergencyContact => {
+    const { db, venue } = await fixture();
+    await db.venue.update({ where: { id: venue.id }, data: { emergencyContact: 'Original Contact, +1 202 555 0188' } });
+    data(await call('update_venue', { id: venue.id, emergencyContact, confirm: true }));
+    expect(await db.venue.findUniqueOrThrow({ where: { id: venue.id } })).toMatchObject({ emergencyContact, zip: '12345' });
+    const audits = await db.auditLog.findMany({ where: { entityId: venue.id } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorId: ctx.keyId, actorType: 'AGENT', diff: { emergencyContact: { changed: true }, principalType: 'API_KEY' } });
+    for (const value of ['Original Contact', '+1 202 555 0188', 'Replacement Contact', '+1 202 555 0199']) expect(JSON.stringify(audits)).not.toContain(value);
+  });
+  it('renders MCP object equipment and persists an unrelated organizer edit without losing configuration', async () => {
+    const { db, room } = await fixture();
+    const avEquipment = { SCREEN: true, PROJECTOR: false, custom: { channels: [1, 2] } };
+    data(await call('update_room', { id: room.id, avEquipment, confirm: true }));
+    const stored = await db.room.findUniqueOrThrow({ where: { id: room.id } });
+    const onSuccess = vi.fn();
+    render(createElement(RoomForm, { venueId: room.venueId, room: stored, onSuccess, onCancel: vi.fn() }));
+    expect((screen.getByLabelText('SCREEN') as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Organizer repair' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Room' }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+    expect(await db.room.findUniqueOrThrow({ where: { id: room.id } })).toMatchObject({ notes: 'Organizer repair', avEquipment });
+  });
   it('selects exact public keys and sorted rooms while retaining legacy Wi-Fi', async () => {
     const { db, venue, event } = await fixture();
     await db.room.create({ data: { venueId: venue.id, name: 'Alpha' } });
@@ -72,9 +131,10 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
         : [{ name: { before: venue.name, after: 'First' }, principalType: 'API_KEY' }, { name: { before: 'First', after: 'Second' }, principalType: 'API_KEY' }]);
     } finally { clearTimeout(timer); release(); }
   });
-  for (const entity of ['venue', 'room'] as const) for (const create of [true, false]) {
-    const tool = `${create ? 'create' : 'update'}_${entity}`;
-    it(`${tool} previews without writes, applies one audit, and rolls back on audit failure`, async () => {
+  it.each([
+    ['create_venue', 'venue', true], ['update_venue', 'venue', false],
+    ['create_room', 'room', true], ['update_room', 'room', false],
+  ] as const)('%s previews without writes, applies one audit, and rolls back on audit failure', async (tool, entity, create) => {
       const { db, venue, room } = await fixture();
       const name = randomUUID();
       const fields = create ? entity === 'venue' ? { name, address: 'Street', city: 'City', state: 'State', zip: '12345' } : { name, venueId: venue.id, roomType: 'WORKSHOP', avEquipment: { screen: true } }
@@ -104,5 +164,4 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
       expect(JSON.stringify(audits[0].diff)).not.toMatch(/wifiPassword|fixture-only|booth|venueId/);
       if (!create) expect(Object.keys(audits[0].diff as object).sort()).toEqual(entity === 'room' ? ['avEquipment', 'name', 'principalType'] : ['name', 'principalType']);
     });
-  }
 }, { runChild: createSetsidPostgresRunner() });

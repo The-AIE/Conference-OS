@@ -45,6 +45,11 @@ There are two places agents show up:
    site — no setup for them; you edit what it knows in the console
    (Settings → Knowledge Base).
 
+Venue postal codes must remain nonblank, including on partial MCP updates, so
+organizer edits remain available. Emergency-contact changes are recorded in the
+audit trail without copying the contact name or phone. Room equipment accepts
+JSON objects and arrays; unrelated organizer edits preserve that configuration.
+
 ## Approving a connector sign-in
 
 Connecting an MCP client now opens a consent screen after sign-in. Check the

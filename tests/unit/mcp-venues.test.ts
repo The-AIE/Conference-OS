@@ -99,25 +99,25 @@ describe('venue MCP contract #172', () => {
     }
     expect((await call(name, {}, { ...admin, principalType: 'CLERK' })).error?.code).toBe(-32003); noBusiness();
   });
-  for (const [name, fields] of Object.entries(writes)) {
-    it.each([undefined, null, 'true', 'false', 0, 1, [], {}])(`${name} rejects nonboolean %j flags before access`, async bad => {
+  it.each(Object.entries(writes).flatMap(([name, fields]) =>
+    [undefined, null, 'true', 'false', 0, 1, [], {}].map(bad => ({ name, fields, bad })),
+  ))('$name rejects nonboolean $bad flags before access', async ({ name, fields, bad }) => {
       for (const flag of ['dryRun', 'confirm']) { expect((await call(name, { ...fields, [flag]: bad })).error?.message).toContain('VALIDATION'); noBusiness(); }
     });
-    it.each([
-      [{}, true], [{ dryRun: true }, true], [{ dryRun: false }, false], [{ confirm: true }, false], [{ confirm: false }, true],
-      [{ dryRun: false, confirm: false }, false], [{ dryRun: false, confirm: true }, false], [{ dryRun: true, confirm: false }, true],
-    ])(`${name} flags %j preview=%s`, async (flags, preview) => {
-      const value = data(await call(name, { ...fields, ...flags }));
-      if (preview) { expect(value.dryRun).toBe(true); expect(value.current).toEqual(name.startsWith('create_') ? null : name.endsWith('venue') ? { ...venue, rooms: undefined } : room); noWrites(); }
-      else { expect(value.name).toBe(fields.name); expect(db.auditLog.create).toHaveBeenCalledTimes(1); expect(db.$transaction).toHaveBeenCalledTimes(1); }
-    });
-    it(`${name} rejects contradictory flags and unknown fields`, async () => {
-      expect((await call(name, { ...fields, dryRun: true, confirm: true })).error?.message).toContain('VALIDATION'); noBusiness();
-      for (const key of ['wifiNetwork', 'wifiPassword', 'boothLayouts', 'events', 'rooms', 'updatedAt', 'floorPlanUrls', 'extra']) {
-        expect((await call(name, { ...fields, [key]: 'bad' })).error?.message).toContain('VALIDATION'); noBusiness();
-      }
-    });
-  }
+  it.each(Object.entries(writes).flatMap(([name, fields]) => [
+    [{}, true], [{ dryRun: true }, true], [{ dryRun: false }, false], [{ confirm: true }, false], [{ confirm: false }, true],
+    [{ dryRun: false, confirm: false }, false], [{ dryRun: false, confirm: true }, false], [{ dryRun: true, confirm: false }, true],
+  ].map(([flags, preview]) => ({ name, fields, flags: flags as Record<string, boolean>, preview }))))('$name flags $flags preview=$preview', async ({ name, fields, flags, preview }) => {
+    const value = data(await call(name, { ...fields, ...flags }));
+    if (preview) { expect(value.dryRun).toBe(true); expect(value.current).toEqual(name.startsWith('create_') ? null : name.endsWith('venue') ? { ...venue, rooms: undefined } : room); noWrites(); }
+    else { expect(value.name).toBe(fields.name); expect(db.auditLog.create).toHaveBeenCalledTimes(1); expect(db.$transaction).toHaveBeenCalledTimes(1); }
+  });
+  it.each(Object.entries(writes))('%s rejects contradictory flags and unknown fields', async (name, fields) => {
+    expect((await call(name, { ...fields, dryRun: true, confirm: true })).error?.message).toContain('VALIDATION'); noBusiness();
+    for (const key of ['wifiNetwork', 'wifiPassword', 'boothLayouts', 'events', 'rooms', 'updatedAt', 'floorPlanUrls', 'extra']) {
+      expect((await call(name, { ...fields, [key]: 'bad' })).error?.message).toContain('VALIDATION'); noBusiness();
+    }
+  });
   it.each(['', ' ', '\u00a0\u2003\u202f', '\ufeff', '\u0085'])('rejects blank names %j', async name => {
     for (const [tool, fields] of Object.entries(writes)) { expect((await call(tool, { ...fields, name, confirm: true })).error?.message).toContain('VALIDATION'); noWrites(); }
   });
@@ -146,6 +146,28 @@ describe('venue MCP contract #172', () => {
     const saved = data(await call('update_venue', { id: 'v', name: 'Renamed', website: null, confirm: true }));
     expect(saved).toMatchObject({ name: 'Renamed', city: venue.city });
     expect(db.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorType: 'AGENT', actorId: admin.keyId, action: 'MCP_UPDATE_VENUE', entityType: 'venue', entityId: 'v', diff: { name: { before: 'Venue', after: 'Renamed' }, principalType: 'API_KEY' } }) });
+  });
+  it.each([{ notes: 'Repair' }, { capacity: 5 }, { softCapacity: 5 }, { softCapacity: null }])('preserves stored zero with patch %j', async patch => {
+    const stored = { ...room, capacity: null, softCapacity: 0 };
+    db.room.findFirst.mockResolvedValue(stored);
+    db.room.update.mockImplementation(async ({ data }) => ({ ...stored, ...data }));
+    expect(data(await call('update_room', { id: 'r', ...patch })).wouldBe).toEqual({ ...stored, ...patch }); noWrites();
+    expect(data(await call('update_room', { id: 'r', ...patch, confirm: true }))).toEqual({ ...stored, ...patch });
+  });
+  it.each([null, '', ' ', '\u00a0\u2003\u202f', '\ufeff', '\u0085'])('rejects postal code %j in preview and apply without writes', async zip => {
+    for (const confirm of [false, true]) {
+      expect((await call('update_venue', { id: 'v', zip, confirm })).error?.message).toContain('VALIDATION'); noWrites();
+      db.venue.findUnique.mockResolvedValue({ ...venue, zip });
+      expect((await call('update_venue', { id: 'v', name: 'Repair', confirm })).error?.message).toContain('VALIDATION'); noWrites();
+    }
+  });
+  it.each([null, 'Replacement Contact, +1 202 555 0199'])('redacts emergency contact replacement %j from audit payload', async emergencyContact => {
+    const before = 'Original Contact, +1 202 555 0188';
+    db.venue.findUnique.mockResolvedValue({ ...venue, emergencyContact: before });
+    expect(data(await call('update_venue', { id: 'v', emergencyContact, confirm: true })).emergencyContact).toBe(emergencyContact);
+    const payload = db.auditLog.create.mock.calls[0][0].data;
+    expect(payload).toMatchObject({ actorType: 'AGENT', actorId: admin.keyId, diff: { emergencyContact: { changed: true }, principalType: 'API_KEY' } });
+    for (const value of ['Original Contact', '+1 202 555 0188', 'Replacement Contact', '+1 202 555 0199']) expect(JSON.stringify(payload)).not.toContain(value);
   });
   it('uses fixed not-found errors for missing, unknown and foreign update targets', async () => {
     for (const [tool, message] of [['update_venue', 'Venue not found.'], ['update_room', 'Room not found.']] as const) expect((await call(tool)).error).toEqual({ code: -32000, message });

@@ -50,7 +50,7 @@ export interface CreateRoomInput {
   roomType: "MAIN_STAGE" | "BREAKOUT" | "WORKSHOP" | "KEYNOTE" | "EXPO" | "NETWORKING" | "GREEN_ROOM" | "REGISTRATION";
   floor?: string;
   building?: string;
-  avEquipment?: Record<string, boolean>;
+  avEquipment?: Prisma.InputJsonObject | Prisma.InputJsonArray | null;
   accessibleEntrance?: boolean;
   notes?: string;
   isActive?: boolean;
@@ -191,7 +191,7 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
       roomType: input.roomType,
       floor: input.floor,
       building: input.building,
-      avEquipment: input.avEquipment ? JSON.parse(JSON.stringify(input.avEquipment)) : undefined,
+      avEquipment: input.avEquipment === null ? Prisma.DbNull : input.avEquipment ? JSON.parse(JSON.stringify(input.avEquipment)) : undefined,
       accessibleEntrance: input.accessibleEntrance ?? false,
       notes: input.notes,
       isActive: input.isActive ?? true,
@@ -238,7 +238,7 @@ export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> 
       roomType: input.roomType,
       floor: input.floor,
       building: input.building,
-      avEquipment: input.avEquipment ? JSON.parse(JSON.stringify(input.avEquipment)) : undefined,
+      avEquipment: input.avEquipment === null ? Prisma.DbNull : input.avEquipment ? JSON.parse(JSON.stringify(input.avEquipment)) : undefined,
       accessibleEntrance: input.accessibleEntrance ?? false,
       notes: input.notes,
       isActive: input.isActive ?? true,
@@ -295,7 +295,7 @@ function isJson(value: unknown, seen = new Set<object>()): boolean {
 const equipment = z.custom<Prisma.InputJsonObject | Prisma.InputJsonArray | null>(value =>
   (value === null || typeof value === 'object') && isJson(value));
 const venueFields = z.object({
-  name: nonblank, address: nonblank, city: nonblank, state: nonblank, zip: nullableText,
+  name: nonblank, address: nonblank, city: nonblank, state: nonblank, zip: nonblank,
   country: nonblank, website: nullableText, mapUrl: nullableText, parkingInfo: nullableText,
   accessibilityInfo: nullableText, emergencyContact: nullableText, floorPlanUrl: nullableText,
 }).strict();
@@ -350,8 +350,8 @@ export async function writeVenueEntity(
       ? { country: 'USA', website: null, mapUrl: null, parkingInfo: null, accessibilityInfo: null, wifiNetwork: null, emergencyContact: null, floorPlanUrl: null }
       : { capacity: null, softCapacity: null, floor: null, building: null, avEquipment: null, accessibleEntrance: false, notes: null, isActive: true, venueId: input.venueId };
     const wouldBe = { ...(current ?? defaults), ...patch };
-    if (!(entity === 'room' ? roomFields.strip() : venueFields.strip()).safeParse(wouldBe).success) throw new Error('VALIDATION: Invalid merged venue or room fields.');
-    if (entity === 'room') {
+    if ((create || entity === 'venue') && !(entity === 'room' ? roomFields.strip() : venueFields.strip()).safeParse(wouldBe).success) throw new Error('VALIDATION: Invalid merged venue or room fields.');
+    if (entity === 'room' && (create || 'capacity' in patch || 'softCapacity' in patch)) {
       const merged = wouldBe as RoomPatch;
       if (merged.capacity != null && merged.softCapacity != null && merged.softCapacity > merged.capacity) throw new Error('VALIDATION: Soft capacity cannot exceed capacity');
     }
@@ -374,7 +374,10 @@ export async function writeVenueEntity(
       if (key === 'id' || key === 'venueId') continue;
       const before = current ? current[key as keyof Snapshot] : null;
       const after = saved[key as keyof Snapshot];
-      if (JSON.stringify(before) !== JSON.stringify(after)) diff[key] = { before, after };
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        // Contacts can name people other than the audit actor; never copy their PII.
+        diff[key] = key === 'emergencyContact' ? { changed: true } : { before, after };
+      }
     }
     const audit = auditData(saved.id, diff);
     await client.auditLog.create({ data: { ...audit, actorType: audit.actorType } });

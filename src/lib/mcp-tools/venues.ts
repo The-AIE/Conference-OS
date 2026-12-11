@@ -10,7 +10,7 @@ import { auditLogCreateData, type McpInputSchema, type ToolDescriptor, makeDef }
 const text = { type: 'string' };
 const nullableText = { type: ['string', 'null'] };
 const venueFields = {
-  name: text, address: text, city: text, state: text, zip: nullableText,
+  name: text, address: text, city: text, state: text, zip: text,
   country: text, website: nullableText, mapUrl: nullableText, parkingInfo: nullableText,
   accessibilityInfo: nullableText, emergencyContact: nullableText, floorPlanUrl: nullableText,
 };
