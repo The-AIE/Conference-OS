@@ -27,13 +27,14 @@ import Policies from '@/app/(admin)/organizer/events/[slug]/settings/sections/po
 import Tracking from '@/app/(admin)/organizer/events/[slug]/settings/sections/tracking';
 import Justification from '@/app/(admin)/organizer/events/[slug]/settings/sections/convince-your-boss';
 import Venue from '@/app/(admin)/organizer/events/[slug]/settings/sections/venue-and-rooms';
-const UNCERTAIN = 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.';
+const U = 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.';
+const R = 'Changes were not saved. Check your access and try again.';
 const event = { id: 'event-1', slug: 'conference', name: 'Conference', timezone: 'UTC', startDate: new Date('2027-01-01'), ticketSaleOpen: true } as Event;
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 const field = (selector: string) => document.querySelector(selector) as HTMLInputElement;
 const change = (selector: string, value: string) => fireEvent.change(field(selector), { target: { value } });
 const configCases = [
-  { name: 'branding', action: mocks.updateBranding, mount: () => render(createElement(Branding, { event })), selector: 'input[type=text]', value: '/draft.svg', newer: '/next.svg', key: 'logoUrl', save: 'Save Branding', success: { id: event.id } },
+  { name: 'branding', action: mocks.updateBranding, mount: () => render(createElement(Branding, { event })), selector: 'input[type=text]', value: 'https://10.0.0.5/logo.png', newer: '/next.svg', key: 'logoUrl', save: 'Save Branding', success: { id: event.id }, safe: R, code: 'not_saved' },
   { name: 'branding-custom', action: mocks.updateBranding, mount: () => { render(createElement(Branding, { event: { ...event, logoUrl: '/wordmark.svg' } })); fireEvent.click(button('Dedicated square mark')); }, selector: '#favicon-source-url', value: '/draft.svg', newer: '/next.svg', key: 'logoUrl', save: 'Save Branding', success: { id: event.id } },
   { name: 'cfp-config', action: mocks.updateCfpConfig, mount: () => render(createElement(Cfp, { event: { ...event, tracks: [] } })), selector: 'input[type=date]', value: '2027-01-01', newer: '2027-01-02', key: 'cfpCloseDate', save: 'Save Configuration', success: { id: event.id } },
   { name: 'tickets', action: mocks.updateEventTicketConfig, mount: () => render(createElement(Tickets, { event: { ...event, ticketTypes: [] } })), selector: 'input[type=number]', value: '400', newer: '500', key: 'totalCapacity', save: 'Save Configuration', success: { id: event.id } },
@@ -42,45 +43,38 @@ const configCases = [
   { name: 'convince-your-boss', action: mocks.updateEventJustificationConfig, mount: () => render(createElement(Justification, { event, justificationConfig: null })), selector: '#cyb-receipt', value: 'Receipt', newer: 'New receipt', key: 'receiptLine', save: 'Save changes', success: { success: true } },
 ];
 const outcomes = ['undefined', 'rejection', 'safe', 'malformed', 'success'] as const;
-function response(mock: ReturnType<typeof vi.fn>, kind: string, success: unknown, safe = UNCERTAIN) {
+function response(mock: ReturnType<typeof vi.fn>, kind: string, success: unknown, safe = U, code?: string) {
   if (kind === 'rejection') mock.mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
-  else mock.mockResolvedValueOnce(kind === 'success' ? success : kind === 'safe' ? { ok: false, error: safe } : kind === 'malformed' ? { ok: true, data: undefined } : undefined);
+  else mock.mockResolvedValueOnce(kind === 'success' ? success : kind === 'safe' ? { ok: false, error: safe, ...(code ? { code } : {}) } : kind === 'malformed' ? { ok: true, data: undefined } : undefined);
 }
-function outcome(kind: string, calls = 1, safe = UNCERTAIN) {
+function outcome(kind: string, calls = 1, safe = U) {
   expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? calls : 0);
   expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : calls);
-  if (kind !== 'success') expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? safe : UNCERTAIN);
-  expect(mocks.message).not.toHaveBeenCalled(); expect(mocks.capture).toHaveBeenCalledTimes(kind === 'success' || (kind === 'safe' && safe !== UNCERTAIN) ? 0 : calls);
+  if (kind !== 'success') expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? safe : U);
+  expect(mocks.message).not.toHaveBeenCalled(); expect(mocks.capture).toHaveBeenCalledTimes(kind === 'success' || (kind === 'safe' && safe !== U) ? 0 : calls);
   expect(document.body.textContent).not.toContain('SENTINEL_INTERNAL_ERROR');
   expect(JSON.stringify(mocks.error.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
 }
 beforeEach(() => { Object.values(mocks).forEach(mock => mock.mockReset()); vi.spyOn(window, 'confirm').mockReturnValue(true); });
 describe.each(configCases)('$name form result', testCase => {
+  const { action, mount, selector, value, newer, key, save, success } = testCase;
   it.each(outcomes)('%s preserves rendered draft and a later save submits it', async kind => {
-    const safe = 'safe' in testCase ? testCase.safe : UNCERTAIN;
-    response(testCase.action, kind, testCase.success, safe); testCase.mount(); change(testCase.selector, testCase.value);
-    await act(async () => { fireEvent.click(button(testCase.save)); });
-    outcome(kind, 1, safe);
-    expect(testCase.action).toHaveBeenCalledTimes(1); expect(field(testCase.selector).value).toBe(testCase.value);
-    expect(button(testCase.save).disabled).toBe(false); expect(mocks.refresh).not.toHaveBeenCalled();
-    testCase.action.mockResolvedValueOnce(testCase.success); change(testCase.selector, testCase.newer);
-    await act(async () => { fireEvent.click(button(testCase.save)); });
-    const payload = testCase.action.mock.lastCall?.[1][testCase.key]; expect(payload instanceof Date ? payload.toISOString().slice(0, 10) : String(payload)).toBe(testCase.newer);
-    expect(testCase.action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 2 : 1);
+    const safe = 'safe' in testCase ? testCase.safe : U;
+    response(action, kind, success, safe, 'code' in testCase ? testCase.code : undefined); mount(); change(selector, value); await act(async () => { fireEvent.click(button(save)); });
+    outcome(kind, 1, safe); expect(action).toHaveBeenCalledTimes(1); expect(field(selector).value).toBe(value);
+    expect(button(save).disabled).toBe(false); expect(mocks.refresh).not.toHaveBeenCalled(); action.mockResolvedValueOnce(success); change(selector, newer);
+    await act(async () => { fireEvent.click(button(save)); });
+    const payload = action.mock.lastCall?.[1][key]; expect(payload instanceof Date ? payload.toISOString().slice(0, 10) : String(payload)).toBe(newer);
+    expect(action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 2 : 1);
     expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1);
   });
   it.each([false, true])('keeps edits made during pending (success=%s)', async success => {
     let settle!: (value: unknown) => void;
-    testCase.action.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
-    testCase.mount(); change(testCase.selector, testCase.value);
-    const submit = button(testCase.save); fireEvent.click(submit); fireEvent.click(submit);
-    expect(submit.disabled).toBe(true); expect(testCase.action).toHaveBeenCalledTimes(1);
-    change(testCase.selector, testCase.newer);
-    await act(async () => { settle(success ? testCase.success : undefined); });
-    expect(field(testCase.selector).value).toBe(testCase.newer); expect(button(testCase.save).disabled).toBe(false);
-    outcome(success ? 'success' : 'undefined');
-    testCase.action.mockResolvedValueOnce(testCase.success); await act(async () => { fireEvent.click(button(testCase.save)); });
-    expect(testCase.action).toHaveBeenCalledTimes(2);
+    action.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; })); mount(); change(selector, value);
+    const submit = button(save); fireEvent.click(submit); fireEvent.click(submit); expect(submit.disabled).toBe(true); expect(action).toHaveBeenCalledTimes(1);
+    change(selector, newer); await act(async () => { settle(success ? testCase.success : undefined); });
+    expect(field(selector).value).toBe(newer); expect(button(save).disabled).toBe(false); outcome(success ? 'success' : 'undefined');
+    action.mockResolvedValueOnce(testCase.success); await act(async () => { fireEvent.click(button(save)); }); expect(action).toHaveBeenCalledTimes(2);
   });
 });
 const collections = [
@@ -89,35 +83,28 @@ const collections = [
   { name: 'policy', mount: () => render(createElement(Policies, { event: { ...event, customPolicies: [] } })), add: 'Add Policy', selector: 'input[type=text]', action: mocks.createCustomPolicy, key: 'title' },
 ];
 describe.each(collections)('$name create/reset', testCase => {
+  const { action, mount, add, selector, key } = testCase;
   it.each(outcomes)('%s resets and refreshes only after acknowledgement', async kind => {
-    response(testCase.action, kind, { id: 'created' }); testCase.mount(); fireEvent.click(button(testCase.add)); change(testCase.selector, 'Draft');
-    const form = field(testCase.selector).closest('form')!;
-    await act(async () => { fireEvent.submit(form); });
-    outcome(kind); expect(testCase.action).toHaveBeenCalledTimes(1);
+    response(action, kind, { id: 'created' }); mount(); fireEvent.click(button(add)); change(selector, 'Draft');
+    const form = field(selector).closest('form')!; await act(async () => { fireEvent.submit(form); }); outcome(kind); expect(action).toHaveBeenCalledTimes(1);
     expect(mocks.refresh).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
     if (kind === 'success') expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
     else {
-      expect(field(testCase.selector).value).toBe('Draft'); expect(button('Create').disabled).toBe(false);
-      testCase.action.mockResolvedValueOnce({ id: 'created' }); change(testCase.selector, 'Next');
-      await act(async () => { fireEvent.submit(form); });
-      expect(testCase.action.mock.lastCall?.[1][testCase.key]).toBe('Next'); expect(testCase.action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(1);
-      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+      expect(field(selector).value).toBe('Draft'); expect(button('Create').disabled).toBe(false); action.mockResolvedValueOnce({ id: 'created' }); change(selector, 'Next');
+      await act(async () => { fireEvent.submit(form); }); expect(action.mock.lastCall?.[1][key]).toBe('Next'); expect(action).toHaveBeenCalledTimes(2);
+      expect(mocks.success).toHaveBeenCalledTimes(1); expect(mocks.refresh).toHaveBeenCalledTimes(1);
     }
   });
   it.each([false, true])('locks the submitted create draft and resets only on success (success=%s)', async success => {
     let settle!: (value: unknown) => void;
-    testCase.action.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
-    testCase.mount(); fireEvent.click(button(testCase.add)); change(testCase.selector, 'Submitted');
-    const form = field(testCase.selector).closest('form')!;
-    fireEvent.submit(form); fireEvent.submit(form); expect(testCase.action).toHaveBeenCalledTimes(1); expect(button('Creating...').disabled).toBe(true);
-    expect(field(testCase.selector).matches(':disabled')).toBe(true); expect(testCase.action.mock.calls[0][1][testCase.key]).toBe('Submitted'); change(testCase.selector, 'Newer');
-    await act(async () => { settle(success ? { id: 'created' } : undefined); });
-    outcome(success ? 'success' : 'undefined');
-    if (success) { expect(screen.queryByRole('button', { name: 'Create' })).toBeNull(); fireEvent.click(button(testCase.add)); expect(field(testCase.selector).value).toBe(''); change(testCase.selector, 'Newer'); }
-    else { expect(field(testCase.selector).value).toBe('Newer'); expect(button('Create').disabled).toBe(false); }
-    expect(field(testCase.selector).matches(':disabled')).toBe(false);
-    testCase.action.mockResolvedValueOnce({ id: 'next' }); await act(async () => { fireEvent.submit(field(testCase.selector).closest('form')!); });
-    expect(testCase.action.mock.lastCall?.[1][testCase.key]).toBe('Newer'); expect(testCase.action).toHaveBeenCalledTimes(2);
+    action.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; })); mount(); fireEvent.click(button(add)); change(selector, 'Submitted');
+    const form = field(selector).closest('form')!; fireEvent.submit(form); fireEvent.submit(form); expect(action).toHaveBeenCalledTimes(1); expect(button('Creating...').disabled).toBe(true);
+    expect(field(selector).matches(':disabled')).toBe(true); expect(action.mock.calls[0][1][key]).toBe('Submitted'); change(selector, 'Newer');
+    await act(async () => { settle(success ? { id: 'created' } : undefined); }); outcome(success ? 'success' : 'undefined');
+    if (success) { expect(screen.queryByRole('button', { name: 'Create' })).toBeNull(); fireEvent.click(button(add)); expect(field(selector).value).toBe(''); change(selector, 'Newer'); }
+    else { expect(field(selector).value).toBe('Newer'); expect(button('Create').disabled).toBe(false); }
+    expect(field(selector).matches(':disabled')).toBe(false); action.mockResolvedValueOnce({ id: 'next' }); await act(async () => { fireEvent.submit(field(selector).closest('form')!); });
+    expect(action.mock.lastCall?.[1][key]).toBe('Newer'); expect(action).toHaveBeenCalledTimes(2);
   });
 });
 const deletes = [
@@ -126,21 +113,19 @@ const deletes = [
   { name: 'policy', action: mocks.deleteCustomPolicy, mount: () => render(createElement(Policies, { event: { ...event, customPolicies: [{ id: 'row', title: 'Existing', body: 'Policy' } as EventPolicy] } })) },
 ];
 describe.each(deletes)('$name delete', testCase => {
+  const { action, mount } = testCase;
   it.each(outcomes)('%s retains the row and only refreshes on confirmation', async kind => {
     let settle!: (value: unknown) => void;
     let reject!: (error: Error) => void;
-    testCase.action.mockImplementationOnce(() => new Promise((resolve, fail) => { settle = resolve; reject = fail; }));
-    testCase.mount(); const submit = button('Delete Existing');
-    fireEvent.click(submit); fireEvent.click(submit);
-    expect(submit.disabled).toBe(true); expect(testCase.action).toHaveBeenCalledExactlyOnceWith('row');
+    action.mockImplementationOnce(() => new Promise((resolve, fail) => { settle = resolve; reject = fail; })); mount(); const submit = button('Delete Existing');
+    fireEvent.click(submit); fireEvent.click(submit); expect(submit.disabled).toBe(true); expect(action).toHaveBeenCalledExactlyOnceWith('row');
     await act(async () => {
       if (kind === 'rejection') reject(new Error('SENTINEL_INTERNAL_ERROR'));
-      else settle(kind === 'success' ? { id: 'row' } : kind === 'safe' ? { ok: false, error: UNCERTAIN } : kind === 'malformed' ? { id: undefined } : undefined);
+    else settle(kind === 'success' ? { id: 'row' } : kind === 'safe' ? { ok: false, error: U } : kind === 'malformed' ? { id: undefined } : undefined);
     });
-    outcome(kind); expect(submit.disabled).toBe(false); expect(screen.getByText('Existing')).toBeTruthy();
-    expect(mocks.refresh).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
-    testCase.action.mockResolvedValueOnce({ id: 'row' }); await act(async () => { fireEvent.click(submit); });
-    expect(testCase.action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 2 : 1);
+    outcome(kind); expect(submit.disabled).toBe(false); expect(screen.getByText('Existing')).toBeTruthy(); expect(mocks.refresh).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
+    action.mockResolvedValueOnce({ id: 'row' }); await act(async () => { fireEvent.click(submit); });
+    expect(action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 2 : 1);
   });
 });
 it.each(outcomes)('venue selection %s preserves selection and permits explicit resubmission', async kind => {
@@ -170,7 +155,7 @@ it.each(outcomes)('publish toggle %s keeps newer copy and only exposes confirmed
   change('#cyb-receipt', 'Newer copy');
   await act(async () => {
     if (kind === 'rejection') reject(new Error('SENTINEL_INTERNAL_ERROR'));
-    else settle(kind === 'success' ? { success: true } : kind === 'safe' ? { ok: false, error: UNCERTAIN } : kind === 'malformed' ? { success: 'yes' } : undefined);
+    else settle(kind === 'success' ? { success: true } : kind === 'safe' ? { ok: false, error: U } : kind === 'malformed' ? { success: 'yes' } : undefined);
   });
   outcome(kind); expect(toggle.disabled).toBe(false);
   expect(toggle.checked).toBe(kind === 'success' ? false : true); expect(field('#cyb-receipt').value).toBe('Newer copy');

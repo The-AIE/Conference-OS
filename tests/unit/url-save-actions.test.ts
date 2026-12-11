@@ -195,6 +195,16 @@ describe('URL save action boundaries', () => {
     mocks.virtualSessionUpdate.mockResolvedValue({ id: 'virtual-1' });
   });
 
+  it.each(['http://cdn.example.com/logo.png', 'cdn.example.com/logo.png',
+    'https://user:pass@cdn.example.com/logo.png', 'https://10.0.0.5/logo.png',
+  ])('returns a stable refusal before any branding Prisma call: %s', async logoUrl => {
+    const result = await updateBranding('event-1', { logoUrl, themePrimaryColor: null,
+      themeAccentColor: null, themeDarkBg: null, themeFont: null, themeButtonStyle: null });
+    expect(result).toEqual({ ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
   it('normalizes every editable event link before saving', async () => {
     await updateEventDetails('event-1', {
       name: 'Cosmic',

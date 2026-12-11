@@ -8,7 +8,8 @@ import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
-import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { HttpUrlValidationError, normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { settingsRefusal } from "@/lib/settings-contract";
 import { DEFAULT_VISUAL_TEMPLATE, isVisualTemplateId, mergeVisualTemplateIntoFeatures } from "@/lib/visual-templates";
 
 export async function updateBranding(
@@ -28,15 +29,21 @@ export async function updateBranding(
 
   // Accept a site-relative logo path or HTTPS CDN URL. Derive the favicon from logoUrl at request
   // time instead of maintaining a separate field.
-  const logoParsed = (() => {
-    const raw = data.logoUrl?.trim() ?? '';
-    if (!raw) return null;
-    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
-    return normalizeOptionalHttpUrl(raw, {
-      label: 'Event logo URL',
-      kind: 'image',
-    });
-  })();
+  let logoParsed: string | null;
+  try {
+    logoParsed = (() => {
+      const raw = data.logoUrl?.trim() ?? '';
+      if (!raw) return null;
+      if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+      return normalizeOptionalHttpUrl(raw, {
+        label: 'Event logo URL',
+        kind: 'image',
+      });
+    })();
+  } catch (error) {
+    if (error instanceof HttpUrlValidationError) return settingsRefusal('not_saved');
+    throw error;
+  }
 
   const existing = await prisma.event.findUnique({
     where: { id: eventId },
