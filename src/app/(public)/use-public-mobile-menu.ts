@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useLayoutEffect, useRef, useCallback, useMemo, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useState, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 export function usePublicMobileMenu(pathname: string, eventSlug: string) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -29,23 +29,23 @@ export function usePublicMobileMenu(pathname: string, eventSlug: string) {
       window.removeEventListener('scroll', measure);
     };
   }, [sidebarOpen, eventSlug]);
-  const setMobileMenu = useCallback((panel: HTMLElement | null) => {
+  const setMobileMenu = (panel: HTMLElement | null) => {
     mobileMenuRef.current = panel;
-  }, []);
+  };
   const menuResetKey = `${pathname}#${menuSession}`;
-  const toggleMenu = useCallback(() => {
+  const toggleMenu = () => {
     if (!sidebarOpen) setMenuSession((session) => session + 1);
     setSidebarOpen(!sidebarOpen);
-  }, [sidebarOpen]);
-  const closeMenu = useCallback(() => setSidebarOpen(false), []);
+  };
+  const closeMenu = () => setSidebarOpen(false);
   // If no open group handles Escape, close the whole menu and return focus to its trigger.
-  const onMenuKeyDown = useCallback((event: ReactKeyboardEvent) => {
+  const onMenuKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== 'Escape' || !sidebarOpen) return;
     setSidebarOpen(false);
     menuButtonRef.current?.focus();
-  }, [sidebarOpen]);
+  };
 
-  return useMemo(() => ({
+  return {
     sidebarOpen,
     menuButtonRef,
     setMobileMenu,
@@ -53,5 +53,5 @@ export function usePublicMobileMenu(pathname: string, eventSlug: string) {
     toggleMenu,
     closeMenu,
     onMenuKeyDown,
-  }), [sidebarOpen, setMobileMenu, menuResetKey, toggleMenu, closeMenu, onMenuKeyDown]);
+  };
 }

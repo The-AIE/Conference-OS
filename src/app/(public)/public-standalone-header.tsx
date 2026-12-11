@@ -12,7 +12,7 @@ import { SearchForm } from '@/components/search-form';
 import type { NavEntry } from '@/lib/public-event-nav';
 import type { VisualTemplateId } from '@/lib/visual-templates';
 import type { PublicBrandPayload } from '@/lib/public-brand';
-import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
+import type { EventBarCta } from '@/lib/public-header-nav';
 import type { usePublicMobileMenu } from './use-public-mobile-menu';
 import { NavAnchor, DesktopNavEntries, MobileNavEntries } from './public-layout-navigation';
 import { mobileMenuScrollClass, publicNavigationStyles } from './public-navigation-styles';
@@ -26,14 +26,8 @@ interface PublicStandaloneHeaderProps {
   logoLabel: string;
   currentBrand: PublicBrandPayload | null;
   items: readonly NavEntry[];
-  homepageCampaignCta: ResolvedCampaignPhase['primaryCta'] | null;
-  registerCta: {
-    href: string;
-    external: boolean;
-    label: string;
-    ariaLabel: string;
-    current: 'page' | undefined;
-  } | null;
+  cta: EventBarCta | null;
+  ctaCurrent: 'page' | undefined;
   mobileMenu: ReturnType<typeof usePublicMobileMenu>;
 }
 
@@ -46,8 +40,8 @@ export function PublicStandaloneHeader({
   logoLabel,
   currentBrand,
   items,
-  homepageCampaignCta,
-  registerCta,
+  cta,
+  ctaCurrent,
   mobileMenu,
 }: PublicStandaloneHeaderProps) {
   const {
@@ -58,23 +52,16 @@ export function PublicStandaloneHeader({
     isBroadside, navLinkClass, mobileNavLinkClass,
     registerCtaClass, mobileRegisterCtaClass,
   } = publicNavigationStyles(visualTemplate);
-  const headerCta = eventSlug ? registerCta : homepageCampaignCta && {
-    href: homepageCampaignCta.href,
-    external: homepageCampaignCta.external,
-    label: homepageCampaignCta.text,
-    ariaLabel: homepageCampaignCta.text,
-    current: undefined,
-  };
-  const renderCta = (className: string, onClick?: () => void) => headerCta ? (
+  const renderCta = (className: string, onClick?: () => void) => cta ? (
     <NavAnchor
-      href={headerCta.href}
-      external={headerCta.external}
+      href={cta.href}
+      external={cta.external}
       className={className}
-      aria-label={headerCta.ariaLabel}
-      aria-current={headerCta.current}
+      aria-label={cta.ariaLabel}
+      aria-current={ctaCurrent}
       onClick={onClick}
     >
-      {headerCta.label}
+      {cta.label}
     </NavAnchor>
   ) : null;
   const MobilePanel = eventSlug ? 'nav' : 'div';
@@ -195,7 +182,7 @@ export function PublicStandaloneHeader({
                 isBroadside ? 'border-stone-200/80' : 'border-white/10'
               }`}
             >
-              <DesktopNavEntries entries={items} pathname={pathname} template={visualTemplate} ticketsTitle />
+              <DesktopNavEntries entries={items} pathname={pathname} template={visualTemplate} />
             </nav>
           ) : null}
           <MobilePanel

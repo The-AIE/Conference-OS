@@ -102,6 +102,9 @@ saves the whole list. Hiding every item keeps the menu empty; deleting every
 saved row restores the defaults. Event identity, search, Help, account controls,
 and the separately managed registration action are outside this link list.
 
+The header marks the current ticket action using its resolved destination. A link
+labelled **Tickets** does not automatically receive a ticket-pricing tooltip.
+
 ## Build and publish the program
 
 - Configure the CFP before sending speakers to `/events/<event-slug>/cfp`.

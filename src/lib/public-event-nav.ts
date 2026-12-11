@@ -13,6 +13,7 @@
 export interface NavLink {
   href: string;
   label: string;
+  title?: string;
   /**
    * Use exact path matching when a child destination lives beneath another top-level section,
    * preventing both items from appearing active.
@@ -97,7 +98,7 @@ export function publicEventParticipateLinks(
           label: 'Register',
           external: true,
         }
-      : { href: `/events/${eventSlug}/register`, label: 'Register' }
+      : { href: `/events/${eventSlug}/register`, label: 'Register', title: 'View ticket pricing and tiers' }
     : null;
   // Place Submit a Talk first in Participate while the CFP is open, ahead of Register.
   const cfpLink: NavLink | null = cfpOpen

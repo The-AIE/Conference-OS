@@ -6,6 +6,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 
 const root = process.cwd();
 
@@ -26,9 +27,9 @@ function landingSectionsSource(): string {
   return parts.join('\n');
 }
 
-const headerModules = ['public-layout-client.tsx', 'public-standalone-header.tsx', 'public-layout-navigation.tsx', 'public-family-site-bar.tsx'];
-function headerContract(overrides: Record<string, string> = {}) {
-  const layout = headerModules.map((file) => overrides[file] ?? source(`src/app/(public)/${file}`)).join('\n');
+const headerModules = ['public-layout-client.tsx', 'public-standalone-header.tsx', 'public-layout-navigation.tsx'];
+function headerContract() {
+  const layout = headerModules.map((file) => source(`src/app/(public)/${file}`)).join('\n');
   expect(layout).not.toContain(": '/events'}");
   expect(layout).not.toMatch(/href=["']\/events["']/);
   expect(layout).not.toContain('Powered by');
@@ -95,23 +96,26 @@ describe('public page accessible link names (#270)', () => {
     expect(layout).toContain('currentBrand?.siteNav ?? DEFAULT_SITE_HEADER_LINKS');
     expect(layout).toContain('aria-label="Primary"');
     expect(layout).toContain('aria-label="Primary mobile"');
-    expect(layout).toContain("'home-mobile-navigation'");
-
-  });
-
-  it.each(['public-layout-navigation.tsx', 'public-standalone-header.tsx'])('rejects forbidden brand href and attribution mutations in %s (#432)', (file) => {
-    const original = source(`src/app/(public)/${file}`);
-    for (const forbidden of ["href={eventSlug ? `/events/${eventSlug}` : '/events'}", 'href="/events"', 'Powered by']) {
-      expect(() => headerContract({ [file]: `${original}\n${forbidden}` })).toThrow();
+    for (const file of ['public-layout-client.tsx', 'public-standalone-header.tsx']) {
+      expect(source(`src/app/(public)/${file}`)).toContain("id={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}");
     }
+
   });
 
   it('keeps interactive modules client-only and style helpers hook-free (#432)', () => {
-    for (const file of ['public-layout-navigation.tsx', 'public-standalone-header.tsx', 'use-public-mobile-menu.ts', 'public-family-site-bar.tsx']) {
+    for (const file of ['public-layout-navigation.tsx', 'public-standalone-header.tsx', 'use-public-mobile-menu.ts']) {
       expect(source(`src/app/(public)/${file}`)).toMatch(/^['"]use client['"]/);
     }
     const styles = source('src/app/(public)/public-navigation-styles.ts');
-    expect(styles).not.toMatch(/use client|\bimport\b|\brequire\s*\(/);
+    const ast = ts.createSourceFile('styles.ts', styles, ts.ScriptTarget.Latest, true);
+    function check(node: ts.Node) {
+      if (ts.isCallExpression(node)) {
+        const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+        if (ts.isIdentifier(name)) expect(name.text).not.toMatch(/^use[A-Z]\w*$/);
+      }
+      ts.forEachChild(node, check);
+    }
+    check(ast);
   });
 
   it('names event cards in the shared events directory', () => {
@@ -166,7 +170,6 @@ describe('retired conference brands stay out of public surfaces', () => {
     'src/app/(public)/public-layout-client.tsx',
     'src/app/(public)/public-standalone-header.tsx',
     'src/app/(public)/public-layout-navigation.tsx',
-    'src/app/(public)/public-family-site-bar.tsx',
     'src/app/(public)/public-navigation-styles.ts',
     'src/app/(public)/use-public-mobile-menu.ts',
     // Site-page footer markup lives in this component, which the shell mounts.

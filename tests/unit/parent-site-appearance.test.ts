@@ -38,7 +38,6 @@ const IMPLEMENTATION = [
   'src/app/(public)/public-layout-client.tsx',
   'src/app/(public)/public-standalone-header.tsx',
   'src/app/(public)/public-layout-navigation.tsx',
-  'src/app/(public)/public-family-site-bar.tsx',
   'src/app/(public)/public-navigation-styles.ts',
   'src/app/(public)/use-public-mobile-menu.ts',
   'src/app/(public)/events/[eventSlug]/layout.tsx',

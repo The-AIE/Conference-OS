@@ -16,15 +16,10 @@ import { SearchToggle } from '@/components/search-toggle';
 import { ParentSiteBrandShell } from '@/components/parent-site-brand-bar';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { parentSiteChrome } from '@/lib/parent-site-chrome';
-import {
-  fontFaceCss,
-  neutralSiteChrome,
-  siteChromeFontStyle,
-  type SiteChromeConfig,
-} from '@/lib/site-chrome-config';
+import { fontFaceCss, neutralSiteChrome, siteChromeFontStyle, type SiteChromeConfig } from '@/lib/site-chrome-config';
 import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
 import type { SiteAnnouncementView } from '@/lib/site-announcement';
-import { Menu, X } from 'lucide-react';
+import { Menu, X, Mail, BellPlus } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
@@ -40,6 +35,7 @@ import {
   eventBarDetails,
   familyParentEntries,
   resolveEventsBar,
+  splitParentBarIcons,
 } from '@/lib/public-header-nav';
 import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
@@ -52,8 +48,8 @@ import {
 } from '@/lib/visual-templates';
 
 import { NavAnchor, DesktopNavEntries, MobileNavEntries } from './public-layout-navigation';
-import { mobileMenuScrollClass, publicNavigationStyles } from './public-navigation-styles';
-import { PublicFamilySiteBar } from './public-family-site-bar';
+import { mobileMenuScrollClass, publicNavigationStyles, parentBarLinkClass, parentBarFocusClass } from './public-navigation-styles';
+import { ParentSiteBar } from '@/components/parent-site-header';
 import { usePublicMobileMenu } from './use-public-mobile-menu';
 import { PublicStandaloneHeader } from './public-standalone-header';
 
@@ -181,15 +177,6 @@ export default function PublicLayoutClient({
     registerCtaClass,
     mobileRegisterCtaClass,
   } = publicNavigationStyles(visualTemplate);
-  const registerCtaCurrent =
-    !registerExternal &&
-    eventSlug &&
-    isNavItemActive(pathname, {
-      href: `/events/${eventSlug}/register`,
-    })
-      ? ('page' as const)
-      : undefined;
-
   // Use the stable SSR family seed to decide whether parent and events bars exist, so soft navigation
   // cannot make them appear or disappear. Resolve the events bar from route-independent family data
   // until route branding matches; an absent or invalid parent URL uses the single header.
@@ -209,13 +196,13 @@ export default function PublicLayoutClient({
   const parentEntries = family
     ? familyParentEntries(family.parentNav, family.parentSiteUrl)
     : [];
+  const { links: parentTextEntries, icons: parentIconEntries } = splitParentBarIcons(parentEntries);
   const allEventsCurrent = pathname === ALL_EVENTS_HREF ? ('page' as const) : undefined;
   // Use the same defaults or organizer override as the single header and
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
   const registerBarCta = {
-    current: registerCtaCurrent,
     href: registerHref,
     external: registerExternal,
     label: registerCtaLabel,
@@ -251,13 +238,54 @@ export default function PublicLayoutClient({
        * Reserve the non-sticky parent bar's h-11 height in server markup to avoid a hydration layout
        * shift.
        */}
-      <PublicFamilySiteBar
-        family={family}
-        pathname={pathname}
-        eventSlug={eventSlug}
+      <ParentSiteBar
+        parentSiteUrl={family.parentSiteUrl}
+        parentSiteName={family.parentSiteName}
+        parentLogoUrl={family.parentLogoUrl}
+        eventsLinkCurrent={installChrome.header.directoryLink ? pathname === installChrome.header.directoryLink.href : false}
+        eventsLinkActive={pathname === '/' || pathname === '/past-events' || Boolean(eventSlug)}
         directoryLink={installChrome.header.directoryLink}
-        entries={parentEntries}
-        visualTemplate={visualTemplate}
+        linkClassName={parentBarLinkClass}
+        focusClassName={parentBarFocusClass}
+        desktopEntries={<DesktopNavEntries entries={parentTextEntries} pathname={pathname} template={visualTemplate} idPrefix="parent-nav-group" tone="parent" />}
+        utilities={
+          <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
+            {parentIconEntries.map((entry) => {
+              const Icon = entry.icon === 'contact' ? Mail : BellPlus;
+              return (
+                <NavAnchor
+                  key={`${entry.href}:${entry.label}`}
+                  href={entry.href}
+                  external={entry.external}
+                  aria-label={entry.label}
+                  title={entry.label}
+                  className={`hidden min-h-11 min-w-11 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 sm:inline-flex ${parentBarFocusClass}`}
+                >
+                  <Icon className="size-5" aria-hidden="true" />
+                </NavAnchor>
+              );
+            })}
+            <SearchForm
+              action="/search"
+              placeholder="Search"
+              variant="public"
+              compact
+              enableShortcut
+              className="hidden w-48 xl:flex"
+            />
+            <SearchToggle
+              action="/search"
+              placeholder="Search"
+              variant="public"
+              headerTone="light"
+              className="public-parent-search hidden sm:inline-flex xl:hidden"
+            />
+            <ContextualHelpPanel headerTone="light" iconOnly />
+            <ConditionalUserButton
+              signInClassName={`inline-flex min-h-11 items-center rounded-md px-2 text-sm font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${parentBarFocusClass}`}
+            />
+          </div>
+        }
       />
 
       {/* Keep the event identity in the sticky events header. */}
@@ -556,8 +584,8 @@ export default function PublicLayoutClient({
           logoLabel={logoLabel}
           currentBrand={currentBrand}
           items={items}
-          homepageCampaignCta={homepageCampaignCta}
-          registerCta={showRegisterCta ? registerBarCta : null}
+          cta={barCta}
+          ctaCurrent={barCtaCurrent}
           mobileMenu={mobileMenu}
         />
       )}

@@ -18,7 +18,6 @@ const css = readFileSync(path.resolve(process.cwd(), 'src/components/parent-site
 const layout = readFileSync(path.resolve(process.cwd(), 'src/app/(public)/public-layout-client.tsx'), 'utf8') +
   readFileSync(path.resolve(process.cwd(), 'src/app/(public)/public-layout-navigation.tsx'), 'utf8') +
   readFileSync(path.resolve(process.cwd(), 'src/app/(public)/public-standalone-header.tsx'), 'utf8') +
-  readFileSync(path.resolve(process.cwd(), 'src/app/(public)/public-family-site-bar.tsx'), 'utf8') +
   readFileSync(path.resolve(process.cwd(), 'src/app/(public)/public-navigation-styles.ts'), 'utf8');
 const searchToggle = readFileSync(path.resolve(process.cwd(), 'src/components/search-toggle.tsx'), 'utf8');
 const tailwindTheme = readFileSync(path.resolve(process.cwd(), 'node_modules/tailwindcss/theme.css'), 'utf8');

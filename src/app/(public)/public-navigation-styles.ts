@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { VisualTemplateId } from '@/lib/visual-templates';
+
 // Parent links keep their white-bar palette across event templates.
 export const parentBarFocusClass =
   'focus-visible:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-700';
@@ -20,20 +22,22 @@ export const parentBarPanelClass =
 export const mobileMenuScrollClass =
   'overflow-x-hidden overflow-y-auto overscroll-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
 
-export function publicNavigationStyles(template: string) {
+export function linkTone(template: VisualTemplateId, active: boolean): string {
+  return template === 'broadside'
+    ? active
+      ? 'text-stone-900 underline underline-offset-[0.35em]'
+      : 'text-stone-600 hover:text-stone-900'
+    : active
+      ? 'rounded-md bg-white/10 text-white'
+      : 'rounded-md text-gray-300 hover:bg-white/10 hover:text-white';
+}
+
+export function publicNavigationStyles(template: VisualTemplateId) {
   const isBroadside = template === 'broadside';
-  const linkTone = (active: boolean) =>
-    isBroadside
-      ? active
-        ? 'text-stone-900 underline underline-offset-[0.35em]'
-        : 'text-stone-600 hover:text-stone-900'
-      : active
-        ? 'rounded-md bg-white/10 text-white'
-        : 'rounded-md text-gray-300 hover:bg-white/10 hover:text-white';
   const navLinkClass = (active: boolean) =>
-    `vt-nav-link shrink-0 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${linkTone(active)} ${isBroadside && active ? 'decoration-stone-900' : ''}`;
+    `vt-nav-link shrink-0 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${linkTone(template, active)} ${isBroadside && active ? 'decoration-stone-900' : ''}`;
   const mobileNavLinkClass = (active: boolean) =>
-    `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium wrap-anywhere transition-colors ${linkTone(active)}`;
+    `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium wrap-anywhere transition-colors ${linkTone(template, active)}`;
   const registerCtaClass = isBroadside
     ? 'vt-register-cta shrink-0 rounded-sm bg-nebula-700 px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-nebula-800'
     : 'vt-register-cta shrink-0 rounded-full bg-[#0055FF] px-3 py-2 text-sm font-semibold whitespace-nowrap text-white transition-colors hover:bg-[#0044CC]';

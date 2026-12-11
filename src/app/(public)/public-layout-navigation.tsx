@@ -8,9 +8,10 @@ import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 're
 import Link from 'next/link';
 import { ChevronDown } from 'lucide-react';
 import { isNavGroup, isNavItemActive, isNavGroupActive, type NavEntry, type NavGroup, type NavLink } from '@/lib/public-event-nav';
-import { parentBarLinkClass, parentBarPanelLinkClass, parentBarPanelClass, publicNavigationStyles } from './public-navigation-styles';
+import { parentBarLinkClass, parentBarPanelLinkClass, parentBarPanelClass, publicNavigationStyles, linkTone } from './public-navigation-styles';
 import type { VisualTemplateId } from '@/lib/visual-templates';
 
+// Transforms, filters and backdrop-filter contain fixed descendants; subtract their viewport offset.
 function fixedContainingBlock(el: HTMLElement | null): HTMLElement | null {
   for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
     const style = getComputedStyle(node);
@@ -44,12 +45,11 @@ export function NavDropdown({
   const isParent = tone === 'parent';
   const isBroadside = template === 'broadside' && !isParent;
   const [openedAt, setOpenedAt] = useState<string | null>(null);
-  // Forget the opening route as soon as navigation leaves it, including Back/Forward.
-  if (openedAt !== null && openedAt !== pathname) setOpenedAt(null);
   const open = openedAt === pathname;
   const close = () => setOpenedAt(null);
 
-// Fixed panels escape nav overflow and account for containing blocks.
+  // Horizontal overflow also clips vertically: use fixed, not absolute, panels inside the nav.
+  // Keep them in the DOM subtree so outside-click and focus dismissal still work.
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -69,6 +69,7 @@ export function NavDropdown({
     panel.style.top = `${rect.bottom + 4 - (block?.top ?? 0)}px`;
   };
 
+  // Measure after opening: a hidden panel has no width for viewport clamping.
   useLayoutEffect(() => {
     if (open) measure();
   }, [open]);
@@ -88,6 +89,7 @@ export function NavDropdown({
       buttonRef.current?.focus();
     };
 
+    // The parent bar is not sticky; window scroll moves its trigger as well as strip scroll/resize.
     const onReflow = () => measure();
 
     document.addEventListener('pointerdown', onPointerDown);
@@ -120,14 +122,8 @@ export function NavDropdown({
         aria-controls={panelId}
         aria-current={active ? 'true' : undefined}
         className={isParent ? `${parentBarLinkClass(active || open)} gap-1` : `vt-nav-link inline-flex min-h-11 shrink-0 items-center gap-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
-          isBroadside
-            ? active || open
-              ? 'text-stone-900 underline decoration-stone-900 underline-offset-[0.35em]'
-              : 'text-stone-600 hover:text-stone-900'
-            : active || open
-              ? 'rounded-md bg-white/10 text-white'
-              : 'rounded-md text-gray-300 hover:bg-white/10 hover:text-white'
-        }`}
+          linkTone(template, active || open)
+        } ${isBroadside && (active || open) ? 'decoration-stone-900' : ''}`}
       >
         {group.label}
         <ChevronDown
@@ -152,16 +148,11 @@ export function NavDropdown({
               key={`${child.href}:${child.label}`}
               href={child.href}
               external={child.external}
+              title={child.title}
               aria-current={childActive ? 'page' : undefined}
               onClick={close}
               className={isParent ? parentBarPanelLinkClass(childActive) : `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
-                isBroadside
-                  ? childActive
-                    ? 'text-stone-900 underline underline-offset-[0.35em]'
-                    : 'text-stone-600 hover:text-stone-900'
-                  : childActive
-                    ? 'rounded-md bg-white/10 text-white'
-                    : 'rounded-md text-gray-300 hover:bg-white/10 hover:text-white'
+                linkTone(template, childActive)
               }`}
             >
               {child.label}
@@ -209,6 +200,7 @@ export function NavAnchor({
   );
 }
 
+// SSR renders the links hidden until expanded, keeping collapsed children out of tab order and speech.
 function MobileNavGroup({
   group,
   id,
@@ -261,6 +253,7 @@ function MobileNavGroup({
   );
 }
 
+// One open group per section; the route/session key resets disclosures on navigation or reopening.
 export function MobileNavEntries({
   entries,
   idPrefix,
@@ -283,6 +276,7 @@ export function MobileNavEntries({
         key={`${link.href}:${link.label}`}
         href={link.href}
         external={link.external}
+        title={link.title}
         aria-current={active ? 'page' : undefined}
         className={linkClassName(active)}
         onClick={onNavigate}
@@ -322,14 +316,12 @@ export function DesktopNavEntries({
   template,
   idPrefix = 'nav-group',
   tone = 'default',
-  ticketsTitle = false,
 }: {
   entries: readonly NavEntry[];
   pathname: string;
   template: VisualTemplateId;
   idPrefix?: string;
   tone?: 'default' | 'parent';
-  ticketsTitle?: boolean;
 }) {
   const { navLinkClass } = publicNavigationStyles(template);
   return entries.map((entry) => {
@@ -344,7 +336,7 @@ export function DesktopNavEntries({
         external={entry.external}
         aria-current={active ? 'page' : undefined}
         className={tone === 'parent' ? parentBarLinkClass(active) : navLinkClass(active)}
-        title={ticketsTitle && entry.label === 'Tickets' ? 'View ticket pricing and tiers' : undefined}
+        title={entry.title}
       >
         {entry.label}
       </NavAnchor>
