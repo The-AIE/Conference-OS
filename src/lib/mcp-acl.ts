@@ -174,7 +174,7 @@ export function isContentOnlyPrincipal(ctx: McpAuthContext): boolean {
 
 /** Actor fields for AuditLog rows. */
 export function mcpAuditActor(ctx: McpAuthContext): {
-  actorType: "API_KEY" | "HUMAN";
+  actorType: "AGENT" | "HUMAN";
   actorId: string;
 } {
   if ((ctx.principalType ?? "API_KEY") === "CLERK") {
@@ -183,7 +183,7 @@ export function mcpAuditActor(ctx: McpAuthContext): {
       actorId: ctx.clerkUserId || ctx.keyId,
     };
   }
-  return { actorType: "API_KEY", actorId: ctx.keyId };
+  return { actorType: "AGENT", actorId: ctx.keyId };
 }
 
 export type AuthorizeResult =

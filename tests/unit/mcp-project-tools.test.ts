@@ -54,7 +54,7 @@ async function success(name: string, args: Record<string, unknown> = {}, auth = 
   expect(result.content).toHaveLength(1);
   expect(result.content[0].type).toBe('text');
   expect(mocks.audit.mock.calls).toStrictEqual([[{ data: {
-    actorType: 'API_KEY', actorId: 'test-key', action: 'MCP_TOOL_CALL', entityType: 'mcp_tool', entityId: name,
+    actorType: 'AGENT', actorId: 'test-key', action: 'MCP_TOOL_CALL', entityType: 'mcp_tool', entityId: name,
     diff: { eventId: auth.eventId ?? args.eventId, params: args, principalType: 'API_KEY' },
   } }]]);
   expect(mocks.upsert).not.toHaveBeenCalled();
