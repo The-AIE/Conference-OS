@@ -12,10 +12,14 @@ expose the matching write tools. Treat an MCP key as you would an admin login.
 See [MCP roles and permissions](../MCP-RBAC.md).
 
 Event Administrators can rename a track with `update_track`, using its `trackId`
-from `list_tracks` and a `name` of 1–120 Unicode code points after trimming.
-Another track in the same event cannot have the same trimmed name ignoring
-en-US casing. A casing-only change is saved and audited; submitting the exact
-current spelling alone is a no-op. Track links keep their IDs and URLs.
+from `list_tracks`. Names are trimmed and NFC-normalized, contain 1–120 Unicode
+code points, and reject control/format characters. A genuinely different canonical
+name must not match another track after NFC, trimming and en-US lowercasing.
+Casing/normalization-only changes persist even if legacy siblings share that
+canonical name. Unchanged fields are omitted; a full no-op writes and audits
+nothing. Rename moves matching CFP preferences atomically so later scheduling
+and reports retain the renamed track, including after old-name reuse. Successful
+renames refresh the event subtree. Track links keep their IDs and URLs.
 
 There are two places agents show up:
 

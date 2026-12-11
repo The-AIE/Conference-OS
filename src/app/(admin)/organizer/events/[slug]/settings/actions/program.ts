@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { requireEventPermission } from "@/lib/event-permission";
+import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
 import { prisma } from "@/lib/db";
 import { cfpPublicRevalidationPaths } from "@/lib/cfp-public-copy";
 import { revalidatePath } from "next/cache";
@@ -44,12 +45,7 @@ export async function createTrack(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  const track = await prisma.track.create({
-    data: {
-      eventId,
-      ...data,
-    },
-  });
+  const { row: track } = await createTrackRecord(eventId, data);
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -74,13 +70,15 @@ export async function updateTrack(
 ) {
   await requireEventPermission("event:manage", { resource: "track", id: trackId });
 
-  const track = await prisma.track.update({
-    where: { id: trackId },
-    data,
-    include: { event: { select: { slug: true } } },
-  });
-
-  revalidatePath(`/organizer/events/${track.event.slug}/settings`);
+  const result = await updateTrackRecord(trackId, data, { authorize: () => {} });
+  const track = result.row;
+  if (result.changed) {
+    revalidatePath(`/organizer/events/${track.event.slug}/settings`);
+    if (result.renamed) {
+      revalidatePath("/");
+      revalidatePath(`/events/${track.event.slug}`, "layout");
+    }
+  }
   return track;
 }
 

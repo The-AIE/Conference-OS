@@ -5,10 +5,16 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+import * as settings from "@/app/(admin)/organizer/events/[slug]/settings/actions/program";
+import * as schedule from "@/app/(admin)/organizer/events/[slug]/schedule/actions";
+import { scheduleAcceptedTalk } from "@/lib/schedule-service";
+import { trackLabel } from "@/lib/reports/program-report-rows";
+import { resolvePreferredTrack } from "@/lib/track-write-service";
 import { normalizeTrackName } from "@/lib/track-management";
 
 const state = vi.hoisted(() => ({ client: undefined as unknown, revalidate: vi.fn() }));
 vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
+vi.mock("@/lib/event-permission", () => ({ requireEventPermission: vi.fn().mockResolvedValue("organizer-test") }));
 vi.mock("next/cache", () => ({ revalidatePath: state.revalidate }));
 import { handleMcpRequest } from "@/lib/mcp-server";
 
@@ -21,6 +27,26 @@ function result(response: Awaited<ReturnType<typeof call>>) {
   expect(response.error).toBeUndefined();
   return JSON.parse((response.result as { content: { text: string }[] }).content[0].text) as { id: string; name: string };
 }
+
+const doors = ["mcp", "settings", "schedule"] as const;
+async function write(door: typeof doors[number], eventId: string, trackId: string | null, name: string) {
+  if (door === "mcp") {
+    if (trackId) {
+      const response = await call(eventId, trackId, name);
+      if (response.error) throw new Error(response.error.message);
+      return result(response);
+    }
+    const response = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "create_track", arguments: { name, confirm: true },
+    } }, { keyId: "integration-principal", role: "event_admin", eventId, scopes: ["mcp"] });
+    if (response.error) throw new Error(response.error.message);
+    return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
+  }
+  if (door === "settings") return trackId ? settings.updateTrack(trackId, { name }) : settings.createTrack(eventId, { name, description: null, color: null, roomId: null });
+  return trackId ? schedule.updateTrack(eventId, trackId, { name }) : schedule.createTrack(eventId, { name });
+}
+const writers = doors.flatMap(door => [false, true].map(rename => ({ door, rename })));
+const pairs = writers.flatMap((left, index) => writers.slice(index + 1).map(right => ({ left, right })));
 
 describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
   async function fixture() {
@@ -72,7 +98,7 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
           eventId: event.id, principalType: "API_KEY", previous: { name: winner.id === first.id ? first.name : second.name }, patch: { name: winner.name },
         } }),
       ]);
-      expect(state.revalidate.mock.calls).toEqual([["/"], [`/events/${event.slug}`]]);
+      expect(state.revalidate.mock.calls).toEqual([["/"], [`/events/${event.slug}`, "layout"]]);
     } finally {
       clearTimeout(timer);
       release();
@@ -81,6 +107,7 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
 
   it("rolls back a real rename when its audit insertion fails", async () => {
     const { db, event, first } = await fixture();
+    const preference = await submission(event.id, "fIrSt");
     const auditCount = await db.auditLog.count();
     let updated = false;
     state.client = db.$extends({ query: {
@@ -90,6 +117,7 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
     expect((await call(event.id, first.id, "Rollback")).error).toBeDefined();
     expect(updated).toBe(true);
     expect(await db.track.findUnique({ where: { id: first.id } })).toEqual(first);
+    expect(await db.cfpSubmission.findUnique({ where: { id: preference.id } })).toEqual(preference);
     expect(await db.auditLog.count()).toBe(auditCount);
     expect(state.revalidate).not.toHaveBeenCalled();
   });
@@ -106,5 +134,82 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
     result(await call(foreign.event.id, foreign.first.id, " SHARED "));
     expect((await db.track.findUniqueOrThrow({ where: { id: first.id } })).name).toBe("Shared");
     expect((await db.track.findUniqueOrThrow({ where: { id: foreign.first.id } })).name).toBe("SHARED");
+  });
+
+  async function submission(eventId: string, trackPreference: string) {
+    return getDb().client.cfpSubmission.create({ data: {
+      eventId, trackPreference, firstName: "Test", lastName: "Speaker", email: "fixture@example.invalid",
+      bio: "Fixture", talkTitle: "Proof", talkAbstract: "Fixture", talkFormat: "SESSION", talkLevel: "ALL_LEVELS", status: "ACCEPTED",
+    } });
+  }
+
+  it.each(doors)("%s migrates matching preferences atomically, preserves event/track scope, and survives old-name reuse in scheduling/reports", async door => {
+    const { db, event, first } = await fixture();
+    const foreign = await fixture();
+    const preferences = await Promise.all([submission(event.id, "First"), submission(event.id, "fIrSt"), submission(event.id, "Second"), submission(event.id, " First "), submission(foreign.event.id, "First")]);
+    const before = await Promise.all(preferences.map(row => resolvePreferredTrack(db, row.eventId, row.trackPreference!)));
+    await write(door, event.id, first.id, "Renamed");
+    for (let index = 0; index < preferences.length; index++) {
+      const old = preferences[index];
+      const current = await db.cfpSubmission.findUniqueOrThrow({ where: { id: old.id } });
+      const changed = old.eventId === event.id && before[index]?.id === first.id;
+      expect(current.trackPreference).toBe(changed ? "Renamed" : old.trackPreference);
+      if (changed) expect(trackLabel(current.trackPreference, null)).toBe("Renamed");
+    }
+    await settings.createTrack(event.id, { name: "First", description: null, color: null, roomId: null });
+    const venue = await db.venue.create({ data: { name: "Proof venue", address: "Fixture", city: "Fixture", state: "Fixture" } });
+    const room = await db.room.create({ data: { venueId: venue.id, name: "Proof room" } });
+    await db.event.update({ where: { id: event.id }, data: { venueId: venue.id } });
+    const scheduled = await scheduleAcceptedTalk({ eventId: event.id, submissionId: preferences[1].id, roomId: room.id, startTime: new Date("2027-06-01T10:00:00Z") }, "organizer-test");
+    expect(scheduled.session.trackId).toBe(first.id);
+    expect(trackLabel((await db.cfpSubmission.findUniqueOrThrow({ where: { id: preferences[1].id } })).trackPreference, scheduled.session.track?.name)).toBe("Renamed");
+  });
+
+  it.each(pairs)("prevents a normalized duplicate across overlapping $left and $right writers", async ({ left, right }) => {
+    const { db, event, first, second } = await fixture();
+    let release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    let arrivals = 0;
+    const timer = setTimeout(release, 5000);
+    state.client = db.$extends({ query: { track: { async findMany({ args, query }) {
+      const rows = await query(args);
+      if (arrivals < 2) {
+        arrivals++;
+        expect(rows.map(row => row.name).sort()).toEqual(["First", "Second"]);
+        if (arrivals === 2) release();
+        await barrier;
+      }
+      return rows;
+    } } } });
+    try {
+      const outcomes = await Promise.allSettled([
+        write(left.door, event.id, left.rename ? first.id : null, " Cafe\u0301 "),
+        write(right.door, event.id, right.rename ? second.id : null, "CAFÉ"),
+      ]);
+      expect(arrivals).toBe(2);
+      expect(outcomes.some(outcome => outcome.status === "fulfilled")).toBe(true);
+      const rows = await db.track.findMany({ where: { eventId: event.id } });
+      expect(rows.filter(row => normalizeTrackName(row.name) === "café")).toHaveLength(1);
+      for (const row of rows) expect(row.name).toBe(row.name.normalize("NFC").trim());
+      for (const [index, outcome] of outcomes.entries()) {
+        if (outcome.status === "rejected") {
+          const writer = index === 0 ? left : right;
+          expect(outcome.reason.message).toBe("Track name already exists in this event");
+          if (writer.rename) expect(rows.find(row => row.id === (index === 0 ? first.id : second.id))).toEqual(index === 0 ? first : second);
+        }
+      }
+    } finally { clearTimeout(timer); release(); }
+  });
+
+  it("recases either legacy canonical duplicate without stealing the deterministic sibling's preferences", async () => {
+    const { db, event, first, second } = await fixture();
+    await db.track.update({ where: { id: second.id }, data: { name: "FIRST" } });
+    const preference = await submission(event.id, "first");
+    const owner = await resolvePreferredTrack(db, event.id, "first");
+    const sibling = owner!.id === first.id ? second : first;
+    result(await call(event.id, sibling.id, "FiRsT"));
+    expect((await db.cfpSubmission.findUniqueOrThrow({ where: { id: preference.id } })).trackPreference).toBe("first");
+    result(await call(event.id, owner!.id, "fIrSt"));
+    expect((await db.cfpSubmission.findUniqueOrThrow({ where: { id: preference.id } })).trackPreference).toBe("fIrSt");
   });
 }, { runChild: createSetsidPostgresRunner() });

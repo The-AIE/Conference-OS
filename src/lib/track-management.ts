@@ -80,14 +80,15 @@ export function readTrackPresentation(
 }
 
 export function normalizeTrackName(name: string): string {
-  return name.trim().toLocaleLowerCase("en-US");
+  return name.normalize("NFC").trim().toLocaleLowerCase("en-US").normalize("NFC");
 }
 
 export function readTrackName(value: unknown): string {
-  if (typeof value !== "string" || !value.trim() || [...value.trim()].length > 120) {
+  const name = typeof value === "string" ? value.normalize("NFC").trim() : "";
+  if (!name || [...name].length > 120 || /[\p{Cc}\p{Cf}]/u.test(value as string)) {
     throw new Error("name must be a trimmed string of 1 to 120 Unicode code points");
   }
-  return value.trim();
+  return name;
 }
 
 export function readCreateTrack(params: Record<string, unknown>) {

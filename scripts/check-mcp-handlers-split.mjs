@@ -22,7 +22,7 @@
  * create_track surface. The extracted update body is derived from the pinned
  * declaration; its existing bounds and all other historical declarations still
  * compare against that blob. Only the selected shared declarations enter the graph.
- * The four #105 hash pairs permit only the complete atomic-rename declarations;
+ * The five #105 hash pairs permit only the complete atomic-rename declarations;
  * they add no declaration names or exports to the allowed surface.
  *
  * A git failure, a parse error, a missing diagnostic list, an empty before
@@ -55,11 +55,12 @@ export const MODULE_LINE_CAP = 500;
 // #142 and #105: only these complete before/after declarations are accepted.
 // Further cache, write, permission, or directive changes still fail closed.
 const APPROVED_DECLARATION_EDITS = new Map([
+  ["revalidateTrackPages", { before: "afde8877c5cb11e2c64b64bc5f8e2793ce7c5d4c28b2cad64051b980bdb8ce05", after: "2b1cce4e3f89b79edcdddbbfeb15906d834713cc12f9cb07b50b02277fe76d2b" }],
   ["updateEvent", { before: "559f771db1643bcad3abb3f4925d551554e6565538bac7a73b803b76c3ce3ebd", after: "516b08cb2d00f57f833b537beaf695963c434ee22dbbd0ec524778eb8e38e62c" }],
   ["UPDATE_TRACK_KEYS", { before: "936b127f672ccdf7957b11a4a1b4d0737003a7d0da88c16addcbb57e0dc5e3f3", after: "08b8f9a89acba4e1c9ea333fe231a373b69dcd1e6ebd04c8b883852211e55a2b" }],
   ["TrackPatch", { before: "ab497f7e0eed24cbd3496365c3ed742be1deade943803a689732e075e236f5f6", after: "a655728f2b68d0d96147bc91a013f0ab4c55c975dc85354a7288f32b14c1fca5" }],
-  ["readTrackPatch", { before: "42ed7b382875f990bddf476dea482581a54844e902aebd5bbf1b8abae0f1f499", after: "5a095697ac1344b07b2cc0a82ef2f90dae83967818eb53edee392217532b9e33" }],
-  ["updateTrack", { before: "af0700f1b93ca84065908034c01c31997b28e2ac918c3360d13a09d94636e4ef", after: "4a6c2819c61c0e5dc4a81e41c7552274efdfbc3d150130eb6cbe95bddc6f32e4" }],
+  ["readTrackPatch", { before: "42ed7b382875f990bddf476dea482581a54844e902aebd5bbf1b8abae0f1f499", after: "4b55e3b4c1287cab91b909a5b6759d3efc4d0fa8195ac8640926bc16bf51a8f5" }],
+  ["updateTrack", { before: "af0700f1b93ca84065908034c01c31997b28e2ac918c3360d13a09d94636e4ef", after: "21cae4eecf561b6006ed9fbaf9b98eac5a495c70114196bb5e78acfb8d07785f" }],
 ]);
 
 const TRACKS_PATH = `${MODULE_DIR}/tracks.ts`;

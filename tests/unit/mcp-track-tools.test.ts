@@ -5,6 +5,7 @@
 
 /** #1983: list_tracks + update_track MCP tools. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 import type { McpAuthContext } from "@/lib/mcp-acl";
 
 type TrackRow = {
@@ -26,7 +27,7 @@ const SLUGS: Record<string, string> = {
 };
 
 const { store, mocks } = vi.hoisted(() => ({
-  store: { tracks: [] as TrackRow[] },
+  store: { tracks: [] as TrackRow[], inTransaction: false },
   mocks: {
     findMany: vi.fn(),
     findUnique: vi.fn(),
@@ -37,13 +38,17 @@ const { store, mocks } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/db", () => ({
-  prisma: {
-    track: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update },
-    auditLog: { create: mocks.auditLogCreate },
+vi.mock("@/lib/db", () => {
+  const root = (fn: (...args: unknown[]) => unknown) => (...args: unknown[]) => {
+    if (store.inTransaction) throw new Error("root client used inside transaction");
+    return fn(...args);
+  };
+  return { prisma: {
+    track: { findMany: root(mocks.findMany), findUnique: root(mocks.findUnique), update: root(mocks.update) },
+    auditLog: { create: root(mocks.auditLogCreate) },
     $transaction: mocks.transaction,
-  },
-}));
+  } };
+});
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 
 import { loadTracksData } from "@/components/homepage/tracks";
@@ -74,7 +79,8 @@ const TOOL_SELECT = {
 };
 const TOOL_ORDER = [{ orderIndex: "asc" }, { name: "asc" }, { id: "asc" }];
 
-function pick(row: TrackRow, select: Record<string, unknown>) {
+function pick(row: TrackRow, select?: Record<string, unknown>) {
+  if (!select) return { ...row, event: { slug: SLUGS[row.eventId] } };
   return Object.fromEntries(
     Object.keys(select).map((key) => [
       key,
@@ -127,16 +133,21 @@ beforeEach(() => {
     }
   );
   mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
-  mocks.transaction.mockImplementation(async (fn) => {
+  mocks.transaction.mockImplementation(async (fn, options) => {
+    if (options) expect(options).toEqual({ isolationLevel: "Serializable" });
+    store.inTransaction = true;
     const before = structuredClone(store.tracks);
     try {
       return await fn({
-        track: { findMany: mocks.findMany, findUnique: mocks.findUnique, update: mocks.update },
-        auditLog: { create: mocks.auditLogCreate },
+        track: { findMany: vi.fn(mocks.findMany), findUnique: vi.fn(mocks.findUnique), update: vi.fn(mocks.update) },
+        cfpSubmission: { findMany: vi.fn().mockResolvedValue([]) },
+        auditLog: { create: vi.fn(mocks.auditLogCreate) },
       });
     } catch (error) {
       store.tracks = before;
       throw error;
+    } finally {
+      store.inTransaction = false;
     }
   });
 });
@@ -203,7 +214,7 @@ describe("update_track (#1983)", () => {
 
     const patch = { icon: "deep-thoughts", marketingDescription: "Big ideas.", orderIndex: 999, listed: true };
     expect(result).toEqual({ id: "track-keynote", name: "Keynote", ...patch });
-    expect(mocks.update).toHaveBeenCalledWith({ where: { id: "track-keynote" }, data: patch, select: TOOL_SELECT });
+    expect(mocks.update).toHaveBeenCalledWith({ where: { id: "track-keynote" }, data: patch, include: { event: { select: { slug: true } } } });
     expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual(["/", "/events/example-conf-2027"]);
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
     expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
@@ -247,6 +258,7 @@ describe("update_track (#1983)", () => {
     expect(mocks.update.mock.calls[0][0].data).toEqual({ icon: null, marketingDescription: null });
     expect(row("track-builders")).toMatchObject({ icon: null, marketingDescription: null });
 
+    row("track-agents").marketingDescription = "Remove me";
     await updateTrack({ trackId: "track-agents", marketingDescription: "   " }, scopedCtx, EVENT_ID);
     expect(mocks.update.mock.calls[1][0].data).toEqual({ marketingDescription: null });
   });
@@ -361,8 +373,8 @@ describe("update_track renames (#105)", () => {
   it("publishes the exact rename contract in the tool definition", () => {
     const tool = BY_NAME.get("update_track")!.def;
     expect(tool.description).toBe("Update a track's name and public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.");
-    expect(tool.inputSchema.properties.name).toEqual({ type: "string", description: "Trimmed name, 1-120 Unicode code points; unique within the event after trimming and en-US lowercasing" });
-    expect(tool.behaviorSummary).toBe("PATCH of name and presentation fields. Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Name-only updates with the exact current trimmed spelling return unchanged without writes or revalidation; casing-only changes persist. A normalized clash with another track returns Track name already exists in this event. Returns id, name, icon, orderIndex, listed, marketingDescription. Atomically audits MCP_UPDATE_TRACK with the patch and previous values, then revalidates / and the track's event page. Requires event_admin or higher.");
+    expect(tool.inputSchema.properties.name).toEqual({ type: "string", description: "NFC-normalized trimmed name, 1-120 Unicode code points, without control/format characters; canonical collisions use en-US lowercasing" });
+    expect(tool.behaviorSummary).toBe("PATCH of name and presentation fields. Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Names are trimmed and NFC-normalized, contain 1-120 Unicode code points, and reject control/format characters. Unchanged fields are omitted; a full no-op writes, audits and invalidates nothing. Casing/normalization-only changes persist even with legacy canonical duplicates; a genuinely different canonical name cannot collide with another track and returns Track name already exists in this event. Real renames atomically migrate CFP preferences resolving to the selected track under PostgreSQL case-insensitive matching and audit only changed before/after fields. Only renames use bounded Serializable retries; exhaustion returns the fixed retryable-conflict message. Successful renames revalidate / and the complete event subtree, including tracks, schedule, sessions, CFP and speak; presentation patches revalidate / and the event page. Returns id, name, icon, orderIndex, listed, marketingDescription. Requires event_admin or higher.");
   });
 
   it.each(["X", "a".repeat(120), "😀".repeat(120)])("persists a trimmed boundary name %s", async name => {
@@ -377,7 +389,7 @@ describe("update_track renames (#105)", () => {
     });
   });
 
-  it.each(["", " \t\n ", "a".repeat(121), "😀".repeat(121), null, 1, undefined])("rejects invalid name %j before any database access", async name => {
+  it.each(["", " \t\n ", "a".repeat(121), "😀".repeat(121), null, 1])("rejects invalid name %j before any database access", async name => {
     const before = structuredClone(store.tracks);
     await expectRejected({ trackId: "track-builders", name }, "name must be a trimmed string of 1 to 120 Unicode code points");
     expect(store.tracks).toEqual(before);
@@ -449,9 +461,65 @@ describe("update_track renames (#105)", () => {
     const before = structuredClone(store.tracks);
     const conflict = Object.assign(new Error("injected serialization conflict"), { code: "40001" });
     mocks.transaction.mockRejectedValue(conflict);
-    await expect(updateTrack({ trackId: "track-builders", name: "Retry" }, scopedCtx, EVENT_ID)).rejects.toBe(conflict);
+    await expect(updateTrack({ trackId: "track-builders", name: "Retry" }, scopedCtx, EVENT_ID)).rejects.toThrow(SERIALIZABLE_CONFLICT.error);
     expect(mocks.transaction).toHaveBeenCalledTimes(3);
     expect(store.tracks).toEqual(before);
     expectNoWrite();
   });
+});
+
+
+describe("merge-captain rename regressions (#105)", () => {
+  it("treats explicit undefined name as absent without other fields", async () => {
+    await expectRejected({ trackId: "track-builders", name: undefined }, "No updatable track fields provided");
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+  it("treats explicit undefined name as absent beside a presentation patch", async () => {
+    await updateTrack({ trackId: "track-builders", name: undefined, listed: false }, scopedCtx, EVENT_ID);
+    expect(row("track-builders").listed).toBe(false);
+  });
+  it("omits unchanged name and fields from writes and audit on the ordinary transaction path", async () => {
+    await updateTrack({ trackId: "track-builders", name: "Builders", icon: "builders", listed: false }, scopedCtx, EVENT_ID);
+    expect(mocks.update.mock.calls[0][0].data).toEqual({ listed: false });
+    expect(mocks.auditLogCreate.mock.calls[0][0].data.diff).toEqual({ eventId: EVENT_ID, principalType: "API_KEY", patch: { listed: false }, previous: { listed: true } });
+    expect(mocks.transaction.mock.calls[0][1]).toBeUndefined();
+  });
+  it("returns a full-object no-op without transaction writes audit or cache invalidation", async () => {
+    await updateTrack({ trackId: "track-builders", name: "Builders", icon: "builders", orderIndex: 2, listed: true, marketingDescription: "Ship it." }, scopedCtx, EVENT_ID);
+    expectNoWrite();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+  it("allows legacy duplicate recasing but still rejects a genuine collision", async () => {
+    row("track-agents").name = "builders";
+    await updateTrack({ trackId: "track-builders", name: "BUILDERS" }, scopedCtx, EVENT_ID);
+    expect(row("track-builders").name).toBe("BUILDERS");
+    resetCalls();
+    await expectRejected({ trackId: "track-keynote", name: "builders" }, "Track name already exists in this event");
+  });
+  it("uses Serializable only for real renames and invalidates every event descendant", async () => {
+    await updateTrack({ trackId: "track-builders", name: "New" }, scopedCtx, EVENT_ID);
+    expect(mocks.transaction.mock.calls[0][1]).toEqual({ isolationLevel: "Serializable" });
+    // layout invalidation includes tracks/index/detail, schedule/sessions and cfp/speak.
+    expect(mocks.revalidatePath.mock.calls).toEqual([["/"], ["/events/example-conf-2027", "layout"]]);
+  });
+});
+
+
+it("retries a rename once, re-reads through the transaction client, and emits one audit", async () => {
+  mocks.transaction.mockRejectedValueOnce(Object.assign(new Error("driver detail"), { code: "40001" }));
+  await updateTrack({ trackId: "track-builders", name: "Retried" }, scopedCtx, EVENT_ID);
+  expect(mocks.transaction.mock.calls.map(call => call[1])).toEqual([{ isolationLevel: "Serializable" }, { isolationLevel: "Serializable" }]);
+  expect(row("track-builders").name).toBe("Retried");
+  expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+});
+it("scrubs retry exhaustion in the actual JSON-RPC response", async () => {
+  const { handleMcpRequest } = await import("@/lib/mcp-server");
+  mocks.transaction.mockRejectedValue(Object.assign(new Error("private driver detail"), { code: "40001" }));
+  const response = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+    name: "update_track", arguments: { trackId: "track-builders", name: "Retry" },
+  } }, scopedCtx);
+  expect(response.error?.message).toBe(SERIALIZABLE_CONFLICT.error);
+  expect(JSON.stringify(response)).not.toContain("private driver detail");
+  expect(mocks.transaction).toHaveBeenCalledTimes(3);
+  expectNoWrite();
 });

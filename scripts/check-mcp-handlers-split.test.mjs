@@ -821,7 +821,7 @@ test("edits to the extracted pinned validator, wrapper, and bounds still fail", 
   }
 });
 
-test("the four exact #105 declaration edits reject stale bases and further body or export changes", (t) => {
+test("the five exact #105 declaration edits reject stale bases and further body or export changes", (t) => {
   if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
   const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
   const files = loadWorkspaceFiles(root);
@@ -837,6 +837,7 @@ test("the four exact #105 declaration edits reject stale bases and further body 
     return declarationSourceText(tree, node).trim();
   };
   for (const [name, from, to] of [
+    ["revalidateTrackPages", '"layout"', '"page"'],
     ["UPDATE_TRACK_KEYS", '"name"', '"rename"'],
     ["TrackPatch", "name?: string", "name?: number"],
     ["readTrackPatch", "readTrackName(params.name)", "String(params.name)"],
