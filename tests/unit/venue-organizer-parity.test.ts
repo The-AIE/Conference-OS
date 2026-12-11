@@ -114,9 +114,14 @@ it.each([
   expect(await createVenue({ ...fields, [field]: value })).toEqual({ success: false, error });
   expect(mocks.venue.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
 });
+it('does not mix separate venue issues when classifying a required-field error', async () => {
+  expect(await createVenue({ ...fields, name: 'x'.repeat(201), zip: '' })).toEqual({ success: false, error: 'Name, Zip are invalid.' });
+  expect(mocks.venue.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});
 it('organizer room validation identifies invalid room type and equipment without writing', async () => {
   expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'INVALID' as 'BREAKOUT' })).toEqual({ success: false, error: 'Room type is invalid.' });
   expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'BREAKOUT', avEquipment: 'projector' as never })).toEqual({ success: false, error: 'AV equipment is invalid.' });
+  expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'BREAKOUT', notes: 'x'.repeat(2001) })).toEqual({ success: false, error: 'Notes is invalid.' });
   expect(mocks.room.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
 });
 it('formats nested organizer fields safely and preserves the MCP machine contract', () => {
