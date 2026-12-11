@@ -493,7 +493,7 @@ export const PRIMARY_WRITE_FIELDS = {
   VirtualRegistration: ['firstName', 'lastName', 'email', 'organization'],
   TicketOrder: ['purchaserFirstName', 'purchaserLastName', 'purchaserEmail', 'billingCompany', 'billingContactName', 'billingEmail', 'billingAddress', 'taxId'],
   GroupSeat: ['inviteEmail'],
-  CfpSubmission: ['firstName', 'lastName', 'email', 'bio', 'photoUrl', 'organization', 'jobTitle', 'linkedinUrl', 'xHandle', 'youtubeUrl', 'websiteUrl', 'speakerNotes', 'travelDetails', 'avNeeds', 'shirtSize'],
+  CfpSubmission: ['firstName', 'lastName', 'email', 'bio', 'photoUrl', 'organization', 'jobTitle', 'linkedinUrl', 'xHandle', 'youtubeUrl', 'websiteUrl', 'speakerNotes', 'coPresentersJson', 'travelDetails', 'avNeeds', 'shirtSize'],
   SpeakerComm: ['recipientName', 'recipientEmail', 'body', 'subject'],
   VolunteerProfile: ['name', 'email', 'emailNormalized', 'phone', 'interests', 'availability', 'skills', 'otherHelp', 'internalNotes', 'status', 'statusUpdatedAt', 'statusUpdatedById'],
   VolunteerBenefitGrant: ['labelSnapshot', 'conditionsSnapshot'],

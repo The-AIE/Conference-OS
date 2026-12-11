@@ -5,6 +5,7 @@
 
 import { resolvePreferredTrack } from "./track-write-service";
 import { prisma } from "@/lib/db";
+import { parseCfpCoPresenters, type CfpCoPresenterData } from "@/lib/cfp-validation";
 import type { Prisma, SessionType } from '@prisma/client';
 import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import {
@@ -450,7 +451,14 @@ export async function scheduleAcceptedTalk(
       : null;
     let speakerPhoto: string | null;
     let speakerLinkedin: string | null;
+    let coPresenters: Array<Omit<CfpCoPresenterData, 'linkedinUrl'> & { linkedinUrl: string | null }>;
     try {
+      coPresenters = parseCfpCoPresenters(submission.coPresentersJson).map((person) => ({
+        ...person,
+        linkedinUrl: normalizeOptionalHttpUrl(person.linkedinUrl, {
+          label: 'Co-presenter LinkedIn URL',
+        }),
+      }));
       speakerPhoto = normalizeOptionalHttpUrl(submission.photoUrl, {
         label: 'Speaker photo URL',
         kind: 'image',
@@ -485,6 +493,34 @@ export async function scheduleAcceptedTalk(
         isPublished: false,
       },
     });
+    // #723: a co-presented proposal schedules with its whole lineup. The
+    // submitter's row goes first so public pages keep them as the primary
+    // speaker; a solo proposal writes no rows, as before.
+    if (coPresenters.length > 0) {
+      await tx.sessionSpeaker.createMany({
+        data: [
+          {
+            sessionId: created.id,
+            name: speakerName,
+            title: submission.jobTitle,
+            company: submission.organization,
+            imageUrl: speakerPhoto,
+            linkedinUrl: speakerLinkedin,
+            bio: submission.bio,
+            displayOrder: 0,
+          },
+          ...coPresenters.map((person, index) => ({
+            sessionId: created.id,
+            name: person.name,
+            title: person.jobTitle ?? null,
+            company: person.organization ?? null,
+            linkedinUrl: person.linkedinUrl,
+            displayOrder: index + 1,
+          })),
+        ],
+      });
+    }
+
     const claimed = await tx.cfpSubmission.updateMany({
       where: {
         id: submission.id,
@@ -510,6 +546,7 @@ export async function scheduleAcceptedTalk(
         entityId: created.id,
         diff: {
           cfpSubmissionId: submission.id,
+          coPresenterCount: coPresenters.length,
           roomId: input.roomId,
           startTime: input.startTime.toISOString(),
           endTime: endTime.toISOString(),
