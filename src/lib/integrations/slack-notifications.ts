@@ -9,6 +9,7 @@ import type { SlackTrigger } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   sendSlackMessage,
+  normalizeSlackWebhookUrl,
   type SendSlackResult,
   type SlackMessageInput,
 } from '@/lib/integrations/slack';
@@ -186,16 +187,22 @@ export async function deliverSlackEvent(
         SECRET_AAD.SLACK_WEBHOOK_URL
       );
     } catch {
-      return {
-        success: false,
-        error: 'Stored Slack webhook could not be decrypted',
-      };
+      const error = 'Stored Slack webhook could not be decrypted';
+      await prisma.slackDelivery.updateMany({
+        where: { id: claim.deliveryId, status: 'PENDING' },
+        data: { status: 'FAILED', sentAt: null, lastError: error },
+      });
+      return { success: false, error };
     }
 
+    const canSend = Boolean(webhookUrl && normalizeSlackWebhookUrl(webhookUrl));
     const result = await sendSlackMessage({
       webhookUrl,
       message: input.message,
     });
+    // A request without a response may already have reached the provider.
+    // Keep its claim PENDING so producer replay cannot send it again.
+    if (canSend && !result.success && result.status === undefined) return result;
     const status = result.success ? 'SENT' : 'FAILED';
     const error = result.success
       ? null

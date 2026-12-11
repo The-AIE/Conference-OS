@@ -9,6 +9,7 @@ import type { DiscordTrigger } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import {
   sendDiscordMessage,
+  normalizeDiscordWebhookUrl,
   type DiscordMessageInput,
   type SendDiscordResult,
 } from '@/lib/integrations/discord';
@@ -186,16 +187,22 @@ export async function deliverDiscordEvent(
         SECRET_AAD.DISCORD_WEBHOOK_URL
       );
     } catch {
-      return {
-        success: false,
-        error: 'Stored Discord webhook could not be decrypted',
-      };
+      const error = 'Stored Discord webhook could not be decrypted';
+      await prisma.discordDelivery.updateMany({
+        where: { id: claim.deliveryId, status: 'PENDING' },
+        data: { status: 'FAILED', sentAt: null, lastError: error },
+      });
+      return { success: false, error };
     }
 
+    const canSend = Boolean(webhookUrl && normalizeDiscordWebhookUrl(webhookUrl));
     const result = await sendDiscordMessage({
       webhookUrl,
       message: input.message,
     });
+    // A request without a response may already have reached the provider.
+    // Keep its claim PENDING so producer replay cannot send it again.
+    if (canSend && !result.success && result.status === undefined) return result;
     const status = result.success ? 'SENT' : 'FAILED';
     const error = result.success
       ? null
