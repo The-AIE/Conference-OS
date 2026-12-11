@@ -7,9 +7,11 @@
 import { createLogger } from "@/lib/logger";
 import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
-import type { VenueBoothLayout, VenueBooth } from '@prisma/client';
+import type { Venue, Room } from '@prisma/client';
+import type { VenueLayoutWithBooths } from '@/lib/services/venues';
+import { organizerVenueError } from '@/lib/services/venue-validation';
 import * as venues from '@/lib/services/venues';
-import type { GetVenuesResult, CreateVenueInput, UpdateVenueInput, CreateRoomInput, UpdateRoomInput, ActionResult } from '@/lib/services/venues';
+import type { CreateVenueInput, UpdateVenueInput, CreateRoomInput, UpdateRoomInput, ActionResult } from '@/lib/services/venues';
 import {
   geometryFromFormFields,
   type BoothGeometry,
@@ -18,12 +20,44 @@ import * as venueBoothLayouts from '@/lib/services/venue-booth-layout';
 
 const log = createLogger("organizer-venues-actions");
 
-export type VenueLayoutWithBooths = VenueBoothLayout & { booths: VenueBooth[] };
+export type { VenueLayoutWithBooths } from '@/lib/services/venues';
+
+interface VenueWithRooms extends Venue {
+  rooms: Room[];
+  boothLayouts: VenueLayoutWithBooths[];
+}
+
+interface GetVenuesResult {
+  success: boolean;
+  venues?: VenueWithRooms[];
+  error?: string;
+}
 
 export async function getVenues(): Promise<GetVenuesResult> {
   try {
     await requireSiteAdmin();
-    return await venues.getVenues();
+
+    const venues = await prisma.venue.findMany({
+      include: {
+        rooms: {
+          orderBy: { name: 'asc' },
+        },
+        boothLayouts: {
+          orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+          include: {
+            booths: {
+              orderBy: [{ displayOrder: 'asc' }, { boothNumber: 'asc' }],
+            },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    return {
+      success: true,
+      venues,
+    };
   } catch (error) {
     log.error('Failed to get venues:', error);
     return {
@@ -38,10 +72,10 @@ export async function createVenue(input: CreateVenueInput): Promise<ActionResult
     const actorId = await requireSiteAdmin();
     return await venues.createVenue(input, actorId);
   } catch (error) {
-    log.error('Failed to create venue:', error);
+    log.error('Failed to create venue');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create venue',
+      error: organizerVenueError(error, 'Failed to create venue'),
     };
   }
 }
@@ -51,10 +85,10 @@ export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult
     const actorId = await requireSiteAdmin();
     return await venues.updateVenue(input, actorId);
   } catch (error) {
-    log.error('Failed to update venue:', error);
+    log.error('Failed to update venue');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update venue',
+      error: organizerVenueError(error, 'Failed to update venue'),
     };
   }
 }
@@ -86,10 +120,10 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
     const actorId = await requireSiteAdmin();
     return await venues.createRoom(input, actorId);
   } catch (error) {
-    log.error('Failed to create room:', error);
+    log.error('Failed to create room');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to create room',
+      error: organizerVenueError(error, 'Failed to create room'),
     };
   }
 }
@@ -99,10 +133,10 @@ export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> 
     const actorId = await requireEventPermission('event:manage', { resource: 'room', id: input.id });
     return await venues.updateRoom(input, actorId);
   } catch (error) {
-    log.error('Failed to update room:', error);
+    log.error('Failed to update room');
     return {
       success: false,
-      error: error instanceof Error ? error.message : 'Failed to update room',
+      error: organizerVenueError(error, 'Failed to update room'),
     };
   }
 }

@@ -70,6 +70,20 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
     expect(audits[0]).toMatchObject({ actorId: ctx.keyId, actorType: 'AGENT', diff: { emergencyContact: { changed: true }, principalType: 'API_KEY' } });
     for (const value of ['Original Contact', '+1 202 555 0188', 'Replacement Contact', '+1 202 555 0199']) expect(JSON.stringify(audits)).not.toContain(value);
   });
+  it('organizer resubmits legacy fields and blank nulls without writes, then audits only a real edit', async () => {
+    const { db, venue } = await fixture();
+    const legacy = { address: 'x'.repeat(201), parkingInfo: 'p'.repeat(2001), accessibilityInfo: 'a'.repeat(2001) };
+    const before = await db.venue.update({ where: { id: venue.id }, data: { ...legacy, wifiPassword: null, country: 'USA' } });
+    const input = { id: venue.id, name: venue.name, city: venue.city, state: venue.state, zip: venue.zip!, country: '', ...legacy, wifiNetwork: '', wifiPassword: '', emergencyContact: '' };
+    expect(await organizer.updateVenue(input)).toEqual({ success: true });
+    expect(await db.venue.findUniqueOrThrow({ where: { id: venue.id } })).toEqual(before);
+    expect(await db.auditLog.count({ where: { entityId: venue.id } })).toBe(0);
+    expect(await organizer.updateVenue({ ...input, name: 'Repair', emergencyContact: 'contact-fixture' })).toEqual({ success: true });
+    expect(await db.venue.findUniqueOrThrow({ where: { id: venue.id } })).toMatchObject({ ...legacy, name: 'Repair', emergencyContact: 'contact-fixture', wifiNetwork: null, wifiPassword: null, country: 'USA' });
+    const audits = await db.auditLog.findMany({ where: { entityId: venue.id } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0].diff).toEqual({ name: { before: venue.name, after: 'Repair' }, emergencyContact: { changed: true } });
+  });
   it('renders MCP object equipment and persists an unrelated organizer edit without losing configuration', async () => {
     const { db, room } = await fixture();
     const avEquipment = { SCREEN: true, PROJECTOR: false, custom: { channels: [1, 2] } };
@@ -123,7 +137,7 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
       data(results[0]);
       if (entity === 'room') {
         const failure = results[1].error;
-        expect(typeof failure === 'string' ? failure : failure?.message).toBe('VALIDATION: softCapacity: Soft capacity cannot exceed capacity');
+        expect(typeof failure === 'string' ? failure : failure?.message).toBe(caller === 'mcp' ? 'VALIDATION: softCapacity: Soft capacity cannot exceed capacity' : 'Soft capacity cannot exceed capacity');
         expect(await db.room.findUniqueOrThrow({ where: { id } })).toMatchObject({ capacity: 15, softCapacity: 10 });
       } else {
         if ('jsonrpc' in results[1]) data(results[1]); else expect(results[1]).toEqual({ success: true });
@@ -172,6 +186,8 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
     expect(saved.name).toBe(name);
     const audits = await db.auditLog.findMany({ where: { entityId: saved.id } });
     expect(audits).toHaveLength(1); expect(audits[0]).toMatchObject({ actorType: 'HUMAN', actorId: 'organizer-fixture', diff: { name: { after: name } } });
+    if (operation === 'createRoom') expect(audits[0].diff).toMatchObject({ venueId: { before: null, after: venue.id } });
+    else expect(audits[0].diff).not.toHaveProperty('venueId');
     if (operation.startsWith('update')) {
       const snapshot = saved; const count = await db.auditLog.count();
       expect((await invoke()).success).toBe(true);
@@ -209,7 +225,9 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
       expect(audits).toHaveLength(1); expect(await db.auditLog.count()).toBe(auditsBefore + 1);
       expect(audits[0]).toMatchObject({ actorType: 'AGENT', actorId: ctx.keyId, entityType: entity });
       expect(audits[0].diff).toMatchObject({ name: { before: create ? null : entity === 'venue' ? venue.name : room.name, after: name }, principalType: 'API_KEY' });
-      expect(JSON.stringify(audits[0].diff)).not.toMatch(/wifiPassword|fixture-only|booth|venueId/);
+      expect(JSON.stringify(audits[0].diff)).not.toMatch(/wifiPassword|fixture-only|booth/);
+      if (entity === 'room' && create) expect(audits[0].diff).toMatchObject({ venueId: { before: null, after: venue.id } });
+      else expect(audits[0].diff).not.toHaveProperty('venueId');
       if (!create) expect(Object.keys(audits[0].diff as object).sort()).toEqual(entity === 'room' ? ['avEquipment', 'name', 'principalType'] : ['name', 'principalType']);
     });
 }, { runChild: createSetsidPostgresRunner() });

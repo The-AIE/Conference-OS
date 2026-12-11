@@ -309,7 +309,7 @@ describe('URL save action boundaries', () => {
     expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({
       success: false,
-      error: 'VALIDATION: mapUrl: Invalid URL',
+      error: 'Venue map URL must use HTTP or HTTPS.',
     });
     expect(mocks.venueUpdate).not.toHaveBeenCalled();
   });

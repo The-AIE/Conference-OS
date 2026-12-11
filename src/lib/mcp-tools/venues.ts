@@ -4,6 +4,7 @@
  */
 import { RoomType } from '@prisma/client';
 import { z } from 'zod';
+import { VenueValidationError } from '@/lib/services/venue-validation';
 import { crmWriteIsDryRun } from '@/lib/mcp-crm';
 import { listEventRooms, listEventVenues, writeVenueEntity } from '@/lib/services/venues';
 import { auditLogCreateData, type McpInputSchema, type ToolDescriptor, makeDef } from './_shared';
@@ -16,9 +17,9 @@ const venueFields = {
   accessibilityInfo: nullableText, emergencyContact: nullableText, floorPlanUrl: nullableText,
 };
 const roomFields = {
-  name: text, capacity: { type: ['number', 'null'], description: 'Positive integer or null (unlimited).' },
-  softCapacity: { type: ['number', 'null'], description: 'Positive integer or null; cannot exceed a set capacity.' },
-  roomType: { type: 'string', description: `${Object.values(RoomType).join(', ')}.` },
+  name: text, capacity: { type: ['integer', 'null'], minimum: 1, maximum: 2147483647, description: 'Positive integer or null (unlimited).' },
+  softCapacity: { type: ['integer', 'null'], minimum: 1, maximum: 2147483647, description: 'Positive integer or null; cannot exceed a set capacity.' },
+  roomType: { type: 'string', enum: Object.values(RoomType), description: `${Object.values(RoomType).join(', ')}.` },
   floor: nullableText, building: nullableText, avEquipment: { type: ['object', 'array', 'null'] },
   accessibleEntrance: { type: 'boolean', description: 'Defaults to true on create; omission preserves the value on update.' }, notes: nullableText, isActive: { type: 'boolean' },
 };
@@ -32,10 +33,12 @@ function readTool(name: 'list_venues' | 'list_rooms'): ToolDescriptor {
   const description = 'Read only the targeted event’s linked venue' + (rooms ? ' rooms' : '') + '. Event-scoped keys inherit their event. System-wide keys must supply eventId. No Wi-Fi password or booth data.';
   return {
     tier: 'event', write: false,
-    def: makeDef(name, description, { type: 'object', properties: { eventId: text, ...(rooms ? { venueId: text } : {}) } }, description, 'event', false),
+    def: makeDef(name, description, { type: 'object', properties: { eventId: text, ...(rooms ? { venueId: { ...text, description: 'Optional ownership check for event-scoped keys only. System-wide keys must use eventId instead. Cannot be combined with eventId.' } } : {}) } }, description, 'event', false),
     handler: async (params, _ctx, eventId) => {
       const parsed = selectors.safeParse(params);
-      if (!parsed.success || (!rooms && parsed.data.venueId !== undefined) || (parsed.data.eventId !== undefined && parsed.data.venueId !== undefined)) throw new Error('VALIDATION: Supply eventId or venueId, not both.');
+      if (!parsed.success) throw new Error('VALIDATION: Invalid or unknown selector fields.');
+      if (parsed.data.eventId !== undefined && parsed.data.venueId !== undefined) throw new Error('VALIDATION: Supply eventId or venueId, not both.');
+      if (!rooms && parsed.data.venueId !== undefined) throw new Error('VALIDATION: list_venues accepts eventId only.');
       const targetEventId = parsed.data.eventId ?? eventId;
       if (!targetEventId) throw new Error('VALIDATION: eventId is required.');
       return rooms ? listEventRooms(targetEventId, parsed.data.venueId) : listEventVenues(targetEventId);
@@ -57,8 +60,14 @@ function writeTool(entity: 'venue' | 'room', create: boolean): ToolDescriptor {
       const flags = flagSchema.safeParse(params);
       if (!flags.success) throw new Error('VALIDATION: dryRun and confirm must be booleans and cannot both be true.');
       const { dryRun: _dryRun, confirm: _confirm, ...input } = params;
-      return writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
-        auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff));
+      try {
+        return await writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
+          auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff));
+      } catch (error) {
+        if (error instanceof VenueValidationError) throw new Error(error.machineMessage());
+        if (error instanceof Error && ['Venue not found.', 'Room not found.'].includes(error.message)) throw error;
+        throw new Error(`Failed to save ${entity}.`);
+      }
     },
   };
 }

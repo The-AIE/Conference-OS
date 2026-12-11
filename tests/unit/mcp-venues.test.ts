@@ -281,9 +281,50 @@ it('bounds direct-call JSON and redacts oversized legacy audit before-values', a
   const cycle: unknown[] = []; cycle.push(cycle);
   const accessor = Object.defineProperty({}, 'value', { enumerable: true, get() { throw new Error('not JSON'); } });
   for (const avEquipment of [cycle, accessor, Array(3), { [Symbol('key')]: true }]) {
-    await expect(writeVenueEntity('room', false, { id: 'r', avEquipment }, false, audit)).rejects.toThrow('VALIDATION: avEquipment'); noWrites();
+    await expect(writeVenueEntity('room', false, { id: 'r', avEquipment }, false, audit)).rejects.toMatchObject({ fields: ['avEquipment'], reason: 'invalid' }); noWrites();
   }
   db.room.findFirst.mockResolvedValue({ ...room, notes: 'x'.repeat(20000) });
   data(await call('update_room', { id: 'r', notes: 'Repair', confirm: true }));
   expect(db.auditLog.create.mock.calls[0][0].data.diff).toEqual({ notes: { changed: true }, principalType: 'API_KEY' });
+});
+
+it('advertises the exact room enum and nullable positive integer range', async () => {
+  for (const tool of ['create_room', 'update_room']) {
+    const schema = BY_NAME.get(tool)!.def.inputSchema.properties;
+    expect(schema.roomType).toMatchObject({ type: 'string', enum: Object.values(RoomType) });
+    for (const field of ['capacity', 'softCapacity']) expect(schema[field]).toMatchObject({ type: ['integer', 'null'], minimum: 1, maximum: 2147483647 });
+  }
+  expect(data(await call('update_room', { id: 'r', softCapacity: null, confirm: true })).softCapacity).toBeNull();
+  expect(db.auditLog.create.mock.calls[0][0].data.diff.softCapacity).toEqual({ before: 10, after: null });
+});
+it('separates invalid selectors, conflicting selectors and missing target without disclosing authorization', async () => {
+  const cases = [
+    ['list_venues', { eventId: 'event-a', limit: 10 }, 'VALIDATION: Invalid or unknown selector fields.'],
+    ['list_rooms', { eventId: 'event-a', venueId: 'v' }, 'VALIDATION: Supply eventId or venueId, not both.'],
+    ['list_venues', { venueId: 'v' }, 'VALIDATION: list_venues accepts eventId only.'],
+    ['list_rooms', { venueId: 1 }, 'VALIDATION: Invalid or unknown selector fields.'],
+    ['list_rooms', { eventId: 'x'.repeat(201) }, 'VALIDATION: Invalid or unknown selector fields.'],
+  ] as const;
+  for (const [tool, args, message] of cases) {
+    expect((await call(tool, args, 'eventId' in args ? admin : scoped)).error?.message).toBe(message); noBusiness();
+    expect((await call(tool, args, { ...scoped, role: 'speaker_admin' })).error?.code).toBe(-32003); noBusiness();
+  }
+  for (const args of [{}, { venueId: 'v' }]) {
+    expect((await call('list_rooms', args)).error).toEqual({ code: -32602, message: 'eventId is required for this tool when using a system-wide key.' }); noBusiness();
+  }
+  expect(BY_NAME.get('list_rooms')!.def.inputSchema.properties.venueId.description).toBe('Optional ownership check for event-scoped keys only. System-wide keys must use eventId instead. Cannot be combined with eventId.');
+  expect(data(await call('list_rooms', { venueId: 'v' }, scoped))).toEqual([room]);
+});
+it.each(['create_venue', 'update_venue'])('%s preserves strict MCP country and field paths', async tool => {
+  const fields = tool === 'create_venue' ? creates.create_venue : { id: 'v' };
+  for (const country of [undefined, 'Canada']) expect(data(await call(tool, { ...fields, ...(country === undefined ? {} : { country }) })).wouldBe.country).toBe(country ?? 'USA');
+  expect((await call(tool, { ...fields, country: '' })).error?.message).toBe('VALIDATION: country: Invalid field');
+  expect((await call(tool, { ...fields, mapUrl: 'ftp://example.com/map' })).error?.message).toBe('VALIDATION: mapUrl: Invalid URL'); noWrites();
+});
+
+it.each(['venue', 'room'])('masks unknown %s write failures', async entity => {
+  db[entity as 'venue' | 'room'].create.mockRejectedValue(new Error('private driver failure'));
+  const name = `create_${entity}` as keyof typeof creates;
+  expect((await call(name, { ...creates[name], confirm: true })).error?.message).toBe(`Failed to save ${entity}.`);
+  expect(db.auditLog.create).not.toHaveBeenCalled();
 });

@@ -345,10 +345,13 @@ Stripe invoice settlement divides the validated invoice total equally among its 
 
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
 
-Venue and room edits use the same validation as agent edits: required names
-and address fields are trimmed, capacities must be positive integers or unset,
+Required venue and room names and address fields are trimmed,
+capacities must be positive integers or unset,
 and soft capacity cannot exceed a set hard capacity. Changed rows and their
 audit entries commit together; unchanged retries do not create audit entries.
+Unchanged legacy text can be resubmitted without shortening it; newly edited text
+must fit the field limits. Blank optional text saves as unset, and blank or omitted
+organizer country defaults to USA. Agent updates preserve omitted fields.
 Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
 values excluded from audit diffs. Existing equipment arrays and objects survive
 unrelated room edits. Legacy scalar equipment is preserved until a checkbox is

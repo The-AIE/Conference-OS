@@ -6,7 +6,7 @@ import { Prisma, RoomType } from '@prisma/client';
 import { z } from 'zod';
 import { shortText, shortTextTrimmed, mediumText } from '@/lib/schemas';
 import { normalizeOptionalRoomCapacity } from '@/lib/room-capacity';
-import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { HttpUrlValidationError, normalizeOptionalHttpUrl } from '@/lib/url-validation';
 
 // Bound work before serialization, including for direct callers outside JSON-RPC.
 export function boundedVenueJson(value: unknown): boolean {
@@ -33,6 +33,15 @@ export function boundedVenueJson(value: unknown): boolean {
     return Buffer.byteLength(JSON.stringify(value), 'utf8') <= 16384;
   } catch { return false; /* Reject hostile direct-call objects without leaking runtime errors. */ }
 }
+export class VenueValidationError extends Error {
+  constructor(readonly fields: string[], readonly reason: 'required' | 'invalid' | 'capacity' | 'softCapacity' | 'url', message: string) { super(message); }
+  machineMessage() { return `VALIDATION: ${this.fields.join(', ')}: ${this.reason === 'url' ? 'Invalid URL' : this.reason === 'required' ? 'Invalid field' : this.message}`; }
+}
+export function organizerVenueError(error: unknown, fallback: string): string {
+  if (error instanceof VenueValidationError) return error.reason === 'required' && fallback.endsWith('room') ? 'Room name is required' : error.message;
+  if (error instanceof Error && ['Unauthorized', 'Forbidden', 'Venue not found.', 'Room not found.'].includes(error.message)) return error.message;
+  return fallback;
+}
 export function parseVenueInput<T>(schema: z.ZodType<T>, input: unknown): T {
   const parsed = schema.safeParse(input);
   if (parsed.success) {
@@ -41,9 +50,10 @@ export function parseVenueInput<T>(schema: z.ZodType<T>, input: unknown): T {
   }
   const paths = parsed.error.issues.flatMap(issue => issue.code === 'unrecognized_keys' ? issue.keys : [issue.path.join('.') || 'input']);
   // Do not reflect field values or arbitrary supplied property names into errors/logs.
-  const safePaths = paths.map(path => /^[a-zA-Z][a-zA-Z0-9.]{0,199}$/.test(path) ? path : 'input');
-  const capacityError = paths.some(path => path === 'capacity' || path === 'softCapacity') ? ': Capacity must be a positive whole number when set' : ': Invalid field';
-  throw new Error(`VALIDATION: ${[...new Set(safePaths)].join(', ')}${capacityError}`);
+  const fields = [...new Set(paths.map(path => /^[a-zA-Z][a-zA-Z0-9.]{0,199}$/.test(path) ? path : 'input'))];
+  if (paths.some(path => path === 'capacity' || path === 'softCapacity')) throw new VenueValidationError(fields, 'capacity', 'Capacity must be a positive whole number when set');
+  if (paths.some(path => ['name', 'address', 'city', 'state', 'zip'].includes(path)) && parsed.error.issues.some(issue => issue.code === 'too_small' || issue.code === 'invalid_type' || issue.code === 'custom')) throw new VenueValidationError(fields, 'required', 'Name, address, city, state, and zip are required');
+  throw new VenueValidationError(fields, 'invalid', 'Invalid field');
 }
 const nonblank = shortText.pipe(shortTextTrimmed).refine(value => value.replace(/[\s\p{White_Space}]/gu, '').length > 0);
 const nullableText = mediumText.unwrap().unwrap().nullable();
@@ -52,8 +62,8 @@ const equipment = z.custom<Prisma.InputJsonObject | Prisma.InputJsonArray | null
   (value === null || typeof value === 'object') && boundedVenueJson(value));
 function url(field: string, kind: 'link' | 'image' = 'link') {
   return nullableText.transform(value => {
-    try { return normalizeOptionalHttpUrl(value, { kind }); }
-    catch { throw new Error(`VALIDATION: ${field}: Invalid URL`); }
+    try { return normalizeOptionalHttpUrl(value, { kind, label: { website: 'Venue website', mapUrl: 'Venue map URL', floorPlanUrl: 'Venue floor plan URL' }[field] }); }
+    catch (error) { if (error instanceof HttpUrlValidationError) throw new VenueValidationError([field], 'url', error.message); throw error; }
   });
 }
 const venueFields = z.object({
@@ -73,8 +83,16 @@ const roomFields = z.object({
 }).strict();
 export const roomCreate = roomFields.partial().extend({ name: nonblank, roomType: z.enum(RoomType), venueId: nonblank, capacity: capacity.default(null), softCapacity: capacity.default(null), accessibleEntrance: z.boolean().default(true), isActive: z.boolean().default(true) });
 export const roomUpdate = roomFields.partial().extend({ id: nonblank, venueId: nonblank.optional() });
+export function normalizeOrganizerVenue<T extends Record<string, unknown>>(input: T) {
+  const normalized: Record<string, unknown> = { ...input };
+  for (const field of ['parkingInfo', 'accessibilityInfo', 'emergencyContact', 'wifiNetwork', 'wifiPassword']) {
+    if (typeof normalized[field] === 'string' && !normalized[field].trim()) normalized[field] = null;
+  }
+  if (normalized.country === undefined || (typeof normalized.country === 'string' && !normalized.country.trim())) normalized.country = 'USA';
+  return normalized;
+}
 export function validateMergedRoom(room: { capacity: number | null; softCapacity: number | null }) {
-  if (room.capacity != null && room.softCapacity != null && room.softCapacity > room.capacity) throw new Error('VALIDATION: softCapacity: Soft capacity cannot exceed capacity');
+  if (room.capacity != null && room.softCapacity != null && room.softCapacity > room.capacity) throw new VenueValidationError(['softCapacity'], 'softCapacity', 'Soft capacity cannot exceed capacity');
 }
 export function roomData<T extends { avEquipment?: Prisma.InputJsonObject | Prisma.InputJsonArray | null }>(fields: T) {
   const { avEquipment, ...scalars } = fields;

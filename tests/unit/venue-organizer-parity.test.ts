@@ -23,7 +23,7 @@ it('preserves site-admin venue authorization, returns, defaults, URL normalizati
   expect(mocks.site).toHaveBeenCalledTimes(1);
   expect(mocks.venue.create).toHaveBeenCalledWith({ data: { ...fields, country: 'USA', website: 'https://example.com/' }, select: { ...VENUE_SELECT, wifiPassword: true } });
   expect(await updateVenue({ ...fields, name: 'Changed', id: 'v' })).toEqual({ success: true });
-  expect(mocks.venue.update).toHaveBeenCalledWith({ where: { id: 'v' }, data: { ...fields, name: 'Changed', country: 'USA' }, select: { ...VENUE_SELECT, wifiPassword: true } });
+  expect(mocks.venue.update).toHaveBeenCalledWith({ where: { id: 'v' }, data: { name: 'Changed' }, select: { ...VENUE_SELECT, wifiPassword: true } });
   mocks.site.mockRejectedValue(new Error('Unauthorized'));
   mocks.venue.create.mockClear(); mocks.venue.update.mockClear();
   expect(await createVenue(fields)).toEqual({ success: false, error: 'Unauthorized' });
@@ -47,7 +47,7 @@ it('preserves room defaults, event permission and omitted capacity with shared s
   expect(mocks.room.update).toHaveBeenCalledWith({ where: { id: 'r' }, data: { name: 'Room', roomType: 'BREAKOUT', softCapacity: 5 }, select: ROOM_SELECT });
 });
 it.each([0, -1, 1.5])('invalid organizer capacity %s returns a field-specific error and never writes', async capacity => {
-  expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'BREAKOUT', capacity })).toEqual({ success: false, error: 'VALIDATION: capacity: Capacity must be a positive whole number when set' });
+  expect(await createRoom({ venueId: 'v', name: 'Room', roomType: 'BREAKOUT', capacity })).toEqual({ success: false, error: 'Capacity must be a positive whole number when set' });
   expect(mocks.room.create).not.toHaveBeenCalled();
 });
 
@@ -65,9 +65,43 @@ it('organizer normalizes and locks updates and audits authenticated actors witho
   expect(audit).toMatchObject({ actorType: 'HUMAN', actorId: 'organizer-fixture', action: 'UPDATE_VENUE', diff: { name: { before: 'Venue', after: 'Renamed' }, wifiPassword: { changed: true } } });
   expect(JSON.stringify(audit)).not.toContain('changed-fixture');
 });
-it('rejects explicit blank country identically for organizer and MCP', async () => {
-  expect((await createVenue({ ...fields, country: '' })).success).toBe(false);
-  const result = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_venue', arguments: { name: 'Venue', address: 'Street', city: 'City', state: 'State', zip: '12345', country: '', confirm: true } } }, { keyId: 'fixture', role: 'cos_admin', eventId: null, scopes: ['mcp'] });
-  expect(result.error?.message).toContain('VALIDATION: country');
-  expect(mocks.venue.create).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+it.each([undefined, '', 'Canada'])('organizer defaults absent/blank country %j on create and update', async country => {
+  expect((await createVenue({ ...fields, country })).success).toBe(true);
+  expect(mocks.venue.create.mock.calls[0][0].data.country).toBe(country || 'USA');
+  mocks.venue.findUnique.mockResolvedValue({ ...fields, id: 'v', country: 'France' });
+  expect(await updateVenue({ id: 'v', country })).toEqual({ success: true });
+  expect(mocks.venue.update.mock.calls[0][0].data.country).toBe(country || 'USA');
+});
+it('organizer blank nullable fields are null and unchanged saves have no write or audit', async () => {
+  const empty = { parkingInfo: null, accessibilityInfo: null, wifiNetwork: null, wifiPassword: null, emergencyContact: null };
+  mocks.venue.findUnique.mockResolvedValue({ ...fields, id: 'v', ...empty });
+  const input = { ...fields, id: 'v', ...Object.fromEntries(Object.keys(empty).map(key => [key, ''])) };
+  expect(await updateVenue(input)).toEqual({ success: true });
+  expect(mocks.venue.update).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+  expect(await updateVenue({ ...input, name: 'Repair', emergencyContact: 'contact-fixture' })).toEqual({ success: true });
+  expect(mocks.venue.update.mock.calls[0][0].data).toEqual({ name: 'Repair', emergencyContact: 'contact-fixture' });
+  expect(mocks.auditLog.create.mock.calls[0][0].data.diff).toEqual({ name: { before: fields.name, after: 'Repair' }, emergencyContact: { changed: true } });
+  expect((await createVenue(input)).success).toBe(false); // id is not a create field.
+  const { id: _id, ...create } = input;
+  expect((await createVenue(create)).success).toBe(true);
+  expect(mocks.venue.create.mock.calls[0][0].data).toMatchObject(empty);
+});
+it.each(['address', 'parkingInfo', 'accessibilityInfo'])('organizer can resubmit unchanged legacy %s but cannot replace it with oversized text', async field => {
+  const legacy = 'x'.repeat(3000);
+  mocks.venue.findUnique.mockResolvedValue({ ...fields, id: 'v', [field]: legacy });
+  expect(await updateVenue({ ...fields, id: 'v', [field]: legacy, website: 'https://example.com' })).toEqual({ success: true });
+  expect(mocks.venue.update.mock.calls[0][0].data).toEqual({ website: 'https://example.com/' });
+  vi.clearAllMocks();
+  expect((await updateVenue({ id: 'v', [field]: legacy + 'x' })).success).toBe(false);
+  expect(mocks.venue.update).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
+});
+it('organizer errors retain required fields and URL reasons and hide unknown failures', async () => {
+  for (const field of ['name', 'address', 'city', 'state', 'zip']) {
+    for (const value of ['', undefined]) expect(await createVenue({ ...fields, [field]: value })).toEqual({ success: false, error: 'Name, address, city, state, and zip are required' });
+  }
+  expect(await createRoom({ venueId: 'v', name: '', roomType: 'BREAKOUT' })).toEqual({ success: false, error: 'Room name is required' });
+  expect(await updateVenue({ id: 'v', mapUrl: 'ftp://example.com/map' })).toEqual({ success: false, error: 'Venue map URL must use HTTP or HTTPS.' });
+  mocks.venue.create.mockRejectedValue(new Error('private database failure'));
+  expect(await createVenue(fields)).toEqual({ success: false, error: 'Failed to create venue' });
+  expect(mocks.venue.update).not.toHaveBeenCalled(); expect(mocks.auditLog.create).not.toHaveBeenCalled();
 });
