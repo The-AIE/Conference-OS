@@ -1,0 +1,66 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { z } from 'zod';
+import { crmWriteIsDryRun } from '@/lib/mcp-crm';
+import { listEventRooms, listEventVenues, writeVenueEntity } from '@/lib/services/venues';
+import { auditLogCreateData, type McpInputSchema, type ToolDescriptor, makeDef } from './_shared';
+
+const text = { type: 'string' };
+const nullableText = { type: ['string', 'null'] };
+const venueFields = {
+  name: text, address: text, city: text, state: text, zip: nullableText,
+  country: text, website: nullableText, mapUrl: nullableText, parkingInfo: nullableText,
+  accessibilityInfo: nullableText, emergencyContact: nullableText, floorPlanUrl: nullableText,
+};
+const roomFields = {
+  name: text, capacity: { type: ['number', 'null'], description: 'Positive integer or null (unlimited).' },
+  softCapacity: { type: ['number', 'null'], description: 'Positive integer or null; cannot exceed a set capacity.' },
+  roomType: { type: 'string', description: 'MAIN_STAGE, BREAKOUT, WORKSHOP, KEYNOTE, EXPO, NETWORKING, GREEN_ROOM, REGISTRATION.' },
+  floor: nullableText, building: nullableText, avEquipment: { type: ['object', 'array', 'null'] },
+  accessibleEntrance: { type: 'boolean' }, notes: nullableText, isActive: { type: 'boolean' },
+};
+const flags = { dryRun: { type: 'boolean' }, confirm: { type: 'boolean' } };
+const selectors = z.object({ eventId: z.string().trim().min(1).optional(), venueId: z.string().trim().min(1).optional() }).strict();
+const flagSchema = z.object({ dryRun: z.boolean().optional(), confirm: z.boolean().optional() })
+  .refine(value => !(value.dryRun === true && value.confirm === true));
+
+function readTool(name: 'list_venues' | 'list_rooms'): ToolDescriptor {
+  const rooms = name === 'list_rooms';
+  const description = 'Read only the targeted event’s linked venue' + (rooms ? ' rooms' : '') + '. Event-scoped keys inherit their event. System-wide keys must supply eventId. No Wi-Fi password or booth data.';
+  return {
+    tier: 'event', write: false,
+    def: makeDef(name, description, { type: 'object', properties: { eventId: text, ...(rooms ? { venueId: text } : {}) } }, description, 'event', false),
+    handler: async (params, _ctx, eventId) => {
+      const parsed = (rooms ? selectors : selectors.omit({ venueId: true })).safeParse(params);
+      if (!parsed.success || (params.eventId !== undefined && params.venueId !== undefined)) throw new Error('VALIDATION: Supply eventId or venueId, not both.');
+      if (!eventId) throw new Error('VALIDATION: eventId is required.');
+      return rooms ? listEventRooms(eventId, params.venueId as string | undefined) : listEventVenues(eventId);
+    },
+  };
+}
+function writeTool(entity: 'venue' | 'room', create: boolean): ToolDescriptor {
+  const name = `${create ? 'create' : 'update'}_${entity}`;
+  const description = `${create ? 'Create a new' : 'Partially update a'} shared ${entity}. Last-write-wins updates; no version precondition. Requires an unscoped cos_admin API key. Omitted flags preview; dryRun false or confirm true applies; true/true is invalid. Omitted fields preserve values on update; null clears nullable fields. No writable Wi-Fi or booth fields.`;
+  const fields = entity === 'venue' ? venueFields : roomFields;
+  const inputSchema: McpInputSchema = { type: 'object', properties: {
+    ...fields, ...flags, ...(create ? {} : { id: text }),
+    ...(entity === 'room' ? { venueId: { type: 'string', description: create ? 'Venue owning this room.' : 'Optional ownership check; cannot move a room.' } } : {}),
+    ...(entity === 'venue' && create ? { zip: text } : {}),
+  }, required: create ? entity === 'venue' ? ['name', 'address', 'city', 'state', 'zip'] : ['venueId', 'name', 'roomType'] : ['id'] };
+  return {
+    tier: 'system', write: true, noEventTarget: true,
+    def: makeDef(name, description, inputSchema, description, 'system', true),
+    handler: async (params, ctx) => {
+      if (['dryRun', 'confirm'].some(key => key in params && typeof params[key] !== 'boolean') || !flagSchema.safeParse({ dryRun: params.dryRun, confirm: params.confirm }).success) throw new Error('VALIDATION: dryRun and confirm must be booleans and cannot both be true.');
+      const { dryRun: _dryRun, confirm: _confirm, ...input } = params;
+      return writeVenueEntity(entity, create, input, crmWriteIsDryRun(params), (id, diff) =>
+        auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff));
+    },
+  };
+}
+export const MCP_VENUE_TOOLS: ToolDescriptor[] = [
+  readTool('list_venues'), readTool('list_rooms'),
+  writeTool('venue', true), writeTool('venue', false), writeTool('room', true), writeTool('room', false),
+];

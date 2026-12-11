@@ -22,6 +22,22 @@ nothing. Rename moves matching CFP preferences atomically so later scheduling
 and reports retain the renamed track, including after old-name reuse. Successful
 renames refresh the event subtree. Track links keep their IDs and URLs.
 
+Event Administrators can read the event's linked venue and rooms with
+`list_venues` and `list_rooms`. Event-scoped keys inherit their event; unscoped
+keys must supply `eventId`. An event-scoped key may instead supply the linked
+`venueId` to `list_rooms`; supplying both selectors is invalid. These tools
+omit Wi-Fi passwords and booth data.
+
+Only unscoped `cos_admin` API keys can use `create_venue`, `update_venue`,
+`create_room`, and `update_room`. Omitted flags preview the validated change;
+`dryRun: false` or `confirm: true` applies it. Both flags must be booleans, and
+`dryRun: true` with `confirm: true` is invalid. Updates use `id`, preserve
+omitted fields, and allow null only for nullable fields. Room updates may
+include `venueId` as an ownership check, but cannot move rooms. Writes are
+last-write-wins and atomically record one audit entry. These tools cannot
+write Wi-Fi fields or booth data; organizer venue controls retain those
+existing capabilities.
+
 There are two places agents show up:
 
 1. **You operating the platform** through an agent (this guide).
