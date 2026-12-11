@@ -79,7 +79,7 @@ export default function DiscordIntegrationSection({
           triggers: settings.triggers,
         }),
       {
-        adapt: integrationResult,
+        adapt: value => integrationResult(value, false, "Discord"),
         safeErrors: integrationErrors("Discord"),
         success: "Discord integration updated",
         onSuccess: (data) => {
@@ -92,7 +92,7 @@ export default function DiscordIntegrationSection({
 
   const handleTest = async () => {
     await run(() => testDiscordIntegration(eventId), {
-      action: "test", adapt: (value) => integrationResult(value, true),
+      action: "test", adapt: (value) => integrationResult(value, true, "Discord"),
       safeErrors: integrationErrors("Discord"),
       success: "Test message delivered to Discord",
     });

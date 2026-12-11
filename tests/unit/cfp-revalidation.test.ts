@@ -41,8 +41,8 @@ function exactPaths() {
 describe('CFP invalidation through real writers', () => {
   it('settings writes the config and invalidates exactly five ordered event paths', async () => {
     const data = { cfpOpen: false, cfpCloseDate: null, scholarshipOpen: false };
-    expect(await updateCfpConfig('event-1', data)).toMatchObject(data);
-    expect(mocks.update).toHaveBeenCalledWith({ where: { id: 'event-1' }, data });
+    expect(await updateCfpConfig('event-1', data)).toEqual({ ok: true, data: null });
+    expect(mocks.update).toHaveBeenCalledWith({ where: { id: 'event-1' }, data, select: { slug: true } });
     exactPaths();
   });
   it.each([{ cfpOpen: true }, { cfpOpen: false }, { cfpCloseDate: '2027-02-01' }])(

@@ -4,9 +4,11 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { settingsRefusal } from "@/lib/settings-contract";
+import { actionFailure, isAppError } from "@/lib/errors";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
+import { isNextControlFlowError } from "@/lib/next-control-flow";
+import { settingsWriteFailure } from "../action-result";
 import { revalidatePath } from "next/cache";
 
 export interface EventJustificationConfigUpdateInput {
@@ -31,13 +33,17 @@ export async function updateEventJustificationConfig(
   eventId: string,
   data: EventJustificationConfigUpdateInput
 ) {
-  await requireEventPermission("event:manage", { eventId });
+  try { await requireEventPermission("event:manage", { eventId }); }
+  catch (error) {
+    if (!isNextControlFlowError(error) && isAppError(error) && ['ERR_AUTH_001', 'ERR_AUTH_002', 'ERR_AUTH_003', 'ERR_AUTH_004'].includes(error.code)) return actionFailure(error.code);
+    throw error;
+  }
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, slug: true },
   });
-  if (!event) return settingsRefusal('not_saved');
+  if (!event) return actionFailure('ERR_API_002');
 
   const { parseValueBullets } = await import(
     '@/lib/justification-letter'
@@ -47,7 +53,7 @@ export async function updateEventJustificationConfig(
   // organizer saves is exactly what the letter will show.
   const valueBullets = parseValueBullets(data.valueBullets);
 
-  if ([data.roiHourlyRate, data.roiHoursSavedPerWeek].some(value => value != null && Number.isFinite(value) && Math.round(value) > 100_000)) return settingsRefusal('roi');
+  if ([data.roiHourlyRate, data.roiHoursSavedPerWeek].some(value => value != null && Number.isFinite(value) && Math.round(value) > 100_000)) return actionFailure('ERR_API_012');
 
   const positiveIntOrNull = (value: number | null) => {
     if (value == null || !Number.isFinite(value)) return null;
@@ -73,11 +79,12 @@ export async function updateEventJustificationConfig(
     closingOverride: emptyToNull(data.closingOverride),
   };
 
-  await prisma.eventJustificationConfig.upsert({
+  const saved = await prisma.eventJustificationConfig.upsert({
     where: { eventId },
     create: { eventId, ...payload },
     update: payload,
-  });
+  }).catch(settingsWriteFailure);
+  if (saved && 'ok' in saved) return saved;
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   revalidatePath(`/events/${event.slug}/convince-your-boss`);

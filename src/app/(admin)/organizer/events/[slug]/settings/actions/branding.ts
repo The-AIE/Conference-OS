@@ -4,12 +4,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { settingsWriteFailure } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { HttpUrlValidationError, normalizeOptionalHttpUrl } from "@/lib/url-validation";
-import { settingsRefusal } from "@/lib/settings-contract";
+import { actionFailure } from "@/lib/errors";
 import { DEFAULT_VISUAL_TEMPLATE, isVisualTemplateId, mergeVisualTemplateIntoFeatures } from "@/lib/visual-templates";
 
 export async function updateBranding(
@@ -42,7 +43,7 @@ export async function updateBranding(
       });
     })();
   } catch (error) {
-    if (error instanceof HttpUrlValidationError) return settingsRefusal('branding_url');
+    if (error instanceof HttpUrlValidationError) return actionFailure('ERR_API_008');
     throw error;
   }
 
@@ -50,7 +51,7 @@ export async function updateBranding(
     where: { id: eventId },
     select: { features: true },
   });
-  if (!existing) return settingsRefusal('not_saved');
+  if (!existing) return actionFailure('ERR_API_002');
 
   const template = isVisualTemplateId(data.visualTemplate)
     ? data.visualTemplate
@@ -61,6 +62,7 @@ export async function updateBranding(
   ) as Prisma.InputJsonValue;
 
   const updated = await prisma.event.update({
+    select: { slug: true },
     where: { id: eventId },
     data: {
       themePrimaryColor: data.themePrimaryColor,
@@ -71,11 +73,12 @@ export async function updateBranding(
       logoUrl: logoParsed,
       features,
     },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in updated) return updated;
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   revalidatePath(`/events/${updated.slug}`);
   revalidatePath(`/${updated.slug}`);
   revalidatePath(`/api/public/brand`);
-  return updated;
+  return { ok: true as const, data: null };
 }

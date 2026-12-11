@@ -371,3 +371,5 @@ Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
 values excluded from audit diffs. Existing equipment arrays and objects survive
 unrelated room edits. Legacy scalar equipment is preserved until a checkbox is
 changed, which replaces it with the selected equipment flags.
+
+Travel saves replace the full travel snapshot; the last save wins. On confirmation, the editor displays the normalized saved fields unless you edited the draft while saving. Empty or invalid optional hotel fields are omitted. Newer edits stay unsaved and remain in the editor.

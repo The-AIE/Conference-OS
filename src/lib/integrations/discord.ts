@@ -14,7 +14,7 @@ import 'server-only';
  * is required for the app to boot.
  */
 
-import { NOTIFICATION_TRIGGERS as DISCORD_TRIGGERS, integrationMessages } from "@/lib/settings-contract";
+import { DISCORD_TRIGGERS, integrationMessages } from "./notification-contract";
 export { DISCORD_TRIGGERS };
 const messages = integrationMessages('Discord');
 

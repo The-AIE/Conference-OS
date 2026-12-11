@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { TRACKING_FAILURE as CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR } from "./settings-contract";
+import { CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR } from "./security-headers-policy";
 import { parseFragment } from "parse5";
 import type { DefaultTreeAdapterTypes, ParserError } from "parse5";
 import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";

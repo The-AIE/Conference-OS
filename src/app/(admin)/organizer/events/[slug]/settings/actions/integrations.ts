@@ -4,13 +4,15 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { settingsRefusal, integrationMessages } from "@/lib/settings-contract";
+import { actionFailure } from "@/lib/errors";
+import { integrationMessages } from "@/lib/settings-contract";
 import { createLogger } from "@/lib/logger";
-import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, settingsErrorContext, type SettingsActionResult } from "../action-result";
+import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, settingsWriteFailure, settingsErrorContext, type SettingsActionResult } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
-import { isNextControlFlowError } from "@/lib/api-validation";
+import { isNextControlFlowError } from "@/lib/next-control-flow";
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import type { DiscordTrigger, EspProvider, SlackTrigger } from "@prisma/client";
 import { normalizeSlackWebhookUrl, sendSlackMessage, SLACK_TRIGGERS, toSlackSettingsDto, type SlackSettingsDto } from "@/lib/integrations/slack";
 import { normalizeDiscordWebhookUrl, sendDiscordMessage, DISCORD_TRIGGERS, toDiscordSettingsDto, type DiscordSettingsDto } from "@/lib/integrations/discord";
@@ -391,11 +393,10 @@ export async function updateAiAgent(
     supportEmail: string | null;
   }
 ): Promise<SettingsActionResult<null>> {
+  await requireEventPermission("event:manage", { eventId });
   let updated;
   let writing = false;
   try {
-    await requireEventPermission("event:manage", { eventId });
-
     const event = data.supportEmail?.trim().toLowerCase().endsWith('.example.invalid')
       ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
       : undefined;
@@ -416,10 +417,15 @@ export async function updateAiAgent(
 
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    if (!writing && error instanceof HttpUrlValidationError) return settingsRefusal('avatar_url');
-    const missing = error !== null && typeof error === 'object' && 'code' in error && error.code === 'P2025';
-    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', outcome: writing ? 'ERR_DB_001' : 'settings_prepare_failed', ...settingsErrorContext(error) });
-    return !writing || missing ? settingsRefusal('not_saved') : { ok: false, error: SETTINGS_UNCERTAIN };
+    if (!writing && error instanceof HttpUrlValidationError) return actionFailure('ERR_API_011');
+    if (error instanceof Prisma.PrismaClientValidationError) return actionFailure('ERR_API_001');
+    const definite = error !== null && typeof error === 'object' && 'code' in error && ['P2002', 'P2025'].includes(String(error.code));
+    if (definite) {
+      createLogger('event-settings-actions').warn('AI settings save refused', { code: error.code === 'P2025' ? 'ERR_API_002' : 'ERR_API_006', ...settingsErrorContext(error) });
+      return settingsWriteFailure(error);
+    }
+    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', code: writing ? 'ERR_DB_001' : 'ERR_API_004', ...settingsErrorContext(error) });
+    return !writing ? actionFailure('ERR_API_007') : { ok: false, error: SETTINGS_UNCERTAIN };
   }
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return { ok: true, data: null };

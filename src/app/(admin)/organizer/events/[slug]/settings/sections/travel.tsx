@@ -14,6 +14,7 @@ import type { Event, EventPageConfig, Venue } from '@prisma/client';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useSettingsMutation } from "../settings-mutation";
+import type { SettingsData } from "../action-result";
 import { travelResult } from "../settings-adapters";
 import {
   generateHotelBlockId,
@@ -137,7 +138,7 @@ export default function TravelSection({
     savingRef.current = true;
     editedDuringSaveRef.current = false;
     try {
-      await run(
+      await run<{ travelContent: SettingsData }>(
         () =>
           updateEventTravelContent(event.id, {
             hotels: hotels.map((hotel) => ({
@@ -152,8 +153,14 @@ export default function TravelSection({
             transitInfo: transitInfo.trim() || null,
           }),
         {
-          adapt: travelResult, success: "Travel settings saved",
-          onSuccess: () => setIsDirty(editedDuringSaveRef.current),
+          adapt: travelResult, success: () => editedDuringSaveRef.current ? "Submitted travel settings saved; newer edits remain unsaved." : "Travel settings saved. Review the normalized hotel fields below.",
+          onSuccess: (data) => {
+            if (!editedDuringSaveRef.current) {
+              const saved = sanitizeTravelContent(data.travelContent);
+              setHotels(saved.hotels); setTransitInfo(saved.transitInfo ?? '');
+            }
+            setIsDirty(editedDuringSaveRef.current);
+          },
         },
       );
     } finally {
@@ -168,8 +175,8 @@ export default function TravelSection({
       <div>
         <h2 className="text-xl font-semibold text-white">Travel</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Hotel blocks, transit info, and parking for the public Travel page.
-          Empty fields are omitted from the public page — no placeholders.
+          Hotel blocks, transit info, and parking for the public event page.
+          Saves replace all travel content; the last save wins. Empty or invalid optional fields are omitted.
         </p>
       </div>
 

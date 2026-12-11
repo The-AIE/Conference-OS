@@ -5,7 +5,7 @@
 
 import 'server-only';
 
-import { NOTIFICATION_TRIGGERS as SLACK_TRIGGERS, integrationMessages } from "@/lib/settings-contract";
+import { SLACK_TRIGGERS, integrationMessages } from "./notification-contract";
 export { SLACK_TRIGGERS };
 const messages = integrationMessages('Slack');
 

@@ -5,7 +5,6 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import type { Event } from '@prisma/client';
 import { updateBranding } from '../actions';
@@ -175,7 +174,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
         themeButtonStyle: buttonStyle === 'pill' ? null : buttonStyle,
         visualTemplate,
       }),
-      { adapt: rowResult, success: successMessage },
+      {  success: successMessage },
     );
   };
 

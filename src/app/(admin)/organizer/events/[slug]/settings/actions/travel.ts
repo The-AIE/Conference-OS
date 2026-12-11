@@ -14,10 +14,9 @@ import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 // Reuse the travel writer shared with the update_event_travel_content MCP tool.
-import { settingsRefusal } from '@/lib/settings-contract';
+import { actionFailure } from '@/lib/errors';
 import { normalizeTravelContentForSave } from '@/lib/event-travel-content';
-import { isNextControlFlowError } from '@/lib/next-control-flow';
-import { writeEventTravelContent, EventTravelContentConflictError } from '@/lib/event-page-config-write';
+import { writeEventTravelContent } from '@/lib/event-page-config-write';
 
 export async function updateEventTravelContent(
   eventId: string,
@@ -41,7 +40,7 @@ export async function updateEventTravelContent(
     select: { id: true, slug: true },
   });
   if (!event) {
-    return settingsRefusal('not_saved');
+    return actionFailure('ERR_API_002');
   }
 
   // Normalize the entire submitted snapshot once. Optional hotel fields that are empty or invalid
@@ -49,14 +48,8 @@ export async function updateEventTravelContent(
   // refusal or discard other hotels/transit content. The writer defensively applies this same
   // sanitizer again before its single persistence call.
   const normalized = normalizeTravelContentForSave(data);
-  if (!normalized) return settingsRefusal('travel_invalid');
-  let saved;
-  try { saved = await writeEventTravelContent(event.id, normalized); }
-  catch (error) {
-    if (isNextControlFlowError(error)) throw error;
-    if (error instanceof EventTravelContentConflictError) return settingsRefusal('travel_conflict');
-    throw error;
-  }
+  if (!normalized) return actionFailure('ERR_API_009');
+  const saved = await writeEventTravelContent(event.id, normalized);
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   // Revalidate the event landing page because travel renders as a section there. No standalone

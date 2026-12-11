@@ -5,7 +5,6 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, EventPolicy } from '@prisma/client';
@@ -62,7 +61,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
         photoPolicy: builtInContent.photoPolicy || null,
         accessibilityPolicy: builtInContent.accessibilityPolicy || null,
       }),
-      { adapt: rowResult, success: "Policies updated successfully" },
+      {  success: "Policies updated successfully" },
     );
   };
 
@@ -75,7 +74,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
         isPublished: customPolicyForm.isPublished,
         displayOrder: customPolicyForm.displayOrder,
       }),
-      { action: "create", adapt: rowResult, success: "Custom policy created" },
+      { action: "create", success: "Custom policy created" },
     );
     if (confirmed) {
       setCustomPolicyForm({
@@ -94,7 +93,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
     if (!confirm('Are you sure you want to delete this custom policy?')) return;
 
     await run(() => deleteCustomPolicy(id), {
-      adapt: rowResult, success: "Custom policy deleted",
+      action: "delete", success: "Custom policy deleted",
       onSuccess: () => router.refresh(),
     });
   };

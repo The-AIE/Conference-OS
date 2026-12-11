@@ -625,7 +625,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toEqual({ error: 'Stripe determines whether this invoice is paid.' });
     if (mode === 'paid') { invoice.status = 'paid'; const before = await f.snapshot();
       expect(await cancelRegistration(f.order.registrations[0].id)).toEqual({ error: 'This Stripe invoice is paid. Refund the payment instead of cancelling.' });
-      await expect(deleteEvent(f.event.id)).rejects.toThrow('Refund the payment'); expect(await f.snapshot()).toEqual(before);
+      expect(await deleteEvent(f.event.id)).toEqual({ ok: false, code: 'ERR_API_014', error: 'Event was not deleted. Invoice cancellation could not be completed.' }); expect(await f.snapshot()).toEqual(before);
       expect((await f.deliver('invoice.paid')).status).toBe(200); const state = await f.snapshot();
       for (const seat of state.seats) expect(seat).toMatchObject({ status: 'CONFIRMED', stripePaymentId: 'pi_fixture', inventoryExpiresAt: null });
       expect(state.order?.paymentStatus).toBe('PAID'); expect(state.invoice?.status).toBe('PAID'); expect(state.audit).toHaveLength(1);

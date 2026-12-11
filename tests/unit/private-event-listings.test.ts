@@ -155,11 +155,7 @@ describe('private events stay out of site-wide listings (#528)', () => {
     const data = await loadTestimonialsData({ orgId: 'org', featuredEventId: null, campaignPhase: null } as Parameters<typeof loadTestimonialsData>[0]);
     expect(data.testimonials?.map((q) => q.id)).toEqual(['quote-0', 'quote-1']);
   });
-  it.each([undefined, '1', 'other'])('carries deletion confirmation through full navigation: %s', async deleted => {
-    db.event.findMany.mockResolvedValue([]);
-    const html = renderToStaticMarkup(await DemoEventsPage({ searchParams: Promise.resolve({ deleted }) }));
-    expect(html.includes('<p role="status">Event deleted successfully</p>')).toBe(deleted === '1');
-  });
+  it.each([undefined, '1', 'other'])('carries deletion confirmation through full navigation: %s', async deleted => { db.event.findMany.mockResolvedValue([]); const html = renderToStaticMarkup(await DemoEventsPage({ searchParams: Promise.resolve({ deleted }) })); expect(html.includes('<p role="status">Event deleted successfully</p>')).toBe(deleted === '1'); });
   it('omits private demos from organizer, checkin and sponsor-support cross-event listings', async () => {
     const demoEvents = events.slice(0, 3).map((event) => ({ ...event, status: 'PUBLISHED', demoMode: true }));
     db.event.findMany.mockImplementation(async ({ where }) => demoEvents.filter((event) => matches(event, where)));

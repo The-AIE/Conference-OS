@@ -5,7 +5,6 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import type { Event, Venue, Room } from '@prisma/client';
 import { updateEventVenue } from '../actions';
@@ -32,12 +31,10 @@ export default function VenueAndRoomsSection({
   const handleVenueChange = async (venueId: string | null) => {
     if (locked()) return;
     setSelectedVenueId(venueId);
-    setRetryVenueId(undefined);
     const confirmed = await run(() => updateEventVenue(event.id, venueId), {
-      adapt: rowResult,
       success: "Venue updated successfully",
     });
-    if (!confirmed) setRetryVenueId(venueId);
+    setRetryVenueId(confirmed ? undefined : venueId);
   };
 
   const currentVenue = venues.find((v) => v.id === selectedVenueId);
@@ -67,8 +64,8 @@ export default function VenueAndRoomsSection({
             ))}
           </select>
           {retryVenueId === selectedVenueId && (
-            <button type="button" disabled={isLoading} onClick={() => handleVenueChange(selectedVenueId)}
-              className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">
+            <button type="button" aria-disabled={isLoading} onClick={() => handleVenueChange(selectedVenueId)}
+              className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-white aria-disabled:opacity-50">
               {isLoading ? 'Saving…' : 'Save venue'}
             </button>
           )}

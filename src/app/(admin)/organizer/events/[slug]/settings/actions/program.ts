@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { settingsWriteFailure } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
 import { prisma } from "@/lib/db";
@@ -21,17 +22,19 @@ export async function updateCfpConfig(
   await requireEventPermission("event:manage", { eventId });
 
   const updated = await prisma.event.update({
+    select: { slug: true },
     where: { id: eventId },
     data: {
       cfpOpen: data.cfpOpen,
       cfpCloseDate: data.cfpCloseDate,
       scholarshipOpen: data.scholarshipOpen,
     },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in updated) return updated;
 
   for (const path of cfpPublicRevalidationPaths(updated.slug)) revalidatePath(path);
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
-  return updated;
+  return { ok: true as const, data: null };
 }
 
 export async function createTrack(
@@ -45,7 +48,7 @@ export async function createTrack(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  const { row: track } = await createTrackRecord(eventId, data);
+  await createTrackRecord(eventId, data);
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -56,7 +59,7 @@ export async function createTrack(
     revalidatePath(`/organizer/events/${event.slug}/settings`);
   }
 
-  return track;
+  return { ok: true as const, data: null };
 }
 
 export async function updateTrack(
@@ -88,10 +91,11 @@ export async function deleteTrack(trackId: string) {
   const track = await prisma.track.delete({
     where: { id: trackId },
     include: { event: { select: { slug: true } } },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in track) return track;
 
   revalidatePath(`/organizer/events/${track.event.slug}/settings`);
-  return track;
+  return { ok: true as const, data: null };
 }
 
 export async function updatePolicies(
@@ -108,6 +112,7 @@ export async function updatePolicies(
   await requireEventPermission("event:manage", { eventId });
 
   const updated = await prisma.event.update({
+    select: { slug: true },
     where: { id: eventId },
     data: {
       termsOfService: data.termsOfService,
@@ -117,10 +122,11 @@ export async function updatePolicies(
       photoPolicy: data.photoPolicy,
       accessibilityPolicy: data.accessibilityPolicy,
     },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in updated) return updated;
 
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
-  return updated;
+  return { ok: true as const, data: null };
 }
 
 export async function createCustomPolicy(
@@ -134,7 +140,7 @@ export async function createCustomPolicy(
 ) {
   await requireEventPermission("event:manage", { eventId });
 
-  const policy = await prisma.eventPolicy.create({
+  await prisma.eventPolicy.create({
     data: {
       eventId,
       ...data,
@@ -150,7 +156,7 @@ export async function createCustomPolicy(
     revalidatePath(`/organizer/events/${event.slug}/settings`);
   }
 
-  return policy;
+  return { ok: true as const, data: null };
 }
 
 export async function updateCustomPolicy(
@@ -180,8 +186,9 @@ export async function deleteCustomPolicy(policyId: string) {
   const policy = await prisma.eventPolicy.delete({
     where: { id: policyId },
     include: { event: { select: { slug: true } } },
-  });
+  }).catch(settingsWriteFailure);
+  if ('ok' in policy) return policy;
 
   revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
-  return policy;
+  return { ok: true as const, data: null };
 }

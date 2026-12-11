@@ -39,7 +39,7 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
     setShowFinalConfirm(false);
     setRefusal(null);
     await run(() => deleteEvent(event.id), {
-      adapt: deleteResult,
+      action: "delete", adapt: deleteResult,
       onRefusal: setRefusal,
       success: "Event deleted successfully",
       onSuccess: () => {

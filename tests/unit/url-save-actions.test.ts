@@ -4,10 +4,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as TravelWriter from '@/lib/event-page-config-write';
-import { MAX_VALUE_BULLETS, parseValueBullets } from '@/lib/justification-letter';
-import { SETTINGS_REFUSALS } from '@/lib/settings-contract';
-import { redirect, notFound } from 'next/navigation';
+import type * as LoggerModule from '@/lib/logger';
+import type * as TravelWriter from '@/lib/event-page-config-write'; import { MAX_VALUE_BULLETS, parseValueBullets } from '@/lib/justification-letter'; import { Prisma } from '@prisma/client'; import { appError } from '@/lib/errors'; import { redirect, notFound } from 'next/navigation';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -16,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
-  justification: vi.fn(), log: vi.fn(),
+  justification: vi.fn(), log: vi.fn(), warn: vi.fn(),
   venueCreate: vi.fn(), venueFindUnique: vi.fn(), queryRaw: vi.fn(),
   venueUpdate: vi.fn(),
   sessionFindUnique: vi.fn(),
@@ -26,8 +24,7 @@ const mocks = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 
-vi.mock('@/lib/event-page-config-write', async importOriginal => ({ ...await importOriginal<typeof TravelWriter>(), writeEventTravelContent: vi.fn() }));
-vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: mocks.log, warn: vi.fn() }) }));
+vi.mock('@/lib/event-page-config-write', async importOriginal => ({ ...await importOriginal<typeof TravelWriter>(), writeEventTravelContent: vi.fn() })); vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: mocks.log, warn: mocks.warn }) }));
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock('@/lib/event-permission', () => ({
   requireSiteAdmin: () => {
@@ -114,7 +111,7 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
 }));
 
 import {
-  updateAiAgent, updateEventTicketConfig, updateEventJustificationConfig,
+  updateAiAgent, updateEventTicketConfig, updateEventJustificationConfig, updateCfpConfig, updatePolicies, updateEventVenue,
   updateBranding,
   updateEventDetails,
 } from '@/app/(admin)/organizer/events/[slug]/settings/actions';
@@ -136,66 +133,28 @@ const venueInput = {
   country: 'USA',
 };
 
-const aiSettings = { agentEnabled: true, agentName: 'Guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: null };
-const brandingSettings = { logoUrl: null, themePrimaryColor: null, themeAccentColor: null, themeDarkBg: null, themeFont: null, themeButtonStyle: null };
-const justificationSettings = { enabled: true, valueBullets: [], roiHourlyRate: null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null };
-const ticketSettings = { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: null };
-const missingActions = [
-  { name: 'branding', run: () => updateBranding('event-1', brandingSettings), write: mocks.eventUpdate },
-  { name: 'justification', run: () => updateEventJustificationConfig('event-1', justificationSettings), write: mocks.justification },
-  { name: 'ticket', run: () => updateEventTicketConfig('event-1', ticketSettings), write: mocks.eventUpdate },
-];
+const aiSettings = { agentEnabled: true, agentName: 'Guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: null }; const brandingSettings = { logoUrl: null, themePrimaryColor: null, themeAccentColor: null, themeDarkBg: null, themeFont: null, themeButtonStyle: null }; const justificationSettings = { enabled: true, valueBullets: [], roiHourlyRate: null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null };
+  const ticketSettings = { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: null }; const missingActions = [ { name: 'branding', run: () => updateBranding('event-1', brandingSettings), write: mocks.eventUpdate }, { name: 'justification', run: () => updateEventJustificationConfig('event-1', justificationSettings), write: mocks.justification }, { name: 'ticket', run: () => updateEventTicketConfig('event-1', ticketSettings), write: mocks.eventUpdate }, ];
 describe('URL save action boundaries', () => {
-  it.each(missingActions)('returns a definite refusal without a claimed write for missing $name', async ({ name, run }) => {
-    if (name !== 'ticket') mocks.eventFindUnique.mockResolvedValueOnce(null);
-    if (name === 'ticket') mocks.eventUpdate.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR'), { code: 'P2025' }));
-    await expect(run()).resolves.toEqual({ ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' });
-    expect(mocks.eventUpdate).toHaveBeenCalledTimes(name === 'ticket' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
-  });
-  it.each(missingActions)('keeps write-unknown, post-write and Next control flow uncertain for $name', async ({ run, write }) => {
-    const failure = new Error('SENTINEL_INTERNAL_ERROR'); write.mockRejectedValueOnce(failure);
-    await expect(run()).rejects.toBe(failure); expect(mocks.revalidatePath).not.toHaveBeenCalled();
-    mocks.revalidatePath.mockImplementationOnce(() => { throw failure; }); await expect(run()).rejects.toBe(failure);
-    let control: unknown; try { notFound(); } catch (error) { control = Object.assign(error as object, { code: 'P2025' }); }
-    write.mockRejectedValueOnce(control); await expect(run()).rejects.toBe(control);
-    expect(write).toHaveBeenCalledTimes(3);
-  });
-  it.each(['ticket-url', 'roi', 'bullets', 'avatar', 'missing-row'] as const)('preserves known settings validation and truncation: %s', async kind => {
-    let result: unknown;
-    if (kind === 'ticket-url') result = await updateEventTicketConfig('event-1', { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: 'foo' });
-    else if (kind === 'avatar' || kind === 'missing-row') {
-      if (kind === 'missing-row') mocks.eventUpdate.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR'), { code: 'P2025' }));
-      result = await updateAiAgent('event-1', { ...aiSettings, agentAvatarUrl: kind === 'avatar' ? 'foo' : null });
-    } else result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: kind === 'bullets' ? Array(6).fill('Value') : [], roiHourlyRate: kind === 'roi' ? 100001 : null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null });
-    const messages = { 'ticket-url': ['ticket_url', 'External ticket URL must be a valid HTTPS web address.'], roi: ['roi', 'ROI values must be realistic (100,000 or less).'], bullets: ['bullets', 'At most 5 value bullets.'], avatar: ['avatar_url', 'Agent avatar URL must be a valid web address.'], 'missing-row': ['not_saved', 'Changes were not saved. Check your access and try again.'] };
-    if (kind === 'bullets') { expect(result).toEqual({ success: true }); expect(mocks.justification.mock.calls[0][0].update.valueBullets).toEqual(Array(MAX_VALUE_BULLETS).fill('Value')); expect(mocks.justification).toHaveBeenCalledTimes(1); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).toHaveBeenCalledTimes(2); } else {
-    expect(result).toEqual({ ok: false, code: messages[kind][0], error: messages[kind][1] });
-    expect(mocks.eventUpdate).toHaveBeenCalledTimes(kind === 'missing-row' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); }
-    expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
-  });
-  it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => {
-    const result = await updateAiAgent('event-1', aiSettings); expect(result).toEqual({ ok: true, data: null });
-    expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true); expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
-  });
-  it.each([['authorization', 'ERR_AUTH_002'], ['database', 'P1001']] as const)('returns a safe AI failure before commit on %s failure', async (stage, errorCode) => {
-    const failure = Object.assign(new Error('SENTINEL_INTERNAL_ERROR provider database HTTP 503'), { code: errorCode, response: 'RAW_PROVIDER_RESPONSE', subject: 'SUBJECT_DATA_SENTINEL' });
-    (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(failure);
-    const result = await updateAiAgent('event-1', aiSettings); expect(result).toEqual(stage === 'authorization' ? { ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' } : { ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
-    expect(mocks.log).toHaveBeenCalledTimes(1); expect(mocks.log.mock.calls[0][2]).toEqual({ stage: stage === 'authorization' ? 'prepare' : 'write', outcome: stage === 'authorization' ? 'settings_prepare_failed' : 'ERR_DB_001', kind: 'Error', errorCode }); expect(JSON.stringify(mocks.log.mock.calls)).not.toMatch(/SENTINEL_INTERNAL_ERROR|provider|database|HTTP|503|RAW_PROVIDER_RESPONSE|SUBJECT_DATA_SENTINEL/);
-    expect(mocks.revalidatePath).not.toHaveBeenCalled(); expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
-  });
-  it.each(['expired session', 'permission redirect', 'not found'])('preserves AI authorization control flow for %s', async kind => {
-    let control: unknown; try { if (kind === 'not found') notFound(); else redirect(kind === 'expired session' ? '/sign-in' : '/organizer'); } catch (error) { control = error; }
-    mocks.requireAdmin.mockRejectedValueOnce(control); await expect(updateAiAgent('event-1', aiSettings)).rejects.toBe(control); expect(mocks.requireEventPermission).toHaveBeenCalledExactlyOnceWith('event:manage', { eventId: 'event-1' });
-    expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
-  });
-  it('does not declare a failed AI save when post-commit revalidation rejects', async () => {
-    mocks.revalidatePath.mockImplementationOnce(() => { throw new Error('SENTINEL_INTERNAL_ERROR'); });
-    await expect(updateAiAgent('event-1', aiSettings)).rejects.toThrow('SENTINEL_INTERNAL_ERROR'); expect(mocks.eventUpdate).toHaveBeenCalledTimes(1);
+  it.each(missingActions)('returns a definite refusal without a claimed write for missing $name', async ({ name, run }) => { if (name !== 'ticket') mocks.eventFindUnique.mockResolvedValueOnce(null); if (name === 'ticket') mocks.eventUpdate.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR'), { code: 'P2025' })); await expect(run()).resolves.toEqual({ ok: false, code: 'ERR_API_002', error: 'Not found' });
+  expect(mocks.eventUpdate).toHaveBeenCalledTimes(name === 'ticket' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); }); it.each(missingActions)('keeps write-unknown, post-write and Next control flow uncertain for $name', async ({ run, write }) => { const failure = new Error('SENTINEL_INTERNAL_ERROR'); write.mockRejectedValueOnce(failure); await expect(run()).rejects.toBe(failure);
+  expect(mocks.revalidatePath).not.toHaveBeenCalled(); mocks.revalidatePath.mockImplementationOnce(() => { throw failure; }); await expect(run()).rejects.toBe(failure);
+    let control: unknown; try { notFound(); } catch (error) { control = Object.assign(error as object, { code: 'P2025' }); } write.mockRejectedValueOnce(control); await expect(run()).rejects.toBe(control); expect(write).toHaveBeenCalledTimes(3); }); it.each(['ticket-url', 'roi', 'bullets', 'avatar', 'missing-row'] as const)('preserves known settings validation and truncation: %s', async kind => { let result: unknown; if (kind === 'ticket-url') result = await updateEventTicketConfig('event-1', { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: 'foo' });
+  else if (kind === 'avatar' || kind === 'missing-row') { if (kind === 'missing-row') mocks.eventUpdate.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR'), { code: 'P2025' })); result = await updateAiAgent('event-1', { ...aiSettings, agentAvatarUrl: kind === 'avatar' ? 'foo' : null });
+    } else result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: kind === 'bullets' ? Array(6).fill('Value') : [], roiHourlyRate: kind === 'roi' ? 100001 : null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null }); const messages = { 'ticket-url': ['ERR_API_010', 'External ticket URL must be a valid HTTPS web address.'], roi: ['ERR_API_012', 'ROI values must be realistic (100,000 or less).'], avatar: ['ERR_API_011', 'Agent avatar URL must be a valid web address.'], 'missing-row': ['ERR_API_002', 'Not found'] };
+  if (kind === 'bullets') { expect(result).toEqual({ success: true }); expect(mocks.justification.mock.calls[0][0].update.valueBullets).toEqual(Array(MAX_VALUE_BULLETS).fill('Value')); expect(mocks.justification).toHaveBeenCalledTimes(1); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).toHaveBeenCalledTimes(2); } else {
+    expect(result).toEqual({ ok: false, code: messages[kind][0], error: messages[kind][1] }); expect(mocks.eventUpdate).toHaveBeenCalledTimes(kind === 'missing-row' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); } expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR'); }); it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => { const result = await updateAiAgent('event-1', aiSettings);
+  expect(result).toEqual({ ok: true, data: null }); expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true); expect(mocks.revalidatePath).toHaveBeenCalledTimes(1); }); it.each([['authorization', 'ERR_AUTH_002'], ['database', 'P1001']] as const)('returns a safe AI failure before commit on %s failure', async (stage, errorCode) => { const failure = Object.assign(new Error('SENTINEL_INTERNAL_ERROR provider database HTTP 503'), { code: errorCode, response: 'RAW_PROVIDER_RESPONSE', subject: 'SUBJECT_DATA_SENTINEL' });
+    (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(failure); if (stage === 'authorization') await expect(updateAiAgent('event-1', aiSettings)).rejects.toBe(failure); else expect(await updateAiAgent('event-1', aiSettings)).toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' }); expect(mocks.log).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
+  if (stage !== 'authorization') expect(mocks.log.mock.calls[0][2]).toEqual({ stage: 'write', code: 'ERR_DB_001', kind: 'Error', errorCode }); expect(JSON.stringify(mocks.log.mock.calls)).not.toMatch(/SENTINEL_INTERNAL_ERROR|provider|database|HTTP|503|RAW_PROVIDER_RESPONSE|SUBJECT_DATA_SENTINEL/); expect(mocks.revalidatePath).not.toHaveBeenCalled(); expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
+  }); it.each(['expired session', 'permission redirect', 'not found'])('preserves AI authorization control flow for %s', async kind => {
+    let control: unknown; try { if (kind === 'not found') notFound(); else redirect(kind === 'expired session' ? '/sign-in' : '/organizer'); } catch (error) { control = error; } mocks.requireAdmin.mockRejectedValueOnce(control); await expect(updateAiAgent('event-1', aiSettings)).rejects.toBe(control); expect(mocks.requireEventPermission).toHaveBeenCalledExactlyOnceWith('event:manage', { eventId: 'event-1' }); expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); }); it('does not declare a failed AI save when post-commit revalidation rejects', async () => { mocks.revalidatePath.mockImplementationOnce(() => { throw new Error('SENTINEL_INTERNAL_ERROR'); }); await expect(updateAiAgent('event-1', aiSettings)).rejects.toThrow('SENTINEL_INTERNAL_ERROR'); expect(mocks.eventUpdate).toHaveBeenCalledTimes(1);
   });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
+    mocks.justification.mockResolvedValue({});
     // #661 updateBranding reads features before update for visual_template merge.
     // #1193 updateEventDetails also reads start/end + session count first.
     mocks.eventFindUnique.mockResolvedValue({
@@ -220,13 +179,10 @@ describe('URL save action boundaries', () => {
     mocks.virtualSessionCreate.mockResolvedValue({ id: 'virtual-1' });
     mocks.virtualSessionUpdate.mockResolvedValue({ id: 'virtual-1' });
   });
-
   it.each(['http://cdn.example.com/logo.png', 'cdn.example.com/logo.png',
     'https://user:pass@cdn.example.com/logo.png', 'https://10.0.0.5/logo.png', '/\\evil.example/logo.png',
-  ])('returns a stable refusal before any branding Prisma call: %s', async logoUrl => {
-    const result = await updateBranding('event-1', { ...brandingSettings, logoUrl });
-    expect(result).toEqual({ ok: false, code: 'branding_url', error: 'Event logo URL must be a site-relative path or a valid public HTTPS web address.' });
-    expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  ])('returns a stable refusal before any branding Prisma call: %s', async logoUrl => { const result = await updateBranding('event-1', { ...brandingSettings, logoUrl }); expect(result).toEqual({ ok: false, code: 'ERR_API_008', error: 'Event logo URL must be a site-relative path or a valid public HTTPS web address.' }); expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled();
+  expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it('normalizes every editable event link before saving', async () => {
@@ -500,20 +456,10 @@ describe('URL save action boundaries', () => {
     expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
     expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
   });
-it.each([{ valueBullets: null }, { valueBullets: [' ', 12, null, ' trimmed ', ...Array(8).fill('Value')] }])('uses the shared bullet normalization contract: %j', async ({ valueBullets }) => {
-  const result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: valueBullets as string[], roiHourlyRate: null, roiHoursSavedPerWeek: null, showRoiMath: false, showKnowledgeShare: false, receiptLine: null, introOverride: null, closingOverride: null });
-  expect(result).toEqual({ success: true }); expect(mocks.justification).toHaveBeenCalledTimes(1);
-  expect(mocks.justification.mock.lastCall?.[0].update.valueBullets).toEqual(parseValueBullets(valueBullets));
-  expect(SETTINGS_REFUSALS.bullets).toBe(`At most ${MAX_VALUE_BULLETS} value bullets.`);
+it.each([{ valueBullets: null }, { valueBullets: [' ', 12, null, ' trimmed ', ...Array(8).fill('Value')] }])('uses the shared bullet normalization contract: %j', async ({ valueBullets }) => { const result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: valueBullets as string[], roiHourlyRate: null, roiHoursSavedPerWeek: null, showRoiMath: false, showKnowledgeShare: false, receiptLine: null, introOverride: null, closingOverride: null }); expect(result).toEqual({ success: true }); expect(mocks.justification).toHaveBeenCalledTimes(1); expect(mocks.justification.mock.lastCall?.[0].update.valueBullets).toEqual(parseValueBullets(valueBullets));
 });
-it.each(['invalid', 'conflict', 'unknown'])('classifies travel without exposing internals: %s', async kind => {
-  const { updateEventTravelContent } = await import('@/app/(admin)/organizer/events/[slug]/settings/actions/travel');
-  const { writeEventTravelContent, EventTravelContentConflictError } = await import('@/lib/event-page-config-write');
-  vi.mocked(writeEventTravelContent).mockReset().mockRejectedValueOnce(kind === 'conflict' ? new EventTravelContentConflictError() : new Error('SENTINEL_INTERNAL_ERROR'));
-  const call = updateEventTravelContent('event-1', { hotels: kind === 'invalid' ? [{ name: '' }] : [], transitInfo: null });
-  if (kind === 'unknown') await expect(call).rejects.toThrow('SENTINEL_INTERNAL_ERROR');
-  else await expect(call).resolves.toEqual({ ok: false, code: `travel_${kind}`, error: kind === 'conflict' ? 'Travel content was updated elsewhere. Reload and try again.' : 'Travel settings were not saved. Check hotel names, booking links, and dates.' });
-  expect(writeEventTravelContent).toHaveBeenCalledTimes(kind === 'invalid' ? 0 : 1); expect(mocks.revalidatePath).not.toHaveBeenCalled();
-});
-
-});
+it.each(['invalid', 'unknown'])('classifies travel without exposing internals: %s', async kind => { const { updateEventTravelContent } = await import('@/app/(admin)/organizer/events/[slug]/settings/actions/travel'); const { writeEventTravelContent } = await import('@/lib/event-page-config-write'); vi.mocked(writeEventTravelContent).mockReset().mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR')); const call = updateEventTravelContent('event-1', { hotels: kind === 'invalid' ? [{ name: '' }] : [], transitInfo: null }); if (kind === 'unknown') await expect(call).rejects.toThrow('SENTINEL_INTERNAL_ERROR'); else await expect(call).resolves.toEqual({ ok: false, code: 'ERR_API_009', error: 'Travel settings were not saved. Give every hotel a name or remove its row.' }); expect(writeEventTravelContent).toHaveBeenCalledTimes(kind === 'invalid' ? 0 : 1); expect(mocks.revalidatePath).not.toHaveBeenCalled(); }); }); it.each([ () => updateBranding('event-1', brandingSettings), () => updateCfpConfig('event-1', { cfpOpen: true, cfpCloseDate: null, scholarshipOpen: false }),
+  () => updatePolicies('event-1', { termsOfService: null, codeOfConduct: null, refundPolicy: null, privacyPolicy: null, photoPolicy: null, accessibilityPolicy: null }), () => updateEventTicketConfig('event-1', ticketSettings), () => updateEventVenue('event-1', null), ])('serializes only an acknowledgement at the server boundary %#', async save => { mocks.requireAdmin.mockResolvedValue('admin'); mocks.eventFindUnique.mockResolvedValue({ slug: 'conference', features: {} }); mocks.eventUpdate.mockResolvedValue({ id: 'event-1', slug: 'conference', accessPasswordHash: 'PRIVATE_HASH', customHeadScripts: 'PRIVATE_SCRIPT', otherField: 'PRIVATE_ROW' }); const serialized = JSON.stringify(await save()); expect(serialized).toBe('{"ok":true,"data":null}'); expect(serialized).not.toMatch(/PRIVATE_|accessPasswordHash|customHeadScripts|otherField/); }); it('emits the canonical AI registry code without raw data in the structured event', async () => { vi.resetAllMocks(); mocks.requireAdmin.mockResolvedValue('admin');
+  const { createLogger } = await vi.importActual<typeof LoggerModule>('@/lib/logger'); const sink = vi.spyOn(console, 'error').mockImplementation(() => {}); mocks.log.mockImplementation(createLogger('event-settings-actions').error); mocks.eventUpdate.mockRejectedValue(Object.assign(new Error('PRIVATE_PROVIDER_SUBJECT'), { code: 'P1001' })); await updateAiAgent('event-1', aiSettings); const entry = JSON.parse(sink.mock.calls[0][0]); expect(entry).toMatchObject({ level: 'error', code: 'ERR_DB_001', scope: 'event-settings-actions', context: { stage: 'write', kind: 'Error', errorCode: 'P1001' } }); expect(entry).not.toHaveProperty('err'); expect(JSON.stringify(entry)).not.toMatch(/PRIVATE_|event-1/); sink.mockRestore(); }); it.each(['P2002', 'P2025'])('classifies definite AI write refusal %s without error-level logging', async code => { vi.resetAllMocks(); mocks.requireAdmin.mockResolvedValue('admin'); mocks.eventUpdate.mockRejectedValue(Object.assign(new Error('PRIVATE'), { code }));
+  expect(await updateAiAgent('event-1', aiSettings)).toMatchObject({ ok: false, code: code === 'P2025' ? 'ERR_API_002' : 'ERR_API_006' }); expect(mocks.log).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); expect(mocks.warn).toHaveBeenCalledExactlyOnceWith('AI settings save refused', { code: code === 'P2025' ? 'ERR_API_002' : 'ERR_API_006', kind: 'Error', errorCode: code }); }); it('returns a typed authorization refusal before justification publication', async () => { vi.clearAllMocks(); mocks.requireAdmin.mockRejectedValueOnce(appError('ERR_AUTH_002')); expect(await updateEventJustificationConfig('event-1', justificationSettings)).toEqual({ ok: false, code: 'ERR_AUTH_002', error: 'You do not have permission to perform this action' }); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.log).not.toHaveBeenCalled(); }); it('classifies Prisma validation as definitely not saved without an error event', async () => { vi.clearAllMocks(); mocks.requireAdmin.mockResolvedValue('admin'); mocks.eventUpdate.mockRejectedValueOnce(new Prisma.PrismaClientValidationError('PRIVATE', { clientVersion: 'fixture' }));
+  expect(await updateAiAgent('event-1', aiSettings)).toEqual({ ok: false, code: 'ERR_API_001', error: 'Bad request' }); expect(mocks.log).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); });

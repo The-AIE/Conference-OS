@@ -78,21 +78,9 @@ describe('sanitizeHotelBlock', () => {
   it.each([
     ['schemeless domain', 'hotel.example/book', 'https://hotel.example/book'],
     ['whitespace-only optional link', '   ', null], ['unsafe scheme', 'javascript:alert(1)', null], ['capped whitespace', 'https://hotel.example/'.padEnd(1999, 'x') + ' TAIL', 'https://hotel.example/'.padEnd(1999, 'x')],
-  ])('normalizes a %s without broadening safe booking-link schemes', (_case, bookingUrl, expected) => {
-    expect(sanitizeHotelBlock({ name: 'Overflow Inn', bookingUrl })?.bookingUrl).toBe(expected);
-  });
-
-  it.each([1991, 1992, 1993, 1999, 2000, 2001])('caps a %s-character bare link after adding its scheme and stays idempotent', length => {
-    const bookingUrl = 'hotel.example/'.padEnd(length - 4, 'x') + 'TAIL';
-    const accepted = normalizeTravelContentForSave({ hotels: [{ id: 'boundary', name: 'Hotel', bookingUrl }] })!;
+  ])('normalizes a %s without broadening safe booking-link schemes', (_case, bookingUrl, expected) => { expect(sanitizeHotelBlock({ name: 'Overflow Inn', bookingUrl })?.bookingUrl).toBe(expected); }); it.each([1991, 1992, 1993, 1999, 2000, 2001])('caps a %s-character bare link after adding its scheme and stays idempotent', length => { const bookingUrl = 'hotel.example/'.padEnd(length - 4, 'x') + 'TAIL'; const accepted = normalizeTravelContentForSave({ hotels: [{ id: 'boundary', name: 'Hotel', bookingUrl }] })!;
     expect(accepted.hotels[0].bookingUrl).toBe(('https://' + bookingUrl).slice(0, 2000));
-    expect(sanitizeTravelContent(accepted)).toEqual(accepted); expect(normalizeTravelContentForSave(accepted)).toEqual(accepted);
-  });
-
-  it.each(['2026-02-30', 'next Tuesday'])('clears invalid optional deadline %s', bookingDeadline => {
-    expect(sanitizeHotelBlock({ name: 'Overflow Inn', bookingDeadline })?.bookingDeadline).toBeNull();
-  });
-
+    expect(sanitizeTravelContent(accepted)).toEqual(accepted); expect(normalizeTravelContentForSave(accepted)).toEqual(accepted); }); it.each(['2026-02-30', 'next Tuesday'])('clears invalid optional deadline %s', bookingDeadline => { expect(sanitizeHotelBlock({ name: 'Overflow Inn', bookingDeadline })?.bookingDeadline).toBeNull(); });
   it('generates a stable id when none is supplied', () => {
     const hotel = sanitizeHotelBlock({ name: 'No Id Inn' });
     expect(hotel?.id).toBeTruthy();
@@ -139,12 +127,7 @@ describe('sanitizeTravelContent', () => {
   });
 });
 
-describe('normalizeTravelContentForSave', () => {
-  it('rejects a malformed hotel row instead of silently dropping it', () => {
-    expect(normalizeTravelContentForSave({ hotels: [{ name: 'Kept Hotel' }, { name: '   ' }], transitInfo: 'Kept transit' })).toBeNull(); expect(normalizeTravelContentForSave({ hotels: Array(1) })).toBeNull();
-  });
-});
-
+describe('normalizeTravelContentForSave', () => { it('rejects a malformed hotel row instead of silently dropping it', () => { expect(normalizeTravelContentForSave({ hotels: [{ name: 'Kept Hotel' }, { name: '   ' }], transitInfo: 'Kept transit' })).toBeNull(); expect(normalizeTravelContentForSave({ hotels: Array(1) })).toBeNull(); }); });
 describe('hasTravelSectionData', () => {
   it('is false when there is nothing to show', () => {
     expect(hasTravelSectionData(EMPTY_TRAVEL_CONTENT, false)).toBe(false);

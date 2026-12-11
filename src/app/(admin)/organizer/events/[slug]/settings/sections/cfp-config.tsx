@@ -5,7 +5,6 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, Track, Room } from '@prisma/client';
@@ -46,7 +45,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
         cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
         scholarshipOpen,
       }),
-      { adapt: rowResult, success: "CFP configuration updated" },
+      {  success: "CFP configuration updated" },
     );
   };
 
@@ -59,7 +58,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
         color: trackForm.color,
         roomId: null,
       }),
-      { action: "create", adapt: rowResult, success: "Track created" },
+      { action: "create", success: "Track created" },
     );
     if (confirmed) {
       setTrackForm({
@@ -77,7 +76,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
     if (!confirm('Are you sure you want to delete this track?')) return;
 
     await run(() => deleteTrack(id), {
-      adapt: rowResult, success: "Track deleted",
+      action: "delete", success: "Track deleted",
       onSuccess: () => router.refresh(),
     });
   };

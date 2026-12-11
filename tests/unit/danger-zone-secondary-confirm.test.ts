@@ -17,8 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen, within } from '../helpers/component-render';
 import { toast } from 'sonner';
-import { DELETE_REFUSAL } from '@/app/(admin)/organizer/events/[slug]/settings/settings-adapters';
-import { SETTINGS_UNCERTAIN } from '@/app/(admin)/organizer/events/[slug]/settings/action-result';
+import { DELETE_REFUSAL } from '@/app/(admin)/organizer/events/[slug]/settings/settings-adapters'; const DELETE_UNCERTAIN = "Deletion could not be confirmed. Check whether the item still exists before retrying.";
 
 const deleteEvent = vi.hoisted(() =>
   vi.fn(
@@ -184,8 +183,7 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     );
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe(DELETE_REFUSAL);
-    expect(toast.error).not.toHaveBeenCalled();
+    expect(alert.textContent).toBe(DELETE_REFUSAL); expect(toast.error).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
     expect(location.assign).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
@@ -205,8 +203,7 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
         code: 'volunteer_records',
         message: DELETE_REFUSAL,
       })
-      .mockRejectedValueOnce(new Error('SECOND_REFUSAL_SENTINEL'))
-      .mockResolvedValueOnce({ ok: false, code: 'volunteer_records', message: DELETE_REFUSAL });
+      .mockRejectedValueOnce(new Error('SECOND_REFUSAL_SENTINEL')) .mockResolvedValueOnce({ ok: false, code: 'volunteer_records', message: DELETE_REFUSAL });
     render(createElement(DangerZoneSection, { event: eventFixture() }));
     await openSecondaryDialog();
 
@@ -237,15 +234,11 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
       screen.getByRole('button', { name: 'Yes, delete this event forever' }),
     );
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(SETTINGS_UNCERTAIN));
-    expect(screen.queryByRole('alert')).toBeNull(); expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
-    expect(document.body.textContent).not.toContain('SECOND_REFUSAL_SENTINEL');
+    await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(DELETE_UNCERTAIN)); expect(screen.queryByRole('alert')).toBeNull(); expect(screen.queryByText(DELETE_REFUSAL)).toBeNull(); expect(document.body.textContent).not.toContain('SECOND_REFUSAL_SENTINEL');
     expect(deleteEvent).toHaveBeenCalledTimes(2);
     expect(push).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Permanently Delete Event' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete this event forever' }));
-    expect((await screen.findByRole('alert')).textContent).toBe(DELETE_REFUSAL);
+    fireEvent.click(screen.getByRole('button', { name: 'Permanently Delete Event' })); fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete this event forever' })); expect((await screen.findByRole('alert')).textContent).toBe(DELETE_REFUSAL);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
     expect(screen.queryByPlaceholderText(/Type the event name/)).toBeNull();
@@ -260,17 +253,7 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     expect(deleteEvent).toHaveBeenCalledTimes(3);
   });
 
-  it.each(['throws', 'ineffective', 'ordinary'])('leaves an acknowledged delete through navigation or full fallback: %s', async kind => {
-    push.mockImplementation(() => { if (kind === 'throws') throw new Error('navigation failure');  });
-    render(createElement(DangerZoneSection, { event: eventFixture() })); await openSecondaryDialog();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete this event forever' }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Event deleted successfully'));
-    expect(push).toHaveBeenCalledExactlyOnceWith('/organizer/events');
-    expect(location.assign).toHaveBeenCalledTimes(kind === 'throws' ? 1 : 0);
-    if (kind === 'throws') expect(location.assign).toHaveBeenCalledWith('/organizer/events?deleted=1');
-    else expect(screen.getByRole('link', { name: 'Event deleted successfully — continue to events' }).getAttribute('href')).toBe('/organizer/events?deleted=1');
-    expect(deleteEvent).toHaveBeenCalledTimes(1); expect(toast.error).not.toHaveBeenCalled();
-  });
+  it.each(['throws', 'ineffective', 'ordinary'])('leaves an acknowledged delete through navigation or full fallback: %s', async kind => { push.mockImplementation(() => { if (kind === 'throws') throw new Error('navigation failure');  }); render(createElement(DangerZoneSection, { event: eventFixture() })); await openSecondaryDialog(); fireEvent.click(screen.getByRole('button', { name: 'Yes, delete this event forever' })); await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Event deleted successfully')); expect(push).toHaveBeenCalledExactlyOnceWith('/organizer/events'); expect(location.assign).toHaveBeenCalledTimes(kind === 'throws' ? 1 : 0); if (kind === 'throws') expect(location.assign).toHaveBeenCalledWith('/organizer/events?deleted=1'); else expect(screen.getByRole('link', { name: 'Event deleted successfully — continue to events' }).getAttribute('href')).toBe('/organizer/events?deleted=1'); expect(deleteEvent).toHaveBeenCalledTimes(1); expect(toast.error).not.toHaveBeenCalled(); });
   it('does not navigate when deletion fails unexpectedly', async () => {
     deleteEvent.mockRejectedValue(new Error('database unavailable'));
     render(createElement(DangerZoneSection, { event: eventFixture() }));
@@ -281,7 +264,7 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     );
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith(SETTINGS_UNCERTAIN);
+      expect(toast.error).toHaveBeenCalledWith(DELETE_UNCERTAIN);
     });
     expect(push).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();

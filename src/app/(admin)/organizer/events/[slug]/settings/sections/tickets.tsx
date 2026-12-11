@@ -5,7 +5,6 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, TicketType } from '@prisma/client';
@@ -79,7 +78,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
         externalTicketUrl: externalTicketUrl.trim() || null,
         ticketTransfersEnabled,
       }),
-      { adapt: rowResult, success: "Ticket configuration updated" },
+      {  success: "Ticket configuration updated" },
     );
   };
 
@@ -104,7 +103,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
           : null,
         espTagId: null,
       }),
-      { action: "create", adapt: rowResult, success: "Ticket type created" },
+      { action: "create", success: "Ticket type created" },
     );
     if (confirmed) {
       setCreateForm({
@@ -129,7 +128,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     if (!confirm('Are you sure you want to delete this ticket type?')) return;
 
     await run(() => deleteTicketType(id), {
-      adapt: rowResult, success: "Ticket type deleted",
+      action: "delete", success: "Ticket type deleted",
       onSuccess: () => router.refresh(),
     });
   };

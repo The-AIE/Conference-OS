@@ -128,3 +128,17 @@ Those products should consume the same codes.
 3. Prefer `appError('ERR_…')`, `errorResponse('ERR_…')`, and `createLogger(scope)`
    over bare `throw new Error` / `console.error`.
 4. Cover the new code in `tests/unit/errors.test.ts` if behavior is non-trivial.
+
+Settings actions use the canonical `ERROR_CODES` registry and `ActionResult` envelope. Clients classify a refusal by code and display their own registry copy, so a rolling copy change does not become an uncertain save. Only definite persistence refusals (missing row, unique or foreign-key rejection) are classified as not committed; unknown write or revalidation failures remain ambiguous.
+
+| Code | Meaning |
+|---|---|
+| `ERR_API_007` | Save refused before writing |
+| `ERR_API_008` | Invalid branding URL |
+| `ERR_API_009` | Invalid travel content |
+| `ERR_API_010` | Invalid ticket URL |
+| `ERR_API_011` | Invalid avatar URL |
+| `ERR_API_012` | Invalid justification ROI |
+| `ERR_API_013` | Preserved volunteer records prevent deletion |
+| `ERR_API_014` | Event deletion stopped before its transaction |
+| `ERR_INT_004` | Webhook provider rejected a connection test |
