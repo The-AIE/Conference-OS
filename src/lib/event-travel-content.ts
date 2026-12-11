@@ -11,6 +11,8 @@
  * holds.
  */
 
+import { normalizeSchemelessBareDomain } from './url-field-guard';
+
 export type TravelHotelBlock = {
   /** Stable client-generated id (crypto.randomUUID-ish) for React keys and
    * targeted edits/removal. Not a DB primary key — the array is one JSON blob. */
@@ -74,9 +76,10 @@ function cleanUrl(value: unknown): string | null {
   const trimmed = cleanString(value, 2000);
   if (!trimmed) return null;
   try {
-    const parsed = new URL(trimmed);
+    const normalized = normalizeSchemelessBareDomain(trimmed);
+    const parsed = new URL(normalized);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:'
-      ? trimmed
+      ? normalized
       : null;
   } catch {
     return null;
@@ -147,6 +150,31 @@ export function sanitizeTravelContent(raw: unknown): EventTravelContent {
   const transitInfo = cleanString(obj.transitInfo, MAX_LONG_FIELD_LEN);
 
   return { hotels, transitInfo };
+}
+
+/**
+ * Normalize a full-form organizer replacement, or reject it when any hotel row has no usable
+ * name. Optional fields retain the sanitizer's field-level contract: valid values normalize and
+ * empty/invalid values clear without discarding the rest of the submitted travel content.
+ */
+export function normalizeTravelContentForSave(
+  raw: unknown
+): EventTravelContent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.hotels)) return null;
+
+  const hotels: TravelHotelBlock[] = [];
+  for (const rawHotel of obj.hotels) {
+    const hotel = sanitizeHotelBlock(rawHotel);
+    if (!hotel) return null;
+    hotels.push(hotel);
+  }
+
+  return {
+    hotels: hotels.slice(0, MAX_HOTEL_BLOCKS),
+    transitInfo: cleanString(obj.transitInfo, MAX_LONG_FIELD_LEN),
+  };
 }
 
 /** Alias — read path and write path share one sanitizer by design (both

@@ -9,6 +9,7 @@ import {
   MAX_HOTEL_BLOCKS,
   hasTravelSectionData,
   isValidDateOnly,
+  normalizeTravelContentForSave,
   sanitizeHotelBlock,
   sanitizeTravelContent,
 } from '@/lib/event-travel-content';
@@ -129,6 +130,15 @@ describe('sanitizeTravelContent', () => {
 
   it('normalizes a blank transitInfo to null (never an empty-string placeholder)', () => {
     expect(sanitizeTravelContent({ hotels: [], transitInfo: '   ' }).transitInfo).toBeNull();
+  });
+});
+
+describe('normalizeTravelContentForSave', () => {
+  it('rejects a malformed hotel row instead of silently dropping it', () => {
+    expect(normalizeTravelContentForSave({
+      hotels: [{ name: 'Kept Hotel' }, { name: '   ' }],
+      transitInfo: 'Kept transit',
+    })).toBeNull();
   });
 });
 
