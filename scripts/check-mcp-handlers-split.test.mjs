@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { declarationSourceText } from "./source-comment-directive-guard.mjs";
 import { requirePinnedCommits } from "./lib/pinned-history.mjs";
 import {
   APPROVED_TRACK_ENTRIES,
@@ -733,7 +734,7 @@ test("an arbitrary fifth declaration and every allowance prefix-neighbor fail", 
   const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
   const files = loadWorkspaceFiles(root);
   assert.equal(evaluateSources(base, files).status, "ok");
-  for (const name of ["arbitraryFifth", "TRACK_MARKETING_DESCRIPTION_MAX_extra", "readTrackPresentationExtra", "createTrackExtra", "MCP_TRACK_WRITE_TOOLS_EXTRA", "normalizeTrackName", "readCreateTrack"]) {
+  for (const name of ["arbitraryFifth", "TRACK_MARKETING_DESCRIPTION_MAX_extra", "readTrackPresentationExtra", "createTrackExtra", "MCP_TRACK_WRITE_TOOLS_EXTRA", "normalizeTrackName", "readCreateTrack", "UPDATE_TRACK_KEYS_EXTRA", "TrackPatchExtra", "readTrackPatchExtra", "updateTrackExtra"]) {
     for (const target of ["src/lib/mcp-tools/handlers/tracks.ts", "src/lib/track-management.ts"]) {
       const mutated = files.map((file) => file.name === target
         ? { ...file, source: `${file.source}\nfunction ${name}() {}\n` } : file);
@@ -770,7 +771,7 @@ test("unapproved external re-exports and shared prefix-neighbors cannot resolve"
     assert.equal(result.ok, false);
     assert.match(result.error, /cannot resolve/);
   }
-  for (const name of ["readTrackPresentationExtra", "normalizeTrackName", "readCreateTrack"]) {
+  for (const name of ["readTrackPresentationExtra", "normalizeTrackName", "readCreateTrack", "UPDATE_TRACK_KEYS_EXTRA", "TrackPatchExtra", "readTrackPatchExtra", "updateTrackExtra"]) {
     const mutated = files.map((file) => file.name === BARREL_PATH
       ? { ...file, source: `${file.source}\nexport { ${name} } from "../track-management";\n` } : file);
     const result = assertBarrelExportsResolve(mutated);
@@ -817,5 +818,76 @@ test("edits to the extracted pinned validator, wrapper, and bounds still fail", 
       ? { ...file, source: file.source.replace(before, after) } : file);
     assert.notDeepEqual(mutated, files, before);
     assert.equal(evaluateSources(base, mutated).status, "mismatch", before);
+  }
+});
+
+test("the five exact #105 declaration edits reject stale bases and further body or export changes", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, "ok");
+  const tracks = files.find((file) => file.name === "src/lib/mcp-tools/handlers/tracks.ts");
+  const declaration = (source, name) => {
+    const tree = ts.createSourceFile(tracks.name, source, ts.ScriptTarget.Latest, true);
+    const node = tree.statements.find((statement) => {
+      const binding = ts.isVariableStatement(statement) ? statement.declarationList.declarations[0].name : statement.name;
+      return binding && ts.isIdentifier(binding) && binding.text === name;
+    });
+    assert.ok(node, name);
+    return declarationSourceText(tree, node).trim();
+  };
+  for (const [name, from, to] of [
+    ["revalidateTrackPages", '"layout"', '"page"'],
+    ["UPDATE_TRACK_KEYS", '"name"', '"rename"'],
+    ["TrackPatch", "name?: string", "name?: number"],
+    ["readTrackPatch", "readTrackName(params.name)", "String(params.name)"],
+    ["updateTrack", "if (result.changed)", "if (!result.changed)"],
+  ]) {
+    const oldDeclaration = declaration(base, name);
+    const newDeclaration = declaration(tracks.source, name);
+    const evaluate = (oldSource, newSource) => evaluateSources(oldSource, [{ name: tracks.name, source: newSource }]);
+    assert.equal(evaluate(oldDeclaration, newDeclaration).status, "ok", name);
+    assert.equal(evaluate(`${oldDeclaration}\n`, newDeclaration).status, "ok", name);
+    const unchanged = "const unchanged = 1;";
+    assert.equal(evaluate(unchanged, `${unchanged}\n${newDeclaration}`).status, "mismatch", `${name}: missing before declaration`);
+    assert.equal(evaluate(`${unchanged}\n${oldDeclaration}`, unchanged).status, "mismatch", `${name}: missing after declaration`);
+    const changed = newDeclaration.replace(from, to);
+    assert.notEqual(changed, newDeclaration, name);
+    assert.equal(evaluate(oldDeclaration, changed).status, "mismatch", `${name}: further edit`);
+    const exportChange = (source) => source.includes("export async function")
+      ? source.replace("export async function", "async function") : `export ${source}`;
+    assert.equal(evaluate(exportChange(oldDeclaration), newDeclaration).status, "mismatch", `${name}: stale base`);
+    assert.equal(evaluate(oldDeclaration, exportChange(newDeclaration)).status, "mismatch", `${name}: changed export`);
+    const neighbor = newDeclaration.replaceAll(name, `${name}Extra`);
+    assert.equal(evaluate(oldDeclaration, neighbor).status, "mismatch", `${name}: prefix neighbor`);
+  }
+});
+
+test("track rename allowances admit no other declaration kind or barrel export", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, "ok");
+  const names = ["unapprovedRename", "UPDATE_TRACK_KEYS_EXTRA", "TrackPatchExtra", "readTrackPatchExtra", "updateTrackExtra"];
+  for (const name of names) {
+    for (const declaration of [
+      `function ${name}() {}`, `const ${name} = 1;`, `let ${name} = 1;`, `var ${name} = 1;`,
+      `type ${name} = string;`, `interface ${name} {}`, `class ${name} {}`, `enum ${name} { Value }`,
+    ]) {
+      for (const prefix of ["", "export "]) {
+        const mutated = files.map((file) => file.name === "src/lib/mcp-tools/handlers/tracks.ts"
+          ? { ...file, source: `${file.source}\n${prefix}${declaration}\n` } : file);
+        const result = evaluateSources(base, mutated);
+        assert.equal(result.status, "mismatch", `${prefix}${declaration}`);
+        assert.ok(result.problems.includes(`mismatch: ${name} is new`));
+      }
+    }
+    const exported = files.map((file) => {
+      if (file.name === BARREL_PATH) return { ...file, source: `${file.source}\nexport { ${name} } from "./handlers/tracks";\n` };
+      if (file.name === "src/lib/mcp-tools/handlers/tracks.ts") return { ...file, source: `${file.source}\nexport function ${name}() {}\n` };
+      return file;
+    });
+    assert.equal(assertBarrelExportsResolve(exported).ok, true);
+    assert.throws(() => assertFrozenLiveExports(exported), assert.AssertionError, name);
   }
 });

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { resolvePreferredTrack } from "./track-write-service";
 import { prisma } from "@/lib/db";
 import type { Prisma, SessionType } from '@prisma/client';
 import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
@@ -445,13 +446,7 @@ export async function scheduleAcceptedTalk(
     }
 
     const preferredTrack = submission.trackPreference
-      ? await tx.track.findFirst({
-          where: {
-            eventId: input.eventId,
-            name: { equals: submission.trackPreference, mode: 'insensitive' },
-          },
-          select: { id: true },
-        })
+      ? await resolvePreferredTrack(tx, input.eventId, submission.trackPreference)
       : null;
     let speakerPhoto: string | null;
     let speakerLinkedin: string | null;
