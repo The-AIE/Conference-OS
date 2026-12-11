@@ -8,6 +8,7 @@ import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
 import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
+import { moderateEventReview, moderateTestimonial, revalidateFeedback } from '@/lib/feedback-moderation';
 import { assertClean } from '@/lib/moderation';
 import { clampRating, isReviewIconKey } from '@/lib/review-icons';
 import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
@@ -28,12 +29,10 @@ export async function setTestimonialStatus(
   if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
     throw new Error('Invalid review status');
   }
-  const updated = await prisma.eventTestimonial.update({
-    where: { id: testimonialId },
-    data: { status },
-    include: { event: { select: { slug: true } } },
-  });
-  revalidateReviewSurfaces(updated.event.slug);
+  const existing = await prisma.eventTestimonial.findFirst({ where: { id: testimonialId }, select: { eventId: true } });
+  if (!existing) throw new Error('Testimonial not found');
+  const result = await prisma.$transaction(tx => moderateTestimonial(tx, existing.eventId, testimonialId, { status }, null, { kind: 'organizer' }));
+  revalidateFeedback(result);
   return { success: true as const };
 }
 
@@ -41,15 +40,12 @@ export async function toggleTestimonialHighlight(testimonialId: string) {
   await requireSiteAdmin();
   const existing = await prisma.eventTestimonial.findUnique({
     where: { id: testimonialId },
-    select: { isHighlighted: true, event: { select: { slug: true } } },
+    select: { eventId: true, isHighlighted: true, event: { select: { slug: true } } },
   });
   if (!existing) throw new Error('Testimonial not found');
 
-  await prisma.eventTestimonial.update({
-    where: { id: testimonialId },
-    data: { isHighlighted: !existing.isHighlighted },
-  });
-  revalidateReviewSurfaces(existing.event.slug);
+  const result = await prisma.$transaction(tx => moderateTestimonial(tx, existing.eventId, testimonialId, { isHighlighted: !existing.isHighlighted }, null, { kind: 'organizer' }));
+  revalidateFeedback(result);
   return { success: true as const, isHighlighted: !existing.isHighlighted };
 }
 
@@ -195,13 +191,10 @@ export async function setConferenceReviewStatus(
   if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
     throw new Error('Invalid review status');
   }
-  const updated = await prisma.eventReview.update({
-    where: { id: reviewId },
-    data: { status },
-    include: { event: { select: { slug: true } } },
-  });
-  revalidateReviewSurfaces(updated.event.slug);
-  revalidatePath(`/organizer/events/${updated.event.slug}/reviews`);
+  const existing = await prisma.eventReview.findFirst({ where: { id: reviewId }, select: { eventId: true } });
+  if (!existing) throw new Error('Conference review not found');
+  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { status }, null, { kind: 'organizer' }));
+  revalidateFeedback(result);
   return { success: true as const };
 }
 
@@ -210,18 +203,15 @@ export async function toggleConferenceReviewHighlight(reviewId: string) {
   const existing = await prisma.eventReview.findUnique({
     where: { id: reviewId },
     select: {
+      eventId: true,
       isHighlighted: true,
       event: { select: { slug: true } },
     },
   });
   if (!existing) throw new Error('Conference review not found');
 
-  await prisma.eventReview.update({
-    where: { id: reviewId },
-    data: { isHighlighted: !existing.isHighlighted },
-  });
-  revalidateReviewSurfaces(existing.event.slug);
-  revalidatePath(`/organizer/events/${existing.event.slug}/reviews`);
+  const result = await prisma.$transaction(tx => moderateEventReview(tx, existing.eventId, reviewId, { isHighlighted: !existing.isHighlighted }, null, { kind: 'organizer' }));
+  revalidateFeedback(result);
   return {
     success: true as const,
     isHighlighted: !existing.isHighlighted,

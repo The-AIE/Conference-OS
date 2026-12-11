@@ -6,9 +6,10 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { moderateSessionReview } from "@/lib/feedback-moderation";
 import { requireAdminApi } from "@/lib/auth";
 import { parseBody } from "@/lib/api-validation";
-import { errorResponseFromUnknown } from "@/lib/errors";
+import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 
 const ALLOWED_STATUS = new Set(["PENDING", "APPROVED", "REJECTED"]);
 
@@ -59,9 +60,17 @@ export async function PATCH(
       data.isHighlighted = parsed.isHighlighted;
     }
 
-    const review = await prisma.sessionReview.update({
-      where: { id },
-      data,
+    // Preserve the existing empty/ignored PATCH response and no-op semantics.
+    if (Object.keys(data).length === 0) {
+      return NextResponse.json(await prisma.sessionReview.update({ where: { id }, data }));
+    }
+    const existing = await prisma.sessionReview.findFirst({ where: { id }, select: { session: { select: { eventId: true } } } });
+    if (!existing) return errorResponse("ERR_DB_003");
+    const eventId = existing.session.eventId;
+    const review = await prisma.$transaction(async tx => {
+      await moderateSessionReview(tx, eventId, id, { status: parsed.status, isHighlighted: parsed.isHighlighted }, null, { kind: "organizer" });
+      // Web API retains its scalar response, separate from MCP's protected projection.
+      return tx.sessionReview.findFirst({ where: { id, session: { eventId } } });
     });
 
     return NextResponse.json(review);
