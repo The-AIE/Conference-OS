@@ -91,6 +91,7 @@ export function CfpCoPresentersField({
               {FIELDS.map(({ key, label, type, placeholder, wide }) => {
                 const id = `cfp-co-presenter-${index}-${key}`;
                 const message = errors.coPresenters?.[index]?.[key]?.message;
+                const errorId = `${id}-error`;
                 return (
                   <div key={key} className={wide ? 'sm:col-span-2' : undefined}>
                     <label htmlFor={id} className={LABEL_CLASS}>
@@ -102,11 +103,13 @@ export function CfpCoPresentersField({
                       type={type}
                       autoComplete="off"
                       placeholder={placeholder}
+                      aria-required={key === 'name' ? true : undefined}
                       aria-invalid={message ? true : undefined}
+                      aria-describedby={message ? errorId : undefined}
                       className={INPUT_CLASS}
                     />
                     {message && (
-                      <p className="text-sm text-red-600 mt-1" role="alert">
+                      <p id={errorId} className="text-sm text-red-600 mt-1" role="alert">
                         {String(message)}
                       </p>
                     )}

@@ -7,7 +7,8 @@ import { useForm } from 'react-hook-form';
 import { fireEvent, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { render, screen } from '../helpers/component-render';
-import { CFP_MAX_CO_PRESENTERS, type CfpSubmissionFormInput } from '@/lib/cfp-validation';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { CFP_MAX_CO_PRESENTERS, cfpSubmissionSchema, type CfpSubmissionFormInput } from '@/lib/cfp-validation';
 import { CfpCoPresentersField } from '@/app/(public)/events/[eventSlug]/cfp/cfp-co-presenters-field';
 
 const onSubmit = vi.fn();
@@ -52,4 +53,32 @@ it(`stops offering another row at ${CFP_MAX_CO_PRESENTERS} co-presenters`, () =>
 
   expect(screen.getAllByLabelText('Full name *')).toHaveLength(CFP_MAX_CO_PRESENTERS);
   expect(screen.queryByRole('button', { name: /Add (a|another) co-presenter/ })).toBeNull();
+});
+
+function ValidatedHarness() {
+  const { control, register, handleSubmit, formState } = useForm<CfpSubmissionFormInput>({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    resolver: zodResolver(cfpSubmissionSchema) as any,
+  });
+  return createElement(
+    'form',
+    { onSubmit: handleSubmit(() => undefined) },
+    createElement(CfpCoPresentersField, { control, register, errors: formState.errors }),
+    createElement('button', { type: 'submit' }, 'Submit')
+  );
+}
+
+it('marks the name required and ties a validation error to its input', async () => {
+  render(createElement(ValidatedHarness));
+  fireEvent.click(screen.getByRole('button', { name: 'Add a co-presenter' }));
+  const name = screen.getByLabelText('Full name *');
+  expect(name.getAttribute('aria-required')).toBe('true');
+  expect(screen.getByLabelText('Organization').getAttribute('aria-required')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+  const alert = await screen.findByText('Co-presenter name is required (200 characters max)');
+
+  expect(name.getAttribute('aria-invalid')).toBe('true');
+  expect(name.getAttribute('aria-describedby')).toBe(alert.id);
+  expect(alert.id).toBe('cfp-co-presenter-0-name-error');
 });
