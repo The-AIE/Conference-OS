@@ -80,21 +80,27 @@ export function readTrackPresentation(
 }
 
 export function normalizeTrackName(name: string): string {
-  return name.trim().toLocaleLowerCase("en-US");
+  return name.normalize("NFC").trim().toLocaleLowerCase("en-US").normalize("NFC");
+}
+
+export function readTrackName(value: unknown): string {
+  const name = typeof value === "string" ? value.normalize("NFC").trim() : "";
+  if (!name || [...name].length > 120 || /[\p{Cc}\p{Cf}]/u.test(value as string)) {
+    throw new Error("name must be a trimmed string of 1 to 120 Unicode code points");
+  }
+  return name;
 }
 
 export function readCreateTrack(params: Record<string, unknown>) {
   const allowed = new Set(["eventId", "name", "description", "icon", "marketingDescription", "orderIndex", "listed", "dryRun", "confirm"]);
   const unknown = Object.keys(params).filter(key => !allowed.has(key));
   if (unknown.length) throw new Error(`Unknown create_track field(s): ${unknown.join(", ")}`);
-  if (typeof params.name !== "string" || !params.name.trim() || [...params.name.trim()].length > 120) {
-    throw new Error("name must be a trimmed string of 1 to 120 Unicode code points");
-  }
+  const name = readTrackName(params.name);
   if (params.description !== undefined && params.description !== null && typeof params.description !== "string") {
     throw new Error("description must be a string or null");
   }
   return {
-    name: params.name.trim(),
+    name,
     description: typeof params.description === "string" ? params.description.trim() || null : null,
     icon: null,
     marketingDescription: null,

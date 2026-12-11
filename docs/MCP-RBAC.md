@@ -219,12 +219,42 @@ write one AuditLog row in the same transaction (`MCP_CREATE_SESSION_SPEAKER`,
 `invalid_input`, `conflict`, or `internal_error`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
-`update_track` (by `trackId`: icon token, marketing description, order, and
+`update_track` (by `trackId`: name, icon token, marketing description, order, and
 `listed` — false keeps a keynote-style track on the schedule but out of the
 public track list), `upsert_faq`, `update_event_page_config` (public landing page content:
 hero, about, media, accent, section order — PATCH semantics, same validators
 and updatedAt guard as the organizer UI), `update_event_travel_content`
 (hotel blocks + transit; parking stays on the venue), plus **CRM** (below).
+
+**Rename a track:** `update_track` accepts optional `name`. All MCP, organizer
+settings and schedule create/rename writers use one service: accepted names are
+trimmed and NFC-normalized before the 1–120 Unicode-code-point limit, storage and
+collision checks. Control and format characters (including U+200B and U+2060)
+are rejected, even inside otherwise visible names. Canonical equality is NFC,
+trim and `toLocaleLowerCase("en-US")`. Every name change, including a casing/normalization-only change,
+must not collide with another track's canonical name; the error is exactly
+`Track name already exists in this event`. Conflicting renames leave both
+tracks and their CFP preferences unchanged. Existing legacy duplicates are not merged or removed.
+
+Every unchanged supplied field is omitted. A full no-op performs no write, audit
+or revalidation; `name: undefined` is absent for in-process calls. Only actual
+name changes use bounded Serializable retries. Presentation-only patches use an
+ordinary transaction. Retry exhaustion returns the fixed retryable-conflict
+message, never raw driver text. MCP audits contain only real before/after changes.
+
+A rename atomically updates every CFP preference that resolves to the selected
+track under scheduling's PostgreSQL case-insensitive name predicate. Legacy
+ambiguous matches resolve by ascending track ID. Preferences belonging to another
+event or resolving to another track remain unchanged. Audit or transaction failure
+rolls back both name and preferences. Scheduling and reports therefore keep the
+renamed track even after its old name is reused. Names without an existing match
+are not repaired by rename.
+
+Successful renames invalidate `/` and the event layout subtree, covering track
+index/detail, schedule/session, CFP and speak pages. Presentation-only MCP patches
+retain `/` and event-page invalidation. Failed and no-op writes invalidate nothing.
+Event-key and resolved-event boundaries are unchanged. Public track links use
+`/events/[eventSlug]/tracks/[trackId]`; renaming keeps the track ID and URL.
 
 **Create a track:** `create_track` requires Event Administrator or higher and
 uses the same event scope as `update_track`. Event-scoped keys can use only
@@ -234,7 +264,7 @@ supply a non-empty, existing `eventId`.
 The default is a **dry run**: inspect the prospective row, then send
 `confirm:true` or `dryRun:false` to commit. `confirm:true` commits even with
 `dryRun:true`, following the shared CRM write gate. Required `name` is trimmed
-and stored in its original spelling (1–120 Unicode code points). Optional
+and NFC-normalized before storage (1–120 Unicode code points). Optional
 `marketingDescription` is trimmed, blank becomes null, and accepts up to 600
 Unicode code points. `description` is separate operational text, also trimmed
 with blanks converted to null. `icon` accepts the shared track icon tokens or
@@ -242,7 +272,7 @@ null (default); `orderIndex` is an integer from 0 to 999 (default 0); `listed`
 defaults to true and may be false. Unknown fields, including color, room,
 session, and seed provenance fields, are rejected.
 
-Within an event, names match by trimming and `toLocaleLowerCase("en-US")`.
+Within an event, names match by NFC normalization, trimming and `toLocaleLowerCase("en-US")`.
 A match returns the persisted row unchanged with `created:false`, even if the
 request supplies different presentation fields. A new dry run returns
 `created:true` without inventing an id. A committed new row returns its id,
@@ -254,16 +284,15 @@ conflicts using the shared bounded retry policy. The Track (`seedBatch:null`)
 and one `MCP_CREATE_TRACK` AuditLog (`entityType:track`) commit together; audit
 failure rolls both back. Only a new committed row triggers best-effort
 revalidation of `/` and `/events/<slug>`. Cache failure does not undo the commit;
-retrying the same normalized name returns the saved row. This coordinates MCP
-create calls; it does not impose uniqueness on organizer-created or renamed
-tracks, and does not repair pre-existing duplicates.
+retrying the same normalized name returns the saved row. These checks coordinate
+MCP, organizer settings and schedule creates/renames. Pre-existing duplicates
+remain; unrelated direct database writers are outside this service guarantee.
 
 Reverting the implementation does not remove committed tracks or audits.
 For post-revert cleanup, identify `MCP_CREATE_TRACK` audit rows and have an
 organizer delete only the intended tracks after confirming they have no
-dependent sessions. Preserve audit history. `update_track` keeps its existing
-presentation-only behavior, including rejecting `name` and its existing
-UTF-16 marketing-description limit.
+dependent sessions. Preserve audit history. `update_track` retains its existing
+UTF-16 marketing-description limit alongside the rename behavior above.
 
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
 `create_api_key`, plus **pinned-install updates** (#1096): `install_status`

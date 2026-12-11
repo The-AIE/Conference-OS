@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: state.revalidate }));
 vi.mock("@/lib/db", () => {
-  const select = (row: Row, fields: Row) => Object.fromEntries(Object.keys(fields).map(key => [key, row[key]]));
+  const select = (row: Row, fields?: Row) => fields ? Object.fromEntries(Object.keys(fields).map(key => [key, row[key]])) : row;
   const reads = {
     event: { findUnique: async ({ where }: { where: Row }) => where.id === "event-a" || where.id === "event-b" ? { id: where.id, slug: where.id } : null },
     track: { findMany: async ({ where, select: fields }: { where: Row; select: Row }) => state.tracks.filter(row => row.eventId === where.eventId).map(row => select(row, fields)) },
@@ -129,7 +129,7 @@ describe("create_track production router (#104)", () => {
               ],
             },
             "name": {
-              "description": "Trimmed name, 1-120 Unicode code points; original spelling is stored",
+              "description": "NFC-normalized trimmed name, 1-120 Unicode code points; control/format characters are rejected",
               "type": "string",
             },
             "orderIndex": {

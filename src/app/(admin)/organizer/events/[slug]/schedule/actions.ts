@@ -6,6 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { requireEventPermission, eventPermissionRefFromInput, UNPARSED_EVENT_REF } from '@/lib/event-permission';
+import { createTrackRecord, updateTrackRecord } from "@/lib/track-write-service";
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import type { Prisma, SessionType } from '@prisma/client';
@@ -840,6 +841,16 @@ async function getTrackEvent(eventId: string, roomId?: string | null) {
   return event;
 }
 
+const TRACK_RELATIONS_INCLUDE = {
+  room: true,
+  sessions: {
+    include: {
+      room: true,
+      track: true,
+    },
+  },
+} as const;
+
 export async function createTrack(
   eventId: string,
   data: {
@@ -852,23 +863,13 @@ export async function createTrack(
   await requireEventPermission('event:manage', { eventId });
   const event = await getTrackEvent(eventId, data.roomId);
 
-  const track = await prisma.track.create({
-    data: {
-      eventId,
-      name: data.name,
-      description: data.description || null,
-      color: data.color || null,
-      roomId: data.roomId || null,
-    },
-    include: {
-      room: true,
-      sessions: {
-        include: {
-          room: true,
-          track: true,
-        },
-      },
-    },
+  const { row } = await createTrackRecord(eventId, {
+    name: data.name, description: data.description || null,
+    color: data.color || null, roomId: data.roomId || null,
+  });
+  const track = await prisma.track.findFirstOrThrow({
+    where: buildEventScopedTrackWhere(eventId, row.id),
+    include: TRACK_RELATIONS_INCLUDE,
   });
 
   revalidatePath(`/organizer/events/${event.slug}/schedule`);
@@ -889,29 +890,25 @@ export async function updateTrack(
   await requireEventPermission('event:manage', { eventId });
   const event = await getTrackEvent(eventId, data.roomId);
 
-  const updated = await prisma.track.updateMany({
-    where: buildEventScopedTrackWhere(eventId, trackId),
-    data,
-  });
-
-  if (updated.count !== 1) {
-    throw new Error('Track not found for this event.');
-  }
-
-  const track = await prisma.track.findFirstOrThrow({
-    where: buildEventScopedTrackWhere(eventId, trackId),
-    include: {
-      room: true,
-      sessions: {
-        include: {
-          room: true,
-          track: true,
-        },
-      },
+  const result = await updateTrackRecord(trackId, data, {
+    notFound: "Track not found for this event.",
+    authorize(row) {
+      if (row.eventId !== eventId) throw new Error('Track not found for this event.');
     },
   });
 
-  revalidatePath(`/organizer/events/${event.slug}/schedule`);
+  const track = await prisma.track.findFirstOrThrow({
+    where: buildEventScopedTrackWhere(eventId, trackId),
+    include: TRACK_RELATIONS_INCLUDE,
+  });
+
+  if (result.changed) {
+    revalidatePath(`/organizer/events/${event.slug}/schedule`);
+    if (result.renamed) {
+      revalidatePath('/');
+      revalidatePath(`/events/${event.slug}`, 'layout');
+    }
+  }
 
   return track;
 }

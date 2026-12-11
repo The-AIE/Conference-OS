@@ -11,6 +11,17 @@ skill.** Call `tools/list`: a key with no `mcpRole` is read-only; writing roles
 expose the matching write tools. Treat an MCP key as you would an admin login.
 See [MCP roles and permissions](../MCP-RBAC.md).
 
+Event Administrators can rename a track with `update_track`, using its `trackId`
+from `list_tracks`. Names are trimmed and NFC-normalized, contain 1–120 Unicode
+code points, and reject control/format characters. Every name change,
+including casing/normalization-only changes, must not match another track after
+NFC, trimming and en-US lowercasing. Conflicting renames return
+`Track name already exists in this event` and leave tracks and CFP preferences
+unchanged. Unchanged fields are omitted; a full no-op writes and audits
+nothing. Rename moves matching CFP preferences atomically so later scheduling
+and reports retain the renamed track, including after old-name reuse. Successful
+renames refresh the event subtree. Track links keep their IDs and URLs.
+
 There are two places agents show up:
 
 1. **You operating the platform** through an agent (this guide).
