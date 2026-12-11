@@ -17,7 +17,7 @@ Two auth paths feed the **same** tool registry, ACL, and denylist:
 
 | Path | How to authenticate | Principal | Role source | Audit `actorType` |
 |---|---|---|---|---|
-| **API key** (machines / automation) | `Authorization: Bearer cos_<token>` — key must include the `mcp` scope | `ApiKey` row | `ApiKey.mcpRole` (null = read-only) | `API_KEY` |
+| **API key** (machines / automation) | `Authorization: Bearer cos_<token>` — key must include the `mcp` scope | `ApiKey` row | `ApiKey.mcpRole` (null = read-only) | `AGENT` |
 | **Clerk / OAuth** (humans) | Clerk session cookie **or** `Authorization: Bearer <clerk-jwt>` from Clerk OAuth / `getToken()` | Clerk user | Fixed **`event_admin`** when `publicMetadata.mcpAdmin === true` | `HUMAN` |
 
 Keep both. Keys are for CI and integrations; Clerk is for human accountability
@@ -381,9 +381,14 @@ curl -s https://<deployment>/api/mcp \
 
 ## Auditing
 
-Every write records an `AuditLog` row (`actorType` `API_KEY` or `HUMAN`,
-`actorId` = key id or Clerk user id, before/after or patch diff). Reads record
-a lighter `MCP_TOOL_CALL` row. mcpAdmin toggles write
+MCP tool audit rows use `actorType: AGENT` for API-key callers and `HUMAN` for
+Clerk callers. Both actor fields come only from the authenticated server
+context: `actorId` is the key id for API keys, or the Clerk user id with the
+existing key-id fallback for Clerk. Tool arguments and diff data cannot select
+the audit actor. Audited writes include operation-specific diff data; successful
+read tools record a lighter `MCP_TOOL_CALL` row. Dry-runs and no-op writes may
+produce no audit row. This does not change REST (`/api/v1`) or other non-MCP
+audit behavior, and existing rows are not backfilled. mcpAdmin toggles write
 `MCP_ADMIN_ENABLED` / `MCP_ADMIN_DISABLED` with `entityType: clerk_user`.
 
 ## Relationship to Clerk `authorize()`

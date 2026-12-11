@@ -61,7 +61,7 @@ describeWithPostgres("MCP create_track PostgreSQL (#104)", getDb => {
       expect(rows[0]).toMatchObject({ id: results[0].id, seedBatch: null, listed: false, color: null, roomId: null });
       expect(rows[0].name.trim().toLocaleLowerCase("en-US")).toBe("race track");
       expect(await db.auditLog.findMany({ where: { action: "MCP_CREATE_TRACK", entityId: rows[0].id } })).toEqual([
-        expect.objectContaining({ entityType: "track", actorType: "API_KEY", actorId: "integration-principal" }),
+        expect.objectContaining({ entityType: "track", actorType: "AGENT", actorId: "integration-principal" }),
       ]);
       expect(state.revalidate.mock.calls).toEqual([["/"], [`/events/${target.slug}`]]);
       expect(await call(target.id, " RACE TRACK ").then(result)).toMatchObject({ id: rows[0].id, created: false });

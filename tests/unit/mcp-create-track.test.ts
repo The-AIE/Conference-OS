@@ -234,7 +234,7 @@ describe("create_track production router (#104)", () => {
     const { created, ...persisted } = row;
     expect(created).toBe(true);
     expect(state.tracks).toEqual([{ ...persisted, eventId: "event-a", seedBatch: null }]);
-    expect(state.audits).toEqual([expect.objectContaining({ action: "MCP_CREATE_TRACK", entityType: "track", entityId: row.id, actorType: "API_KEY", actorId: ctx.keyId })]);
+    expect(state.audits).toEqual([expect.objectContaining({ action: "MCP_CREATE_TRACK", entityType: "track", entityId: row.id, actorType: "AGENT", actorId: ctx.keyId })]);
     expect(state.transactions).toBe(1);
     expect(state.rootWrite).not.toHaveBeenCalled();
     expect(state.revalidate.mock.calls).toEqual([["/"], ["/events/event-a"]]);

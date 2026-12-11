@@ -218,7 +218,7 @@ describe("update_track (#1983)", () => {
     expect(mocks.revalidatePath.mock.calls.map((call) => call[0])).toEqual(["/", "/events/example-conf-2027"]);
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
     expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
-      actorType: "API_KEY",
+      actorType: "AGENT",
       actorId: "key_event_admin",
       action: "MCP_UPDATE_TRACK",
       entityType: "track",
