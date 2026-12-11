@@ -143,4 +143,75 @@ describe('scheduling an accepted co-presented talk (#723)', () => {
     expect(mocks.sessionCreate).not.toHaveBeenCalled();
     expect(mocks.sessionSpeakerCreateMany).not.toHaveBeenCalled();
   });
+
+  const conflicts = [
+    { kind: 'co-presenter versus primary', proposed: 'Grace Hopper', primary: 'Grace Hopper', stored: 'Katherine Johnson', name: 'Grace Hopper' },
+    { kind: 'primary versus co-presenter', proposed: 'Grace Hopper', primary: 'Katherine Johnson', stored: 'Ada Lovelace', name: 'Ada Lovelace' },
+    { kind: 'co-presenter versus co-presenter', proposed: 'Grace Hopper', primary: 'Katherine Johnson', stored: 'Grace Hopper', name: 'Grace Hopper' },
+    { kind: 'normalized co-presenter versus primary', proposed: '  gRaCe\t Hopper  ', primary: 'GRACE  HOPPER', stored: 'Katherine Johnson', name: 'gRaCe\t Hopper' },
+    { kind: 'primary versus normalized co-presenter', proposed: 'Grace Hopper', primary: 'Katherine Johnson', stored: '  ADA\n LOVELACE  ', name: 'Ada Lovelace' },
+    { kind: 'normalized co-presenter versus co-presenter', proposed: '  gRaCe\n Hopper  ', primary: 'Katherine Johnson', stored: ' GRACE\t HOPPER ', name: 'gRaCe\n Hopper' },
+  ];
+
+  function existingSession(primary: string | null, stored: string, start = '14:00', end = '15:00') {
+    const row = {
+      id: 'existing-session', title: 'Existing talk', roomId: 'other-room',
+      startTime: new Date(`2027-04-08T${start}:00.000Z`),
+      endTime: new Date(`2027-04-08T${end}:00.000Z`),
+      speakerName: primary, sessionType: 'TALK', capacityOverride: null,
+    };
+    // Model Prisma's projection: removing the relation select must lose the
+    // stored lineup and fail the behavior tests, not leave an overfull mock.
+    mocks.sessionFindMany.mockImplementation(async ({ select }) => [{
+      ...row,
+      ...(select.speakers ? { speakers: [{ name: 'Unrelated Presenter' }, { name: stored }] } : {}),
+    }]);
+  }
+
+  it.each(conflicts)('blocks $kind before any schedule write', async ({ proposed, primary, stored, name }) => {
+    mocks.cfpFindFirst.mockResolvedValue(submission(JSON.stringify([
+      { name: 'Unscheduled Colleague' }, { name: proposed },
+    ])));
+    existingSession(primary, stored);
+
+    const outcome = await scheduleAcceptedTalk(placement, 'admin-1').catch(error => error);
+
+    expect.soft(mocks.sessionCreate).not.toHaveBeenCalled();
+    expect.soft(mocks.sessionSpeakerCreateMany).not.toHaveBeenCalled();
+    expect.soft(mocks.cfpUpdateMany).not.toHaveBeenCalled();
+    expect.soft(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      name: 'ScheduleMutationError', code: 'INVALID_PLACEMENT',
+      message: `${name} is already scheduled for "Existing talk" in this time slot.`,
+    });
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'Serializable' }));
+    expect(mocks.sessionFindMany.mock.calls[0][0].where).toEqual({ eventId: placement.eventId, id: { not: 'cfp:submission-1' } });
+  });
+
+  it('checks a stored lineup even when its session has no primary name', async () => {
+    mocks.cfpFindFirst.mockResolvedValue(submission(null));
+    existingSession(null, 'Ada Lovelace');
+    await expect(scheduleAcceptedTalk(placement, 'admin-1')).rejects.toMatchObject({ code: 'INVALID_PLACEMENT' });
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: 'adjacent before', start: '13:15', end: '14:00', stored: 'Grace Hopper' },
+    { kind: 'adjacent after', start: '14:45', end: '15:30', stored: 'Grace Hopper' },
+    { kind: 'disjoint', start: '16:00', end: '16:45', stored: 'Grace Hopper' },
+    { kind: 'distinct people', start: '14:00', end: '15:00', stored: 'Grace Murray Hopper' },
+  ])('allows $kind without false presenter conflicts', async ({ start, end, stored }) => {
+    mocks.cfpFindFirst.mockResolvedValue(submission(JSON.stringify([{ name: 'Grace Hopper' }])));
+    existingSession('Katherine Johnson', stored, start, end);
+
+    const result = await scheduleAcceptedTalk(placement, 'admin-1');
+
+    expect(result).toEqual({ session: { id: 'session-1' }, warnings: [] });
+    expect(mocks.sessionCreate.mock.calls[0][0].data).toMatchObject({
+      speakerName: 'Ada Lovelace', startTime: placement.startTime,
+      endTime: new Date('2027-04-08T14:45:00.000Z'),
+    });
+    expect(mocks.sessionSpeakerCreateMany.mock.calls[0][0].data.map((person: { name: string }) => person.name)).toEqual(['Ada Lovelace', 'Grace Hopper']);
+    expect(mocks.cfpUpdateMany.mock.calls[0][0].data).toEqual({ sessionId: 'session-1' });
+  });
 });

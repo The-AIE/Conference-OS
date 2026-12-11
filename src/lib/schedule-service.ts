@@ -103,6 +103,7 @@ async function placementContext(
         startTime: true,
         endTime: true,
         speakerName: true,
+        speakers: { select: { name: true } },
         sessionType: true,
         capacityOverride: true,
       },
@@ -201,6 +202,7 @@ export async function assertSessionRoomPlacement(input: {
         startTime: true,
         endTime: true,
         speakerName: true,
+        speakers: { select: { name: true } },
         sessionType: true,
         capacityOverride: true,
       },
@@ -242,7 +244,7 @@ export async function moveScheduledSession(
   return runSerializable(async (tx) => {
     const current = await tx.session.findFirst({
       where: { id: input.sessionId, eventId: input.eventId },
-      include: scheduledSessionInclude,
+      include: { ...scheduledSessionInclude, speakers: { select: { name: true } } },
     });
     if (!current) {
       throw new ScheduleMutationError('NOT_FOUND', 'Session not found.');
@@ -281,6 +283,7 @@ export async function moveScheduledSession(
               startTime: true,
               endTime: true,
               speakerName: true,
+              speakers: { select: { name: true } },
               sessionType: true,
               capacityOverride: true,
             },
@@ -418,6 +421,7 @@ export async function scheduleAcceptedTalk(
     const durationMinutes = durationForTalkFormat(submission.talkFormat);
     const endTime = new Date(input.startTime.getTime() + durationMinutes * 60_000);
     const speakerName = `${submission.firstName} ${submission.lastName}`.trim();
+    const proposedCoPresenters = parseCfpCoPresenters(submission.coPresentersJson);
     const sessionType = sessionTypeForTalkFormat(submission.talkFormat);
     const { room, sessions } = await placementContext(
       tx,
@@ -432,6 +436,7 @@ export async function scheduleAcceptedTalk(
         startTime: input.startTime,
         endTime,
         speakerName,
+        speakers: proposedCoPresenters,
         sessionType,
         capacityOverride: null,
       },
@@ -453,7 +458,7 @@ export async function scheduleAcceptedTalk(
     let speakerLinkedin: string | null;
     let coPresenters: Array<Omit<CfpCoPresenterData, 'linkedinUrl'> & { linkedinUrl: string | null }>;
     try {
-      coPresenters = parseCfpCoPresenters(submission.coPresentersJson).map((person) => ({
+      coPresenters = proposedCoPresenters.map((person) => ({
         ...person,
         linkedinUrl: normalizeOptionalHttpUrl(person.linkedinUrl, {
           label: 'Co-presenter LinkedIn URL',
