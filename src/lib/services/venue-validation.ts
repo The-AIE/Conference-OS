@@ -65,7 +65,16 @@ export function parseVenueInput<T>(schema: z.ZodType<T>, input: unknown): T {
   // Do not reflect field values or arbitrary supplied property names into errors/logs.
   const fields = [...new Set(paths.map(path => /^[a-zA-Z][a-zA-Z0-9.]{0,199}$/.test(path) ? path : 'input'))];
   if (paths.some(path => path === 'capacity' || path === 'softCapacity')) throw new VenueValidationError(fields, 'capacity', 'Capacity must be a positive whole number when set');
-  if (paths.some(path => ['name', 'address', 'city', 'state', 'zip'].includes(path)) && parsed.error.issues.some(issue => issue.code === 'too_small' || issue.code === 'invalid_type' || issue.code === 'custom')) throw new VenueValidationError(fields, 'required', 'Name, address, city, state, and zip are required');
+  const requiredFields = new Set(['name', 'address', 'city', 'state', 'zip']);
+  const onlyRequiredFailures = parsed.error.issues.every(issue => {
+    const path = issue.path.join('.');
+    if (!requiredFields.has(path)) return false;
+    if (issue.code === 'too_small' || issue.code === 'custom') return true;
+    if (issue.code !== 'invalid_type' || input === null || typeof input !== 'object') return false;
+    const field = Object.getOwnPropertyDescriptor(input, path);
+    return !field || ('value' in field && field.value == null);
+  });
+  if (onlyRequiredFailures) throw new VenueValidationError(fields, 'required', 'Name, address, city, state, and zip are required');
   throw new VenueValidationError(fields, 'invalid', 'Invalid field');
 }
 const nonblank = shortText.pipe(shortTextTrimmed).refine(value => value.replace(/[\s\p{White_Space}]/gu, '').length > 0);
