@@ -40,6 +40,8 @@ vi.mock('lucide-react', () => ({
   Menu: (props: object) => createElement('svg', props),
   X: (props: object) => createElement('svg', props),
   ChevronDown: (props: object) => createElement('svg', props),
+  Mail: (props: object) => createElement('svg', props),
+  BellPlus: (props: object) => createElement('svg', props),
 }));
 
 import { useMarketingTrackersPresent } from '@/components/analytics/marketing-trackers-context';
@@ -48,6 +50,8 @@ import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
 import type { PublicBrandPayload } from '../../src/lib/public-brand';
 import type { NavEntry } from '../../src/lib/public-event-nav';
 import { featuredEventBarState, type PublicFamilyNav } from '../../src/lib/public-header-nav';
+import { usePublicMobileMenu } from '@/app/(public)/use-public-mobile-menu';
+import { parseSiteChrome } from '@/lib/site-chrome-config';
 import { DEFAULT_VISUAL_TEMPLATE, type VisualTemplateId } from '../../src/lib/visual-templates';
 
 const PARENT_URL = 'https://brand.example.org';
@@ -117,10 +121,10 @@ function standaloneSiteSeed(template: VisualTemplateId): PublicBrandPayload {
   };
 }
 
-function shell(brand: PublicBrandPayload) {
+function shell(brand: PublicBrandPayload, branded = false) {
   return createElement(
     PublicLayoutClient,
-    { initialBrand: brand },
+    { initialBrand: brand, siteChrome: branded ? parseSiteChrome({ presentation: 'brand' }) : null },
     createElement('main', { id: 'main-content', tabIndex: -1 }, 'Page body')
   );
 }
@@ -145,10 +149,11 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
   let container: HTMLDivElement;
   let root: Root;
 
-  async function render(brand: PublicBrandPayload, pathname: string, eventSlug: string) {
+  async function render(brand: PublicBrandPayload, pathname: string, eventSlug: string, branded = false) {
+    expect(pathname).toMatch(/^\/(?!\/)/);
     nav.pathname = pathname;
     nav.eventSlug = eventSlug;
-    await act(async () => root.render(shell(brand)));
+    await act(async () => root.render(shell(brand, branded)));
   }
 
   function hamburger(panelId: string) {
@@ -179,6 +184,7 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
   });
 
   it('server-renders every child link inside a hidden group behind a collapsed button', () => {
@@ -301,13 +307,16 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
 
 
   it.each(['orbit', 'broadside'] as const)('characterizes desktop disclosure dismissal and focus through the entry point (%s, #432)', async (template) => {
-    for (const page of ['site', 'event', 'family']) {
+    for (const page of ['site', 'event', 'brand', ...(template === 'orbit' ? ['family'] : [])]) {
       const seed = page === 'site' ? standaloneSiteSeed(template)
-        : page === 'event' ? standaloneEventSeed(template) : familySeed();
+        : page === 'family' ? familySeed() : standaloneEventSeed(template);
       const route = page === 'site' ? '/' : '/events/brand-2027';
       const slug = page === 'site' ? '' : 'brand-2027';
-      await render(seed, route, slug);
-      const prefix = page === 'family' ? 'parent-nav-group' : 'nav-group';
+      await render(seed, route, slug, page === 'brand');
+      expect(seed.visualTemplate).toBe(template);
+      expect(Boolean(container.querySelector('[data-testid="parent-site-bar"]'))).toBe(page === 'family' || page === 'brand');
+      expect(Boolean(container.querySelector('[data-testid="site-chrome-top-row"]'))).toBe(page === 'brand');
+      const prefix = page === 'family' ? 'parent-nav-group' : page === 'brand' ? 'event-nav-group' : 'nav-group';
       const button = container.querySelector(`button[aria-controls="${prefix}-get-involved"]`) as HTMLButtonElement;
       const panel = document.getElementById(button.getAttribute('aria-controls')!) as HTMLElement;
       const child = panel.querySelector('a')!;
@@ -331,10 +340,15 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
       await click(child);
       expect(panel.hidden).toBe(true);
       await click(button);
-      await render(seed, `${route}/next`, slug);
+      const next = page === 'site' ? '/news' : `${route}/schedule`;
+      await render(seed, next, slug, page === 'brand');
       expect(panel.hidden).toBe(true);
-      // Existing desktop state is keyed to the opening path, so returning reopens it.
-      await render(seed, route, slug);
+      // Browser Back/Forward must not revive a dismissed disclosure or move focus.
+      const focused = document.activeElement;
+      await render(seed, route, slug, page === 'brand');
+      expect(panel.hidden).toBe(true);
+      expect(document.activeElement).toBe(focused);
+      await click(button);
       expect(panel.hidden).toBe(false);
       await click(button);
       expect(panel.hidden).toBe(true);
@@ -367,6 +381,62 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
     top = 200;
     await act(async () => window.dispatchEvent(new Event('resize')));
     expect(panel.style.getPropertyValue('--events-menu-top')).toBe('1px');
+  });
+
+  it.each(['site', 'event', 'family', 'brand'])('preserves shared desktop entry targets, labels and current state: %s (#432)', async (page) => {
+    const route = page === 'site' ? '/news' : '/events/brand-2027/schedule';
+    const entries = [
+      { href: route, label: 'Tickets' },
+      { href: 'https://partner.example.com/', label: 'Partner', external: true },
+    ];
+    const seed = page === 'site' ? standaloneSiteSeed('orbit') : page === 'family' ? familySeed() : standaloneEventSeed('orbit');
+    seed.siteNav = entries;
+    seed.eventNavOverride = entries;
+    if (seed.family) seed.family.parentNav = entries;
+    await render(seed, route, page === 'site' ? '' : 'brand-2027', page === 'brand');
+    const label = page === 'site' ? 'Primary' : page === 'event' ? 'Event navigation' : page === 'brand' ? 'Events' : 'Brand 2027';
+    const scopes = [container.querySelector(`nav[aria-label="${label}"]`)!];
+    if (page === 'family') scopes.push(container.querySelector('nav[aria-label="Brand"]')!);
+    for (const scope of scopes) {
+      const links = [...scope.querySelectorAll('a')].filter((a) => ['Tickets', 'Partner'].includes(a.textContent!));
+      expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.getAttribute('aria-current'), a.getAttribute('title')])).toEqual([
+        ['Tickets', route, null, null, 'page', page === 'event' ? 'View ticket pricing and tiers' : null],
+        ['Partner', 'https://partner.example.com/', '_blank', 'noopener noreferrer', null, null],
+      ]);
+    }
+  });
+
+  it('keeps the mobile ref and aggregate stable across rerenders and node replacement (#432)', async () => {
+    let menu!: ReturnType<typeof usePublicMobileMenu>;
+    function Harness({ replacement = false }: { replacement?: boolean }) {
+      menu = usePublicMobileMenu('/', '');
+      return createElement('div', null,
+        createElement('button', { ref: menu.menuButtonRef, onClick: menu.toggleMenu }, 'Menu'),
+        createElement(replacement ? 'nav' : 'section', { ref: menu.setMobileMenu, onKeyDown: menu.onMenuKeyDown }));
+    }
+    await act(async () => root.render(createElement(Harness)));
+    const initial = menu;
+    await act(async () => root.render(createElement(Harness)));
+    expect(menu).toBe(initial);
+    await click(container.querySelector('button')!);
+    expect(menu.setMobileMenu).toBe(initial.setMobileMenu);
+    await act(async () => root.render(createElement(Harness, { replacement: true })));
+    expect(menu.setMobileMenu).toBe(initial.setMobileMenu);
+    const panel = container.querySelector('nav')!;
+    panel.getBoundingClientRect = () => ({ top: 42 }) as DOMRect;
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    expect(panel.style.getPropertyValue('--events-menu-top')).toBe('43px');
+    await act(async () => escape(panel));
+    expect(menu.sidebarOpen).toBe(false);
+    expect(document.activeElement).toBe(container.querySelector('button'));
+    await click(container.querySelector('button')!);
+    const cleanup = vi.spyOn(window, 'removeEventListener');
+    await act(async () => root.render(null));
+    const measure = vi.spyOn(panel, 'getBoundingClientRect');
+    window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('scroll'));
+    expect(measure).not.toHaveBeenCalled();
+    expect(cleanup.mock.calls.map(([event]) => event)).toEqual(['resize', 'scroll']);
   });
 
   it('hydrates the public entry point with stable landmarks, provider context, theme and campaign bridge (#432)', async () => {
@@ -414,6 +484,19 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
         event ? '/events/brand-2027' : '/',
         event ? 'brand-2027' : ''
       );
+      expect(container.querySelector('header')?.getAttribute('data-nav-variant')).toBe(template === 'broadside' ? 'editorial-light' : 'compact-dark');
+      if (event) {
+        for (const cta of [null, { href: '/events/brand-2027/register', external: false, label: 'Buy Tickets' }, { href: 'https://partner.example.com/', external: true, label: 'Register' }]) {
+          await render({ ...standaloneEventSeed(template), registerCta: cta }, '/events/brand-2027/register', 'brand-2027');
+          const links = [...container.querySelectorAll<HTMLAnchorElement>('a.vt-register-cta')];
+          expect(links).toHaveLength(cta ? 2 : 0);
+          for (const link of links) {
+            expect([link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('aria-current'), link.getAttribute('aria-label')]).toEqual([cta!.label, cta!.href, cta!.external ? '_blank' : null, cta!.external ? null : 'page', cta!.external ? 'Register for this event' : 'Buy tickets for this event']);
+            expect(link.className).toContain(template === 'broadside' ? 'bg-nebula-700' : 'bg-[#0055FF]');
+          }
+        }
+        await render(standaloneEventSeed(template), '/events/brand-2027', 'brand-2027');
+      }
       expect(container.querySelector('[data-testid="parent-site-bar"]')).toBeNull();
       const panel = document.getElementById(panelId) as HTMLElement;
       panel.getBoundingClientRect = () =>

@@ -13,21 +13,24 @@ import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { SearchToggle } from '@/components/search-toggle';
-import { ParentSiteBar } from '@/components/parent-site-header';
 import { ParentSiteBrandShell } from '@/components/parent-site-brand-bar';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { parentSiteChrome } from '@/lib/parent-site-chrome';
-import { fontFaceCss, neutralSiteChrome, siteChromeFontStyle, type SiteChromeConfig } from '@/lib/site-chrome-config';
+import {
+  fontFaceCss,
+  neutralSiteChrome,
+  siteChromeFontStyle,
+  type SiteChromeConfig,
+} from '@/lib/site-chrome-config';
 import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
 import type { SiteAnnouncementView } from '@/lib/site-announcement';
-import { Menu, X, Mail, BellPlus } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { HomepageCampaignPhaseProvider } from './homepage-campaign-phase-client';
 import {
   publicEventNav,
-  isNavGroup,
   isNavItemActive,
   type NavEntry,
   type NavLink,
@@ -37,7 +40,6 @@ import {
   eventBarDetails,
   familyParentEntries,
   resolveEventsBar,
-  splitParentBarIcons,
 } from '@/lib/public-header-nav';
 import { DEFAULT_SITE_HEADER_LINKS } from '@/lib/nav-items';
 import type { ResolvedCampaignPhase } from '@/lib/campaign-phase';
@@ -49,7 +51,9 @@ import {
   type VisualTemplateId,
 } from '@/lib/visual-templates';
 
-import { NavAnchor, NavDropdown, MobileNavEntries, mobileMenuScrollClass, publicNavigationStyles, parentBarFocusClass, parentBarLinkClass } from './public-layout-navigation';
+import { NavAnchor, DesktopNavEntries, MobileNavEntries } from './public-layout-navigation';
+import { mobileMenuScrollClass, publicNavigationStyles } from './public-navigation-styles';
+import { PublicFamilySiteBar } from './public-family-site-bar';
 import { usePublicMobileMenu } from './use-public-mobile-menu';
 import { PublicStandaloneHeader } from './public-standalone-header';
 
@@ -102,7 +106,15 @@ export default function PublicLayoutClient({
   const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
   const mobileMenu = usePublicMobileMenu(pathname, eventSlug);
-  const { sidebarOpen, setSidebarOpen, menuButtonRef, setMobileMenu, menuResetKey, toggleMenu, closeMenu, onMenuKeyDown } = mobileMenu;
+  const {
+    sidebarOpen,
+    menuButtonRef,
+    setMobileMenu,
+    menuResetKey,
+    toggleMenu,
+    closeMenu,
+    onMenuKeyDown,
+  } = mobileMenu;
 
   // Use the server-seeded brand only when its event slug matches live route params. Until the next
   // payload arrives, avoid showing the previous mark or fetching /api/public/brand on the client.
@@ -138,13 +150,6 @@ export default function PublicLayoutClient({
     brandReady && !eventSlug && pathname === '/'
       ? homepageCampaignPhase?.primaryCta ?? null
       : null;
-  const showHeaderCta = eventSlug
-    ? showRegisterCta
-    : homepageCampaignCta !== null;
-  const headerCtaHref = homepageCampaignCta?.href ?? registerHref;
-  const headerCtaExternal = homepageCampaignCta?.external ?? registerExternal;
-  const headerCtaLabel = homepageCampaignCta?.text ?? registerCtaLabel;
-  const headerCtaAriaLabel = homepageCampaignCta?.text ?? registerCtaAriaLabel;
   // Omit Submit a Talk until the brand payload explicitly confirms that CFP is open.
   const cfpOpen = currentBrand?.cfpOpen === true;
   // A configured navigation override replaces its entire site or event scope. Fall back to computed
@@ -170,8 +175,12 @@ export default function PublicLayoutClient({
     currentBrand?.visualTemplate && isVisualTemplateId(currentBrand.visualTemplate)
       ? currentBrand.visualTemplate
       : DEFAULT_VISUAL_TEMPLATE;
-  const isBroadside = visualTemplate === 'broadside';
-  const { navLinkClass, mobileNavLinkClass, registerCtaClass, mobileRegisterCtaClass } = publicNavigationStyles(isBroadside);
+  const {
+    isBroadside,
+    mobileNavLinkClass,
+    registerCtaClass,
+    mobileRegisterCtaClass,
+  } = publicNavigationStyles(visualTemplate);
   const registerCtaCurrent =
     !registerExternal &&
     eventSlug &&
@@ -200,16 +209,13 @@ export default function PublicLayoutClient({
   const parentEntries = family
     ? familyParentEntries(family.parentNav, family.parentSiteUrl)
     : [];
-  // Contact / Subscribe sit as icons beside search on wide screens; the phone
-  // menu keeps every parent entry as a labelled link.
-  const { links: parentTextEntries, icons: parentIconEntries } =
-    splitParentBarIcons(parentEntries);
   const allEventsCurrent = pathname === ALL_EVENTS_HREF ? ('page' as const) : undefined;
   // Use the same defaults or organizer override as the single header and
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
   const registerBarCta = {
+    current: registerCtaCurrent,
     href: registerHref,
     external: registerExternal,
     label: registerCtaLabel,
@@ -239,88 +245,19 @@ export default function PublicLayoutClient({
     isBroadside ? 'text-stone-900' : 'text-white'
   }`;
 
-  const renderBarEntry = (entry: NavEntry, prefix: 'parent' | 'event') => {
-    if (isNavGroup(entry)) {
-      return (
-        <NavDropdown
-          key={entry.label}
-          group={entry}
-          pathname={pathname}
-          template={visualTemplate}
-          idPrefix={`${prefix}-nav-group`}
-          tone={prefix === 'parent' ? 'parent' : 'default'}
-        />
-      );
-    }
-    const active = !entry.external && isNavItemActive(pathname, entry);
-    return (
-      <NavAnchor
-        key={`${entry.href}:${entry.label}`}
-        href={entry.href}
-        external={entry.external}
-        aria-current={active ? 'page' : undefined}
-        className={prefix === 'parent' ? parentBarLinkClass(active) : navLinkClass(active)}
-      >
-        {entry.label}
-      </NavAnchor>
-    );
-  };
-
-
   const familyHeader = family ? (
     <>
       {/*
        * Reserve the non-sticky parent bar's h-11 height in server markup to avoid a hydration layout
        * shift.
        */}
-      <ParentSiteBar
-        parentSiteUrl={family.parentSiteUrl}
-        parentSiteName={family.parentSiteName}
-        parentLogoUrl={family.parentLogoUrl}
-        eventsLinkCurrent={installChrome.header.directoryLink ? pathname === installChrome.header.directoryLink.href : false}
-        eventsLinkActive={pathname === '/' || pathname === '/past-events' || Boolean(eventSlug)}
+      <PublicFamilySiteBar
+        family={family}
+        pathname={pathname}
+        eventSlug={eventSlug}
         directoryLink={installChrome.header.directoryLink}
-        linkClassName={parentBarLinkClass}
-        focusClassName={parentBarFocusClass}
-        desktopEntries={parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
-        utilities={
-          <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
-            {parentIconEntries.map((entry) => {
-              const Icon = entry.icon === 'contact' ? Mail : BellPlus;
-              return (
-                <NavAnchor
-                  key={`${entry.href}:${entry.label}`}
-                  href={entry.href}
-                  external={entry.external}
-                  aria-label={entry.label}
-                  title={entry.label}
-                  className={`hidden min-h-11 min-w-11 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 sm:inline-flex ${parentBarFocusClass}`}
-                >
-                  <Icon className="size-5" aria-hidden="true" />
-                </NavAnchor>
-              );
-            })}
-            <SearchForm
-              action="/search"
-              placeholder="Search"
-              variant="public"
-              compact
-              enableShortcut
-              className="hidden w-48 xl:flex"
-            />
-            <SearchToggle
-              action="/search"
-              placeholder="Search"
-              variant="public"
-              headerTone="light"
-              className="public-parent-search hidden sm:inline-flex xl:hidden"
-            />
-            <ContextualHelpPanel headerTone="light" iconOnly />
-            <ConditionalUserButton
-              signInClassName={`inline-flex min-h-11 items-center rounded-md px-2 text-sm font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 ${parentBarFocusClass}`}
-            />
-          </div>
-        }
+        entries={parentEntries}
+        visualTemplate={visualTemplate}
       />
 
       {/* Keep the event identity in the sticky events header. */}
@@ -366,7 +303,7 @@ export default function PublicLayoutClient({
               className="ml-auto hidden min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] xl:block [&::-webkit-scrollbar]:hidden"
             >
               <div className="flex w-max min-w-full items-center justify-end gap-0.5">
-                {(eventSlug ? barEntries : items).map((entry) => renderBarEntry(entry, 'event'))}
+                <DesktopNavEntries entries={eventSlug ? barEntries : items} pathname={pathname} template={visualTemplate} idPrefix="event-nav-group" />
               </div>
             </nav>
             {barCta ? (
@@ -454,7 +391,7 @@ export default function PublicLayoutClient({
                 className={mobileBarCtaClass}
                 aria-label={barCta.ariaLabel}
                 aria-current={barCtaCurrent}
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeMenu}
               >
                 {barCta.label}
               </NavAnchor>
@@ -471,7 +408,6 @@ export default function PublicLayoutClient({
   const brandEventEntries = eventSlug ? (family ? barEntries : items) : [];
   const brandMobileLinkClass = () =>
     'flex min-h-11 w-full items-center py-2.5 text-base font-medium';
-  const brandEventNav = brandEventEntries.map((entry) => renderBarEntry(entry, 'event'));
   const brandHeader = installChrome.presentation === 'brand' ? (
     <ParentSiteBrandShell
       chrome={installChrome}
@@ -535,7 +471,7 @@ export default function PublicLayoutClient({
             )}
             <nav aria-label={barEvent?.name ?? 'Events'} className="hidden min-w-0 lg:block lg:flex-1">
               <div className="flex flex-wrap items-center justify-end gap-0.5">
-                {brandEventNav}
+                <DesktopNavEntries entries={brandEventEntries} pathname={pathname} template={visualTemplate} idPrefix="event-nav-group" />
               </div>
             </nav>
             {barCta ? (
@@ -614,29 +550,14 @@ export default function PublicLayoutClient({
         <PublicStandaloneHeader
           eventSlug={eventSlug}
           pathname={pathname}
-          isBroadside={isBroadside}
           visualTemplate={visualTemplate}
           brandLogoUrl={brandLogoUrl}
           brandName={brandName}
           logoLabel={logoLabel}
           currentBrand={currentBrand}
           items={items}
-          navLinkClass={navLinkClass}
-          mobileNavLinkClass={mobileNavLinkClass}
-          showHeaderCta={showHeaderCta}
-          headerCtaHref={headerCtaHref}
-          headerCtaExternal={headerCtaExternal}
-          headerCtaAriaLabel={headerCtaAriaLabel}
-          headerCtaLabel={headerCtaLabel}
-          registerCtaClass={registerCtaClass}
-          mobileRegisterCtaClass={mobileRegisterCtaClass}
-          registerCtaCurrent={registerCtaCurrent}
           homepageCampaignCta={homepageCampaignCta}
-          showRegisterCta={showRegisterCta}
-          registerHref={registerHref}
-          registerExternal={registerExternal}
-          registerCtaAriaLabel={registerCtaAriaLabel}
-          registerCtaLabel={registerCtaLabel}
+          registerCta={showRegisterCta ? registerBarCta : null}
           mobileMenu={mobileMenu}
         />
       )}
