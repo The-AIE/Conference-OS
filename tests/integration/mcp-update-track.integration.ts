@@ -201,15 +201,40 @@ describeWithPostgres("MCP update_track PostgreSQL (#105)", getDb => {
     } finally { clearTimeout(timer); release(); }
   });
 
-  it("recases either legacy canonical duplicate without stealing the deterministic sibling's preferences", async () => {
+  const normalizations = [
+    { kind: "whitespace", legacy: " First ", sibling: "First", input: " First " },
+    { kind: "case", legacy: "First", sibling: "FIRST", input: "fIrSt" },
+    { kind: "NFC", legacy: "Cafe\u0301", sibling: "Café", input: "Cafe\u0301" },
+  ];
+  const collisions = doors.flatMap(door => normalizations.flatMap(normalization =>
+    [true, false].map(targetFirst => ({ door, ...normalization, targetFirst }))));
+
+  it.each(collisions)("$door rejects a $kind-only legacy collision with targetFirst=$targetFirst and preserves preference ownership", async ({ door, legacy, sibling, input, targetFirst }) => {
     const { db, event, first, second } = await fixture();
-    await db.track.update({ where: { id: second.id }, data: { name: "FIRST" } });
-    const preference = await submission(event.id, "first");
-    const owner = await resolvePreferredTrack(db, event.id, "first");
-    const sibling = owner!.id === first.id ? second : first;
-    result(await call(event.id, sibling.id, "FiRsT"));
-    expect((await db.cfpSubmission.findUniqueOrThrow({ where: { id: preference.id } })).trackPreference).toBe("first");
-    result(await call(event.id, owner!.id, "fIrSt"));
-    expect((await db.cfpSubmission.findUniqueOrThrow({ where: { id: preference.id } })).trackPreference).toBe("fIrSt");
+    const ordered = [first, second].sort((a, b) => a.id.localeCompare(b.id));
+    const target = ordered[targetFirst ? 0 : 1];
+    const other = ordered[targetFirst ? 1 : 0];
+    await db.track.update({ where: { id: target.id }, data: { name: legacy } });
+    await db.track.update({ where: { id: other.id }, data: { name: sibling } });
+    const tracksBefore = await db.track.findMany({ where: { eventId: event.id }, orderBy: { id: "asc" } });
+    expect(tracksBefore[targetFirst ? 0 : 1].id).toBe(target.id);
+    const preferences = await Promise.all([submission(event.id, legacy), submission(event.id, sibling)]);
+    const ownersBefore = await Promise.all(preferences.map(row => resolvePreferredTrack(db, event.id, row.trackPreference!)));
+    expect(ownersBefore[0]?.id).toBe(legacy === "First" ? ordered[0].id : target.id);
+    expect(ownersBefore[1]?.id).toBe(legacy === "First" ? ordered[0].id : other.id);
+    const auditsBefore = await db.auditLog.count();
+
+    // Check persisted identity/ownership even when the broken implementation succeeds.
+    const outcome = await write(door, event.id, target.id, input).then(() => null, error => error);
+    expect.soft(await db.track.findMany({ where: { eventId: event.id }, orderBy: { id: "asc" } })).toEqual(tracksBefore);
+    for (const [index, preference] of preferences.entries()) {
+      const current = await db.cfpSubmission.findUniqueOrThrow({ where: { id: preference.id } });
+      expect.soft(current).toEqual(preference);
+      expect.soft(await resolvePreferredTrack(db, event.id, current.trackPreference!)).toEqual(ownersBefore[index]);
+    }
+    expect.soft(await db.auditLog.count()).toBe(auditsBefore);
+    expect.soft(state.revalidate).not.toHaveBeenCalled();
+    expect(outcome).toBeInstanceOf(Error);
+    expect(outcome.message).toBe("Track name already exists in this event");
   });
 }, { runChild: createSetsidPostgresRunner() });

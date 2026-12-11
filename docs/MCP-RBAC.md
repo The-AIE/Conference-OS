@@ -231,11 +231,10 @@ settings and schedule create/rename writers use one service: accepted names are
 trimmed and NFC-normalized before the 1–120 Unicode-code-point limit, storage and
 collision checks. Control and format characters (including U+200B and U+2060)
 are rejected, even inside otherwise visible names. Canonical equality is NFC,
-trim and `toLocaleLowerCase("en-US")`. A genuinely different canonical name cannot
-collide with another track; the error is exactly
-`Track name already exists in this event`. A casing/normalization-only change
-of the selected track is allowed even if a legacy sibling has the same canonical
-name. Existing legacy duplicates are not merged or removed.
+trim and `toLocaleLowerCase("en-US")`. Every name change, including a casing/normalization-only change,
+must not collide with another track's canonical name; the error is exactly
+`Track name already exists in this event`. Conflicting renames leave both
+tracks and their CFP preferences unchanged. Existing legacy duplicates are not merged or removed.
 
 Every unchanged supplied field is omitted. A full no-op performs no write, audit
 or revalidation; `name: undefined` is absent for in-process calls. Only actual

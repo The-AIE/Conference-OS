@@ -374,7 +374,7 @@ describe("update_track renames (#105)", () => {
     const tool = BY_NAME.get("update_track")!.def;
     expect(tool.description).toBe("Update a track's name and public presentation: icon, marketing description, display order, and whether it appears in the public track list. Requires Event Administrator.");
     expect(tool.inputSchema.properties.name).toEqual({ type: "string", description: "NFC-normalized trimmed name, 1-120 Unicode code points, without control/format characters; canonical collisions use en-US lowercasing" });
-    expect(tool.behaviorSummary).toBe("PATCH of name and presentation fields. Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Names are trimmed and NFC-normalized, contain 1-120 Unicode code points, and reject control/format characters. Unchanged fields are omitted; a full no-op writes, audits and invalidates nothing. Casing/normalization-only changes persist even with legacy canonical duplicates; a genuinely different canonical name cannot collide with another track and returns Track name already exists in this event. Real renames atomically migrate CFP preferences resolving to the selected track under PostgreSQL case-insensitive matching and audit only changed before/after fields. Only renames use bounded Serializable retries; exhaustion returns the fixed retryable-conflict message. Successful renames revalidate / and the complete event subtree, including tracks, schedule, sessions, CFP and speak; presentation patches revalidate / and the event page. Returns id, name, icon, orderIndex, listed, marketingDescription. Requires event_admin or higher.");
+    expect(tool.behaviorSummary).toBe("PATCH of name and presentation fields. Unknown keys and empty updates are rejected before any read. The track must belong to the caller's event (the event-scoped key's, or the eventId a system-wide key names). Names are trimmed and NFC-normalized, contain 1-120 Unicode code points, and reject control/format characters. Unchanged fields are omitted; a full no-op writes, audits and invalidates nothing. Every name change, including casing/normalization-only changes, must not collide with another track after canonical normalization; collisions return Track name already exists in this event. Real renames atomically migrate CFP preferences resolving to the selected track under PostgreSQL case-insensitive matching and audit only changed before/after fields. Only renames use bounded Serializable retries; exhaustion returns the fixed retryable-conflict message. Successful renames revalidate / and the complete event subtree, including tracks, schedule, sessions, CFP and speak; presentation patches revalidate / and the event page. Returns id, name, icon, orderIndex, listed, marketingDescription. Requires event_admin or higher.");
   });
 
   it.each(["X", "a".repeat(120), "😀".repeat(120)])("persists a trimmed boundary name %s", async name => {
@@ -489,10 +489,10 @@ describe("merge-captain rename regressions (#105)", () => {
     expectNoWrite();
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
-  it("allows legacy duplicate recasing but still rejects a genuine collision", async () => {
+  it("rejects legacy duplicate recasing as well as a genuine collision", async () => {
     row("track-agents").name = "builders";
-    await updateTrack({ trackId: "track-builders", name: "BUILDERS" }, scopedCtx, EVENT_ID);
-    expect(row("track-builders").name).toBe("BUILDERS");
+    await expectRejected({ trackId: "track-builders", name: "BUILDERS" }, "Track name already exists in this event");
+    expect(row("track-builders").name).toBe("Builders");
     resetCalls();
     await expectRejected({ trackId: "track-keynote", name: "builders" }, "Track name already exists in this event");
   });

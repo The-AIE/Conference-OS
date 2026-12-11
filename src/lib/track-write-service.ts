@@ -78,9 +78,8 @@ export async function updateTrackRecord(trackId: string, input: TrackChanges, op
     if (!Object.keys(patch).length) return { row: existing, changed: false, renamed: false };
     const renamed = patch.name !== undefined;
     if (renamed) {
-      // Legacy canonical duplicates may be recased; a genuinely new name must be unique.
-      if (normalizeTrackName(patch.name!) !== normalizeTrackName(existing.name) &&
-          await findNamedTrack(tx, existing.eventId, patch.name!, trackId)) {
+      // Normalization alone can redirect case-insensitive CFP lookup to a sibling.
+      if (await findNamedTrack(tx, existing.eventId, patch.name!, trackId)) {
         throw new Error("Track name already exists in this event");
       }
       // Resolve each distinct preference with the SAME database predicate as scheduling,
