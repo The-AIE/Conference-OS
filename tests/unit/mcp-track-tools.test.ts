@@ -408,9 +408,14 @@ describe("update_track renames (#105)", () => {
     expectNoWrite();
   });
 
-  it("still applies other update fields alongside an unchanged name", async () => {
-    await updateTrack({ trackId: "track-builders", name: " Builders ", listed: false }, scopedCtx, EVENT_ID);
+  it("applies other fields with an unchanged name despite a pre-existing case-colliding track", async () => {
+    row("track-agents").name = "builders";
+
+    await updateTrack({ trackId: "track-builders", name: "Builders", listed: false }, scopedCtx, EVENT_ID);
+
     expect(row("track-builders")).toMatchObject({ name: "Builders", listed: false });
+    expect(row("track-agents").name).toBe("builders");
+    expect(mocks.findMany).not.toHaveBeenCalled();
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
   });
 
