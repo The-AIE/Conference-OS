@@ -10,6 +10,7 @@ import { MCP_KARMA_TOOLS } from "../mcp-karma";
 import { MCP_DESIGN_TOOLS } from "../mcp-design";
 import { MCP_INSTALL_TOOLS } from "../mcp-install-updates";
 import { MCP_SITE_FOOTER_TOOLS } from "./site-footer";
+import { MCP_VENUE_TOOLS } from "./venues";
 import { MCP_SITE_ANNOUNCEMENT_TOOLS } from "./site-announcement";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, type McpToolDefinition, type ToolDescriptor } from "./_shared";
 import { updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, MCP_TRACK_WRITE_TOOLS, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
@@ -47,6 +48,7 @@ const REGISTRY: ToolDescriptor[] = [
     }, 'Returns {plan}, null when absent, with organizer-visible sections, live figures and documents. Excludes document notes and unavailable-room diagnostics.', 'event', false),
   },
   ...MCP_READ_TOOLS,
+  ...MCP_VENUE_TOOLS,
 
   // ── speaker admin ──
   {
@@ -575,24 +577,8 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   },
 
-  // Require cos_admin for sitewide footer tools.
-  ...MCP_SITE_FOOTER_TOOLS.map((t) => ({
-    tier: t.tier,
-    write: t.write,
-    noEventTarget: t.noEventTarget,
-    handler: t.handler,
-    def: makeDef(
-      t.name,
-      t.description,
-      t.inputSchema,
-      t.behaviorSummary,
-      t.tier,
-      t.write
-    ),
-  })),
-
-  // ── Site-wide announcement strip — cos_admin only ──
-  ...MCP_SITE_ANNOUNCEMENT_TOOLS.map((t) => ({
+  // Require cos_admin for sitewide footer and announcement tools.
+  ...[...MCP_SITE_FOOTER_TOOLS, ...MCP_SITE_ANNOUNCEMENT_TOOLS].map((t) => ({
     tier: t.tier,
     write: t.write,
     noEventTarget: t.noEventTarget,

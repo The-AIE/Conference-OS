@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   requireSiteAdmin: vi.fn(),
   requireEventPermission: vi.fn(),
   roomCreate: vi.fn(),
-  roomUpdate: vi.fn(),
+  roomUpdate: vi.fn(), roomFind: vi.fn(), venueFind: vi.fn(), transaction: vi.fn(), query: vi.fn(), audit: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -33,9 +33,10 @@ vi.mock('@/lib/event-permission', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: mocks.transaction, $queryRaw: mocks.query, auditLog: { create: mocks.audit }, venue: { findUnique: mocks.venueFind },
     room: {
       create: mocks.roomCreate,
-      update: mocks.roomUpdate,
+      update: mocks.roomUpdate, findFirst: mocks.roomFind,
     },
   },
 }));
@@ -93,6 +94,9 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');
+    mocks.transaction.mockImplementation(async fn => fn({ room: { findFirst: mocks.roomFind, create: mocks.roomCreate, update: mocks.roomUpdate }, venue: { findUnique: mocks.venueFind }, $queryRaw: mocks.query, auditLog: { create: mocks.audit } }));
+    mocks.roomFind.mockResolvedValue({ id: 'room-1', name: 'Original', venueId: 'venue-1', capacity: 20, softCapacity: null, roomType: 'BREAKOUT' });
+    mocks.venueFind.mockResolvedValue({ id: 'venue-1' });
     mocks.roomCreate.mockResolvedValue({ id: 'room-1' });
     mocks.roomUpdate.mockResolvedValue({ id: 'room-1' });
   });
@@ -176,10 +180,10 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
         where: { id: 'room-1' },
         data: expect.objectContaining({
           name: 'Renamed Only',
-          capacity: undefined,
         }),
       })
     );
+    expect(mocks.roomUpdate.mock.calls[0][0].data).not.toHaveProperty('capacity');
   });
 
   it('still rejects create when name is missing (capacity no longer required)', async () => {

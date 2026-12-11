@@ -1563,3 +1563,12 @@ test("operator identifier mutation subject classification is exact", () => {
     assert.deepEqual(lookalike.guardFiles, [], path);
   }
 });
+
+// Real registrations must remain readable by the same contract used in CI.
+test("venue MCP table registrations have enumerable literal titles (#172)", () => {
+  for (const path of ["tests/unit/mcp-venues.test.ts", "tests/integration/mcp-venues.integration.ts"]) {
+    const parsed = parseTestSource(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"), path);
+    assert.deepEqual(parsed.unsupportedDefinitions, [], path);
+    assert.ok(parsed.definitions.some(({ title }) => title.includes("%s") || title.includes("$name")), path);
+  }
+});

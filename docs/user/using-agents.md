@@ -22,12 +22,42 @@ nothing. Rename moves matching CFP preferences atomically so later scheduling
 and reports retain the renamed track, including after old-name reuse. Successful
 renames refresh the event subtree. Track links keep their IDs and URLs.
 
+Event Administrators can read the event's linked venue and rooms with
+`list_venues` and `list_rooms`. Event-scoped keys inherit their event; unscoped
+keys must supply `eventId`. An event-scoped key may instead supply the linked
+`venueId` to `list_rooms`; supplying both selectors is invalid. These tools
+omit Wi-Fi passwords and booth data.
+
+Unknown event IDs return `Event not found.`; a real event without a venue
+returns an empty list. Room creation defaults `accessibleEntrance` to true;
+explicit false is preserved. Names and required address fields are trimmed
+and limited to 200 characters; nullable text is limited to 2,000 characters.
+Equipment JSON permits up to 16,384 serialized UTF-8 bytes, eight container
+levels, 128 entries per collection, 512 total values, 200-character keys and
+2,000-character string values. Invalid input reports field paths.
+
+Only unscoped `cos_admin` API keys can use `create_venue`, `update_venue`,
+`create_room`, and `update_room`. Omitted flags preview the validated change;
+`dryRun: false` or `confirm: true` applies it. Both flags must be booleans, and
+`dryRun: true` with `confirm: true` is invalid. Updates use `id`, preserve
+omitted fields, and allow null only for nullable fields. Room updates may
+include `venueId` as an ownership check, but cannot move rooms. Normalized no-op updates do not write or audit. Partial repairs preserve
+unrelated legacy nullable fields. Writes are
+last-write-wins and atomically record one audit entry. These tools cannot
+write Wi-Fi fields or booth data; organizer venue controls retain those
+existing capabilities.
+
 There are two places agents show up:
 
 1. **You operating the platform** through an agent (this guide).
 2. **Your attendees** getting answers from the built-in AI chat on your event
    site — no setup for them; you edit what it knows in the console
    (Settings → Knowledge Base).
+
+Venue postal codes must remain nonblank, including on partial MCP updates, so
+organizer edits remain available. Emergency-contact changes are recorded in the
+audit trail without copying the contact name or phone. Room equipment accepts
+JSON objects and arrays; unrelated organizer edits preserve that configuration.
 
 ## Approving a connector sign-in
 
