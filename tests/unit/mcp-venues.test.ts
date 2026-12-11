@@ -4,6 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RoomType } from '@prisma/client';
 import type { McpAuthContext } from '@/lib/mcp-acl';
 const db = vi.hoisted(() => {
   const model = () => ({ findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() });
@@ -82,7 +83,7 @@ describe('venue MCP contract #172', () => {
     db.event.findUnique.mockResolvedValue({ venue: { ...venue, wifiPassword: 'fixture-only' } });
     expect(data(await call('get_venue_info', {}, scoped)).wifiPassword).toBe('fixture-only');
   });
-  it.each([null, { venueId: null, venue: null }])('no linked venue returns empty lists: %j', async event => {
+  it.each([{ venueId: null, venue: null }])('no linked venue returns empty lists: %j', async event => {
     db.event.findUnique.mockResolvedValue(event);
     expect(data(await call('list_venues', {}, scoped))).toEqual([]);
     expect(data(await call('list_rooms', {}, scoped))).toEqual([]);
@@ -137,7 +138,7 @@ describe('venue MCP contract #172', () => {
       expect((await call(tool, { ...writes[tool as keyof typeof writes], [key]: capacity, confirm: true })).error?.message).toContain('VALIDATION'); noWrites();
     }
   });
-  it.each(['MAIN_STAGE', 'BREAKOUT', 'WORKSHOP', 'KEYNOTE', 'EXPO', 'NETWORKING', 'GREEN_ROOM', 'REGISTRATION'])('accepts room type %s', async roomType => {
+  it.each(Object.values(RoomType))('accepts room type %s', async roomType => {
     expect(data(await call('create_room', { ...creates.create_room, roomType })).wouldBe.roomType).toBe(roomType); noWrites();
     expect(BY_NAME.get('create_room')!.def.inputSchema.properties.roomType.description).toContain(roomType);
   });
@@ -169,7 +170,9 @@ describe('venue MCP contract #172', () => {
     for (const confirm of [false, true]) {
       expect((await call('update_venue', { id: 'v', zip, confirm })).error?.message).toContain('VALIDATION'); noWrites();
       db.venue.findUnique.mockResolvedValue({ ...venue, zip });
-      expect((await call('update_venue', { id: 'v', name: 'Repair', confirm })).error?.message).toContain('VALIDATION'); noWrites();
+      db.venue.update.mockImplementation(async ({ data }) => ({ ...venue, zip, ...data }));
+      expect(data(await call('update_venue', { id: 'v', name: 'Repair', confirm }))).toMatchObject(confirm ? { name: 'Repair', zip } : { wouldBe: { name: 'Repair', zip } });
+      vi.clearAllMocks();
     }
   });
   it.each([null, 'Replacement Contact, +1 202 555 0199'])('redacts emergency contact replacement %j from audit payload', async emergencyContact => {
@@ -214,4 +217,73 @@ describe('venue MCP contract #172', () => {
   it('keeps Prisma access out of the new MCP module', () => {
     expect(readFileSync('src/lib/mcp-tools/venues.ts', 'utf8')).not.toMatch(/\b(?:prisma|tx)\s*\.|auditLog\s*\.\s*create/);
   });
+});
+
+it.each([undefined, false])('defaults accessibleEntrance while preserving explicit %s', async accessibleEntrance => {
+  const fields = { ...creates.create_room, ...(accessibleEntrance === undefined ? {} : { accessibleEntrance }) };
+  expect(data(await call('create_room', fields)).wouldBe.accessibleEntrance).toBe(accessibleEntrance ?? true);
+  expect(data(await call('create_room', { ...fields, confirm: true })).accessibleEntrance).toBe(accessibleEntrance ?? true);
+  expect(BY_NAME.get('create_room')!.def.inputSchema.properties.accessibleEntrance.description).toBe('Defaults to true on create; omission preserves the value on update.');
+});
+it.each(['venue', 'room'])('skips id-only and normalized equal %s updates', async entity => {
+  const { rooms: _rooms, ...venueRow } = venue;
+  const row = entity === 'venue' ? venueRow : room;
+  for (const patch of [{}, { name: row.name }, { name: `  ${row.name}  ` }]) {
+    expect(data(await call(`update_${entity}`, { id: row.id, ...patch, confirm: true }))).toMatchObject(row);
+    noWrites();
+  }
+  if (entity === 'room') {
+    db.room.findFirst.mockResolvedValue({ ...room, avEquipment: { a: 1, b: 2 } });
+    data(await call('update_room', { id: 'r', avEquipment: { b: 2, a: 1 }, confirm: true })); noWrites();
+  }
+});
+it.each(['list_venues', 'list_rooms'])('%s distinguishes unknown and empty events for both authorized callers', async tool => {
+  for (const ctx of [admin, scoped]) {
+    const args = ctx.eventId ? {} : { eventId: 'missing' };
+    vi.clearAllMocks();
+    db.event.findUnique.mockResolvedValue(null);
+    expect((await call(tool, args, ctx)).error).toEqual({ code: -32000, message: 'Event not found.' }); noWrites();
+    db.event.findUnique.mockResolvedValue({ venueId: null, venue: null });
+    expect(data(await call(tool, args, ctx))).toEqual([]);
+    expect(db.auditLog.create).toHaveBeenCalledOnce();
+    expect(db.auditLog.create.mock.calls[0][0].data.action).toBe('MCP_TOOL_CALL');
+  }
+});
+it('reports stable paths without echoing rejected field values', async () => {
+  for (const [tool, field, value] of [['update_venue', 'wifiNetwork', 'private'], ['update_venue', 'eventId', 'dummy'], ['update_room', 'capacity', 0], ['update_venue', 'website', 'javascript:bad']]) {
+    const response = await call(tool as string, { id: 'v', [field]: value, confirm: true });
+    expect(response.error?.message).toContain(`VALIDATION: ${field}`); noWrites();
+  }
+});
+it('bounds text, equipment bytes, counts and depth before writes or audits', async () => {
+  const nested = (depth: number) => { let value: unknown = true; while (depth--) value = [value]; return value; };
+  const bytes = (size: number) => { const value = Array(8).fill('x'.repeat(2000)); value.push('x'.repeat(size - JSON.stringify([...value, '']).length)); return value; };
+  const boundaries = [{ name: 'x'.repeat(200) }, { notes: 'x'.repeat(2000) }, { avEquipment: Array(128).fill(true) }, { avEquipment: nested(8) }, { avEquipment: bytes(16384) }, { avEquipment: [Array(128).fill(0), Array(128).fill(0), Array(128).fill(0), Array(123).fill(0)] }, { avEquipment: { ['x'.repeat(200)]: 'x'.repeat(2000) } }];
+  for (const patch of boundaries) expect(data(await call('create_room', { ...creates.create_room, ...patch })).wouldBe).toMatchObject(patch);
+  for (const patch of [{ name: 'x'.repeat(201) }, { name: ' '.repeat(201) + 'Name' }, { avEquipment: { ['x'.repeat(201)]: true } }, { avEquipment: ['x'.repeat(2001)] }, { avEquipment: Array(5).fill('é'.repeat(2000)) }, { notes: 'x'.repeat(2001) }, { avEquipment: Array(129).fill(true) }, { avEquipment: nested(9) }, { avEquipment: nested(20000) }, { avEquipment: bytes(16385) }, { avEquipment: Array(5).fill(Array(128).fill(0)) }]) {
+    expect((await call('create_room', { ...creates.create_room, ...patch, confirm: true })).error?.message).toContain('VALIDATION'); noWrites();
+  }
+});
+it('derives the exact room enum and permission reference from the registered tools', () => {
+  for (const tool of ['create_room', 'update_room']) expect(BY_NAME.get(tool)!.def.inputSchema.properties.roomType.description).toBe(`${Object.values(RoomType).join(', ')}.`);
+  const doc = readFileSync('docs/MCP-RBAC.md', 'utf8');
+  const rows = doc.split('\n').filter(line => /^\| `(list_venues|list_rooms|create_venue|update_venue|create_room|update_room)` \|/.test(line));
+  expect(rows).toHaveLength(6);
+  for (const name of names) {
+    const tool = BY_NAME.get(name)!;
+    expect(rows).toContain(`| \`${name}\` | ${tool.tier} | ${tool.write ? 'write' : 'read'} | ${tool.noEventTarget ? 'Unscoped cos_admin API key only; no event target.' : 'event_admin or cos_admin; authorized event required.'} |`);
+  }
+});
+
+it('bounds direct-call JSON and redacts oversized legacy audit before-values', async () => {
+  const { writeVenueEntity } = await import('@/lib/services/venues');
+  const audit = (id: string) => ({ actorType: 'AGENT' as const, actorId: 'fixture', action: 'TEST', entityType: 'room', entityId: id });
+  const cycle: unknown[] = []; cycle.push(cycle);
+  const accessor = Object.defineProperty({}, 'value', { enumerable: true, get() { throw new Error('not JSON'); } });
+  for (const avEquipment of [cycle, accessor, Array(3), { [Symbol('key')]: true }]) {
+    await expect(writeVenueEntity('room', false, { id: 'r', avEquipment }, false, audit)).rejects.toThrow('VALIDATION: avEquipment'); noWrites();
+  }
+  db.room.findFirst.mockResolvedValue({ ...room, notes: 'x'.repeat(20000) });
+  data(await call('update_room', { id: 'r', notes: 'Repair', confirm: true }));
+  expect(db.auditLog.create.mock.calls[0][0].data.diff).toEqual({ notes: { changed: true }, principalType: 'API_KEY' });
 });

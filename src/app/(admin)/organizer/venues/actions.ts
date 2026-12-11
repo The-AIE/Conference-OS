@@ -35,8 +35,8 @@ export async function getVenues(): Promise<GetVenuesResult> {
 
 export async function createVenue(input: CreateVenueInput): Promise<ActionResult & { venueId?: string }> {
   try {
-    await requireSiteAdmin();
-    return await venues.createVenue(input);
+    const actorId = await requireSiteAdmin();
+    return await venues.createVenue(input, actorId);
   } catch (error) {
     log.error('Failed to create venue:', error);
     return {
@@ -48,8 +48,8 @@ export async function createVenue(input: CreateVenueInput): Promise<ActionResult
 
 export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult> {
   try {
-    await requireSiteAdmin();
-    return await venues.updateVenue(input);
+    const actorId = await requireSiteAdmin();
+    return await venues.updateVenue(input, actorId);
   } catch (error) {
     log.error('Failed to update venue:', error);
     return {
@@ -83,8 +83,8 @@ export async function deleteVenue(venueId: string): Promise<ActionResult> {
 
 export async function createRoom(input: CreateRoomInput): Promise<ActionResult & { roomId?: string }> {
   try {
-    await requireSiteAdmin();
-    return await venues.createRoom(input);
+    const actorId = await requireSiteAdmin();
+    return await venues.createRoom(input, actorId);
   } catch (error) {
     log.error('Failed to create room:', error);
     return {
@@ -96,8 +96,8 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
 
 export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> {
   try {
-    await requireEventPermission('event:manage', { resource: 'room', id: input.id });
-    return await venues.updateRoom(input);
+    const actorId = await requireEventPermission('event:manage', { resource: 'room', id: input.id });
+    return await venues.updateRoom(input, actorId);
   } catch (error) {
     log.error('Failed to update room:', error);
     return {

@@ -12,8 +12,8 @@ import { createElement } from 'react';
 import { fireEvent, waitFor } from '@testing-library/react';
 import { render, screen } from '../helpers/component-render';
 import { RoomForm } from '@/app/(admin)/organizer/venues/room-form';
-vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn(), requireSiteAdmin: vi.fn() }));
-import { createRoom } from '@/lib/services/venues';
+vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn(async () => 'organizer-fixture'), requireSiteAdmin: vi.fn(async () => 'organizer-fixture') }));
+import * as organizer from '@/app/(admin)/organizer/venues/actions';
 import { handleMcpRequest } from '@/lib/mcp-server';
 const ctx = { keyId: 'venue-integration-principal', role: 'cos_admin' as const, eventId: null, scopes: ['mcp'] };
 async function call(name: string, args: Record<string, unknown>) {
@@ -33,9 +33,9 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
   }
   it.each([{ notes: 'Repair' }, { capacity: 5 }, { softCapacity: 5 }, { softCapacity: null }])('updates organizer-created zero with patch %j', async patch => {
     const { db, venue } = await fixture();
-    const created = await createRoom({ venueId: venue.id, name: 'Zero', roomType: 'BREAKOUT', softCapacity: 0 });
-    expect(created.success).toBe(true);
-    const id = created.roomId!;
+    // Legacy organizer rows predate the shared positive-capacity validator.
+    const created = await db.room.create({ data: { venueId: venue.id, name: 'Zero', roomType: 'BREAKOUT', softCapacity: 0 } });
+    const id = created.id;
     const original = await db.room.findUniqueOrThrow({ where: { id } });
     expect(data(await call('update_room', { id, ...patch })).wouldBe).toMatchObject({ capacity: null, softCapacity: 0, ...patch });
     expect(await db.room.findUniqueOrThrow({ where: { id } })).toEqual(original);
@@ -79,9 +79,10 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
     render(createElement(RoomForm, { venueId: room.venueId, room: stored, onSuccess, onCancel: vi.fn() }));
     expect((screen.getByLabelText('SCREEN') as HTMLInputElement).checked).toBe(true);
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Organizer repair' } });
+    fireEvent.change(screen.getByLabelText('Soft Capacity'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Update Room' }));
     await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
-    expect(await db.room.findUniqueOrThrow({ where: { id: room.id } })).toMatchObject({ notes: 'Organizer repair', avEquipment });
+    expect(await db.room.findUniqueOrThrow({ where: { id: room.id } })).toMatchObject({ notes: 'Organizer repair', avEquipment, softCapacity: null });
   });
   it('selects exact public keys and sorted rooms while retaining legacy Wi-Fi', async () => {
     const { db, venue, event } = await fixture();
@@ -95,7 +96,7 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
     for (const row of rooms) expect(Object.keys(row).sort()).toEqual('id venueId name capacity softCapacity roomType floor building avEquipment accessibleEntrance notes isActive'.split(' ').sort());
     expect(data(await call('get_venue_info', { eventId: event.id })).wifiPassword).toBe('fixture-only');
   });
-  it.each(['venue', 'room'] as const)('serializes overlapping %s snapshots for valid merged rows and accurate audit before values', async entity => {
+  it.each([['venue', 'mcp'], ['room', 'mcp'], ['venue', 'organizer'], ['room', 'organizer']] as const)('serializes overlapping %s snapshots for valid merged rows and accurate audit before values (%s)', async (entity, caller) => {
     const { db, venue, room } = await fixture();
     let reached!: () => void; let release!: () => void;
     const firstRead = new Promise<void>(resolve => { reached = resolve; });
@@ -112,24 +113,71 @@ describeWithPostgres('venue MCP real transactions #172', getDb => {
     const id = entity === 'venue' ? venue.id : room.id;
     const first = call(`update_${entity}`, { id, confirm: true, ...(entity === 'venue' ? { name: 'First' } : { capacity: 15 }) });
     await firstRead;
-    const second = call(`update_${entity}`, { id, confirm: true, ...(entity === 'venue' ? { name: 'Second' } : { softCapacity: 18 }) });
+    const second = caller === 'mcp' ? call(`update_${entity}`, { id, confirm: true, ...(entity === 'venue' ? { name: 'Second' } : { softCapacity: 18 }) })
+      : entity === 'venue' ? organizer.updateVenue({ id, name: 'Second', address: venue.address, city: venue.city, state: venue.state, zip: venue.zip!, country: venue.country })
+      : organizer.updateRoom({ id, venueId: venue.id, name: room.name, roomType: room.roomType, softCapacity: 18 });
     // A locked second writer waits here; without the lock it can commit against the old snapshot.
     const timer = setTimeout(release, 250);
     try {
       const results = await Promise.all([first, second]);
       data(results[0]);
       if (entity === 'room') {
-        expect(results[1].error?.message).toBe('VALIDATION: Soft capacity cannot exceed capacity');
+        const failure = results[1].error;
+        expect(typeof failure === 'string' ? failure : failure?.message).toBe('VALIDATION: softCapacity: Soft capacity cannot exceed capacity');
         expect(await db.room.findUniqueOrThrow({ where: { id } })).toMatchObject({ capacity: 15, softCapacity: 10 });
       } else {
-        data(results[1]);
+        if ('jsonrpc' in results[1]) data(results[1]); else expect(results[1]).toEqual({ success: true });
         expect(await db.venue.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: 'Second' });
       }
-      const audits = await db.auditLog.findMany({ where: { entityId: id, action: `MCP_UPDATE_${entity.toUpperCase()}` }, orderBy: { createdAt: 'asc' } });
+      const audits = await db.auditLog.findMany({ where: { entityId: id, action: { in: [`MCP_UPDATE_${entity.toUpperCase()}`, `UPDATE_${entity.toUpperCase()}`] } }, orderBy: { createdAt: 'asc' } });
       expect(audits.map(audit => audit.diff)).toEqual(entity === 'room'
         ? [{ capacity: { before: 20, after: 15 }, principalType: 'API_KEY' }]
-        : [{ name: { before: venue.name, after: 'First' }, principalType: 'API_KEY' }, { name: { before: 'First', after: 'Second' }, principalType: 'API_KEY' }]);
+        : [{ name: { before: venue.name, after: 'First' }, principalType: 'API_KEY' }, { name: { before: 'First', after: 'Second' }, ...(caller === 'mcp' ? { principalType: 'API_KEY' } : {}) }]);
     } finally { clearTimeout(timer); release(); }
+  });
+  it('preserves true defaults, legacy zip repairs and no-op timestamps with no audit', async () => {
+    const { db, venue, room } = await fixture();
+    for (const accessibleEntrance of [undefined, false]) {
+      const saved = data(await call('create_room', { venueId: venue.id, name: 'Default', roomType: 'BREAKOUT', ...(accessibleEntrance === undefined ? {} : { accessibleEntrance }), confirm: true }));
+      expect((await db.room.findUniqueOrThrow({ where: { id: saved.id } })).accessibleEntrance).toBe(accessibleEntrance ?? true);
+    }
+    for (const zip of [null, '']) {
+      await db.venue.update({ where: { id: venue.id }, data: { zip } });
+      data(await call('update_venue', { id: venue.id, name: `Repair${zip}`, confirm: true }));
+      expect(await db.venue.findUniqueOrThrow({ where: { id: venue.id } })).toMatchObject({ name: `Repair${zip}`, zip });
+    }
+    const beforeVenue = await db.venue.findUniqueOrThrow({ where: { id: venue.id } });
+    const count = await db.auditLog.count();
+    for (const [entity, row] of [['venue', beforeVenue], ['room', room]] as const) {
+      for (const patch of [{}, { name: `  ${row.name}  ` }]) data(await call(`update_${entity}`, { id: row.id, ...patch, confirm: true }));
+    }
+    expect(await db.venue.findUniqueOrThrow({ where: { id: venue.id } })).toEqual(beforeVenue);
+    expect(await db.room.findUniqueOrThrow({ where: { id: room.id } })).toEqual(room);
+    expect(await db.auditLog.count()).toBe(count);
+  });
+  it.each(['createVenue', 'updateVenue', 'createRoom', 'updateRoom'] as const)('organizer %s rolls back on audit failure and commits one authenticated audit', async operation => {
+    const { db, venue, room } = await fixture();
+    const name = randomUUID();
+    const invoke = () => operation === 'createVenue' ? organizer.createVenue({ name, address: 'Street', city: 'City', state: 'State', zip: '12345', country: 'USA' })
+      : operation === 'updateVenue' ? organizer.updateVenue({ id: venue.id, name, address: venue.address, city: venue.city, state: venue.state, zip: venue.zip!, country: venue.country })
+      : operation === 'createRoom' ? organizer.createRoom({ venueId: venue.id, name, roomType: 'BREAKOUT' })
+      : organizer.updateRoom({ id: room.id, venueId: venue.id, name, roomType: room.roomType });
+    const venues = await db.venue.findMany(); const rooms = await db.room.findMany(); const count = await db.auditLog.count();
+    state.client = db.$extends({ query: { auditLog: { async create() { throw new Error('injected audit failure'); } } } });
+    expect((await invoke()).success).toBe(false);
+    expect(await db.venue.findMany()).toEqual(venues); expect(await db.room.findMany()).toEqual(rooms); expect(await db.auditLog.count()).toBe(count);
+    state.client = db;
+    expect((await invoke()).success).toBe(true);
+    const saved = operation.endsWith('Venue') ? await db.venue.findFirstOrThrow({ where: { name } }) : await db.room.findFirstOrThrow({ where: { name } });
+    expect(saved.name).toBe(name);
+    const audits = await db.auditLog.findMany({ where: { entityId: saved.id } });
+    expect(audits).toHaveLength(1); expect(audits[0]).toMatchObject({ actorType: 'HUMAN', actorId: 'organizer-fixture', diff: { name: { after: name } } });
+    if (operation.startsWith('update')) {
+      const snapshot = saved; const count = await db.auditLog.count();
+      expect((await invoke()).success).toBe(true);
+      const unchanged = operation.endsWith('Venue') ? await db.venue.findUniqueOrThrow({ where: { id: saved.id } }) : await db.room.findUniqueOrThrow({ where: { id: saved.id } });
+      expect(unchanged).toEqual(snapshot); expect(await db.auditLog.count()).toBe(count);
+    }
   });
   it.each([
     ['create_venue', 'venue', true], ['update_venue', 'venue', false],

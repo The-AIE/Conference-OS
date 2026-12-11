@@ -28,12 +28,21 @@ keys must supply `eventId`. An event-scoped key may instead supply the linked
 `venueId` to `list_rooms`; supplying both selectors is invalid. These tools
 omit Wi-Fi passwords and booth data.
 
+Unknown event IDs return `Event not found.`; a real event without a venue
+returns an empty list. Room creation defaults `accessibleEntrance` to true;
+explicit false is preserved. Names and required address fields are trimmed
+and limited to 200 characters; nullable text is limited to 2,000 characters.
+Equipment JSON permits up to 16,384 serialized UTF-8 bytes, eight container
+levels, 128 entries per collection, 512 total values, 200-character keys and
+2,000-character string values. Invalid input reports field paths.
+
 Only unscoped `cos_admin` API keys can use `create_venue`, `update_venue`,
 `create_room`, and `update_room`. Omitted flags preview the validated change;
 `dryRun: false` or `confirm: true` applies it. Both flags must be booleans, and
 `dryRun: true` with `confirm: true` is invalid. Updates use `id`, preserve
 omitted fields, and allow null only for nullable fields. Room updates may
-include `venueId` as an ownership check, but cannot move rooms. Writes are
+include `venueId` as an ownership check, but cannot move rooms. Normalized no-op updates do not write or audit. Partial repairs preserve
+unrelated legacy nullable fields. Writes are
 last-write-wins and atomically record one audit entry. These tools cannot
 write Wi-Fi fields or booth data; organizer venue controls retain those
 existing capabilities.

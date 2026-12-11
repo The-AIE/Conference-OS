@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
-  venueCreate: vi.fn(),
+  venueCreate: vi.fn(), venueFindUnique: vi.fn(), queryRaw: vi.fn(),
   venueUpdate: vi.fn(),
   sessionFindUnique: vi.fn(),
   virtualSessionFindUnique: vi.fn(),
@@ -40,6 +40,7 @@ vi.mock('@/lib/db', () => ({
       update: mocks.eventUpdate,
     },
     venue: {
+      findUnique: mocks.venueFindUnique,
       create: mocks.venueCreate,
       update: mocks.venueUpdate,
     },
@@ -61,6 +62,8 @@ vi.mock('@/lib/db', () => ({
     // mocks. #1425's publish gate now re-checks inside the transaction
     // (via tx), so tx needs the same seeded-row query surface as `prisma`.
     $transaction: (fn: (tx: {
+      venue: { findUnique: typeof mocks.venueFindUnique; create: typeof mocks.venueCreate; update: typeof mocks.venueUpdate };
+      $queryRaw: typeof mocks.queryRaw;
       event: { update: typeof mocks.eventUpdate; findUnique: typeof mocks.eventFindUnique };
       session: { deleteMany: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
       sessionSpeaker: { findMany: ReturnType<typeof vi.fn> };
@@ -72,6 +75,8 @@ vi.mock('@/lib/db', () => ({
     }) => unknown) => {
       mocks.$transaction();
       return fn({
+        $queryRaw: mocks.queryRaw,
+        venue: { findUnique: mocks.venueFindUnique, create: mocks.venueCreate, update: mocks.venueUpdate },
         event: { update: mocks.eventUpdate, findUnique: mocks.eventFindUnique },
         session: { deleteMany: vi.fn(), findMany: vi.fn().mockResolvedValue([]) },
         sessionSpeaker: { findMany: vi.fn().mockResolvedValue([]) },
@@ -143,6 +148,7 @@ describe('URL save action boundaries', () => {
     mocks.eventUpdate.mockImplementation(({ data }) =>
       Promise.resolve({ id: 'event-1', slug: 'cosmic-2027', ...data })
     );
+    mocks.venueFindUnique.mockResolvedValue({ ...venueInput, id: 'venue-1', name: 'Original', website: 'https://existing.example/', mapUrl: null, floorPlanUrl: null });
     mocks.venueCreate.mockResolvedValue({ id: 'venue-1' });
     mocks.venueUpdate.mockResolvedValue({ id: 'venue-1' });
     mocks.sessionFindUnique.mockResolvedValue({ id: 'session-1', virtualSession: null });
@@ -303,7 +309,7 @@ describe('URL save action boundaries', () => {
     expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({
       success: false,
-      error: 'Venue map URL must use HTTP or HTTPS.',
+      error: 'VALIDATION: mapUrl: Invalid URL',
     });
     expect(mocks.venueUpdate).not.toHaveBeenCalled();
   });

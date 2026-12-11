@@ -2,13 +2,14 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { RoomType } from '@prisma/client';
 import { z } from 'zod';
 import { crmWriteIsDryRun } from '@/lib/mcp-crm';
 import { listEventRooms, listEventVenues, writeVenueEntity } from '@/lib/services/venues';
 import { auditLogCreateData, type McpInputSchema, type ToolDescriptor, makeDef } from './_shared';
 
-const text = { type: 'string' };
-const nullableText = { type: ['string', 'null'] };
+const text = { type: 'string', maxLength: 200 };
+const nullableText = { type: ['string', 'null'], maxLength: 2000 };
 const venueFields = {
   name: text, address: text, city: text, state: text, zip: text,
   country: text, website: nullableText, mapUrl: nullableText, parkingInfo: nullableText,
@@ -17,14 +18,14 @@ const venueFields = {
 const roomFields = {
   name: text, capacity: { type: ['number', 'null'], description: 'Positive integer or null (unlimited).' },
   softCapacity: { type: ['number', 'null'], description: 'Positive integer or null; cannot exceed a set capacity.' },
-  roomType: { type: 'string', description: 'MAIN_STAGE, BREAKOUT, WORKSHOP, KEYNOTE, EXPO, NETWORKING, GREEN_ROOM, REGISTRATION.' },
+  roomType: { type: 'string', description: `${Object.values(RoomType).join(', ')}.` },
   floor: nullableText, building: nullableText, avEquipment: { type: ['object', 'array', 'null'] },
-  accessibleEntrance: { type: 'boolean' }, notes: nullableText, isActive: { type: 'boolean' },
+  accessibleEntrance: { type: 'boolean', description: 'Defaults to true on create; omission preserves the value on update.' }, notes: nullableText, isActive: { type: 'boolean' },
 };
 const flags = { dryRun: { type: 'boolean' }, confirm: { type: 'boolean' } };
-const selectors = z.object({ eventId: z.string().trim().min(1).optional(), venueId: z.string().trim().min(1).optional() }).strict();
+const selectors = z.object({ eventId: z.string().trim().min(1).max(200).optional(), venueId: z.string().trim().min(1).max(200).optional() }).strict();
 const flagSchema = z.object({ dryRun: z.boolean().optional(), confirm: z.boolean().optional() })
-  .refine(value => !(value.dryRun === true && value.confirm === true));
+  .refine(value => !(value.dryRun === true && value.confirm === true) && !Object.values(value).some(flag => flag === undefined));
 
 function readTool(name: 'list_venues' | 'list_rooms'): ToolDescriptor {
   const rooms = name === 'list_rooms';
@@ -48,15 +49,15 @@ function writeTool(entity: 'venue' | 'room', create: boolean): ToolDescriptor {
   const inputSchema: McpInputSchema = { type: 'object', properties: {
     ...fields, ...flags, ...(create ? {} : { id: text }),
     ...(entity === 'room' ? { venueId: { type: 'string', description: create ? 'Venue owning this room.' : 'Optional ownership check; cannot move a room.' } } : {}),
-    ...(entity === 'venue' && create ? { zip: text } : {}),
   }, required: create ? entity === 'venue' ? ['name', 'address', 'city', 'state', 'zip'] : ['venueId', 'name', 'roomType'] : ['id'] };
   return {
     tier: 'system', write: true, noEventTarget: true,
     def: makeDef(name, description, inputSchema, description, 'system', true),
     handler: async (params, ctx) => {
-      if (['dryRun', 'confirm'].some(key => key in params && typeof params[key] !== 'boolean') || !flagSchema.safeParse({ dryRun: params.dryRun, confirm: params.confirm }).success) throw new Error('VALIDATION: dryRun and confirm must be booleans and cannot both be true.');
+      const flags = flagSchema.safeParse(params);
+      if (!flags.success) throw new Error('VALIDATION: dryRun and confirm must be booleans and cannot both be true.');
       const { dryRun: _dryRun, confirm: _confirm, ...input } = params;
-      return writeVenueEntity(entity, create, input, crmWriteIsDryRun(params), (id, diff) =>
+      return writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
         auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff));
     },
   };

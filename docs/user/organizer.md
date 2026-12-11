@@ -344,3 +344,12 @@ If a previously issued card Checkout Session is paid for an invoice registration
 Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
 
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
+
+Venue and room edits use the same validation as agent edits: required names
+and address fields are trimmed, capacities must be positive integers or unset,
+and soft capacity cannot exceed a set hard capacity. Changed rows and their
+audit entries commit together; unchanged retries do not create audit entries.
+Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
+values excluded from audit diffs. Existing equipment arrays and objects survive
+unrelated room edits. Legacy scalar equipment is preserved until a checkbox is
+changed, which replaces it with the selected equipment flags.
