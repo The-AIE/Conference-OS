@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db";
 import { moderateSessionReview } from "@/lib/feedback-moderation";
 import { requireAdminApi } from "@/lib/auth";
 import { parseBody } from "@/lib/api-validation";
-import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
+import { appError, errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 
 const ALLOWED_STATUS = new Set(["PENDING", "APPROVED", "REJECTED"]);
 
@@ -68,11 +68,19 @@ export async function PATCH(
     if (!existing) return errorResponse("ERR_DB_003");
     const eventId = existing.session.eventId;
     const review = await prisma.$transaction(async tx => {
-      await moderateSessionReview(tx, eventId, id, { status: parsed.status, isHighlighted: parsed.isHighlighted }, null, { kind: "organizer" });
+      try {
+        await moderateSessionReview(tx, eventId, id, { status: parsed.status, isHighlighted: parsed.isHighlighted }, null, { kind: "organizer" });
+      } catch (err) {
+        if (err instanceof Error && err.message === "not_found: Feedback not found") {
+          throw appError("ERR_DB_003", { cause: err });
+        }
+        throw err;
+      }
       // Web API retains its scalar response, separate from MCP's protected projection.
       return tx.sessionReview.findFirst({ where: { id, session: { eventId } } });
     });
 
+    if (!review) return errorResponse("ERR_DB_003");
     return NextResponse.json(review);
   } catch (err) {
     return errorResponseFromUnknown(err);

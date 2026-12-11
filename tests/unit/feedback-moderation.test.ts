@@ -158,6 +158,52 @@ for (const { model, write, read } of models) {
   });
 }
 
+for (const { model, write } of models) {
+  it(`${model} MCP same-state requests remain unchanged and unaudited`, async () => {
+    const row = h.state[model].find(r => r.status === "APPROVED")!;
+    const snapshot = structuredClone(h.state);
+    for (const dryRun of [false, true]) {
+      const result = await db.$transaction(async tx => write(tx, "event-a", row.id as string,
+        { status: "APPROVED" }, actor, {
+          kind: "mcp", dryRun, expectedStatus: "APPROVED", expectedIsHighlighted: false,
+        }));
+      expect(result).toMatchObject({ code: "no_change", applied: false, paths: [] });
+      revalidateFeedback(result);
+      expect(h.state).toEqual(snapshot);
+      expect(h.writes).toBe(0);
+      expect(h.state.auditLog).toEqual([]);
+      expect(mocks.revalidate).not.toHaveBeenCalled();
+    }
+  });
+  if (model === "sessionReview") continue;
+  it(`${model} organizer status retries revalidate the same scoped paths after a post-commit failure`, async () => {
+    const row = h.state[model].find(r => r.status === "PENDING")!;
+    const commit = () => db.$transaction(async tx => write(tx, "event-a", row.id as string,
+      { status: "APPROVED" }, null, { kind: "organizer" }));
+    const first = await commit();
+    const paths = [
+      "/organizer/reviews", "/events/event-a", "/organizer/events/event-a/settings",
+      ...(model === "eventReview" ? ["/organizer/events/event-a/reviews", "/events/event-a/review"] : []),
+    ];
+    expect(first).toMatchObject({ applied: true, paths, row: { status: "APPROVED" } });
+    mocks.revalidate.mockImplementationOnce(() => {}).mockImplementationOnce(() => {
+      throw new Error("Revalidation failed");
+    });
+    expect(() => revalidateFeedback(first)).toThrow("Revalidation failed");
+    expect(h.state[model].find(r => r.id === row.id)?.status).toBe("APPROVED");
+    const snapshot = structuredClone(h.state);
+    const writes = h.writes;
+    mocks.revalidate.mockReset();
+    const retry = await commit();
+    expect(retry).toMatchObject({ code: "no_change", applied: false, paths });
+    revalidateFeedback(retry);
+    expect(mocks.revalidate.mock.calls).toEqual(paths.map(p => [p]));
+    expect(h.state).toEqual(snapshot);
+    expect(h.writes).toBe(writes);
+    expect(h.state.auditLog).toEqual([]);
+  });
+}
+
 it("fills quote pages across hidden profile contexts without exposing scan positions", async () => {
   h.state.event[0].status = "PUBLISHED";
   const session = h.state.session[0],

@@ -59,6 +59,26 @@ async function moderate<R extends State>(
     applied: code === "applied",
     paths: [],
   });
+  const withPaths = async (outcome: Result<R>): Promise<Result<R>> => {
+    if (model !== "SessionReview") {
+      const event = await db.event.findFirst({
+        where: { id: eventId },
+        select: { slug: true },
+      });
+      if (!event) return feedbackNotFound();
+      outcome.paths = [
+        "/organizer/reviews",
+        `/events/${event.slug}`,
+        `/organizer/events/${event.slug}/settings`,
+      ];
+      if (model === "EventReview")
+        outcome.paths.push(
+          `/organizer/events/${event.slug}/reviews`,
+          `/events/${event.slug}/review`,
+        );
+    }
+    return outcome;
+  };
   if (
     mode.kind === "mcp" &&
     ((mode.expectedStatus !== undefined &&
@@ -80,7 +100,13 @@ async function moderate<R extends State>(
     before.isHighlighted = current.isHighlighted;
     after.isHighlighted = patch.isHighlighted;
   }
-  if (Object.keys(after).length === 0) return result("no_change");
+  if (Object.keys(after).length === 0) {
+    const unchanged = result("no_change");
+    // A prior organizer status write may have committed before revalidation failed.
+    return mode.kind === "organizer" && patch.status !== undefined
+      ? withPaths(unchanged)
+      : unchanged;
+  }
   if (mode.kind === "mcp" && mode.dryRun)
     return result("preview", { ...current, ...after });
   const expected =
@@ -109,31 +135,13 @@ async function moderate<R extends State>(
       }),
     });
   }
-  const applied = result("applied", row);
-  if (model !== "SessionReview") {
-    const event = await db.event.findFirst({
-      where: { id: eventId },
-      select: { slug: true },
-    });
-    if (!event) return feedbackNotFound();
-    applied.paths = [
-      "/organizer/reviews",
-      `/events/${event.slug}`,
-      `/organizer/events/${event.slug}/settings`,
-    ];
-    if (model === "EventReview")
-      applied.paths.push(
-        `/organizer/events/${event.slug}/reviews`,
-        `/events/${event.slug}/review`,
-      );
-  }
-  return applied;
+  return withPaths(result("applied", row));
 }
 export function revalidateFeedback(result: {
   applied: boolean;
   paths: string[];
 }) {
-  if (result.applied) for (const path of result.paths) revalidatePath(path);
+  for (const path of result.paths) revalidatePath(path);
 }
 export function moderateSessionReview(
   db: FeedbackDb,
