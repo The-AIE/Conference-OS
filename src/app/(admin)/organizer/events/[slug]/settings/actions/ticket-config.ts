@@ -7,6 +7,8 @@
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { settingsRefusal } from "@/lib/settings-contract";
+import { HttpUrlValidationError } from "@/lib/url-validation";
 import { normalizeExternalTicketUrl } from "@/lib/external-ticket";
 import { resolveTicketRoleFields, type TicketRoleKind } from "@/lib/ticket-role";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
@@ -143,9 +145,8 @@ export async function updateEventTicketConfig(
   try {
     externalTicketUrl = normalizeExternalTicketUrl(data.externalTicketUrl);
   } catch (error) {
-    throw new Error(
-      error instanceof Error ? error.message : 'Invalid external ticket URL'
-    );
+    if (error instanceof HttpUrlValidationError) return settingsRefusal('ticket_url');
+    throw error;
   }
 
   // ticketTransferCutoffAt is inert. Do not persist it even when a forged request supplies it,

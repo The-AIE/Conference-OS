@@ -50,7 +50,7 @@ function outcome(kind: string, calls = 1, safe = UNCERTAIN) {
   expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? calls : 0);
   expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : calls);
   if (kind !== 'success') expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? safe : UNCERTAIN);
-  expect(mocks.message).not.toHaveBeenCalled(); expect(mocks.capture).not.toHaveBeenCalled();
+  expect(mocks.message).not.toHaveBeenCalled(); expect(mocks.capture).toHaveBeenCalledTimes(kind === 'success' || (kind === 'safe' && safe !== UNCERTAIN) ? 0 : calls);
   expect(document.body.textContent).not.toContain('SENTINEL_INTERNAL_ERROR');
   expect(JSON.stringify(mocks.error.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
 }
@@ -104,16 +104,19 @@ describe.each(collections)('$name create/reset', testCase => {
       expect(mocks.refresh).toHaveBeenCalledTimes(1);
     }
   });
-  it.each([false, true])('keeps the create form and newer draft (success=%s)', async success => {
+  it.each([false, true])('locks the submitted create draft and resets only on success (success=%s)', async success => {
     let settle!: (value: unknown) => void;
     testCase.action.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
     testCase.mount(); fireEvent.click(button(testCase.add)); change(testCase.selector, 'Submitted');
     const form = field(testCase.selector).closest('form')!;
-    fireEvent.submit(form); fireEvent.submit(form); expect(testCase.action).toHaveBeenCalledTimes(1); expect(button('Creating...').disabled).toBe(true); change(testCase.selector, 'Newer');
+    fireEvent.submit(form); fireEvent.submit(form); expect(testCase.action).toHaveBeenCalledTimes(1); expect(button('Creating...').disabled).toBe(true);
+    expect(field(testCase.selector).matches(':disabled')).toBe(true); expect(testCase.action.mock.calls[0][1][testCase.key]).toBe('Submitted'); change(testCase.selector, 'Newer');
     await act(async () => { settle(success ? { id: 'created' } : undefined); });
-    expect(field(testCase.selector).value).toBe('Newer'); expect(button('Create').disabled).toBe(false);
     outcome(success ? 'success' : 'undefined');
-    testCase.action.mockResolvedValueOnce({ id: 'next' }); await act(async () => { fireEvent.submit(form); });
+    if (success) { expect(screen.queryByRole('button', { name: 'Create' })).toBeNull(); fireEvent.click(button(testCase.add)); expect(field(testCase.selector).value).toBe(''); change(testCase.selector, 'Newer'); }
+    else { expect(field(testCase.selector).value).toBe('Newer'); expect(button('Create').disabled).toBe(false); }
+    expect(field(testCase.selector).matches(':disabled')).toBe(false);
+    testCase.action.mockResolvedValueOnce({ id: 'next' }); await act(async () => { fireEvent.submit(field(testCase.selector).closest('form')!); });
     expect(testCase.action.mock.lastCall?.[1][testCase.key]).toBe('Newer'); expect(testCase.action).toHaveBeenCalledTimes(2);
   });
 });

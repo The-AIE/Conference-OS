@@ -4,56 +4,41 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { useLayoutEffect, useRef, useState } from "react";
+import { isNextControlFlowError } from "@/lib/next-control-flow";
+import { captureClientError } from "@/lib/client-errors";
+import { SETTINGS_REFUSALS } from "@/lib/settings-contract";
 import { toast } from "sonner";
 import { getErrorDefinition, isErrorCode } from "@/lib/errors";
-import {
-  SETTINGS_UNCERTAIN,
-  serializableSettingsData,
-  settingsRecord,
-  type SettingsData,
-} from "./action-result";
+import { SETTINGS_UNCERTAIN, serializableSettingsData, settingsRecord, type SettingsData } from "./action-result";
 
-type ResultOptions = { success: string; safeErrors?: readonly string[] };
+type ResultOptions = { success: string; safeErrors?: readonly string[]; onRefusal?: (message: string) => void };
 
 /** The only toast classifier. Adapters supply data, never toast or retry. */
-export function handleSettingsActionResult(
-  result: unknown,
-  options: ResultOptions,
-): result is { ok: true; data: SettingsData } {
+export function handleSettingsActionResult(result: unknown, options: ResultOptions): result is { ok: true; data: SettingsData } {
   let message = SETTINGS_UNCERTAIN;
   try {
     if (settingsRecord(result) && Object.hasOwn(result, "ok")) {
-      if (
-        result.ok === true &&
-        Object.hasOwn(result, "data") &&
-        serializableSettingsData(result.data)
-      ) {
+      if (result.ok === true && Object.hasOwn(result, "data") && serializableSettingsData(result.data)) {
         toast.success(options.success);
         return true;
       }
-      if (
-        result.ok === false &&
-        Object.hasOwn(result, "error") &&
-        typeof result.error === "string"
-      ) {
+      if (result.ok === false && Object.hasOwn(result, "error") && typeof result.error === "string") {
         if (Object.hasOwn(result, "code")) {
           if (
             typeof result.code === "string" &&
-            isErrorCode(result.code) &&
-            result.error === getErrorDefinition(result.code).message
+            ((isErrorCode(result.code) && result.error === getErrorDefinition(result.code).message) ||
+              (Object.hasOwn(SETTINGS_REFUSALS, result.code) && result.error === SETTINGS_REFUSALS[result.code as keyof typeof SETTINGS_REFUSALS]))
           )
             message = result.error;
-        } else if (
-          result.error === SETTINGS_UNCERTAIN ||
-          options.safeErrors?.includes(result.error)
-        )
-          message = result.error;
+        } else if (options.safeErrors?.includes(result.error)) message = result.error;
       }
     }
   } catch {
     /* An unreadable result cannot confirm the save. */
   }
-  toast.error(message);
+  if (message === SETTINGS_UNCERTAIN) captureClientError({ code: "ERR_CLI_002", source: "settings-mutation", message });
+  if (message !== SETTINGS_UNCERTAIN && options.onRefusal) options.onRefusal(message);
+  else toast.error(message);
   return false;
 }
 
@@ -61,9 +46,7 @@ export function handleSettingsActionResult(
 export function useSettingsSnapshot(value: unknown) {
   const snapshot = JSON.stringify(value);
   const current = useRef(snapshot);
-  useLayoutEffect(() => {
-    current.current = snapshot;
-  }, [snapshot]);
+  useLayoutEffect(() => { current.current = snapshot; }, [snapshot]);
   return () => current.current === snapshot;
 }
 
@@ -72,11 +55,7 @@ export function useSettingsMutation() {
   const [pendingAction, setPending] = useState<string | null>(null);
   async function run<T extends SettingsData = null>(
     action: () => Promise<unknown>,
-    options: ResultOptions & {
-      action?: string;
-      adapt?: (value: unknown) => unknown;
-      onSuccess?: (data: T) => void;
-    },
+    options: ResultOptions & { action?: string; adapt?: (value: unknown) => unknown; onSuccess?: (data: T) => void },
   ) {
     if (lock.current) return false;
     lock.current = true;
@@ -86,7 +65,8 @@ export function useSettingsMutation() {
       try {
         const value = await action();
         result = options.adapt ? options.adapt(value) : value;
-      } catch {
+      } catch (error) {
+        if (isNextControlFlowError(error)) throw error;
         /* Rejection can occur after commit; do not retry or expose its text. */
       }
       if (!handleSettingsActionResult(result, options)) return false;

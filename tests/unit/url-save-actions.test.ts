@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
+  justification: vi.fn(), log: vi.fn(),
   venueCreate: vi.fn(),
   venueUpdate: vi.fn(),
   sessionFindUnique: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 
+vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: mocks.log, warn: vi.fn() }) }));
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock('@/lib/event-permission', () => ({
   requireSiteAdmin: () => {
@@ -40,6 +42,7 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.eventFindUnique,
       update: mocks.eventUpdate,
     },
+    eventJustificationConfig: { upsert: mocks.justification },
     venue: {
       create: mocks.venueCreate,
       update: mocks.venueUpdate,
@@ -102,7 +105,7 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({
 }));
 
 import {
-  updateAiAgent,
+  updateAiAgent, updateEventTicketConfig, updateEventJustificationConfig,
   updateBranding,
   updateEventDetails,
 } from '@/app/(admin)/organizer/events/[slug]/settings/actions';
@@ -126,6 +129,18 @@ const venueInput = {
 
 const aiSettings = { agentEnabled: true, agentName: 'Guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: null };
 describe('URL save action boundaries', () => {
+  it.each(['ticket-url', 'roi', 'bullets', 'avatar', 'missing-row'] as const)('refuses known invalid settings without a write: %s', async kind => {
+    let result: unknown;
+    if (kind === 'ticket-url') result = await updateEventTicketConfig('event-1', { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: 'foo' });
+    else if (kind === 'avatar' || kind === 'missing-row') {
+      if (kind === 'missing-row') mocks.eventUpdate.mockRejectedValueOnce(Object.assign(new Error('SENTINEL_INTERNAL_ERROR'), { code: 'P2025' }));
+      result = await updateAiAgent('event-1', { ...aiSettings, agentAvatarUrl: kind === 'avatar' ? 'foo' : null });
+    } else result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: kind === 'bullets' ? Array(6).fill('Value') : [], roiHourlyRate: kind === 'roi' ? 100001 : null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null });
+    const messages = { 'ticket-url': ['ticket_url', 'External ticket URL must be a valid HTTPS web address.'], roi: ['roi', 'ROI values must be realistic (100,000 or less).'], bullets: ['bullets', 'At most 5 value bullets.'], avatar: ['avatar_url', 'Agent avatar URL must be a valid web address.'], 'missing-row': ['not_saved', 'Changes were not saved. Check your access and try again.'] };
+    expect(result).toEqual({ ok: false, code: messages[kind][0], error: messages[kind][1] });
+    expect(mocks.eventUpdate).toHaveBeenCalledTimes(kind === 'missing-row' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
+  });
   it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => {
     const result = await updateAiAgent('event-1', aiSettings);
     expect(result).toEqual({ ok: true, data: null });
@@ -135,7 +150,8 @@ describe('URL save action boundaries', () => {
   it.each(['authorization', 'database'])('returns a safe AI failure before commit on %s failure', async stage => {
     (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
     const result = await updateAiAgent('event-1', aiSettings);
-    expect(result).toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
+    expect(result).toEqual(stage === 'authorization' ? { ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' } : { ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
+    expect(mocks.log).toHaveBeenCalledTimes(1); expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
     expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
   });

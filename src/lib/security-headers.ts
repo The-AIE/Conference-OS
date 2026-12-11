@@ -233,8 +233,8 @@ export function createCspNonce(): string {
  * `<script src>` list. Render-time sanitizing is the security boundary;
  * this string is save-path UX only.
  */
-export const CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR =
-  "Custom snippets must be <script src> tags from an approved host. Contact support to add a new provider.";
+import { TRACKING_FAILURE as CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR } from "./settings-contract";
+export { CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR };
 
 const ALLOWED_CUSTOM_SCRIPT_ATTRS = new Set(["src", "async", "defer"]);
 

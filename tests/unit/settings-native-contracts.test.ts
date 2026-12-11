@@ -39,8 +39,8 @@ for (const [provider, save, test] of [
     expect(mock.send).not.toHaveBeenCalled();
   });
   it.each([true, false])(`${provider} test preserves native provider result without retry (success=%s)`, async success => {
-    mock.send.mockResolvedValueOnce({ success, skipped: !success, error: success ? undefined : 'provider fixture' });
-    expect(await test('event')).toEqual({ success, skipped: !success, error: success ? undefined : 'provider fixture' });
+    mock.send.mockResolvedValueOnce({ success, skipped: !success, error: success ? undefined : 'provider fixture', ...(success ? {} : { code: 'provider_rejected' }) });
+    expect(await test('event')).toEqual({ success, skipped: !success, error: success ? undefined : 'provider fixture', ...(success ? {} : { code: 'provider_rejected' }) });
     expect(mock.send).toHaveBeenCalledTimes(1); expect(mock.saved).not.toHaveBeenCalled();
     expect(mock.revalidate).not.toHaveBeenCalled();
   });

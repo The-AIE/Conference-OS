@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { useSettingsMutation } from "../settings-mutation";
 import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -39,46 +39,37 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
     color: '#3b82f6',
   });
 
-  const unchanged = useSettingsSnapshot(trackForm);
-
   const handleSaveConfig = async () => {
     await run(
-      () =>
-        updateCfpConfig(event.id, {
-          cfpOpen,
-          cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
-          scholarshipOpen,
-        }),
+      () => updateCfpConfig(event.id, {
+        cfpOpen,
+        cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
+        scholarshipOpen,
+      }),
       { adapt: rowResult, success: "CFP configuration updated" },
     );
   };
 
   const handleCreateTrack = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    await run(
-      () =>
-        createTrack(event.id, {
-          name: trackForm.name,
-          description: trackForm.description || null,
-          color: trackForm.color,
-          roomId: null,
-        }),
-      {
-        adapt: rowResult,
-        success: "Track created",
-        onSuccess: () => {
-          if (unchanged()) {
-            setTrackForm({
-              name: "",
-              description: "",
-              color: "#3b82f6",
-            });
-            setShowCreateTrack(false);
-          }
-          router.refresh();
-        },
-      },
+    const confirmed = await run(
+      () => createTrack(event.id, {
+        name: trackForm.name,
+        description: trackForm.description || null,
+        color: trackForm.color,
+        roomId: null,
+      }),
+      { adapt: rowResult, success: "Track created" },
     );
+    if (confirmed) {
+      setTrackForm({
+        name: '',
+        description: '',
+        color: '#3b82f6',
+      });
+      setShowCreateTrack(false);
+      router.refresh();
+    }
   };
 
   const handleDeleteTrack = async (id: string) => {
@@ -198,6 +189,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
               onSubmit={handleCreateTrack}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
+              <fieldset disabled={isLoading} className="contents">
               <div>
                 <label
                   htmlFor="cfp-track-name"
@@ -284,6 +276,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                   Cancel
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
 

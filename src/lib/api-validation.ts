@@ -13,6 +13,8 @@
  * Mirrors `validateApiKey`, which also returns `Response` on failure.
  */
 
+import { isNextControlFlowError } from "./next-control-flow";
+export { isNextControlFlowError } from "./next-control-flow";
 import type { z } from "zod";
 import { NextResponse } from "next/server";
 import { apiError } from "@/lib/api-auth";
@@ -77,21 +79,6 @@ function invalidJsonResponse(envelope: ParseEnvelope): Response {
     );
   }
   return errorResponse("ERR_API_003");
-}
-
-/**
- * Next.js control-flow errors (`redirect()`, `notFound()`) must be rethrown
- * from route try/catch wrappers or they become a 500.
- */
-export function isNextControlFlowError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const digest = (error as { digest?: unknown }).digest;
-  if (typeof digest !== "string") return false;
-  return (
-    digest.startsWith("NEXT_REDIRECT") ||
-    digest.startsWith("NEXT_NOT_FOUND") ||
-    digest.startsWith("NEXT_HTTP_ERROR_FALLBACK")
-  );
 }
 
 /** Validate a request JSON body. Returns the typed value or a ready Response. */

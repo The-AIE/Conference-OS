@@ -13,7 +13,7 @@
 
 import { createElement } from 'react';
 import { fireEvent, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen, within } from '../helpers/component-render';
 import { toast } from 'sonner';
@@ -77,7 +77,9 @@ async function openSecondaryDialog() {
 }
 
 describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
+    vi.stubGlobal('location', { pathname: '/organizer/events/conference/settings', assign: vi.fn() });
     deleteEvent.mockReset();
     deleteEvent.mockResolvedValue({ ok: true });
     push.mockReset();
@@ -182,8 +184,10 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     );
 
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/volunteer program records are preserved/i);
+    expect(alert.textContent).toBe(DELETE_REFUSAL);
+    expect(toast.error).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
+    expect(location.assign).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
     expect(
       screen.getByRole('button', { name: 'Permanently Delete Event' })
@@ -201,11 +205,8 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
         code: 'volunteer_records',
         message: DELETE_REFUSAL,
       })
-      .mockResolvedValueOnce({
-        ok: false,
-        code: 'volunteer_records',
-        message: DELETE_REFUSAL,
-      });
+      .mockRejectedValueOnce(new Error('SECOND_REFUSAL_SENTINEL'))
+      .mockResolvedValueOnce({ ok: false, code: 'volunteer_records', message: DELETE_REFUSAL });
     render(createElement(DangerZoneSection, { event: eventFixture() }));
     await openSecondaryDialog();
 
@@ -236,13 +237,15 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
       screen.getByRole('button', { name: 'Yes, delete this event forever' }),
     );
 
-    expect((await screen.findByRole('alert')).textContent).toContain(
-      DELETE_REFUSAL,
-    );
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(SETTINGS_UNCERTAIN));
+    expect(screen.queryByRole('alert')).toBeNull(); expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
+    expect(document.body.textContent).not.toContain('SECOND_REFUSAL_SENTINEL');
     expect(deleteEvent).toHaveBeenCalledTimes(2);
     expect(push).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByRole('button', { name: 'Permanently Delete Event' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, delete this event forever' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(DELETE_REFUSAL);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
     expect(screen.queryByPlaceholderText(/Type the event name/)).toBeNull();
@@ -250,13 +253,23 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete Event' }));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
-    expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
+    expect(screen.queryByText('SECOND_REFUSAL_SENTINEL')).toBeNull();
     expect(
       (screen.getByPlaceholderText(/Type the event name/) as HTMLInputElement).value,
     ).toBe('');
-    expect(deleteEvent).toHaveBeenCalledTimes(2);
+    expect(deleteEvent).toHaveBeenCalledTimes(3);
   });
 
+  it.each(['throws', 'ineffective', 'ordinary'])('leaves an acknowledged delete through navigation or full fallback: %s', async kind => {
+    push.mockImplementation(() => { if (kind === 'throws') throw new Error('navigation failure'); if (kind === 'ordinary') Object.assign(location, { pathname: '/organizer/events' }); });
+    render(createElement(DangerZoneSection, { event: eventFixture() })); await openSecondaryDialog();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete this event forever' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Event deleted successfully'));
+    expect(push).toHaveBeenCalledExactlyOnceWith('/organizer/events');
+    expect(location.assign).toHaveBeenCalledTimes(kind === 'ordinary' ? 0 : 1);
+    if (kind !== 'ordinary') expect(location.assign).toHaveBeenCalledWith('/organizer/events');
+    expect(deleteEvent).toHaveBeenCalledTimes(1); expect(toast.error).not.toHaveBeenCalled();
+  });
   it('does not navigate when deletion fails unexpectedly', async () => {
     deleteEvent.mockRejectedValue(new Error('database unavailable'));
     render(createElement(DangerZoneSection, { event: eventFixture() }));
@@ -271,5 +284,6 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     });
     expect(push).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
+    expect(location.assign).not.toHaveBeenCalled();
   });
 });

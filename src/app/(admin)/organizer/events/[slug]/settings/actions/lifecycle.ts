@@ -25,8 +25,7 @@ const log = createLogger('event-settings-actions');
  * Volunteer program, profile, waiver, and grant rows use onDelete: Restrict.
  * A saved config alone is enough. Disabling the program does not lift this.
  */
-const VOLUNTEER_RECORDS_BLOCK_DELETE =
-  'This event cannot be deleted because volunteer program records are preserved. A saved program, profile, waiver version, acceptance, or benefit grant stays with the event. Disabling applications does not remove those records.';
+import { DELETE_REFUSAL as VOLUNTEER_RECORDS_BLOCK_DELETE } from "@/lib/settings-contract";
 
 const VOLUNTEER_FK_MARKERS = [
   'VolunteerProgram',

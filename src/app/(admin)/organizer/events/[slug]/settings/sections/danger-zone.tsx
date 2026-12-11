@@ -5,7 +5,7 @@
  */
 
 import { useSettingsMutation } from "../settings-mutation";
-import { deleteResult, DELETE_REFUSAL } from "../settings-adapters";
+import { deleteResult } from "../settings-adapters";
 import { useState } from 'react';
 import type { Event } from '@prisma/client';
 import { deleteEvent } from '../actions';
@@ -38,15 +38,14 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
     setShowFinalConfirm(false);
     setRefusal(null);
     await run(() => deleteEvent(event.id), {
-      adapt: (value) => {
-        const result = deleteResult(value);
-        if (result && typeof result === "object" && "error" in result)
-          setRefusal(DELETE_REFUSAL);
-        return result;
-      },
-      safeErrors: [DELETE_REFUSAL],
+      adapt: deleteResult,
+      onRefusal: setRefusal,
       success: "Event deleted successfully",
-      onSuccess: () => router.push("/organizer/events"),
+      onSuccess: () => {
+        try { router.push("/organizer/events"); } catch { /* Full navigation below also handles a failed client transition. */ }
+        // push is not awaitable; a pending or ineffective transition must not retain a deleted form.
+        if (location.pathname !== "/organizer/events") location.assign("/organizer/events");
+      },
     });
   };
 

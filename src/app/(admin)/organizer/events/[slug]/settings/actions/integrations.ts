@@ -4,6 +4,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { settingsRefusal, integrationMessages } from "@/lib/settings-contract";
+import { createLogger } from "@/lib/logger";
 import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, type SettingsActionResult } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
@@ -13,7 +15,7 @@ import type { DiscordTrigger, EspProvider, SlackTrigger } from "@prisma/client";
 import { normalizeSlackWebhookUrl, sendSlackMessage, SLACK_TRIGGERS, toSlackSettingsDto, type SlackSettingsDto } from "@/lib/integrations/slack";
 import { normalizeDiscordWebhookUrl, sendDiscordMessage, DISCORD_TRIGGERS, toDiscordSettingsDto, type DiscordSettingsDto } from "@/lib/integrations/discord";
 import { reachedTicketMilestones } from "@/lib/integrations/slack-notifications";
-import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { HttpUrlValidationError, normalizeOptionalHttpUrl } from "@/lib/url-validation";
 import { isPlaceholderEmail } from "@/lib/placeholder-contact";
 import { isEncryptedSecret, isSecretsEncryptionConfigured, openSecret, sealSecret, SECRET_AAD } from "@/lib/secrets-encryption";
 
@@ -45,14 +47,14 @@ export async function updateSlackIntegration(
   await requireEventPermission("event:manage", { eventId });
 
   if (!eventId || !Array.isArray(data.triggers)) {
-    return { success: false, error: 'Invalid Slack configuration' };
+    return { success: false, error: integrationMessages('Slack').invalid };
   }
   const triggers = [...new Set(data.triggers)].filter(
     (trigger): trigger is SlackTrigger =>
       SLACK_TRIGGERS.includes(trigger as (typeof SLACK_TRIGGERS)[number])
   );
   if (triggers.length !== data.triggers.length) {
-    return { success: false, error: 'Choose valid Slack notification triggers' };
+    return { success: false, error: integrationMessages('Slack').triggers };
   }
 
   const event = await prisma.event.findUnique({
@@ -64,7 +66,7 @@ export async function updateSlackIntegration(
       ticketTypes: { select: { quantity: true } },
     },
   });
-  if (!event) return { success: false, error: 'Event not found' };
+  if (!event) return { success: false, error: integrationMessages('Slack').missing };
 
   const existing = await prisma.slackIntegration.findUnique({
     where: { eventId },
@@ -81,7 +83,7 @@ export async function updateSlackIntegration(
       return {
         success: false,
         error:
-          'Enter a valid Slack Incoming Webhook URL before saving this integration',
+          integrationMessages('Slack').url,
       };
     }
     webhookUrlAtRest = sealSecret(normalized, SECRET_AAD.SLACK_WEBHOOK_URL);
@@ -96,7 +98,7 @@ export async function updateSlackIntegration(
     return {
       success: false,
       error:
-        'Enter a valid Slack Incoming Webhook URL before saving this integration',
+        integrationMessages('Slack').url,
     };
   }
 
@@ -162,7 +164,7 @@ export async function updateSlackIntegration(
 
 export async function testSlackIntegration(
   eventId: string
-): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
+): Promise<{ success: boolean; skipped?: boolean; error?: string; code?: 'provider_rejected' }> {
   await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
@@ -172,7 +174,7 @@ export async function testSlackIntegration(
       slackIntegration: { select: { webhookUrl: true } },
     },
   });
-  if (!event) return { success: false, error: 'Event not found' };
+  if (!event) return { success: false, error: integrationMessages('Slack').missing };
 
   let webhookUrl: string | null = null;
   try {
@@ -183,7 +185,7 @@ export async function testSlackIntegration(
   } catch {
     return {
       success: false,
-      error: 'Stored Slack webhook could not be decrypted',
+      error: integrationMessages('Slack').decryption,
     };
   }
 
@@ -199,6 +201,7 @@ export async function testSlackIntegration(
     success: result.success,
     skipped: result.skipped,
     error: result.error,
+    ...(result.code ? { code: result.code } : {}),
   };
 }
 
@@ -216,7 +219,7 @@ export async function updateDiscordIntegration(
   await requireEventPermission("event:manage", { eventId });
 
   if (!eventId || !Array.isArray(data.triggers)) {
-    return { success: false, error: 'Invalid Discord configuration' };
+    return { success: false, error: integrationMessages('Discord').invalid };
   }
   const triggers = [...new Set(data.triggers)].filter(
     (trigger): trigger is DiscordTrigger =>
@@ -225,7 +228,7 @@ export async function updateDiscordIntegration(
   if (triggers.length !== data.triggers.length) {
     return {
       success: false,
-      error: 'Choose valid Discord notification triggers',
+      error: integrationMessages('Discord').triggers,
     };
   }
 
@@ -238,7 +241,7 @@ export async function updateDiscordIntegration(
       ticketTypes: { select: { quantity: true } },
     },
   });
-  if (!event) return { success: false, error: 'Event not found' };
+  if (!event) return { success: false, error: integrationMessages('Slack').missing };
 
   const existing = await prisma.discordIntegration.findUnique({
     where: { eventId },
@@ -255,7 +258,7 @@ export async function updateDiscordIntegration(
       return {
         success: false,
         error:
-          'Enter a valid Discord Incoming Webhook URL before saving this integration',
+          integrationMessages('Discord').url,
       };
     }
     webhookUrlAtRest = sealSecret(normalized, SECRET_AAD.DISCORD_WEBHOOK_URL);
@@ -270,7 +273,7 @@ export async function updateDiscordIntegration(
     return {
       success: false,
       error:
-        'Enter a valid Discord Incoming Webhook URL before saving this integration',
+        integrationMessages('Discord').url,
     };
   }
 
@@ -336,7 +339,7 @@ export async function updateDiscordIntegration(
 
 export async function testDiscordIntegration(
   eventId: string
-): Promise<{ success: boolean; skipped?: boolean; error?: string }> {
+): Promise<{ success: boolean; skipped?: boolean; error?: string; code?: 'provider_rejected' }> {
   await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
@@ -346,7 +349,7 @@ export async function testDiscordIntegration(
       discordIntegration: { select: { webhookUrl: true } },
     },
   });
-  if (!event) return { success: false, error: 'Event not found' };
+  if (!event) return { success: false, error: integrationMessages('Slack').missing };
 
   let webhookUrl: string | null = null;
   try {
@@ -357,7 +360,7 @@ export async function testDiscordIntegration(
   } catch {
     return {
       success: false,
-      error: 'Stored Discord webhook could not be decrypted',
+      error: integrationMessages('Discord').decryption,
     };
   }
 
@@ -373,6 +376,7 @@ export async function testDiscordIntegration(
     success: result.success,
     skipped: result.skipped,
     error: result.error,
+    ...(result.code ? { code: result.code } : {}),
   };
 }
 
@@ -388,6 +392,7 @@ export async function updateAiAgent(
   }
 ): Promise<SettingsActionResult<null>> {
   let updated;
+  let writing = false;
   try {
     await requireEventPermission("event:manage", { eventId });
 
@@ -398,6 +403,8 @@ export async function updateAiAgent(
       return { ok: false, error: AI_PLACEHOLDER_ERROR };
     }
 
+    const agentAvatarUrl = normalizeOptionalHttpUrl(data.agentAvatarUrl, { label: 'Agent avatar URL', kind: 'image' });
+    writing = true;
     updated = await prisma.event.update({
       where: { id: eventId },
       data: {
@@ -405,18 +412,17 @@ export async function updateAiAgent(
         agentName: data.agentName,
         agentContext: data.agentContext,
         agentGreeting: data.agentGreeting,
-        agentAvatarUrl: normalizeOptionalHttpUrl(data.agentAvatarUrl, {
-          label: 'Agent avatar URL',
-          kind: 'image',
-        }),
+        agentAvatarUrl,
         supportEmail: data.supportEmail,
       },
     });
 
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
-    // No successful write was observed; never serialize the thrown error.
-    return { ok: false, error: SETTINGS_UNCERTAIN };
+    if (!writing && error instanceof HttpUrlValidationError) return settingsRefusal('avatar_url');
+    const missing = error !== null && typeof error === 'object' && 'code' in error && error.code === 'P2025';
+    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', code: missing ? 'P2025' : 'ERR_DB_001' });
+    return !writing || missing ? settingsRefusal('not_saved') : { ok: false, error: SETTINGS_UNCERTAIN };
   }
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
   return { ok: true, data: null };

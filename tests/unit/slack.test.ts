@@ -121,9 +121,16 @@ describe('Slack webhook boundary', () => {
       sendSlackMessage({ webhookUrl: WEBHOOK, message })
     ).resolves.toEqual({
       success: false,
-      status: 400,
+      status: 400, code: 'provider_rejected',
       error: 'Slack rejected the message (400)',
     });
+  });
+
+  it.each([403, 404])('returns a stable refusal for revoked/deleted webhooks (%s) without retry', async status => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('SENTINEL_INTERNAL_ERROR', { status })); vi.stubGlobal('fetch', fetchMock);
+    const result = await sendSlackMessage({ webhookUrl: WEBHOOK, message: { eventName: 'Event', title: 'Test', body: 'Test' } });
+    expect(result).toEqual({ success: false, code: 'provider_rejected', status, error: `Slack rejected the message (${status})` });
+    expect(fetchMock).toHaveBeenCalledTimes(1); expect(JSON.stringify(result)).not.toContain('SENTINEL_INTERNAL_ERROR');
   });
 
   it('never serializes the saved webhook into the client settings DTO', () => {

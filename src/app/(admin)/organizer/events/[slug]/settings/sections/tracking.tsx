@@ -80,13 +80,12 @@ export default function TrackingSection({ event }: TrackingSectionProps) {
       return;
     }
     await run(
-      () =>
-        updateTracking(event.id, {
-          gaMeasurementId: ga.trim() || null,
-          metaPixelId: pixel.trim() || null,
-          linkedinPartnerId: li.trim() || null,
-          customHeadScripts: custom.trim() || null,
-        }),
+      () => updateTracking(event.id, {
+        gaMeasurementId: ga.trim() || null,
+        metaPixelId: pixel.trim() || null,
+        linkedinPartnerId: li.trim() || null,
+        customHeadScripts: custom.trim() || null,
+      }),
       {
         adapt: trackingResult,
         success: "Tracking configuration updated",

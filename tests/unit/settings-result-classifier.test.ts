@@ -5,11 +5,16 @@
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
-import { handleSettingsActionResult } from '@/app/(admin)/organizer/events/[slug]/settings/settings-mutation';
+import { act, renderHook } from '@testing-library/react';
+import { redirect, notFound } from 'next/navigation';
+import { captureClientError } from '@/lib/client-errors';
+import { handleSettingsActionResult, useSettingsMutation } from '@/app/(admin)/organizer/events/[slug]/settings/settings-mutation';
 import { SETTINGS_UNCERTAIN } from '@/app/(admin)/organizer/events/[slug]/settings/action-result';
 import { integrationErrors, integrationResult } from '@/app/(admin)/organizer/events/[slug]/settings/settings-adapters';
+import { NOTIFICATION_TRIGGERS } from '@/lib/settings-contract';
 import { getErrorDefinition } from '@/lib/errors';
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/client-errors', () => ({ captureClientError: vi.fn() }));
 const options = { success: 'Saved', safeErrors: ['safe message'] };
 beforeEach(() => vi.clearAllMocks());
 it.each([
@@ -53,25 +58,15 @@ it.each([
   expect(handleSettingsActionResult(result, options)).toBe(false);
   expect(toast.error).toHaveBeenCalledExactlyOnceWith(result.error); expect(toast.success).not.toHaveBeenCalled();
 });
-const integrationSafeMessages = {
-  Slack: [
-    'Invalid Slack configuration', 'Choose valid Slack notification triggers', 'Event not found',
-    'Enter a valid Slack Incoming Webhook URL before saving this integration',
-    'Slack not configured', 'Slack webhook URL is invalid', 'Stored Slack webhook could not be decrypted',
-    'Slack request timed out', 'Slack provider request failed',
-  ],
-  Discord: [
-    'Invalid Discord configuration', 'Choose valid Discord notification triggers', 'Event not found',
-    'Enter a valid Discord Incoming Webhook URL before saving this integration',
-    'Discord not configured', 'Discord webhook URL is invalid', 'Stored Discord webhook could not be decrypted',
-    'Discord request timed out', 'Discord provider request failed',
-  ],
-} as const;
+const integrationSafeMessages = Object.fromEntries(['Slack', 'Discord'].map(provider => [provider, [
+  `Invalid ${provider} configuration`, `Choose valid ${provider} notification triggers`, 'Event not found',
+  `Enter a valid ${provider} Incoming Webhook URL before saving this integration`, `${provider} not configured`,
+  `${provider} webhook URL is invalid`, `Stored ${provider} webhook could not be decrypted`, `${provider} request timed out`, `${provider} provider request failed`,
+]]));
 it.each(Object.entries(integrationSafeMessages).flatMap(([provider, messages]) =>
   messages.map(message => [provider, message] as const),
 ))('shows the exact fixed %s integration error %s', (provider, message) => {
-  const result = integrationResult({ success: false, error: message });
-  expect(handleSettingsActionResult(result, { success: 'Saved', safeErrors: integrationErrors(provider as 'Slack' | 'Discord') })).toBe(false);
+  expect(handleSettingsActionResult(integrationResult({ success: false, error: message }), { success: 'Saved', safeErrors: integrationErrors(provider as 'Slack' | 'Discord') })).toBe(false);
   expect(toast.error).toHaveBeenCalledExactlyOnceWith(message);
 });
 it.each([
@@ -80,7 +75,33 @@ it.each([
   ['Slack', 'Slack rejected the message (500)'], ['Discord', 'Discord rejected the message (429)'],
   ['Slack', 'database connection failed'], ['Discord', 'raw webhook provider response'],
 ] as const)('keeps near-miss or raw %s integration error uncertain: %s', (provider, message) => {
-  const result = integrationResult({ success: false, error: message });
-  expect(handleSettingsActionResult(result, { success: 'Saved', safeErrors: integrationErrors(provider) })).toBe(false);
+  expect(handleSettingsActionResult(integrationResult({ success: false, error: message }), { success: 'Saved', safeErrors: integrationErrors(provider) })).toBe(false);
   expect(toast.error).toHaveBeenCalledExactlyOnceWith(SETTINGS_UNCERTAIN);
+});
+
+it.each(['redirect', 'notFound', 'rejection', 'malformed'])('preserves control flow or captures one sanitized failure: %s', async kind => {
+  let failure: unknown = new Error('SENTINEL_INTERNAL_ERROR');
+  try { if (kind === 'redirect') redirect('/sign-in'); if (kind === 'notFound') notFound(); } catch (error) { failure = error; }
+  const { result } = renderHook(useSettingsMutation);
+  const action = vi.fn(async () => { if (kind !== 'malformed') throw failure; return { ok: true }; });
+  await act(async () => {
+    const run = result.current.run(action, options);
+    if (kind === 'redirect' || kind === 'notFound') await expect(run).rejects.toBe(failure);
+    else await expect(run).resolves.toBe(false);
+  });
+  const control = kind === 'redirect' || kind === 'notFound';
+  expect(action).toHaveBeenCalledTimes(1); expect(result.current.pending).toBe(false);
+  expect(toast.success).not.toHaveBeenCalled(); expect(toast.error).toHaveBeenCalledTimes(control ? 0 : 1);
+  expect(captureClientError).toHaveBeenCalledTimes(control ? 0 : 1);
+  if (!control) { expect(toast.error).toHaveBeenCalledWith(SETTINGS_UNCERTAIN); expect(captureClientError).toHaveBeenCalledWith({ code: 'ERR_CLI_002', source: 'settings-mutation', message: SETTINGS_UNCERTAIN }); }
+});
+it.each([403, 404])('recognizes a provider refusal by code despite prose drift: %s', status => {
+  expect(handleSettingsActionResult(integrationResult({ success: false, code: 'provider_rejected', status, error: 'SENTINEL_INTERNAL_ERROR' }, true), options)).toBe(false);
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith('The webhook provider rejected the test message. Check that the webhook still exists and allows messages.');
+  expect(captureClientError).not.toHaveBeenCalled();
+});
+it('rejects unknown integration codes and uses the shared trigger definition without server imports', () => {
+  expect(integrationResult({ success: false, code: 'unknown', error: 'Slack not configured' }, true)).toBeUndefined();
+  expect(integrationResult({ success: true, settings: { configured: true, enabled: true, triggers: NOTIFICATION_TRIGGERS } })).toEqual({ ok: true, data: { configured: true, enabled: true, triggers: NOTIFICATION_TRIGGERS } });
+  expect(integrationResult({ success: true, settings: { configured: true, enabled: true, triggers: ['unknown'] } })).toBeUndefined();
 });

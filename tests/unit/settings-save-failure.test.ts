@@ -5,7 +5,7 @@
  */
 import { createElement } from 'react';
 import { act, fireEvent } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen } from '../helpers/component-render';
 const mocks = vi.hoisted(() => ({
@@ -66,7 +66,8 @@ const cases = [
     current: () => expect(mocks.deleteEvent.mock.lastCall).toEqual([event.id]),
   },
 ];
-beforeEach(() => { Object.values(mocks).forEach(mock => mock.mockReset()); });
+afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => { vi.stubGlobal('location', { pathname: '/settings', assign: vi.fn() }); Object.values(mocks).forEach(mock => mock.mockReset()); });
 describe.each(cases)('$name confirmed save boundary', (testCase) => {
   it.each(['undefined', 'rejection', 'safe', 'malformed', 'unsafe', 'success'])(
     'classifies %s, preserves inputs and permits a later confirmed submission', async (kind) => {
@@ -79,17 +80,19 @@ describe.each(cases)('$name confirmed save boundary', (testCase) => {
       testCase.mount(); const value = testCase.name === 'danger-zone' ? event.name : 'Draft';
       change(testCase.field(), value); await testCase.submit(); await act(async () => {});
       expect(testCase.action).toHaveBeenCalledTimes(1); expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
-      expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1); expect(testCase.save().disabled).toBe(false);
+      const inline = kind === 'safe' && testCase.name === 'danger-zone';
+      expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' || inline ? 0 : 1); expect(testCase.save().disabled).toBe(false);
       expect(document.body.textContent).not.toContain('SENTINEL_INTERNAL_ERROR'); expect(JSON.stringify(mocks.error.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
-      expect(mocks.capture).not.toHaveBeenCalled();
+      expect(mocks.capture).toHaveBeenCalledTimes(kind === 'success' || (kind === 'safe' && testCase.name !== 'travel') ? 0 : 1);
       if (kind !== 'success') {
         expect(testCase.field().value).toBe(value);
-        expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? ('error' in testCase.safe ? testCase.safe.error : refusal) : UNCERTAIN);
+        if (inline) expect(screen.getByRole('alert').textContent).toBe(refusal);
+        else expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? ('error' in testCase.safe ? testCase.safe.error : refusal) : UNCERTAIN);
         expect(mocks.push).not.toHaveBeenCalled(); expect(mocks.refresh).not.toHaveBeenCalled();
         testCase.action.mockResolvedValueOnce(testCase.success); const next = testCase.name === 'danger-zone' ? event.name : 'Next draft';
         change(testCase.field(), next); await testCase.submit(); await act(async () => {}); testCase.current(next);
         expect(testCase.action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(1);
-        expect(mocks.error).toHaveBeenCalledTimes(1); expect(testCase.save().disabled).toBe(false);
+        expect(mocks.error).toHaveBeenCalledTimes(inline ? 0 : 1); expect(testCase.save().disabled).toBe(false);
       }
     },
   );

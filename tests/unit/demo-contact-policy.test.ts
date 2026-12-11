@@ -45,6 +45,9 @@ it('re-saves demo support settings using database provenance and refuses caller-
   expect(db.update).not.toHaveBeenCalled();
   db.permission.mockRejectedValue(new Error('denied'));
   db.findUnique.mockClear();
-  await expect(updateAiAgent(demo.id, settings)).resolves.toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
-  expect(db.findUnique).not.toHaveBeenCalled();
+  await expect(updateAiAgent(demo.id, settings)).resolves.toEqual({ ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' });
+  expect(db.findUnique).not.toHaveBeenCalled(); expect(db.update).not.toHaveBeenCalled();
+  db.permission.mockResolvedValue(undefined); db.update.mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
+  await expect(updateAiAgent(demo.id, { ...settings, supportEmail: null })).resolves.toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
+  expect(db.update).toHaveBeenCalledTimes(1);
 });

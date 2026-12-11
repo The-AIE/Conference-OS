@@ -18,9 +18,9 @@ export const sections = {
   'discord-integration': ['migrated', 'integrationResult; unchanged upsert and milestone transaction, then revalidation; test sends provider once without a transaction or retry', 'settings-save-failure'],
   'danger-zone': ['migrated', 'deleteResult; unchanged invoice provider effects BEFORE serializable delete; volunteer refusal can follow invoice cancellation; attachment cleanup/cache/revalidation AFTER commit; no automatic provider retry', 'settings-save-failure;danger-zone-secondary-confirm;delete-event-attachment-cleanup'],
   'branding': ['migrated', 'rowResult; one Event update then settings/public/brand revalidation; one confirmed toast including custom favicon notice', 'settings-form-results;url-save-actions'],
-  'cfp-config': ['migrated', 'rowResult; Event update, serializable track creation, or track delete; revalidation after write; create resets unchanged draft only', 'settings-form-results'],
-  'tickets': ['migrated', 'rowResult; single Event/TicketType write then cache invalidation/revalidation; create resets unchanged draft only', 'settings-form-results;event-ticket-config-action'],
-  'policies': ['migrated', 'rowResult; single Event/EventPolicy write then revalidation; create resets unchanged draft only', 'settings-form-results'],
+  'cfp-config': ['migrated', 'rowResult; Event update, serializable track creation, or track delete; revalidation after write; create fields disabled while pending; confirmed create resets and closes', 'settings-form-results'],
+  'tickets': ['migrated', 'rowResult; single Event/TicketType write then cache invalidation/revalidation; create fields disabled while pending; confirmed create resets and closes', 'settings-form-results;event-ticket-config-action'],
+  'policies': ['migrated', 'rowResult; single Event/EventPolicy write then revalidation; create fields disabled while pending; confirmed create resets and closes', 'settings-form-results'],
   'venue-and-rooms': ['migrated', 'rowResult; single Event update then revalidation; preserve selection and allow explicit resubmission', 'settings-form-results'],
   'tracking': ['migrated', 'trackingResult; validateCustomHeadScripts refusal before one Event update, then settings/public revalidation', 'settings-form-results'],
   'convince-your-boss': ['migrated', 'declaredSuccess; one justification upsert then settings/public revalidation; confirmed enabled controls preview', 'settings-form-results'],
@@ -53,35 +53,41 @@ const manual = [
   ['embeds.tsx', 'copySnippet → navigator.clipboard.writeText', 'local-only', 'clipboard does not persist event settings'],
   ['custom-domain.tsx', 'showChallenge → getCustomDomainChallenge', 'read-only', 'challenge lookup/signing does not save a domain'],
 ];
-function files(directory) {
-  return readdirSync(join(root, directory), { withFileTypes: true }).flatMap(entry => {
+function files(directory, rootDir) {
+  return readdirSync(join(rootDir, directory), { withFileTypes: true }).flatMap(entry => {
     const path = `${directory}/${entry.name}`;
-    return entry.isDirectory() ? files(path) : /\.(?:ts|tsx)$/.test(path) ? [path] : [];
+    return entry.isDirectory() ? files(path, rootDir) : /\.(?:ts|tsx)$/.test(path) ? [path] : [];
   }).sort();
 }
-function parse(path) { return ts.createSourceFile(path, readFileSync(join(root, path), 'utf8'), ts.ScriptTarget.Latest, true); }
+
 function visit(node, fn) { fn(node); ts.forEachChild(node, child => visit(child, fn)); }
 function location(source, node) { return `${source.fileName}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`; }
-function actionModule(path, specifier) {
-  const resolved = specifier.startsWith('@/') ? `src/${specifier.slice(2)}` : relative(root, resolve(root, path, '..', specifier));
+function actionModule(path, specifier, rootDir) {
+  const resolved = specifier.startsWith('@/') ? `src/${specifier.slice(2)}` : relative(rootDir, resolve(rootDir, path, '..', specifier));
   return resolved === `${settings}/actions` || resolved.startsWith(`${settings}/actions/`) || resolved === 'src/app/(admin)/organizer/reviews/actions';
 }
-export function inventory() {
+export function inventory(rootDir = root) {
+  const diagnostics = []; let parsedFiles = 0;
+  function parse(path, text = readFileSync(join(rootDir, path), 'utf8')) { parsedFiles++; return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true); }
   const actions = new Map();
-  for (const path of files(`${settings}/actions`)) {
+  for (const path of files(`${settings}/actions`, rootDir)) {
     const source = parse(path);
     for (const node of source.statements) if (ts.isFunctionDeclaration(node) && node.name && node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
       actions.set(node.name.text, { action: node.name.text, definition: location(source, node), callers: [], dispositions: new Set() });
     }
   }
   const handlers = [];
-  for (const path of [...files('src'), ...files('tests')]) {
-    const source = parse(path), imported = new Map();
-    for (const node of source.statements) if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && actionModule(path, node.moduleSpecifier.text)) {
+  for (const path of [...files('src', rootDir), ...files('tests', rootDir)]) {
+    const section = path.startsWith(`${settings}/sections/`) ? path.split('/').at(-1).replace('.tsx', '') : null;
+    const classification = section ? sections[section] : null;
+    if (section && !classification) diagnostics.push(`Unmapped settings section: ${section}; classify its handlers.`);
+    const text = readFileSync(join(rootDir, path), 'utf8');
+    if (!/(?:from\s*|import\s*\()['"][^'"]*actions(?:\/[^'"]*)?['"]/.test(text)) continue;
+    const source = parse(path, text), imported = new Map();
+    for (const node of source.statements) if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && actionModule(path, node.moduleSpecifier.text, rootDir)) {
       const bindings = node.importClause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) imported.set(item.name.text, (item.propertyName ?? item.name).text);
     }
-    const section = path.startsWith(`${settings}/sections/`) ? path.split('/').at(-1).replace('.tsx', '') : null;
     for (const [local, action] of imported) actions.get(action)?.callers.push({ file: path, local, kind: section ? 'section' : path.startsWith('tests/') ? 'unit/integration-test import' : 'production import' });
     if (!section) continue;
     const declarations = new Map();
@@ -102,21 +108,16 @@ export function inventory() {
     }
     for (const [name, node] of declarations) if (/^(handle|save|commit|persist|move|toggle|reset|copy|request|confirm|dismiss|add|remove|update|show|verify|clear)/.test(name)) {
       const targets = calls(name);
-      const disposition = name === 'copySnippet' ? 'local-only' : name === 'showChallenge' ? 'read-only' : targets.length ? sections[section][0] : 'local-only';
+      const disposition = name === 'copySnippet' ? 'local-only' : name === 'showChallenge' ? 'read-only' : targets.length ? (classification?.[0] ?? 'unclassified') : 'local-only';
       for (const target of targets) actions.get(target)?.dispositions.add(disposition);
-      handlers.push({ section, handler: name, location: location(source, node), actions: targets, disposition, handling: disposition === 'migrated' ? 'strict classifier via settings-mutation.run; native adapters in settings-adapters.ts' : sections[section][1] });
+      handlers.push({ section, handler: name, location: location(source, node), actions: targets, disposition, handling: disposition === 'migrated' ? 'strict classifier via settings-mutation.run; native adapters in settings-adapters.ts' : (classification?.[1] ?? 'Unmapped section; classification needed') });
     }
   }
   return {
     scope: 'Diagnostic unit-1 inventory; no enforcement, exemptions, AC1 equality or AC5 claim. Named import/local-call edges only. Dynamic/namespace imports, callback props and source/text references require unit-2 classification.',
     sections, handlers, manual, manualCount: manual.length,
-    actions: [...actions.values()].map(action => ({ ...action, dispositions: action.action === 'updateAiAgent' ? ['changed-directly'] : [...action.dispositions].sort().length ? [...action.dispositions].sort().map(value => value === 'migrated' ? 'adapted behind unchanged public contract' : value) : [unusedActions[action.action] ?? 'delegated: no named section caller; retain public contract'] })),
-    affectedFiles: [
-      ...Object.keys(sections).filter(name => sections[name][0] === 'migrated').map(name => `${settings}/sections/${name}.tsx`),
-      ...['action-result.ts', 'settings-adapters.ts', 'settings-mutation.ts', 'actions/integrations.ts'].map(name => `${settings}/${name}`),
-      ...['settings-save-failure', 'settings-form-results', 'settings-result-classifier', 'url-save-actions', 'demo-contact-policy', 'danger-zone-secondary-confirm', 'settings-native-contracts'].map(name => `tests/unit/${name}.test.ts`),
-      'tests/integration/release-fixture-independence.test.ts', 'scripts/settings-save-inventory.mjs', 'scripts/settings-save-inventory.test.mjs', 'docs/user/organizer.md', 'docs/evidence/145/settings-desktop.png', 'docs/evidence/145/settings-mobile.png',
-    ].sort(),
+    actions: [...actions.values()].map(action => ({ ...action, dispositions: ['updateAiAgent', 'updateEventTicketConfig', 'updateEventJustificationConfig'].includes(action.action) ? ['changed-directly'] : [...action.dispositions].sort().length ? [...action.dispositions].sort().map(value => value === 'migrated' ? 'adapted behind unchanged public contract' : value) : [unusedActions[action.action] ?? 'delegated: no named section caller; retain public contract'] })),
+    diagnostics, parsedFiles,
   };
 }
 if (isMainModule(import.meta.url)) process.stdout.write(`${JSON.stringify(inventory(), null, 2)}\n`);

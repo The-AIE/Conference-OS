@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { useSettingsMutation } from "../settings-mutation";
 import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -52,50 +52,41 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
     displayOrder: event.customPolicies.length + 1,
   });
 
-  const unchanged = useSettingsSnapshot(customPolicyForm);
-
   const handleSaveBuiltInPolicies = async () => {
     await run(
-      () =>
-        updatePolicies(event.id, {
-          termsOfService: builtInContent.termsOfService || null,
-          codeOfConduct: builtInContent.codeOfConduct || null,
-          refundPolicy: builtInContent.refundPolicy || null,
-          privacyPolicy: builtInContent.privacyPolicy || null,
-          photoPolicy: builtInContent.photoPolicy || null,
-          accessibilityPolicy: builtInContent.accessibilityPolicy || null,
-        }),
+      () => updatePolicies(event.id, {
+        termsOfService: builtInContent.termsOfService || null,
+        codeOfConduct: builtInContent.codeOfConduct || null,
+        refundPolicy: builtInContent.refundPolicy || null,
+        privacyPolicy: builtInContent.privacyPolicy || null,
+        photoPolicy: builtInContent.photoPolicy || null,
+        accessibilityPolicy: builtInContent.accessibilityPolicy || null,
+      }),
       { adapt: rowResult, success: "Policies updated successfully" },
     );
   };
 
   const handleCreateCustomPolicy = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    await run(
-      () =>
-        createCustomPolicy(event.id, {
-          title: customPolicyForm.title,
-          body: customPolicyForm.body,
-          isPublished: customPolicyForm.isPublished,
-          displayOrder: customPolicyForm.displayOrder,
-        }),
-      {
-        adapt: rowResult,
-        success: "Custom policy created",
-        onSuccess: () => {
-          if (unchanged()) {
-            setCustomPolicyForm({
-              title: "",
-              body: "",
-              isPublished: false,
-              displayOrder: event.customPolicies.length + 2,
-            });
-            setShowCreateCustomPolicy(false);
-          }
-          router.refresh();
-        },
-      },
+    const confirmed = await run(
+      () => createCustomPolicy(event.id, {
+        title: customPolicyForm.title,
+        body: customPolicyForm.body,
+        isPublished: customPolicyForm.isPublished,
+        displayOrder: customPolicyForm.displayOrder,
+      }),
+      { adapt: rowResult, success: "Custom policy created" },
     );
+    if (confirmed) {
+      setCustomPolicyForm({
+        title: '',
+        body: '',
+        isPublished: false,
+        displayOrder: event.customPolicies.length + 2,
+      });
+      setShowCreateCustomPolicy(false);
+      router.refresh();
+    }
   };
 
   const handleDeleteCustomPolicy = async (id: string) => {
@@ -172,6 +163,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
               onSubmit={handleCreateCustomPolicy}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
+              <fieldset disabled={isLoading} className="contents">
               <div>
                 <label className="block text-xs font-medium text-gray-300 mb-1">
                   Policy Title
@@ -261,6 +253,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                   Cancel
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
 

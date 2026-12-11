@@ -356,8 +356,10 @@ test("dynamic template-expression titles fail closed when introduced or transfor
     metadata: metadata("- Test-integrity: intentional #695"),
   });
   assert.equal(accepted.passed, true);
-  const providerDefinitions = parseTestSource(readFileSync(new URL("../tests/unit/settings-save-failure.test.ts", import.meta.url), "utf8"), "tests/unit/settings-save-failure.test.ts").definitions.slice(-4);
-  assert.deepEqual(providerDefinitions.map(({ title }) => title), ["$name provider integration", "applies the full confirmed settings and clears the webhook when the submitted draft is unchanged", "applies confirmed metadata and clears only the submitted webhook while preserving an in-flight trigger edit", "test connection %s sends once and releases both controls"]);
+  const fixture = 'describe.each([{ name: "provider" }])("$name integration", () => { it.each([true, false])("result %s", () => { expect(true).toBe(true); }); });';
+  const enumerable = parseTestSource(fixture, "tests/unit/inline.test.ts");
+  assert.deepEqual(enumerable.definitions.map(({ title }) => title), ["$name integration", "result %s"]);
+  assert.equal(enumerable.unsupportedDefinitions.length, 0);
 });
 
 test("computed global test registration is unsupported and fails closed", () => {

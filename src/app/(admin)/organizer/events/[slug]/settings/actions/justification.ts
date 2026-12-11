@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { settingsRefusal } from "@/lib/settings-contract";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
@@ -47,17 +48,16 @@ export async function updateEventJustificationConfig(
   // Normalize through the same pure parser the renderer uses, so what an
   // organizer saves is exactly what the letter will show.
   const valueBullets = parseValueBullets(data.valueBullets);
-  if (valueBullets.length > MAX_VALUE_BULLETS) {
-    throw new Error(`At most ${MAX_VALUE_BULLETS} value bullets.`);
+  if (Array.isArray(data.valueBullets) && data.valueBullets.filter(value => typeof value === 'string' && value.trim()).length > MAX_VALUE_BULLETS) {
+    return settingsRefusal('bullets');
   }
+
+  if ([data.roiHourlyRate, data.roiHoursSavedPerWeek].some(value => value != null && Number.isFinite(value) && Math.round(value) > 100_000)) return settingsRefusal('roi');
 
   const positiveIntOrNull = (value: number | null) => {
     if (value == null || !Number.isFinite(value)) return null;
     const rounded = Math.round(value);
     if (rounded <= 0) return null;
-    if (rounded > 100_000) {
-      throw new Error('ROI values must be realistic (100,000 or less).');
-    }
     return rounded;
   };
 

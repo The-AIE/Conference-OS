@@ -40,15 +40,14 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
       return;
     }
     await run(
-      () =>
-        updateAiAgent(event.id, {
-          agentEnabled,
-          agentName,
-          agentContext: agentContext || null,
-          agentGreeting: agentGreeting || null,
-          agentAvatarUrl: agentAvatarUrl || null,
-          supportEmail: supportEmail || null,
-        }),
+      () => updateAiAgent(event.id, {
+        agentEnabled,
+        agentName,
+        agentContext: agentContext || null,
+        agentGreeting: agentGreeting || null,
+        agentAvatarUrl: agentAvatarUrl || null,
+        supportEmail: supportEmail || null,
+      }),
       {
         success: "AI agent configuration updated",
         safeErrors: [AI_PLACEHOLDER_ERROR],

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { useSettingsMutation } from "../settings-mutation";
 import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -71,66 +71,57 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     saleEndsAt: '',
   });
 
-  const unchanged = useSettingsSnapshot(createForm);
-
   const handleSaveConfig = async () => {
     await run(
-      () =>
-        updateEventTicketConfig(event.id, {
-          totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
-          ticketSaleOpen,
-          externalTicketUrl: externalTicketUrl.trim() || null,
-          ticketTransfersEnabled,
-        }),
+      () => updateEventTicketConfig(event.id, {
+        totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
+        ticketSaleOpen,
+        externalTicketUrl: externalTicketUrl.trim() || null,
+        ticketTransfersEnabled,
+      }),
       { adapt: rowResult, success: "Ticket configuration updated" },
     );
   };
 
   const handleCreateTicket = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    await run(
-      () =>
-        createTicketType(event.id, {
-          name: createForm.name,
-          description: createForm.description || null,
-          // TicketType.price is stored in cents; the form captures dollars.
-          price: dollarsToCents(createForm.price),
-          quantity: createForm.quantity,
-          isScholarship: createForm.isScholarship,
-          isComped: createForm.isComped,
-          isVirtual: createForm.isVirtual,
-          roleKind: createForm.roleKind,
-          saleStartsAt: createForm.saleStartsAt
-            ? new Date(createForm.saleStartsAt)
-            : null,
-          saleEndsAt: createForm.saleEndsAt
-            ? new Date(createForm.saleEndsAt)
-            : null,
-          espTagId: null,
-        }),
-      {
-        adapt: rowResult,
-        success: "Ticket type created",
-        onSuccess: () => {
-          if (unchanged()) {
-            setCreateForm({
-              name: "",
-              description: "",
-              price: 0,
-              quantity: 100,
-              isScholarship: false,
-              isComped: false,
-              isVirtual: false,
-              roleKind: "ATTENDEE",
-              saleStartsAt: "",
-              saleEndsAt: "",
-            });
-            setShowCreateForm(false);
-          }
-          router.refresh();
-        },
-      },
+    const confirmed = await run(
+      () => createTicketType(event.id, {
+        name: createForm.name,
+        description: createForm.description || null,
+        // TicketType.price is stored in cents; the form captures dollars.
+        price: dollarsToCents(createForm.price),
+        quantity: createForm.quantity,
+        isScholarship: createForm.isScholarship,
+        isComped: createForm.isComped,
+        isVirtual: createForm.isVirtual,
+        roleKind: createForm.roleKind,
+        saleStartsAt: createForm.saleStartsAt
+          ? new Date(createForm.saleStartsAt)
+          : null,
+        saleEndsAt: createForm.saleEndsAt
+          ? new Date(createForm.saleEndsAt)
+          : null,
+        espTagId: null,
+      }),
+      { adapt: rowResult, success: "Ticket type created" },
     );
+    if (confirmed) {
+      setCreateForm({
+        name: '',
+        description: '',
+        price: 0,
+        quantity: 100,
+        isScholarship: false,
+        isComped: false,
+        isVirtual: false,
+        roleKind: 'ATTENDEE',
+        saleStartsAt: '',
+        saleEndsAt: '',
+      });
+      setShowCreateForm(false);
+      router.refresh();
+    }
   };
 
   const handleDeleteTicket = async (id: string) => {
@@ -320,6 +311,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
               onSubmit={handleCreateTicket}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
+              <fieldset disabled={isLoading} className="contents">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label
@@ -568,6 +560,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                   Cancel
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
 

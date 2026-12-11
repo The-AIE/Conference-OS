@@ -5,13 +5,9 @@
 
 import 'server-only';
 
-export const SLACK_TRIGGERS = [
-  'ANNOUNCEMENT',
-  'NEW_REGISTRATION',
-  'CFP_SUBMISSION',
-  'TICKET_MILESTONE',
-  'PRODUCTION_TASK',
-] as const;
+import { NOTIFICATION_TRIGGERS as SLACK_TRIGGERS, integrationMessages } from "@/lib/settings-contract";
+export { SLACK_TRIGGERS };
+const messages = integrationMessages('Slack');
 
 export type SlackTriggerName = (typeof SLACK_TRIGGERS)[number];
 
@@ -47,6 +43,7 @@ export interface SendSlackResult {
   skipped?: boolean;
   error?: string;
   status?: number;
+  code?: 'provider_rejected';
 }
 
 const ALLOWED_SLACK_HOSTS = new Set([
@@ -149,12 +146,12 @@ export async function sendSlackMessage({
   message: SlackMessageInput;
 }): Promise<SendSlackResult> {
   if (!webhookUrl?.trim()) {
-    return { success: false, skipped: true, error: 'Slack not configured' };
+    return { success: false, skipped: true, error: messages.unconfigured };
   }
 
   const normalizedUrl = normalizeSlackWebhookUrl(webhookUrl);
   if (!normalizedUrl) {
-    return { success: false, error: 'Slack webhook URL is invalid' };
+    return { success: false, error: messages.invalidUrl };
   }
 
   try {
@@ -170,6 +167,7 @@ export async function sendSlackMessage({
       return {
         success: false,
         status: response.status,
+        code: 'provider_rejected',
         error: `Slack rejected the message (${response.status})`,
       };
     }
@@ -180,8 +178,8 @@ export async function sendSlackMessage({
       success: false,
       error:
         error instanceof Error && error.name === 'TimeoutError'
-          ? 'Slack request timed out'
-          : 'Slack provider request failed',
+          ? messages.timeout
+          : messages.failed,
     };
   }
 }

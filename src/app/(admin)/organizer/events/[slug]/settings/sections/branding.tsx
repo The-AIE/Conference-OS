@@ -166,16 +166,15 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
     }
 
     await run(
-      () =>
-        updateBranding(event.id, {
-          logoUrl: logoToSave,
-          themePrimaryColor: primary || null,
-          themeAccentColor: accent || null,
-          themeDarkBg: darkBg || null,
-          themeFont: font === "geist" ? null : font,
-          themeButtonStyle: buttonStyle === "pill" ? null : buttonStyle,
-          visualTemplate,
-        }),
+      () => updateBranding(event.id, {
+        logoUrl: logoToSave,
+        themePrimaryColor: primary || null,
+        themeAccentColor: accent || null,
+        themeDarkBg: darkBg || null,
+        themeFont: font === "geist" ? null : font,
+        themeButtonStyle: buttonStyle === "pill" ? null : buttonStyle,
+        visualTemplate,
+      }),
       { adapt: rowResult, success: successMessage },
     );
   };

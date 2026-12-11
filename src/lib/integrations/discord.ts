@@ -14,13 +14,9 @@ import 'server-only';
  * is required for the app to boot.
  */
 
-export const DISCORD_TRIGGERS = [
-  'ANNOUNCEMENT',
-  'NEW_REGISTRATION',
-  'CFP_SUBMISSION',
-  'TICKET_MILESTONE',
-  'PRODUCTION_TASK',
-] as const;
+import { NOTIFICATION_TRIGGERS as DISCORD_TRIGGERS, integrationMessages } from "@/lib/settings-contract";
+export { DISCORD_TRIGGERS };
+const messages = integrationMessages('Discord');
 
 export type DiscordTriggerName = (typeof DISCORD_TRIGGERS)[number];
 
@@ -51,6 +47,7 @@ export interface SendDiscordResult {
   skipped?: boolean;
   error?: string;
   status?: number;
+  code?: 'provider_rejected';
 }
 
 const ALLOWED_DISCORD_HOSTS = new Set([
@@ -153,12 +150,12 @@ export async function sendDiscordMessage({
   message: DiscordMessageInput;
 }): Promise<SendDiscordResult> {
   if (!webhookUrl?.trim()) {
-    return { success: false, skipped: true, error: 'Discord not configured' };
+    return { success: false, skipped: true, error: messages.unconfigured };
   }
 
   const normalizedUrl = normalizeDiscordWebhookUrl(webhookUrl);
   if (!normalizedUrl) {
-    return { success: false, error: 'Discord webhook URL is invalid' };
+    return { success: false, error: messages.invalidUrl };
   }
 
   try {
@@ -174,6 +171,7 @@ export async function sendDiscordMessage({
       return {
         success: false,
         status: response.status,
+        code: 'provider_rejected',
         error: `Discord rejected the message (${response.status})`,
       };
     }
@@ -184,8 +182,8 @@ export async function sendDiscordMessage({
       success: false,
       error:
         error instanceof Error && error.name === 'TimeoutError'
-          ? 'Discord request timed out'
-          : 'Discord provider request failed',
+          ? messages.timeout
+          : messages.failed,
     };
   }
 }
