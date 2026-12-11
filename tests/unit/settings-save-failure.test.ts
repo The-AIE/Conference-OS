@@ -119,11 +119,9 @@ describe.each(cases)('$name confirmed save boundary', (testCase) => {
     expect(mocks.success).toHaveBeenCalledTimes(succeeded ? 2 : 1); expect(mocks.error).toHaveBeenCalledTimes(succeeded ? 0 : 1);
   });
 });
-for (const [name, Component, testAction, saveAction] of [
-  ['Slack', Slack, mocks.testSlackIntegration, mocks.updateSlackIntegration],
-  ['Discord', Discord, mocks.testDiscordIntegration, mocks.updateDiscordIntegration],
-] as const) {
-  it(`${name} applies the full confirmed settings and clears the webhook when the submitted draft is unchanged`, async () => {
+describe.each([{ name: 'Slack', Component: Slack, testAction: mocks.testSlackIntegration, saveAction: mocks.updateSlackIntegration }, { name: 'Discord', Component: Discord, testAction: mocks.testDiscordIntegration, saveAction: mocks.updateDiscordIntegration }])(
+  '$name provider integration', ({ name, Component, testAction, saveAction }) => {
+  it('applies the full confirmed settings and clears the webhook when the submitted draft is unchanged', async () => {
     saveAction.mockResolvedValueOnce({ success: true, settings: { configured: true, enabled: true, triggers: ['ANNOUNCEMENT'] } });
     render(createElement(Component, { eventId: event.id, initialSettings: { configured: false, enabled: false, triggers: [] } }));
     change(input('Incoming Webhook URL'), 'Submitted webhook'); await act(async () => { fireEvent.click(button(`Save ${name} settings`)); });
@@ -131,7 +129,7 @@ for (const [name, Component, testAction, saveAction] of [
     expect((screen.getByRole('checkbox', { name: new RegExp(`Enable ${name} notifications`) }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole('checkbox', { name: /Organizer announcements/ }) as HTMLInputElement).checked).toBe(true); expect(button('Send test message').disabled).toBe(false);
   });
-  it(`${name} applies confirmed metadata and clears only the submitted webhook while preserving an in-flight trigger edit`, async () => {
+  it('applies confirmed metadata and clears only the submitted webhook while preserving an in-flight trigger edit', async () => {
     let settle!: (value: unknown) => void;
     saveAction.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
     render(createElement(Component, { eventId: event.id, initialSettings: { configured: false, enabled: true, triggers: [] } }));
@@ -141,7 +139,7 @@ for (const [name, Component, testAction, saveAction] of [
     expect(input('Incoming Webhook URL').value).toBe('');
     expect((screen.getByRole('checkbox', { name: /Organizer announcements/ }) as HTMLInputElement).checked).toBe(true); expect(button('Send test message').disabled).toBe(false);
   });
-  it.each(['undefined', 'rejection', 'safe', 'malformed', 'success'])(`${name} test connection %s sends once and releases both controls`, async kind => {
+  it.each(['undefined', 'rejection', 'safe', 'malformed', 'success'])('test connection %s sends once and releases both controls', async kind => {
     let settle!: (value: unknown) => void;
     let reject!: (error: Error) => void;
     testAction.mockImplementationOnce(() => new Promise((resolve, fail) => { settle = resolve; reject = fail; }));
@@ -164,4 +162,4 @@ for (const [name, Component, testAction, saveAction] of [
     expect(testAction).toHaveBeenCalledTimes(2); expect(saveAction).not.toHaveBeenCalled();
     expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 2 : 1);
   });
-}
+});
