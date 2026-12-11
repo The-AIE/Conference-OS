@@ -102,7 +102,7 @@ export async function updateTrack(
     if (patch.name === existing.name && Object.keys(patch).length === 1) {
       return { row, slug: event.slug, changed: false };
     }
-    if (patch.name !== undefined) {
+    if (patch.name !== undefined && patch.name !== existing.name) {
       const normalizedName = normalizeTrackName(patch.name);
       const tracks = await tx.track.findMany({ where: { eventId: trackEventId }, select: { id: true, name: true } });
       if (tracks.some(track => track.id !== trackId && normalizeTrackName(track.name) === normalizedName)) {

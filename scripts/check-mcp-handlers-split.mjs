@@ -59,7 +59,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   ["UPDATE_TRACK_KEYS", { before: "936b127f672ccdf7957b11a4a1b4d0737003a7d0da88c16addcbb57e0dc5e3f3", after: "08b8f9a89acba4e1c9ea333fe231a373b69dcd1e6ebd04c8b883852211e55a2b" }],
   ["TrackPatch", { before: "ab497f7e0eed24cbd3496365c3ed742be1deade943803a689732e075e236f5f6", after: "a655728f2b68d0d96147bc91a013f0ab4c55c975dc85354a7288f32b14c1fca5" }],
   ["readTrackPatch", { before: "42ed7b382875f990bddf476dea482581a54844e902aebd5bbf1b8abae0f1f499", after: "5a095697ac1344b07b2cc0a82ef2f90dae83967818eb53edee392217532b9e33" }],
-  ["updateTrack", { before: "af0700f1b93ca84065908034c01c31997b28e2ac918c3360d13a09d94636e4ef", after: "63423d5954d3d1aaf68ad00f150c2e6727e6c2b566d7836548990a9a3ccaa359" }],
+  ["updateTrack", { before: "af0700f1b93ca84065908034c01c31997b28e2ac918c3360d13a09d94636e4ef", after: "4a6c2819c61c0e5dc4a81e41c7552274efdfbc3d150130eb6cbe95bddc6f32e4" }],
 ]);
 
 const TRACKS_PATH = `${MODULE_DIR}/tracks.ts`;
