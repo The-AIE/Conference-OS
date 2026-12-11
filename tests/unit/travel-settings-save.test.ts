@@ -111,6 +111,48 @@ describe('organizer Travel settings — save path (#9)', () => {
     });
   });
 
+  it.each([
+    ['schemeless domain', 'rooms.example/book'],
+    ['whitespace-only optional link', '   '],
+  ])('submits a %s for authoritative shared normalization', async (_case, bookingUrl) => {
+    render(
+      createElement(TravelSection, {
+        event: EVENT,
+        pageConfig: null,
+        venue: null,
+        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
+    fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: bookingUrl } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' }));
+
+    await vi.waitFor(() => expect(updateEventTravelContentMock).toHaveBeenCalledTimes(1));
+    expect(updateEventTravelContentMock.mock.calls[0][1].hotels[0]).toMatchObject({ bookingUrl });
+    expect(toastErrorMock).not.toHaveBeenCalled();
+    expect(toastSuccessMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an unsafe booking-link scheme without calling the action', async () => {
+    render(
+      createElement(TravelSection, {
+        event: EVENT,
+        pageConfig: null,
+        venue: null,
+        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
+      })
+    );
+    fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
+    fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: 'javascript:alert(1)' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save travel settings' }));
+
+    await vi.waitFor(() => expect(toastErrorMock).toHaveBeenCalledTimes(1));
+    expect(updateEventTravelContentMock).not.toHaveBeenCalled();
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+
   it('refuses to save a hotel row with a blank name (client-side validation)', async () => {
     render(
       createElement(TravelSection, {

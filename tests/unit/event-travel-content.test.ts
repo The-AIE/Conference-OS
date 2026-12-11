@@ -74,6 +74,18 @@ describe('sanitizeHotelBlock', () => {
     expect(hotel?.bookingUrl).toBeNull();
   });
 
+  it.each([
+    ['schemeless domain', 'hotel.example/book', 'https://hotel.example/book'],
+    ['whitespace-only optional link', '   ', null],
+    ['unsafe scheme', 'javascript:alert(1)', null],
+  ])('normalizes a %s without broadening safe booking-link schemes', (_case, bookingUrl, expected) => {
+    expect(sanitizeHotelBlock({ name: 'Overflow Inn', bookingUrl })?.bookingUrl).toBe(expected);
+  });
+
+  it.each(['2026-02-30', 'next Tuesday'])('clears invalid optional deadline %s', bookingDeadline => {
+    expect(sanitizeHotelBlock({ name: 'Overflow Inn', bookingDeadline })?.bookingDeadline).toBeNull();
+  });
+
   it('generates a stable id when none is supplied', () => {
     const hotel = sanitizeHotelBlock({ name: 'No Id Inn' });
     expect(hotel?.id).toBeTruthy();

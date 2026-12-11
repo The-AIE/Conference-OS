@@ -87,6 +87,7 @@ import {
   EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE,
   EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE,
 } from "../../src/lib/event-page-config-write";
+import { travelResult } from "../../src/app/(admin)/organizer/events/[slug]/settings/settings-adapters";
 
 const EVENT_ID = "event-1";
 const T0 = new Date("2026-09-01T12:00:00.000Z");
@@ -544,6 +545,56 @@ describe("update_event_travel_content (#1956)", () => {
       (mocks.configUpsert.mock.calls[0][0].update.travelContent as WrittenTravel)
         .transitInfo
     ).toBe("Replaced wholesale");
+  });
+
+  it("organizer save normalizes optional hotel fields without discarding other hotels or transit", async () => {
+    const result = await adminUpdateEventTravelContent(EVENT_ID, {
+      hotels: [
+        {
+          id: "bare",
+          name: "  Bare Domain Hotel  ",
+          bookingUrl: "rooms.example/book",
+          bookingDeadline: "2026-02-30",
+        },
+        {
+          id: "blank",
+          name: "Blank Link Hotel",
+          bookingUrl: "   ",
+          bookingDeadline: "2027-01-20",
+        },
+      ],
+      transitInfo: "  Take the airport train.  ",
+    });
+
+    expect(mocks.configUpsert).toHaveBeenCalledTimes(1);
+    expect(mocks.configUpdateMany).not.toHaveBeenCalled();
+    const persisted = mocks.configUpsert.mock.calls[0][0].update.travelContent;
+    expect(persisted).toEqual({
+      hotels: [
+        {
+          id: "bare",
+          name: "Bare Domain Hotel",
+          rate: null,
+          bookingDeadline: null,
+          bookingUrl: "https://rooms.example/book",
+          address: null,
+          notes: null,
+        },
+        {
+          id: "blank",
+          name: "Blank Link Hotel",
+          rate: null,
+          bookingDeadline: "2027-01-20",
+          bookingUrl: null,
+          address: null,
+          notes: null,
+        },
+      ],
+      transitInfo: "Take the airport train.",
+    });
+    expect(result).toEqual({ travelContent: persisted, updatedAt: T1 });
+    expect(travelResult(result)).toEqual({ ok: true, data: null });
+    expect(mocks.revalidatePath).toHaveBeenCalledTimes(2);
   });
 
   it("rejects when neither field is provided, without writing", async () => {
