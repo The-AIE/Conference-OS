@@ -73,4 +73,4 @@ it('rejects unknown integration codes and uses the shared trigger definition wit
 it.each(['branding', 'travel'] as const)('captures sanitized caught error context once for %s', async section => {
   const { result } = renderHook(() => useSettingsMutation(section));
   await act(async () => { await result.current.run(async () => { throw Object.assign(new TypeError(S), { code: 'P2025', url: S }); }, options); });
-  expect(capture).toHaveBeenCalledExactlyOnceWith({ code: 'ERR_CLI_002', source: `settings:${section}:save`, message: U, context: { kind: 'TypeError', code: 'P2025' } }); expect(JSON.stringify(vi.mocked(capture).mock.calls)).not.toContain(S); oneError(U); });
+  expect(capture).toHaveBeenCalledExactlyOnceWith({ code: 'ERR_CLI_002', source: `settings:${section}:save`, message: U, context: { kind: 'TypeError', errorCode: 'P2025' } }); expect(JSON.stringify(vi.mocked(capture).mock.calls)).not.toContain(S); oneError(U); });

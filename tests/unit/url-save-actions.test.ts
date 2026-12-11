@@ -157,11 +157,20 @@ describe('URL save action boundaries', () => {
     expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true);
     expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
   });
-  it.each(['authorization', 'database'])('returns a safe AI failure before commit on %s failure', async stage => {
-    (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
+  it.each([
+    ['authorization', 'ERR_AUTH_002'],
+    ['database', 'P1001'],
+  ] as const)('returns a safe AI failure before commit on %s failure', async (stage, errorCode) => {
+    const failure = Object.assign(new Error('SENTINEL_INTERNAL_ERROR provider database HTTP 503'), {
+      code: errorCode,
+      response: 'RAW_PROVIDER_RESPONSE',
+      subject: 'SUBJECT_DATA_SENTINEL',
+    });
+    (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(failure);
     const result = await updateAiAgent('event-1', aiSettings);
     expect(result).toEqual(stage === 'authorization' ? { ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' } : { ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
-    expect(mocks.log).toHaveBeenCalledTimes(1); expect(mocks.log.mock.calls[0][2]).toEqual({ stage: stage === 'authorization' ? 'prepare' : 'write', code: stage === 'authorization' ? 'settings_prepare_failed' : 'ERR_DB_001', kind: 'Error' }); expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
+    expect(mocks.log).toHaveBeenCalledTimes(1); expect(mocks.log.mock.calls[0][2]).toEqual({ stage: stage === 'authorization' ? 'prepare' : 'write', outcome: stage === 'authorization' ? 'settings_prepare_failed' : 'ERR_DB_001', kind: 'Error', errorCode });
+    expect(JSON.stringify(mocks.log.mock.calls)).not.toMatch(/SENTINEL_INTERNAL_ERROR|provider|database|HTTP|503|RAW_PROVIDER_RESPONSE|SUBJECT_DATA_SENTINEL/);
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
     expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
   });
