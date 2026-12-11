@@ -240,7 +240,7 @@ of writes, not only that a helper was called. Do not weaken existing tests.
 | R2 | CLERK context with absent/empty `clerkUserId`; HUMAN audit fallback still equals keyId; spoofed top-level/nested actor/creator/author | Human-requiring mutations reject before persistence/notifications; audit mapping tests stay unchanged; real H/U succeeds with exact subject. |
 | R3 | Assignee is key ID, guessed subject, unknown ID, inactive member, member of another event, or invited member with null userId | Same UI error `Assignee is not an active team member`, no writes/activity/tool audit/notifications; same-event active V succeeds; null is unassigned. |
 | R4 | Update attempts creator/author rewrite, or note add rewrites parent task; move/reschedule/reanchor/supersession accidentally overwrite creator/assignee | Unknown patch fields rejected; sibling actions preserve original human fields including nulls; note create leaves parent attribution untouched. |
-| R5 | Omitted patch fields parsed as defaults; explicit null on title/status/priority/tags; equal normalized values | Merge supplied allowed fields with stored values before form parser; omitted assignee preserved; explicit null clears only nullable fields; reject non-nullable null. Equal normalized patch returns `changed: false` and no mutation/activity/notification/tool audit. |
+| R5 | Omitted patch fields parsed as defaults; title-only patch against non-null stored `startAt`/`dueAt`; explicit date override; explicit null on title/status/priority/tags; equal normalized values | Merge supplied allowed fields with stored values before `parseTaskInput`, converting only preserved stored task `Date` values to ISO strings; an explicitly supplied date string or null wins unchanged. Title-only patch succeeds and preserves both stored date instants; explicit date overrides win. Omitted assignee preserved; explicit null clears only nullable fields; reject non-nullable null. Equal normalized patch returns `changed: false` and no mutation/activity/notification/tool audit. |
 | R6 | Milestone create/update invents any Clerk column or persists tool actor in unrelated field | Exact allowed data shape has no human column; creator/author/assignee patch keys rejected; existing UI auth unchanged. |
 | R7 | Milestone status omitted resets OPEN, due date omitted clears, sortOrder null slips through parser's internal sentinel | Future patch preserves omission; dueAt null clears; status/name/sortOrder null rejected; no-op writes nothing. |
 | R8 | API-key note substitutes key owner, task creator, task assignee, key ID, fake subject or null for author | HOLD: no API-key note implementation until N1 resolved. Future supported/rejected behavior pinned by producer first; existing HUMAN/UI note persists authenticated author and cannot accept caller override. |
@@ -381,16 +381,33 @@ REVIEWED_SHA256 = {'src/lib/mcp-tools/registry.ts': '1ec516b8a215a9d601264e2a6d2
  'tests/unit/mcp-agent-actor.test.ts': '1d7b5745758fb7a373908340d1f7df7454bf25fbc86d5394a348754c453cbb3f',
  'tests/unit/mcp-project-tools.test.ts': '3dc9920c468c7c4a5130016312a7e19d2738255007eafc9b6fb30134b2e50874'}
 
+SOURCE_SUFFIXES = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
+EXCLUDED_SOURCE_PARTS = {'generated', 'vendor', 'node_modules', '.next'}
 files = sorted(p for root in ('src', 'scripts', 'prisma')
                for p in Path(root).rglob('*')
-               if p.suffix in ('.ts', '.tsx', '.mjs') and 'generated' not in p.parts)
+               if p.suffix in SOURCE_SUFFIXES
+               and not EXCLUDED_SOURCE_PARTS.intersection(p.parts))
 pattern = re.compile(r'\b(projectTask|projectMilestone|projectTaskNote)\s*\.\s*(createMany|create|updateMany|update|upsert)\s*\(')
 actual = {str(p): dict(sorted(Counter('.'.join(m) for m in pattern.findall(p.read_text())).items()))
           for p in files if pattern.search(p.read_text())}
 assert actual == EXPECTED_WRITES, ('writer coverage drift', actual)
+import_pattern = re.compile(r"(?:from\s*|import\s*\()\s*['\"]([^'\"]+)['\"]")
+core_paths = {module: (Path('src/lib') / f'{module}.ts').resolve().with_suffix('')
+              for module in EXPECTED_IMPORTS}
+def resolved_core_import(importer, specifier):
+    if specifier.startswith('@/'):
+        resolved = (Path('src') / specifier[2:]).resolve()
+    elif specifier.startswith('.'):
+        resolved = (importer.parent / specifier).resolve()
+    else:
+        return None
+    if resolved.suffix in SOURCE_SUFFIXES:
+        resolved = resolved.with_suffix('')
+    return next((module for module, path in core_paths.items() if resolved == path), None)
 for module, expected in EXPECTED_IMPORTS.items():
-    pattern = re.compile(r"(?:from\s*|import\s*\()\s*['\"](?:@/lib/|\./)" + module + r"['\"]")
-    actual = [str(p) for p in files if pattern.search(p.read_text())]
+    actual = [str(p) for p in files
+              if any(resolved_core_import(p, specifier) == module
+                     for specifier in import_pattern.findall(p.read_text()))]
     assert actual == expected, ('core caller drift', module, actual)
 schema = Path('prisma/schema.prisma').read_text()
 expected_fields = {
