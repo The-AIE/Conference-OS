@@ -20,7 +20,7 @@ interface AiAgentSectionProps {
 }
 
 export default function AiAgentSection({ event }: AiAgentSectionProps) {
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("ai-agent");
   const [agentEnabled, setAgentEnabled] = useState(event.agentEnabled);
   const [agentName, setAgentName] = useState(event.agentName);
   const [agentContext, setAgentContext] = useState(event.agentContext || '');

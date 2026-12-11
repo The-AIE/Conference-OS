@@ -36,7 +36,7 @@ interface TicketsSectionProps {
 
 export default function TicketsSection({ event }: TicketsSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("tickets");
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   const [totalCapacity, setTotalCapacity] = useState(
@@ -311,7 +311,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
               onSubmit={handleCreateTicket}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
-              <fieldset disabled={isLoading} className="contents">
+              <fieldset disabled={isLoading} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label

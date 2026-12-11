@@ -57,7 +57,7 @@ export default function DiscordIntegrationSection({
 }) {
   const [settings, setSettings] = useState(initialSettings);
   const [webhookUrl, setWebhookUrl] = useState('');
-  const { pending: saving, pendingAction, run } = useSettingsMutation();
+  const { pending: saving, pendingAction, run } = useSettingsMutation("discord-integration");
   const settingsUnchanged = useSettingsSnapshot(settings);
   const webhookUnchanged = useSettingsSnapshot(webhookUrl);
 

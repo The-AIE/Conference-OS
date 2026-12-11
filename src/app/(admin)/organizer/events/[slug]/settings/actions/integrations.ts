@@ -6,7 +6,7 @@
  */
 import { settingsRefusal, integrationMessages } from "@/lib/settings-contract";
 import { createLogger } from "@/lib/logger";
-import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, type SettingsActionResult } from "../action-result";
+import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, settingsErrorContext, type SettingsActionResult } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { isNextControlFlowError } from "@/lib/api-validation";
@@ -241,7 +241,7 @@ export async function updateDiscordIntegration(
       ticketTypes: { select: { quantity: true } },
     },
   });
-  if (!event) return { success: false, error: integrationMessages('Slack').missing };
+  if (!event) return { success: false, error: integrationMessages('Discord').missing };
 
   const existing = await prisma.discordIntegration.findUnique({
     where: { eventId },
@@ -349,7 +349,7 @@ export async function testDiscordIntegration(
       discordIntegration: { select: { webhookUrl: true } },
     },
   });
-  if (!event) return { success: false, error: integrationMessages('Slack').missing };
+  if (!event) return { success: false, error: integrationMessages('Discord').missing };
 
   let webhookUrl: string | null = null;
   try {
@@ -421,7 +421,7 @@ export async function updateAiAgent(
     if (isNextControlFlowError(error)) throw error;
     if (!writing && error instanceof HttpUrlValidationError) return settingsRefusal('avatar_url');
     const missing = error !== null && typeof error === 'object' && 'code' in error && error.code === 'P2025';
-    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', code: missing ? 'P2025' : 'ERR_DB_001' });
+    createLogger('event-settings-actions').error('AI settings save failed', undefined, { stage: writing ? 'write' : 'prepare', code: writing ? 'ERR_DB_001' : 'settings_prepare_failed', ...settingsErrorContext(error) });
     return !writing || missing ? settingsRefusal('not_saved') : { ok: false, error: SETTINGS_UNCERTAIN };
   }
   revalidatePath(`/organizer/events/${updated.slug}/settings`);

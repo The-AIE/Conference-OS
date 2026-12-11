@@ -32,7 +32,8 @@ const statusLabels: Record<EventStatus, string> = {
   COMPLETED: 'Completed',
 };
 
-export default async function EventsPage() {
+export default async function EventsPage({ searchParams }: { searchParams?: Promise<{ deleted?: string }> } = {}) {
+  const deleted = (await searchParams)?.deleted === "1";
   // Demo role previews can land on the cross-event home. Restrict demo visitors to demoMode events
   // and hide Create Event.
   const access = await requireAdminOrDemoSessionForOrganizerHome();
@@ -60,6 +61,7 @@ export default async function EventsPage() {
 
   return (
     <div>
+      {deleted && <p role="status">Event deleted successfully</p>}
       <div className="mb-8 flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-white">Events</h1>

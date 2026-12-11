@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { TRACKING_FAILURE as CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR } from "./settings-contract";
 import { parseFragment } from "parse5";
 import type { DefaultTreeAdapterTypes, ParserError } from "parse5";
 import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
@@ -233,7 +234,6 @@ export function createCspNonce(): string {
  * `<script src>` list. Render-time sanitizing is the security boundary;
  * this string is save-path UX only.
  */
-import { TRACKING_FAILURE as CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR } from "./settings-contract";
 export { CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR };
 
 const ALLOWED_CUSTOM_SCRIPT_ATTRS = new Set(["src", "async", "defer"]);

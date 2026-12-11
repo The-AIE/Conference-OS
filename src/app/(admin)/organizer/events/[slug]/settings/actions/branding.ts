@@ -41,7 +41,7 @@ export async function updateBranding(
       });
     })();
   } catch (error) {
-    if (error instanceof HttpUrlValidationError) return settingsRefusal('not_saved');
+    if (error instanceof HttpUrlValidationError) return settingsRefusal('branding_url');
     throw error;
   }
 

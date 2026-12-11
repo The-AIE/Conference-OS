@@ -25,7 +25,7 @@ interface CfpConfigSectionProps {
 
 export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("cfp-config");
   const [cfpOpen, setCfpOpen] = useState(event.cfpOpen);
   const [scholarshipOpen, setScholarshipOpen] = useState(event.scholarshipOpen);
   const [cfpCloseDate, setCfpCloseDate] = useState(
@@ -59,7 +59,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
         color: trackForm.color,
         roomId: null,
       }),
-      { adapt: rowResult, success: "Track created" },
+      { action: "create", adapt: rowResult, success: "Track created" },
     );
     if (confirmed) {
       setTrackForm({
@@ -189,7 +189,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
               onSubmit={handleCreateTrack}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
-              <fieldset disabled={isLoading} className="contents">
+              <fieldset disabled={isLoading} className="space-y-4">
               <div>
                 <label
                   htmlFor="cfp-track-name"

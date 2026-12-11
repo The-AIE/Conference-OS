@@ -4,6 +4,9 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as TravelWriter from '@/lib/event-page-config-write';
+import { MAX_VALUE_BULLETS, parseValueBullets } from '@/lib/justification-letter';
+import { SETTINGS_REFUSALS } from '@/lib/settings-contract';
 import { redirect, notFound } from 'next/navigation';
 
 const mocks = vi.hoisted(() => ({
@@ -23,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }));
 
+vi.mock('@/lib/event-page-config-write', async importOriginal => ({ ...await importOriginal<typeof TravelWriter>(), writeEventTravelContent: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ error: mocks.log, warn: vi.fn() }) }));
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock('@/lib/event-permission', () => ({
@@ -129,7 +133,7 @@ const venueInput = {
 
 const aiSettings = { agentEnabled: true, agentName: 'Guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: null };
 describe('URL save action boundaries', () => {
-  it.each(['ticket-url', 'roi', 'bullets', 'avatar', 'missing-row'] as const)('refuses known invalid settings without a write: %s', async kind => {
+  it.each(['ticket-url', 'roi', 'bullets', 'avatar', 'missing-row'] as const)('preserves known settings validation and truncation: %s', async kind => {
     let result: unknown;
     if (kind === 'ticket-url') result = await updateEventTicketConfig('event-1', { totalCapacity: null, ticketSaleOpen: true, ticketTransfersEnabled: false, externalTicketUrl: 'foo' });
     else if (kind === 'avatar' || kind === 'missing-row') {
@@ -137,8 +141,9 @@ describe('URL save action boundaries', () => {
       result = await updateAiAgent('event-1', { ...aiSettings, agentAvatarUrl: kind === 'avatar' ? 'foo' : null });
     } else result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: kind === 'bullets' ? Array(6).fill('Value') : [], roiHourlyRate: kind === 'roi' ? 100001 : null, roiHoursSavedPerWeek: null, showRoiMath: true, showKnowledgeShare: true, receiptLine: null, introOverride: null, closingOverride: null });
     const messages = { 'ticket-url': ['ticket_url', 'External ticket URL must be a valid HTTPS web address.'], roi: ['roi', 'ROI values must be realistic (100,000 or less).'], bullets: ['bullets', 'At most 5 value bullets.'], avatar: ['avatar_url', 'Agent avatar URL must be a valid web address.'], 'missing-row': ['not_saved', 'Changes were not saved. Check your access and try again.'] };
+    if (kind === 'bullets') { expect(result).toEqual({ success: true }); expect(mocks.justification.mock.calls[0][0].update.valueBullets).toEqual(Array(MAX_VALUE_BULLETS).fill('Value')); expect(mocks.justification).toHaveBeenCalledTimes(1); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).toHaveBeenCalledTimes(2); } else {
     expect(result).toEqual({ ok: false, code: messages[kind][0], error: messages[kind][1] });
-    expect(mocks.eventUpdate).toHaveBeenCalledTimes(kind === 'missing-row' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.eventUpdate).toHaveBeenCalledTimes(kind === 'missing-row' ? 1 : 0); expect(mocks.justification).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled(); }
     expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
   });
   it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => {
@@ -151,7 +156,7 @@ describe('URL save action boundaries', () => {
     (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
     const result = await updateAiAgent('event-1', aiSettings);
     expect(result).toEqual(stage === 'authorization' ? { ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' } : { ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
-    expect(mocks.log).toHaveBeenCalledTimes(1); expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
+    expect(mocks.log).toHaveBeenCalledTimes(1); expect(mocks.log.mock.calls[0][2]).toEqual({ stage: stage === 'authorization' ? 'prepare' : 'write', code: stage === 'authorization' ? 'settings_prepare_failed' : 'ERR_DB_001', kind: 'Error' }); expect(JSON.stringify(mocks.log.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
     expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
   });
@@ -200,7 +205,7 @@ describe('URL save action boundaries', () => {
   ])('returns a stable refusal before any branding Prisma call: %s', async logoUrl => {
     const result = await updateBranding('event-1', { logoUrl, themePrimaryColor: null,
       themeAccentColor: null, themeDarkBg: null, themeFont: null, themeButtonStyle: null });
-    expect(result).toEqual({ ok: false, code: 'not_saved', error: 'Changes were not saved. Check your access and try again.' });
+    expect(result).toEqual({ ok: false, code: 'branding_url', error: 'Event logo URL must be a site-relative path or a valid public HTTPS web address.' });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
@@ -476,4 +481,20 @@ describe('URL save action boundaries', () => {
     expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
     expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
   });
+it.each([{ valueBullets: null }, { valueBullets: [' ', 12, null, ' trimmed ', ...Array(8).fill('Value')] }])('uses the shared bullet normalization contract: %j', async ({ valueBullets }) => {
+  const result = await updateEventJustificationConfig('event-1', { enabled: true, valueBullets: valueBullets as string[], roiHourlyRate: null, roiHoursSavedPerWeek: null, showRoiMath: false, showKnowledgeShare: false, receiptLine: null, introOverride: null, closingOverride: null });
+  expect(result).toEqual({ success: true }); expect(mocks.justification).toHaveBeenCalledTimes(1);
+  expect(mocks.justification.mock.lastCall?.[0].update.valueBullets).toEqual(parseValueBullets(valueBullets));
+  expect(SETTINGS_REFUSALS.bullets).toBe(`At most ${MAX_VALUE_BULLETS} value bullets.`);
+});
+it.each(['invalid', 'conflict', 'unknown'])('classifies travel without exposing internals: %s', async kind => {
+  const { updateEventTravelContent } = await import('@/app/(admin)/organizer/events/[slug]/settings/actions/travel');
+  const { writeEventTravelContent, EventTravelContentConflictError } = await import('@/lib/event-page-config-write');
+  vi.mocked(writeEventTravelContent).mockReset().mockRejectedValueOnce(kind === 'conflict' ? new EventTravelContentConflictError() : new Error('SENTINEL_INTERNAL_ERROR'));
+  const call = updateEventTravelContent('event-1', { hotels: kind === 'invalid' ? [{ name: '' }] : [], transitInfo: null });
+  if (kind === 'unknown') await expect(call).rejects.toThrow('SENTINEL_INTERNAL_ERROR');
+  else await expect(call).resolves.toEqual({ ok: false, code: `travel_${kind}`, error: kind === 'conflict' ? 'Travel content was updated elsewhere. Reload and try again.' : 'Travel settings were not saved. Check hotel names, booking links, and dates.' });
+  expect(writeEventTravelContent).toHaveBeenCalledTimes(kind === 'invalid' ? 0 : 1); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+});
+
 });

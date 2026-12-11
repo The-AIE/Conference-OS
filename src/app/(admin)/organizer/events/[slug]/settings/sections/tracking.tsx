@@ -59,7 +59,7 @@ function Field({
 }
 
 export default function TrackingSection({ event }: TrackingSectionProps) {
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("tracking");
   const [ga, setGa] = useState(event.gaMeasurementId || '');
   const [pixel, setPixel] = useState(event.metaPixelId || '');
   const [li, setLi] = useState(event.linkedinPartnerId || '');

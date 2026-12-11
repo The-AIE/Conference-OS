@@ -53,7 +53,7 @@ export default function TravelSection({
   const initial = sanitizeTravelContent(pageConfig?.travelContent);
   const [hotels, setHotels] = useState<TravelHotelBlock[]>(initial.hotels);
   const [transitInfo, setTransitInfo] = useState(initial.transitInfo ?? '');
-  const { pending: isSaving, run, locked } = useSettingsMutation();
+  const { pending: isSaving, run, locked } = useSettingsMutation("travel");
   // Track unsaved travel changes before the full navigation to Venue & Rooms so the handoff cannot
   // silently discard them.
   const [isDirty, setIsDirty] = useState(false);

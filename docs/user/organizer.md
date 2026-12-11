@@ -60,7 +60,7 @@ before retrying. Draft fields remain available, including edits made while a
 request is pending. New policy, track and ticket-type fields are locked during creation; a confirmed create clears and closes the form. Validation refusals mean nothing was saved. In Venue & Rooms, **Save venue** resubmits the selected venue.
 Connection tests send once per click; they do not retry automatically.
 Slack and Discord show pending feedback on the active action and disable both buttons.
-The Convince Your Boss preview remains available while the persisted page is published, including during copy saves.
+The Convince Your Boss preview remains available when publication is confirmed or uncertain. Uncertain saves keep the submitted publish choice; definite refusals restore the previous choice. After confirmed deletion, a recovery link can reopen the events list with confirmation if navigation stalls.
 
 ### Attendee organization logos
 

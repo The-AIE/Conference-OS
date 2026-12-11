@@ -9,10 +9,9 @@ import { captureClientError } from "@/lib/client-errors";
 import { SETTINGS_REFUSALS } from "@/lib/settings-contract";
 import { toast } from "sonner";
 import { getErrorDefinition, isErrorCode } from "@/lib/errors";
-import { SETTINGS_UNCERTAIN, serializableSettingsData, settingsRecord, type SettingsData } from "./action-result";
-
-type ResultOptions = { success: string; safeErrors?: readonly string[]; onRefusal?: (message: string) => void };
-
+import { SETTINGS_UNCERTAIN, settingsErrorContext, serializableSettingsData, settingsRecord, type SettingsData } from "./action-result";
+type Section = "branding" | "cfp-config" | "tickets" | "policies" | "tracking" | "convince-your-boss" | "ai-agent" | "travel" | "slack-integration" | "discord-integration" | "danger-zone" | "venue-and-rooms";
+type ResultOptions = { section?: Section; action?: "save" | "test" | "publish" | "create" | "delete"; caught?: unknown; success: string; safeErrors?: readonly string[]; onRefusal?: (message: string) => void };
 /** The only toast classifier. Adapters supply data, never toast or retry. */
 export function handleSettingsActionResult(result: unknown, options: ResultOptions): result is { ok: true; data: SettingsData } {
   let message = SETTINGS_UNCERTAIN;
@@ -24,24 +23,19 @@ export function handleSettingsActionResult(result: unknown, options: ResultOptio
       }
       if (result.ok === false && Object.hasOwn(result, "error") && typeof result.error === "string") {
         if (Object.hasOwn(result, "code")) {
-          if (
-            typeof result.code === "string" &&
+          if (typeof result.code === "string" &&
             ((isErrorCode(result.code) && result.error === getErrorDefinition(result.code).message) ||
               (Object.hasOwn(SETTINGS_REFUSALS, result.code) && result.error === SETTINGS_REFUSALS[result.code as keyof typeof SETTINGS_REFUSALS]))
-          )
-            message = result.error;
+          ) message = result.error;
         } else if (options.safeErrors?.includes(result.error)) message = result.error;
       }
     }
-  } catch {
-    /* An unreadable result cannot confirm the save. */
-  }
-  if (message === SETTINGS_UNCERTAIN) captureClientError({ code: "ERR_CLI_002", source: "settings-mutation", message });
+  } catch (error) { options = { ...options, caught: error }; }
+  if (message === SETTINGS_UNCERTAIN) captureClientError({ code: "ERR_CLI_002", source: `settings:${options.section ?? "unknown"}:${options.action ?? "save"}`, message, context: settingsErrorContext(options.caught) });
   if (message !== SETTINGS_UNCERTAIN && options.onRefusal) options.onRefusal(message);
   else toast.error(message);
   return false;
 }
-
 /** Check the submitted draft before clearing fields or applying normalized values. */
 export function useSettingsSnapshot(value: unknown) {
   const snapshot = JSON.stringify(value);
@@ -49,32 +43,30 @@ export function useSettingsSnapshot(value: unknown) {
   useLayoutEffect(() => { current.current = snapshot; }, [snapshot]);
   return () => current.current === snapshot;
 }
-
-export function useSettingsMutation() {
+export function useSettingsMutation(section: Section) {
   const lock = useRef(false);
   const [pendingAction, setPending] = useState<string | null>(null);
   async function run<T extends SettingsData = null>(
     action: () => Promise<unknown>,
-    options: ResultOptions & { action?: string; adapt?: (value: unknown) => unknown; onSuccess?: (data: T) => void },
+    options: ResultOptions & { adapt?: (value: unknown) => unknown; onSuccess?: (data: T) => void },
   ) {
     if (lock.current) return false;
     lock.current = true;
     setPending(options.action ?? "save");
     try {
-      let result: unknown;
+      let result: unknown, caught: unknown;
       try {
         const value = await action();
         result = options.adapt ? options.adapt(value) : value;
       } catch (error) {
         if (isNextControlFlowError(error)) throw error;
-        /* Rejection can occur after commit; do not retry or expose its text. */
+        caught = error; // A rejection may follow commit; capture only safe diagnostics.
       }
-      if (!handleSettingsActionResult(result, options)) return false;
+      if (!handleSettingsActionResult(result, { ...options, section, caught })) return false;
       options.onSuccess?.(result.data as T);
       return true;
     } finally {
-      lock.current = false;
-      setPending(null);
+      lock.current = false; setPending(null);
     }
   }
   return { pending: pendingAction !== null, pendingAction, run, locked: () => lock.current };

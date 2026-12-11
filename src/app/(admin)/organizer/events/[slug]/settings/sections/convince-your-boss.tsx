@@ -10,6 +10,7 @@
  * when ticket tiers change.
  */
 
+import { toast } from 'sonner';
 import { useState } from 'react';
 import type { Event, EventJustificationConfig } from '@prisma/client';
 import { useSettingsMutation } from "../settings-mutation";
@@ -39,10 +40,7 @@ export default function ConvinceYourBossSection({
   justificationConfig,
 }: Props) {
   const [enabled, setEnabled] = useState(justificationConfig?.enabled ?? false);
-  // Tracks what's actually persisted, separate from the checkbox's local
-  // state — the "Preview the page" link must never point at a URL that's
-  // still 404ing because only the rest of the form (bullets, ROI, etc.) is
-  // gated behind the manual "Save changes" button below.
+  // Keep the preview available when publication may have committed.
   const [savedEnabled, setSavedEnabled] = useState(
     justificationConfig?.enabled ?? false
   );
@@ -71,7 +69,7 @@ export default function ConvinceYourBossSection({
   const [closingOverride, setClosingOverride] = useState(
     justificationConfig?.closingOverride ?? ''
   );
-  const { pending: saving, pendingAction, run, locked } = useSettingsMutation();
+  const { pending: saving, pendingAction, run, locked } = useSettingsMutation("convince-your-boss");
 
   const roiIncomplete =
     showRoiMath &&
@@ -85,9 +83,10 @@ export default function ConvinceYourBossSection({
     setBullets((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function save(next: boolean, success: string, action = "save") {
+  async function save(next: boolean, success: string, action: "save" | "publish" = "save") {
     if (locked()) return;
     const previousEnabled = enabled;
+    let refused = false;
     setEnabled(next);
     const confirmed = await run(
       () =>
@@ -108,9 +107,10 @@ export default function ConvinceYourBossSection({
         action, adapt: declaredSuccess,
         success,
         onSuccess: () => setSavedEnabled(next),
+        onRefusal: (message) => { refused = true; setEnabled(previousEnabled); toast.error(message); },
       },
     );
-    if (!confirmed) setEnabled(previousEnabled);
+    if (!confirmed && !refused && next) setSavedEnabled(true);
   }
   async function handleSave() {
     await save(enabled, 'Convince Your Boss settings saved');

@@ -14,7 +14,10 @@ import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 // Reuse the travel writer shared with the update_event_travel_content MCP tool.
-import { writeEventTravelContent } from '@/lib/event-page-config-write';
+import { settingsRefusal } from '@/lib/settings-contract';
+import { sanitizeHotelBlock } from '@/lib/event-travel-content';
+import { isNextControlFlowError } from '@/lib/next-control-flow';
+import { writeEventTravelContent, EventTravelContentConflictError } from '@/lib/event-page-config-write';
 
 export async function updateEventTravelContent(
   eventId: string,
@@ -38,18 +41,25 @@ export async function updateEventTravelContent(
     select: { id: true, slug: true },
   });
   if (!event) {
-    throw new Error('Event not found');
+    return settingsRefusal('not_saved');
   }
 
-  const { travelContent, updatedAt } = await writeEventTravelContent(
-    event.id,
-    data
-  );
+  if (!data || !Array.isArray(data.hotels) || data.hotels.some(hotel => {
+    const clean = sanitizeHotelBlock(hotel);
+    return !clean || (hotel.bookingUrl && !clean.bookingUrl) || (hotel.bookingDeadline && !clean.bookingDeadline);
+  })) return settingsRefusal('travel_invalid');
+  let saved;
+  try { saved = await writeEventTravelContent(event.id, data); }
+  catch (error) {
+    if (isNextControlFlowError(error)) throw error;
+    if (error instanceof EventTravelContentConflictError) return settingsRefusal('travel_conflict');
+    throw error;
+  }
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   // Revalidate the event landing page because travel renders as a section there. No standalone
   // /travel route needs revalidation.
   revalidatePath(`/events/${event.slug}`);
 
-  return { travelContent, updatedAt };
+  return saved;
 }

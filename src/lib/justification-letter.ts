@@ -10,6 +10,7 @@
  * mailto outputs remain plain text.
  */
 
+import { MAX_VALUE_BULLETS } from './settings-contract';
 import { centsToDollars } from '@/lib/ticket-price';
 
 // ---------------------------------------------------------------------------
@@ -78,7 +79,7 @@ export type ComposedLetter = {
 // Defaults
 // ---------------------------------------------------------------------------
 
-export const MAX_VALUE_BULLETS = 5;
+export { MAX_VALUE_BULLETS } from './settings-contract';
 
 /**
  * Used when an organizer enables the page but writes nothing. An event that

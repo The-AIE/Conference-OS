@@ -261,13 +261,14 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
   });
 
   it.each(['throws', 'ineffective', 'ordinary'])('leaves an acknowledged delete through navigation or full fallback: %s', async kind => {
-    push.mockImplementation(() => { if (kind === 'throws') throw new Error('navigation failure'); if (kind === 'ordinary') Object.assign(location, { pathname: '/organizer/events' }); });
+    push.mockImplementation(() => { if (kind === 'throws') throw new Error('navigation failure');  });
     render(createElement(DangerZoneSection, { event: eventFixture() })); await openSecondaryDialog();
     fireEvent.click(screen.getByRole('button', { name: 'Yes, delete this event forever' }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith('Event deleted successfully'));
     expect(push).toHaveBeenCalledExactlyOnceWith('/organizer/events');
-    expect(location.assign).toHaveBeenCalledTimes(kind === 'ordinary' ? 0 : 1);
-    if (kind !== 'ordinary') expect(location.assign).toHaveBeenCalledWith('/organizer/events');
+    expect(location.assign).toHaveBeenCalledTimes(kind === 'throws' ? 1 : 0);
+    if (kind === 'throws') expect(location.assign).toHaveBeenCalledWith('/organizer/events?deleted=1');
+    else expect(screen.getByRole('link', { name: 'Event deleted successfully — continue to events' }).getAttribute('href')).toBe('/organizer/events?deleted=1');
     expect(deleteEvent).toHaveBeenCalledTimes(1); expect(toast.error).not.toHaveBeenCalled();
   });
   it('does not navigate when deletion fails unexpectedly', async () => {

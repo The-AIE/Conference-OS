@@ -41,16 +41,13 @@ export async function updateEventJustificationConfig(
     throw new Error('Event not found');
   }
 
-  const { MAX_VALUE_BULLETS, parseValueBullets } = await import(
+  const { parseValueBullets } = await import(
     '@/lib/justification-letter'
   );
 
   // Normalize through the same pure parser the renderer uses, so what an
   // organizer saves is exactly what the letter will show.
   const valueBullets = parseValueBullets(data.valueBullets);
-  if (Array.isArray(data.valueBullets) && data.valueBullets.filter(value => typeof value === 'string' && value.trim()).length > MAX_VALUE_BULLETS) {
-    return settingsRefusal('bullets');
-  }
 
   if ([data.roiHourlyRate, data.roiHoursSavedPerWeek].some(value => value != null && Number.isFinite(value) && Math.round(value) > 100_000)) return settingsRefusal('roi');
 

@@ -78,7 +78,7 @@ function ColorField({
 }
 
 export default function BrandingSection({ event, siteIcons }: BrandingSectionProps) {
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("branding");
   const [logoUrl, setLogoUrl] = useState(event.logoUrl || '');
   /** Optional square mark used only for the tab icon; empty = generate from logo. */
   const [faviconSourceUrl, setFaviconSourceUrl] = useState(event.logoUrl || '');

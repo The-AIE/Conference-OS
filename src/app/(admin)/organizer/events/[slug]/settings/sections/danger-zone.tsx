@@ -21,7 +21,8 @@ interface DangerZoneSectionProps {
 
 export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("danger-zone");
+  const [deleted, setDeleted] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [confirmationInput, setConfirmationInput] = useState('');
   const [showFinalConfirm, setShowFinalConfirm] = useState(false);
@@ -42,9 +43,10 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
       onRefusal: setRefusal,
       success: "Event deleted successfully",
       onSuccess: () => {
-        try { router.push("/organizer/events"); } catch { /* Full navigation below also handles a failed client transition. */ }
-        // push is not awaitable; a pending or ineffective transition must not retain a deleted form.
-        if (location.pathname !== "/organizer/events") location.assign("/organizer/events");
+        setDeleted(true);
+        try { router.push("/organizer/events"); }
+        catch { location.assign("/organizer/events?deleted=1"); }
+
       },
     });
   };
@@ -57,6 +59,8 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
 
   return (
     <div className="max-w-2xl">
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Native navigation recovers a failed client transition. */}
+      {deleted && <p role="status"><a href="/organizer/events?deleted=1">Event deleted successfully — continue to events</a></p>}
       <div className="flex items-center gap-2 mb-6">
         <AlertTriangle className="h-5 w-5 text-red-500" />
         <h2 className="text-xl font-bold text-white">Danger Zone</h2>

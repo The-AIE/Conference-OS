@@ -33,7 +33,7 @@ const builtInPolicies = [
 
 export default function PoliciesSection({ event }: PoliciesSectionProps) {
   const router = useRouter();
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("policies");
   const [showCreateCustomPolicy, setShowCreateCustomPolicy] = useState(false);
 
   const [builtInContent, setBuiltInContent] = useState({
@@ -163,7 +163,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
               onSubmit={handleCreateCustomPolicy}
               className="mb-6 rounded-lg bg-gray-700 p-4 space-y-4"
             >
-              <fieldset disabled={isLoading} className="contents">
+              <fieldset disabled={isLoading} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-gray-300 mb-1">
                   Policy Title

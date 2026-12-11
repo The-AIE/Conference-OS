@@ -23,7 +23,7 @@ export default function VenueAndRoomsSection({
   event,
   venues,
 }: VenueAndRoomsSectionProps) {
-  const { pending: isLoading, run, locked } = useSettingsMutation();
+  const { pending: isLoading, run, locked } = useSettingsMutation("venue-and-rooms");
   const [selectedVenueId, setSelectedVenueId] = useState<string | null>(
     event.venueId || null
   );

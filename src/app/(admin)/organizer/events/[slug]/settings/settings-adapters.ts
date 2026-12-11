@@ -14,17 +14,14 @@ export function rowResult(value: unknown): unknown {
   if (settingsRecord(value) && value.ok === false) return value;
 }
 export function travelResult(value: unknown): unknown {
+  if (settingsRecord(value) && value.ok === false) return value;
   if (!settingsRecord(value) || !own(value, "travelContent") || !own(value, "updatedAt")) return;
   const content = value.travelContent;
-  if (
-    settingsRecord(content) &&
+  if (settingsRecord(content) &&
     Array.isArray(content.hotels) &&
     (content.transitInfo === null || typeof content.transitInfo === "string") &&
     (value.updatedAt instanceof Date
-      ? Number.isFinite(value.updatedAt.getTime())
-      : typeof value.updatedAt === "string" &&
-        Number.isFinite(Date.parse(value.updatedAt)))
-  )
+      ? Number.isFinite(value.updatedAt.getTime()) : typeof value.updatedAt === "string" && Number.isFinite(Date.parse(value.updatedAt))))
     return acknowledged();
 }
 export function declaredSuccess(value: unknown): unknown {

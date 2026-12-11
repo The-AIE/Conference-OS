@@ -32,6 +32,10 @@ export const EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE =
 export const EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE =
   'Travel content was updated elsewhere. Reload and try again.';
 
+export class EventTravelContentConflictError extends Error {
+  constructor() { super(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE); }
+}
+
 export type EventPageSectionDto = {
   sectionKey: string;
   position: number;
@@ -370,7 +374,7 @@ export async function writeEventTravelContent(
       select: { updatedAt: true },
     });
     if (!sameInstant(existing?.updatedAt ?? null, expected)) {
-      throw new Error(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+      throw new EventTravelContentConflictError();
     }
 
     if (existing) {
@@ -381,7 +385,7 @@ export async function writeEventTravelContent(
         data: { travelContent: payload },
       });
       if (updated.count !== 1) {
-        throw new Error(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+        throw new EventTravelContentConflictError();
       }
       const row = await tx.eventPageConfig.findUniqueOrThrow({
         where: { eventId },
@@ -403,7 +407,7 @@ export async function writeEventTravelContent(
           ? (error as { code?: unknown }).code
           : undefined;
       if (code === 'P2002') {
-        throw new Error(EVENT_TRAVEL_CONTENT_CONFLICT_MESSAGE);
+        throw new EventTravelContentConflictError();
       }
       throw error;
     }
