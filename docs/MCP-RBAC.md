@@ -17,7 +17,7 @@ Two auth paths feed the **same** tool registry, ACL, and denylist:
 
 | Path | How to authenticate | Principal | Role source | Audit `actorType` |
 |---|---|---|---|---|
-| **API key** (machines / automation) | `Authorization: Bearer cos_<token>` — key must include the `mcp` scope | `ApiKey` row | `ApiKey.mcpRole` (null = read-only) | `API_KEY` |
+| **API key** (machines / automation) | `Authorization: Bearer cos_<token>` — key must include the `mcp` scope | `ApiKey` row | `ApiKey.mcpRole` (null = read-only) | `AGENT` |
 | **Clerk / OAuth** (humans) | Clerk session cookie **or** `Authorization: Bearer <clerk-jwt>` from Clerk OAuth / `getToken()` | Clerk user | Fixed **`event_admin`** when `publicMetadata.mcpAdmin === true` | `HUMAN` |
 
 Keep both. Keys are for CI and integrations; Clerk is for human accountability
@@ -144,11 +144,48 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
 | **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, add or remove a speaker on a session's lineup (`create_speaker`, `unlink_speaker_from_session`), and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
-| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
-| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
+| **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `create_track`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`, plus event-targeted venue/room reads `list_venues` and `list_rooms`. **Also the role for Clerk `mcpAdmin` humans.** |
+| **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `create_venue`, `update_venue`, `create_room`, `update_room` (shared venue/room writes require an unscoped key), `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
 
 `tools/list` only advertises the tools the calling principal's role is allowed
 to call, so an agent never sees a tool it can't use.
+
+### Venue and room permissions
+
+Shared venue writes are system operations, even when an event uses the venue.
+Event-tier access permits only the two event-targeted reads below. Unknown
+Events return `Event not found.`; existing events without a venue return `[]`.
+Reads exclude Wi-Fi passwords and booth data. Writes reject event targets,
+Wi-Fi fields and booth fields, and default to a preview. `confirm:true` or
+`dryRun:false` applies; `confirm:true` with `dryRun:true` is invalid.
+
+| Tool | Tier | Mode | Caller and target |
+|---|---|---|---|
+| `list_venues` | event | read | event_admin or cos_admin; authorized event required. |
+| `list_rooms` | event | read | event_admin or cos_admin; authorized event required. |
+| `create_venue` | system | write | Unscoped cos_admin API key only; no event target. |
+| `update_venue` | system | write | Unscoped cos_admin API key only; no event target. |
+| `create_room` | system | write | Unscoped cos_admin API key only; no event target. |
+| `update_room` | system | write | Unscoped cos_admin API key only; no event target. |
+
+### Project and event-plan reads
+
+`event_admin` and `cos_admin` can call these read-only tools. Event-scoped keys
+inherit their event when `eventId` is omitted; conflicting targets are refused.
+System-wide keys must supply `eventId`, including for the global template list.
+
+| Tool | Inputs | Response |
+|---|---|---|
+| `list_projects` | `eventId?`, `limit?` (integer 1–200, default 50) | `{projects}` ordered by status then newest creation; each has `id`, `name`, `description`, `color`, `status`, `createdAt`, `taskCount`, `doneTaskCount`. |
+| `get_project` | `eventId?`, `projectId` | `{project, tasks, milestones}` with template provenance, task section labels and superseded tasks; no template contents, members or viewer. Tasks retain sort order then creation order; milestones retain sort order then due date. |
+| `list_project_templates` | `eventId?` | `{templates}` ordered by name, with only `id`, `name`, `description`, `itemCount`. Reads persisted rows without seeding. |
+| `get_event_plan` | `eventId?`, `projectId` | `{plan}` (null if absent) after an event-scoped project check. Includes sections/tables, live figures with displayed `meta` and `unavailable`, dependants and documents with URLs. Excludes document `notes` and `unavailableRoomSet`. |
+
+Dates serialize as ISO strings, with nullable dates remaining null. Unknown and
+cross-event project IDs both return `Project not found`. Loader and live-figure
+failures return `Project data unavailable`; malformed stored tables become empty
+and malformed figure bindings are omitted. A successful call writes the standard
+`MCP_TOOL_CALL` audit entry only; refusals and failed reads write no audit entry.
 
 ## Event scoping
 
@@ -200,15 +237,84 @@ write one AuditLog row in the same transaction (`MCP_CREATE_SESSION_SPEAKER`,
 `invalid_input`, `conflict`, or `internal_error`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
-`update_track` (by `trackId`: icon token, marketing description, order, and
+`update_track` (by `trackId`: name, icon token, marketing description, order, and
 `listed` — false keeps a keynote-style track on the schedule but out of the
 public track list), `upsert_faq`, `update_event_page_config` (public landing page content:
 hero, about, media, accent, section order — PATCH semantics, same validators
 and updatedAt guard as the organizer UI), `update_event_travel_content`
 (hotel blocks + transit; parking stays on the venue), plus **CRM** (below).
 
+**Rename a track:** `update_track` accepts optional `name`. All MCP, organizer
+settings and schedule create/rename writers use one service: accepted names are
+trimmed and NFC-normalized before the 1–120 Unicode-code-point limit, storage and
+collision checks. Control and format characters (including U+200B and U+2060)
+are rejected, even inside otherwise visible names. Canonical equality is NFC,
+trim and `toLocaleLowerCase("en-US")`. Every name change, including a casing/normalization-only change,
+must not collide with another track's canonical name; the error is exactly
+`Track name already exists in this event`. Conflicting renames leave both
+tracks and their CFP preferences unchanged. Existing legacy duplicates are not merged or removed.
+
+Every unchanged supplied field is omitted. A full no-op performs no write, audit
+or revalidation; `name: undefined` is absent for in-process calls. Only actual
+name changes use bounded Serializable retries. Presentation-only patches use an
+ordinary transaction. Retry exhaustion returns the fixed retryable-conflict
+message, never raw driver text. MCP audits contain only real before/after changes.
+
+A rename atomically updates every CFP preference that resolves to the selected
+track under scheduling's PostgreSQL case-insensitive name predicate. Legacy
+ambiguous matches resolve by ascending track ID. Preferences belonging to another
+event or resolving to another track remain unchanged. Audit or transaction failure
+rolls back both name and preferences. Scheduling and reports therefore keep the
+renamed track even after its old name is reused. Names without an existing match
+are not repaired by rename.
+
+Successful renames invalidate `/` and the event layout subtree, covering track
+index/detail, schedule/session, CFP and speak pages. Presentation-only MCP patches
+retain `/` and event-page invalidation. Failed and no-op writes invalidate nothing.
+Event-key and resolved-event boundaries are unchanged. Public track links use
+`/events/[eventSlug]/tracks/[trackId]`; renaming keeps the track ID and URL.
+
+**Create a track:** `create_track` requires Event Administrator or higher and
+uses the same event scope as `update_track`. Event-scoped keys can use only
+their pinned event; a supplied `eventId` must match. System-wide keys must
+supply a non-empty, existing `eventId`.
+
+The default is a **dry run**: inspect the prospective row, then send
+`confirm:true` or `dryRun:false` to commit. `confirm:true` commits even with
+`dryRun:true`, following the shared CRM write gate. Required `name` is trimmed
+and NFC-normalized before storage (1–120 Unicode code points). Optional
+`marketingDescription` is trimmed, blank becomes null, and accepts up to 600
+Unicode code points. `description` is separate operational text, also trimmed
+with blanks converted to null. `icon` accepts the shared track icon tokens or
+null (default); `orderIndex` is an integer from 0 to 999 (default 0); `listed`
+defaults to true and may be false. Unknown fields, including color, room,
+session, and seed provenance fields, are rejected.
+
+Within an event, names match by NFC normalization, trimming and `toLocaleLowerCase("en-US")`.
+A match returns the persisted row unchanged with `created:false`, even if the
+request supplies different presentation fields. A new dry run returns
+`created:true` without inventing an id. A committed new row returns its id,
+name, description, icon, orderIndex, listed, marketingDescription, and
+`created:true`; responses never include `seedBatch`.
+
+Creation re-reads within a Serializable transaction and retries serialization
+conflicts using the shared bounded retry policy. The Track (`seedBatch:null`)
+and one `MCP_CREATE_TRACK` AuditLog (`entityType:track`) commit together; audit
+failure rolls both back. Only a new committed row triggers best-effort
+revalidation of `/` and `/events/<slug>`. Cache failure does not undo the commit;
+retrying the same normalized name returns the saved row. These checks coordinate
+MCP, organizer settings and schedule creates/renames. Pre-existing duplicates
+remain; unrelated direct database writers are outside this service guarantee.
+
+Reverting the implementation does not remove committed tracks or audits.
+For post-revert cleanup, identify `MCP_CREATE_TRACK` audit rows and have an
+organizer delete only the intended tracks after confirming they have no
+dependent sessions. Preserve audit history. `update_track` retains its existing
+UTF-16 marketing-description limit alongside the rename behavior above.
+
 **Conference OS Admin (API keys only):** `list_all_events`, `create_event`,
-`create_api_key`, plus **pinned-install updates** (#1096): `install_status`
+`create_api_key`, `create_venue`, `update_venue`, `create_room`, `update_room`
+(the four shared venue/room writers require an unscoped key), plus **pinned-install updates** (#1096): `install_status`
 (read-only; safe to call by mistake) and `promote_install` (same gates as
 the organizer Updates button — this Production install only, blessed
 `release` ancestor that is a strict forward of current, any
@@ -294,9 +400,14 @@ curl -s https://<deployment>/api/mcp \
 
 ## Auditing
 
-Every write records an `AuditLog` row (`actorType` `API_KEY` or `HUMAN`,
-`actorId` = key id or Clerk user id, before/after or patch diff). Reads record
-a lighter `MCP_TOOL_CALL` row. mcpAdmin toggles write
+MCP tool audit rows use `actorType: AGENT` for API-key callers and `HUMAN` for
+Clerk callers. Both actor fields come only from the authenticated server
+context: `actorId` is the key id for API keys, or the Clerk user id with the
+existing key-id fallback for Clerk. Tool arguments and diff data cannot select
+the audit actor. Audited writes include operation-specific diff data; successful
+read tools record a lighter `MCP_TOOL_CALL` row. Dry-runs and no-op writes may
+produce no audit row. This does not change REST (`/api/v1`) or other non-MCP
+audit behavior, and existing rows are not backfilled. mcpAdmin toggles write
 `MCP_ADMIN_ENABLED` / `MCP_ADMIN_DISABLED` with `entityType: clerk_user`.
 
 ## Relationship to Clerk `authorize()`

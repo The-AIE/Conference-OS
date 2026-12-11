@@ -139,16 +139,17 @@ export function ReviewsClient({
     });
   }
 
-  function runConference(
-    fn: () => Promise<unknown>,
+  function runConference<T extends { warning?: string; success?: true; committed?: true }>(
+    fn: () => Promise<T>,
     ok: string,
-    optimistic?: () => void
+    onSuccess?: (result: T) => void
   ) {
     startTransition(async () => {
       try {
-        optimistic?.();
-        await fn();
-        toast.success(ok);
+        const result = await fn();
+        onSuccess?.(result);
+        if (result.warning) toast.error(result.warning);
+        else toast.success(ok);
         router.refresh();
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Action failed');
@@ -331,18 +332,19 @@ export function ReviewsClient({
                             () =>
                               toggleEventReviewHighlight(
                                 review.id,
-                                event.slug
+                                event.slug,
+                                !review.isHighlighted
                               ),
                             review.isHighlighted
                               ? 'Unhighlighted'
                               : 'Highlighted',
-                            () =>
+                            (result) =>
                               setConferenceReviews((prev) =>
                                 prev.map((r) =>
                                   r.id === review.id
                                     ? {
                                         ...r,
-                                        isHighlighted: !r.isHighlighted,
+                                        isHighlighted: result.isHighlighted,
                                       }
                                     : r
                                 )

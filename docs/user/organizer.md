@@ -53,6 +53,35 @@ Code of Conduct, and Accessibility information before sending people to a live
 registration flow. Policy and legal content remain the operator's
 responsibility.
 
+### Attendee organization logos
+
+In event settings, add or edit organizations shown beneath the public event hero.
+Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
+static image path starting with one `/`, including `/org-marks/<filename>.svg`.
+Paths must end in lowercase `.jpg`, `.jpeg`, `.webp`, `.png`, `.gif`, `.svg`, or
+`.ico`. Application/API routes, encoded path characters, backslashes, whitespace,
+control characters, and directory traversal are rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
+
+New or changed URLs must use public, credential-free HTTPS hosts allowed by the
+site’s image policy. Logos copied from this install or the current public serving
+origin become portable paths when the effective origin and port match. A stored
+custom domain alone does not qualify. Nonportable URLs, including mapped event
+routes and uppercase or mixed-case extensions, remain absolute only if the image
+policy allows them on the install, current serving origin, and stored event
+custom domain. Otherwise they are rejected. Nonportable site paths are rejected.
+Other external `/org-marks/` URLs must pass the image policy and remain absolute.
+The saved site path can be edited (including its query string) or reused in Add.
+After saving, the row shows the normalized values and Save becomes disabled
+until another edit. Other allowed external URLs stay absolute, including URLs
+whose path starts with two slashes. Portable paths cannot start with two slashes.
+A rejected URL keeps your draft, removes its preview, and shows its validation
+message beside the logo field. Re-pasting the same URL or changing only surrounding
+whitespace keeps the error and preview suppressed. Enter a genuinely different
+URL to clear the error and save again.
+Name errors appear beside the name. Unexpected save failures show a safe retry
+message and keep your draft. Clear the field to remove a logo. Saving unrelated fields
+preserves an unchanged legacy URL, but does not repair it or guarantee it loads.
+
 ## Public navigation
 
 Open `/organizer/events/<event-slug>/navigation` to rename, reorder, group,
@@ -277,6 +306,10 @@ A tokenized report link grants access to the report without an organizer sign-in
 
 ## After the event
 
+On the event reviews page, status and highlight changes appear after a confirmed save. Highlight controls in the site-wide reviews workspace also reflect the confirmed value. If page refresh fails after a highlight is saved, the control keeps the saved value and shows “Highlight saved, but pages could not refresh.” Repeating the same request preserves that value. If the write fails or conflicts with another update, the page shows an error and keeps the previous local value.
+
+The shared public feedback readers include approved session reviews only when the session and schedule are published. Completed-event pull quotes still require a reachable public speaker profile and a session within the event window. Public testimonial and pull-quote rows omit internal moderation, consent, and pagination timestamps; moderation readers retain those fields.
+
 - Reconcile attendance and unresolved support work.
 - Complete sponsor benefits and consent-governed lead handling.
 - Publish only approved recordings, slides, reviews, and recap material.
@@ -315,3 +348,17 @@ If a previously issued card Checkout Session is paid for an invoice registration
 Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
 
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
+
+Required venue and room names and address fields are trimmed,
+capacities must be positive integers or unset,
+and soft capacity cannot exceed a set hard capacity. Changed rows and their
+audit entries commit together; unchanged retries do not create audit entries.
+Unchanged legacy text can be resubmitted without shortening it; newly edited text
+must fit the field limits. A room capacity edit preserves an unchanged legacy name
+or notes, even when that text exceeds the current length limit.
+Blank optional text saves as unset, and blank or omitted
+organizer country defaults to USA. Agent updates preserve omitted fields.
+Organizer venue controls retain Wi-Fi editing, with Wi-Fi and emergency contact
+values excluded from audit diffs. Existing equipment arrays and objects survive
+unrelated room edits. Legacy scalar equipment is preserved until a checkbox is
+changed, which replaces it with the selected equipment flags.

@@ -90,7 +90,7 @@ describe("Clerk content-only MCP principal", () => {
         role: "cos_admin",
         principalType: "API_KEY",
       })
-    ).toEqual({ actorType: "API_KEY", actorId: "key_1" });
+    ).toEqual({ actorType: "AGENT", actorId: "key_1" });
   });
 
   it("tools/list for Clerk mcpAdmin excludes system tools", () => {

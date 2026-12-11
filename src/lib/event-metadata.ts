@@ -164,6 +164,10 @@ export function buildEventMetadata(
 export const EVENT_METADATA_SELECT = {
   name: true,
   slug: true,
+  cfpOpen: true,
+  cfpCloseDate: true,
+  status: true,
+  eventType: true,
   description: true,
   bannerUrl: true,
   logoUrl: true,

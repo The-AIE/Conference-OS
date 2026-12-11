@@ -1105,9 +1105,9 @@ describe('agent/API writes', () => {
     );
 
     const mcpAcl = readFileSync(join(repoRoot, 'src/lib/mcp-acl.ts'), 'utf8');
-    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"\s*\|\s*"HUMAN"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"AGENT"\s*\|\s*"HUMAN"/);
     expect(mcpAcl).toMatch(/actorType:\s*"HUMAN"/);
-    expect(mcpAcl).toMatch(/actorType:\s*"API_KEY"/);
+    expect(mcpAcl).toMatch(/actorType:\s*"AGENT"/);
   });
 
   // Positive control: proves the discovery scan actually fails when a

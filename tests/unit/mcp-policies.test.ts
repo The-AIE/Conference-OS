@@ -513,7 +513,7 @@ describe("update_event_policies", () => {
     expect(mockAuditLogCreate).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        actorType: "API_KEY",
+        actorType: "AGENT",
         actorId: "key_1",
         action: "MCP_UPDATE_EVENT_POLICIES",
         entityType: "event",

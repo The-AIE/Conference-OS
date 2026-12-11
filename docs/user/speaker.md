@@ -12,6 +12,13 @@ session proposal form._
 
 ## Submit a proposal
 
+The landing CFP section, CFP page, Call for Speakers page, and Speakers page
+share the event's CFP status. Before the call opens, use the speaker interest
+link or form to request a notification. Once the call is closed, or the event
+is cancelled, completed, or ended, these surfaces offer neither a submission
+nor a speaker-interest action. Event types without a CFP show neither action.
+An open call states its closing date when one is configured.
+
 1. Open `/events/<event-slug>/cfp` while the call for proposals is open.
 2. Read the event's themes, formats, levels, deadlines, and any example talks.
 3. Enter accurate speaker information, biography, organization, and public
@@ -19,6 +26,11 @@ session proposal form._
 4. Describe the session with a clear title, abstract, audience level, format,
    and learning outcome.
 5. Review every field before submitting and keep the confirmation.
+
+Choosing first-time speaker hides the past-talk video and slides URL fields,
+disables their validation, and excludes those keys from your submission. Your
+typed drafts are preserved only while this form remains mounted; refreshing
+the page or unmounting the form does not preserve them.
 
 Next to the submit button, the form says that submitting agrees to
 speaker-program email about the event. That sentence is the notice. There

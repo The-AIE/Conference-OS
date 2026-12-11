@@ -5,6 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { RoomType } from '@prisma/client';
 import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
@@ -205,9 +206,8 @@ describe('RoomType options match schema (#277)', () => {
       .map((line) => line.trim())
       .filter((line) => line && !line.startsWith('//'));
 
-    for (const roomType of schemaTypes) {
-      expect(roomForm).toContain(`'${roomType}'`);
-    }
+    expect(Object.values(RoomType).sort()).toEqual(schemaTypes.sort());
+    expect(roomForm).toContain('const ROOM_TYPES = Object.values(RoomType);');
 
     // Historical invalid options that must not reappear
     for (const invalid of ['CONFERENCE', 'LOUNGE', 'DINING', 'OTHER']) {

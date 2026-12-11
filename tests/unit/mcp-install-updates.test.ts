@@ -112,7 +112,7 @@ describe("MCP install_status / promote_install (#1096)", () => {
     expect(mocks.promoteInstall).toHaveBeenCalledWith(
       expect.objectContaining({
         confirm: false,
-        actor: { actorType: "API_KEY", actorId: "key_cos" },
+        actor: { actorType: "AGENT", actorId: "key_cos" },
       }),
     );
   });
@@ -123,7 +123,7 @@ describe("MCP install_status / promote_install (#1096)", () => {
       expect.objectContaining({
         confirm: true,
         target: "bbbbbbb",
-        actor: { actorType: "API_KEY", actorId: "key_cos" },
+        actor: { actorType: "AGENT", actorId: "key_cos" },
       }),
     );
   });

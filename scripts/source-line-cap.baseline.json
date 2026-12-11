@@ -57,7 +57,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts",
-    "lines": 1002
+    "lines": 999
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/components/session-modal.tsx",
@@ -277,7 +277,7 @@
   },
   {
     "path": "src/lib/mcp-tools/registry.ts",
-    "lines": 898
+    "lines": 678
   },
   {
     "path": "src/lib/message-safety.ts",
@@ -310,10 +310,6 @@
   {
     "path": "src/lib/registration-payment-state.ts",
     "lines": 1034
-  },
-  {
-    "path": "src/lib/security-headers.ts",
-    "lines": 624
   },
   {
     "path": "src/lib/services/sponsorship.ts",
