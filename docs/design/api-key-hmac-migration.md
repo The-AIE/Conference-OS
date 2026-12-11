@@ -39,7 +39,7 @@ The separate **414-U4 custom-domain/embed self-fetch unit is explicitly excluded
 | MCP dispatch | `resolveMcpAuth` detects a trimmed bearer beginning `cos_`, but passes the original request to validation with required `mcp` scope. It translates error responses to JSON-RPC, status preserved, 401 code -32001/WWW-Authenticate and other status code -32003; it does not copy the helper's retry/rate headers. Non-cos tokens and cookies follow the separate Clerk path. [S08](#s08) |
 | Connector access | After successful key validation (and current usage write), connector-named keys recheck their creator's current account access. A per-process 60-second cache applies; missing/off account denies 403, lookup failure 503, and non-site-admins lose homepage-write scope. Preserve this ordering and cache. [S08](#s08), [S09](#s09) |
 | MCP request / tool authorization | POST then consumes `mcp:principal` for the returned key id, 60/minute, durable backend by default in production (existing explicit override remains), and fail-open on store error. JSON parsing and tool dispatch follow. Tool tier, event scope, denylist/content restrictions and extra scopes remain separate checks. Authentication can therefore succeed and update usage even if the downstream operation fails. Route catch maps unexpected exceptions through the error registry. [S10](#s10), [S11](#s11) |
-| HTTP callers | Direct callers and required scopes are exhaustively listed below. They return auth responses immediately, apply event restrictions in their handlers, and catch exceptions via the error registry. No additional successful-call limiter is inside `validateApiKey`; do not introduce one during this migration. [S12](#s12) |
+| HTTP callers | Direct callers and required scopes are exhaustively listed below. They return auth responses immediately and apply event restrictions in their handlers. `validateApiKey` does not catch storage exceptions: each v1 route's surrounding catch retains its existing route-specific 500 `apiError` message, except check-in, whose POST and GET catches retain `{success: false, message: "Internal server error"}`. Only the MCP route maps an unexpected exception through the shared error registry. No additional successful-call limiter is inside `validateApiKey`; do not introduce one during this migration. [S10](#s10), [S12](#s12), [S13](#s13) |
 
 Direct runtime call-site inventory (`rg -n 'validateApiKey' src`, excluding imports,
 comments and inventories); pairs are read/write unless stated otherwise:
@@ -64,8 +64,11 @@ content-only human principals) and the OAuth token route through
 REST helper failures use `{success: false, data: null, meta: null, error}` with
 “Missing or invalid Authorization header”, “Invalid API key”, or
 “Missing required scope: <scope>”. Limiter denial instead uses `{error}` plus
-retry/rate headers. Storage exceptions propagate to caller error-registry handling;
-they are not converted to invalid-token responses. [S05](#s05), [S06](#s06), [S13](#s13)
+retry/rate headers. Storage exceptions remain uncaught inside `validateApiKey` and
+are not converted to invalid-token responses. Each ordinary v1 caller then returns
+its existing route-specific `apiError(..., 500)` envelope and message; check-in
+instead retains `{success: false, message: "Internal server error"}`. Only the MCP
+route maps the exception through `errorResponseFromUnknown`. [S05](#s05), [S06](#s06), [S10](#s10), [S12](#s12), [S13](#s13)
 
 ## Proposed dual-hash protocol (not implemented)
 
@@ -95,7 +98,10 @@ not a user, and must never be reused for different material.
    still legacy-only**. Filtering all migrated rows out of the second read would
    cause a false denial in this race. Compare legacy bcrypt candidates sequentially
    exactly as today; never take only the first prefix match. Preserve required-scope
-   checking and error bodies.
+   checking and every caller's existing exception propagation and error envelope:
+   do not catch storage exceptions inside `validateApiKey`; retain each v1 route's
+   route-specific 500 response, including check-in's distinct body, and retain only
+   the MCP route's shared-registry mapping.
    Do not backfill from bcrypt hashes: only a successfully verified plaintext
    token can produce its new digest. Scope denial does not trigger migration.
 4. After successful legacy comparison and required scope, attempt a bounded,
