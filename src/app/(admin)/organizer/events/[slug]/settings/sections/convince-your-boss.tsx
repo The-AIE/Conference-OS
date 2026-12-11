@@ -87,8 +87,9 @@ export default function ConvinceYourBossSection({
 
   async function save(next: boolean, success: string) {
     if (locked()) return;
+    const previousEnabled = enabled;
     setEnabled(next);
-    await run(
+    const confirmed = await run(
       () =>
         updateEventJustificationConfig(event.id, {
           enabled: next,
@@ -109,6 +110,7 @@ export default function ConvinceYourBossSection({
         onSuccess: () => setSavedEnabled(next),
       },
     );
+    if (!confirmed) setEnabled(previousEnabled);
   }
   async function handleSave() {
     await save(enabled, 'Convince Your Boss settings saved');

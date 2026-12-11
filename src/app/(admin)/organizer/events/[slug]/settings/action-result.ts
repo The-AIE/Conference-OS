@@ -46,8 +46,10 @@ export function serializableSettingsData(
   if (seen.has(value) || (!Array.isArray(value) && !settingsRecord(value)))
     return false;
   seen.add(value);
-  const valid = Object.values(value).every((item) =>
-    serializableSettingsData(item, seen),
+  const valid = Object.values(Object.getOwnPropertyDescriptors(value)).every(
+    (property) =>
+      !property.enumerable ||
+      ("value" in property && serializableSettingsData(property.value, seen)),
   );
   seen.delete(value);
   return valid;

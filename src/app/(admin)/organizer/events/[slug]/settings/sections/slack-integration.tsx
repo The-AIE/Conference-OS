@@ -58,7 +58,8 @@ export default function SlackIntegrationSection({
   const [settings, setSettings] = useState(initialSettings);
   const [webhookUrl, setWebhookUrl] = useState('');
   const { pending: saving, run } = useSettingsMutation();
-  const unchanged = useSettingsSnapshot({ settings, webhookUrl });
+  const settingsUnchanged = useSettingsSnapshot(settings);
+  const webhookUnchanged = useSettingsSnapshot(webhookUrl);
 
   const toggleTrigger = (trigger: SlackTriggerName, checked: boolean) => {
     setSettings((current) => ({
@@ -86,8 +87,15 @@ export default function SlackIntegrationSection({
         safeErrors: integrationErrors("Slack"),
         success: "Slack integration updated",
         onSuccess: (data) => {
-          if (unchanged()) {
+          if (settingsUnchanged()) {
             setSettings(data);
+          } else {
+            setSettings((current) => ({
+              ...current,
+              configured: data.configured,
+            }));
+          }
+          if (webhookUnchanged()) {
             setWebhookUrl("");
           }
         },

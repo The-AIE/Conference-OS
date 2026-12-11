@@ -27,14 +27,17 @@ export default function VenueAndRoomsSection({
   const [selectedVenueId, setSelectedVenueId] = useState<string | null>(
     event.venueId || null
   );
+  const [retryVenueId, setRetryVenueId] = useState<string | null | undefined>();
 
   const handleVenueChange = async (venueId: string | null) => {
     if (locked()) return;
     setSelectedVenueId(venueId);
-    await run(() => updateEventVenue(event.id, venueId), {
+    setRetryVenueId(undefined);
+    const confirmed = await run(() => updateEventVenue(event.id, venueId), {
       adapt: rowResult,
       success: "Venue updated successfully",
     });
+    if (!confirmed) setRetryVenueId(venueId);
   };
 
   const currentVenue = venues.find((v) => v.id === selectedVenueId);
@@ -63,10 +66,12 @@ export default function VenueAndRoomsSection({
               </option>
             ))}
           </select>
-          <button type="button" disabled={isLoading} onClick={() => handleVenueChange(selectedVenueId)}
-            className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">
-            {isLoading ? 'Saving…' : 'Save venue'}
-          </button>
+          {retryVenueId === selectedVenueId && (
+            <button type="button" disabled={isLoading} onClick={() => handleVenueChange(selectedVenueId)}
+              className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">
+              {isLoading ? 'Saving…' : 'Save venue'}
+            </button>
+          )}
         </div>
 
         {currentVenue && (

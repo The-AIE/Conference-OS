@@ -7,7 +7,6 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { isMainModule } from './lib/is-main.mjs';
-
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const settings = 'src/app/(admin)/organizer/events/[slug]/settings';
 // Diagnostic dispositions, not an allowlist or an enforcing sensor. Unit 2 must
@@ -67,7 +66,6 @@ function actionModule(path, specifier) {
   const resolved = specifier.startsWith('@/') ? `src/${specifier.slice(2)}` : relative(root, resolve(root, path, '..', specifier));
   return resolved === `${settings}/actions` || resolved.startsWith(`${settings}/actions/`) || resolved === 'src/app/(admin)/organizer/reviews/actions';
 }
-
 export function inventory() {
   const actions = new Map();
   for (const path of files(`${settings}/actions`)) {

@@ -8,7 +8,6 @@ import { act, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen } from '../helpers/component-render';
-
 const mocks = vi.hoisted(() => ({
   updateAiAgent: vi.fn(), updateEventTravelContent: vi.fn(),
   updateSlackIntegration: vi.fn(), testSlackIntegration: vi.fn(), deleteEvent: vi.fn(),
@@ -21,13 +20,11 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push, refres
 vi.mock('@/lib/client-errors', () => ({ captureClientError: mocks.capture }));
 vi.mock('@/lib/uploadthing', () => ({ UploadButton: () => null }));
 vi.mock('@/components/field-help', () => ({ FieldHelp: () => null, fieldHelpDescribedById: () => undefined }));
-
 import AiAgent from '@/app/(admin)/organizer/events/[slug]/settings/sections/ai-agent';
 import Travel from '@/app/(admin)/organizer/events/[slug]/settings/sections/travel';
 import Slack from '@/app/(admin)/organizer/events/[slug]/settings/sections/slack-integration';
 import Discord from '@/app/(admin)/organizer/events/[slug]/settings/sections/discord-integration';
 import Danger from '@/app/(admin)/organizer/events/[slug]/settings/sections/danger-zone';
-
 const UNCERTAIN = 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.';
 const event = { id: 'event-1', slug: 'conference', name: 'Conference', agentEnabled: true, agentName: 'Guide' } as Event;
 const settings = { configured: true, enabled: true, triggers: [] };
@@ -35,13 +32,11 @@ const button = (name: string) => screen.getByRole('button', { name }) as HTMLBut
 const change = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
 const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const refusal = 'This event cannot be deleted because volunteer program records are preserved. A saved program, profile, waiver version, acceptance, or benefit grant stays with the event. Disabling applications does not remove those records.';
-
 const cases = [
   {
     name: 'ai-agent', action: mocks.updateAiAgent, success: { ok: true, data: null },
     safe: { ok: false, error: 'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.' },
-    mount: () => render(createElement(AiAgent, { event })),
-    field: () => input('Agent Name'), save: () => button('Save Configuration'),
+    mount: () => render(createElement(AiAgent, { event })), field: () => input('Agent Name'), save: () => button('Save Configuration'),
     submit: () => fireEvent.click(button('Save Configuration')),
     current: (value: string) => expect(mocks.updateAiAgent.mock.lastCall?.[1].agentName).toBe(value),
   },
@@ -49,37 +44,29 @@ const cases = [
     name: 'travel', action: mocks.updateEventTravelContent,
     success: { travelContent: { hotels: [], transitInfo: 'Station' }, updatedAt: new Date('2026-01-01') },
     safe: { ok: false, error: UNCERTAIN },
-    mount: () => render(createElement(Travel, { event, pageConfig: null, venue: null, venueSettingsHref: '/venue' })),
-    field: () => input('Transit info'), save: () => button('Save travel settings'),
+    mount: () => render(createElement(Travel, { event, pageConfig: null, venue: null, venueSettingsHref: '/venue' })), field: () => input('Transit info'), save: () => button('Save travel settings'),
     submit: () => fireEvent.click(button('Save travel settings')),
     current: (value: string) => expect(mocks.updateEventTravelContent.mock.lastCall?.[1].transitInfo).toBe(value),
   },
   {
     name: 'slack', action: mocks.updateSlackIntegration,
     success: { success: true, settings }, safe: { success: false, error: 'Invalid Slack configuration' },
-    mount: () => render(createElement(Slack, { eventId: event.id, initialSettings: settings })),
-    field: () => input('Incoming Webhook URL'), save: () => button('Save Slack settings'),
+    mount: () => render(createElement(Slack, { eventId: event.id, initialSettings: settings })), field: () => input('Incoming Webhook URL'), save: () => button('Save Slack settings'),
     submit: () => fireEvent.click(button('Save Slack settings')),
     current: (value: string) => expect(mocks.updateSlackIntegration.mock.lastCall?.[1].webhookUrl).toBe(value),
   },
   {
     name: 'discord', action: mocks.updateDiscordIntegration,
     success: { success: true, settings }, safe: { success: false, error: 'Invalid Discord configuration' },
-    mount: () => render(createElement(Discord, { eventId: event.id, initialSettings: settings })),
-    field: () => input('Incoming Webhook URL'), save: () => button('Save Discord settings'),
+    mount: () => render(createElement(Discord, { eventId: event.id, initialSettings: settings })), field: () => input('Incoming Webhook URL'), save: () => button('Save Discord settings'),
     submit: () => fireEvent.click(button('Save Discord settings')),
     current: (value: string) => expect(mocks.updateDiscordIntegration.mock.lastCall?.[1].webhookUrl).toBe(value),
   },
   {
     name: 'danger-zone', action: mocks.deleteEvent, success: { ok: true },
     safe: { ok: false, code: 'volunteer_records', message: refusal },
-    mount: () => {
-      render(createElement(Danger, { event }));
-      fireEvent.click(button('Delete Event'));
-      change(screen.getByPlaceholderText(/Type the event name/), event.name);
-    },
-    field: () => screen.getByPlaceholderText(/Type the event name/) as HTMLInputElement,
-    save: () => button('Permanently Delete Event'),
+    mount: () => { render(createElement(Danger, { event })); fireEvent.click(button('Delete Event')); change(screen.getByPlaceholderText(/Type the event name/), event.name); },
+    field: () => screen.getByPlaceholderText(/Type the event name/) as HTMLInputElement, save: () => button('Permanently Delete Event'),
     submit: async () => {
       await act(async () => { fireEvent.click(button('Permanently Delete Event')); });
       fireEvent.click(button('Yes, delete this event forever'));
@@ -87,7 +74,6 @@ const cases = [
     current: () => expect(mocks.deleteEvent.mock.lastCall).toEqual([event.id]),
   },
 ];
-
 beforeEach(() => { Object.values(mocks).forEach(mock => mock.mockReset()); });
 describe.each(cases)('$name confirmed save boundary', (testCase) => {
   it.each(['undefined', 'rejection', 'safe', 'malformed', 'unsafe', 'success'])(
@@ -98,93 +84,83 @@ describe.each(cases)('$name confirmed save boundary', (testCase) => {
           kind === 'malformed' ? { ok: true, data: undefined } :
             kind === 'unsafe' ? { ok: false, error: 'SENTINEL_INTERNAL_ERROR' } : undefined,
       );
-      testCase.mount();
-      const value = testCase.name === 'danger-zone' ? event.name : 'Draft';
-      change(testCase.field(), value);
-      await testCase.submit();
-      await act(async () => {});
-      expect(testCase.action).toHaveBeenCalledTimes(1);
-      expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
-      expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1);
-      expect(testCase.save().disabled).toBe(false);
-      expect(document.body.textContent).not.toContain('SENTINEL_INTERNAL_ERROR');
-      expect(JSON.stringify(mocks.error.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
+      testCase.mount(); const value = testCase.name === 'danger-zone' ? event.name : 'Draft';
+      change(testCase.field(), value); await testCase.submit(); await act(async () => {});
+      expect(testCase.action).toHaveBeenCalledTimes(1); expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
+      expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1); expect(testCase.save().disabled).toBe(false);
+      expect(document.body.textContent).not.toContain('SENTINEL_INTERNAL_ERROR'); expect(JSON.stringify(mocks.error.mock.calls)).not.toContain('SENTINEL_INTERNAL_ERROR');
       expect(mocks.capture).not.toHaveBeenCalled();
       if (kind !== 'success') {
         expect(testCase.field().value).toBe(value);
         expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? ('error' in testCase.safe ? testCase.safe.error : refusal) : UNCERTAIN);
-        expect(mocks.push).not.toHaveBeenCalled();
-        expect(mocks.refresh).not.toHaveBeenCalled();
-        testCase.action.mockResolvedValueOnce(testCase.success);
-        const next = testCase.name === 'danger-zone' ? event.name : 'Next draft';
-        change(testCase.field(), next);
-        await testCase.submit();
-        await act(async () => {});
-        testCase.current(next);
-        expect(testCase.action).toHaveBeenCalledTimes(2);
-        expect(mocks.success).toHaveBeenCalledTimes(1);
-        expect(mocks.error).toHaveBeenCalledTimes(1);
-        expect(testCase.save().disabled).toBe(false);
+        expect(mocks.push).not.toHaveBeenCalled(); expect(mocks.refresh).not.toHaveBeenCalled();
+        testCase.action.mockResolvedValueOnce(testCase.success); const next = testCase.name === 'danger-zone' ? event.name : 'Next draft';
+        change(testCase.field(), next); await testCase.submit(); await act(async () => {}); testCase.current(next);
+        expect(testCase.action).toHaveBeenCalledTimes(2); expect(mocks.success).toHaveBeenCalledTimes(1);
+        expect(mocks.error).toHaveBeenCalledTimes(1); expect(testCase.save().disabled).toBe(false);
       }
     },
   );
-
   it.each([false, true])('blocks double submission and keeps in-flight edits (success=%s)', async (succeeded) => {
     let settle!: (value: unknown) => void;
     testCase.action.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
-    testCase.mount();
-    if (testCase.name !== 'danger-zone') change(testCase.field(), 'Submitted');
-    await testCase.submit();
+    testCase.mount(); if (testCase.name !== 'danger-zone') change(testCase.field(), 'Submitted'); await testCase.submit();
     const pending = screen.getByRole('button', { name: /Saving|Deleting/ }) as HTMLButtonElement;
-    expect(pending.disabled).toBe(true);
-    fireEvent.click(pending);
-    expect(testCase.action).toHaveBeenCalledTimes(1);
-    expect(testCase.field().disabled).toBe(false);
+    expect(pending.disabled).toBe(true); fireEvent.click(pending);
+    expect(testCase.action).toHaveBeenCalledTimes(1); expect(testCase.field().disabled).toBe(false);
     change(testCase.field(), 'Newer draft');
     await act(async () => { settle(succeeded ? testCase.success : undefined); });
-    expect(testCase.field().value).toBe('Newer draft');
-    expect(mocks.success).toHaveBeenCalledTimes(succeeded ? 1 : 0);
+    expect(testCase.field().value).toBe('Newer draft'); expect(mocks.success).toHaveBeenCalledTimes(succeeded ? 1 : 0);
     expect(mocks.error).toHaveBeenCalledTimes(succeeded ? 0 : 1);
-    testCase.action.mockResolvedValueOnce(testCase.success);
-    if (testCase.name === 'danger-zone') change(testCase.field(), event.name);
-    await testCase.submit();
-    await act(async () => {});
+    testCase.action.mockResolvedValueOnce(testCase.success); if (testCase.name === 'danger-zone') change(testCase.field(), event.name);
+    await testCase.submit(); await act(async () => {});
     testCase.current(testCase.name === 'danger-zone' ? event.name : 'Newer draft');
-    expect(testCase.action).toHaveBeenCalledTimes(2);
-    expect(testCase.save().disabled).toBe(false);
-    expect(mocks.success).toHaveBeenCalledTimes(succeeded ? 2 : 1);
-    expect(mocks.error).toHaveBeenCalledTimes(succeeded ? 0 : 1);
+    expect(testCase.action).toHaveBeenCalledTimes(2); expect(testCase.save().disabled).toBe(false);
+    expect(mocks.success).toHaveBeenCalledTimes(succeeded ? 2 : 1); expect(mocks.error).toHaveBeenCalledTimes(succeeded ? 0 : 1);
   });
 });
-
 for (const [name, Component, testAction, saveAction] of [
   ['Slack', Slack, mocks.testSlackIntegration, mocks.updateSlackIntegration],
   ['Discord', Discord, mocks.testDiscordIntegration, mocks.updateDiscordIntegration],
 ] as const) {
+  it(`${name} applies the full confirmed settings and clears the webhook when the submitted draft is unchanged`, async () => {
+    saveAction.mockResolvedValueOnce({ success: true, settings: { configured: true, enabled: true, triggers: ['ANNOUNCEMENT'] } });
+    render(createElement(Component, { eventId: event.id, initialSettings: { configured: false, enabled: false, triggers: [] } }));
+    change(input('Incoming Webhook URL'), 'Submitted webhook'); await act(async () => { fireEvent.click(button(`Save ${name} settings`)); });
+    expect(input('Incoming Webhook URL').value).toBe('');
+    expect((screen.getByRole('checkbox', { name: new RegExp(`Enable ${name} notifications`) }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: /Organizer announcements/ }) as HTMLInputElement).checked).toBe(true); expect(button('Send test message').disabled).toBe(false);
+  });
+  it(`${name} applies confirmed metadata and clears only the submitted webhook while preserving an in-flight trigger edit`, async () => {
+    let settle!: (value: unknown) => void;
+    saveAction.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    render(createElement(Component, { eventId: event.id, initialSettings: { configured: false, enabled: true, triggers: [] } }));
+    change(input('Incoming Webhook URL'), 'Submitted webhook'); fireEvent.click(button(`Save ${name} settings`));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Organizer announcements/ }));
+    await act(async () => { settle({ success: true, settings: { configured: true, enabled: true, triggers: [] } }); });
+    expect(input('Incoming Webhook URL').value).toBe('');
+    expect((screen.getByRole('checkbox', { name: /Organizer announcements/ }) as HTMLInputElement).checked).toBe(true); expect(button('Send test message').disabled).toBe(false);
+  });
   it.each(['undefined', 'rejection', 'safe', 'malformed', 'success'])(`${name} test connection %s sends once and releases both controls`, async kind => {
     let settle!: (value: unknown) => void;
     let reject!: (error: Error) => void;
     testAction.mockImplementationOnce(() => new Promise((resolve, fail) => { settle = resolve; reject = fail; }));
-    render(createElement(Component, { eventId: event.id, initialSettings: settings }));
-    change(input('Incoming Webhook URL'), 'Draft');
+    render(createElement(Component, { eventId: event.id, initialSettings: settings })); change(input('Incoming Webhook URL'), 'Draft');
     const testButton = button('Send test message');
     fireEvent.click(testButton); fireEvent.click(testButton);
-    expect(testButton.disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
+    expect(testButton.disabled).toBe(true); expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
     expect(testAction).toHaveBeenCalledTimes(1); expect(saveAction).not.toHaveBeenCalled();
     change(input('Incoming Webhook URL'), 'New draft');
     await act(async () => {
       if (kind === 'rejection') reject(new Error('SENTINEL_INTERNAL_ERROR'));
       else settle(kind === 'success' ? { success: true } : kind === 'safe' ? { success: false, error: `${name} not configured` } : kind === 'malformed' ? { success: 'true' } : undefined);
     });
-    expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0);
-    expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1);
+    expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 1 : 0); expect(mocks.error).toHaveBeenCalledTimes(kind === 'success' ? 0 : 1);
     if (kind !== 'success') expect(mocks.error).toHaveBeenCalledWith(kind === 'safe' ? `${name} not configured` : UNCERTAIN);
     expect(input('Incoming Webhook URL').value).toBe('New draft');
     expect(testButton.disabled).toBe(false); expect(button(`Save ${name} settings`).disabled).toBe(false);
     expect(document.body.textContent).not.toContain('SENTINEL_INTERNAL_ERROR');
-    testAction.mockResolvedValueOnce({ success: true });
-    await act(async () => { fireEvent.click(testButton); });
+    testAction.mockResolvedValueOnce({ success: true }); await act(async () => { fireEvent.click(testButton); });
     expect(testAction).toHaveBeenCalledTimes(2); expect(saveAction).not.toHaveBeenCalled();
     expect(mocks.success).toHaveBeenCalledTimes(kind === 'success' ? 2 : 1);
   });
