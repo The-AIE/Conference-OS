@@ -48,7 +48,6 @@ import { authorizePartnerLogoUpload } from '@/lib/partner-onboarding-server';
 import { completeTaskAttachment } from './task-attachment';
 import { f, log, rejectUploadedFile } from './shared';
 
-
 /**
  * Restrict avatar uploads to one raster image with the logo-sized 4MB cap. Exact PNG, JPEG, and
  * WebP MIME routes exclude SVG and broad image wildcards.
