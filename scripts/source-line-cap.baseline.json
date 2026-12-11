@@ -57,7 +57,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/actions.ts",
-    "lines": 1002
+    "lines": 999
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/schedule/components/session-modal.tsx",
