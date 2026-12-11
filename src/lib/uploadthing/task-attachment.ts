@@ -2,117 +2,19 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { createLogger } from '@/lib/logger';
-import { z } from 'zod';
-import { createUploadthing } from 'uploadthing/next';
-import { UploadThingError } from 'uploadthing/server';
+import type { UploadedFileData } from 'uploadthing/types';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import { requireEventMemberAction } from '@/lib/event-member';
 import { withSerializableRetry } from '@/lib/prisma-retry';
-import { PROJECT_ATTACHMENT_MAX_BYTES, PROJECT_ATTACHMENT_MAX_PER_TASK, PROJECT_ATTACHMENT_UPLOADTHING_ROUTES,
-  isAllowedAttachmentContentType, isAllowedUploadThingUrl, validateUploadCandidateFiles } from '@/lib/project-collab-core';
+import { PROJECT_ATTACHMENT_MAX_BYTES, PROJECT_ATTACHMENT_MAX_PER_TASK,
+  isAllowedAttachmentContentType, isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
-import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
+import { log, rejectUploadedFile } from './shared';
 
-const f = createUploadthing();
-const log = createLogger("api-uploadthing-core");
-
-/**
- * Check ProjectTaskAttachment ownership before deleting a rejected provider file, because another
- * callback may have committed an attachment for the same fileKey. Skip keys found in that table;
- * references from other tables and writes after this check are not protected. A replay rejected after
- * another route saves its URL can therefore delete that route's referenced provider file. Keep cleanup
- * failures from masking the rejection result. A follow-up expands ownership checks to every upload
- * route and avoids provider deletion when the key is missing.
- */
-export async function rejectUploadedFile<T extends { ok: false; error: string }>(
-  fileKey: string | null | undefined,
-  result: T
-): Promise<T> {
-  if (fileKey) {
-    const owner = await prisma.projectTaskAttachment.findUnique({
-      where: { fileKey },
-      select: { id: true },
-    });
-    if (owner) {
-      return result;
-    }
-  }
-  await deleteUploadThingFiles([fileKey]).catch(() => undefined);
-  return result;
-}
-
-/**
- * Require event-scoped tasks:manage authorization and exact MIME, size, and cap validation before
- * presigning task attachments. Persist only URL metadata and fileKey, enforce the per-task cap in a
- * SERIALIZABLE completion transaction, and skip rejected provider-object cleanup when a
- * ProjectTaskAttachment row already owns the fileKey at the cleanup check.
- */
-export const projectTaskAttachment = f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
-    .input(
-      z.object({
-        // Cuid-ish ids used by Prisma @default(cuid()) — reject obvious junk early.
-        taskId: z
-          .string()
-          .trim()
-          .min(8)
-          .max(64)
-          .regex(/^[a-z][a-z0-9_-]*$/i, 'Invalid task id'),
-      })
-    )
-    .middleware(async ({ input, files }) => {
-      const { taskId } = input;
-
-      const task = await prisma.projectTask.findFirst({
-        where: { id: taskId },
-        select: {
-          id: true,
-          eventId: true,
-          projectId: true,
-          title: true,
-          event: { select: { id: true, slug: true } },
-          project: { select: { id: true, eventId: true } },
-          _count: { select: { attachments: true } },
-        },
-      });
-      if (!task || !task.event || !task.project) {
-        // Do not leak whether the id exists vs cross-event — same message.
-        throw new UploadThingError('Task not found');
-      }
-      // Defense in depth: denormalized eventId must match the project's event.
-      if (task.eventId !== task.project.eventId || task.eventId !== task.event.id) {
-        throw new UploadThingError('Task not found');
-      }
-
-      // Event-scoped authorization (finding 3): uploads need tasks:manage on
-      // THIS task's event (EventMember OWNER/ADMIN or global admin).
-      const access = await requireEventMemberAction(task.eventId, 'tasks:manage');
-      if (!access) {
-        throw new UploadThingError('Unauthorized');
-      }
-
-      // Validate the client-declared files BEFORE presigning (finding 1):
-      // MIME allowlist, per-file size, and per-task cap headroom.
-      const candidates = validateUploadCandidateFiles(
-        files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
-        task._count.attachments
-      );
-      if (!candidates.ok) {
-        throw new UploadThingError(candidates.error);
-      }
-
-      return {
-        userId: access.clerkUserId,
-        taskId: task.id,
-        eventId: task.eventId,
-        projectId: task.projectId,
-        taskTitle: task.title,
-        eventSlug: task.event.slug,
-      };
-    })
-    .onUploadComplete(async ({ metadata, file }) => {
+export async function completeTaskAttachment({ metadata, file }: {
+  metadata: Record<'userId' | 'taskId' | 'eventId' | 'projectId' | 'taskTitle' | 'eventSlug', string>; file: UploadedFileData;
+}) {
       const contentType = file.type || 'application/octet-stream';
       if (!isAllowedAttachmentContentType(contentType)) {
         log.error('Rejected attachment content type after upload', contentType);
@@ -284,4 +186,4 @@ export const projectTaskAttachment = f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
         contentType: row.contentType,
         sizeBytes: row.sizeBytes,
       };
-    });
+    }

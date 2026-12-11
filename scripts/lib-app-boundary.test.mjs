@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -15,10 +15,6 @@ import { ESLint } from "eslint";
 import parser from "@typescript-eslint/parser";
 import { libAppBoundaryConfig } from "./lib-app-boundary.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
-// Remove only obsolete boundary fixtures; rm does not follow directory symlinks.
-if (existsSync(path.join(root, 'tmp'))) for (const name of readdirSync(path.join(root, 'tmp'))) {
-  if (name.startsWith('boundary-')) rmSync(path.join(root, 'tmp', name), { recursive: true, force: true });
-}
 const ruleId = "domain-boundary/no-app-imports";
 const overrideConfig = [{
   ...libAppBoundaryConfig,
@@ -46,6 +42,13 @@ test("all library source files obey the app boundary without exemptions", async 
   assert.deepEqual(results.flatMap(result => result.messages.filter(message => message.ruleId === ruleId)), []);
   console.info(`boundary sweep: ${results.length} files, ${Math.round(performance.now() - start)}ms`);
 });
+function rejects(title, source) {
+  test(title, async () => {
+    const messages = await violations(source);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].severity, 2);
+  });
+}
 for (const source of [
   'import "@/app";',
   'import { value } from "@/app/example";',
@@ -57,15 +60,22 @@ for (const source of [
   'export * from "../../app/example";',
   'const value = import("@/app/example");',
   'const value = import(`../../app/example`);',
+  "import(`./${'../../app/example'}`);",
+  "import(`${'@'}/${'app'}/example`);",
+  "require(flag + '@/app/example');",
+  "require(prefix + '../../app/example');",
+  "require('@/app/example' + flag);",
+  "(0, require)('@/app/example');",
+  "require.call(null, '@/app/example');",
+  "require.apply(null, ['@/app/example']);",
+  "require.bind(null)('@/app/example');",
+  "require.bind(null, '@/app/example')();",
+  "const load = require.bind(null); load('@/app/example');",
   'type Value = import("@/app/example").Value;',
   'const value = require("../../app/example");',
   'import value = require("@/app/example");',
 ]) {
-  test(`rejects boundary mutation: ${source}`, async () => {
-    const messages = await violations(source);
-    assert.equal(messages.length, 1);
-    assert.equal(messages[0].severity, 2);
-  });
+  rejects(`rejects boundary mutation: ${source}`, source);
 }
 const importForms = value => [
   ...['import { value } from', 'import type { Value } from', 'export * from'].map(prefix => `${prefix} "${value}";`),
@@ -73,19 +83,11 @@ const importForms = value => [
 ];
 for (const alias of ["@//app/example", "@///app/example"]) {
   for (const source of importForms(alias)) {
-    test(`rejects leading-slash alias mutation: ${source}`, async () => {
-      const messages = await violations(source);
-      assert.equal(messages.length, 1);
-      assert.equal(messages[0].severity, 2);
-    });
+    rejects(`rejects leading-slash alias mutation: ${source}`, source);
   }
 }
 for (const source of [`import "${path.join(root, "src/app")}";`, ...importForms(path.join(root, "src/app/example"))]) {
-  test(`rejects rooted app-path mutation: ${source}`, async () => {
-    const messages = await violations(source);
-    assert.equal(messages.length, 1);
-    assert.equal(messages[0].severity, 2);
-  });
+  rejects(`rejects rooted app-path mutation: ${source}`, source);
 }
 test("uses the repository root when ESLint runs from src/lib", async () => {
   const messages = await violations(
@@ -117,9 +119,7 @@ for (const source of [
   "const value = require.resolve('@/app/example');",
   "const value = createRequire(import.meta.url)('@/app/example');",
 ]) {
-  test(`rejects non-literal/loader mutation: ${source}`, async () => {
-    assert.equal((await violations(source)).length, 1);
-  });
+  rejects(`rejects non-literal/loader mutation: ${source}`, source);
 }
 test("non-app dynamic imports remain allowed", async () => {
   assert.deepEqual(await violations("import(`@/lib/${name}`); require('./' + name); import(name);"), []);
@@ -131,9 +131,7 @@ for (const expression of [
   '("@/app/" as string) + name', '(`@/app/${name}` satisfies string)!',
 ]) {
   for (const loader of ['import', 'require', 'require.resolve']) {
-    test(`rejects wrapped specifier mutation: ${loader}(${expression})`, async () => {
-      assert.equal((await violations(`${loader}(${expression});`)).length, 1);
-    });
+    rejects(`rejects wrapped specifier mutation: ${loader}(${expression})`, `${loader}(${expression});`);
   }
 }
 const boundLoaders = [
@@ -157,9 +155,7 @@ const boundLoaders = [
   'import { createRequire } from "module"; function run() { var req = createRequire(import.meta.url); req("@/app/example"); }',
 ];
 for (const source of boundLoaders) {
-  test(`rejects bound loader mutation: ${source}`, async () => {
-    assert.equal((await violations(source)).length, 1);
-  });
+  rejects(`rejects bound loader mutation: ${source}`, source);
 }
 test("wrapped and bound loaders are rejected in transitive dependencies", async (t) => {
   const fixture = boundaryFixture(t);
@@ -170,6 +166,7 @@ test("wrapped and bound loaders are rejected in transitive dependencies", async 
 });
 for (const source of [
   'import(name as string); require(name!); import("@/lib/missing" as const); require("@/application/example" satisfies string);',
+  "function run(require) { (0, require)('@/app/example'); require.call(null, '@/app/example'); require.apply(null, ['@/app/example']); require.bind(null)('@/app/example'); }",
   'function run(require) { (require)("@/app/example"); (require).resolve("@/app/example"); }',
   '(require)("@/app/example"); function require() {}',
   '{ (require)("@/app/example"); const require = unrelated; }',
@@ -228,9 +225,7 @@ test("refreshes component edges between lint calls and follows dynamic file syml
     assert.equal((await violations('import(`' + fixture + '/dynamic/${name}`);')).length, 1);
 });
 for (const source of ['import(`@/ap${rest}`);', 'require("../../ap" + rest);']) {
-  test(`rejects mid-segment prefix mutation: ${source}`, async () => {
-    assert.equal((await violations(source)).length, 1);
-  });
+  rejects(`rejects mid-segment prefix mutation: ${source}`, source);
 }
 test('diagnostics retain direct, multi-hop and cyclic dependency trails', async (t) => {
   const fixture = boundaryFixture(t);
@@ -251,9 +246,12 @@ test('external fixtures and root symlink are invisible to repository discovery a
   symlinkSync(fixture, path.join(fixture, 'cycle'));
   writeFileSync(path.join(fixture, 'forbidden.ts'), 'import "@/app/example";');
   try {
-    const files = execFileSync('rg', ['--files', '--hidden', '-g', '!.git', '-g', '!node_modules'], { cwd: root, encoding: 'utf8' });
+    const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
+    assert.ok(files.split('\n').includes('src/lib/inventory/index.ts'));
     assert.ok(!files.includes(path.basename(fixture)));
-    assert.ok(!files.split('\n').some(file => file.startsWith('tmp/boundary-')));
+    const discovered = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: path.join(fixture, 'checkout'), encoding: 'utf8' });
+    assert.equal(discovered, files);
+
   } finally { rmSync(fixture, { recursive: true, force: true }); }
   assert.ok(!existsSync(fixture));
   assert.ok(existsSync(path.join(root, 'package.json')));
@@ -270,6 +268,8 @@ test('I/O races fail closed without crashing the lint run', async () => {
     const messages = await violations(`import(\`${fixture}/\${name}\`);`);
     assert.equal(messages.length, 1);
     assert.equal(messages[0].messageId, 'unreadable');
+    assert.match(messages[0].message, /ENOENT.*<external>/);
+    assert.ok(!messages[0].message.includes(fixture));
   } finally {
     fs.readdirSync = original; syncBuiltinESMExports();
     rmSync(fixture, { recursive: true, force: true });

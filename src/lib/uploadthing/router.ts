@@ -3,14 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { createLogger } from "@/lib/logger";
 import { z } from 'zod';
-import { createUploadthing, type FileRouter } from 'uploadthing/next';
+import { type FileRouter } from 'uploadthing/next';
 import { UploadThingError } from 'uploadthing/server';
 import { prisma } from '@/lib/db';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { requireEventMemberAction } from '@/lib/event-member';
-import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
+import { PROJECT_ATTACHMENT_UPLOADTHING_ROUTES, validateUploadCandidateFiles, isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 import {
   EVENT_IMAGE_LOGO_MAX_BYTES,
   EVENT_IMAGE_UPLOADTHING_ROUTES,
@@ -46,10 +45,9 @@ import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { authorizePartnerLogoUpload } from '@/lib/partner-onboarding-server';
 
-import { projectTaskAttachment, rejectUploadedFile } from './task-attachment';
+import { completeTaskAttachment } from './task-attachment';
+import { f, log, rejectUploadedFile } from './shared';
 
-const log = createLogger("api-uploadthing-core");
-const f = createUploadthing();
 
 /**
  * Restrict avatar uploads to one raster image with the logo-sized 4MB cap. Exact PNG, JPEG, and
@@ -62,7 +60,68 @@ const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
 } as const;
 
 export const ourFileRouter = {
-  projectTaskAttachment,
+  projectTaskAttachment: f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
+    .input(
+      z.object({
+        // Cuid-ish ids used by Prisma @default(cuid()) — reject obvious junk early.
+        taskId: z
+          .string()
+          .trim()
+          .min(8)
+          .max(64)
+          .regex(/^[a-z][a-z0-9_-]*$/i, 'Invalid task id'),
+      })
+    )
+    .middleware(async ({ input, files }) => {
+      const { taskId } = input;
+
+      const task = await prisma.projectTask.findFirst({
+        where: { id: taskId },
+        select: {
+          id: true,
+          eventId: true,
+          projectId: true,
+          title: true,
+          event: { select: { id: true, slug: true } },
+          project: { select: { id: true, eventId: true } },
+          _count: { select: { attachments: true } },
+        },
+      });
+      if (!task || !task.event || !task.project) {
+        // Do not leak whether the id exists vs cross-event — same message.
+        throw new UploadThingError('Task not found');
+      }
+      // Defense in depth: denormalized eventId must match the project's event.
+      if (task.eventId !== task.project.eventId || task.eventId !== task.event.id) {
+        throw new UploadThingError('Task not found');
+      }
+
+      // Event-scoped authorization (finding 3): uploads need tasks:manage on
+      // THIS task's event (EventMember OWNER/ADMIN or global admin).
+      const access = await requireEventMemberAction(task.eventId, 'tasks:manage');
+      if (!access) {
+        throw new UploadThingError('Unauthorized');
+      }
+
+      // Validate the client-declared files BEFORE presigning (finding 1):
+      // MIME allowlist, per-file size, and per-task cap headroom.
+      const candidates = validateUploadCandidateFiles(
+        files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
+        task._count.attachments
+      );
+      if (!candidates.ok) {
+        throw new UploadThingError(candidates.error);
+      }
+
+      return {
+        userId: access.clerkUserId,
+        taskId: task.id,
+        eventId: task.eventId,
+        projectId: task.projectId,
+        taskTitle: task.title,
+        eventSlug: task.event.slug,
+      };
+    }).onUploadComplete(completeTaskAttachment),
 
   /**
    * Require event:manage for organizer imagery and accept only PNG, JPEG, or WebP, with an 8MB

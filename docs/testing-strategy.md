@@ -601,8 +601,10 @@ npm start
 Existing encrypted data requires its original key; the verification launcher inherits configured values.
 `scripts/dev/homepage-parity.sh` generates disposable keys once for both snapshots. Hosted keys: #567.
 
-The lib/app boundary uses `scripts/module-dependencies.mjs`: TypeScript parses extended config paths and resolves literal modules.
-Unlike the closed-file split guards, it follows filesystem imports, including types, rejects unresolved app paths, and expands dynamic prefixes from their parent directory.
-Build/vendor trees are excluded; unreadable local dependencies fail lint. Diagnostics include the dependency trail.
-Resolution and proven-safe closures are reused only while watched file, directory, symlink and configuration stamps agree.
-Cycles become safe only after the entire reachable search completes. Boundary fixtures live outside checkout discovery.
+The lib/app rule checks every `src/lib` file directly and walks non-lib intermediates (for example lib → components → app).
+It stops at other lib files, which are independently linted; unrestricted components may still import app modules.
+TypeScript resolves extended config aliases and extension substitutions. ESLint import patterns alone cannot cover those paths,
+symlinks, dynamic prefixes, or bound CommonJS loaders. The bounded graph rejects unresolved app targets and reports complete trails.
+Source parsing is shared by exact content; filesystem, resolution and cycle-safe closure proofs last only one walk, with a final stamp check.
+Ignores are repository-relative and never hide `src` or `generated` sources. Failures expose operation/code/path, never source text.
+Fixtures use their own OS temporary directories and Git discovery; tests require no ripgrep.

@@ -7,7 +7,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createModuleGraph, repositoryRoot, moduleDependencies } from './module-dependencies.mjs';
+import { createModuleGraph, repositoryRoot, moduleDependencies, dependencyStats, boundaryCause } from './module-dependencies.mjs';
 
 test('actual inventory graph is acyclic even with static discount validation', () => {
   const transaction = path.join(repositoryRoot, 'src/lib/inventory/transactions.ts');
@@ -90,6 +90,7 @@ test('safe cycles and repeated edges reuse work, then invalidate on file and res
   const { root, write, graph } = fixture(t), a = path.join(root, 'a.ts'), b = path.join(root, 'b.ts');
   const forbidden = file => file.includes('/src/app/');
   write('a.ts', 'import "./b"; import "./b";'); write('b.ts', 'import "./a"; import "./missing";');
+  graph.snapshot(() => {
   assert.equal(graph.reaches(a, forbidden), null);
   const before = { ...graph.stats };
   assert.ok(before.realpaths > 0);
@@ -99,19 +100,22 @@ test('safe cycles and repeated edges reuse work, then invalidate on file and res
   assert.equal(graph.stats.parses, before.parses);
   assert.equal(graph.stats.resolutions, before.resolutions);
   assert.equal(graph.stats.visits, before.visits);
+  });
   write('missing.ts', 'import "#/app/new";');
   assert.deepEqual(graph.reaches(b, forbidden), [b, path.join(root, 'missing.ts'), path.join(root, 'src/app/new')]);
   write('missing.ts', 'export {};');
   assert.equal(graph.reaches(a, forbidden), null);
   write('b.ts', 'import "./a"; import "#/app/changed";');
-  assert.deepEqual(graph.reaches(a, forbidden), [a, b, path.join(root, 'src/app/changed')]);
-  assert.deepEqual(graph.reaches(b, forbidden), [b, path.join(root, 'src/app/changed')]);
+  graph.snapshot(() => {
+    assert.deepEqual(graph.reaches(a, forbidden), [a, b, path.join(root, 'src/app/changed')]);
+    assert.deepEqual(graph.reaches(b, forbidden), [b, path.join(root, 'src/app/changed')]);
+  });
 });
 test('dynamic expansion filters files, mid-segment prefixes, ignored trees and dangling links', t => {
   const { root, write, graph } = fixture(t), from = path.join(root, 'src/lib/from.ts');
   write('src/app/page.ts', 'export {};'); write('src/application/ok.ts', 'export {};');
   write('dynamic/real.ts', 'export {};'); mkdirSync(path.join(root, 'dynamic/directory.ts'));
-  for (const ignored of ['.git', '.next', 'node_modules', 'dist', 'build', 'vendor', 'generated', 'out', '.vercel', '.turbo', 'test-results', 'playwright-report']) write(`dynamic/${ignored}/bad.ts`, 'import "#/app/page";');
+  for (const ignored of ['.git', '.next', 'node_modules', 'dist', 'build', 'vendor', 'out', '.vercel', '.turbo', 'test-results', 'playwright-report']) write(`dynamic/${ignored}/bad.ts`, 'import "#/app/page";');
   symlinkSync(path.join(root, 'missing.ts'), path.join(root, 'dynamic/dangling.ts'));
   symlinkSync(path.join(root, 'dynamic'), path.join(root, 'dynamic/cycle'));
   assert.deepEqual(graph.targets(edge(path.join(root, 'dynamic/') , true), from), [path.join(root, 'dynamic/real.ts')]);
@@ -139,4 +143,60 @@ test('resolution invalidates when symlinks and extended path mappings change', t
   assert.deepEqual(graph.targets(edge('./link/value.js'), from), [path.join(root, 'one/value.ts')]);
   rmSync(path.join(root, 'link')); symlinkSync(path.join(root, 'two'), path.join(root, 'link'));
   assert.deepEqual(graph.targets(edge('./link/value.js'), from), [path.join(root, 'two/value.ts')]);
+});
+
+for (const parent of ['build', 'dist', 'vendor', 'coverage']) {
+  test(`checkout under ${parent} retains generated source edges`, t => {
+    const { root, write } = fixture(t), nested = path.join(root, parent);
+    write(`${parent}/tsconfig.json`, '{}');
+    write(`${parent}/src/lib/a.ts`, 'import "./generated/b";');
+    write(`${parent}/src/lib/generated/b.ts`, 'import "../../app/missing";');
+    const graph = createModuleGraph(undefined, { root: nested });
+    assert.deepEqual(graph.reaches(path.join(nested, 'src/lib/a.ts'), f => f.includes('/src/app/')),
+      ['src/lib/a.ts', 'src/lib/generated/b.ts', 'src/app/missing'].map(f => path.join(nested, f)));
+  });
+}
+
+test('parsing is shared by exact content; ordinary calls never create a checker', () => {
+  const before = { ...dependencyStats }, file = 'cache-test.ts';
+  moduleDependencies('import { createRequire } from "module"; const plain = make.bind(null); plain();', file);
+  moduleDependencies('import { createRequire } from "module"; const plain = make.bind(null); plain();', file);
+  assert.equal(dependencyStats.parses - before.parses, 1);
+  assert.equal(dependencyStats.programs, before.programs);
+  moduleDependencies('require("@/app/example");', file);
+  assert.equal(dependencyStats.parses - before.parses, 2);
+  assert.equal(dependencyStats.programs - before.programs, 1);
+});
+test('walk I/O is bounded independently of earlier roots; concurrent edits fail closed', t => {
+  const { root, write, graph } = fixture(t), never = () => false;
+  let first;
+  for (let i = 0; i < 10; i++) {
+    write(`file${i}.ts`, 'plain();');
+    const before = graph.stats.observations;
+    graph.reaches(path.join(root, `file${i}.ts`), never);
+    first ??= graph.stats.observations - before;
+    assert.equal(graph.stats.observations - before, first);
+  }
+  assert.throws(() => graph.snapshot(() => {
+    graph.reaches(path.join(root, 'file0.ts'), never);
+    write('file0.ts', 'import "#/app/mutated";');
+  }), error => /changed CHANGED: file0.ts/.test(boundaryCause(error)));
+});
+test('failure causes distinguish malformed config, missing source and programmer errors without source text', t => {
+  const { root, write, graph } = fixture(t), from = path.join(root, 'from.ts');
+  write('tsconfig.json', '{ malformed secret_source');
+  assert.throws(() => graph.targets(edge('#/app/x'), from), error => /^config TS\d+: tsconfig.json$/.test(boundaryCause(error)));
+  assert.throws(() => graph.dependencies(from), error => boundaryCause(error) === 'read ENOENT: from.ts');
+  assert.equal(boundaryCause(new TypeError('private identifier')), 'TypeError in dependency analysis');
+  const denied = createModuleGraph(() => { throw Object.assign(new Error('private identifier'), { code: 'EACCES' }); }, { root });
+  assert.throws(() => denied.dependencies(from), error => boundaryCause(error) === 'read EACCES: from.ts');
+});
+
+test('boundary walks only non-lib intermediates; other library files are checked independently', t => {
+  const { root, write } = fixture(t), lib = path.join(root, 'src/lib/b.ts'), component = path.join(root, 'src/components/c.ts');
+  write('src/lib/b.ts', 'import "#/app/page";'); write('src/components/c.ts', 'import "#/app/page";');
+  const graph = createModuleGraph(undefined, { root, stop: file => file === lib }), app = file => file.includes('/src/app/');
+  assert.equal(graph.reaches(lib, app), null); assert.equal(graph.stats.parses, 0);
+  assert.deepEqual(graph.targets(edge('#/app/page'), lib), [path.join(root, 'src/app/page')]);
+  assert.deepEqual(graph.reaches(component, app), [component, path.join(root, 'src/app/page')]);
 });

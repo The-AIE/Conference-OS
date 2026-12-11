@@ -24,13 +24,15 @@ describe('inventory domain producer (#412 unit 1)', () => {
 
   it('retains the exact publication guard entry and detects a missing invalidation', () => {
     const contract = requiredInvocations.find(([file]) => file === 'src/lib/inventory/index.ts');
-    expect(contract).toEqual(['src/lib/inventory/index.ts', 3, 'exact']);
+    expect(contract).toEqual(['src/lib/inventory/index.ts', 3, 'minimum']);
     const original = readFileSync(path.join(repositoryRoot, contract![0]), 'utf8');
-    for (const producer of [original, original.replaceAll('invalidatePublicTicketRemainingCounts()', 'invalidatePublicTicketRemainingCounts ( )')]) {
-      const [call] = executableInvalidationCalls(producer);
-      const mutation = producer.slice(0, call.start) + 'publishRemainingInventory()' + producer.slice(call.end) +
+    for (const producer of [original, original + '\ninvalidatePublicTicketRemainingCounts();', original.replaceAll('invalidatePublicTicketRemainingCounts()', 'invalidatePublicTicketRemainingCounts ( )')]) {
+      const calls = executableInvalidationCalls(producer);
+      // Leave exactly two executable calls, even if the producer adds legitimate invalidations.
+      const mutation = calls.slice(2).reverse().reduce((text, call) =>
+        text.slice(0, call.start) + 'publishRemainingInventory()' + text.slice(call.end), producer) +
         '\n// invalidatePublicTicketRemainingCounts();';
-      expect(executableInvalidationCount(producer)).toBe(3);
+      expect(executableInvalidationCount(producer)).toBeGreaterThanOrEqual(3);
       expect(publicationContractSatisfied(producer, contract!)).toBe(true);
       expect(executableInvalidationCount(mutation)).toBe(2);
       expect(publicationContractSatisfied(mutation, contract!)).toBe(false);

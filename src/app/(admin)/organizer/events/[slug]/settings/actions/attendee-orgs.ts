@@ -7,7 +7,12 @@
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
-import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
+import { appError, isAppError, type PublicErrorBody } from "@/lib/errors";
+import { HttpUrlValidationError } from "@/lib/url-validation";
+import { normalizeAttendeeOrgLogo } from "@/lib/attendee-org-logo";
+import { headers } from "next/headers";
+import { publicServingOrigin } from "@/lib/custom-domain-core";
+import { resolvePublicAppOrigin } from "@/lib/public-app-url";
 
 export type AttendeeOrganizationDto = {
   id: string;
@@ -16,30 +21,36 @@ export type AttendeeOrganizationDto = {
   displayOrder: number;
 };
 
+class OrganizationNameError extends Error {}
+
+async function logoContext(customDomain: string | null) {
+  const installOrigin = resolvePublicAppOrigin();
+  // Raw x-csp-request-origin is forgeable on matcher-excluded action paths.
+  const currentOrigin = publicServingOrigin({ headers: await headers(), nextUrl: new URL(installOrigin) });
+  return { installOrigin, currentOrigin: currentOrigin || undefined, customDomain };
+}
+
 function revalidateEventPublicSurfaces(slug: string) {
   revalidatePath(`/organizer/events/${slug}/settings`);
   revalidatePath(`/events/${slug}`);
 }
 
-export async function createAttendeeOrganization(
+async function createAuthorizedOrganization(
   eventId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
-  await requireEventPermission("event:manage", { eventId });
-
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, customDomain: true },
   });
-  if (!event) throw new Error('Event not found');
+  if (!event) throw appError('ERR_API_002');
 
   const name = data.name?.trim() ?? '';
-  if (!name) throw new Error('Organization name is required.');
-  if (name.length > 200) throw new Error('Organization name is too long.');
+  if (!name) throw new OrganizationNameError('Organization name is required.');
+  if (name.length > 200) throw new OrganizationNameError('Organization name is too long.');
 
-  const logoUrl = normalizeOptionalHttpUrl(data.logoUrl?.trim() || null, {
-    label: 'Organization logo URL',
-    kind: 'image',
+  const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
+    ...await logoContext(event.customDomain),
   });
 
   const maxOrder = await prisma.eventAttendeeOrganization.aggregate({
@@ -66,36 +77,34 @@ export async function createAttendeeOrganization(
   };
 }
 
-export async function updateAttendeeOrganization(
+async function updateAuthorizedOrganization(
   eventId: string,
   orgId: string,
-  data: { name: string; logoUrl: string | null }
+  data: { name: string; logoUrl?: string | null }
 ): Promise<AttendeeOrganizationDto> {
-  await requireEventPermission("event:manage", { eventId });
-
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, customDomain: true },
   });
-  if (!event) throw new Error('Event not found');
+  if (!event) throw appError('ERR_API_002');
 
   const existing = await prisma.eventAttendeeOrganization.findFirst({
     where: { id: orgId, eventId: event.id },
   });
-  if (!existing) throw new Error('Organization not found.');
+  if (!existing) throw appError('ERR_API_002');
 
   const name = data.name?.trim() ?? '';
-  if (!name) throw new Error('Organization name is required.');
-  if (name.length > 200) throw new Error('Organization name is too long.');
+  if (!name) throw new OrganizationNameError('Organization name is required.');
+  if (name.length > 200) throw new OrganizationNameError('Organization name is too long.');
 
-  const logoUrl = normalizeOptionalHttpUrl(data.logoUrl?.trim() || null, {
-    label: 'Organization logo URL',
-    kind: 'image',
+  const logoUrl = normalizeAttendeeOrgLogo(data.logoUrl, {
+    ...await logoContext(event.customDomain),
+    existingLogoUrl: existing.logoUrl,
   });
 
   const row = await prisma.eventAttendeeOrganization.update({
     where: { id: orgId },
-    data: { name, logoUrl },
+    data: { name, ...(logoUrl === undefined ? {} : { logoUrl }) },
   });
 
   revalidateEventPublicSurfaces(event.slug);
@@ -105,6 +114,42 @@ export async function updateAttendeeOrganization(
     logoUrl: row.logoUrl,
     displayOrder: row.displayOrder,
   };
+}
+
+type AttendeeOrganizationFormResult =
+  | { success: true; organization: AttendeeOrganizationDto }
+  | ({ success: false; field: 'name' | 'logo' } & PublicErrorBody);
+
+async function organizationResult(save: () => Promise<AttendeeOrganizationDto>): Promise<AttendeeOrganizationFormResult> {
+  try {
+    return { success: true, organization: await save() };
+  } catch (error) {
+    // Only curated field errors may override registry copy; unexpected errors
+    // never expose their message, even to a direct action caller.
+    if (error instanceof HttpUrlValidationError || error instanceof OrganizationNameError) {
+      return { success: false, field: error instanceof HttpUrlValidationError ? 'logo' : 'name',
+        ...appError('ERR_API_001', { message: error.message }).toPublicJSON() };
+    }
+    if (isAppError(error)) throw error;
+    throw appError('ERR_API_004', { cause: error });
+  }
+}
+
+export async function createAttendeeOrganization(
+  eventId: string,
+  data: { name: string; logoUrl: string | null }
+): Promise<AttendeeOrganizationFormResult> {
+  await requireEventPermission("event:manage", { eventId });
+  return organizationResult(() => createAuthorizedOrganization(eventId, data));
+}
+
+export async function updateAttendeeOrganization(
+  eventId: string,
+  orgId: string,
+  data: { name: string; logoUrl?: string | null }
+): Promise<AttendeeOrganizationFormResult> {
+  await requireEventPermission("event:manage", { eventId });
+  return organizationResult(() => updateAuthorizedOrganization(eventId, orgId, data));
 }
 
 export async function deleteAttendeeOrganization(
