@@ -11,9 +11,7 @@ const own = (value: Record<string, unknown>, key: string) =>
   Object.hasOwn(value, key);
 // Existing row-returning actions stay unchanged. Project only the acknowledgement;
 // dates, provider objects and the rest of a Prisma row never enter the new contract.
-export function rowResult(
-  value: unknown,
-): SettingsActionResult<null> | undefined {
+export function rowResult(value: unknown): SettingsActionResult<null> | undefined {
   if (
     settingsRecord(value) &&
     !own(value, "ok") &&
@@ -23,9 +21,7 @@ export function rowResult(
   )
     return { ok: true, data: null };
 }
-export function travelResult(
-  value: unknown,
-): SettingsActionResult<null> | undefined {
+export function travelResult(value: unknown): SettingsActionResult<null> | undefined {
   if (
     !settingsRecord(value) ||
     !own(value, "travelContent") ||
@@ -44,9 +40,7 @@ export function travelResult(
   )
     return { ok: true, data: null };
 }
-export function declaredSuccess(
-  value: unknown,
-): SettingsActionResult<null> | undefined {
+export function declaredSuccess(value: unknown): SettingsActionResult<null> | undefined {
   if (settingsRecord(value) && own(value, "success") && value.success === true)
     return { ok: true, data: null };
 }
@@ -114,13 +108,6 @@ export function integrationResult(value: unknown, test = false): unknown {
       ].includes(trigger),
     )
   ) {
-    return {
-      ok: true,
-      data: {
-        configured: data.configured,
-        enabled: data.enabled,
-        triggers: data.triggers,
-      },
-    };
+    return { ok: true, data: { configured: data.configured, enabled: data.enabled, triggers: data.triggers } };
   }
 }

@@ -57,7 +57,7 @@ export default function SlackIntegrationSection({
 }) {
   const [settings, setSettings] = useState(initialSettings);
   const [webhookUrl, setWebhookUrl] = useState('');
-  const { pending: saving, run } = useSettingsMutation();
+  const { pending: saving, pendingAction, run } = useSettingsMutation();
   const settingsUnchanged = useSettingsSnapshot(settings);
   const webhookUnchanged = useSettingsSnapshot(webhookUrl);
 
@@ -71,11 +71,7 @@ export default function SlackIntegrationSection({
   };
 
   const handleSave = async () => {
-    await run<{
-      configured: boolean;
-      enabled: boolean;
-      triggers: SlackTriggerName[];
-    }>(
+    await run<{ configured: boolean; enabled: boolean; triggers: SlackTriggerName[] }>(
       () =>
         updateSlackIntegration(eventId, {
           webhookUrl,
@@ -87,17 +83,8 @@ export default function SlackIntegrationSection({
         safeErrors: integrationErrors("Slack"),
         success: "Slack integration updated",
         onSuccess: (data) => {
-          if (settingsUnchanged()) {
-            setSettings(data);
-          } else {
-            setSettings((current) => ({
-              ...current,
-              configured: data.configured,
-            }));
-          }
-          if (webhookUnchanged()) {
-            setWebhookUrl("");
-          }
+          setSettings((current) => settingsUnchanged() ? data : { ...current, configured: data.configured });
+          if (webhookUnchanged()) setWebhookUrl("");
         },
       },
     );
@@ -105,7 +92,7 @@ export default function SlackIntegrationSection({
 
   const handleTest = async () => {
     await run(() => testSlackIntegration(eventId), {
-      adapt: (value) => integrationResult(value, true),
+      action: "test", adapt: (value) => integrationResult(value, true),
       safeErrors: integrationErrors("Slack"),
       success: "Test message delivered to Slack",
     });
@@ -205,7 +192,7 @@ export default function SlackIntegrationSection({
             disabled={saving}
             className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
           >
-            {saving ? 'Saving…' : 'Save Slack settings'}
+            {pendingAction === 'save' ? 'Saving…' : 'Save Slack settings'}
           </button>
           <button
             type="button"
@@ -213,7 +200,7 @@ export default function SlackIntegrationSection({
             disabled={!settings.configured || saving}
             className="rounded-lg border border-gray-600 bg-gray-700 px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-600 disabled:opacity-50"
           >
-            {saving ? 'Sending…' : 'Send test message'}
+            {pendingAction === 'test' ? 'Sending…' : 'Send test message'}
           </button>
         </div>
       </div>

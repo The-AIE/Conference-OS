@@ -160,7 +160,9 @@ it.each(outcomes)('publish toggle %s keeps newer copy and only exposes confirmed
   mocks.updateEventJustificationConfig.mockImplementationOnce(() => new Promise((resolve, fail) => { settle = resolve; reject = fail; }));
   render(createElement(Justification, { event, justificationConfig: { enabled: true } as EventJustificationConfig }));
   const toggle = screen.getByRole('checkbox', { name: /Publish the Convince/ }) as HTMLInputElement;
-  fireEvent.click(toggle); fireEvent.click(toggle); fireEvent.click(button('Saving…'));
+  fireEvent.click(toggle); fireEvent.click(toggle); fireEvent.click(button('Save changes'));
+  expect(button('Save changes').disabled).toBe(true); expect(screen.getByText('Saving…').tagName).toBe('P');
+  expect(screen.getByRole('link', { name: /Preview the page/ }).getAttribute('href')).toBe('/events/conference/convince-your-boss');
   expect(toggle.disabled).toBe(true); expect(mocks.updateEventJustificationConfig).toHaveBeenCalledTimes(1);
   change('#cyb-receipt', 'Newer copy');
   await act(async () => {
@@ -173,4 +175,22 @@ it.each(outcomes)('publish toggle %s keeps newer copy and only exposes confirmed
   mocks.updateEventJustificationConfig.mockResolvedValueOnce({ success: true }); await act(async () => { fireEvent.click(button('Save changes')); });
   expect(mocks.updateEventJustificationConfig.mock.lastCall?.[1]).toMatchObject({ enabled: kind === 'success' ? false : true, receiptLine: 'Newer copy' });
   expect(mocks.updateEventJustificationConfig).toHaveBeenCalledTimes(2);
+});
+it.each(['success', 'rejection'])('published preview survives a copy-only save and recovery (%s)', async kind => {
+  let settle!: (value: unknown) => void; let reject!: (error: Error) => void;
+  mocks.updateEventJustificationConfig.mockImplementationOnce(() => new Promise((resolve, fail) => { settle = resolve; reject = fail; }));
+  render(createElement(Justification, { event, justificationConfig: { enabled: true } as EventJustificationConfig }));
+  change('#cyb-receipt', 'Updated copy'); fireEvent.click(button('Save changes'));
+  expect(button('Saving…').disabled).toBe(true); expect(screen.getAllByText('Saving…')).toHaveLength(1);
+  expect(screen.getByRole('link', { name: /Preview the page/ }).getAttribute('href')).toBe('/events/conference/convince-your-boss');
+  await act(async () => { if (kind === 'success') settle({ success: true }); else reject(new Error('SENTINEL_INTERNAL_ERROR')); });
+  outcome(kind); expect(button('Save changes').disabled).toBe(false); expect(field('#cyb-receipt').value).toBe('Updated copy');
+  for (const enabled of [false, true]) {
+    mocks.updateEventJustificationConfig.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Publish the Convince/ }));
+    expect(screen.queryByRole('link', { name: /Preview the page/ }) !== null).toBe(!enabled);
+    await act(async () => { settle({ success: true }); });
+    expect(screen.queryByRole('link', { name: /Preview the page/ }) !== null).toBe(enabled);
+    expect(mocks.updateEventJustificationConfig.mock.lastCall?.[1]).toMatchObject({ enabled, receiptLine: 'Updated copy' });
+  }
 });

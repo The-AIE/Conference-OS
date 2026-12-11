@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { redirect, notFound } from 'next/navigation';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
@@ -123,32 +124,32 @@ const venueInput = {
   country: 'USA',
 };
 
+const aiSettings = { agentEnabled: true, agentName: 'Guide', agentContext: null, agentGreeting: null, agentAvatarUrl: null, supportEmail: null };
 describe('URL save action boundaries', () => {
   it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => {
-    const result = await updateAiAgent('event-1', {
-      agentEnabled: true, agentName: 'Guide', agentContext: null,
-      agentGreeting: null, agentAvatarUrl: null, supportEmail: null,
-    });
+    const result = await updateAiAgent('event-1', aiSettings);
     expect(result).toEqual({ ok: true, data: null });
     expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true);
     expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
   });
   it.each(['authorization', 'database'])('returns a safe AI failure before commit on %s failure', async stage => {
     (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
-    const result = await updateAiAgent('event-1', {
-      agentEnabled: true, agentName: 'Guide', agentContext: null,
-      agentGreeting: null, agentAvatarUrl: null, supportEmail: null,
-    });
+    const result = await updateAiAgent('event-1', aiSettings);
     expect(result).toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
     expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
   });
+  it.each(['expired session', 'permission redirect', 'not found'])('preserves AI authorization control flow for %s', async kind => {
+    let control: unknown;
+    try { if (kind === 'not found') notFound(); else redirect(kind === 'expired session' ? '/sign-in' : '/organizer'); } catch (error) { control = error; }
+    mocks.requireAdmin.mockRejectedValueOnce(control);
+    await expect(updateAiAgent('event-1', aiSettings)).rejects.toBe(control);
+    expect(mocks.requireEventPermission).toHaveBeenCalledExactlyOnceWith('event:manage', { eventId: 'event-1' });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled(); expect(mocks.eventUpdate).not.toHaveBeenCalled(); expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
   it('does not declare a failed AI save when post-commit revalidation rejects', async () => {
     mocks.revalidatePath.mockImplementationOnce(() => { throw new Error('SENTINEL_INTERNAL_ERROR'); });
-    await expect(updateAiAgent('event-1', {
-      agentEnabled: true, agentName: 'Guide', agentContext: null,
-      agentGreeting: null, agentAvatarUrl: null, supportEmail: null,
-    })).rejects.toThrow('SENTINEL_INTERNAL_ERROR');
+    await expect(updateAiAgent('event-1', aiSettings)).rejects.toThrow('SENTINEL_INTERNAL_ERROR');
     expect(mocks.eventUpdate).toHaveBeenCalledTimes(1);
   });
   beforeEach(() => {

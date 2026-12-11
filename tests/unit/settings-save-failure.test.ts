@@ -32,6 +32,7 @@ const button = (name: string) => screen.getByRole('button', { name }) as HTMLBut
 const change = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
 const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const refusal = 'This event cannot be deleted because volunteer program records are preserved. A saved program, profile, waiver version, acceptance, or benefit grant stays with the event. Disabling applications does not remove those records.';
+const providers = [{ name: 'Slack', Component: Slack, testAction: mocks.testSlackIntegration, saveAction: mocks.updateSlackIntegration }, { name: 'Discord', Component: Discord, testAction: mocks.testDiscordIntegration, saveAction: mocks.updateDiscordIntegration }];
 const cases = [
   {
     name: 'ai-agent', action: mocks.updateAiAgent, success: { ok: true, data: null },
@@ -48,20 +49,11 @@ const cases = [
     submit: () => fireEvent.click(button('Save travel settings')),
     current: (value: string) => expect(mocks.updateEventTravelContent.mock.lastCall?.[1].transitInfo).toBe(value),
   },
-  {
-    name: 'slack', action: mocks.updateSlackIntegration,
-    success: { success: true, settings }, safe: { success: false, error: 'Invalid Slack configuration' },
-    mount: () => render(createElement(Slack, { eventId: event.id, initialSettings: settings })), field: () => input('Incoming Webhook URL'), save: () => button('Save Slack settings'),
-    submit: () => fireEvent.click(button('Save Slack settings')),
-    current: (value: string) => expect(mocks.updateSlackIntegration.mock.lastCall?.[1].webhookUrl).toBe(value),
-  },
-  {
-    name: 'discord', action: mocks.updateDiscordIntegration,
-    success: { success: true, settings }, safe: { success: false, error: 'Invalid Discord configuration' },
-    mount: () => render(createElement(Discord, { eventId: event.id, initialSettings: settings })), field: () => input('Incoming Webhook URL'), save: () => button('Save Discord settings'),
-    submit: () => fireEvent.click(button('Save Discord settings')),
-    current: (value: string) => expect(mocks.updateDiscordIntegration.mock.lastCall?.[1].webhookUrl).toBe(value),
-  },
+  ...providers.map(({ name, Component, saveAction }) => ({
+    name: name.toLowerCase(), action: saveAction, success: { success: true, settings }, safe: { success: false, error: `Invalid ${name} configuration` },
+    mount: () => render(createElement(Component, { eventId: event.id, initialSettings: settings })), field: () => input('Incoming Webhook URL'), save: () => button(`Save ${name} settings`),
+    submit: () => fireEvent.click(button(`Save ${name} settings`)), current: (value: string) => expect(saveAction.mock.lastCall?.[1].webhookUrl).toBe(value),
+  })),
   {
     name: 'danger-zone', action: mocks.deleteEvent, success: { ok: true },
     safe: { ok: false, code: 'volunteer_records', message: refusal },
@@ -107,6 +99,10 @@ describe.each(cases)('$name confirmed save boundary', (testCase) => {
     testCase.mount(); if (testCase.name !== 'danger-zone') change(testCase.field(), 'Submitted'); await testCase.submit();
     const pending = screen.getByRole('button', { name: /Saving|Deleting/ }) as HTMLButtonElement;
     expect(pending.disabled).toBe(true); fireEvent.click(pending);
+    if (['slack', 'discord'].includes(testCase.name)) {
+      expect(button('Send test message').disabled).toBe(true); fireEvent.click(button('Send test message'));
+      expect(mocks.testSlackIntegration).not.toHaveBeenCalled(); expect(mocks.testDiscordIntegration).not.toHaveBeenCalled();
+    }
     expect(testCase.action).toHaveBeenCalledTimes(1); expect(testCase.field().disabled).toBe(false);
     change(testCase.field(), 'Newer draft');
     await act(async () => { settle(succeeded ? testCase.success : undefined); });
@@ -119,7 +115,7 @@ describe.each(cases)('$name confirmed save boundary', (testCase) => {
     expect(mocks.success).toHaveBeenCalledTimes(succeeded ? 2 : 1); expect(mocks.error).toHaveBeenCalledTimes(succeeded ? 0 : 1);
   });
 });
-describe.each([{ name: 'Slack', Component: Slack, testAction: mocks.testSlackIntegration, saveAction: mocks.updateSlackIntegration }, { name: 'Discord', Component: Discord, testAction: mocks.testDiscordIntegration, saveAction: mocks.updateDiscordIntegration }])(
+describe.each(providers)(
   '$name provider integration', ({ name, Component, testAction, saveAction }) => {
   it('applies the full confirmed settings and clears the webhook when the submitted draft is unchanged', async () => {
     saveAction.mockResolvedValueOnce({ success: true, settings: { configured: true, enabled: true, triggers: ['ANNOUNCEMENT'] } });
@@ -146,7 +142,8 @@ describe.each([{ name: 'Slack', Component: Slack, testAction: mocks.testSlackInt
     render(createElement(Component, { eventId: event.id, initialSettings: settings })); change(input('Incoming Webhook URL'), 'Draft');
     const testButton = button('Send test message');
     fireEvent.click(testButton); fireEvent.click(testButton);
-    expect(testButton.disabled).toBe(true); expect(screen.getByRole('button', { name: 'Saving…' }).hasAttribute('disabled')).toBe(true);
+    expect(testButton.disabled).toBe(true); expect(button(`Save ${name} settings`).disabled).toBe(true);
+    expect(testButton.textContent).toBe('Sending…'); fireEvent.click(button(`Save ${name} settings`));
     expect(testAction).toHaveBeenCalledTimes(1); expect(saveAction).not.toHaveBeenCalled();
     change(input('Incoming Webhook URL'), 'New draft');
     await act(async () => {

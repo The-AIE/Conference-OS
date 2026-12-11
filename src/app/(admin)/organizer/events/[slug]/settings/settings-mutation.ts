@@ -69,17 +69,18 @@ export function useSettingsSnapshot(value: unknown) {
 
 export function useSettingsMutation() {
   const lock = useRef(false);
-  const [pending, setPending] = useState(false);
+  const [pendingAction, setPending] = useState<string | null>(null);
   async function run<T extends SettingsData = null>(
     action: () => Promise<unknown>,
     options: ResultOptions & {
+      action?: string;
       adapt?: (value: unknown) => unknown;
       onSuccess?: (data: T) => void;
     },
   ) {
     if (lock.current) return false;
     lock.current = true;
-    setPending(true);
+    setPending(options.action ?? "save");
     try {
       let result: unknown;
       try {
@@ -93,8 +94,8 @@ export function useSettingsMutation() {
       return true;
     } finally {
       lock.current = false;
-      setPending(false);
+      setPending(null);
     }
   }
-  return { pending, run, locked: () => lock.current };
+  return { pending: pendingAction !== null, pendingAction, run, locked: () => lock.current };
 }

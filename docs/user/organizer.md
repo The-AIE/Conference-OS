@@ -59,6 +59,8 @@ showing success. If a save cannot be confirmed, check the current saved value
 before retrying. Draft fields remain available, including edits made while a
 request is pending. In Venue & Rooms, **Save venue** resubmits the selected venue.
 Connection tests send once per click; they do not retry automatically.
+Slack and Discord show pending feedback on the active action and disable both buttons.
+The Convince Your Boss preview remains available while the persisted page is published, including during copy saves.
 
 ### Attendee organization logos
 

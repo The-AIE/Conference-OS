@@ -7,6 +7,7 @@
 import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, type SettingsActionResult } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
+import { isNextControlFlowError } from "@/lib/api-validation";
 import { revalidatePath } from "next/cache";
 import type { DiscordTrigger, EspProvider, SlackTrigger } from "@prisma/client";
 import { normalizeSlackWebhookUrl, sendSlackMessage, SLACK_TRIGGERS, toSlackSettingsDto, type SlackSettingsDto } from "@/lib/integrations/slack";
@@ -412,7 +413,8 @@ export async function updateAiAgent(
       },
     });
 
-  } catch {
+  } catch (error) {
+    if (isNextControlFlowError(error)) throw error;
     // No successful write was observed; never serialize the thrown error.
     return { ok: false, error: SETTINGS_UNCERTAIN };
   }

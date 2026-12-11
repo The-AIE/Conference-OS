@@ -71,7 +71,7 @@ export default function ConvinceYourBossSection({
   const [closingOverride, setClosingOverride] = useState(
     justificationConfig?.closingOverride ?? ''
   );
-  const { pending: saving, run, locked } = useSettingsMutation();
+  const { pending: saving, pendingAction, run, locked } = useSettingsMutation();
 
   const roiIncomplete =
     showRoiMath &&
@@ -85,7 +85,7 @@ export default function ConvinceYourBossSection({
     setBullets((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function save(next: boolean, success: string) {
+  async function save(next: boolean, success: string, action = "save") {
     if (locked()) return;
     const previousEnabled = enabled;
     setEnabled(next);
@@ -105,7 +105,7 @@ export default function ConvinceYourBossSection({
           closingOverride,
         }),
       {
-        adapt: declaredSuccess,
+        action, adapt: declaredSuccess,
         success,
         onSuccess: () => setSavedEnabled(next),
       },
@@ -116,7 +116,7 @@ export default function ConvinceYourBossSection({
     await save(enabled, 'Convince Your Boss settings saved');
   }
   async function handleToggleEnabled(next: boolean) {
-    await save(next, next ? 'Convince Your Boss page is now live' : 'Convince Your Boss page unpublished');
+    await save(next, next ? 'Convince Your Boss page is now live' : 'Convince Your Boss page unpublished', 'publish');
   }
 
   return (
@@ -154,9 +154,8 @@ export default function ConvinceYourBossSection({
         </span>
       </label>
 
-      {saving ? (
-        <p className="text-sm text-gray-400">Saving…</p>
-      ) : savedEnabled ? (
+      {pendingAction === 'publish' && <p className="text-sm text-gray-400">Saving…</p>}
+      {savedEnabled ? (
         <a
           href={`/events/${event.slug}/convince-your-boss`}
           target="_blank"
@@ -336,7 +335,7 @@ export default function ConvinceYourBossSection({
         disabled={saving}
         className="rounded bg-nebula-600 px-4 py-2 font-medium text-white transition hover:bg-nebula-700 disabled:opacity-50"
       >
-        {saving ? 'Saving…' : 'Save changes'}
+        {pendingAction === 'save' ? 'Saving…' : 'Save changes'}
       </button>
     </div>
   );
