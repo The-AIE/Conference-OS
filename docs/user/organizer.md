@@ -53,6 +53,35 @@ Code of Conduct, and Accessibility information before sending people to a live
 registration flow. Policy and legal content remain the operator's
 responsibility.
 
+### Attendee organization logos
+
+In event settings, add or edit organizations shown beneath the public event hero.
+Upload a PNG, JPG, or WebP, paste an allowed HTTPS image URL, or use an existing
+static image path starting with one `/`, including `/org-marks/<filename>.svg`.
+Paths must end in lowercase `.jpg`, `.jpeg`, `.webp`, `.png`, `.gif`, `.svg`, or
+`.ico`. Application/API routes, encoded path characters, backslashes, whitespace,
+control characters, and directory traversal are rejected. Upload MIME and size limits still apply; SVG uploads are not accepted.
+
+New or changed URLs must use public, credential-free HTTPS hosts allowed by the
+site’s image policy. Logos copied from this install or the current public serving
+origin become portable paths when the effective origin and port match. A stored
+custom domain alone does not qualify. Nonportable URLs, including mapped event
+routes and uppercase or mixed-case extensions, remain absolute only if the image
+policy allows them on the install, current serving origin, and stored event
+custom domain. Otherwise they are rejected. Nonportable site paths are rejected.
+Other external `/org-marks/` URLs must pass the image policy and remain absolute.
+The saved site path can be edited (including its query string) or reused in Add.
+After saving, the row shows the normalized values and Save becomes disabled
+until another edit. Other allowed external URLs stay absolute, including URLs
+whose path starts with two slashes. Portable paths cannot start with two slashes.
+A rejected URL keeps your draft, removes its preview, and shows its validation
+message beside the logo field. Re-pasting the same URL or changing only surrounding
+whitespace keeps the error and preview suppressed. Enter a genuinely different
+URL to clear the error and save again.
+Name errors appear beside the name. Unexpected save failures show a safe retry
+message and keep your draft. Clear the field to remove a logo. Saving unrelated fields
+preserves an unchanged legacy URL, but does not repair it or guarantee it loads.
+
 ## Public navigation
 
 Open `/organizer/events/<event-slug>/navigation` to rename, reorder, group,

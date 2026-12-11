@@ -4,15 +4,52 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { isGuardSensorFile } from "./agent-quality-sensors-lib.mjs";
-import { evaluateSources } from "./check-middleware-split.mjs";
+import { evaluateSources, normalizeDeclarationText, parseTopLevel } from "./check-middleware-split.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+for (const [name, declaration, binding, beforeHash, currentHash, unsafeHash] of [
+  ["src/lib/middleware/request-id.ts", "nextWithCsp", "requestHeaders",
+    "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
+    "aa6a7bddab8b9c26ebf9a7e8abcea822391de91c053c7de0e41b389dc24a4ecb",
+    "6811f64312079e0aa8d17311cf0c6cf5eb54288de62cd7bd214280f519780b64"],
+  ["src/lib/middleware/custom-domain.ts", "rewriteCustomDomainHost", "h",
+    "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f",
+    "8a57cd300e1d32189a9d5b7f7b6accc2647858b120385026b87fd736a7cc562a",
+    "aa3d47f2ac18b6fda5e7fb8d35a2c6f7dcded3b9c44993f251d7966b5530bab1"],
+]) {
+  test(`rejects the superseded request-URL declaration for ${declaration} (#144)`, () => {
+    const before = execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" });
+    const current = readFileSync(path.join(root, name), "utf8");
+    const getDeclaration = source => {
+      const parsed = parseTopLevel(name, source);
+      assert.equal(parsed.ok, true);
+      return parsed.declarations.find(entry => entry.name === declaration).text;
+    };
+    const hash = source => createHash("sha256").update(normalizeDeclarationText(source)).digest("hex");
+    const baseDeclaration = getDeclaration(before);
+    const currentDeclaration = getDeclaration(current);
+    // Reconstruct the exact predecessor from origin/main, without reading another git object.
+    const unsafeDeclaration = baseDeclaration.replace(
+      `${binding}.set(CSP_NONCE_HEADER, nonce);`,
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);\n${binding}.set(CSP_NONCE_HEADER, nonce);`,
+    );
+    assert.equal(hash(baseDeclaration), beforeHash);
+    assert.equal(hash(currentDeclaration), currentHash);
+    assert.equal(hash(unsafeDeclaration), unsafeHash);
+    assert.equal(evaluateSources(before, [{ name, source: current }]).status, "ok");
+    const mutated = current.replace(currentDeclaration, unsafeDeclaration);
+    assert.notEqual(mutated, current);
+    assert.equal(evaluateSources(before, [{ name, source: mutated }]).status, "mismatch");
+  });
+}
 
 test("only the exact OAuth pathname additions to both CSP declarations are accepted (#518)", () => {
   // Literal pre-change declarations keep the test valid after #518 merges.
@@ -362,5 +399,42 @@ test("mutation proof recognizes only the exact middleware declaration guard path
   assert.equal(isGuardSensorFile("src/lib/marketing-consent-contract.ts"), true);
   for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs", "src/lib/marketing-attribution.ts", "src/lib/marketing-consent.ts", "src/lib/marketing-consent-contract-extra.ts", "src/lib/marketing-consent-contract.test.ts", "src/lib/marketing-attribution-extra.ts", "src/lib/marketing-attribution.test.ts"]) {
     assert.equal(isGuardSensorFile(path), false, path);
+  }
+});
+
+test("trusted CSP origin permits only exact public-origin assignments (#144)", () => {
+  for (const [name, binding, expression] of [
+    ["src/lib/middleware/request-id.ts", "requestHeaders", 'publicServingOrigin(req) ?? ""'],
+    ["src/lib/middleware/custom-domain.ts", "h", "servingOrigin"],
+  ]) {
+    const after = readFileSync(path.join(root, name), "utf8");
+    const assignment = `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, ${expression});`;
+    assert.equal(after.split(assignment).length, 2, "one unconditional origin overwrite");
+    const before = execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" });
+    const evaluate = (source, base = before) => evaluateSources(base, [{ name, source }]);
+    assert.equal(evaluate(after).status, "ok");
+    for (const replacement of [
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.headers.get("origin"));`,
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.hostname);`,
+      `${binding}.set(CSP_REQUEST_ORIGIN_HEADER, req.nextUrl.origin);`,
+      `if (!${binding}.has(CSP_REQUEST_ORIGIN_HEADER)) ${assignment}`,
+      `${binding}.set(CSP_NONCE_HEADER, ${expression});`,
+      "",
+    ]) {
+      assert.equal(evaluate(after.replace(assignment, replacement), after).status, "mismatch", replacement);
+    }
+    if (name.endsWith("custom-domain.ts")) {
+      for (const [from, to] of [
+        ['directHeaders.delete("x-forwarded-host");', ''],
+        ['directHeaders.delete("x-forwarded-proto");', ''],
+        ['pathname.startsWith("/api/")', 'false'],
+        ['isPlatformHost(new URL(directOrigin).hostname)', 'true'],
+      ]) {
+        assert.ok(after.includes(from));
+        assert.equal(evaluate(after.replace(from, to), after).status, "mismatch", from);
+      }
+      assert.equal(evaluate(after.replace('const servingOrigin = publicServingOrigin(req);', 'const servingOrigin = req.nextUrl.origin;')).status, "mismatch");
+    }
+    assert.equal(evaluate(after, before.replace("const nonce = createCspNonce();", 'const nonce = "fixed";')).status, "mismatch", "exact before is required too");
   }
 });
