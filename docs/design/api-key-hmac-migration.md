@@ -80,21 +80,37 @@ immutable, nonsecret configuration id. Use UTF-8 domain-separated payload
 store a canonical 64-character lowercase hex digest. The id selects material,
 not a user, and must never be reused for different material.
 
+Issue #414 AC1 binds this design to keyed HMAC. Because tokens contain 192 random
+bits, unkeyed SHA-256 would also provide indexed lookup and resistance to a
+read-only database disclosure, without secret custody, rotation, retirement, or
+key-ring availability costs. HMAC additionally prevents an actor with database
+write access but without server material from planting a digest for a token that
+actor chose. AC1 deliberately selects that DB-writer-forgery resistance despite
+the added custody and outage surface. The keyed choice is settled; who holds the
+material, its source, retention window, and rollback window remain owner-held D2,
+D3, and D4 decisions.
+
 1. Parse exactly as today. Capture auth time once. Compute a digest for each
-   allowed verifying id (bounded ring; no id is carried by existing tokens).
+   allowed verifying id exactly once and retain it for candidate comparison
+   (bounded ring; no id is carried by existing tokens).
    Query indexed `(secret id, digest)` candidates with current active/expiry
    predicates. Do not cache authorization records across requests.
-2. For each returned candidate, verify the stored digest using the existing
-   `verifySignature` helper with explicit SHA-256 and hex; it recomputes the
-   digest and delegates equal-length bytes to `timingSafeEqual`. Enforce canonical
-   length/encoding at the representation boundary. Database equality is candidate
-   selection, **not** the verification contract. Reject malformed storage, unknown
-   ids, missing material and mismatches; never try bcrypt for a candidate with
-   broken HMAC metadata merely to hide an outage.
+2. For each returned candidate, enforce canonical lowercase-hex length and
+   encoding at the representation boundary, then constant-time compare its stored
+   digest with the retained digest from step 1 using existing `timingSafeCompare`.
+   Do not recompute the HMAC. Database equality is candidate selection, **not** the
+   verification contract. A malformed stored digest, mismatch, or stored unknown
+   or retired id denies that row only as an invalid credential, never tries its
+   retained bcrypt hash, and consumes one existing `api:key-fail` attempt just like
+   another syntactically valid unmatched token. A key-ring/configuration fault
+   (missing or invalid required material, malformed ring, or duplicate configured
+   ids) instead makes the verifier unhealthy and fails closed through the existing
+   generic service error; it is not charged as an invalid credential.
 3. If no HMAC candidate matched and the ring is healthy, query the existing prefix
    bucket, retaining active/expiry checks and all colliding candidates. A concurrent
-   request may have migrated a row between these two reads: verify any now-HMAC
-   candidate with its allowed id and canonical helper; use bcrypt **only for rows
+   request may have migrated a row between these two reads: apply the canonical
+   storage boundary and compare against that allowed id's retained digest; use
+   bcrypt **only for rows
    still legacy-only**. Filtering all migrated rows out of the second read would
    cause a false denial in this race. Compare legacy bcrypt candidates sequentially
    exactly as today; never take only the first prefix match. Preserve required-scope
@@ -205,6 +221,15 @@ configuration exception. Keep old material through the rollback window. If mater
 is compromised, owner-directed revocation/reissue takes precedence over availability;
 restoring compromised material is not a safe rollback.
 
+In that configuration paragraph, an unknown or missing **required configured** id
+means a malformed declared ring, not a value found on one stored row. A missing or
+invalid required material value, malformed ring, or duplicate configured id makes
+the verifier unhealthy and fails closed through the existing generic service error,
+without bcrypt fallback or an `api:key-fail` charge. In contrast, a stored row
+carrying an unknown or retired id is a row-local invalid credential: deny only that
+credential, never bcrypt-fallback, consume one existing `api:key-fail` attempt, and
+leave unrelated API keys and MCP requests unaffected.
+
 ## `lastUsedAt`: post-response, at most once per rolling minute
 
 Reuse Next.js `after()` already used by [S21](#s21). The installed Next 16.5 guide at
@@ -219,11 +244,16 @@ existing recovery-email helper's detached fallback: if `after` is unavailable,
 skip and count it; nothing should start synchronously or be awaited by auth.
 
 Database enforcement uses the existing nullable usage field: one conditional
-UPDATE of `lastUsedAt` to the database execution time, only when it is null or at
-least 60 seconds older than that database time. Use the PostgreSQL clock at row
+UPDATE sets `lastUsedAt` with the explicit UTC database expression
+`clock_timestamp() AT TIME ZONE 'UTC'`, only when it is null or at least 60
+seconds older than that same database-clock basis. Prisma maps the existing
+PostgreSQL `TIMESTAMP(3)` without time zone as UTC, so implicit session-local
+conversion is incorrect when the session `TimeZone` is not UTC. The UPDATE must
+return the persisted UTC `lastUsedAt`. Use the PostgreSQL clock at row
 update/recheck (not application clocks, minute buckets, or stale callback timestamps)
 and an atomic predicate rechecked after competing row locks. Test actual PostgreSQL
-semantics, including a lock waiter, before choosing the exact SQL. Interpret the
+semantics, including a lock waiter and a non-UTC session, before choosing the exact
+SQL. Interpret the
 bound as successive persisted timestamp advances at least 60,000 ms apart; transaction
 commit delivery can be delayed. If the owner instead requires physical commits at
 least 60 seconds apart under arbitrarily stalled transactions, this scheme cannot
@@ -231,7 +261,9 @@ promise that and requires a different approved design. No new storage is needed
 for the proposed timestamp-advance contract.
 
 An optional bounded per-process map coalesces in-flight callbacks by row id and
-suppresses schedules for 60 seconds after a successful write. A database no-op must
+suppresses schedules only until the UPDATE's returned persisted UTC timestamp plus
+60 seconds. Callback completion time and the application clock must not establish
+or extend that deadline. A database no-op must
 not start or extend suppression: clear its pending entry in `finally`, so a later
 use can schedule immediately and an eligible use at the persisted timestamp's next
 60-second boundary is not hidden. This map is an optimization only: eviction,
@@ -300,20 +332,29 @@ remain owner decisions; no feature flag or variable is invented here.
 
 Every row below describes **future tests**, not coverage delivered by D1. First
 make the relevant assertion fail against the baseline/partial implementation, then
-implement; preserve existing assertions and error envelopes. Use synthetic fixtures,
-fake clocks/schedulers and a disposable local PostgreSQL for database concurrency.
+implement; preserve existing assertions and error envelopes except the exact D5
+assertions identified below. Use synthetic fixtures, fake clocks/schedulers and a
+disposable local PostgreSQL for database concurrency.
+
+If and only if the owner approves D5, three current `tests/unit/api-auth.test.ts`
+contracts become deliberate behavior changes: the assertions that authentication
+awaits a synchronous `update`, writes `lastUsedAt: new Date(FROZEN_MS)` from the
+application clock, and rejects authentication when that update rejects. Replace
+them red-first with response-before-callback, database-UTC-clock, and write-failure-
+independence assertions; do not quietly delete or weaken them, and do not claim
+their behavior remains unchanged before D5 approval.
 
 | Acceptance | Required failing evidence before implementation | Expected test scope |
 |---|---|---|
 | Candidate selection / issuance | Prefix collisions still authenticate; all three issuers produce atomic dual records; HMAC lookup uses allowed id/digest and retains scopes/TTL/token format | Existing api-auth and MCP OAuth unit suites; new api-key lifecycle unit suite |
-| Constant-time contract | Canonical helper called for equal-length digest verification; same/wrong byte at first/middle/last; invalid length/encoding, missing secret, unknown id reject without throw. Spy on primitive/helper contract, **no timing threshold assertion** | HMAC signing helper tests; proposed API-key hash unit suite |
+| Constant-time contract | Exactly one HMAC computed per allowed ring id and retained through lookup; canonical lowercase-hex storage checks precede `timingSafeCompare(stored, computed)`; same/wrong byte at first/middle/last and invalid length/encoding reject without throw. Spy on primitive/helper contract, **no timing threshold assertion** | HMAC signing helper tests; proposed API-key hash unit suite |
 | Wrong token / inactive / expiry | Wrong token, colliding prefix, revoked key and expiry equal to now deny; failed attempts consume exactly current budget; no migration/usage on failures | Existing api-auth tests, rate-limit suites, local auth integration |
 | Authorization parity | Scope denial remains 403 and does not consume failure budget; event/role/connector restrictions and JSON-RPC/REST errors/headers unchanged; success MCP limiter still fail-open | Existing mcp-auth-resolver, mcp-key-scope, mcp-route-rate-limit, mcp-www-authenticate suites and v1 callers |
 | Legacy migration | Valid legacy authentication produces HMAC only after comparison and required scope; retains bcrypt. Wrong/scope-denied token never migrates | API-key hash/auth unit and integration suites |
 | Concurrent first use | Barrier-synchronized two valid auths, same row; exactly one representation, both valid. Force migration between HMAC miss and prefix read: neither request falsely denies. Include revoke/delete during CAS, unique conflict with another row, and rotation versus migration; no resurrection or authorization-field changes | Proposed local API-key migration integration suite with actual constraints/transactions |
 | Migration failure | Timeout, DB rejection, CAS zero and unique conflict preserve independently valid auth; future call retries; no plaintext queued/logged | Auth unit and migration integration suites |
-| Rotation / fail closed | Current and previous ids verify; successful old-id use migrates; unknown/retired/missing/duplicate ids deny in dual mode; ring outage cannot silently choose bcrypt; failed rotation write leaves old verification usable. Barrier-synchronize a previous-representation CAS paused before commit: after the write fence/drain completes, it cannot commit; the final aggregate coverage check runs after the drain, and retirement occurs only on zero coverage. Rollback cannot re-enable that writer across the fence without first restoring compatible material/readers under the approved procedure | Hash/auth unit and migration integration suites |
-| Usage throttle | Many callbacks/processes, minute-boundary calls 1 ms apart, null value, 59,999/60,000 ms boundaries, restarts, map eviction and DB lock wait: timestamp advances at least 60,000 ms apart. Force a database no-op immediately before the persisted timestamp's eligibility boundary, then prove it adds no suppression and the first eligible later use schedules a write; successful writes still coalesce for 60 seconds | Proposed usage unit and actual PostgreSQL usage integration suites |
+| Rotation / fail closed | Current and previous ids verify; successful old-id use migrates; missing/invalid required material, malformed ring, and duplicate configured ids make the verifier unhealthy and return the existing generic service error without bcrypt or `api:key-fail`. Separately, a stored unknown/retired id denies only that row as invalid, performs no bcrypt fallback, consumes exactly one `api:key-fail` attempt, and leaves another valid key usable. Failed rotation write leaves old verification usable. Barrier-synchronize a previous-representation CAS paused before commit: after the write fence/drain completes, it cannot commit; the final aggregate coverage check runs after the drain, and retirement occurs only on zero coverage. Rollback cannot re-enable that writer across the fence without first restoring compatible material/readers under the approved procedure | Hash/auth unit and migration integration suites |
+| Usage throttle | Many callbacks/processes, minute-boundary calls 1 ms apart, null value, 59,999/60,000 ms boundaries, restarts, map eviction and DB lock wait: timestamp advances at least 60,000 ms apart. With PostgreSQL session `TimeZone` set non-UTC, assert the `TIMESTAMP(3)` value is stored/read as UTC and the 60-second predicate uses that same UTC basis across an old application-clock row. Force a database no-op immediately before the persisted timestamp's eligibility boundary, then prove it adds no suppression and the first eligible later use schedules a write. Add callback-latency and skewed-application-clock cases proving successful suppression expires at returned persisted UTC timestamp plus 60 seconds, not callback completion or application time | Proposed usage unit and actual PostgreSQL usage integration suites |
 | Response independence | Deferred callback promise never resolves, write rejects, scheduler throws: auth resolves first with same identity; assertions inspect response before releasing callback; downstream MCP denial keeps scheduling point | Usage unit and MCP route suites with injected scheduler |
 | Loss / telemetry | Drop callbacks on simulated crash/shutdown; next use recovers, no false guarantee of finite crash loss. Capture all telemetry and assert only allowed fixed labels, no fixture secrets/identifiers | Usage unit suite |
 | Rollback | Dual-issued and migrated tokens authenticate under original bcrypt reader; active/expiry/scope remain effective; new HMAC-only record rejects old-reader rollout prerequisite | Local compatibility integration and auth unit suites |
@@ -339,10 +380,17 @@ tests/integration/api-key-usage.integration.ts
 
 ## Reproducible local evidence
 
-Command (no configuration, network or database needed by the benchmark):
+Ordinary PR/full-suite command (one untimed bcrypt sanity comparison; timed loops
+are skipped):
 
 ```sh
 npx vitest run --maxWorkers=2 --silent=false --disableConsoleIntercept tests/unit/api-auth-design-benchmark.test.ts
+```
+
+Explicit local benchmark opt-in (no configuration, network, or database needed):
+
+```sh
+RUN_API_AUTH_DESIGN_BENCHMARK=1 npx vitest run --maxWorkers=2 --silent=false --disableConsoleIntercept tests/unit/api-auth-design-benchmark.test.ts
 ```
 
 On Node v22.23.5, 2026-12-10, the isolated run reported:
@@ -354,16 +402,23 @@ On Node v22.23.5, 2026-12-10, the isolated run reported:
 | Test-only HMAC lookup + canonical verification | 1001 | 0.011406 ms |
 
 The committed [benchmark](../../tests/unit/api-auth-design-benchmark.test.ts) imports
-real `validateApiKey`, real bcrypt cost 10 and the canonical signature helpers.
+real `validateApiKey`, real bcrypt cost 10 and the canonical HMAC computation and
+constant-time comparison helpers. The ordinary suite keeps one untimed bcrypt
+authentication plus positive and found-candidate-negative HMAC sanity assertions;
+only the explicit environment opt-in runs the warmups and timed sample loops.
 Only Prisma lookup/update are mocked. Requests and row hashes are prepared before
 timing; the baseline includes auth parsing, real compares, scope check and awaited
 mock usage write. Fixtures are deterministic token strings, fixed public bcrypt
 salt, three distinct colliding-prefix rows, and public HMAC material constructed in the test. No production data or secret
-is consumed or printed. Each sample asserts success; wrong-token/missing-material
-checks are untimed. p50 is sorted middle sample. There is no timing pass/fail budget;
+is consumed or printed. Each sample asserts success; wrong-token checks are untimed.
+p50 is the sorted middle sample. There is no timing pass/fail budget;
 the runner's timeout is only a hung-test guard.
 
-The HMAC sketch uses an async in-memory digest map, then re-verification; it is
+The HMAC sketch computes each presented token's lookup digest once, uses an async
+in-memory digest map, then constant-time compares the stored and computed digests.
+Its wrong-token record is deliberately indexed under the computed lookup digest but
+contains a different stored digest, so the negative exercises comparison rather
+than a map miss. It is
 strictly test-only and does not implement migration, schema choice or runtime auth.
 This is a CPU/unit comparison, **not** an end-to-end forecast or proof of hosted
 performance. DB indexing, network latency, rotation ring size, cold starts, contention,

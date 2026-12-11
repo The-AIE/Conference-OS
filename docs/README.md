@@ -63,14 +63,15 @@ repository's public tracker; use a full URL when the prose intends a clickable l
 
 ### Planning
 
-- [API-key HMAC migration design (414-D1; implementation HOLD)](design/api-key-hmac-migration.md)
-
-
 Use the repository's GitHub issues and milestones for current work. The short
 [`BACKLOG.md`](./BACKLOG.md) and [`MILESTONES.md`](./MILESTONES.md) pages explain
 that policy without duplicating live tracker state. `npm run status` prints a
 current report when authenticated GitHub access is available; it is not a
 committed status ledger.
+
+Design documents:
+
+- [API-key HMAC migration design (414-D1; implementation HOLD)](design/api-key-hmac-migration.md)
 
 ## Facts that are settled, so nothing should contradict them
 
