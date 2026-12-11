@@ -48,6 +48,10 @@ const { default: TravelSection } = await import(
 );
 
 const EVENT = { id: 'event-1', slug: 'devconf' };
+const mountTravel = (parkingInfo?: string) => render(createElement(TravelSection, {
+  event: EVENT, pageConfig: null, venue: parkingInfo ? { parkingInfo } : null,
+  venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
+}));
 
 describe('organizer Travel settings — save path (#9)', () => {
   beforeEach(() => {
@@ -115,14 +119,7 @@ describe('organizer Travel settings — save path (#9)', () => {
     ['schemeless domain', 'rooms.example/book'],
     ['whitespace-only optional link', '   '],
   ])('submits a %s for authoritative shared normalization', async (_case, bookingUrl) => {
-    render(
-      createElement(TravelSection, {
-        event: EVENT,
-        pageConfig: null,
-        venue: null,
-        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
-      })
-    );
+    mountTravel();
     fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
     fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: bookingUrl } });
@@ -135,14 +132,7 @@ describe('organizer Travel settings — save path (#9)', () => {
   });
 
   it('refuses an unsafe booking-link scheme without calling the action', async () => {
-    render(
-      createElement(TravelSection, {
-        event: EVENT,
-        pageConfig: null,
-        venue: null,
-        venueSettingsHref: '/organizer/events/devconf/settings?tab=venue-rooms',
-      })
-    );
+    mountTravel();
     fireEvent.click(screen.getByRole('button', { name: '+ Add hotel block' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Hotel' } });
     fireEvent.change(screen.getByLabelText('Booking URL'), { target: { value: 'javascript:alert(1)' } });
