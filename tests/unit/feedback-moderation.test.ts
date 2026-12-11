@@ -52,8 +52,7 @@ const models = [
     read: readers.listTestimonialsForEvent,
   },
 ] as const;
-for (const { model, write, read } of models) {
-  it(`${model} reads only the authorized event and public status/consent intersection`, async () => {
+it.each(models)("$model reads only the authorized event and public status/consent intersection", async ({ model, read }) => {
     const q = { eventId: "event-a", cursor: null, pageSize: 100 };
     const publicRows = await read(db, { ...q, view: "public" });
     expect(publicRows.rows).toHaveLength(1);
@@ -69,7 +68,7 @@ for (const { model, write, read } of models) {
     h.state.event[0].visibility = "PRIVATE";
     expect((await read(db, { ...q, view: "public" })).rows).toEqual([]);
   });
-  it(`${model} compares expectations first and commits only within the supplied transaction`, async () => {
+it.each(models)("$model compares expectations first and commits only within the supplied transaction", async ({ model, write }) => {
     const row = h.state[model].find(
       (r) =>
         r.id ===
@@ -156,10 +155,8 @@ for (const { model, write, read } of models) {
       }),
     ).rejects.toThrow("not_found: Feedback not found");
   });
-}
 
-for (const { model, write } of models) {
-  it(`${model} MCP same-state requests remain unchanged and unaudited`, async () => {
+it.each(models)("$model MCP same-state requests remain unchanged and unaudited", async ({ model, write }) => {
     const row = h.state[model].find(r => r.status === "APPROVED")!;
     const snapshot = structuredClone(h.state);
     for (const dryRun of [false, true]) {
@@ -175,8 +172,7 @@ for (const { model, write } of models) {
       expect(mocks.revalidate).not.toHaveBeenCalled();
     }
   });
-  if (model === "sessionReview") continue;
-  it(`${model} organizer status retries revalidate the same scoped paths after a post-commit failure`, async () => {
+it.each(models.filter(({ model }) => model !== "sessionReview"))("$model organizer status retries revalidate the same scoped paths after a post-commit failure", async ({ model, write }) => {
     const row = h.state[model].find(r => r.status === "PENDING")!;
     const commit = () => db.$transaction(async tx => write(tx, "event-a", row.id as string,
       { status: "APPROVED" }, null, { kind: "organizer" }));
@@ -202,7 +198,6 @@ for (const { model, write } of models) {
     expect(h.writes).toBe(writes);
     expect(h.state.auditLog).toEqual([]);
   });
-}
 
 it("fills quote pages across hidden profile contexts without exposing scan positions", async () => {
   h.state.event[0].status = "PUBLISHED";
