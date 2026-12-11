@@ -15,6 +15,12 @@ import {
 } from '@/lib/integrations/slack';
 import { openSecret, SECRET_AAD } from '@/lib/secrets-encryption';
 import { logError } from '@/lib/logger';
+import {
+  claimNotificationDelivery,
+  settleNotificationDelivery,
+  type DeliveryClaimStore,
+  type NotificationDeliveryClaim,
+} from '@/lib/integrations/notification-delivery-claims';
 
 const TICKET_MILESTONES = [25, 50, 75, 100] as const;
 const CONFIRMED_REGISTRATION_STATUSES = [
@@ -23,45 +29,10 @@ const CONFIRMED_REGISTRATION_STATUSES = [
   'CHECKED_IN',
 ] as const;
 
-interface DeliveryClaimStore {
-  create(input: {
-    eventId: string;
-    integrationId: string;
-    trigger: SlackTrigger;
-    idempotencyKey: string;
-    claimedAt: Date;
-  }): Promise<{ id: string }>;
-  reclaimFailed(input: {
-    eventId: string;
-    idempotencyKey: string;
-    claimedAt: Date;
-  }): Promise<number>;
-  findId(input: {
-    eventId: string;
-    idempotencyKey: string;
-  }): Promise<string | null>;
-}
+export type SlackDeliveryClaim = NotificationDeliveryClaim;
 
-export type SlackDeliveryClaim =
-  | { claimed: true; deliveryId: string; retry: boolean }
-  | { claimed: false; duplicate: true };
-
-function isUniqueConstraintError(error: unknown): boolean {
-  return Boolean(
-    error &&
-      typeof error === 'object' &&
-      'code' in error &&
-      error.code === 'P2002'
-  );
-}
-
-/**
- * Create is protected by @@unique([eventId, idempotencyKey]). A provider
- * rejection is stored as FAILED; a later producer retry may atomically reclaim
- * only that state. SENT and in-flight PENDING rows can never be reclaimed.
- */
-export async function claimSlackDelivery(
-  store: DeliveryClaimStore,
+export function claimSlackDelivery(
+  store: DeliveryClaimStore<SlackTrigger>,
   input: {
     eventId: string;
     integrationId: string;
@@ -70,30 +41,10 @@ export async function claimSlackDelivery(
     claimedAt?: Date;
   }
 ): Promise<SlackDeliveryClaim> {
-  const claimedAt = input.claimedAt ?? new Date();
-  try {
-    const delivery = await store.create({ ...input, claimedAt });
-    return { claimed: true, deliveryId: delivery.id, retry: false };
-  } catch (error) {
-    if (!isUniqueConstraintError(error)) throw error;
-  }
-
-  const reclaimed = await store.reclaimFailed({
-    eventId: input.eventId,
-    idempotencyKey: input.idempotencyKey,
-    claimedAt,
-  });
-  if (reclaimed !== 1) return { claimed: false, duplicate: true };
-
-  const deliveryId = await store.findId({
-    eventId: input.eventId,
-    idempotencyKey: input.idempotencyKey,
-  });
-  if (!deliveryId) throw new Error('Reclaimed Slack delivery was not found');
-  return { claimed: true, deliveryId, retry: true };
+  return claimNotificationDelivery(store, input, 'Reclaimed Slack delivery was not found');
 }
 
-const prismaClaimStore: DeliveryClaimStore = {
+const prismaClaimStore: DeliveryClaimStore<SlackTrigger> = {
   async create(input) {
     return prisma.slackDelivery.create({
       data: {
@@ -188,9 +139,8 @@ export async function deliverSlackEvent(
       );
     } catch {
       const error = 'Stored Slack webhook could not be decrypted';
-      await prisma.slackDelivery.updateMany({
-        where: { id: claim.deliveryId, status: 'PENDING' },
-        data: { status: 'FAILED', sentAt: null, lastError: error },
+      await settleNotificationDelivery(prisma.slackDelivery, claim.deliveryId, {
+        status: 'FAILED', error,
       });
       return { success: false, error };
     }
@@ -203,18 +153,11 @@ export async function deliverSlackEvent(
     // A request without a response may already have reached the provider.
     // Keep its claim PENDING so producer replay cannot send it again.
     if (canSend && !result.success && result.status === undefined) return result;
-    const status = result.success ? 'SENT' : 'FAILED';
-    const error = result.success
-      ? null
-      : (result.error ?? 'Slack delivery failed').slice(0, 200);
-    await prisma.slackDelivery.updateMany({
-      where: { id: claim.deliveryId, status: 'PENDING' },
-      data: {
-        status,
-        sentAt: result.success ? new Date() : null,
-        lastError: error,
-      },
-    });
+    await settleNotificationDelivery(prisma.slackDelivery, claim.deliveryId,
+      result.success
+        ? { status: 'SENT' }
+        : { status: 'FAILED', error: result.error ?? 'Slack delivery failed' }
+    );
     return result;
   } catch {
     // The domain mutation has already committed before this helper is called.

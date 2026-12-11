@@ -5,7 +5,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient, SlackDelivery, SlackIntegration } from '@prisma/client';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
 import { encryptSecret, SECRET_AAD } from '@/lib/secrets-encryption';
 
@@ -15,7 +15,27 @@ vi.mock('@/lib/db', () => ({ get prisma() { return state.context!.getStore(); } 
 import { deliverSlackEvent, retryFailedSlackRegistrationConfirmation } from '@/lib/integrations/slack-notifications';
 import { deliverDiscordEvent, retryFailedDiscordRegistrationConfirmation } from '@/lib/integrations/discord-notifications';
 
-const providers = [
+// Narrow the generated delegates to fixture operations shared by both models.
+type DeliveryLookup = { id: string } | { eventId_idempotencyKey: { eventId: string; idempotencyKey: string } };
+interface DeliveryFixtures {
+  create(args: { data: Pick<Prisma.SlackDeliveryUncheckedCreateInput, 'eventId' | 'integrationId' | 'trigger' | 'idempotencyKey' | 'status' | 'claimedAt' | 'sentAt'> }): Promise<SlackDelivery>;
+  update(args: { where: { id: string }; data: { claimedAt: Date } }): Promise<SlackDelivery>;
+  findUnique(args: { where: DeliveryLookup }): Promise<SlackDelivery | null>;
+  findUniqueOrThrow(args: { where: DeliveryLookup }): Promise<SlackDelivery>;
+}
+interface IntegrationFixtures {
+  create(args: { data: Pick<Prisma.SlackIntegrationUncheckedCreateInput, 'eventId' | 'enabled' | 'triggers' | 'webhookUrl'> }): Promise<SlackIntegration>;
+  update(args: { where: { id: string }; data: { webhookUrl: string } }): Promise<SlackIntegration>;
+}
+const providers: Array<{
+  name: string;
+  deliver: typeof deliverSlackEvent;
+  retry: typeof retryFailedSlackRegistrationConfirmation;
+  deliveries: (db: PrismaClient) => DeliveryFixtures;
+  integrations: (db: PrismaClient) => IntegrationFixtures;
+  aad: string;
+  webhook: string;
+}> = [
   { name: 'Slack', deliver: deliverSlackEvent, retry: retryFailedSlackRegistrationConfirmation,
     deliveries: (db: PrismaClient) => db.slackDelivery,
     integrations: (db: PrismaClient) => db.slackIntegration,

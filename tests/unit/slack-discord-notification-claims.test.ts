@@ -126,6 +126,14 @@ describe.each(providers)('$name notification claims', ({ name, deliver, retry, w
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('contains a failed pre-transport settlement without exposing exceptions', async () => {
+    db.integration.findUnique.mockResolvedValue({ id: 'integration-fixture', enabled: true, triggers: ['ANNOUNCEMENT'], webhookUrl: 'enc:v1:broken' });
+    db.delivery.updateMany.mockRejectedValue(new Error('private bookkeeping fixture'));
+    expect(await deliver(input)).toEqual({ success: false, error: `${name} delivery bookkeeping failed` });
+    expect(row).toMatchObject({ status: 'PENDING', attempts: 1, sentAt: null, lastError: null });
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
   it.each([null, 'PENDING', 'SENT', 'SKIPPED', 'FAILED'])('preserves producer replay eligibility for %s', async status => {
     const notify = vi.fn();
     const findStatus = vi.fn().mockResolvedValue(status);
