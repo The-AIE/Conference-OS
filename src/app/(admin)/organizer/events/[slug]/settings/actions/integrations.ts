@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { AI_PLACEHOLDER_ERROR, SETTINGS_UNCERTAIN, type SettingsActionResult } from "../action-result";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
@@ -384,33 +385,37 @@ export async function updateAiAgent(
     agentAvatarUrl: string | null;
     supportEmail: string | null;
   }
-) {
-  await requireEventPermission("event:manage", { eventId });
+): Promise<SettingsActionResult<null>> {
+  let updated;
+  try {
+    await requireEventPermission("event:manage", { eventId });
 
-  const event = data.supportEmail?.trim().toLowerCase().endsWith('.example.invalid')
-    ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
-    : undefined;
-  if (data.supportEmail && isPlaceholderEmail(data.supportEmail, event)) {
-    throw new Error(
-      'Support email looks like a placeholder (example.com / .example / demo@…). Use a real address or leave blank.'
-    );
+    const event = data.supportEmail?.trim().toLowerCase().endsWith('.example.invalid')
+      ? await prisma.event.findUnique({ where: { id: eventId }, select: { slug: true, seedBatch: true, demoMode: true } })
+      : undefined;
+    if (data.supportEmail && isPlaceholderEmail(data.supportEmail, event)) {
+      return { ok: false, error: AI_PLACEHOLDER_ERROR };
+    }
+
+    updated = await prisma.event.update({
+      where: { id: eventId },
+      data: {
+        agentEnabled: data.agentEnabled,
+        agentName: data.agentName,
+        agentContext: data.agentContext,
+        agentGreeting: data.agentGreeting,
+        agentAvatarUrl: normalizeOptionalHttpUrl(data.agentAvatarUrl, {
+          label: 'Agent avatar URL',
+          kind: 'image',
+        }),
+        supportEmail: data.supportEmail,
+      },
+    });
+
+  } catch {
+    // No successful write was observed; never serialize the thrown error.
+    return { ok: false, error: SETTINGS_UNCERTAIN };
   }
-
-  const updated = await prisma.event.update({
-    where: { id: eventId },
-    data: {
-      agentEnabled: data.agentEnabled,
-      agentName: data.agentName,
-      agentContext: data.agentContext,
-      agentGreeting: data.agentGreeting,
-      agentAvatarUrl: normalizeOptionalHttpUrl(data.agentAvatarUrl, {
-        label: 'Agent avatar URL',
-        kind: 'image',
-      }),
-      supportEmail: data.supportEmail,
-    },
-  });
-
   revalidatePath(`/organizer/events/${updated.slug}/settings`);
-  return updated;
+  return { ok: true, data: null };
 }

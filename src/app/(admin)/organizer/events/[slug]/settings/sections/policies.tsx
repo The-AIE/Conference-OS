@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, EventPolicy } from '@prisma/client';
@@ -13,7 +14,6 @@ import {
   createCustomPolicy,
   deleteCustomPolicy,
 } from '../actions';
-import { toast } from 'sonner';
 import { Trash2, Plus } from 'lucide-react';
 
 interface PoliciesSectionProps {
@@ -33,7 +33,7 @@ const builtInPolicies = [
 
 export default function PoliciesSection({ event }: PoliciesSectionProps) {
   const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation();
   const [showCreateCustomPolicy, setShowCreateCustomPolicy] = useState(false);
 
   const [builtInContent, setBuiltInContent] = useState({
@@ -52,80 +52,61 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
     displayOrder: event.customPolicies.length + 1,
   });
 
+  const unchanged = useSettingsSnapshot(customPolicyForm);
+
   const handleSaveBuiltInPolicies = async () => {
-    setIsLoading(true);
-    try {
-      await updatePolicies(event.id, {
-        termsOfService: builtInContent.termsOfService || null,
-        codeOfConduct: builtInContent.codeOfConduct || null,
-        refundPolicy: builtInContent.refundPolicy || null,
-        privacyPolicy: builtInContent.privacyPolicy || null,
-        photoPolicy: builtInContent.photoPolicy || null,
-        accessibilityPolicy: builtInContent.accessibilityPolicy || null,
-      });
-      toast.success('Policies updated successfully');
-    } catch (error) {
-      toast.error('Failed to update policies');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "policies",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(
+      () =>
+        updatePolicies(event.id, {
+          termsOfService: builtInContent.termsOfService || null,
+          codeOfConduct: builtInContent.codeOfConduct || null,
+          refundPolicy: builtInContent.refundPolicy || null,
+          privacyPolicy: builtInContent.privacyPolicy || null,
+          photoPolicy: builtInContent.photoPolicy || null,
+          accessibilityPolicy: builtInContent.accessibilityPolicy || null,
+        }),
+      { adapt: rowResult, success: "Policies updated successfully" },
+    );
   };
 
   const handleCreateCustomPolicy = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setIsLoading(true);
-
-    try {
-      await createCustomPolicy(event.id, {
-        title: customPolicyForm.title,
-        body: customPolicyForm.body,
-        isPublished: customPolicyForm.isPublished,
-        displayOrder: customPolicyForm.displayOrder,
-      });
-      toast.success('Custom policy created');
-      setCustomPolicyForm({
-        title: '',
-        body: '',
-        isPublished: false,
-        displayOrder: event.customPolicies.length + 2,
-      });
-      setShowCreateCustomPolicy(false);
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to create custom policy');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "policies",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(
+      () =>
+        createCustomPolicy(event.id, {
+          title: customPolicyForm.title,
+          body: customPolicyForm.body,
+          isPublished: customPolicyForm.isPublished,
+          displayOrder: customPolicyForm.displayOrder,
+        }),
+      {
+        adapt: rowResult,
+        success: "Custom policy created",
+        onSuccess: () => {
+          if (unchanged()) {
+            setCustomPolicyForm({
+              title: "",
+              body: "",
+              isPublished: false,
+              displayOrder: event.customPolicies.length + 2,
+            });
+            setShowCreateCustomPolicy(false);
+          }
+          router.refresh();
+        },
+      },
+    );
   };
 
   const handleDeleteCustomPolicy = async (id: string) => {
+    if (locked()) return;
     if (!confirm('Are you sure you want to delete this custom policy?')) return;
 
-    setIsLoading(true);
-    try {
-      await deleteCustomPolicy(id);
-      toast.success('Custom policy deleted');
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to delete custom policy');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "policies",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(() => deleteCustomPolicy(id), {
+      adapt: rowResult,
+      success: "Custom policy deleted",
+      onSuccess: () => router.refresh(),
+    });
   };
 
   return (
@@ -176,6 +157,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
             </h3>
             {!showCreateCustomPolicy && (
               <button
+                disabled={isLoading}
                 onClick={() => setShowCreateCustomPolicy(true)}
                 className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
               >
@@ -272,6 +254,7 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                 </button>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setShowCreateCustomPolicy(false)}
                   className="rounded bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
                 >
@@ -301,7 +284,8 @@ export default function PoliciesSection({ event }: PoliciesSectionProps) {
                           </span>
                         )}
                         <button
-                          onClick={() => handleDeleteCustomPolicy(policy.id)}
+                          aria-label={`Delete ${policy.title}`}
+                    onClick={() => handleDeleteCustomPolicy(policy.id)}
                           disabled={isLoading}
                           className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"
                         >

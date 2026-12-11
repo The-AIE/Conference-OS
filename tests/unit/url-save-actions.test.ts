@@ -124,6 +124,33 @@ const venueInput = {
 };
 
 describe('URL save action boundaries', () => {
+  it('returns a serializable AI acknowledgement and no raw Event after a committed write', async () => {
+    const result = await updateAiAgent('event-1', {
+      agentEnabled: true, agentName: 'Guide', agentContext: null,
+      agentGreeting: null, agentAvatarUrl: null, supportEmail: null,
+    });
+    expect(result).toEqual({ ok: true, data: null });
+    expect(mocks.eventUpdate.mock.calls[0][0].data.agentEnabled).toBe(true);
+    expect(mocks.revalidatePath).toHaveBeenCalledTimes(1);
+  });
+  it.each(['authorization', 'database'])('returns a safe AI failure before commit on %s failure', async stage => {
+    (stage === 'authorization' ? mocks.requireAdmin : mocks.eventUpdate).mockRejectedValueOnce(new Error('SENTINEL_INTERNAL_ERROR'));
+    const result = await updateAiAgent('event-1', {
+      agentEnabled: true, agentName: 'Guide', agentContext: null,
+      agentGreeting: null, agentAvatarUrl: null, supportEmail: null,
+    });
+    expect(result).toEqual({ ok: false, error: 'Save could not be confirmed. Your changes may or may not have been saved; check the current value before retrying.' });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.eventUpdate).toHaveBeenCalledTimes(stage === 'authorization' ? 0 : 1);
+  });
+  it('does not declare a failed AI save when post-commit revalidation rejects', async () => {
+    mocks.revalidatePath.mockImplementationOnce(() => { throw new Error('SENTINEL_INTERNAL_ERROR'); });
+    await expect(updateAiAgent('event-1', {
+      agentEnabled: true, agentName: 'Guide', agentContext: null,
+      agentGreeting: null, agentAvatarUrl: null, supportEmail: null,
+    })).rejects.toThrow('SENTINEL_INTERNAL_ERROR');
+    expect(mocks.eventUpdate).toHaveBeenCalledTimes(1);
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.requireAdmin.mockResolvedValue('admin-1');

@@ -17,6 +17,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen, within } from '../helpers/component-render';
 import { toast } from 'sonner';
+import { DELETE_REFUSAL } from '@/app/(admin)/organizer/events/[slug]/settings/settings-adapters';
+import { SETTINGS_UNCERTAIN } from '@/app/(admin)/organizer/events/[slug]/settings/action-result';
 
 const deleteEvent = vi.hoisted(() =>
   vi.fn(
@@ -170,7 +172,7 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
       ok: false,
       code: 'volunteer_records',
       message:
-        'This event cannot be deleted because volunteer program records are preserved.',
+        DELETE_REFUSAL,
     });
     render(createElement(DangerZoneSection, { event: eventFixture() }));
     await openSecondaryDialog();
@@ -197,12 +199,12 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
       .mockResolvedValueOnce({
         ok: false,
         code: 'volunteer_records',
-        message: 'FIRST_REFUSAL_SENTINEL',
+        message: DELETE_REFUSAL,
       })
       .mockResolvedValueOnce({
         ok: false,
         code: 'volunteer_records',
-        message: 'SECOND_REFUSAL_SENTINEL',
+        message: DELETE_REFUSAL,
       });
     render(createElement(DangerZoneSection, { event: eventFixture() }));
     await openSecondaryDialog();
@@ -212,18 +214,18 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     );
 
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'FIRST_REFUSAL_SENTINEL',
+      DELETE_REFUSAL,
     );
     const input = screen.getByPlaceholderText(
       /Type the event name/,
     ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: `${EVENT_NAME}x` } });
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
     expect(input.value).toBe(`${EVENT_NAME}x`);
 
     fireEvent.change(input, { target: { value: EVENT_NAME } });
-    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
     fireEvent.click(
       screen.getByRole('button', { name: 'Permanently Delete Event' }),
     );
@@ -235,20 +237,20 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     );
 
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'SECOND_REFUSAL_SENTINEL',
+      DELETE_REFUSAL,
     );
-    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(deleteEvent).toHaveBeenCalledTimes(2);
     expect(push).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByText('SECOND_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
     expect(screen.queryByPlaceholderText(/Type the event name/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Event' }));
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
-    expect(screen.queryByText('SECOND_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
+    expect(screen.queryByText(DELETE_REFUSAL)).toBeNull();
     expect(
       (screen.getByPlaceholderText(/Type the event name/) as HTMLInputElement).value,
     ).toBe('');
@@ -265,7 +267,7 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     );
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Failed to delete event');
+      expect(toast.error).toHaveBeenCalledWith(SETTINGS_UNCERTAIN);
     });
     expect(push).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();

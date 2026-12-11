@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, TicketType } from '@prisma/client';
@@ -15,7 +16,6 @@ import {
   deleteTicketType,
   updateEventTicketConfig,
 } from '../actions';
-import { toast } from 'sonner';
 import { Trash2, Plus } from 'lucide-react';
 import {
   TICKET_ROLE_KINDS,
@@ -36,7 +36,7 @@ interface TicketsSectionProps {
 
 export default function TicketsSection({ event }: TicketsSectionProps) {
   const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation();
   const [showCreateForm, setShowCreateForm] = useState(false);
 
   const [totalCapacity, setTotalCapacity] = useState(
@@ -71,100 +71,77 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
     saleEndsAt: '',
   });
 
+  const unchanged = useSettingsSnapshot(createForm);
+
   const handleSaveConfig = async () => {
-    setIsLoading(true);
-    try {
-      await updateEventTicketConfig(event.id, {
-        totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
-        ticketSaleOpen,
-        externalTicketUrl: externalTicketUrl.trim() || null,
-        ticketTransfersEnabled,
-      });
-      toast.success('Ticket configuration updated');
-    } catch (error) {
-      const message =
-        error instanceof Error && error.message
-          ? error.message
-          : 'Failed to update ticket configuration';
-      toast.error(message);
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "tickets",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(
+      () =>
+        updateEventTicketConfig(event.id, {
+          totalCapacity: totalCapacity ? parseInt(totalCapacity) : null,
+          ticketSaleOpen,
+          externalTicketUrl: externalTicketUrl.trim() || null,
+          ticketTransfersEnabled,
+        }),
+      { adapt: rowResult, success: "Ticket configuration updated" },
+    );
   };
 
   const handleCreateTicket = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setIsLoading(true);
-
-    try {
-      await createTicketType(event.id, {
-        name: createForm.name,
-        description: createForm.description || null,
-        // TicketType.price is stored in cents; the form captures dollars.
-        price: dollarsToCents(createForm.price),
-        quantity: createForm.quantity,
-        isScholarship: createForm.isScholarship,
-        isComped: createForm.isComped,
-        isVirtual: createForm.isVirtual,
-        roleKind: createForm.roleKind,
-        saleStartsAt: createForm.saleStartsAt
-          ? new Date(createForm.saleStartsAt)
-          : null,
-        saleEndsAt: createForm.saleEndsAt
-          ? new Date(createForm.saleEndsAt)
-          : null,
-        espTagId: null,
-      });
-      toast.success('Ticket type created');
-      setCreateForm({
-        name: '',
-        description: '',
-        price: 0,
-        quantity: 100,
-        isScholarship: false,
-        isComped: false,
-        isVirtual: false,
-        roleKind: 'ATTENDEE',
-        saleStartsAt: '',
-        saleEndsAt: '',
-      });
-      setShowCreateForm(false);
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to create ticket type');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "tickets",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(
+      () =>
+        createTicketType(event.id, {
+          name: createForm.name,
+          description: createForm.description || null,
+          // TicketType.price is stored in cents; the form captures dollars.
+          price: dollarsToCents(createForm.price),
+          quantity: createForm.quantity,
+          isScholarship: createForm.isScholarship,
+          isComped: createForm.isComped,
+          isVirtual: createForm.isVirtual,
+          roleKind: createForm.roleKind,
+          saleStartsAt: createForm.saleStartsAt
+            ? new Date(createForm.saleStartsAt)
+            : null,
+          saleEndsAt: createForm.saleEndsAt
+            ? new Date(createForm.saleEndsAt)
+            : null,
+          espTagId: null,
+        }),
+      {
+        adapt: rowResult,
+        success: "Ticket type created",
+        onSuccess: () => {
+          if (unchanged()) {
+            setCreateForm({
+              name: "",
+              description: "",
+              price: 0,
+              quantity: 100,
+              isScholarship: false,
+              isComped: false,
+              isVirtual: false,
+              roleKind: "ATTENDEE",
+              saleStartsAt: "",
+              saleEndsAt: "",
+            });
+            setShowCreateForm(false);
+          }
+          router.refresh();
+        },
+      },
+    );
   };
 
   const handleDeleteTicket = async (id: string) => {
+    if (locked()) return;
     if (!confirm('Are you sure you want to delete this ticket type?')) return;
 
-    setIsLoading(true);
-    try {
-      await deleteTicketType(id);
-      toast.success('Ticket type deleted');
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to delete ticket type');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "tickets",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(() => deleteTicketType(id), {
+      adapt: rowResult,
+      success: "Ticket type deleted",
+      onSuccess: () => router.refresh(),
+    });
   };
 
   return (
@@ -328,6 +305,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
             </h3>
             {!showCreateForm && (
               <button
+                disabled={isLoading}
                 onClick={() => setShowCreateForm(true)}
                 className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
               >
@@ -583,6 +561,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                 </button>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setShowCreateForm(false)}
                   className="rounded bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
                 >
@@ -611,6 +590,7 @@ export default function TicketsSection({ event }: TicketsSectionProps) {
                     </p>
                   </div>
                   <button
+                    aria-label={`Delete ${ticket.name}`}
                     onClick={() => handleDeleteTicket(ticket.id)}
                     disabled={isLoading}
                     className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"

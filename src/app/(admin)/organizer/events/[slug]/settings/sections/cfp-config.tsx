@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation, useSettingsSnapshot } from "../settings-mutation";
+import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Event, Track, Room } from '@prisma/client';
@@ -14,7 +15,6 @@ import {
   createTrack,
   deleteTrack,
 } from '../actions';
-import { toast } from 'sonner';
 import { Trash2, Plus } from 'lucide-react';
 
 interface CfpConfigSectionProps {
@@ -25,7 +25,7 @@ interface CfpConfigSectionProps {
 
 export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
   const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation();
   const [cfpOpen, setCfpOpen] = useState(event.cfpOpen);
   const [scholarshipOpen, setScholarshipOpen] = useState(event.scholarshipOpen);
   const [cfpCloseDate, setCfpCloseDate] = useState(
@@ -39,76 +39,57 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
     color: '#3b82f6',
   });
 
+  const unchanged = useSettingsSnapshot(trackForm);
+
   const handleSaveConfig = async () => {
-    setIsLoading(true);
-    try {
-      await updateCfpConfig(event.id, {
-        cfpOpen,
-        cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
-        scholarshipOpen,
-      });
-      toast.success('CFP configuration updated');
-    } catch (error) {
-      toast.error('Failed to update CFP configuration');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "cfp-config",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(
+      () =>
+        updateCfpConfig(event.id, {
+          cfpOpen,
+          cfpCloseDate: cfpCloseDate ? new Date(cfpCloseDate) : null,
+          scholarshipOpen,
+        }),
+      { adapt: rowResult, success: "CFP configuration updated" },
+    );
   };
 
   const handleCreateTrack = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setIsLoading(true);
-
-    try {
-      await createTrack(event.id, {
-        name: trackForm.name,
-        description: trackForm.description || null,
-        color: trackForm.color,
-        roomId: null,
-      });
-      toast.success('Track created');
-      setTrackForm({
-        name: '',
-        description: '',
-        color: '#3b82f6',
-      });
-      setShowCreateTrack(false);
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to create track');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "cfp-config",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(
+      () =>
+        createTrack(event.id, {
+          name: trackForm.name,
+          description: trackForm.description || null,
+          color: trackForm.color,
+          roomId: null,
+        }),
+      {
+        adapt: rowResult,
+        success: "Track created",
+        onSuccess: () => {
+          if (unchanged()) {
+            setTrackForm({
+              name: "",
+              description: "",
+              color: "#3b82f6",
+            });
+            setShowCreateTrack(false);
+          }
+          router.refresh();
+        },
+      },
+    );
   };
 
   const handleDeleteTrack = async (id: string) => {
+    if (locked()) return;
     if (!confirm('Are you sure you want to delete this track?')) return;
 
-    setIsLoading(true);
-    try {
-      await deleteTrack(id);
-      toast.success('Track deleted');
-      router.refresh();
-    } catch (error) {
-      toast.error('Failed to delete track');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "cfp-config",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(() => deleteTrack(id), {
+      adapt: rowResult,
+      success: "Track deleted",
+      onSuccess: () => router.refresh(),
+    });
   };
 
   return (
@@ -202,6 +183,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
             </h3>
             {!showCreateTrack && (
               <button
+                disabled={isLoading}
                 onClick={() => setShowCreateTrack(true)}
                 className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 transition-colors"
               >
@@ -295,6 +277,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                 </button>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setShowCreateTrack(false)}
                   className="rounded bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-500 transition-colors"
                 >
@@ -341,6 +324,7 @@ export default function CfpConfigSection({ event }: CfpConfigSectionProps) {
                     </div>
                   </div>
                   <button
+                    aria-label={`Delete ${track.name}`}
                     onClick={() => handleDeleteTrack(track.id)}
                     disabled={isLoading}
                     className="rounded p-2 text-red-400 hover:bg-red-900/20 disabled:opacity-50 transition-colors"

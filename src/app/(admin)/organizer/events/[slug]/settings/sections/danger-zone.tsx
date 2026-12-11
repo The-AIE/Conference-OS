@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation } from "../settings-mutation";
+import { deleteResult, DELETE_REFUSAL } from "../settings-adapters";
 import { useState } from 'react';
 import type { Event } from '@prisma/client';
 import { deleteEvent } from '../actions';
-import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
 // Reuse the shared ConfirmDialog for the final deletion step so it has labeled content, Escape
@@ -21,7 +21,7 @@ interface DangerZoneSectionProps {
 
 export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
   const router = useRouter();
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [confirmationInput, setConfirmationInput] = useState('');
   const [showFinalConfirm, setShowFinalConfirm] = useState(false);
@@ -34,28 +34,20 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
   };
 
   const handleDeleteEvent = async () => {
+    if (locked()) return;
     setShowFinalConfirm(false);
     setRefusal(null);
-    setIsLoading(true);
-    try {
-      const result = await deleteEvent(event.id);
-      if (result.ok === true) {
-        toast.success('Event deleted successfully');
-        router.push('/organizer/events');
-        return;
-      }
-      // Keep the retype step in place. A refusal is not a committed delete.
-      setRefusal(result.message);
-    } catch (error) {
-      toast.error('Failed to delete event');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "danger-zone",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(() => deleteEvent(event.id), {
+      adapt: (value) => {
+        const result = deleteResult(value);
+        if (result && typeof result === "object" && "error" in result)
+          setRefusal(DELETE_REFUSAL);
+        return result;
+      },
+      safeErrors: [DELETE_REFUSAL],
+      success: "Event deleted successfully",
+      onSuccess: () => router.push("/organizer/events"),
+    });
   };
 
   const dismissFinalConfirm = () => {

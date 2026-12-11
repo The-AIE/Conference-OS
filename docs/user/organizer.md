@@ -53,6 +53,13 @@ Code of Conduct, and Accessibility information before sending people to a live
 registration flow. Policy and legal content remain the operator's
 responsibility.
 
+AI Agent, Travel, Slack, Discord, Danger Zone, Branding, CFP, Tickets, Policies,
+Venue & Rooms, Tracking, and Convince Your Boss confirm the action result before
+showing success. If a save cannot be confirmed, check the current saved value
+before retrying. Draft fields remain available, including edits made while a
+request is pending. In Venue & Rooms, **Save venue** resubmits the selected venue.
+Connection tests send once per click; they do not retry automatically.
+
 ### Attendee organization logos
 
 In event settings, add or edit organizations shown beneath the public event hero.

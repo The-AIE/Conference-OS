@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { captureClientError } from "@/lib/client-errors";
+import { useSettingsMutation } from "../settings-mutation";
+import { rowResult } from "../settings-adapters";
 import { useState } from 'react';
 import type { Event, Venue, Room } from '@prisma/client';
 import { updateEventVenue } from '../actions';
-import { toast } from 'sonner';
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 
@@ -23,28 +23,18 @@ export default function VenueAndRoomsSection({
   event,
   venues,
 }: VenueAndRoomsSectionProps) {
-  const [isLoading, setIsLoading] = useState(false);
+  const { pending: isLoading, run, locked } = useSettingsMutation();
   const [selectedVenueId, setSelectedVenueId] = useState<string | null>(
     event.venueId || null
   );
 
   const handleVenueChange = async (venueId: string | null) => {
+    if (locked()) return;
     setSelectedVenueId(venueId);
-    setIsLoading(true);
-
-    try {
-      await updateEventVenue(event.id, venueId);
-      toast.success('Venue updated successfully');
-    } catch (error) {
-      toast.error('Failed to update venue');
-      captureClientError({
-        code: "ERR_CLI_002",
-        message: error instanceof Error ? error.message : "A client request failed",
-        source: "venue-and-rooms",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    await run(() => updateEventVenue(event.id, venueId), {
+      adapt: rowResult,
+      success: "Venue updated successfully",
+    });
   };
 
   const currentVenue = venues.find((v) => v.id === selectedVenueId);
@@ -73,6 +63,10 @@ export default function VenueAndRoomsSection({
               </option>
             ))}
           </select>
+          <button type="button" disabled={isLoading} onClick={() => handleVenueChange(selectedVenueId)}
+            className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">
+            {isLoading ? 'Saving…' : 'Save venue'}
+          </button>
         </div>
 
         {currentVenue && (
