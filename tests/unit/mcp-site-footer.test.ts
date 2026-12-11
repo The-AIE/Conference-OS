@@ -465,7 +465,7 @@ describe('update_site_footer (#2283)', () => {
         data: expect.objectContaining({
           action: 'MCP_UPDATE_SITE_FOOTER',
           entityType: 'site_footer',
-          actorType: 'API_KEY',
+          actorType: 'AGENT',
           actorId: 'key_cos',
           diff: expect.objectContaining({
             before: expect.objectContaining({
