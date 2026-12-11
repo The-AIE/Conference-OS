@@ -306,6 +306,8 @@ A tokenized report link grants access to the report without an organizer sign-in
 
 ## After the event
 
+On the event reviews page, status and highlight changes appear after a successful save. If the save fails or conflicts with another update, the page shows an error and keeps the previous local value.
+
 - Reconcile attendance and unresolved support work.
 - Complete sponsor benefits and consent-governed lead handling.
 - Publish only approved recordings, slides, reviews, and recap material.

@@ -142,12 +142,12 @@ export function ReviewsClient({
   function runConference(
     fn: () => Promise<unknown>,
     ok: string,
-    optimistic?: () => void
+    onSuccess?: () => void
   ) {
     startTransition(async () => {
       try {
-        optimistic?.();
         await fn();
+        onSuccess?.();
         toast.success(ok);
         router.refresh();
       } catch (err) {

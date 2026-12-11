@@ -5,6 +5,7 @@
 import "server-only";
 import type { ReviewStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
+import { appError } from "./errors";
 import type { McpAuthContext } from "./mcp-acl";
 import { auditLogCreateData } from "./mcp-tools/_shared";
 import {
@@ -100,13 +101,8 @@ async function moderate<R extends State>(
     before.isHighlighted = current.isHighlighted;
     after.isHighlighted = patch.isHighlighted;
   }
-  if (Object.keys(after).length === 0) {
-    const unchanged = result("no_change");
-    // A prior organizer status write may have committed before revalidation failed.
-    return mode.kind === "organizer" && patch.status !== undefined
-      ? withPaths(unchanged)
-      : unchanged;
-  }
+  const unchanged = Object.keys(after).length === 0;
+  if (unchanged && mode.kind === "mcp") return result("no_change");
   if (mode.kind === "mcp" && mode.dryRun)
     return result("preview", { ...current, ...after });
   const expected =
@@ -115,11 +111,15 @@ async function moderate<R extends State>(
           status: mode.expectedStatus,
           isHighlighted: mode.expectedIsHighlighted,
         }
-      : {};
+      // Same-value writes verify requested fields and hold the row until commit.
+      : unchanged ? patch : {};
   const updated = await write(expected);
   const row = await read();
   if (!row) return feedbackNotFound();
-  if (!updated.count) return result("conflict", row);
+  if (!updated.count) {
+    if (mode.kind === "organizer") throw appError("ERR_API_006");
+    return result("conflict", row);
+  }
   if (mode.kind === "mcp") {
     if (!actor) throw new Error("validation_error: Missing audit actor");
     const action =
@@ -135,7 +135,8 @@ async function moderate<R extends State>(
       }),
     });
   }
-  return withPaths(result("applied", row));
+  // Both status and highlight retries can recover a failed post-commit invalidation.
+  return withPaths(result(unchanged ? "no_change" : "applied", row));
 }
 export function revalidateFeedback(result: {
   applied: boolean;

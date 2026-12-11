@@ -84,6 +84,7 @@ describe("PATCH moderation concurrent deletion (#176)", () => {
     vi.resetAllMocks();
     mocks.requireAdminApi.mockResolvedValue(null);
     mocks.reviewFind.mockResolvedValue({ session: { eventId: "event-a" } });
+    mocks.txReviewUpdate.mockResolvedValue({ count: 1 });
   });
 
   it("returns the established 404 when deleted before the moderation read", async () => {
@@ -102,21 +103,21 @@ describe("PATCH moderation concurrent deletion (#176)", () => {
   });
 
   it("returns the established 404 when deleted before the scalar reread", async () => {
-    mocks.txReviewFind.mockResolvedValueOnce(current).mockResolvedValueOnce(null);
+    mocks.txReviewFind.mockResolvedValueOnce(current).mockResolvedValueOnce(current).mockResolvedValueOnce(null);
     const res = await PATCH(patchRequest({ status: "APPROVED" }), params);
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ code: "ERR_DB_003", error: "Record not found" });
     expect(mocks.txReviewFind).toHaveBeenLastCalledWith({ where: { id: "rev_1", session: { eventId: "event-a" } } });
-    expect(mocks.txReviewUpdate).not.toHaveBeenCalled();
+    expect(mocks.txReviewUpdate).toHaveBeenCalledWith({ where: { id: "rev_1", session: { eventId: "event-a" }, status: "APPROVED" }, data: { status: "APPROVED", isHighlighted: undefined } });
   });
 
   it("preserves the scalar response when the unchanged review is still present", async () => {
     const scalar = { ...current, sessionId: "session-a", attendeeId: null, rating: 5, comment: "Useful session" };
-    mocks.txReviewFind.mockResolvedValueOnce(current).mockResolvedValueOnce(scalar);
+    mocks.txReviewFind.mockResolvedValueOnce(current).mockResolvedValueOnce(current).mockResolvedValueOnce(scalar);
     const res = await PATCH(patchRequest({ status: "APPROVED" }), params);
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual(scalar);
     expect(mocks.txReviewFind).toHaveBeenLastCalledWith({ where: { id: "rev_1", session: { eventId: "event-a" } } });
-    expect(mocks.txReviewUpdate).not.toHaveBeenCalled();
+    expect(mocks.txReviewUpdate).toHaveBeenCalledWith({ where: { id: "rev_1", session: { eventId: "event-a" }, status: "APPROVED" }, data: { status: "APPROVED", isHighlighted: undefined } });
   });
 });

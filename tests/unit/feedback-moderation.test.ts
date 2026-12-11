@@ -102,7 +102,7 @@ it.each(models)("$model compares expectations first and commits only within the 
         })
       ).code,
     ).toBe("no_change");
-    expect(h.writes).toBe(0);
+    expect(h.writes).toBe(1);
     expect(h.state.auditLog).toEqual([]);
     const commit = () =>
       db.$transaction(async (tx) =>
@@ -172,21 +172,23 @@ it.each(models)("$model MCP same-state requests remain unchanged and unaudited",
       expect(mocks.revalidate).not.toHaveBeenCalled();
     }
   });
-it.each(models.filter(({ model }) => model !== "sessionReview"))("$model organizer status retries revalidate the same scoped paths after a post-commit failure", async ({ model, write }) => {
+it.each(models.filter(({ model }) => model !== "sessionReview").flatMap(model => [
+  { ...model, patch: { status: "APPROVED" as const } }, { ...model, patch: { isHighlighted: true } },
+]))("$model organizer $patch retries revalidate the same scoped paths after a post-commit failure", async ({ model, write, patch }) => {
     const row = h.state[model].find(r => r.status === "PENDING")!;
     const commit = () => db.$transaction(async tx => write(tx, "event-a", row.id as string,
-      { status: "APPROVED" }, null, { kind: "organizer" }));
+      patch, null, { kind: "organizer" }));
     const first = await commit();
     const paths = [
       "/organizer/reviews", "/events/event-a", "/organizer/events/event-a/settings",
       ...(model === "eventReview" ? ["/organizer/events/event-a/reviews", "/events/event-a/review"] : []),
     ];
-    expect(first).toMatchObject({ applied: true, paths, row: { status: "APPROVED" } });
+    expect(first).toMatchObject({ applied: true, paths, row: patch });
     mocks.revalidate.mockImplementationOnce(() => {}).mockImplementationOnce(() => {
       throw new Error("Revalidation failed");
     });
     expect(() => revalidateFeedback(first)).toThrow("Revalidation failed");
-    expect(h.state[model].find(r => r.id === row.id)?.status).toBe("APPROVED");
+    expect(h.state[model].find(r => r.id === row.id)).toMatchObject(patch);
     const snapshot = structuredClone(h.state);
     const writes = h.writes;
     mocks.revalidate.mockReset();
@@ -195,7 +197,7 @@ it.each(models.filter(({ model }) => model !== "sessionReview"))("$model organiz
     revalidateFeedback(retry);
     expect(mocks.revalidate.mock.calls).toEqual(paths.map(p => [p]));
     expect(h.state).toEqual(snapshot);
-    expect(h.writes).toBe(writes);
+    expect(h.writes).toBe(writes + 1);
     expect(h.state.auditLog).toEqual([]);
   });
 
