@@ -9,8 +9,8 @@
  * Colors, scrollbar chrome and scrolling are verified in a real browser.
  */
 import { act, createElement } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/', eventSlug: '' }));
@@ -42,6 +42,8 @@ vi.mock('lucide-react', () => ({
   ChevronDown: (props: object) => createElement('svg', props),
 }));
 
+import { useMarketingTrackersPresent } from '@/components/analytics/marketing-trackers-context';
+import { HomepageCampaignPhaseBridge } from '@/app/(public)/homepage-campaign-phase-client';
 import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
 import type { PublicBrandPayload } from '../../src/lib/public-brand';
 import type { NavEntry } from '../../src/lib/public-event-nav';
@@ -295,6 +297,110 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
     // Still fully usable after the round trip.
     await click(groupButton(returned, 'Participate'));
     expect(expanded(returned)).toEqual(['Participate']);
+  });
+
+
+  it.each(['orbit', 'broadside'] as const)('characterizes desktop disclosure dismissal and focus through the entry point (%s, #432)', async (template) => {
+    for (const page of ['site', 'event', 'family']) {
+      const seed = page === 'site' ? standaloneSiteSeed(template)
+        : page === 'event' ? standaloneEventSeed(template) : familySeed();
+      const route = page === 'site' ? '/' : '/events/brand-2027';
+      const slug = page === 'site' ? '' : 'brand-2027';
+      await render(seed, route, slug);
+      const prefix = page === 'family' ? 'parent-nav-group' : 'nav-group';
+      const button = container.querySelector(`button[aria-controls="${prefix}-get-involved"]`) as HTMLButtonElement;
+      const panel = document.getElementById(button.getAttribute('aria-controls')!) as HTMLElement;
+      const child = panel.querySelector('a')!;
+      button.focus();
+      await click(button);
+      expect(panel.hidden).toBe(false);
+      expect(document.activeElement).toBe(button); // Disclosure opening does not move focus.
+      await act(async () => child.focus());
+      expect(panel.hidden).toBe(false);
+      await act(async () => escape(child));
+      expect(panel.hidden).toBe(true);
+      expect(document.activeElement).toBe(button);
+      await click(button);
+      await act(async () => container.querySelector<HTMLAnchorElement>('a[href="#main-content"]')!.focus());
+      expect(panel.hidden).toBe(true);
+      await click(button);
+      await act(async () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      expect(panel.hidden).toBe(true);
+      await click(button);
+      child.addEventListener('click', (event) => event.preventDefault());
+      await click(child);
+      expect(panel.hidden).toBe(true);
+      await click(button);
+      await render(seed, `${route}/next`, slug);
+      expect(panel.hidden).toBe(true);
+      // Existing desktop state is keyed to the opening path, so returning reopens it.
+      await render(seed, route, slug);
+      expect(panel.hidden).toBe(false);
+      await click(button);
+      expect(panel.hidden).toBe(true);
+    }
+  });
+
+  it('characterizes mobile focus, remeasurement, and effect cleanup (#432)', async () => {
+    await render(standaloneSiteSeed('broadside'), '/', '');
+    const button = hamburger('home-mobile-navigation');
+    const panel = document.getElementById('home-mobile-navigation') as HTMLElement;
+    let top = 83.2;
+    panel.getBoundingClientRect = () => ({ top }) as DOMRect;
+    button.focus();
+    await openMenu(panel.id);
+    expect(document.activeElement).toBe(button);
+    expect(panel.style.getPropertyValue('--events-menu-top')).toBe('85px');
+    top = 30;
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    expect(panel.style.getPropertyValue('--events-menu-top')).toBe('31px');
+    top = -10;
+    await act(async () => window.dispatchEvent(new Event('scroll')));
+    expect(panel.style.getPropertyValue('--events-menu-top')).toBe('1px');
+    const outside = container.querySelector<HTMLAnchorElement>('a[href="#main-content"]')!;
+    await act(async () => outside.focus());
+    expect(document.activeElement).toBe(outside); // Non-modal: no focus trap or focus-out dismissal.
+    expect(panel.hidden).toBe(false);
+    await act(async () => escape(button));
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+    top = 200;
+    await act(async () => window.dispatchEvent(new Event('resize')));
+    expect(panel.style.getPropertyValue('--events-menu-top')).toBe('1px');
+  });
+
+  it('hydrates the public entry point with stable landmarks, provider context, theme and campaign bridge (#432)', async () => {
+    function Content() {
+      return createElement('p', { 'data-marketing': useMarketingTrackersPresent() }, 'Page body');
+    }
+    const phase = {
+      key: 'tickets' as const, label: 'Tickets available', startsAt: '2026-09-15T12:00:00.000Z',
+      primaryCta: { text: 'Join updates', href: '#subscribe', external: false },
+      secondaryCta: null, showKeys: [], hideKeys: [],
+    };
+    nav.pathname = '/';
+    nav.eventSlug = '';
+    const tree = createElement(PublicLayoutClient, { initialBrand: standaloneSiteSeed('broadside') },
+      createElement(HomepageCampaignPhaseBridge, { phase }), createElement(Content));
+    await act(async () => root.unmount());
+    container.innerHTML = renderToString(tree);
+    const before = container.querySelector('header');
+    const errors: unknown[] = [];
+    await act(async () => { root = hydrateRoot(container, tree, { onRecoverableError: (error) => errors.push(error) }); });
+    expect(errors).toEqual([]);
+    expect(container.querySelector('header')).toBe(before);
+    expect(container.querySelector('[data-testid="public-shell"]')?.getAttribute('data-visual-template')).toBe('broadside');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('#main-content');
+    const main = container.querySelector('main')!;
+    expect(main.id).toBe('main-content');
+    expect(main.tabIndex).toBe(-1);
+    expect(main.querySelector('[data-marketing="true"]')?.textContent).toBe('Page body');
+    expect(container.querySelectorAll('main')).toHaveLength(1);
+    expect(container.querySelector('footer')).not.toBeNull();
+    expect(main.querySelector('footer')).toBeNull();
+    expect([...container.querySelectorAll('a[href="#subscribe"]')].map((a) => a.textContent)).toEqual(['Join updates', 'Join updates']);
+    await openMenu('home-mobile-navigation');
+    expect(container.querySelector('a[aria-label="Brand Events — home"]')?.getAttribute('href')).toBe('/');
   });
 
   describe.each(['orbit', 'broadside'] as const)('standalone headers, %s template', (template) => {

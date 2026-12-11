@@ -198,3 +198,13 @@ test("#105 schedule track extraction retains its exact lower line cap", async ()
   assert.equal(messages.length, 1);
   assert.equal(messages[0].severity, 2);
 });
+
+test("#432 public layout loses its allowance and rejects 601 effective lines", async () => {
+  const file = "src/app/(public)/public-layout-client.tsx";
+  assert.equal(entries.some((entry) => entry.path === file), false);
+  assert.ok(countEffectiveLines(readFileSync(path.join(repoRoot, file), "utf8"), file) <= 600);
+  const messages = await maxLinesMessages(effectiveSource(601), file);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].severity, 2);
+  assert.match(messages[0].message, /601/);
+});
