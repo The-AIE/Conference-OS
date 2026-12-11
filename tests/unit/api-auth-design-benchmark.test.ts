@@ -84,7 +84,9 @@ it("keeps one untimed bcrypt sanity check and compares a found HMAC candidate", 
   expect(await proposed(collision)).toBe(false);
 });
 
-it.skipIf(!runTimedBenchmark)("records local bcrypt authentication and test-only HMAC lookup p50 without timing thresholds", async () => {
+it("records local bcrypt authentication and test-only HMAC lookup p50 without timing thresholds", async () => {
+  if (!runTimedBenchmark) return;
+
   const { legacy, row, wrongRows } = await makeLegacyFixture(true);
   store.findMany.mockResolvedValue([row]);
   const bcryptOneP50Ms = await measure(legacy, 31);
