@@ -1,9 +1,9 @@
 # MCP project-write provenance contract
 
-Status: **design only; implementation HOLD for API-key task notes**. This document
+Status: **design only; task-note creation is human/Clerk-only**. This document
 completes only the first admissible unit of [issue #180](https://github.com/The-AIE/Conference-OS/issues/180).
 It does not register tools, change identity policy, or authorize implementation of
-held rows. The [single issue comment](https://github.com/The-AIE/Conference-OS/issues/180#issuecomment-6870316662)
+future writes. The [single issue comment](https://github.com/The-AIE/Conference-OS/issues/180#issuecomment-6870316662)
 was read in full; its refinements are explicitly advisory (“not folded”), not claims
 about current behavior. The amended issue body's provenance boundary controls.
 
@@ -70,8 +70,8 @@ matrix below. Each primary path has a row even when it has no Clerk columns.
 | T-U2 [A] `updateTaskAction` | `ProjectTask.assigneeClerkId` | `String?`, no explicit default | Full-form V or empty → null, rechecked for membership | Supplied V rechecked; explicit null unassigns; omitted patch field preserves stored value | Same patch contract for MCP H; current UI still full-form V/null | R3, R5 |
 | M-C [M] `createMilestoneAction` | None: no creator, author or assignee columns | Not applicable; `ProjectMilestone` has no Clerk field | Modal sends name/dueAt/status; action assigns sortOrder; U authorizes but is not persisted on milestone | No human field to map; **no milestone-create tool in #180** | No human field to map; UI retains current action | R6 |
 | M-U [M] `updateMilestoneAction` | None: no creator, author or assignee columns | Not applicable | Same modal, U authorizes; no attribution column | No human field to map; future `update_milestone` uses AGENT only for MCP audit | No human field to map; audit HUMAN for MCP, no new UI audit | R6, R7 |
-| N-A1 [N] `addTaskNoteAction` | `ProjectTaskNote.authorClerkId` | **`String`, required, no default** | U, assigned server-side; panel sends body only | **HOLD N1:** no supported authenticated-human mapping; null, key ID and fabricated subject all forbidden | H / U; missing H rejects; never take author from note/tool input | R2, R8 |
-| N-A2 [N] `addTaskNoteAction` | `ProjectTaskNote.mentionedClerkIds` | Non-null `String[]`, `@default([])` | `resolveMentionedClerkIds(parsed body, ACTIVE members)`; members' non-null `userId`s, deduplicated [C], [MENTION], [E] | Same recipient resolution is possible, but entire note operation remains HOLD N1 | Same resolved array; self-mentions remain persisted, email suppresses actor later | R9 |
+| N-A1 [N] `addTaskNoteAction` | `ProjectTaskNote.authorClerkId` | **`String`, required, no default** | U, assigned server-side; panel sends body only | Reject unless an independently authenticated H is present; an API key alone cannot create a note, and null, key ID, fabricated subject or inferred human all remain forbidden | H / U; missing H rejects; never take author from note/tool input | R2, R8 |
+| N-A2 [N] `addTaskNoteAction` | `ProjectTaskNote.mentionedClerkIds` | Non-null `String[]`, `@default([])` | `resolveMentionedClerkIds(parsed body, ACTIVE members)`; members' non-null `userId`s, deduplicated [C], [MENTION], [E] | Resolve recipients only after N-A1 admits independently authenticated H; an API key alone rejects the entire operation | Same resolved array; self-mentions remain persisted, email suppresses actor later | R9 |
 | N-A3 [N] `addTaskNoteAction` | Parent task's `createdByClerkId`, `assigneeClerkId` | Both `String?`, no explicit defaults | Neither changed by adding a note | Preserve; no indirect rewrite to make author fit | Preserve | R4, R8 |
 
 The task model has no `authorClerkId`; the note model has no `createdByClerkId`
@@ -106,7 +106,7 @@ the paths, operation counts, human-field declarations and core import consumers.
 | W4 | [M] `createMilestoneAction`: milestone create ×1 | [MODAL] `MilestoneModal.submit`; no human columns | UI only in this unit; R6 |
 | W5 | [M] `updateMilestoneAction`: milestone update ×1 | [MODAL] `MilestoneModal.submit`; no human columns | Future `update_milestone`; R6/R7 |
 | W6 | [M] `rescheduleTaskDatesAction`: task update ×1 | [TIMELINE] `ProjectTimeline.onBarPointerDown` → `onUp`; dates only; creator/assignee preserved | Reschedule tool excluded; R4 preservation regression |
-| W7 | [N] `addTaskNoteAction`: note create ×1 | [PANEL] `TaskCollabPanel.submitNote`; N-A1–N-A3 | Future `add_task_note`, API-key HOLD N1; R8/R9 |
+| W7 | [N] `addTaskNoteAction`: note create ×1 | [PANEL] `TaskCollabPanel.submitNote`; N-A1–N-A3 | Future `add_task_note` remains human/Clerk-only; API key alone rejects; R8/R9 |
 | W8 | [P] `createProjectFromPlaybookAction`: milestone create ×1, task create ×2 (plan tasks and superseded stubs) | [PBUI] `PlaybookModal.handleCreate`; creator U for both task branches; assignee omitted → null; milestones have no human columns | Playbook creation excluded; no AGENT mapping inferred from this UI path; R10 |
 | W9 | [P] `applyPlaybookReanchorAction`: task update ×1, milestone update ×1 | [RAUI] `ReanchorBanner.applyShift`; dates only, preserves human columns; HUMAN/U project activity | Reanchor excluded; R4 preservation regression |
 | W10 | [PLAN] `supersedeTaskAction`: task update ×1 | [DRAWER] `TaskDrawer` supersede button `onClick`; changes `supersededById` only | Supersession excluded; R4 preservation regression |
@@ -145,7 +145,7 @@ listed below; they are not trusted production identity producers.
 | `AuditLog` via [AUD] `auditLogCreateData` / `audit` | Required `actorType: ActorType`, `actorId: String`, no defaults; `action`, `entityType`, `entityId`, nullable JSON `diff`; schema has **no eventId column** | MCP AGENT/key ID or HUMAN/audit actor exactly as [K]. Include resolved event ID in diff along with before/after or created object. No Clerk-field inference. |
 | `DomainEvent` via [ACT] `recordActivity`, [NAMES] `normalizeActivityWrite` | Required actorType; nullable actorId; normalizer defaults SYSTEM/null if omitted; eventId is a real column | Future shared path passes actor explicitly; preserve existing activity names/triggers. AGENT remains AGENT. Never allow default SYSTEM to mask an omitted MCP actor. |
 | Business rows, above | `createdByClerkId`, `authorClerkId`, `assigneeClerkId`, `mentionedClerkIds` | Human-only values follow field table, independently of AuditLog/DomainEvent actor IDs. |
-| [NOTIFY] `actorClerkId` | Function argument, **not a persisted task field**; assignment/blocked/collaborator accept `string \| null`; mentions require `string` | H/U for humans; null is supported for assignment/blocked with no human actor. Note mention actor has HOLD N2, not permission to pass key ID. |
+| [NOTIFY] `actorClerkId` | Function argument, **not a persisted task field**; assignment/blocked/collaborator accept `string \| null`; mentions require `string` | H/U for humans; null is supported for assignment/blocked with no human actor. Note mentions require the independently authenticated H/U admitted by the human-only note contract; never pass a key ID. |
 
 Current primary UI actions create **no AuditLog rows**. Task create emits
 `projectTaskCreated`; task update emits `projectTaskStatusChanged` only when
@@ -204,18 +204,30 @@ existing PRODUCTION_TASK integration trigger and claimed-delivery ledger.
 Null actor means no self-suppression; it does not mean null recipient or a new
 notification trigger. Reminder behavior stays outside this extraction.
 
-## Bounded owner decisions and separately gated producers
+## Decided task-note boundary and separately gated future work
 
-| Hold | Blocked rows / exact question for owner | Required producer before implementation; no policy selected here |
-|---|---|---|
-| N1 | N-A1 and therefore the entire API-key `add_task_note` operation: how may an AGENT-authored note be represented when `authorClerkId` is a required human subject? | A separately scoped **project-note actor-provenance schema/domain producer**, with additive migration safety and reader/display compatibility, if agent authorship is chosen; alternatively a separately scoped **authenticated on-behalf-of human identity producer** if delegation is chosen. Owner may instead retain human-only note creation. No such mapping is supplied by #179/#223, and this document chooses none of these policies. |
-| N2 | Note mention delivery if N1 later permits no human author: what is the supported non-human actor input to `notifyTaskMentions`, currently `actorClerkId: string`? | A separately gated **project-note notification actor contract producer**, coordinated with N1, proving recipient/self-suppression and failure/idempotency semantics. Widening this argument or suppressing mentions is not authorized here. If N1 selects genuine authenticated-human delegation, that producer must prove the existing human argument instead. |
+The 1.1 contract keeps task-note creation human/Clerk-only. An API-key caller
+cannot create a task note unless an independently authenticated human principal
+H is present. The adapter must reject a missing human subject; it must not infer,
+synthesize or persist a non-human author from the key, key owner, task creator,
+assignee, audit actor, activity actor or caller input.
+
+This decision leaves task and milestone writes on the nullable/preserved
+human-field contract above. It adds no author field, on-behalf-of identity,
+notification actor, non-human note provenance, schema policy or identity-policy
+change.
 
 Malformed Clerk contexts with missing human subjects are rejection cases, not
-permission to create another identity mapping. If a later proposal wants them to
-succeed, it needs its own authenticated-human producer. #192 is unrelated to this
-matrix. Any policy/schema/notification change requires the issue's Tier C owner
-gate and fresh independent review; a documentation review cannot discharge that.
+permission to create another identity mapping. #192 is unrelated to this
+matrix.
+
+Any future non-human task-note authorship or provenance is a separate,
+owner-gated schema issue requiring additive migration safety, reader/display
+compatibility and fresh independent review. It is outside #716; this document
+does not authorize or imply that implementation. The same separate issue would
+have to define notification actor and recipient/self-suppression behavior for a
+non-human note. Documentation review cannot discharge that owner gate.
+
 All runtime implementation remains outside this unit, including otherwise
 admissible task updates and milestone updates.
 
@@ -224,8 +236,8 @@ admissible task updates and milestone updates.
 | Producer merged into baseline | Provides, with exact interface | Does not provide |
 |---|---|---|
 | [#179 via PR #706](https://github.com/The-AIE/Conference-OS/pull/706), `2ea266474866fdbbd23bb9a67a7b8c421f7c8e67` | [LOAD] `loadProjectList`, `loadProjectDetail`, `listProjectTemplates`, `loadProjectPlan`; explicit page adapters in `src/lib/project-page-adapters.ts`; [TOOLS] `listProjects`, `getProject`, `getProjectTemplates`, `getEventPlan`; four project read definitions in [REG] `REGISTRY` (other pre-existing read definitions were moved to `read-registry.ts` / `MCP_READ_TOOLS`); read-only template listing, event scoping, sanitized loader failures, ISO DTOs and [READTEST] | No write service, patch adapter, transaction callback, human mapper, assignee resolver for writes, notification extraction, note write or `create_milestone` tool. Read DTOs are not a safe mutation input contract; task reads omit creator and updatedAt. |
-| [#223 via PR #714](https://github.com/The-AIE/Conference-OS/pull/714), `18d29c64331045ae29a43ebbf39e37ecfa07619d` | [K] `mcpAuditActor`: exact CLERK → HUMAN with `clerkUserId \|\| keyId`; all other runtime principal values → AGENT/keyId. [ACTORTEST] tests actual root/transaction audit payloads and spoof resistance; existing [AUD] forwards actor. | No schema change, human mapping, delegation, key-owner identity, write receipt, project-write authorization change, persisted Clerk-field policy, or notification solution. Actor union correction alone cannot make N1/N2 admissible. |
-| Later #180 extraction, after holds resolved or explicitly excluded by owner | Explicit actor + separate trusted human provenance + typed input, shared by authorized UI/MCP adapters; transaction-local audit callback | Not delivered by this document; no new tools may be inferred from the table. |
+| [#223 via PR #714](https://github.com/The-AIE/Conference-OS/pull/714), `18d29c64331045ae29a43ebbf39e37ecfa07619d` | [K] `mcpAuditActor`: exact CLERK → HUMAN with `clerkUserId \|\| keyId`; all other runtime principal values → AGENT/keyId. [ACTORTEST] tests actual root/transaction audit payloads and spoof resistance; existing [AUD] forwards actor. | No schema change, human mapping, delegation, key-owner identity, write receipt, project-write authorization change, persisted Clerk-field policy, or notification solution. Actor mapping does not supply the independently authenticated H required to create a note. |
+| Later #180 extraction | Explicit actor + separate trusted human provenance + typed input, shared by authorized UI/MCP adapters; transaction-local audit callback | Not delivered by this document; task-note creation must enforce the decided human-only boundary, and no new tools may be inferred from the table. |
 
 ## Future red-first test matrix
 
@@ -243,7 +255,7 @@ of writes, not only that a helper was called. Do not weaken existing tests.
 | R5 | Omitted patch fields parsed as defaults; title-only patch against non-null stored `startAt`/`dueAt`; explicit date override; explicit null on title/status/priority/tags; equal normalized values | Merge supplied allowed fields with stored values before `parseTaskInput`, converting only preserved stored task `Date` values to ISO strings; an explicitly supplied date string or null wins unchanged. Title-only patch succeeds and preserves both stored date instants; explicit date overrides win. Omitted assignee preserved; explicit null clears only nullable fields; reject non-nullable null. Equal normalized patch returns `changed: false` and no mutation/activity/notification/tool audit. |
 | R6 | Milestone create/update invents any Clerk column or persists tool actor in unrelated field | Exact allowed data shape has no human column; creator/author/assignee patch keys rejected; existing UI auth unchanged. |
 | R7 | Milestone status omitted resets OPEN, due date omitted clears, sortOrder null slips through parser's internal sentinel | Future patch preserves omission; dueAt null clears; status/name/sortOrder null rejected; no-op writes nothing. |
-| R8 | API-key note substitutes key owner, task creator, task assignee, key ID, fake subject or null for author | HOLD: no API-key note implementation until N1 resolved. Future supported/rejected behavior pinned by producer first; existing HUMAN/UI note persists authenticated author and cannot accept caller override. |
+| R8 | API-key note substitutes key owner, task creator, task assignee, key ID, fake subject or null for author | Reject before persistence, activity, audit or notification unless independently authenticated H is present. Existing HUMAN/UI note persists authenticated author and cannot accept caller override. |
 | R9 | Body contains unknown/inactive/duplicate/self mentions or caller supplies `mentionedClerkIds` | Persist exactly resolver output from active linked members; duplicates removed, unknowns absent, self retained; self email suppressed. Reject unsupported explicit recipients; do not silently create identity. |
 | R10 | Extracting helper accidentally changes playbook/seed/reminder sibling behavior | Existing caller tests preserve generated creator U, seed nulls/no notes and reminder null actor/unchanged provenance; no new MCP entrypoint for those operations. |
 | R11 | Empty/whitespace title, invalid status, impossible date; empty/sanitized-empty note | Exact parser errors from [F]/[C], e.g. `Task title is required`, `Invalid date`, `Milestone name is required`, `Note body is required`; pin actual enum parser error rather than invent a string; nothing written. |
@@ -251,7 +263,7 @@ of writes, not only that a helper was called. Do not weaken existing tests.
 | R13 | dryRun omitted/true/nonliteral false, unauthorized tier, conflicting event scope, non-member assignee | Only literal false writes; dry run still validates scope/target/input/assignee and returns normalized plan, no mutation/activity/notification/tool audit. Existing dispatcher rejection shape retained. |
 | R14 | Tool-specific audit callback throws; implementation calls root audit in transaction, adds UI MCP audit, or dispatcher double-audits writes | Rollback business write; no notification/activity after rollback; exactly one tool audit on changed MCP commit, zero on UI/failure/no-op/dry run, no write `MCP_TOOL_CALL`. Event ID in audit diff, not invented schema column. |
 | R15 | Shared path bypasses notification module, invents blocked-on-create call, omits null-unassignment call, uses clock-based idempotency | Compare ordered UI/MCP notification calls and exact arguments for every trigger above, including calls not made; DB updatedAt/note ID anchors. HUMAN self-suppression and AGENT null actor tested separately. |
-| R16 | Note activity/mention/revalidation throws after commit; retry would duplicate note | HUMAN note returns saved ID with fail-soft bookkeeping behavior preserved; audit failure before commit rolls note back. AGENT scenario awaits N1/N2; no false success before audit. |
+| R16 | Note activity/mention/revalidation throws after commit; retry would duplicate note | Human-authored note returns saved ID with fail-soft bookkeeping behavior preserved; audit failure before commit rolls note back. API key without independently authenticated H rejects before commit; no false success before audit. |
 | R17 | Two interleaved task updates leave mixed state/partial audit | Last-write-wins whole normalized mutation, no version field; rollback on audit failure; dates compared by instant and tags by order for no-op checks (future adapter tests). |
 
 Existing regression anchors: `tests/unit/project-task-actions-event-scoped-authz.test.ts`,
