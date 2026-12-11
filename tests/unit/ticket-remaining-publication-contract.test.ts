@@ -53,7 +53,7 @@ describe('ticket remaining publication contract (#1832)', () => {
     expect(register).toContain('formatPublishedTicketRemainingLabel');
   });
 
-  it('invokes count invalidation from every required inventory mutation boundary', () => {
+  it('meets the minimum invalidation count at every required inventory mutation boundary', () => {
     for (const contract of requiredInvocations) {
       expect(publicationContractSatisfied(source(contract[0]), contract), contract[0]).toBe(true);
     }

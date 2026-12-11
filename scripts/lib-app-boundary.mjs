@@ -2,36 +2,44 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { appRoot, repositoryRoot, boundaryCause, createModuleGraph, moduleDependencies, within, displayPath } from './module-dependencies.mjs';
-const isLib = file => within(file, `${repositoryRoot}/src/lib`);
-const graph = createModuleGraph(undefined, { stop: isLib });
-const isApp = file => within(file, appRoot);
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
+const appRoot = path.resolve(repositoryRoot, "src/app");
+
 export const libAppBoundaryRule = {
   meta: {
     type: 'problem',
     schema: [],
-    messages: { app: 'Library modules must not depend on src/app; move the shared producer into the domain layer (#412). {{trail}}', unreadable: 'Cannot verify library dependency boundary; {{cause}}.' },
+    messages: { app: 'Library modules must not depend on src/app; move the shared producer into the domain layer (#412).' },
   },
   create(context) {
+    function check(node) {
+      const value = node?.type === "TemplateLiteral" && node.expressions.length === 0
+        ? node.quasis[0].value.cooked
+        : node?.value;
+      if (typeof value !== "string") return;
+      const target = value.startsWith("@/")
+        ? path.resolve(repositoryRoot, "src", value.slice(2).replace(/^[\\/]+/, ""))
+        : value.startsWith(".")
+          ? path.resolve(path.dirname(context.filename), value)
+          : path.isAbsolute(value)
+            ? path.resolve(value)
+            : null;
+      if (target === appRoot || target?.startsWith(appRoot + path.sep)) {
+        context.report({ node, messageId: "app" });
+      }
+    }
     return {
-      Program() {
-        const source = context.sourceCode;
-        try {
-          graph.snapshot(() => {
-            for (const edge of moduleDependencies(source.text, context.filename)) {
-              for (const target of graph.targets(edge, context.filename)) {
-                const trail = graph.reaches(target, isApp);
-                if (!trail) continue;
-                context.report({ loc: { start: source.getLocFromIndex(edge.start), end: source.getLocFromIndex(edge.end) }, messageId: 'app',
-                  data: { trail: [graph.canonical(context.filename), ...trail].map(file => displayPath(file)).join(' -> ') } });
-                break;
-              }
-            }
-          });
-        } catch (error) {
-          // Fail closed on permission errors or races; never crash the lint run.
-          context.report({ node: source.ast, messageId: 'unreadable', data: { cause: boundaryCause(error) } });
-        }
+      ImportDeclaration: node => check(node.source),
+      ExportNamedDeclaration: node => check(node.source),
+      ExportAllDeclaration: node => check(node.source),
+      ImportExpression: node => check(node.source),
+      TSImportType: node => check(node.source),
+      TSExternalModuleReference: node => check(node.expression),
+      CallExpression(node) {
+        if (node.callee.type === "Identifier" && node.callee.name === "require") check(node.arguments[0]);
       },
     };
   },

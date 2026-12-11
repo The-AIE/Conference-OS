@@ -7,7 +7,7 @@ import { createUploadthing } from 'uploadthing/next';
 import { prisma } from '@/lib/db';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
 export const f = createUploadthing();
-export const log = createLogger('uploadthing');
+export const log = createLogger('api-uploadthing-core');
 /**
  * Skip keys already owned by ProjectTaskAttachment. Other tables' references and writes after
  * this query are not protected; rejected replays can delete those routes' files. Cleanup failures

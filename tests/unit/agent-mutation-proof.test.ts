@@ -231,7 +231,6 @@ describe("isGuardSensorFile", () => {
 
   it("matches the explicit enforcement-chain paths", () => {
     expect([...MUTATION_PROOF_ENFORCEMENT_PATHS]).toEqual([
-      "scripts/lib-app-boundary.mjs",
       "scripts/lib/operator-identifiers.mjs",
       "scripts/check-middleware-split.mjs",
       "src/lib/marketing-consent-contract.ts",

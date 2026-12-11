@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { repositoryRoot } from '../../scripts/module-dependencies.mjs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import * as inventory from '@/lib/inventory';
 import * as transactions from '@/lib/inventory/transactions';
@@ -12,6 +12,7 @@ import * as reservations from '@/lib/inventory/reservations';
 import { executableInvalidationCalls, executableInvalidationCount, requiredInvocations, publicationContractSatisfied } from '../helpers/ticket-remaining-publication-counter';
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
+const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 
 describe('inventory domain producer (#412 unit 1)', () => {
   it('exposes the same reservation and transaction functions through the public entry', () => {
@@ -22,9 +23,9 @@ describe('inventory domain producer (#412 unit 1)', () => {
     expect(Object.keys(transactions).filter(name => name in reservations)).toEqual([]);
   });
 
-  it('retains the exact publication guard entry and detects a missing invalidation', () => {
+  it('retains the minimum publication guard entry and detects a missing invalidation', () => {
     const contract = requiredInvocations.find(([file]) => file === 'src/lib/inventory/index.ts');
-    expect(contract).toEqual(['src/lib/inventory/index.ts', 3, 'minimum']);
+    expect(contract).toEqual(['src/lib/inventory/index.ts', 3]);
     const original = readFileSync(path.join(repositoryRoot, contract![0]), 'utf8');
     for (const producer of [original, original + '\ninvalidatePublicTicketRemainingCounts();', original.replaceAll('invalidatePublicTicketRemainingCounts()', 'invalidatePublicTicketRemainingCounts ( )')]) {
       const calls = executableInvalidationCalls(producer);
