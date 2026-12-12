@@ -37,7 +37,7 @@ vi.mock("@/lib/db", () => {
           auditLog: { create: async ({ data }: { data: Row }) => {
             if (state.failAudit) throw new Error("audit unavailable");
             state.audits.push(data);
-            return data;
+            return { ...data, id: `audit-${state.audits.length}`, createdAt: new Date("2026-12-01") };
           } },
         });
         state.committed = true;
@@ -63,7 +63,9 @@ async function success(args: Row, principal = ctx) {
   const response = await call(args, principal);
   expect(response.error).toBeUndefined();
   const content = (response.result as { content: { text: string }[] }).content;
-  return JSON.parse(content[0].text) as Row;
+  const { receipt: _receipt, postCommitWarnings: _warnings, ...business } = JSON.parse(content[0].text) as Row;
+  // Preserve all existing business-result assertions; receipt behavior has its own stateful suite.
+  return business;
 }
 function noWrites() {
   expect(state.tracks).toEqual([]);

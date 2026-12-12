@@ -12,6 +12,8 @@ import {
   type SpeakerSource,
 } from "../session-speaker-service";
 import { auditLogCreateData, makeDef, type ToolDescriptor } from "./_shared";
+import { committedWrite, type PersistedAudit, type ReceiptChange } from "./receipt";
+import { safeAuditWrite } from "./audit-write";
 
 /**
  * Keep create_speaker and unlink_speaker_from_session as speaker-tier wrappers over
@@ -45,11 +47,13 @@ function scopedEventId(eventId: string | null): string {
   return eventId;
 }
 
-function auditWriter(ctx: McpAuthContext, action: string): AuditWriter {
-  return async (tx, entityId, diff) => {
-    await tx.auditLog.create({
+type Capture = { audit?: PersistedAudit; changed?: ReceiptChange[] };
+function auditWriter(ctx: McpAuthContext, action: string, receipt: Capture): AuditWriter {
+  return async (tx, entityId, diff, changed) => {
+    receipt.audit = await safeAuditWrite(() => tx.auditLog.create({
       data: auditLogCreateData(ctx, action, "session_speaker", entityId, diff),
-    });
+    }));
+    receipt.changed = changed;
   };
 }
 
@@ -80,13 +84,16 @@ export async function createSpeakerTool(
         linkedinUrl: params.linkedinUrl,
         bio: params.bio,
       };
-  return createSessionSpeaker({
+  const receipt: Capture = {};
+  const business = await createSessionSpeaker({
     eventId: evId,
     sessionId,
     source,
     dryRun,
-    audit: auditWriter(ctx, "MCP_CREATE_SESSION_SPEAKER"),
+    audit: auditWriter(ctx, "MCP_CREATE_SESSION_SPEAKER", receipt),
   });
+  // The requested speaker owns the sole audit, even when the primary lineup row was created first.
+  return !business.dryRun && business.created ? committedWrite(business, receipt.audit!, receipt.changed!) : business;
 }
 
 export async function unlinkSpeakerFromSessionTool(
@@ -97,12 +104,14 @@ export async function unlinkSpeakerFromSessionTool(
   const evId = scopedEventId(eventId);
   const sessionSpeakerId = requiredId(params, "sessionSpeakerId");
   const dryRun = dryRunFlag(params);
-  return deleteSessionSpeaker({
+  const receipt: Capture = {};
+  const business = await deleteSessionSpeaker({
     eventId: evId,
     sessionSpeakerId,
     dryRun,
-    audit: auditWriter(ctx, "MCP_DELETE_SESSION_SPEAKER"),
+    audit: auditWriter(ctx, "MCP_DELETE_SESSION_SPEAKER", receipt),
   });
+  return !business.dryRun && business.deleted ? committedWrite(business, receipt.audit!, receipt.changed!) : business;
 }
 
 const EVENT_ID = {

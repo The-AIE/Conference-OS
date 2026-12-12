@@ -7,12 +7,15 @@ import type { Prisma, Track } from "@prisma/client";
 import { prisma } from "./db";
 import { normalizeTrackName, readTrackName } from "./track-management";
 import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT, withSerializableRetry } from "./prisma-retry";
+import { writtenColumns, type ReceiptChange } from "./mcp-tools/receipt";
 
 type Client = Prisma.TransactionClient;
 export type TrackChanges = Partial<Pick<Track, "name" | "description" | "color" | "roomId" | "icon" | "marketingDescription" | "orderIndex" | "listed">>;
 const include = { event: { select: { slug: true } } } as const;
 type StoredTrack = Prisma.TrackGetPayload<{ include: typeof include }>;
 type Audit = (tx: Client, row: Track, patch: TrackChanges, previous: TrackChanges) => Promise<unknown>;
+type CreateAudit = (...args: [...Parameters<Audit>, ReceiptChange[]]) => Promise<unknown>;
+const TRACK_COLUMNS = ["name", "description", "color", "roomId", "icon", "marketingDescription", "orderIndex", "listed", "eventId", "seedBatch"];
 
 /** One deterministic collision predicate for all create/rename doors. */
 export async function findNamedTrack(client: Pick<Client, "track">, eventId: string, name: string, excludeId?: string) {
@@ -39,7 +42,7 @@ async function serializable<T>(work: (tx: Client) => Promise<T>): Promise<T> {
   }
 }
 
-export async function createTrackRecord(eventId: string, input: TrackChanges & { name: string }, options: { idempotent?: boolean; audit?: Audit } = {}) {
+export async function createTrackRecord(eventId: string, input: TrackChanges & { name: string }, options: { idempotent?: boolean; audit?: CreateAudit } = {}) {
   const data = { ...input, name: readTrackName(input.name) };
   return serializable(async tx => {
     const event = await tx.event.findUnique({ where: { id: eventId }, select: { slug: true } });
@@ -50,7 +53,7 @@ export async function createTrackRecord(eventId: string, input: TrackChanges & {
       return { row: existing, slug: event.slug, created: false };
     }
     const row = await tx.track.create({ data: { ...data, eventId, seedBatch: null } });
-    await options.audit?.(tx, row, data, {});
+    await options.audit?.(tx, row, data, {}, [{ entityType: "track", entityId: row.id, fields: writtenColumns({ ...data, eventId, seedBatch: null }, TRACK_COLUMNS) }]);
     return { row, slug: event.slug, created: true };
   });
 }

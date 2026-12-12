@@ -1,0 +1,92 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { beforeEach, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+const state = vi.hoisted(() => ({
+  tracks: [] as Record<string, unknown>[], submissions: [] as Record<string, unknown>[], audits: [] as Record<string, unknown>[],
+  attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, cache: vi.fn(),
+}));
+vi.mock("next/cache", () => ({ revalidatePath: state.cache }));
+vi.mock("@/lib/db", () => {
+  const reads = {
+    event: { findUnique: async () => ({ slug: "event" }) },
+    track: {
+      findUnique: async () => ({ ...state.tracks[0], event: { slug: "event" } }),
+      findMany: async () => state.tracks,
+      findFirst: async () => state.tracks[0],
+    },
+  };
+  return { prisma: { ...reads, $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
+    state.attempts++;
+    const before = structuredClone([state.tracks, state.submissions, state.audits]);
+    try {
+      const result = await work({ ...reads,
+        track: { ...reads.track,
+          create: async ({ data }: { data: object }) => { const row = { ...data, id: "new-track" }; state.tracks.push(row); return row; },
+          update: async ({ data }: { data: object }) => ({ ...Object.assign(state.tracks[0], data), event: { slug: "event" } }),
+        },
+        cfpSubmission: {
+          findMany: async () => state.submissions,
+          updateMany: async ({ data }: { data: object }) => { state.submissions.forEach(row => Object.assign(row, data)); return { count: state.submissions.length }; },
+        },
+        auditLog: { create: async ({ data }: { data: object }) => {
+          state.auditAttempts++;
+          if (state.auditConflict && state.auditAttempts === 1) {
+            if (state.auditConflict === "prisma") throw new Prisma.PrismaClientKnownRequestError("private audit sentinel", { code: "P2034", clientVersion: "test" });
+            throw Object.assign(new Error("private audit sentinel"), { cause: { code: "40001" } });
+          }
+          if (state.failAudit) throw new Error("private audit sentinel");
+          const row = { ...data, id: `audit-attempt-${state.auditAttempts}`, createdAt: new Date("2026-12-01") };
+          state.audits.push(row); return row;
+        } },
+      });
+      if (state.failCommit) throw new Error("commit failed");
+      if (state.retryCommit && state.attempts === 1) throw Object.assign(new Error("retry commit"), { code: "40001" });
+      return result;
+    } catch (error) { [state.tracks, state.submissions, state.audits] = before; throw error; }
+  } } };
+});
+import { handleMcpRequest } from "@/lib/mcp-server";
+const invoke = (name: string, args: object) => handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { keyId: "actor", eventId: "event", role: "event_admin", scopes: ["mcp"] });
+const decode = (response: Awaited<ReturnType<typeof invoke>>) => {
+  expect(response.error).toBeUndefined();
+  return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
+};
+beforeEach(() => { state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.cache.mockReset(); });
+it("returns only the successful create retry audit and persisted track", async () => {
+  state.retryCommit = true;
+  const result = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(result.receipt).toEqual({ auditId: "audit-attempt-2", tool: "create_track", at: "2026-12-01T00:00:00.000Z", changed: [
+    { entityType: "track", entityId: "new-track", fields: ["description", "eventId", "icon", "listed", "marketingDescription", "name", "orderIndex", "seedBatch"] },
+  ] });
+  expect(state.attempts).toBe(2); expect(state.audits.map(row => row.id)).toEqual(["audit-attempt-2"]);
+  expect(state.tracks.map(row => row.name)).toEqual(["Old", "New"]);
+});
+it("keeps a committed create and audit after swallowed cache failure, with one fixed warning", async () => {
+  state.cache.mockImplementation(() => { throw new Error("private cache sentinel"); });
+  const result = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(result).toMatchObject({ id: "new-track", created: true, postCommitWarnings: ["CACHE_INVALIDATION_FAILED"], receipt: { auditId: "audit-attempt-1", changed: [{ entityType: "track", entityId: "new-track", fields: ["description", "eventId", "icon", "listed", "marketingDescription", "name", "orderIndex", "seedBatch"] }] } });
+  expect(state.tracks).toHaveLength(2); expect(state.audits).toHaveLength(1); expect(state.attempts).toBe(1); expect(state.cache).toHaveBeenCalledTimes(1);
+});
+it.each(["audit", "commit"])("returns no receipt and retains no transaction rows after %s failure", async failure => {
+  const before = structuredClone([state.tracks, state.submissions, state.audits]);
+  state.failAudit = failure === "audit"; state.failCommit = failure === "commit";
+  expect((await invoke("create_track", { name: "New", confirm: true })).error?.message).toBe(failure === "audit" ? "Audit write failed" : "commit failed");
+  expect([state.tracks, state.submissions, state.audits]).toEqual(before); expect(state.cache).not.toHaveBeenCalled(); expect(state.attempts).toBe(1);
+});
+it("preserves the exact create preview without a dryRun field and excludes duplicate/no-op receipts", async () => {
+  expect(decode(await invoke("create_track", { name: "New" }))).toEqual({ name: "New", description: null, icon: null, listed: true, marketingDescription: null, orderIndex: 0, created: true });
+  expect(decode(await invoke("create_track", { name: "Old", confirm: true }))).not.toHaveProperty("receipt");
+  expect(state.audits).toEqual([]);
+});
+
+it.each(["prisma", "driver"])("preserves the %s audit-conflict retry through the production create path", async classifier => {
+  state.auditConflict = classifier;
+  const value = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(value.receipt.auditId).toBe("audit-attempt-2");
+  expect(state.attempts).toBe(2); expect(state.auditAttempts).toBe(2);
+  expect(state.audits.map(row => row.id)).toEqual(["audit-attempt-2"]);
+  expect(state.tracks.map(row => row.name)).toEqual(["Old", "New"]);
+});

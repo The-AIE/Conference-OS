@@ -127,6 +127,17 @@ Example prompts:
 > "Show the pipeline for this event and dry-run moving Acme to PROPOSAL."  
 > "Add a follow-up task on that sponsor deal — dry-run first."
 
+## Write receipts
+The seven tools `create_track`, `create_speaker`, `unlink_speaker_from_session`,
+`create_venue`, `update_venue`, `create_room`, and `update_room` return a `receipt`
+after their business mutation and audit transaction commit. It contains the stored
+audit ID, tool name, audit timestamp, and changed business-row IDs and allowlisted
+column names, never field values. Previews, refusals, failures, and unchanged or
+already-existing results have no receipt. Other tools do not yet provide this receipt.
+A track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` committed,
+but cache invalidation failed; do not repeat the mutation just to clear the warning.
+A missing receipt on other tools does not prove that no rows were saved.
+
 ## Setup (about five minutes)
 
 1. **Have a ConferenceOS instance** and its URL.

@@ -136,7 +136,7 @@ const db = vi.hoisted(() => {
       create: async ({ data }: { data: { action: string; entityType: string; entityId: string; diff: Record<string, unknown> } }) => {
         if (state.failAudit) throw new Error('audit insert failed: connection reset');
         state.audits.push({ action: data.action, entityType: data.entityType, entityId: data.entityId, diff: data.diff });
-        return {};
+        return { id: `audit-${state.audits.length}`, createdAt: new Date('2026-12-01') };
       },
     },
     $queryRaw: async (sql: { strings?: readonly string[]; values?: unknown[] }) => {
@@ -196,6 +196,13 @@ import {
 import { MCP_TOOLS, toolsForRole } from '@/lib/mcp-tools/registry';
 import { updateSpeaker, updateSession as mcpUpdateSession } from '@/lib/mcp-tools/handlers';
 import { authorizeToolCall, type McpAuthContext } from '@/lib/mcp-acl';
+import { handleMcpRequest } from '@/lib/mcp-server';
+
+async function receiptCall(name: string, args: Record<string, unknown>) {
+  const response = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { ...ctxA, role: 'event_admin' });
+  expect(response.error).toBeUndefined();
+  return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
+}
 
 const ctxA: McpAuthContext = { keyId: 'key_a', eventId: 'evt_a', scopes: ['mcp'], role: 'speaker_admin' };
 
@@ -249,9 +256,9 @@ function submission(overrides: Partial<Submission> & { id: string }): Submission
 }
 
 const create = (params: Record<string, unknown>, ctx: McpAuthContext = ctxA, eventId: string | null = 'evt_a') =>
-  createSpeakerTool(params, ctx, eventId);
+  createSpeakerTool(params, ctx, eventId).then(value => 'businessResult' in value ? value.businessResult : value);
 const unlink = (params: Record<string, unknown>, ctx: McpAuthContext = ctxA, eventId: string | null = 'evt_a') =>
-  unlinkSpeakerFromSessionTool(params, ctx, eventId);
+  unlinkSpeakerFromSessionTool(params, ctx, eventId).then(value => 'businessResult' in value ? value.businessResult : value);
 
 function rowsFor(sessionId: string) {
   return state.speakers
@@ -268,6 +275,21 @@ beforeEach(() => {
   state.nextId = 0;
   state.failAudit = false;
   state.locks = new Map();
+});
+
+it('receipts both actual created speaker IDs with the requested person as the primary audit target (#224)', async () => {
+  state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace' }));
+  const result = await receiptCall('create_speaker', { sessionId: 'sess_1', name: 'Grace Hopper' });
+  const fields = ['bio', 'clerkUserId', 'company', 'displayOrder', 'imageUrl', 'linkedinUrl', 'name', 'sessionId', 'title'];
+  expect(result.receipt).toEqual({ auditId: 'audit-1', tool: 'create_speaker', at: '2026-12-01T00:00:00.000Z', changed: [
+    { entityType: 'session_speaker', entityId: 'spk_1', fields }, { entityType: 'session_speaker', entityId: 'spk_2', fields },
+  ] });
+  expect(state.audits[0].entityId).toBe('spk_2');
+  expect(result.id).toBe('spk_2');
+  expect((await receiptCall('create_speaker', { sessionId: 'sess_1', name: 'Grace Hopper' })).receipt).toBeUndefined();
+  const deleted = await receiptCall('unlink_speaker_from_session', { sessionSpeakerId: 'spk_2' });
+  expect(deleted.receipt).toMatchObject({ auditId: 'audit-2', changed: [{ entityType: 'session_speaker', entityId: 'spk_2', fields: [] }] });
+  expect(state.speakers.map(row => row.id)).toEqual(['spk_1']);
 });
 
 describe('AC1 create_speaker adds one person to a session', () => {

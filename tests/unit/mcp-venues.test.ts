@@ -75,6 +75,7 @@ beforeEach(() => {
     model.update.mockImplementation(async ({ data: fields }) => ({ ...row, ...fields }));
   }
   db.$transaction.mockImplementation(async fn => fn(db));
+  db.auditLog.create.mockResolvedValue({ id: 'persisted-audit', createdAt: new Date('2026-12-01') });
 });
 describe('venue MCP contract #172', () => {
   it.each([null, 'event_admin', 'cos_admin'] as const)('exact venue exposure for role %s', role => {
@@ -192,7 +193,9 @@ describe('venue MCP contract #172', () => {
     db.room.findFirst.mockResolvedValue(stored);
     db.room.update.mockImplementation(async ({ data }) => ({ ...stored, ...data }));
     expect(data(await call('update_room', { id: 'r', ...patch })).wouldBe).toEqual({ ...stored, ...patch }); noWrites();
-    expect(data(await call('update_room', { id: 'r', ...patch, confirm: true }))).toEqual({ ...stored, ...patch });
+    expect(data(await call('update_room', { id: 'r', ...patch, confirm: true }))).toEqual({ ...stored, ...patch, receipt: {
+      auditId: 'persisted-audit', at: '2026-12-01T00:00:00.000Z', tool: 'update_room', changed: [{ entityType: 'room', entityId: 'r', fields: Object.keys(patch).sort() }],
+    } });
   });
   it.each([null, '', ' ', '\u00a0\u2003\u202f', '\ufeff', '\u0085'])('rejects postal code %j in preview and apply without writes', async zip => {
     for (const confirm of [false, true]) {

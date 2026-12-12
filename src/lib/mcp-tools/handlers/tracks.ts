@@ -6,6 +6,8 @@ import { prisma } from "../../db";
 import { TRACK_ICON_TOKENS } from "../../../components/homepage/track-icon-tokens";
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
 import { auditLogCreateData, makeDef, reqStr, type ToolDescriptor } from "../_shared";
+import { committedWrite, type PersistedAudit, type ReceiptChange, type PostCommitWarning } from "../receipt";
+import { safeAuditWrite } from "../audit-write";
 import { readTrackPresentation, readTrackName, readCreateTrack, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
 import { crmWriteIsDryRun } from "../../mcp-crm";
 import { createTrackRecord, updateTrackRecord, findNamedTrack } from "../../track-write-service";
@@ -121,13 +123,25 @@ export async function createTrack(
     const { id, name, description, icon, orderIndex, listed, marketingDescription } = existing;
     return { id, name, description, icon, orderIndex, listed, marketingDescription, created: false };
   }
+  const receipt: { audit?: PersistedAudit; changed?: ReceiptChange[] } = {};
   const result = await createTrackRecord(eventId, data, {
     idempotent: true,
-    audit: (tx, row) => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) }),
+    audit: async (tx, row, _patch, _previous, changed) => { receipt.audit = await safeAuditWrite(() => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) })); receipt.changed = changed; },
   });
-  if (result.created) await revalidateTrackPages(result.slug);
+  const warnings: PostCommitWarning[] = [];
+  if (result.created) {
+    try {
+      const { revalidatePath } = await import("next/cache");
+      revalidatePath("/");
+      revalidatePath(`/events/${result.slug}`);
+    } catch {
+      // The transaction committed; report the optional cache failure without its raw error.
+      warnings.push("CACHE_INVALIDATION_FAILED");
+    }
+  }
   const { id, name, description, icon, orderIndex, listed, marketingDescription } = result.row;
-  return { id, name, description, icon, orderIndex, listed, marketingDescription, created: result.created };
+  const business = { id, name, description, icon, orderIndex, listed, marketingDescription, created: result.created };
+  return result.created ? committedWrite(business, receipt.audit!, receipt.changed!, warnings) : business;
 }
 
 export const MCP_TRACK_WRITE_TOOLS: ToolDescriptor[] = [

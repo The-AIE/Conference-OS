@@ -1,0 +1,19 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { Prisma } from "@prisma/client";
+import { isDriverSerializationConflict } from "../serializable-retry-policy";
+
+/** Strip raw error text and causes before any caller can serialize or log an audit failure. */
+export async function safeAuditWrite<T>(write: () => Promise<T>): Promise<T> {
+  try { return await write(); } catch (error) {
+    // Preserve both retry classifiers without retaining the original message, stack, meta or cause.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+      throw new Prisma.PrismaClientKnownRequestError("Audit write failed", { code: "P2034", clientVersion: Prisma.prismaVersion.client });
+    }
+    const safe = new Error("Audit write failed");
+    if (isDriverSerializationConflict(error)) Object.assign(safe, { kind: "TransactionWriteConflict" });
+    throw safe;
+  }
+}
