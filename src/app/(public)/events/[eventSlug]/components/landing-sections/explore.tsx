@@ -47,10 +47,12 @@ export function buildExploreCards(
   props: Pick<
     EventLandingSectionsProps,
     | "eventSlug"
+    | "eventType"
     | "scheduleIsPublished"
     | "hasPublicScheduleContent"
     | "hasPublicSpeakerContent"
     | "showScheduleCta"
+    | "sessionSignupsEnabled"
     | "featuredSpeakers"
     | "sponsorsByTier"
     | "communityPartners"
@@ -58,6 +60,7 @@ export function buildExploreCards(
     | "venue"
     | "venueParkingInfo"
     | "ticketSaleOpen"
+    | "paidTicketSaleOpen"
     | "ticketCtaHref"
     | "ticketCtaExternal"
     | "registerCtaLabel"
@@ -77,7 +80,9 @@ export function buildExploreCards(
     cards.push({
       key: "schedule",
       title: "Schedule",
-      body: "Every session by day, room and track. Build your own agenda.",
+      body: props.sessionSignupsEnabled
+        ? "Every session by day, room and track. Build your own agenda."
+        : "Every session by day, room and track.",
       href: `${base}/schedule`,
       stat: null,
       external: false,
@@ -101,7 +106,7 @@ export function buildExploreCards(
     cards.push({
       key: "tracks",
       title: "Tracks",
-      body: "Pick the room that fits the job you do.",
+      body: "Explore the topics that fit the work you do.",
       href: `${base}/tracks`,
       stat: count(props.tracks.length, "track"),
       external: false,
@@ -179,7 +184,13 @@ export function buildExploreCards(
     cards.push({
       key: "tickets",
       title: props.registerCtaLabel ?? "Register",
-      body: "Seats are on sale. Claim yours.",
+      body: props.paidTicketSaleOpen
+        ? "Tickets are on sale. Claim yours."
+        : props.eventType === "DINNER" || props.eventType === "MEETUP"
+          ? "RSVP is open. Save your place."
+          : props.eventType === "COHORT"
+            ? "Enrollment is open. Save your place."
+            : "Registration is open. Save your place.",
       href: props.ticketCtaHref ?? `${base}/register`,
       stat: null,
       external: Boolean(props.ticketCtaExternal),

@@ -183,6 +183,8 @@ describe('public preview query shapes (#1698)', () => {
     await expect(
       loadEventFeaturedSpeakers({
         eventId: input.eventId,
+        startDate: input.startDate,
+        endDate: input.endDate,
         scheduleStatus: input.scheduleStatus,
       })
     ).resolves.toEqual([]);
@@ -210,6 +212,8 @@ describe('public preview query shapes (#1698)', () => {
     });
     await loadEventFeaturedSpeakers({
       eventId: 'evt-1',
+      startDate,
+      endDate,
       scheduleStatus: 'PUBLISHED',
     });
 
@@ -238,11 +242,12 @@ describe('public preview query shapes (#1698)', () => {
     expect(mocks.sessionFindMany.mock.calls[2][0]).toEqual(
       expect.objectContaining({
         take: 16,
-        distinct: ['speakerName'],
         where: expect.objectContaining({
           eventId: 'evt-1',
           isPublished: true,
-          speakerName: { not: null },
+          startTime: { gte: startDate },
+          endTime: { gt: 'startTime', lte: endDate },
+          OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
         }),
       })
     );
@@ -660,11 +665,16 @@ describe('public preview query shapes (#1698)', () => {
     const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched;
     function session(name: string) {
       return {
+        startTime: new Date('2026-09-01T10:00:00.000Z'),
+        endTime: new Date('2026-09-01T11:00:00.000Z'),
         speakerName: name,
         speakerPhoto: `https://example.com/${name.trim()}.jpg`,
         speakerTitle: 'Speaker',
         speakerCompany: 'Acme',
         sessionType: 'KEYNOTE',
+        speakerClerkUserId: null,
+        speakers: [],
+        cfpSubmission: { jobTitle: 'Speaker', organization: 'Acme' },
       };
     }
     // 9 raw distinct names, 8 unique after trim+case. Naive take:budget
@@ -686,13 +696,14 @@ describe('public preview query shapes (#1698)', () => {
 
     const result = await loadEventFeaturedSpeakers({
       eventId: 'evt-1',
+      startDate: new Date('2026-09-01T00:00:00.000Z'),
+      endDate: new Date('2026-09-02T00:00:00.000Z'),
       scheduleStatus: 'PUBLISHED',
     });
 
     expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
       expect.objectContaining({
         take: 16,
-        distinct: ['speakerName'],
       })
     );
     expect(result).toHaveLength(budget);

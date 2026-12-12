@@ -30,6 +30,7 @@ type ExploreInput = Parameters<typeof buildExploreCards>[0];
 
 const EMPTY: ExploreInput = {
   eventSlug: 'example-conf-2027',
+  eventType: 'CONFERENCE',
   scheduleIsPublished: false,
   hasPublicScheduleContent: false,
   hasPublicSpeakerContent: false,
@@ -75,13 +76,13 @@ describe('buildExploreCards', () => {
       ['tickets', '/events/example-conf-2027/register'],
     ]);
     expect(cards.map(({ title, body }) => [title, body])).toEqual([
-      ['Schedule', 'Every session by day, room and track. Build your own agenda.'],
+      ['Schedule', 'Every session by day, room and track.'],
       ['Speakers', 'Who is on stage, what they work on and when to catch them.'],
-      ['Tracks', 'Pick the room that fits the job you do.'],
+      ['Tracks', 'Explore the topics that fit the work you do.'],
       ['Venue & travel', 'Example Hall. Address and parking information.'],
       ['FAQ', 'Answers to what attendees ask before they register.'],
       ['Scholarships', 'Apply for a seat if cost stands between you and the room.'],
-      ['Register', 'Seats are on sale. Claim yours.'],
+      ['Register', 'Registration is open. Save your place.'],
     ]);
     expect(cards.find((card) => card.key === 'tracks')?.stat).toBe('2 tracks');
     expect(cards.find((card) => card.key === 'venue')?.stat).toBe('Raleigh, NC');

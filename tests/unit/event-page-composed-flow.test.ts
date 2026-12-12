@@ -104,7 +104,10 @@ vi.mock('@/lib/public-preview-queries', async (importOriginal) => {
     standardLoaderCalls.push('featuredSessions');
     return [];
   },
-  loadEventFeaturedSpeakers: async () => [],
+  loadEventFeaturedSpeakers: async (input: Parameters<typeof actual.loadEventFeaturedSpeakers>[0]) => {
+    if (pageCoverage.enabled) return actual.loadEventFeaturedSpeakers(input);
+    return [];
+  },
   loadEventPaidSponsors: async () => [],
   };
 });
@@ -144,6 +147,7 @@ function event(overrides: Record<string, unknown> = {}) {
     visibility: null,
     demoMode: false,
     ticketSaleOpen: false,
+    sessionSignupsEnabled: false,
     externalTicketUrl: null,
     cfpOpen: false,
     scholarshipOpen: false,
@@ -566,6 +570,108 @@ describe('real event page Explore availability (#726)', () => {
   });
   afterEach(() => { pageCoverage.enabled = false; });
 
+  function matchPublicSessionQueries(sessions: Array<typeof visible & Record<string, unknown>>) {
+    sessionFindMany.mockImplementation(async (query) => {
+      const where = query.where as {
+      isPublished?: boolean;
+      startTime?: { gte: Date };
+      endTime?: { gt?: unknown; lte: Date };
+      sessionType?: { notIn: readonly string[] };
+      speakerName?: { not: null };
+      OR?: Array<{ speakerName?: { not: null }; speakers?: { some: object } }>;
+      };
+      return sessions.filter((row) =>
+      (where.isPublished === undefined || row.isPublished === where.isPublished) &&
+      (!where.startTime || row.startTime >= where.startTime.gte) &&
+      (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
+      (!where.sessionType || !where.sessionType.notIn.includes(String(row.sessionType))) &&
+      (!where.speakerName || row.speakerName !== null) &&
+      (!where.OR || row.speakerName !== null || (row.speakers as unknown[]).length > 0));
+    });
+  }
+
+  it.each([
+    ['out-of-window-only', {
+      ...visible,
+      speakerName: 'Outside Speaker',
+      startTime: new Date('2027-04-30T22:00:00Z'),
+      endTime: new Date('2027-04-30T23:00:00Z'),
+      sessionType: 'TALK',
+    }],
+    ['zero-duration-only', {
+      ...visible,
+      speakerName: 'Zero Speaker',
+      endTime: visible.startTime,
+      sessionType: 'TALK',
+    }],
+  ] as const)('does not advertise an unreachable %s speaker roster', async (_name, session) => {
+    matchPublicSessionQueries([{ ...session, speakerPhoto: null, speakerTitle: null,
+      speakerCompany: null, speakerClerkUserId: null, cfpSubmission: null }]);
+    findUnique.mockResolvedValue(event({
+      scheduleStatus: 'PUBLISHED',
+      pageConfig: { sections: [{ key: 'speakers', visible: true }] },
+    }));
+
+    const html = await render();
+
+    expect(html).not.toContain(String(session.speakerName));
+    expect(html).not.toContain('href="/events/helios-2027/speakers"');
+    expect(html).not.toContain('See all speakers');
+  });
+
+  it('renders a reachable profile href for an in-window positive-duration named speaker', async () => {
+    matchPublicSessionQueries([{ ...visible, speakerName: 'Reachable Speaker', sessionType: 'TALK',
+      speakerPhoto: null, speakerTitle: null, speakerCompany: null,
+      speakerClerkUserId: null, cfpSubmission: null }]);
+    findUnique.mockResolvedValue(event({
+      scheduleStatus: 'PUBLISHED',
+      pageConfig: { sections: [{ key: 'speakers', visible: true }] },
+    }));
+
+    const html = await render();
+
+    expect(html).toContain('Reachable Speaker');
+    expect(html).toContain('href="/events/helios-2027/speakers/reachable-speaker"');
+    expect(html).toContain('href="/events/helios-2027/speakers"');
+    expect(html).toContain('See all speakers');
+  });
+
+  it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {
+    matchPublicSessionQueries([{ ...visible, speakerName: null, sessionType: 'TALK' }]);
+    const common = {
+      scheduleStatus: 'PUBLISHED',
+      scholarshipOpen: true,
+      venue: DURHAM_VENUE,
+      tracks: [{ id: 'track-1', name: 'Systems', description: null, color: null,
+        sessions: [{ id: 'visible' }] }],
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
+      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+    };
+
+    findUnique.mockResolvedValue(event(common));
+    const signupOff = await render();
+    expect(signupOff).toContain('Every session by day, room and track.');
+    expect(signupOff).not.toContain('Build your own agenda.');
+    expect(signupOff).toContain('Explore the topics that fit the work you do.');
+    expect(signupOff).not.toContain('Pick the room that fits the job you do.');
+
+    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true,
+      ticketTypes: [{ id: 'paid', price: 2500, quantity: 100, isComped: false,
+        isScholarship: false, saleStartsAt: null, saleEndsAt: null,
+        tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
+    const paid = await render();
+    expect(paid).toContain('Tickets are on sale. Claim yours.');
+
+    findUnique.mockResolvedValue(event({ ...common, eventType: 'DINNER', ticketSaleOpen: true,
+      ticketTypes: [{ id: 'free', price: 0, quantity: 100, isComped: false,
+        isScholarship: false, saleStartsAt: null, saleEndsAt: null,
+        tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
+    const dinner = await render();
+    expect(dinner).toContain('RSVP</h3>');
+    expect(dinner).toContain('RSVP is open. Save your place.');
+    expect(dinner).not.toContain('Tickets are on sale.');
+  });
+
   it.each([
     ['reports no public content when there are zero sessions', [], 'PUBLISHED', false],
     ['hides the schedule when only unpublished or out-of-window sessions exist', [
@@ -591,7 +697,7 @@ describe('real event page Explore availability (#726)', () => {
     }));
     const html = await render();
     expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
-    expect(html.includes('Every session by day, room and track. Build your own agenda.')).toBe(shown);
+    expect(html.includes('Every session by day, room and track.')).toBe(shown);
     if (shown) {
       expect(html).toContain('Everything at Helios Summit 2027');
       expect(html).toContain('href="/events/helios-2027/schedule"');

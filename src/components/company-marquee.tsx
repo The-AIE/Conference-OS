@@ -279,7 +279,31 @@ export function CompanyMarquee({
   return (
     <div className="relative">
       <div
+        className="flex min-h-7 items-center justify-end px-1 pb-1 sm:pb-2"
+        data-marquee-controls
+      >
+        <button
+          type="button"
+          onClick={() => setExplicitlyPaused((prev) => !prev)}
+          aria-label={explicitlyPaused ? 'Resume scrolling' : 'Pause scrolling'}
+          aria-pressed={explicitlyPaused}
+          aria-controls={labelId}
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
+            isBroadside
+              ? 'border-stone-300 bg-[#faf9f7]/90 text-stone-600 hover:text-stone-900 focus-visible:outline-stone-600'
+              : 'border-white/15 bg-space-900/80 text-white/70 hover:text-white focus-visible:outline-white'
+          }`}
+        >
+          {explicitlyPaused ? (
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      <div
         id={labelId}
+        data-marquee-strip
         className="space-y-4 overflow-hidden py-2 sm:space-y-6"
         style={{
           maskImage:
@@ -309,24 +333,6 @@ export function CompanyMarquee({
           </div>
         ))}
       </div>
-      <button
-        type="button"
-        onClick={() => setExplicitlyPaused((prev) => !prev)}
-        aria-label={explicitlyPaused ? 'Resume scrolling' : 'Pause scrolling'}
-        aria-pressed={explicitlyPaused}
-        aria-controls={labelId}
-        className={`absolute right-1 top-1/2 z-10 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
-          isBroadside
-            ? 'border-stone-300 bg-[#faf9f7]/90 text-stone-600 hover:text-stone-900 focus-visible:outline-stone-600'
-            : 'border-white/15 bg-space-900/80 text-white/70 hover:text-white focus-visible:outline-white'
-        }`}
-      >
-        {explicitlyPaused ? (
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-        ) : (
-          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-        )}
-      </button>
     </div>
   );
 }

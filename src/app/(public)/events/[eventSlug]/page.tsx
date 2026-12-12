@@ -165,8 +165,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       ticketTypes: {
         where: publicCatalogTicketTypeWhere(),
         select: {
-          id: true,
-          quantity: true,
+          id: true, quantity: true, price: true,
           isComped: true,
           isScholarship: true,
           saleStartsAt: true,
@@ -209,7 +208,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
 
   // Share /register's purchasable-inventory gate across both render paths so sold-out or
   // out-of-window tickets never expose a purchase action.
-  const loadHasPurchasableTicketTypes = async (): Promise<boolean> => {
+  const loadPurchasableTickets = async () => {
     const ticketInventory =
       ticketCta.kind === 'native'
         ? await getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
@@ -226,7 +225,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         ])
       ),
       now
-    ).some((ticket) => ticket.purchasable);
+    ).filter((ticket) => ticket.purchasable);
   };
 
   // When the homepage registry is explicitly adopted and no demo projection applies, render its plan
@@ -308,7 +307,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     // Apply the standard ticket availability gate, then fall back to the configured pre-sale action.
     const showRegister = shouldShowHeroGetTicketsCta({
       ticketCtaKind: ticketCta.kind,
-      hasTicketTypes: await loadHasPurchasableTicketTypes(),
+      hasTicketTypes: (await loadPurchasableTickets()).length > 0,
       customHeroCta: false,
     });
     const featuredEventCta = resolveComposedHeroCta({
@@ -358,7 +357,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     localTestimonials,
     crossEventTestimonials,
     conferenceSocialProof,
-    hasPurchasableTicketTypes,
+    purchasableTickets,
     featuredSessions,
     featuredSpeakers,
     hasPublicSpeakerContent,
@@ -371,14 +370,14 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     loadEventApprovedTestimonials(event.id),
     loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
     loadPublicEventReviewSocialProof(event.id),
-    loadHasPurchasableTicketTypes(),
+    loadPurchasableTickets(),
     loadEventFeaturedSessions({
       eventId: event.id,
       startDate: event.startDate,
       endDate: event.endDate,
       scheduleStatus: event.scheduleStatus,
     }),
-    loadEventFeaturedSpeakers({ eventId: event.id, scheduleStatus: event.scheduleStatus }),
+    loadEventFeaturedSpeakers({ eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus }),
     hasEventPublicSpeakerRoster({ eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus }),
     loadEventFeaturedKeynotes({
       eventId: event.id,
@@ -439,7 +438,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // section has no custom action.
   const showTicketsBand = shouldShowHeroGetTicketsCta({
     ticketCtaKind: ticketCta.kind,
-    hasTicketTypes: hasPurchasableTicketTypes,
+    hasTicketTypes: purchasableTickets.length > 0,
     customHeroCta: false,
   });
   // Parse hotel and transit content while reusing parking information directly from
@@ -530,7 +529,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
-          hasTicketTypes={hasPurchasableTicketTypes}
+          hasTicketTypes={purchasableTickets.length > 0}
+          paidTicketSaleOpen={showTicketsBand && ticketCta.kind === 'native' && purchasableTickets.some((ticket) => ticket.price > 0)}
           attendeeOrganizations={eventPageMarquee(
             'landing',
             attendeeOrgsPage.items.map((org) => ({
@@ -545,7 +545,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           cfpPresentation={cfpPresentation}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds} hasFaq={event._count.faqItems > 0}
-          showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished}
+          showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished} sessionSignupsEnabled={event.sessionSignupsEnabled === true}
           emphasizeVenue={typeCapabilities.emphasizeVenue}
           scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}
           scheduleCtaLabel={typeCapabilities.scheduleCtaLabel}

@@ -58,6 +58,24 @@ describe('marquee loop geometry and timing (#726)', () => {
     expect([...container.querySelectorAll('.public-ticker-track')].every((el) => el.getAttribute('data-paused') === 'true')).toBe(true);
     expect(screen.getByRole('button', { name: 'Resume scrolling' }).getAttribute('aria-pressed')).toBe('true');
   });
+
+  it('reserves non-overlapping mobile space for the two-row pause control', () => {
+    const { container } = render(createElement(CompanyMarquee, {
+      items: entries(17),
+      rows: 2,
+    }));
+    const button = screen.getByRole('button', { name: 'Pause scrolling' });
+    const controls = container.querySelector<HTMLElement>('[data-marquee-controls]');
+    const strip = container.querySelector<HTMLElement>('[data-marquee-strip]');
+
+    expect(controls).not.toBeNull();
+    expect(strip).not.toBeNull();
+    expect(controls?.contains(button)).toBe(true);
+    expect(controls?.className).toContain('min-h-7');
+    expect(button.className).not.toContain('absolute');
+    expect(button.className).not.toContain('-translate-y-1/2');
+    expect(controls?.nextElementSibling).toBe(strip);
+  });
 });
 
 describe('showcase paint and keyboard contracts (#726)', () => {

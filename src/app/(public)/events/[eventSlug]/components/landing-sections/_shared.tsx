@@ -108,6 +108,8 @@ export type EventLandingSectionsProps = {
     websiteUrl: string | null;
   };
   ticketSaleOpen: boolean;
+  /** True only when an open native public ticket has a positive price. */
+  paidTicketSaleOpen?: boolean;
   /**
    * Use this HTTPS URL for external ticket CTAs in a new tab; otherwise open native /register when
    * ticket sales are open. The parent must gate the CTA for closed or past events.
@@ -137,6 +139,8 @@ export type EventLandingSectionsProps = {
   marqueeTile?: 'standard' | 'compact';
   /** Choose presentation based on the event type. */
   showScheduleCta?: boolean;
+  /** Whether attendees can save sessions to a personal agenda. */
+  sessionSignupsEnabled?: boolean;
   emphasizeVenue?: boolean;
   scheduleSectionTitle?: string;
   scheduleCtaLabel?: string;
