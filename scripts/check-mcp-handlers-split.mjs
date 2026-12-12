@@ -55,6 +55,8 @@ export const MODULE_LINE_CAP = 500;
 // #142 and #105: only these complete before/after declarations are accepted.
 // Further cache, write, permission, or directive changes still fail closed.
 const APPROVED_DECLARATION_EDITS = new Map([
+  // #483: only the event-scoped decision adapter; no new declarations or exports.
+  ["setCfpStatus", { before: "369d9be957a38b947ae0e841675ebedd36e4737671b6277587e7f2469a3694a8", after: "51b8dd30bb0faae5a61080ec92698c8462162a06363509ecfa7df3c6c15fa0b2" }],
   ["revalidateTrackPages", { before: "afde8877c5cb11e2c64b64bc5f8e2793ce7c5d4c28b2cad64051b980bdb8ce05", after: "2b1cce4e3f89b79edcdddbbfeb15906d834713cc12f9cb07b50b02277fe76d2b" }],
   ["updateEvent", { before: "559f771db1643bcad3abb3f4925d551554e6565538bac7a73b803b76c3ce3ebd", after: "516b08cb2d00f57f833b537beaf695963c434ee22dbbd0ec524778eb8e38e62c" }],
   ["UPDATE_TRACK_KEYS", { before: "936b127f672ccdf7957b11a4a1b4d0737003a7d0da88c16addcbb57e0dc5e3f3", after: "08b8f9a89acba4e1c9ea333fe231a373b69dcd1e6ebd04c8b883852211e55a2b" }],

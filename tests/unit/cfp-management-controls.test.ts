@@ -25,6 +25,7 @@ import {
   type CfpSubmissionForReview,
 } from '../../src/app/(admin)/organizer/events/[slug]/cfp/review/review-content';
 import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '../../src/lib/cfp-templates';
+import { toast } from 'sonner';
 import { render, screen, within } from '../helpers/component-render';
 
 const CLIENT_PATH =
@@ -257,6 +258,41 @@ describe('CfpManagementClient mutation controls', () => {
   beforeEach(() => {
     vi.mocked(updateCfpSubmissionStatus).mockReset();
     vi.mocked(bulkUpdateCfpSubmissionStatus).mockReset();
+  });
+
+  it.each(['unknown', 'refused', 'accepted but unrecorded'])('preserves the single %s delivery result in the banner and toast', async outcome => {
+    const emailError = outcome === 'refused' ? 'Email delivery failed'
+      : 'Email delivery outcome unknown. Check delivery before taking manual action.';
+    vi.mocked(updateCfpSubmissionStatus).mockResolvedValue({
+      success: true, emailSent: outcome === 'accepted but unrecorded', emailError,
+      emailApplicable: true, emailAlreadySent: undefined,
+      data: { id: 'sub_1', eventId: 'event_1', firstName: 'Grace', lastName: 'Hopper',
+        email: 'grace@example.com', talkTitle: 'Compilers for Humans', talkFormat: 'SESSION',
+        talkLevel: 'INTERMEDIATE', status: 'ACCEPTED', updatedAt: new Date() },
+    });
+    renderManagement();
+    fireEvent.click(screen.getByRole('button', { name: 'SUBMITTED' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'ACCEPTED' }));
+    const message = `Status updated to ACCEPTED. ${emailError}`;
+    await waitFor(() => expect(screen.getByText(message)).not.toBeNull());
+    expect(toast.error).toHaveBeenLastCalledWith(message);
+    expect(screen.getByRole('button', { name: 'ACCEPTED' })).not.toBeNull();
+  });
+
+  it.each(['unknown', 'refused', 'accepted but unrecorded'])('preserves the bulk %s delivery result in the banner and toast', async outcome => {
+    const error = outcome === 'refused' ? undefined
+      : 'Email delivery outcome unknown. Check delivery before taking manual action.';
+    vi.mocked(bulkUpdateCfpSubmissionStatus).mockResolvedValue({
+      success: true, updatedCount: 1, emailFailedCount: 1, error,
+    });
+    renderManagement();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Grace Hopper' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Bulk status' }), { target: { value: 'ACCEPTED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply status' }));
+    const message = `Updated 1 submission to ACCEPTED. ${error ?? '1 applicant email could not be sent; retry the same status after email delivery recovers.'}`;
+    await waitFor(() => expect(screen.getByText(message)).not.toBeNull());
+    expect(toast.error).toHaveBeenLastCalledWith(message);
+    expect(screen.getByRole('button', { name: 'ACCEPTED' })).not.toBeNull();
   });
 
   it('leaves no enabled status mutation control in read-only mode', () => {

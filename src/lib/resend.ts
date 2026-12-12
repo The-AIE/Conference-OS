@@ -187,14 +187,24 @@ export async function sendEmail({
       { idempotencyKey }
     );
     if (result.error) {
-      log.error('Resend rejected email delivery', undefined, {
+      // The SDK also returns error objects for transport failures (no status).
+      // Timeouts, idempotency conflicts, and server errors do not prove refusal.
+      const status = result.error.statusCode;
+      const outcome = !result.data && typeof status === 'number' && status >= 400 &&
+        status < 500 && status !== 408 && status !== 409 ? 'refused' : 'unknown';
+      log.error(outcome === 'refused' ? 'Resend rejected email delivery' : 'Email delivery outcome unknown', undefined, {
         code: 'ERR_EMAIL_002',
       });
       return {
         success: false as const,
         error: ERROR_CODES.ERR_EMAIL_002.message,
         code: 'ERR_EMAIL_002' as const,
+        outcome,
       };
+    }
+    if (!result.data?.id) {
+      return { success: false as const, error: ERROR_CODES.ERR_EMAIL_002.message,
+        code: 'ERR_EMAIL_002' as const, outcome: 'unknown' as const };
     }
     return { success: true as const, data: result.data };
   } catch {
@@ -203,6 +213,7 @@ export async function sendEmail({
       success: false as const,
       error: ERROR_CODES.ERR_EMAIL_002.message,
       code: 'ERR_EMAIL_002' as const,
+      outcome: 'unknown' as const,
     };
   }
 }
