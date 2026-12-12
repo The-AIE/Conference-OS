@@ -424,6 +424,16 @@ client go through Clerk + `mcpAdmin`.
 
 ## Source of truth
 
+### Coverage rule
+
+[`docs/mcp-coverage.json`](mcp-coverage.json) is the organizer-route coverage
+manifest. A PR that adds, removes, moves, or renames a directory containing an
+organizer `page.tsx`—including a change introduced by merging current
+`main`—must update the final manifest in the same PR. Each route must name a
+registered tool, a permanent exemption, or an open-issue gap. A PR that removes
+or renames a referenced tool must update the manifest too. `BY_NAME` in
+`src/lib/mcp-tools/registry.ts` is the authoritative source for tool names.
+
 | Concern | Module |
 |---|---|
 | Tool registry | `src/lib/mcp-server.ts` (`MCP_TOOLS` / `REGISTRY`) |
