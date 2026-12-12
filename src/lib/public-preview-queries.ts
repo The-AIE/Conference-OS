@@ -32,6 +32,7 @@ import {
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
+import { directorySpeakerIdentities, isPublicSpeakerRosterSession, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, sessionHasSpeakerRows } from '@/lib/public-speaker-people';
 
 export const PUBLIC_PREVIEW_BUDGETS = {
   featuredSessions: { shown: 6, fetched: 6 },
@@ -48,8 +49,6 @@ export const PUBLIC_PREVIEW_BUDGETS = {
   sitewideSponsors: { shown: 500, fetched: 5001 },
   pastSpeakers: { shown: 12, fetched: 13 },
 } as const;
-
-const NON_SPEAKER_SESSION_TYPES = ['BREAK', 'LUNCH', 'NETWORKING'] as const;
 
 export type PreviewPage<T> = {
   items: T[];
@@ -587,7 +586,7 @@ export async function loadEventFeaturedSessions(input: {
       eventId: input.eventId,
       isPublished: true,
       startTime: { gte: input.startDate },
-      endTime: { lte: input.endDate },
+      endTime: { gt: prisma.session.fields.startTime, lte: input.endDate },
     },
     include: featuredSessionInclude,
     orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
@@ -611,62 +610,54 @@ export type FeaturedSpeakerRow = {
   company: string | null;
 };
 
-/**
- * SQL DISTINCT is byte-exact: "Ada" and " Ada " are two rows. Postgres
- * cannot TRIM/LOWER in DISTINCT without a generated column, so an exact
- * `take: budget` would let a whitespace/case twin consume a slot and drop
- * a real 8th speaker after the post-fetch trim. Factor 2 covers the typical
- * collision (each of `budget` speakers stored twice with different
- * whitespace/case); 40 is a hard ceiling so a larger future budget cannot
- * silently unbounded-fetch.
- */
 const FEATURED_SPEAKER_DEDUP_BUFFER = 2;
 const FEATURED_SPEAKER_FETCH_CEILING = 40;
 
+/** Bounded teaser using the same session and identity policy as the reachable public roster. */
 export async function loadEventFeaturedSpeakers(input: {
   eventId: string;
+  startDate: Date;
+  endDate: Date;
   scheduleStatus: ScheduleVisibilityState;
 }): Promise<FeaturedSpeakerRow[]> {
   if (!isSchedulePublished(input.scheduleStatus)) return [];
   const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched;
   const sessions = await prisma.session.findMany({
     where: {
-      eventId: input.eventId,
-      isPublished: true,
-      speakerName: { not: null },
-      sessionType: { notIn: [...NON_SPEAKER_SESSION_TYPES] },
+      eventId: input.eventId, isPublished: true,
+      sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
+      startTime: { gte: input.startDate },
+      endTime: { gt: prisma.session.fields.startTime, lte: input.endDate },
+      OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
     },
     select: {
-      speakerName: true,
-      speakerPhoto: true,
-      speakerTitle: true,
-      speakerCompany: true,
-      sessionType: true,
+      startTime: true, endTime: true, sessionType: true,
+      speakerName: true, speakerPhoto: true, speakerTitle: true,
+      speakerCompany: true, speakerClerkUserId: true,
+      speakers: {
+        select: { name: true, title: true, company: true, imageUrl: true,
+          displayOrder: true, clerkUserId: true },
+        orderBy: { displayOrder: 'asc' },
+      },
+      cfpSubmission: { select: { organization: true, jobTitle: true } },
     },
-    distinct: ['speakerName'],
-    orderBy: [
-      { sessionType: 'asc' },
-      { speakerName: 'asc' },
-      { startTime: 'asc' },
-      { id: 'asc' },
-    ],
-    take: Math.min(
-      budget * FEATURED_SPEAKER_DEDUP_BUFFER,
-      FEATURED_SPEAKER_FETCH_CEILING
-    ),
+    orderBy: [{ sessionType: 'asc' }, { speakerName: 'asc' },
+      { startTime: 'asc' }, { id: 'asc' }],
+    take: Math.min(budget * FEATURED_SPEAKER_DEDUP_BUFFER, FEATURED_SPEAKER_FETCH_CEILING),
   });
   const featured = new Map<string, FeaturedSpeakerRow>();
   for (const session of sessions) {
-    const name = session.speakerName?.trim();
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (featured.has(key)) continue;
-    featured.set(key, {
-      name,
-      photo: session.speakerPhoto,
-      title: session.speakerTitle,
-      company: session.speakerCompany,
-    });
+    if (!isPublicSpeakerRosterSession(session, input.startDate, input.endDate)) continue;
+    const flatOnly = !sessionHasSpeakerRows(session);
+    for (const person of directorySpeakerIdentities(session)) {
+      const key = person.name.toLowerCase();
+      if (featured.has(key)) continue;
+      featured.set(key, {
+        name: person.name, photo: person.photo,
+        title: flatOnly ? session.speakerTitle ?? person.jobTitle : person.jobTitle,
+        company: flatOnly ? session.speakerCompany ?? person.organization : person.organization,
+      });
+    }
   }
   return [...featured.values()].slice(0, budget);
 }

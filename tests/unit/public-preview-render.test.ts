@@ -60,6 +60,7 @@ function landingProps(
     venue: null,
     capacityAvailability: null,
     scheduleIsPublished: true,
+    hasPublicScheduleContent: true,
     ticketSaleOpen: false,
     cfpOpen: false,
     scholarshipOpen: false,

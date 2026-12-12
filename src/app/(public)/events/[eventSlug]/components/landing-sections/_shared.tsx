@@ -94,6 +94,10 @@ export type EventLandingSectionsProps = {
    */
   calendarExportAvailable?: boolean;
   scheduleIsPublished: boolean;
+  /** At least one published session whose full span is inside the event window. */
+  hasPublicScheduleContent: boolean;
+  /** At least one session that produces a card on the public speaker roster. */
+  hasPublicSpeakerContent?: boolean;
   /**
    * Render socials in EventPublicFooter rather than the hero. Keep this optional prop for callers
    * that still supply it, but ignore its value here.
@@ -104,6 +108,8 @@ export type EventLandingSectionsProps = {
     websiteUrl: string | null;
   };
   ticketSaleOpen: boolean;
+  /** True only when an open native public ticket has a positive price. */
+  paidTicketSaleOpen?: boolean;
   /**
    * Use this HTTPS URL for external ticket CTAs in a new tab; otherwise open native /register when
    * ticket sales are open. The parent must gate the CTA for closed or past events.
@@ -122,6 +128,8 @@ export type EventLandingSectionsProps = {
   cfpPresentation?: CfpPublicPresentation;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
+  /** At least one published FAQ entry, so the Explore card never links to an empty page. */
+  hasFaq?: boolean;
   /**
    * Curated attendee organizations for the hero logo marquee. Omit the section when this list is
    * empty instead of rendering placeholders.
@@ -131,6 +139,8 @@ export type EventLandingSectionsProps = {
   marqueeTile?: 'standard' | 'compact';
   /** Choose presentation based on the event type. */
   showScheduleCta?: boolean;
+  /** Whether attendees can save sessions to a personal agenda. */
+  sessionSignupsEnabled?: boolean;
   emphasizeVenue?: boolean;
   scheduleSectionTitle?: string;
   scheduleCtaLabel?: string;

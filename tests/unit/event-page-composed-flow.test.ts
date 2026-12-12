@@ -16,6 +16,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
+import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
+import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
+import type * as SpeakerRosterModule from '@/lib/public-speaker-roster';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +29,8 @@ const {
   getOrganization,
   loadHomepageCampaignState,
   standardLoaderCalls,
+  pageCoverage,
+  sessionFindMany,
 } = vi.hoisted(() => ({
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
@@ -33,9 +38,11 @@ const {
   getOrganization: vi.fn(),
   loadHomepageCampaignState: vi.fn(),
   standardLoaderCalls: [] as string[],
+  pageCoverage: { enabled: false },
+  sessionFindMany: vi.fn(),
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique } } }));
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique }, session: { fields: { startTime: 'startTime' }, findMany: sessionFindMany } } }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -56,10 +63,11 @@ vi.mock('@/app/(public)/events/[eventSlug]/event-wrapper', () => ({
   EventWrapper: ({ children }: { children?: ReactNode }) =>
     createElement('div', { 'data-mock': 'EventWrapper' }, children),
 }));
-vi.mock('@/app/(public)/events/[eventSlug]/components/event-landing-sections', () => ({
-  EventLandingSections: () =>
-    createElement('div', { 'data-mock': 'EventLandingSections' }),
-}));
+vi.mock('@/app/(public)/events/[eventSlug]/components/event-landing-sections', async (importOriginal) => {
+  const actual = await importOriginal<typeof LandingSectionsModule>();
+  return { ...actual, EventLandingSections: (props: Parameters<typeof actual.EventLandingSections>[0]) =>
+    pageCoverage.enabled ? createElement(actual.EventLandingSections, props) : createElement('div', { 'data-mock': 'EventLandingSections' }) };
+});
 vi.mock('@/components/testimonials-section', () => ({
   TestimonialsSection: () =>
     createElement('div', { 'data-mock': 'TestimonialsSection' }),
@@ -84,18 +92,32 @@ vi.mock('@/lib/event-reviews-data', () => ({
     return { averageRating: null, count: 0, nps: null, featured: [] };
   },
 }));
-vi.mock('@/lib/public-preview-queries', () => ({
+vi.mock('@/lib/public-preview-queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof PreviewQueriesModule>();
+  return { ...actual,
   countEventPublishedSessions: async () => 0,
   loadEventAttendeeOrganizationsPage: attendeeOrganizationsLoader,
   loadEventCommunityPartners: async () => [],
   loadEventFeaturedKeynotes: async () => [],
-  loadEventFeaturedSessions: async () => {
+  loadEventFeaturedSessions: async (input: Parameters<typeof actual.loadEventFeaturedSessions>[0]) => {
+    if (pageCoverage.enabled) return actual.loadEventFeaturedSessions(input);
     standardLoaderCalls.push('featuredSessions');
     return [];
   },
-  loadEventFeaturedSpeakers: async () => [],
+  loadEventFeaturedSpeakers: async (input: Parameters<typeof actual.loadEventFeaturedSpeakers>[0]) => {
+    if (pageCoverage.enabled) return actual.loadEventFeaturedSpeakers(input);
+    return [];
+  },
   loadEventPaidSponsors: async () => [],
-}));
+  };
+});
+vi.mock('@/lib/public-speaker-roster', async (importOriginal) => {
+  const actual = await importOriginal<typeof SpeakerRosterModule>();
+  return { ...actual, hasEventPublicSpeakerRoster: async (input: Parameters<typeof actual.hasEventPublicSpeakerRoster>[0]) => {
+    if (pageCoverage.enabled) return actual.hasEventPublicSpeakerRoster(input);
+    return false;
+  } };
+});
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
   getTicketInventoryCounts: async () => new Map(),
 }));
@@ -125,6 +147,7 @@ function event(overrides: Record<string, unknown> = {}) {
     visibility: null,
     demoMode: false,
     ticketSaleOpen: false,
+    sessionSignupsEnabled: false,
     externalTicketUrl: null,
     cfpOpen: false,
     scholarshipOpen: false,
@@ -531,5 +554,193 @@ describe('event page JSON-LD (#2007)', () => {
       /<script type="application\/ld\+json">[\s\S]*<\/script><script>/,
     );
     expect(parseJsonLd(html)[0]?.name).toBe('Helios </script><script>alert(1)');
+  });
+});
+
+
+describe('real event page Explore availability (#726)', () => {
+  const visible = { id: 'visible', title: 'Visible session', isPublished: true,
+    startTime: new Date('2027-05-01T10:00:00Z'), endTime: new Date('2027-05-01T11:00:00Z'),
+    speakers: [], track: null, room: null, virtualSession: null };
+  beforeEach(() => {
+    pageCoverage.enabled = true;
+    getOrganization.mockResolvedValue(null);
+    attendeeOrganizationsLoader.mockResolvedValue({ items: [], nextCursor: null });
+    loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
+  });
+  afterEach(() => { pageCoverage.enabled = false; });
+
+  function matchPublicSessionQueries(sessions: Array<typeof visible & Record<string, unknown>>) {
+    sessionFindMany.mockImplementation(async (query) => {
+      const where = query.where as {
+      isPublished?: boolean;
+      startTime?: { gte: Date };
+      endTime?: { gt?: unknown; lte: Date };
+      sessionType?: { notIn: readonly string[] };
+      speakerName?: { not: null };
+      OR?: Array<{ speakerName?: { not: null }; speakers?: { some: object } }>;
+      };
+      return sessions.filter((row) =>
+      (where.isPublished === undefined || row.isPublished === where.isPublished) &&
+      (!where.startTime || row.startTime >= where.startTime.gte) &&
+      (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
+      (!where.sessionType || !where.sessionType.notIn.includes(String(row.sessionType))) &&
+      (!where.speakerName || row.speakerName !== null) &&
+      (!where.OR || row.speakerName !== null || (row.speakers as unknown[]).length > 0));
+    });
+  }
+
+  it.each([
+    ['out-of-window-only', {
+      ...visible,
+      speakerName: 'Outside Speaker',
+      startTime: new Date('2027-04-30T22:00:00Z'),
+      endTime: new Date('2027-04-30T23:00:00Z'),
+      sessionType: 'TALK',
+    }],
+    ['zero-duration-only', {
+      ...visible,
+      speakerName: 'Zero Speaker',
+      endTime: visible.startTime,
+      sessionType: 'TALK',
+    }],
+  ] as const)('does not advertise an unreachable %s speaker roster', async (_name, session) => {
+    matchPublicSessionQueries([{ ...session, speakerPhoto: null, speakerTitle: null,
+      speakerCompany: null, speakerClerkUserId: null, cfpSubmission: null }]);
+    findUnique.mockResolvedValue(event({
+      scheduleStatus: 'PUBLISHED',
+      pageConfig: { sections: [{ key: 'speakers', visible: true }] },
+    }));
+
+    const html = await render();
+
+    expect(html).not.toContain(String(session.speakerName));
+    expect(html).not.toContain('href="/events/helios-2027/speakers"');
+    expect(html).not.toContain('See all speakers');
+  });
+
+  it('renders a reachable profile href for an in-window positive-duration named speaker', async () => {
+    matchPublicSessionQueries([{ ...visible, speakerName: 'Reachable Speaker', sessionType: 'TALK',
+      speakerPhoto: null, speakerTitle: null, speakerCompany: null,
+      speakerClerkUserId: null, cfpSubmission: null }]);
+    findUnique.mockResolvedValue(event({
+      scheduleStatus: 'PUBLISHED',
+      pageConfig: { sections: [{ key: 'speakers', visible: true }] },
+    }));
+
+    const html = await render();
+
+    expect(html).toContain('Reachable Speaker');
+    expect(html).toContain('href="/events/helios-2027/speakers/reachable-speaker"');
+    expect(html).toContain('href="/events/helios-2027/speakers"');
+    expect(html).toContain('See all speakers');
+  });
+
+  it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {
+    matchPublicSessionQueries([{ ...visible, speakerName: null, sessionType: 'TALK' }]);
+    const common = {
+      scheduleStatus: 'PUBLISHED',
+      scholarshipOpen: true,
+      venue: DURHAM_VENUE,
+      tracks: [{ id: 'track-1', name: 'Systems', description: null, color: null,
+        sessions: [{ id: 'visible' }] }],
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
+      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+    };
+
+    findUnique.mockResolvedValue(event(common));
+    const signupOff = await render();
+    expect(signupOff).toContain('Every session by day, room and track.');
+    expect(signupOff).not.toContain('Build your own agenda.');
+    expect(signupOff).toContain('Explore the topics that fit the work you do.');
+    expect(signupOff).not.toContain('Pick the room that fits the job you do.');
+
+    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true,
+      ticketTypes: [{ id: 'paid', price: 2500, quantity: 100, isComped: false,
+        isScholarship: false, saleStartsAt: null, saleEndsAt: null,
+        tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
+    const paid = await render();
+    expect(paid).toContain('Tickets are on sale. Claim yours.');
+
+    findUnique.mockResolvedValue(event({ ...common, eventType: 'DINNER', ticketSaleOpen: true,
+      ticketTypes: [{ id: 'free', price: 0, quantity: 100, isComped: false,
+        isScholarship: false, saleStartsAt: null, saleEndsAt: null,
+        tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
+    const dinner = await render();
+    expect(dinner).toContain('RSVP</h3>');
+    expect(dinner).toContain('RSVP is open. Save your place.');
+    expect(dinner).not.toContain('Tickets are on sale.');
+  });
+
+  it.each([
+    ['reports no public content when there are zero sessions', [], 'PUBLISHED', false],
+    ['hides the schedule when only unpublished or out-of-window sessions exist', [
+      { ...visible, isPublished: false },
+      { ...visible, startTime: new Date('2027-04-30T23:00:00Z') },
+      { ...visible, endTime: new Date('2027-05-02T01:00:00Z') },
+    ], 'PUBLISHED', false],
+    ['excludes unpublished and out-of-window sessions', [{ ...visible, isPublished: false }], 'PUBLISHED', false],
+    ['keeps a published session inside the event window', [visible], 'PUBLISHED', true],
+    ['rejects an otherwise eligible zero-length session', [
+      { ...visible, endTime: visible.startTime },
+    ], 'PUBLISHED', false],
+    ['hides visible sessions while the schedule is draft', [visible], 'DRAFT', false],
+  ] as const)('%s', async (_name, sessions, scheduleStatus, shown) => {
+    // Emulate database predicates, not the loader: removing either SQL boundary leaks a card.
+    sessionFindMany.mockImplementation(async ({ where }: { where: { isPublished?: boolean; startTime?: { gte: Date }; endTime?: { gt?: unknown; lte: Date } } }) =>
+      sessions.filter((row) => (where.isPublished === undefined || row.isPublished === where.isPublished) &&
+        (!where.startTime || row.startTime >= where.startTime.gte) &&
+        (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte))));
+    findUnique.mockResolvedValue(event({ scheduleStatus, scholarshipOpen: true,
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
+      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+    }));
+    const html = await render();
+    expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
+    expect(html.includes('Every session by day, room and track.')).toBe(shown);
+    if (shown) {
+      expect(html).toContain('Everything at Helios Summit 2027');
+      expect(html).toContain('href="/events/helios-2027/schedule"');
+    }
+  });
+
+  it.each([
+    ['an out-of-window named speaker', {
+      ...visible,
+      speakerName: 'Outside Speaker',
+      startTime: new Date('2027-04-30T22:00:00Z'),
+      endTime: new Date('2027-04-30T23:00:00Z'),
+      sessionType: 'TALK',
+    }, false],
+    ['an in-window linked-only speaker', {
+      ...visible,
+      speakerName: null,
+      sessionType: 'TALK',
+      speakers: [{ name: 'Linked Speaker', displayOrder: 0 }],
+    }, true],
+  ] as const)('%s controls the speaker card and three-card cutoff', async (_name, session, shown) => {
+    sessionFindMany.mockImplementation(async ({ where }: { where: {
+      isPublished?: boolean;
+      startTime?: { gte: Date };
+      endTime?: { gt?: unknown; lte: Date };
+      sessionType?: { notIn: readonly string[] };
+      OR?: Array<{ speakerName?: { not: null }; speakers?: { some: object } }>;
+    } }) => [session].filter((row) =>
+      (where.isPublished === undefined || row.isPublished === where.isPublished) &&
+      (!where.startTime || row.startTime >= where.startTime.gte) &&
+      (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
+      (!where.sessionType || !where.sessionType.notIn.includes(row.sessionType)) &&
+      (!where.OR || row.speakerName !== null || row.speakers.length > 0)));
+    findUnique.mockResolvedValue(event({
+      scheduleStatus: 'PUBLISHED',
+      scholarshipOpen: true,
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
+      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+    }));
+
+    const html = await render();
+    expect(html.includes('href="/events/helios-2027/speakers"')).toBe(shown);
+    expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
+    if (shown) expect(html).toContain('href="/events/helios-2027/schedule"');
   });
 });

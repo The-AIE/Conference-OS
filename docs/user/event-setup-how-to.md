@@ -120,8 +120,35 @@ see: public description, dates, participation paths, program, partners, and
 policies._
 
 **Expected result:** the public page shows only enabled sections in the saved
-order. Hiding a section removes its landing-page presentation; it does not
-delete the underlying records.
+order. Hiding a section removes that content block; it does not delete the
+underlying records or unpublish its destination page.
+
+For a conference with no saved layout, the default order is hero → sizzle reel → about → keynotes → speakers → tracks →
+schedule → Explore → sponsors → reviews → tickets → travel → CFP →
+scholarships → recap. Other event types keep their type-specific defaults.
+Saved layouts keep their order and visibility. When a saved layout has no
+Explore entry, Explore is hidden until you explicitly enable it in **Public
+page → Explore the event (site tour)**. An explicit saved Explore setting wins.
+
+Explore renders only when at least three destinations have public content or
+an open participation path. Schedule requires a published schedule with at
+least one published session entirely inside the event dates; Tracks requires
+schedule publication. Sponsor previews do not show an organization total.
+Hiding a source section does not hide its Explore link: hide Explore itself to
+remove the tour, or change the destination's publication/availability settings.
+Broadside uses a light editorial tour; other templates use the dark treatment.
+
+Featured speakers use a horizontal showcase on non-broadside event pages. Swipe,
+use a trackpad, choose the previous/next buttons, or focus the row and use arrow
+keys. Tab reaches each speaker link. Broadside retains its editorial speaker
+layout. Organization marquees use two counter-moving rows at 16 entries; the
+pause button stops both rows. Reduced motion shows a static organization list
+and makes showcase paging instant.
+
+The organization homepage has separate defaults when it has no saved section
+rows: hero → sponsor marquee → sizzle reel → speakers → tracks → program days → testimonials → events directory → news → newsletter → contact → site directory.
+Sections without content are omitted. This default also loads tracks, program
+days and testimonials; a saved homepage keeps its configured order and visibility.
 
 ## Configure header and footer navigation
 

@@ -30,6 +30,7 @@ export const DEFAULT_SECTION_ORDER = [
   'reviews',
   'recap',
   'travel',
+  'explore',
 ] as const;
 
 export type EventPageSectionKey = (typeof DEFAULT_SECTION_ORDER)[number];
@@ -52,6 +53,7 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
   reviews: 'Reviews / testimonials',
   recap: 'Event recap',
   travel: 'Hotel & travel',
+  explore: 'Explore the event (site tour)',
 };
 
 export type SectionConfigEntry = {
@@ -152,7 +154,7 @@ export function getDefaultSectionConfig(
 /**
  * Parse EventPageConfig.sections JSON into a complete ordered list.
  * Unknown keys are dropped; missing default keys are appended with
- * type-aware visibility so partial configs never leave sections stranded.
+ * type-aware visibility; Explore requires explicit opt-in in saved layouts.
  *
  * When `sections` is null/invalid, defaults vary by `eventType` (e.g. Dinner
  * hides CFP/tracks/sponsors). Explicit saved entries always win for keys
@@ -190,12 +192,12 @@ export function parseSectionConfig(
     });
   }
 
-  // Append missing keys using type-aware default visibility (not always true).
+  // Explore is opt-in for saved layouts; other missing keys retain type-aware defaults.
   for (const key of DEFAULT_SECTION_ORDER) {
     if (!seen.has(key)) {
       ordered.push({
         key,
-        visible: defaultVisibility.get(key) !== false,
+        visible: key !== 'explore' && defaultVisibility.get(key) !== false,
       });
     }
   }
@@ -364,6 +366,9 @@ export function buildEventPageDataAvailability(flags: {
     reviews: Boolean(flags.hasHighlightedReviews),
     recap: Boolean(flags.isCompleted),
     travel: Boolean(flags.hasTravelInfo),
+    // The section builds its own cards and renders nothing below three, so it
+    // is always offered; the organizer can still hide it.
+    explore: true,
   };
 }
 

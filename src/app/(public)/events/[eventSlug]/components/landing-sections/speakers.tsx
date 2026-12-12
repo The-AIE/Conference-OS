@@ -4,6 +4,7 @@
  */
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
+import { ShowcaseScroller } from "@/components/showcase-scroller";
 import { SpeakerTradingCardFace } from "@/components/speaker-portrait-frame";
 import { slugify } from "@/lib/slug";
 import { speakerProfileHref } from "@/lib/speaker-session-href";
@@ -46,24 +47,18 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             See all speakers →
           </Link>
         </div>
-        <ul
-          className={
-            isBroadside
-              ? 'grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3'
-              : 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4'
-          }
-        >
-          {featuredSpeakers.map((speaker) => {
-            const subtitle = [speaker.title, speaker.company]
-              .filter(Boolean)
-              .join(' · ');
-            const profileHref = speakerProfileHref(
-              eventSlug,
-              slugify(speaker.name),
-            );
-            return (
-              <li key={speaker.name}>
-                {isBroadside ? (
+        {isBroadside ? (
+          <ul className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3">
+            {featuredSpeakers.map((speaker) => {
+              const subtitle = [speaker.title, speaker.company]
+                .filter(Boolean)
+                .join(' · ');
+              const profileHref = speakerProfileHref(
+                eventSlug,
+                slugify(speaker.name),
+              );
+              return (
+                <li key={speaker.name}>
                   <article className="vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start">
                     <PersonAvatar
                       name={speaker.name}
@@ -86,8 +81,25 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
                       ) : null}
                     </div>
                   </article>
-                ) : (
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          // One swipeable row instead of a grid several screens tall: the
+          // visitor sees the lineup at a glance and the page keeps moving.
+          <ShowcaseScroller label="Featured speakers" tone="dark">
+            {featuredSpeakers.map((speaker) => {
+              const subtitle = [speaker.title, speaker.company]
+                .filter(Boolean)
+                .join(' · ');
+              const profileHref = speakerProfileHref(
+                eventSlug,
+                slugify(speaker.name),
+              );
+              return (
                   <Link
+                    key={speaker.name}
                     href={profileHref}
                     className="vt-speaker-card block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
                   >
@@ -102,11 +114,10 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
                       }
                     />
                   </Link>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              );
+            })}
+          </ShowcaseScroller>
+        )}
       </div>
     </section>
   );

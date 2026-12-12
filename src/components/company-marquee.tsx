@@ -43,6 +43,25 @@ const COMPANY_TILE_CLASS =
 const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
 const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
 export type MarqueeTile = 'standard' | 'compact';
+
+/**
+ * A long roster in one strip takes minutes to come around. From this many
+ * entries up, the default is two rows moving in opposite directions, which
+ * keeps both rows moving at the same speed.
+ */
+export const MARQUEE_TWO_ROW_THRESHOLD = 16;
+
+/** Deal entries alternately so each row keeps the roster's ordering and mix. */
+export function splitMarqueeRows(
+  items: readonly MarqueeEntry[],
+  rows: 1 | 2,
+): MarqueeEntry[][] {
+  if (rows === 1) return [[...items]];
+  const first: MarqueeEntry[] = [];
+  const second: MarqueeEntry[] = [];
+  items.forEach((entry, index) => (index % 2 === 0 ? first : second).push(entry));
+  return second.length > 0 ? [first, second] : [first];
+}
 const MARK_TONE: Record<MarqueeVariant, string> = {
   orbit: '[filter:brightness(0)_invert(1)] opacity-60 hover:opacity-90',
   broadside: '[filter:brightness(0)] opacity-50 hover:opacity-80',
@@ -200,6 +219,7 @@ export function CompanyMarquee({
   tone = 'color',
   tile = 'standard',
   speedSeconds,
+  rows,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
@@ -209,10 +229,16 @@ export function CompanyMarquee({
   tile?: MarqueeTile;
   /**
    * Full loop duration in seconds — lower is faster. Defaults to at least
-   * 220s and grows with the roster so adding historical organizations does
-   * not speed the logos past the reader. An explicit value overrides it.
+   * 220s for one row, divided by the number of rows. Larger rosters get
+   * 10s per entry before division. An explicit value overrides each row
+   * unchanged. Equal-width copies keep both rows at the same visual speed.
    */
   speedSeconds?: number;
+  /**
+   * Strips to draw. Omitted picks two once the roster reaches
+   * MARQUEE_TWO_ROW_THRESHOLD; pass 1 to force a single strip.
+   */
+  rows?: 1 | 2;
 }) {
   // Two independent sources of "paused" so a hover-out never silently
   // resumes a scroll the user explicitly paused via the button — the
@@ -223,7 +249,17 @@ export function CompanyMarquee({
   const paused = explicitlyPaused || hovering;
   const reducedMotion = useReducedMotion();
   const labelId = useId();
-  const duration = speedSeconds ?? Math.max(220, items.length * 10);
+  const rowCount: 1 | 2 =
+    rows ?? (items.length >= MARQUEE_TWO_ROW_THRESHOLD ? 2 : 1);
+  const tracks = splitMarqueeRows(items, rowCount);
+  const duration = speedSeconds ?? Math.max(220, items.length * 10) / tracks.length;
+  const columns = Math.ceil(items.length / tracks.length);
+  // Equal slots make both row distances identical, including mixed and odd rosters.
+  // Each copy fills at least the viewport; its trailing gap is part of the loop distance.
+  const compactMarks = tile === 'compact' && items.every((entry) =>
+    entry.kind === 'company' && entry.imageUrl && isVectorMark(entry.imageUrl));
+  const copyClass = `grid w-max min-w-[100vw] shrink-0 items-center justify-items-center gap-10 pr-10 sm:gap-16 sm:pr-16 ${compactMarks ? '[--marquee-slot:7rem] sm:[--marquee-slot:8rem]' : '[--marquee-slot:15rem]'}`;
+  const copyStyle = { gridTemplateColumns: `repeat(${columns}, minmax(var(--marquee-slot), 1fr))` };
 
   if (items.length === 0) return null;
 
@@ -243,51 +279,60 @@ export function CompanyMarquee({
   return (
     <div className="relative">
       <div
+        className="flex min-h-7 items-center justify-end px-1 pb-1 sm:pb-2"
+        data-marquee-controls
+      >
+        <button
+          type="button"
+          onClick={() => setExplicitlyPaused((prev) => !prev)}
+          aria-label={explicitlyPaused ? 'Resume scrolling' : 'Pause scrolling'}
+          aria-pressed={explicitlyPaused}
+          aria-controls={labelId}
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
+            isBroadside
+              ? 'border-stone-300 bg-[#faf9f7]/90 text-stone-600 hover:text-stone-900 focus-visible:outline-stone-600'
+              : 'border-white/15 bg-space-900/80 text-white/70 hover:text-white focus-visible:outline-white'
+          }`}
+        >
+          {explicitlyPaused ? (
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      <div
         id={labelId}
-        className="overflow-hidden py-2"
+        data-marquee-strip
+        className="space-y-4 overflow-hidden py-2 sm:space-y-6"
         style={{
           maskImage:
             'linear-gradient(90deg, transparent, black 10%, black 90%, transparent)',
         }}
+        onMouseEnter={() => setHovering(true)}
+        onMouseLeave={() => setHovering(false)}
       >
-        <div
-          className="public-ticker-track flex w-max items-center gap-10 sm:gap-16"
-          data-paused={paused ? 'true' : undefined}
-          style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
-          onMouseEnter={() => setHovering(true)}
-          onMouseLeave={() => setHovering(false)}
-        >
-          <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
-          {/*
-           * Duplicate the content only for a seamless visual loop. Keep aria-hidden so assistive technology
-           * does not announce each organization twice.
-           */}
+        {tracks.map((trackItems, trackIndex) => (
           <div
-            aria-hidden="true"
-            className="flex items-center gap-10 sm:gap-16"
+            key={trackIndex}
+            className="public-ticker-track flex w-max items-center"
+            data-paused={paused ? 'true' : undefined}
+            data-direction={trackIndex % 2 === 1 ? 'reverse' : undefined}
+            style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
           >
-            <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} ariaHidden />
+            {[false, true].map((duplicate) => (
+              <div key={String(duplicate)} aria-hidden={duplicate || undefined} className={copyClass} style={copyStyle}>
+                <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
+                {trackItems.length < columns ? (
+                  <span aria-hidden="true" className="contents">
+                    <MarqueeItems items={[trackItems[0]]} variant={variant} tone={tone} tile={tile} ariaHidden />
+                  </span>
+                ) : null}
+              </div>
+            ))}
           </div>
-        </div>
+        ))}
       </div>
-      <button
-        type="button"
-        onClick={() => setExplicitlyPaused((prev) => !prev)}
-        aria-label={explicitlyPaused ? 'Resume scrolling' : 'Pause scrolling'}
-        aria-pressed={explicitlyPaused}
-        aria-controls={labelId}
-        className={`absolute right-1 top-1/2 z-10 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
-          isBroadside
-            ? 'border-stone-300 bg-[#faf9f7]/90 text-stone-600 hover:text-stone-900 focus-visible:outline-stone-600'
-            : 'border-white/15 bg-space-900/80 text-white/70 hover:text-white focus-visible:outline-white'
-        }`}
-      >
-        {explicitlyPaused ? (
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-        ) : (
-          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-        )}
-      </button>
     </div>
   );
 }
