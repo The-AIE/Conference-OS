@@ -15,6 +15,7 @@ vi.mock("@/lib/public-app-url", () => ({ publicAppUrl: (path: string) => `https:
 import { updateCfpSubmissionStatus, bulkUpdateCfpSubmissionStatus } from "@/app/(public)/events/[eventSlug]/cfp/actions";
 import { setCfpStatus } from "@/lib/mcp-tools/handlers/cfp";
 import { decideCfpSubmission } from "@/lib/cfp-decision";
+import { applyEmailDeliverabilityEvent } from "@/lib/resend-webhooks";
 
 afterEach(() => vi.unstubAllEnvs());
 describeWithPostgres("CFP decision atomicity and delivery (#483)", getDb => {
@@ -196,6 +197,37 @@ describeWithPostgres("CFP decision atomicity and delivery (#483)", getDb => {
     });
     expect((await snapshot(event.id)).feed).toHaveLength(1);
   });
+  it.each(['email.bounced', 'email.complained', 'email.suppressed'])('preserves unknown decisions across recipient-level %s events and both replays', async eventType => {
+    const { db, event, submission } = await fixture();
+    submission.email = `${submission.id}@example.invalid`;
+    await db.cfpSubmission.update({ where: { id: submission.id }, data: { email: submission.email } });
+    state.send.mockRejectedValueOnce(new Error('private transport detail'));
+    const warning = 'Email delivery outcome unknown. Check delivery before taking manual action.';
+    expect(await updateCfpSubmissionStatus(submission.id, 'ACCEPTED')).toMatchObject({ success: true, emailSent: false, emailError: warning });
+    const decisionId = `cfp-accepted-${submission.id}`;
+    expect(await db.speakerComm.findUnique({ where: { id: decisionId } })).toMatchObject({ status: 'PENDING', sentAt: null });
+    const delivered = await db.speakerComm.create({ data: {
+      eventId: event.id, cfpSubmissionId: submission.id, recipientEmail: submission.email,
+      recipientName: 'Fixture', commType: 'CFP_RECEIVED', status: 'SENT', sentAt: new Date(), subject: 'Received', body: 'Received',
+    } });
+    const ordinary = await db.speakerComm.create({ data: {
+      eventId: event.id, recipientEmail: submission.email, commType: 'CUSTOM',
+      recipientName: 'Fixture', status: 'PENDING', subject: 'Ordinary', body: 'Ordinary',
+    } });
+    const applied = await applyEmailDeliverabilityEvent(eventType, submission.email, db);
+    expect(applied).toMatchObject({ ok: true, speakerCommsUpdated: 2, suppressedCategories: ['marketing', 'event_updates', 'community'] });
+    expect(await db.speakerComm.findUnique({ where: { id: decisionId } })).toMatchObject({ status: 'PENDING', sentAt: null });
+    for (const id of [delivered.id, ordinary.id]) {
+      expect(await db.speakerComm.findUnique({ where: { id } })).toMatchObject({ status: 'BOUNCED' });
+    }
+    expect(await updateCfpSubmissionStatus(submission.id, 'ACCEPTED')).toMatchObject({ success: true, emailSent: false, emailError: warning });
+    expect(await setCfpStatus({ submissionId: submission.id, status: 'ACCEPTED' }, context(event.id))).toEqual({
+      id: submission.id, talkTitle: 'Proof', status: 'ACCEPTED', emailed: false, emailError: warning,
+    });
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect((await snapshot(event.id)).feed).toHaveLength(1);
+  });
+
   it("allows only one concurrent retry of an explicit refusal", async () => {
     const { event, submission } = await fixture();
     state.send.mockResolvedValueOnce({ data: null, error: { statusCode: 422, message: "private refusal" } });
