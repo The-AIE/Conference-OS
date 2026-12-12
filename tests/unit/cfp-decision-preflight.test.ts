@@ -12,9 +12,13 @@ const state = vi.hoisted(() => ({
   comms: new Map<string, Record<string, unknown>>(),
   send: vi.fn(),
   admin: vi.fn(),
+  demo: vi.fn(),
 }));
-vi.mock("@/lib/db", () => ({ prisma: {
+vi.mock("@/lib/db", () => { const prisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+  $queryRaw: async () => [],
   cfpSubmission: {
+    findFirst: async (args: unknown) => prisma.cfpSubmission.findUnique(args as { where: { id: string } }),
     findUnique: async ({ where }: { where: { id: string } }) => where.id === "submission-a" ? {
       id: where.id, eventId: "event-a", status: state.status,
       firstName: "Test", lastName: "Speaker", email: "speaker@example.test",
@@ -33,14 +37,19 @@ vi.mock("@/lib/db", () => ({ prisma: {
     },
   },
   cfpCommunicationSettings: { findUnique: async () => null },
-  domainEvent: { create: async ({ data }: { data: Record<string, unknown> }) => {
+  domainEvent: { createMany: async ({ data }: { data: Record<string, unknown> }) => {
+    if (state.feeds.some(row => row.id === data.id)) return { count: 0 };
+    state.feeds.push(data); return { count: 1 };
+  }, create: async ({ data }: { data: Record<string, unknown> }) => {
     if (state.feeds.some(row => row.id === data.id)) throw Object.assign(new Error("duplicate"), { code: "P2002" });
     state.feeds.push(data);
     return { id: data.id };
   } },
   auditLog: { create: async ({ data }: { data: Record<string, unknown> }) => {
     state.audits.push(data);
-    return data;
+    return { ...data, id: String(state.audits.length - 1) };
+  }, update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+    Object.assign(state.audits[Number(where.id)], data);
   } },
   speakerComm: {
     create: async ({ data }: { data: Record<string, unknown> & { id: string } }) => {
@@ -58,10 +67,10 @@ vi.mock("@/lib/db", () => ({ prisma: {
       return { count: 1 };
     },
   },
-} }));
+}; return { prisma }; });
 vi.mock("@/lib/auth", () => ({ requireAdmin: state.admin, getCurrentUser: vi.fn(), requireAuth: vi.fn() }));
 vi.mock("@/lib/demo-mode-guard", async original => ({
-  ...await original<typeof import("@/lib/demo-mode-guard")>(), assertNotDemoEvent: async () => undefined,
+  ...await original<typeof import("@/lib/demo-mode-guard")>(), assertNotDemoEvent: state.demo,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/public-app-url", () => ({ publicAppUrl: (path: string) => `https://example.test${path}` }));
@@ -80,13 +89,12 @@ const matrix = statuses.flatMap(status => adapters.flatMap(adapter => [true, fal
 
 async function decide(adapter: Adapter, status: string, notify: boolean) {
   if (adapter === "MCP") return setCfpStatus({ submissionId: "submission-a", status, notify }, ctx);
-  // The organizer signature has no notification option on the preflight base.
-  // Passing an extra JS argument proves it is ignored, rather than inventing an opt-out contract.
   if (adapter === "organizer single") return Reflect.apply(updateCfpSubmissionStatus, undefined, ["submission-a", status, { notify }]);
   return Reflect.apply(bulkUpdateCfpSubmissionStatus, undefined, [["submission-a"], status, { notify }]);
 }
 
 beforeEach(() => {
+  state.demo.mockReset().mockResolvedValue(undefined);
   state.status = "SUBMITTED";
   state.feeds.length = 0;
   state.audits.length = 0;
@@ -98,10 +106,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-describe("#483 preflight baseline (organizer opt-out is unsupported)", () => {
+describe("#483 decided parity and notification contract", () => {
   it.each(matrix)("characterizes $status / $adapter / notify=$notify", async ({ status, adapter, notify }) => {
     const result = await decide(adapter, status, notify);
-    const emails = adapter === "MCP" && !notify ? 0 : 1;
+    const emails = notify ? 1 : 0;
     const key = `cfp-${status.toLowerCase()}-submission-a`;
     expect(state.status).toBe(status);
     expect(state.send).toHaveBeenCalledTimes(emails);
@@ -115,7 +123,10 @@ describe("#483 preflight baseline (organizer opt-out is unsupported)", () => {
     }
     if (adapter === "MCP") {
       expect(result).toEqual({ id: "submission-a", talkTitle: "Example talk", status, emailed: Boolean(emails) });
-      expect(state.feeds).toEqual([]);
+      expect(state.feeds).toEqual([expect.objectContaining({
+        eventId: "event-a", name: "cfp.decided", actorType: "AGENT", actorId: "caller-a",
+        payload: expect.objectContaining({ idempotencyKey: `cfp.decided:submission-a:${status}` }),
+      })]);
       expect(state.audits).toEqual([{
         action: "MCP_SET_CFP_STATUS", entityType: "cfp_submission", entityId: "submission-a",
         actorType: "AGENT", actorId: "caller-a",
@@ -133,11 +144,11 @@ describe("#483 preflight baseline (organizer opt-out is unsupported)", () => {
         },
       });
       if (adapter === "organizer bulk") expect(result).toEqual({ success: true, updatedCount: 1, emailFailedCount: 0, errors: undefined, error: undefined });
-      else expect(result).toMatchObject({ success: true, emailSent: true, emailApplicable: true, emailError: undefined, emailAlreadySent: undefined });
+      else expect(result).toMatchObject({ success: true, emailSent: notify, emailApplicable: notify, emailError: undefined, emailAlreadySent: undefined });
     }
     await decide(adapter, status, notify);
     expect(state.send).toHaveBeenCalledTimes(emails);
-    expect(state.feeds).toHaveLength(adapter === "MCP" ? 0 : 1);
+    expect(state.feeds).toHaveLength(1);
   });
 
   it("keeps the exact mixed bulk partial-success result", async () => {
@@ -161,18 +172,18 @@ describe("#483 preflight baseline (organizer opt-out is unsupported)", () => {
     expect(state.send).not.toHaveBeenCalled();
   });
 
-  it("erases the distinction between explicit provider refusal and unknown delivery outcome", async () => {
+  it("distinguishes explicit provider refusal from unknown delivery outcome", async () => {
     const input = { to: "speaker@example.test", subject: "Example", html: "Example" };
-    state.send.mockResolvedValueOnce({ data: null, error: { message: "private provider detail" } });
+    state.send.mockResolvedValueOnce({ data: null, error: { statusCode: 422, message: "private provider detail" } });
     const refusal = await sendEmail(input);
     state.send.mockRejectedValueOnce(new Error("private transport detail"));
     const unknown = await sendEmail(input);
-    expect(refusal).toEqual({ success: false, error: "Email delivery failed", code: "ERR_EMAIL_002" });
-    expect(unknown).toEqual(refusal);
+    expect(refusal).toEqual({ success: false, error: "Email delivery failed", code: "ERR_EMAIL_002", outcome: "refused" });
+    expect(unknown).toEqual({ success: false, error: "Email delivery failed", code: "ERR_EMAIL_002", outcome: "unknown" });
   });
 
-  it.each(["refusal", "unknown"])("retries the existing FAILED communication after %s", async outcome => {
-    if (outcome === "refusal") state.send.mockResolvedValueOnce({ data: null, error: { message: "private provider detail" } });
+  it.each(["refusal"])("retries the existing FAILED communication after %s", async outcome => {
+    if (outcome === "refusal") state.send.mockResolvedValueOnce({ data: null, error: { statusCode: 422, message: "private provider detail" } });
     else state.send.mockRejectedValueOnce(new Error("private transport detail"));
     expect(await decide("MCP", "ACCEPTED", true)).toMatchObject({ status: "ACCEPTED", emailed: false });
     expect(state.comms.get("cfp-accepted-submission-a")).toMatchObject({ status: "FAILED", sentAt: null });
@@ -198,5 +209,57 @@ describe("#483 red acceptance expectations before production changes", () => {
     await decide("MCP", "ACCEPTED", true);
     await decide("MCP", "ACCEPTED", true);
     expect(state.send).toHaveBeenCalledTimes(1);
+    expect(state.comms.get("cfp-accepted-submission-a")).toMatchObject({ status: "PENDING", sentAt: null });
+    expect(await decide("MCP", "ACCEPTED", true)).toEqual({
+      id: "submission-a", talkTitle: "Example talk", status: "ACCEPTED", emailed: false,
+      emailError: "Email delivery outcome unknown. Check delivery before taking manual action.",
+    });
+  });
+});
+
+
+describe("#483 permission, identity, and unchanged nondecision status contracts", () => {
+  it.each(["organizer single", "organizer bulk"] as const)("denies unauthorized %s without effects", async adapter => {
+    state.admin.mockRejectedValueOnce(new Error("private auth detail"));
+    expect(await decide(adapter, "ACCEPTED", true)).toEqual({ success: false, error: "Unauthorized" });
+    expect(state.status).toBe("SUBMITTED");
+    expect(state.feeds).toEqual([]);
+    expect(state.audits).toEqual([]);
+    expect(state.comms.size).toBe(0);
+    expect(state.send).not.toHaveBeenCalled();
+  });
+  it("denies the organizer demo guard before any decision effect", async () => {
+    state.demo.mockRejectedValueOnce(new Error("private database detail"));
+    expect(await decide("organizer single", "ACCEPTED", true)).toEqual({ success: false, error: "Failed to update submission status" });
+    expect(state.status).toBe("SUBMITTED");
+    expect(state.feeds).toEqual([]);
+    expect(state.audits).toEqual([]);
+    expect(state.comms.size).toBe(0);
+    expect(state.send).not.toHaveBeenCalled();
+  });
+  it("attributes a Clerk MCP decision to its actual human caller", async () => {
+    const result = await setCfpStatus({ submissionId: "submission-a", status: "ACCEPTED" }, {
+      ...ctx, principalType: "CLERK", clerkUserId: "human-a",
+    });
+    expect(result).toEqual({ id: "submission-a", talkTitle: "Example talk", status: "ACCEPTED", emailed: true });
+    expect(state.feeds[0]).toMatchObject({ actorType: "HUMAN", actorId: "human-a" });
+    expect(state.audits[0]).toMatchObject({ actorType: "HUMAN", actorId: "human-a", diff: { principalType: "CLERK", from: "SUBMITTED", to: "ACCEPTED", emailed: true } });
+    expect(state.comms.get("cfp-accepted-submission-a")).toMatchObject({ triggeredBy: "human-a" });
+  });
+  it.each(["SUBMITTED", "UNDER_REVIEW", "CONFIRMED", "WITHDRAWN"])("keeps %s outside the decision feed and mail", async status => {
+    await decide("organizer single", status, true);
+    await decide("MCP", status, true);
+    expect(state.status).toBe(status);
+    expect(state.feeds).toEqual([]);
+    expect(state.audits).toEqual([expect.objectContaining({ actorId: "caller-a", diff: { eventId: "event-a", from: status, to: status, emailed: false, principalType: "API_KEY" } })]);
+    expect(state.comms.size).toBe(0);
+    expect(state.send).not.toHaveBeenCalled();
+  });
+  it("keeps the exact bulk email-failure count for an unknown outcome", async () => {
+    state.send.mockRejectedValueOnce(new Error("private transport detail"));
+    expect(await decide("organizer bulk", "DECLINED", true)).toEqual({ success: true, updatedCount: 1, emailFailedCount: 1, errors: undefined, error: undefined });
+    expect(state.status).toBe("DECLINED");
+    expect(state.feeds).toHaveLength(1);
+    expect(state.comms.get("cfp-declined-submission-a")).toMatchObject({ status: "PENDING" });
   });
 });
