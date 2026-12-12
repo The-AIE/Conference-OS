@@ -180,21 +180,11 @@ function refGuard(source: string): GuardRecord {
 
 const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
   [VENUES_ACTIONS]: {
-    updateRoom: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'room'\s*,\s*id:\s*input\.id\s*\}\s*\)`,
-    ),
-    deleteRoom: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'room'\s*,\s*id:\s*roomId\s*\}\s*\)`,
-    ),
-    updateVenueBoothAction: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*input\.id\s*\}\s*\)`,
-    ),
-    deleteVenueBoothAction: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
-    ),
-    setVenueBoothArchivedAction: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
-    ),
+    updateRoom: SITE,
+    deleteRoom: SITE,
+    updateVenueBoothAction: SITE,
+    deleteVenueBoothAction: SITE,
+    setVenueBoothArchivedAction: SITE,
   },
   [REVIEWS_ACTIONS]: {
     createEventTestimonial: refGuard(
