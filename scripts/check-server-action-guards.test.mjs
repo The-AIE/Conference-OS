@@ -396,6 +396,70 @@ export async function saveThing() {
   assert.equal(result.violations[0].code, "missing-guard");
 });
 
+test("the exact public action limiter may precede a directly following auth guard", () => {
+  const result = run(`"use server";
+import { requirePageActor } from "@/lib/auth";
+import { assertPublicActionRateLimit } from "@/lib/rate-limit";
+export async function saveThing() {
+  await assertPublicActionRateLimit("public:signup", "publicForm");
+  await requirePageActor("/events/test/schedule");
+}
+`);
+  assert.deepEqual(result.violations, []);
+});
+
+test("the public action limiter exception is exact and mutation-resistant", () => {
+  const mutations = [
+    {
+      name: "another awaited helper before auth",
+      imports: 'import { otherHelper } from "@/lib/rate-limit";',
+      body: 'await otherHelper();\n  await requirePageActor("/events/test/schedule");',
+    },
+    {
+      name: "renamed limiter export",
+      imports: 'import { renamedPublicActionRateLimit } from "@/lib/rate-limit";',
+      body: 'await renamedPublicActionRateLimit("public:signup", "publicForm");\n  await requirePageActor("/events/test/schedule");',
+    },
+    {
+      name: "aliased limiter import",
+      imports: 'import { assertPublicActionRateLimit as limiter } from "@/lib/rate-limit";',
+      body: 'await limiter("public:signup", "publicForm");\n  await requirePageActor("/events/test/schedule");',
+    },
+    {
+      name: "missing auth",
+      imports: 'import { assertPublicActionRateLimit } from "@/lib/rate-limit";',
+      body: 'await assertPublicActionRateLimit("public:signup", "publicForm");',
+    },
+    {
+      name: "auth before limiter",
+      imports: 'import { assertPublicActionRateLimit } from "@/lib/rate-limit";',
+      body: 'await requirePageActor("/events/test/schedule").catch(() => null);\n  await assertPublicActionRateLimit("public:signup", "publicForm");',
+    },
+    {
+      name: "auth not directly after limiter",
+      imports: 'import { assertPublicActionRateLimit } from "@/lib/rate-limit";',
+      body: 'await assertPublicActionRateLimit("public:signup", "publicForm");\n  const marker = true;\n  await requirePageActor(marker ? "/events/test/schedule" : "/");',
+    },
+    {
+      name: "second await between limiter and auth",
+      imports: 'import { assertPublicActionRateLimit } from "@/lib/rate-limit";\nimport { headers } from "next/headers";',
+      body: 'await assertPublicActionRateLimit("public:signup", "publicForm");\n  await headers();\n  await requirePageActor("/events/test/schedule");',
+    },
+  ];
+
+  for (const mutation of mutations) {
+    const result = run(`"use server";
+import { requirePageActor } from "@/lib/auth";
+${mutation.imports}
+export async function saveThing() {
+  ${mutation.body}
+}
+`);
+    assert.equal(result.violations.length, 1, mutation.name);
+    assert.equal(result.violations[0].function, "saveThing", mutation.name);
+  }
+});
+
 test("a file that does not opt into server actions is ignored", () => {
   const result = run(`
     import { prisma } from "@/lib/db";
