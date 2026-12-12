@@ -38,13 +38,14 @@ it('retains booth layouts, nested ordering and unrestricted organizer venue outp
   expect(mocks.site).toHaveBeenCalledTimes(1);
   expect(mocks.venue.findMany).toHaveBeenCalledWith({ include: { rooms: { orderBy: { name: 'asc' } }, boothLayouts: { orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }], include: { booths: { orderBy: [{ displayOrder: 'asc' }, { boothNumber: 'asc' }] } } } }, orderBy: { name: 'asc' } });
 });
-it('preserves room defaults, event permission and omitted capacity with shared softCapacity validation', async () => {
+it('preserves room defaults, site-admin permission and omitted capacity with shared softCapacity validation', async () => {
   const input = { venueId: 'v', name: 'Room', roomType: 'BREAKOUT' as const, softCapacity: 5 };
   expect(await createRoom(input)).toEqual({ success: true, roomId: 'r' });
   const data = { ...input, capacity: null, accessibleEntrance: true, isActive: true };
   expect(mocks.room.create).toHaveBeenCalledWith({ data, select: ROOM_SELECT });
   expect(await updateRoom({ ...input, id: 'r' })).toEqual({ success: true });
-  expect(mocks.event).toHaveBeenCalledWith('event:manage', { resource: 'room', id: 'r' });
+  expect(mocks.site).toHaveBeenCalledTimes(2);
+  expect(mocks.event).not.toHaveBeenCalled();
   expect(mocks.room.update).toHaveBeenCalledWith({ where: { id: 'r' }, data: { name: 'Room', roomType: 'BREAKOUT', softCapacity: 5 }, select: ROOM_SELECT });
 });
 it.each([0, -1, 1.5])('invalid organizer capacity %s returns a field-specific error and never writes', async capacity => {
