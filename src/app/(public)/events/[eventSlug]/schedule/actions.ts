@@ -74,12 +74,13 @@ export async function signUpForSession(
   input: SessionSignupInput
 ): Promise<SessionSignupActionResult> {
   try {
-    const rateLimit = await assertPublicActionRateLimit('public:session-signup', 'publicForm');
-    if (!rateLimit.ok) return { success: false, error: rateLimit.error };
-
     const user = await requirePageActor(`/events/${eventSlug}/schedule`).catch(
       () => null
     );
+    // Authenticate first; charge every attempt before returning an auth denial.
+    // The shared limiter derives the address from trusted request headers.
+    const rateLimit = await assertPublicActionRateLimit('public:session-signup', 'publicForm');
+    if (!rateLimit.ok) return { success: false, error: rateLimit.error };
     if (!user?.id) {
       return {
         success: false,
@@ -87,8 +88,7 @@ export async function signUpForSession(
       };
     }
 
-    // Rate limiting precedes the session gate and bot classification;
-    // signed-out callers are still refused before the classifier.
+    // Signed-out callers are refused before bot classification or session lookup.
     const bot = await assertNotBot();
     if (!bot.ok) return { success: false, error: bot.error };
 

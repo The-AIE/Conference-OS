@@ -72,8 +72,9 @@ function fromIp(ip: string) {
 
 function expectNoApplicationWork() {
   for (const [name, mock] of Object.entries(mocks)) {
-    if (name !== 'headers') expect(mock, name).not.toHaveBeenCalled();
+    if (name !== 'headers' && name !== 'requirePageActor') expect(mock, name).not.toHaveBeenCalled();
   }
+  expect(mocks.requirePageActor).toHaveBeenCalledExactlyOnceWith('/events/test-event/schedule');
   expect(sessionSignups.parseSessionSignupInput).not.toHaveBeenCalled();
 }
 
@@ -125,7 +126,7 @@ describe('public session signup rate limiting (#35)', () => {
     vi.restoreAllMocks();
   });
 
-  it('AC2: admits ten valid reservations per IP, refuses eleven before all work, and resets after one minute', async () => {
+  it('AC2: admits ten valid reservations per IP, authenticates then refuses eleven before application work, and resets after one minute', async () => {
     for (let i = 1; i <= 10; i++) {
       expect(await signUpForSession('test-event', INPUT)).toEqual({
         success: true, id: `attendee-${i}`, status: 'SIGNED_UP',
@@ -150,7 +151,7 @@ describe('public session signup rate limiting (#35)', () => {
 
     fromIp('192.0.2.2');
     expect(await signUpForSession('test-event', INPUT)).toEqual({
-      success: true, id: 'attendee-11', status: 'SIGNED_UP',
+      success: true, id: 'attendee-12', status: 'SIGNED_UP',
     });
     expect(mocks.signupCreate).toHaveBeenCalledTimes(1);
 
@@ -160,12 +161,103 @@ describe('public session signup rate limiting (#35)', () => {
     expectNoApplicationWork();
     await vi.advanceTimersByTimeAsync(60_001);
     expect(await signUpForSession('test-event', INPUT)).toEqual({
-      success: true, id: 'attendee-12', status: 'SIGNED_UP',
+      success: true, id: 'attendee-14', status: 'SIGNED_UP',
     });
     expect(mocks.signupCreate).toHaveBeenCalledTimes(1);
   });
 
-  it('AC3: database store failure refuses before auth, bot, demo, validation, application Prisma and effects', async () => {
+
+  it('awaits authentication before consulting the real limiter', async () => {
+    let deny!: (error: Error) => void;
+    mocks.requirePageActor.mockImplementation(() => new Promise((_resolve, reject) => { deny = reject; }));
+    const pending = signUpForSession('test-event', INPUT);
+    expect(rateLimit.assertPublicActionRateLimit).not.toHaveBeenCalled();
+    expect(mocks.headers).not.toHaveBeenCalled();
+    deny(new Error('Unauthorized'));
+    expect(await pending).toEqual({ success: false, error: 'Sign in to reserve a seat for this session.' });
+    expect(rateLimit.assertPublicActionRateLimit).toHaveBeenCalledExactlyOnceWith('public:session-signup', 'publicForm');
+    expectNoApplicationWork();
+  });
+
+  it.each([
+    ['anonymous', 'Sign in to reserve a seat for this session.'],
+    ['unauthorized', 'Sign in to reserve a seat for this session.'],
+    ['missing actor id', 'Sign in to reserve a seat for this session.'],
+    ['malformed', 'Session is required'],
+    ['nonexistent event', 'Event schedule is not available'],
+    ['unpublished event', 'Event schedule is not available'],
+    ['nonexistent session', 'That session is not available for sign-up.'],
+    ['foreign or unpublished session', 'That session is not available for sign-up.'],
+    ['duplicate', 'You already have a reservation for this session.'],
+  ])('limits %s attempts without creating reservations or leaking protected sessions', async (scenario, error) => {
+    let input = INPUT;
+    if (scenario === 'anonymous') mocks.requirePageActor.mockResolvedValue(null);
+    if (scenario === 'unauthorized') mocks.requirePageActor.mockRejectedValue(new Error('Unauthorized'));
+    if (scenario === 'missing actor id') mocks.requirePageActor.mockResolvedValue({ id: '' });
+    if (scenario === 'malformed') input = { ...INPUT, sessionId: '' };
+    if (scenario === 'nonexistent event') mocks.eventFindUnique.mockResolvedValue(null);
+    if (scenario === 'unpublished event') mocks.eventFindUnique.mockResolvedValue({ id: 'event-1', scheduleStatus: 'DRAFT' });
+    if (scenario === 'nonexistent session') mocks.sessionFindFirst.mockResolvedValue(null);
+    if (scenario === 'foreign or unpublished session') {
+      mocks.sessionFindFirst.mockImplementation(async ({ where }) => {
+        // These protected rows must remain indistinguishable from an absent row.
+        const protectedRows = [
+          { id: INPUT.sessionId, eventId: 'other-event', isPublished: true },
+          { id: INPUT.sessionId, eventId: 'event-1', isPublished: false },
+        ];
+        return protectedRows.find(row => Object.entries(where).every(([key, value]) => row[key as keyof typeof row] === value)) ?? null;
+      });
+    }
+    if (scenario === 'duplicate') mocks.signupFindFirst.mockResolvedValue({ id: 'existing-reservation', status: 'SIGNED_UP' });
+
+    for (let i = 0; i < 10; i++) {
+      expect(await signUpForSession('test-event', input)).toEqual({ success: false, error });
+    }
+    expect(mocks.requirePageActor).toHaveBeenCalledTimes(10);
+    expect(rateLimit.assertPublicActionRateLimit).toHaveBeenCalledTimes(10);
+    expect(mocks.requirePageActor.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(rateLimit.assertPublicActionRateLimit).mock.invocationCallOrder[0],
+    );
+    if (['anonymous', 'unauthorized', 'missing actor id'].includes(scenario)) {
+      expect(mocks.assertNotBot).not.toHaveBeenCalled();
+      expect(sessionSignups.parseSessionSignupInput).not.toHaveBeenCalled();
+      expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    }
+    if (scenario === 'malformed') expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    if (['nonexistent event', 'unpublished event'].includes(scenario)) expect(mocks.sessionFindFirst).not.toHaveBeenCalled();
+    if (['nonexistent session', 'foreign or unpublished session', 'duplicate'].includes(scenario)) {
+      expect(mocks.sessionFindFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: { id: INPUT.sessionId, eventId: 'event-1', isPublished: true },
+      }));
+    }
+    if (scenario === 'duplicate') {
+      expect(mocks.signupFindFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: { sessionId: INPUT.sessionId, eventId: 'event-1', clerkUserId: 'attendee-10', status: { in: ['SIGNED_UP', 'WAITLISTED'] } },
+      }));
+      expect(mocks.signupCount).not.toHaveBeenCalled();
+    } else expect(mocks.transaction).not.toHaveBeenCalled();
+    for (const effect of [mocks.signupCreate, mocks.tryAwardKarma, mocks.tryAwardEligibleBadges, mocks.scheduleReminderForSignupId, mocks.revalidatePath]) {
+      expect(effect).not.toHaveBeenCalled();
+    }
+
+    vi.clearAllMocks();
+    // Changing the requested session or payload must not escape the IP budget.
+    expect(await signUpForSession('test-event', { ...INPUT, sessionId: 'different-session' })).toEqual(REFUSAL);
+    expectNoApplicationWork();
+  });
+
+  it('ignores spoofed forwarding prefixes and payload identities when budgeting requests', async () => {
+    for (let i = 0; i < 10; i++) {
+      fromIp(`198.51.100.${i + 1}, 192.0.2.1`);
+      expect((await signUpForSession('test-event', { ...INPUT, email: `form-${i}@example.com` })).success).toBe(true);
+    }
+    vi.clearAllMocks();
+    fromIp('203.0.113.1, 192.0.2.1');
+    expect(await signUpForSession('test-event', INPUT)).toEqual(REFUSAL);
+    expectNoApplicationWork();
+  });
+
+  it('AC3: database store failure refuses after auth and before bot, demo, validation, application Prisma and effects', async () => {
     rateLimit._setRateLimitBackendForTests('db');
     const hit = vi.fn().mockRejectedValue(new Error('store unavailable'));
     rateLimit._setRateLimitStoreForTests({ hit });
