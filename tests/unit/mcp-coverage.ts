@@ -4,6 +4,7 @@
  */
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
 
 export const REQUIRED_TOP_LEVEL_AREAS = [
   "admin",
@@ -27,6 +28,33 @@ const EXEMPTION_PLACEHOLDERS = new Set([
   "not yet",
   "not currently exposed",
 ]);
+
+const ORGANIZER_PAGE_FILES = new Set(["page.js", "page.jsx", "page.ts", "page.tsx"]);
+
+function isPlaceholderExemption(reason: string): boolean {
+  const normalized = reason
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.!?;:,]+$/g, "");
+  if (EXEMPTION_PLACEHOLDERS.has(normalized)) return true;
+
+  return [
+    /^(?:todo|tbd)(?:\b|\s*[-:])/,
+    /^n\s*\/?\s*a(?:\b|\s*[-:])/,
+    /^not\s+(?:yet|currently)\s+exposed\b/,
+  ].some((pattern) => pattern.test(normalized));
+}
+
+function urlSegments(segments: readonly string[], directoryName: string): string[] {
+  if (
+    directoryName.startsWith("@") ||
+    (directoryName.startsWith("(") && directoryName.endsWith(")"))
+  ) {
+    return [...segments];
+  }
+  return [...segments, directoryName];
+}
 
 export type CoverageValidationOptions = {
   requiredTopLevelAreas?: readonly string[];
@@ -149,7 +177,11 @@ export function validateMcpCoverage(
         errors.push(`${route}: tool names must be unique within the route`);
       }
       for (const tool of tools) {
-        if (!toolRegistry.has(tool)) errors.push(`${route}: unknown BY_NAME tool: ${tool}`);
+        if (!toolRegistry.has(tool)) {
+          errors.push(`${route}: unknown BY_NAME tool: ${tool}`);
+        } else if (isDeniedMcpTool(tool)) {
+          errors.push(`${route}: BY_NAME tool is not exposed by MCP policy: ${tool}`);
+        }
       }
     } else if ("gap" in value) {
       if (!Number.isInteger(value.gap) || (value.gap as number) <= 0) {
@@ -161,9 +193,8 @@ export function validateMcpCoverage(
         continue;
       }
       const reason = value.exempt.trim();
-      const normalized = reason.toLowerCase().replace(/\s+/g, " ");
       if (reason.length < 15) errors.push(`${route}: exempt reason must have at least 15 characters`);
-      if (EXEMPTION_PLACEHOLDERS.has(normalized)) {
+      if (isPlaceholderExemption(reason)) {
         errors.push(`${route}: exempt reason must not be a placeholder`);
       }
     }
@@ -173,7 +204,7 @@ export function validateMcpCoverage(
 }
 
 export function enumerateOrganizerRoutes(root: string): string[] {
-  const routes: string[] = [];
+  const routes = new Set<string>();
 
   function visit(directory: string, segments: string[], ancestors: ReadonlySet<string>): void {
     const realDirectory = realpathSync(directory);
@@ -183,11 +214,12 @@ export function enumerateOrganizerRoutes(root: string): string[] {
       left.name.localeCompare(right.name),
     );
 
-    if (entries.some((entry) => entry.isFile() && entry.name === "page.tsx")) {
-      routes.push(segments.length === 0 ? "." : segments.join("/"));
+    if (entries.some((entry) => entry.isFile() && ORGANIZER_PAGE_FILES.has(entry.name))) {
+      routes.add(segments.length === 0 ? "." : segments.join("/"));
     }
 
     for (const entry of entries) {
+      if (entry.name.startsWith("_")) continue;
       const entryPath = path.join(directory, entry.name);
       let isDirectory = entry.isDirectory();
       if (entry.isSymbolicLink()) {
@@ -197,10 +229,10 @@ export function enumerateOrganizerRoutes(root: string): string[] {
           isDirectory = false;
         }
       }
-      if (isDirectory) visit(entryPath, [...segments, entry.name], nextAncestors);
+      if (isDirectory) visit(entryPath, urlSegments(segments, entry.name), nextAncestors);
     }
   }
 
   visit(root, [], new Set());
-  return routes.sort();
+  return [...routes].sort();
 }

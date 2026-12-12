@@ -252,7 +252,7 @@ name and logo policy.
 - [`docs/testing-strategy.md`](docs/testing-strategy.md) — test layers and gates
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — environments and deployment
 - [`docs/MCP-RBAC.md`](docs/MCP-RBAC.md) — the MCP server and its permissions;
-  see its **Coverage rule** for organizer `page.tsx` route changes
+  see its **Coverage rule** for organizer page-route changes
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — licensing of contributions and the DCO
 
 <!-- BEGIN:nextjs-agent-rules -->

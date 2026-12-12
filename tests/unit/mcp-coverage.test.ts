@@ -28,6 +28,12 @@ function validateFixture(name: string, routes = ["admin"]): string[] {
   return validateMcpCoverage(fixture(name), routes, BY_NAME, noRequiredAreas);
 }
 
+function writePage(root: string, relativePath: string): void {
+  const file = path.join(root, relativePath);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, "export default function Page() {}\n");
+}
+
 describe("MCP organizer-route coverage", () => {
   it("matches every real organizer page to registered tools, a permanent exemption, or a gap", () => {
     const routes = enumerateOrganizerRoutes(organizerRoot);
@@ -54,6 +60,54 @@ describe("MCP organizer-route coverage", () => {
     symlinkSync(path.join(root, "missing"), path.join(root, "broken"), "dir");
 
     expect(enumerateOrganizerRoutes(root)).toEqual(["alias", "target"]);
+  });
+
+  it("enumerates every configured page extension and rejects unsupported lookalikes", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "mcp-coverage-extensions-"));
+    for (const relativePath of [
+      "javascript/page.js",
+      "javascript-jsx/page.jsx",
+      "typescript/page.ts",
+      "typescript-jsx/page.tsx",
+      "markdown/page.mdx",
+      "backup/page.tsx.bak",
+      "lookalike/webpage.tsx",
+    ]) {
+      writePage(root, relativePath);
+    }
+
+    expect(enumerateOrganizerRoutes(root)).toEqual([
+      "javascript",
+      "javascript-jsx",
+      "typescript",
+      "typescript-jsx",
+    ]);
+  });
+
+  it("uses URL route keys for private folders, route groups, parallel slots, and nested routes", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "mcp-coverage-segments-"));
+    writePage(root, "_nav/hidden/page.tsx");
+    writePage(root, "(operations)/reports/page.tsx");
+    writePage(root, "@analytics/insights/page.tsx");
+    writePage(root, "(operations)/@main/orders/page.tsx");
+    writePage(root, "events/schedule/page.tsx");
+
+    expect(enumerateOrganizerRoutes(root)).toEqual([
+      "events/schedule",
+      "insights",
+      "orders",
+      "reports",
+    ]);
+  });
+
+  it("keeps route keys stable across URL-neutral group and slot reorganizations", () => {
+    const directRoot = mkdtempSync(path.join(tmpdir(), "mcp-coverage-direct-"));
+    const wrappedRoot = mkdtempSync(path.join(tmpdir(), "mcp-coverage-wrapped-"));
+    writePage(directRoot, "reports/page.tsx");
+    writePage(wrappedRoot, "(operations)/@main/reports/page.tsx");
+
+    expect(enumerateOrganizerRoutes(wrappedRoot)).toEqual(enumerateOrganizerRoutes(directRoot));
+    expect(enumerateOrganizerRoutes(wrappedRoot)).toEqual(["reports"]);
   });
 
   it("rejects empty and broken traversal instead of passing vacuously", () => {
@@ -92,6 +146,67 @@ describe("MCP organizer-route coverage", () => {
     expect(validateFixture(name).join("\n")).toContain(expectedError);
   });
 
+  it.each([
+    "Not currently exposed.",
+    "TODO: decide later on this",
+    "N/A - not yet exposed here",
+  ])("rejects placeholder-intent exemption %s", (reason) => {
+    const raw = JSON.stringify({ admin: { exempt: reason } });
+    expect(validateMcpCoverage(raw, ["admin"], BY_NAME, noRequiredAreas)).toContain(
+      "admin: exempt reason must not be a placeholder",
+    );
+  });
+
+  it("accepts a specific durable exemption explanation", () => {
+    const raw = JSON.stringify({
+      admin: {
+        exempt: "This page only displays local diagnostic metadata for human troubleshooting.",
+      },
+    });
+    expect(validateMcpCoverage(raw, ["admin"], BY_NAME, noRequiredAreas)).toEqual([]);
+  });
+
+  it("rejects unsorted manifest route keys", () => {
+    const raw = '{"venues":{"gap":190},"admin":{"gap":190}}';
+    expect(validateMcpCoverage(raw, ["admin", "venues"], BY_NAME, noRequiredAreas)).toContain(
+      "manifest route keys must be sorted",
+    );
+  });
+
+  it("rejects a non-object manifest top level", () => {
+    expect(validateMcpCoverage("[]", ["admin"], BY_NAME, noRequiredAreas)).toEqual([
+      "manifest must be one top-level JSON object",
+    ]);
+  });
+
+  it("rejects a non-object route value", () => {
+    expect(
+      validateMcpCoverage('{"admin":null}', ["admin"], BY_NAME, noRequiredAreas),
+    ).toContain("admin: coverage value must be an object");
+  });
+
+  it("rejects a non-string exemption", () => {
+    expect(
+      validateMcpCoverage(
+        '{"admin":{"exempt":190}}',
+        ["admin"],
+        BY_NAME,
+        noRequiredAreas,
+      ),
+    ).toContain("admin: exempt must be a string");
+  });
+
+  it("rejects duplicate routes returned by traversal", () => {
+    expect(
+      validateMcpCoverage(
+        '{"admin":{"gap":190}}',
+        ["admin", "admin"],
+        BY_NAME,
+        noRequiredAreas,
+      ),
+    ).toContain("route traversal returned duplicate organizer routes");
+  });
+
   it("rejects non-string and empty tool names", () => {
     expect(validateFixture("tools-non-string.json").join("\n")).toContain(
       "every tool name must be a non-empty string",
@@ -115,5 +230,24 @@ describe("MCP organizer-route coverage", () => {
         noRequiredAreas,
       ),
     ).toContain("admin: unknown BY_NAME tool: crm_search_contacts");
+  });
+
+  it.each(["manage_api_keys", "set_user_role"])(
+    "rejects denylisted tool %s even when it is present in BY_NAME",
+    (toolName) => {
+      const registryWithDeniedTool = {
+        has: (name: string) => name === toolName || BY_NAME.has(name),
+      };
+      const raw = JSON.stringify({ admin: { tools: [toolName] } });
+
+      expect(
+        validateMcpCoverage(raw, ["admin"], registryWithDeniedTool, noRequiredAreas),
+      ).toContain(`admin: BY_NAME tool is not exposed by MCP policy: ${toolName}`);
+    },
+  );
+
+  it("accepts an exposed fragment tool that is present in BY_NAME", () => {
+    expect(MCP_CRM_TOOLS.some((tool) => tool.name === "crm_search_contacts")).toBe(true);
+    expect(validateFixture("fragment-only-tool.json")).toEqual([]);
   });
 });

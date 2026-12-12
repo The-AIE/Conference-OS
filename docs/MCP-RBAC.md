@@ -438,11 +438,15 @@ client go through Clerk + `mcpAdmin`.
 
 [`docs/mcp-coverage.json`](mcp-coverage.json) is the organizer-route coverage
 manifest. A PR that adds, removes, moves, or renames a directory containing an
-organizer `page.tsx`—including a change introduced by merging current
-`main`—must update the final manifest in the same PR. Each route must name a
-registered tool, a permanent exemption, or an open-issue gap. A PR that removes
-or renames a referenced tool must update the manifest too. `BY_NAME` in
-`src/lib/mcp-tools/registry.ts` is the authoritative source for tool names.
+organizer page file—`page.js`, `page.jsx`, `page.ts`, or `page.tsx` under the
+repository's default Next.js `pageExtensions`—including a change introduced by
+merging current `main`, must update the final manifest in the same PR. Private
+folders are not routes; route groups and parallel slots do not add URL segments.
+Each route must name a registered, non-denylisted MCP tool, a permanent
+exemption, or an open-issue gap. A PR that removes, renames, or deny-lists a
+referenced tool must update the manifest too. `BY_NAME` in
+`src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
+`MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
 
 ## Organizer skills library
 
