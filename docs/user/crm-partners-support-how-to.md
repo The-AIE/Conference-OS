@@ -79,6 +79,15 @@ lawful basis. An imported contact is not marketing consent.
    collision screen and return later.
 6. Confirm the resulting CRM subject and timeline.
 
+Review freshness tokens are opaque digests; they do not contain the internal event ID or a
+second copy of the review details. After the format update, refresh any already-open collision
+review screen before deciding. Old fingerprints fail closed and cannot authorize a
+write. Changes to tags or role hints, including reordering or adding/removing duplicates,
+make a loaded review stale. Changes to any reviewed or acceptance-consumed snapshot field
+require a refresh and retry, including changes during the server's read-to-write interval.
+The existing event pages list collisions across the organization, including eventless,
+other-event, and deleted-event rows.
+
 Collision decisions affect future relationship composition. Do not accept a
 collision merely to remove it from the queue.
 

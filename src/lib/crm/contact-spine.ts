@@ -9,7 +9,7 @@ import type { CrmSubjectKind, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import {
-  crmCollisionSnapshotFingerprint,
+  buildCrmCollisionSnapshot,
   crmCollisionSourceFingerprint,
   crmNameCollision,
   normalizeCrmEmail,
@@ -563,82 +563,6 @@ export async function linkGroupOrderRegistrationsToCrmSafe(input: {
 /** Statuses from which any of accept/reject/skip may still transition. */
 const CRM_COLLISION_RESOLVABLE_STATUSES = ["open", "skipped"] as const;
 
-type CollisionSnapshotRow = {
-  id: string;
-  incomingEmail: string;
-  incomingFirstName: string | null;
-  incomingLastName: string | null;
-  incomingCompanyName: string | null;
-  incomingJobTitle: string | null;
-  /**
-   * Include incomingPhone in the atomic claim predicate because acceptance uses it to build the
-   * contact update afterward.
-   */
-  incomingPhone: string | null;
-  /**
-   * Compare incomingEventId in the claim because imports may refresh it outside sourceFingerprint.
-   * Acceptance uses it for link scope and partner subject derivation.
-   */
-  incomingEventId: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName: string | null;
-  existingLastName: string | null;
-  source: string;
-  sourceLabel: string | null;
-};
-
-/**
- * Require the client's snapshot fingerprint to prove the fresh server read still matches the
- * content the administrator reviewed. Combine that check with the unconditional field-level
- * compare-and-set to protect both the client-to-server and server-read-to-write intervals.
- */
-function checkSnapshotFreshness(
-  row: CollisionSnapshotRow,
-  expectedSnapshotFingerprint: string,
-): { ok: true } | { ok: false; error: string } {
-  if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-    return {
-      ok: false,
-      error: "Missing snapshot fingerprint — refresh and try again.",
-    };
-  }
-  if (crmCollisionSnapshotFingerprint(row) !== expectedSnapshotFingerprint) {
-    return {
-      ok: false,
-      error:
-        "This collision's details changed since you loaded it — refresh and try again.",
-    };
-  }
-  return { ok: true };
-}
-
-/**
- * Compare every reviewable field in the same atomic UPDATE that claims the decision before any
- * contact or link side effect. Concurrent decisions or refreshed import payloads then produce zero
- * affected rows instead of resolving stale content, independently of the caller's fingerprint
- * check.
- */
-function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactCollisionWhereInput {
-  return {
-    id: row.id,
-    status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
-    incomingEmail: row.incomingEmail,
-    incomingFirstName: row.incomingFirstName,
-    incomingLastName: row.incomingLastName,
-    incomingCompanyName: row.incomingCompanyName,
-    incomingJobTitle: row.incomingJobTitle,
-    incomingPhone: row.incomingPhone,
-    incomingEventId: row.incomingEventId,
-    incomingTags: { equals: row.incomingTags },
-    incomingRoleHints: { equals: row.incomingRoleHints },
-    existingFirstName: row.existingFirstName,
-    existingLastName: row.existingLastName,
-    source: row.source,
-    sourceLabel: row.sourceLabel,
-  };
-}
-
 const CRM_COLLISION_RACE_ERROR =
   "Collision was resolved or changed by someone else just now — refresh and try again.";
 
@@ -651,29 +575,46 @@ class CrmCollisionAbort extends Error {
   }
 }
 
-export async function acceptCrmContactCollision(input: {
+type CollisionDecisionInput = {
   collisionId: string;
   resolvedByUserId: string;
   /**
-   * Require the reviewed snapshot fingerprint; checkSnapshotFreshness rejects missing or stale
+   * Require the reviewed snapshot fingerprint; the shared loader rejects missing or stale
    * values.
    */
   expectedSnapshotFingerprint: string;
-}): Promise<
+};
+
+/** Called only after the action's existing authorization, before any decision write. */
+async function loadResolvableCollision(input: CollisionDecisionInput) {
+  const row = await prisma.crmContactCollision.findUnique({ where: { id: input.collisionId } });
+  if (!row) return { ok: false as const, error: "Collision not found" };
+  // Skip remains a deferral, as on main; accepted/rejected are terminal.
+  if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
+    return { ok: false as const, error: `Collision is already ${row.status}` };
+  }
+  if (!input.expectedSnapshotFingerprint || !input.expectedSnapshotFingerprint.trim()) {
+    return { ok: false as const, error: "Missing snapshot fingerprint — refresh and try again." };
+  }
+  const snapshot = buildCrmCollisionSnapshot(row);
+  if (snapshot.fingerprint !== input.expectedSnapshotFingerprint) {
+    return { ok: false as const, error: "This collision's details changed since you loaded it — refresh and try again." };
+  }
+  const where: Prisma.CrmContactCollisionWhereInput = {
+    id: row.id,
+    status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
+    ...snapshot.where,
+  };
+  return { ok: true as const, row, where };
+}
+
+export async function acceptCrmContactCollision(input: CollisionDecisionInput): Promise<
   | { ok: true; contactId: string; linkStatus: "created" | "existing" }
   | { ok: false; error: string }
 > {
-  const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId },
-  });
-  if (!row) return { ok: false, error: "Collision not found" };
-  // Keep skipped collisions eligible for later acceptance because skip records a deferral. Only
-  // accepted and rejected decisions are terminal.
-  if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
-    return { ok: false, error: `Collision is already ${row.status}` };
-  }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
-  if (!freshness.ok) return freshness;
+  const loaded = await loadResolvableCollision(input);
+  if (!loaded.ok) return loaded;
+  const { row, where } = loaded;
 
   const incomingKey = resolveSubjectKindKey({
     subjectKindKey: row.incomingSubjectKindKey,
@@ -688,7 +629,7 @@ export async function acceptCrmContactCollision(input: {
     // all three so accepted status cannot remain without its completed link.
     const result = await prisma.$transaction(async (tx) => {
       const claimed = await tx.crmContactCollision.updateMany({
-        where: resolvableClaimWhere(row),
+        where,
         data: {
           status: "accepted",
           resolvedByUserId: input.resolvedByUserId,
@@ -753,25 +694,13 @@ export async function acceptCrmContactCollision(input: {
   }
 }
 
-export async function rejectCrmContactCollision(input: {
-  collisionId: string;
-  resolvedByUserId: string;
-  expectedSnapshotFingerprint: string;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
-  const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId },
-  });
-  if (!row) return { ok: false, error: "Collision not found" };
-  // Keep skipped collisions eligible for later rejection because skip records a deferral. Only
-  // accepted and rejected decisions are terminal.
-  if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
-    return { ok: false, error: `Collision is already ${row.status}` };
-  }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
-  if (!freshness.ok) return freshness;
+export async function rejectCrmContactCollision(input: CollisionDecisionInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const loaded = await loadResolvableCollision(input);
+  if (!loaded.ok) return loaded;
+  const { where } = loaded;
 
   const claimed = await prisma.crmContactCollision.updateMany({
-    where: resolvableClaimWhere(row),
+    where,
     data: {
       status: "rejected",
       resolvedByUserId: input.resolvedByUserId,
@@ -786,26 +715,16 @@ export async function rejectCrmContactCollision(input: {
 
 /**
  * Record who deferred a collision and when without merging or rejecting it, leaving repeated
- * imports able to refresh the review snapshot. Use the atomic resolvableClaimWhere predicate so
+ * imports able to refresh the review snapshot. Use the same atomic snapshot predicate so
  * skip cannot overwrite changed status or payload.
  */
-export async function skipCrmContactCollision(input: {
-  collisionId: string;
-  resolvedByUserId: string;
-  expectedSnapshotFingerprint: string;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
-  const row = await prisma.crmContactCollision.findUnique({
-    where: { id: input.collisionId },
-  });
-  if (!row) return { ok: false, error: "Collision not found" };
-  if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
-    return { ok: false, error: `Collision is already ${row.status}` };
-  }
-  const freshness = checkSnapshotFreshness(row, input.expectedSnapshotFingerprint);
-  if (!freshness.ok) return freshness;
+export async function skipCrmContactCollision(input: CollisionDecisionInput): Promise<{ ok: true } | { ok: false; error: string }> {
+  const loaded = await loadResolvableCollision(input);
+  if (!loaded.ok) return loaded;
+  const { where } = loaded;
 
   const claimed = await prisma.crmContactCollision.updateMany({
-    where: resolvableClaimWhere(row),
+    where,
     data: {
       status: "skipped",
       resolvedByUserId: input.resolvedByUserId,
