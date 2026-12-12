@@ -5,6 +5,7 @@
 
 import { resolvePreferredTrack } from "./track-write-service";
 import { prisma } from "@/lib/db";
+import { parseCfpCoPresenters, type CfpCoPresenterData } from "@/lib/cfp-validation";
 import type { Prisma, SessionType } from '@prisma/client';
 import { withSerializableRetry, isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import {
@@ -102,6 +103,7 @@ async function placementContext(
         startTime: true,
         endTime: true,
         speakerName: true,
+        speakers: { select: { name: true } },
         sessionType: true,
         capacityOverride: true,
       },
@@ -200,6 +202,7 @@ export async function assertSessionRoomPlacement(input: {
         startTime: true,
         endTime: true,
         speakerName: true,
+        speakers: { select: { name: true } },
         sessionType: true,
         capacityOverride: true,
       },
@@ -241,7 +244,7 @@ export async function moveScheduledSession(
   return runSerializable(async (tx) => {
     const current = await tx.session.findFirst({
       where: { id: input.sessionId, eventId: input.eventId },
-      include: scheduledSessionInclude,
+      include: { ...scheduledSessionInclude, speakers: { select: { name: true } } },
     });
     if (!current) {
       throw new ScheduleMutationError('NOT_FOUND', 'Session not found.');
@@ -280,6 +283,7 @@ export async function moveScheduledSession(
               startTime: true,
               endTime: true,
               speakerName: true,
+              speakers: { select: { name: true } },
               sessionType: true,
               capacityOverride: true,
             },
@@ -417,6 +421,7 @@ export async function scheduleAcceptedTalk(
     const durationMinutes = durationForTalkFormat(submission.talkFormat);
     const endTime = new Date(input.startTime.getTime() + durationMinutes * 60_000);
     const speakerName = `${submission.firstName} ${submission.lastName}`.trim();
+    const proposedCoPresenters = parseCfpCoPresenters(submission.coPresentersJson);
     const sessionType = sessionTypeForTalkFormat(submission.talkFormat);
     const { room, sessions } = await placementContext(
       tx,
@@ -431,6 +436,7 @@ export async function scheduleAcceptedTalk(
         startTime: input.startTime,
         endTime,
         speakerName,
+        speakers: proposedCoPresenters,
         sessionType,
         capacityOverride: null,
       },
@@ -450,7 +456,14 @@ export async function scheduleAcceptedTalk(
       : null;
     let speakerPhoto: string | null;
     let speakerLinkedin: string | null;
+    let coPresenters: Array<Omit<CfpCoPresenterData, 'linkedinUrl'> & { linkedinUrl: string | null }>;
     try {
+      coPresenters = proposedCoPresenters.map((person) => ({
+        ...person,
+        linkedinUrl: normalizeOptionalHttpUrl(person.linkedinUrl, {
+          label: 'Co-presenter LinkedIn URL',
+        }),
+      }));
       speakerPhoto = normalizeOptionalHttpUrl(submission.photoUrl, {
         label: 'Speaker photo URL',
         kind: 'image',
@@ -485,6 +498,34 @@ export async function scheduleAcceptedTalk(
         isPublished: false,
       },
     });
+    // #723: a co-presented proposal schedules with its whole lineup. The
+    // submitter's row goes first so public pages keep them as the primary
+    // speaker; a solo proposal writes no rows, as before.
+    if (coPresenters.length > 0) {
+      await tx.sessionSpeaker.createMany({
+        data: [
+          {
+            sessionId: created.id,
+            name: speakerName,
+            title: submission.jobTitle,
+            company: submission.organization,
+            imageUrl: speakerPhoto,
+            linkedinUrl: speakerLinkedin,
+            bio: submission.bio,
+            displayOrder: 0,
+          },
+          ...coPresenters.map((person, index) => ({
+            sessionId: created.id,
+            name: person.name,
+            title: person.jobTitle ?? null,
+            company: person.organization ?? null,
+            linkedinUrl: person.linkedinUrl,
+            displayOrder: index + 1,
+          })),
+        ],
+      });
+    }
+
     const claimed = await tx.cfpSubmission.updateMany({
       where: {
         id: submission.id,
@@ -510,6 +551,7 @@ export async function scheduleAcceptedTalk(
         entityId: created.id,
         diff: {
           cfpSubmissionId: submission.id,
+          coPresenterCount: coPresenters.length,
           roomId: input.roomId,
           startTime: input.startTime.toISOString(),
           endTime: endTime.toISOString(),

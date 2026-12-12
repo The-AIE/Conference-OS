@@ -9,11 +9,7 @@ import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle, ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  createCfpRequestId,
-  cfpSubmissionSchema,
-  type CfpSubmissionFormInput,
-} from '@/lib/cfp-validation';
+import { createCfpRequestId, cfpSubmissionSchema, type CfpSubmissionFormInput } from '@/lib/cfp-validation';
 import {
   CFP_STEP_FIELDS,
   firstStepWithErrors,
@@ -24,6 +20,7 @@ import {
 import { extractUploadRejectionMessage } from '@/lib/project-collab-core';
 import { UploadButton } from '@/lib/uploadthing';
 import { submitCfpProposal } from './actions';
+import { CfpCoPresentersField } from './cfp-co-presenters-field';
 
 /** Preview only https URLs. A typed `javascript:` or `data:` value must not become an img src. */
 function httpsPhotoPreview(value: unknown): string | null {
@@ -721,6 +718,8 @@ export default function CfpForm({
                   <FieldError errors={errors} name="trackPreference" />
                 </div>
               )}
+
+              <CfpCoPresentersField control={control} register={register} errors={errors} />
 
               <div>
                 <label htmlFor="cfp-speaker-notes" className="block text-sm font-medium text-gray-700 mb-1">
