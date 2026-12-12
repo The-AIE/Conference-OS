@@ -134,6 +134,10 @@ registration under their email.
 
 ## Use the schedule
 
+Session reservation attempts are limited to ten per minute per IP address.
+If you see “Too many requests. Try again in a minute.”, wait a minute before
+retrying. This message also appears when the rate limiter is unavailable.
+
 After publication, `/events/<event-slug>/schedule` lists public sessions. Use
 the track filters and grid/table controls when available. Session detail pages
 show the time, room, speakers, and description released by the organizer.
