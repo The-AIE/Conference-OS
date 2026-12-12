@@ -102,10 +102,6 @@ saves the whole list. Hiding every item keeps the menu empty; deleting every
 saved row restores the defaults. Event identity, search, Help, account controls,
 and the separately managed registration action are outside this link list.
 
-The current ticket action uses its resolved destination. Standalone event desktop
-menus keep the pricing tooltip on top-level native registration links, even when
-renamed. Other links do not gain the tooltip just from their label.
-
 ## Build and publish the program
 
 - Configure the CFP before sending speakers to `/events/<event-slug>/cfp`.

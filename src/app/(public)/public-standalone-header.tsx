@@ -5,16 +5,14 @@
  */
 
 import Link from 'next/link';
-import { Menu, X } from 'lucide-react';
 import { ConditionalUserButton } from '@/components/clerk-provider-wrapper';
 import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
-import type { NavEntry } from '@/lib/public-event-nav';
+import { isNavItemActive, type NavEntry } from '@/lib/public-event-nav';
 import type { VisualTemplateId } from '@/lib/visual-templates';
-import type { PublicBrandPayload } from '@/lib/public-brand';
 import type { EventBarCta } from '@/lib/public-header-nav';
 import type { usePublicMobileMenu } from './use-public-mobile-menu';
-import { DesktopNavEntries, MobileNavEntries, PublicHeaderCta } from './public-layout-navigation';
+import { DesktopNavEntries, MobileNavEntries, PublicHeaderCta, PublicMenuButton } from './public-layout-navigation';
 import { mobileMenuScrollClass, publicNavigationStyles } from './public-navigation-styles';
 
 interface PublicStandaloneHeaderProps {
@@ -24,10 +22,8 @@ interface PublicStandaloneHeaderProps {
   brandLogoUrl: string | null;
   brandName: string;
   logoLabel: string;
-  currentBrand: PublicBrandPayload | null;
   items: readonly NavEntry[];
   cta: EventBarCta | null;
-  ctaCurrent: 'page' | undefined;
   mobileMenu: ReturnType<typeof usePublicMobileMenu>;
 }
 
@@ -38,20 +34,19 @@ export function PublicStandaloneHeader({
   brandLogoUrl,
   brandName,
   logoLabel,
-  currentBrand,
   items,
   cta,
-  ctaCurrent,
   mobileMenu,
 }: PublicStandaloneHeaderProps) {
   const {
-    sidebarOpen, menuButtonRef, setMobileMenu, menuResetKey,
-    toggleMenu, closeMenu, onMenuKeyDown,
+    sidebarOpen, setMobileMenu, menuResetKey, closeMenu, onMenuKeyDown,
   } = mobileMenu;
   const {
     isBroadside, navLinkClass, mobileNavLinkClass,
     registerCtaClass, mobileRegisterCtaClass,
   } = publicNavigationStyles(visualTemplate);
+  const ctaCurrent = eventSlug && cta && !cta.external &&
+    isNavItemActive(pathname, { href: `/events/${eventSlug}/register` }) ? 'page' : undefined;
   const MobilePanel = eventSlug ? 'nav' : 'div';
   const mobileEntries = (
     <>
@@ -97,7 +92,7 @@ export function PublicStandaloneHeader({
                 />
                 {eventSlug && <span className="min-w-0 truncate text-sm font-medium">{brandName}</span>}
                 </>
-              ) : currentBrand && brandName ? (
+              ) : brandName ? (
                 <span
                   className={`flex h-14 max-w-[35vw] items-center truncate text-base font-medium sm:max-w-[15rem] ${
                     isBroadside ? 'text-stone-900' : 'text-white'
@@ -143,24 +138,12 @@ export function PublicStandaloneHeader({
                     : 'text-gray-200 hover:bg-white/10 hover:text-white'
                 }`}
               />
-              <button
-                ref={menuButtonRef}
-                type="button"
-                onClick={toggleMenu}
-                onKeyDown={onMenuKeyDown}
-                className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md md:hidden ${
-                  isBroadside
-                    ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
-                    : 'text-gray-300 hover:bg-white/10 hover:text-white'
-                }`}
-                aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                aria-expanded={sidebarOpen}
-                aria-controls={
-                  eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'
-                }
-              >
-                {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-              </button>
+              <PublicMenuButton
+                menu={mobileMenu}
+                controls={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}
+                isBroadside={isBroadside}
+                className="md:hidden"
+              />
             </div>
           </div>
           {eventSlug ? (
@@ -170,7 +153,7 @@ export function PublicStandaloneHeader({
                 isBroadside ? 'border-stone-200/80' : 'border-white/10'
               }`}
             >
-              <DesktopNavEntries entries={items} pathname={pathname} template={visualTemplate} nativeRegistrationHref={cta && !cta.external ? cta.href : undefined} />
+              <DesktopNavEntries entries={items} pathname={pathname} template={visualTemplate} titleFor={(entry) => entry.label === 'Tickets' ? 'View ticket pricing and tiers' : undefined} />
             </nav>
           ) : null}
           <MobilePanel

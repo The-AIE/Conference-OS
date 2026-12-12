@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ComponentProps } from 'react';
 import Link from 'next/link';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Menu, X } from 'lucide-react';
 import { isNavGroup, isNavItemActive, isNavGroupActive, type NavEntry, type NavGroup, type NavLink } from '@/lib/public-event-nav';
 import { parentBarLinkClass, parentBarPanelLinkClass, parentBarPanelClass, publicNavigationStyles, linkTone } from './public-navigation-styles';
 import type { EventBarCta } from '@/lib/public-header-nav';
 import type { VisualTemplateId } from '@/lib/visual-templates';
+import type { usePublicMobileMenu } from './use-public-mobile-menu';
 
 // Transforms, filters and backdrop-filter contain fixed descendants; subtract their viewport offset.
 function fixedContainingBlock(el: HTMLElement | null): HTMLElement | null {
@@ -47,10 +48,7 @@ export function NavDropdown({
   const isBroadside = template === 'broadside' && !isParent;
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const open = openedAt === pathname;
-  // Forget the opening route when navigation dismisses the panel, including Back/Forward.
-  if (openedAt !== null && openedAt !== pathname) setOpenedAt(null);
   const close = () => setOpenedAt(null);
-
   // Horizontal overflow also clips vertically: use fixed, not absolute, panels inside the nav.
   // Keep them in the DOM subtree so outside-click and focus dismissal still work.
   const containerRef = useRef<HTMLDivElement>(null);
@@ -58,7 +56,6 @@ export function NavDropdown({
   const panelRef = useRef<HTMLDivElement>(null);
   const active = isNavGroupActive(pathname, group);
   const panelId = `${idPrefix}-${group.label.toLowerCase().replace(/\W+/g, '-')}`;
-
   const measure = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
     const panel = panelRef.current;
@@ -71,15 +68,12 @@ export function NavDropdown({
     panel.style.left = `${left - (block?.left ?? 0)}px`;
     panel.style.top = `${rect.bottom + 4 - (block?.top ?? 0)}px`;
   };
-
   // Measure after opening: a hidden panel has no width for viewport clamping.
   useLayoutEffect(() => {
     if (open) measure();
   }, [open]);
-
   useEffect(() => {
     if (!open) return;
-
     const onPointerDown = (event: PointerEvent) => {
       if (!containerRef.current?.contains(event.target as Node)) close();
     };
@@ -91,10 +85,8 @@ export function NavDropdown({
       close();
       buttonRef.current?.focus();
     };
-
     // The parent bar is not sticky; window scroll moves its trigger as well as strip scroll/resize.
     const onReflow = () => measure();
-
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('keydown', onKeyDown);
@@ -111,7 +103,6 @@ export function NavDropdown({
       strip?.removeEventListener('scroll', onReflow);
     };
   }, [open]);
-
   return (
     <div ref={containerRef} className="relative shrink-0">
       <button
@@ -164,92 +155,20 @@ export function NavDropdown({
   );
 }
 
-export function NavAnchor({
-  href,
-  external,
-  className,
-  children,
-  onClick,
-  'aria-label': ariaLabel,
-  'aria-current': ariaCurrent,
-  title,
-}: {
+export function NavAnchor({ external, ...props }: {
   href: string;
   external?: boolean;
-  className?: string;
-  children: ReactNode;
-  onClick?: () => void;
-  'aria-label'?: string;
-  'aria-current'?: 'page' | undefined;
-  title?: string;
-}) {
+} & Pick<ComponentProps<'a'>,
+  'className' | 'children' | 'onClick' | 'aria-label' | 'aria-current' | 'title'
+>) {
   const Anchor = external ? 'a' : Link;
   return (
     <Anchor
-      href={href}
+      {...props}
       target={external ? '_blank' : undefined}
       rel={external ? 'noopener noreferrer' : undefined}
-      className={className}
-      onClick={onClick}
-      aria-label={ariaLabel}
-      aria-current={external ? undefined : ariaCurrent}
-      title={title}
-    >
-      {children}
-    </Anchor>
-  );
-}
-
-// SSR renders the links hidden until expanded, keeping collapsed children out of tab order and speech.
-function MobileNavGroup({
-  group,
-  id,
-  open,
-  active,
-  triggerClassName,
-  onToggle,
-  children,
-}: {
-  group: NavGroup;
-  id: string;
-  open: boolean;
-  active: boolean;
-  triggerClassName: string;
-  onToggle: (open: boolean) => void;
-  children: ReactNode;
-}) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const buttonId = `${id}-button`;
-  return (
-    <div
-      onKeyDown={(event) => {
-        // Escape collapses this group before bubbling to the outer menu.
-        if (event.key !== 'Escape' || !open) return;
-        event.stopPropagation();
-        onToggle(false);
-        buttonRef.current?.focus();
-      }}
-    >
-      <button
-        ref={buttonRef}
-        id={buttonId}
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        aria-current={active ? 'true' : undefined}
-        onClick={() => onToggle(!open)}
-        className={`${triggerClassName} w-full justify-between gap-2 text-left`}
-      >
-        <span className="min-w-0">{group.label}</span>
-        <ChevronDown
-          aria-hidden="true"
-          className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-      <div id={id} role="group" aria-labelledby={buttonId} hidden={!open} className="space-y-1 pt-1 pl-4">
-        {children}
-      </div>
-    </div>
+      aria-current={external ? undefined : props['aria-current']}
+    />
   );
 }
 
@@ -268,7 +187,6 @@ export function MobileNavEntries({
   onNavigate: () => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
-
   const renderLink = (link: NavLink) => {
     const active = !link.external && isNavItemActive(pathname, link);
     return (
@@ -284,25 +202,44 @@ export function MobileNavEntries({
       </NavAnchor>
     );
   };
-
   return (
     <>
       {entries.map((entry, index) => {
         if (!isNavGroup(entry)) return renderLink(entry);
         const id = `${idPrefix}-${index}-${entry.label.toLowerCase().replace(/\W+/g, '-')}`;
         const active = isNavGroupActive(pathname, entry);
+        const open = openId === id;
+        const buttonId = `${id}-button`;
         return (
-          <MobileNavGroup
+          <div
             key={`${index}:${entry.label}`}
-            group={entry}
-            id={id}
-            open={openId === id}
-            active={active}
-            triggerClassName={linkClassName(active)}
-            onToggle={(open) => setOpenId(open ? id : null)}
+            onKeyDown={(event) => {
+              // Collapse this group before Escape reaches the outer menu.
+              if (event.key !== 'Escape' || !open) return;
+              event.stopPropagation();
+              setOpenId(null);
+              event.currentTarget.querySelector('button')?.focus();
+            }}
           >
-            {entry.children.map(renderLink)}
-          </MobileNavGroup>
+            <button
+              id={buttonId}
+              type="button"
+              aria-expanded={open}
+              aria-controls={id}
+              aria-current={active ? 'true' : undefined}
+              onClick={() => setOpenId(open ? null : id)}
+              className={`${linkClassName(active)} w-full justify-between gap-2 text-left`}
+            >
+              <span className="min-w-0">{entry.label}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+              />
+            </button>
+            <div id={id} role="group" aria-labelledby={buttonId} hidden={!open} className="space-y-1 pt-1 pl-4">
+              {entry.children.map(renderLink)}
+            </div>
+          </div>
         );
       })}
     </>
@@ -315,12 +252,12 @@ export function DesktopNavEntries({
   template,
   idPrefix = 'nav-group',
   tone = 'default',
-  nativeRegistrationHref,
+  titleFor,
 }: {
   entries: readonly NavEntry[];
   pathname: string;
   template: VisualTemplateId;
-  nativeRegistrationHref?: string;
+  titleFor?: (entry: NavLink) => string | undefined;
   idPrefix?: string;
   tone?: 'default' | 'parent';
 }) {
@@ -337,7 +274,7 @@ export function DesktopNavEntries({
         external={entry.external}
         aria-current={active ? 'page' : undefined}
         className={tone === 'parent' ? parentBarLinkClass(active) : navLinkClass(active)}
-        title={!entry.external && entry.href === nativeRegistrationHref ? 'View ticket pricing and tiers' : undefined}
+        title={titleFor?.(entry)}
       >
         {entry.label}
       </NavAnchor>
@@ -345,7 +282,6 @@ export function DesktopNavEntries({
   });
 }
 
-/** Render the resolved action consistently in every header and mobile panel. */
 export function PublicHeaderCta({ cta, current, ...props }: {
   cta: EventBarCta | null;
   current: 'page' | undefined;
@@ -363,4 +299,31 @@ export function PublicHeaderCta({ cta, current, ...props }: {
       {cta.label}
     </NavAnchor>
   ) : null;
+}
+
+export function PublicMenuButton({ menu, controls, isBroadside, className }: {
+  menu: ReturnType<typeof usePublicMobileMenu>;
+  controls: string;
+  isBroadside: boolean;
+  className: string;
+}) {
+  const { menuButtonRef, toggleMenu, onMenuKeyDown, sidebarOpen } = menu;
+  return (
+    <button
+      ref={menuButtonRef}
+      type="button"
+      onClick={toggleMenu}
+      onKeyDown={onMenuKeyDown}
+      className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md ${className} ${
+        isBroadside
+          ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
+          : 'text-gray-300 hover:bg-white/10 hover:text-white'
+      }`}
+      aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+      aria-expanded={sidebarOpen}
+      aria-controls={controls}
+    >
+      {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+    </button>
+  );
 }

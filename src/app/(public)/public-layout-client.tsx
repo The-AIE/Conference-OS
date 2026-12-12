@@ -14,12 +14,13 @@ import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { SearchToggle } from '@/components/search-toggle';
 import { ParentSiteBrandShell } from '@/components/parent-site-brand-bar';
+import { ParentSiteBar } from '@/components/parent-site-header';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { parentSiteChrome } from '@/lib/parent-site-chrome';
 import { fontFaceCss, neutralSiteChrome, siteChromeFontStyle, type SiteChromeConfig } from '@/lib/site-chrome-config';
 import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
 import type { SiteAnnouncementView } from '@/lib/site-announcement';
-import { Menu, X, Mail, BellPlus } from 'lucide-react';
+import { Mail, BellPlus } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
@@ -47,9 +48,19 @@ import {
   type VisualTemplateId,
 } from '@/lib/visual-templates';
 
-import { NavAnchor, DesktopNavEntries, MobileNavEntries, PublicHeaderCta } from './public-layout-navigation';
-import { mobileMenuScrollClass, publicNavigationStyles, parentBarLinkClass, parentBarFocusClass } from './public-navigation-styles';
-import { ParentSiteBar } from '@/components/parent-site-header';
+import {
+  NavAnchor,
+  DesktopNavEntries,
+  MobileNavEntries,
+  PublicHeaderCta,
+  PublicMenuButton,
+} from './public-layout-navigation';
+import {
+  mobileMenuScrollClass,
+  publicNavigationStyles,
+  parentBarLinkClass,
+  parentBarFocusClass,
+} from './public-navigation-styles';
 import { usePublicMobileMenu } from './use-public-mobile-menu';
 import { PublicStandaloneHeader } from './public-standalone-header';
 
@@ -247,7 +258,15 @@ export default function PublicLayoutClient({
         directoryLink={installChrome.header.directoryLink}
         linkClassName={parentBarLinkClass}
         focusClassName={parentBarFocusClass}
-        desktopEntries={<DesktopNavEntries entries={parentTextEntries} pathname={pathname} template={visualTemplate} idPrefix="parent-nav-group" tone="parent" />}
+        desktopEntries={
+          <DesktopNavEntries
+            entries={parentTextEntries}
+            pathname={pathname}
+            template={visualTemplate}
+            idPrefix="parent-nav-group"
+            tone="parent"
+          />
+        }
         utilities={
           <div className="public-parent-utilities ml-auto flex shrink-0 items-center gap-1 sm:gap-2 xl:ml-2" data-testid="parent-site-utilities">
             {parentIconEntries.map((entry) => {
@@ -335,22 +354,12 @@ export default function PublicLayoutClient({
               </div>
             </nav>
             <PublicHeaderCta cta={barCta} current={barCtaCurrent} className={`${barCtaClass} hidden sm:inline-flex`} />
-            <button
-              ref={menuButtonRef}
-              type="button"
-              onClick={toggleMenu}
-              onKeyDown={onMenuKeyDown}
-              className={`vt-nav-menu-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md xl:hidden ${
-                isBroadside
-                  ? 'text-stone-700 hover:bg-stone-900/5 hover:text-stone-900'
-                  : 'text-gray-300 hover:bg-white/10 hover:text-white'
-              }`}
-              aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={sidebarOpen}
-              aria-controls={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}
-            >
-              {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-            </button>
+            <PublicMenuButton
+              menu={mobileMenu}
+              controls={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}
+              isBroadside={isBroadside}
+              className="xl:hidden"
+            />
           </div>
 
           {/* Phone/tablet: one menu, two labelled sections in the same order as the bars.
@@ -444,7 +453,13 @@ export default function PublicLayoutClient({
         <ConditionalUserButton signInClassName="inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap" />
       }
       helpSlot={<ContextualHelpPanel headerTone="light" iconOnly />}
-      desktopCta={!eventSlug && homepageCampaignCta ? <PublicHeaderCta cta={barCta} current={barCtaCurrent} className={`${barCtaClass} shrink-0`} /> : null}
+      desktopCta={!eventSlug && homepageCampaignCta ? (
+        <PublicHeaderCta
+          cta={barCta}
+          current={barCtaCurrent}
+          className={`${barCtaClass} shrink-0`}
+        />
+      ) : null}
       eventBar={eventSlug ? (
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 sm:gap-x-4">
@@ -490,8 +505,14 @@ export default function PublicLayoutClient({
           />
         </nav>
       ) : null}
-      eventCta={<PublicHeaderCta cta={barCta} current={barCtaCurrent} onClick={closeMenu}
-        className="flex min-h-11 w-full items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold" />}
+      eventCta={
+        <PublicHeaderCta
+          cta={barCta}
+          current={undefined}
+          onClick={closeMenu}
+          className="flex min-h-11 w-full items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold"
+        />
+      }
     />
   ) : null;
 
@@ -531,10 +552,8 @@ export default function PublicLayoutClient({
           brandLogoUrl={brandLogoUrl}
           brandName={brandName}
           logoLabel={logoLabel}
-          currentBrand={currentBrand}
           items={items}
           cta={barCta}
-          ctaCurrent={barCtaCurrent}
           mobileMenu={mobileMenu}
         />
       )}

@@ -96,9 +96,6 @@ describe('public page accessible link names (#270)', () => {
     expect(layout).toContain('currentBrand?.siteNav ?? DEFAULT_SITE_HEADER_LINKS');
     expect(layout).toContain('aria-label="Primary"');
     expect(layout).toContain('aria-label="Primary mobile"');
-    for (const file of ['public-layout-client.tsx', 'public-standalone-header.tsx']) {
-      expect(source(`src/app/(public)/${file}`)).toContain("id={eventSlug ? 'event-mobile-navigation' : 'home-mobile-navigation'}");
-    }
 
   });
 

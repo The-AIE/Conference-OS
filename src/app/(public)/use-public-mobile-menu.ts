@@ -44,7 +44,6 @@ export function usePublicMobileMenu(pathname: string, eventSlug: string) {
     setSidebarOpen(false);
     menuButtonRef.current?.focus();
   };
-
   return {
     sidebarOpen,
     menuButtonRef,
