@@ -23,6 +23,7 @@ type ExploreInput = Parameters<typeof buildExploreCards>[0];
 const EMPTY: ExploreInput = {
   eventSlug: 'example-conf-2027',
   scheduleIsPublished: false,
+  hasPublicScheduleContent: false,
   featuredSpeakers: [],
   sponsorsByTier: [],
   communityPartners: [],
@@ -45,6 +46,7 @@ describe('buildExploreCards', () => {
     const cards = buildExploreCards({
       ...EMPTY,
       scheduleIsPublished: true,
+      hasPublicScheduleContent: true,
       featuredSpeakers: [speaker],
       tracks: [track('a'), track('b')],
       venue: { name: 'Example Hall', city: 'Raleigh', state: 'NC' },
@@ -65,11 +67,57 @@ describe('buildExploreCards', () => {
     expect(cards.find((card) => card.key === 'venue')?.stat).toBe('Raleigh, NC');
   });
 
+  it('hides the schedule when the published schedule has zero sessions', () => {
+    expect(
+      buildExploreCards({
+        ...EMPTY,
+        scheduleIsPublished: true,
+        hasPublicScheduleContent: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it('hides the schedule when only unpublished or out-of-window sessions exist', () => {
+    expect(
+      buildExploreCards({
+        ...EMPTY,
+        scheduleIsPublished: true,
+        hasPublicScheduleContent: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it('shows the schedule when at least one session is publicly visible', () => {
+    expect(
+      buildExploreCards({
+        ...EMPTY,
+        scheduleIsPublished: true,
+        hasPublicScheduleContent: true,
+      }).map((card) => card.key),
+    ).toEqual(['schedule']);
+  });
+
   it('hides the schedule until it is published and when the event type has no schedule page', () => {
     expect(buildExploreCards({ ...EMPTY, scheduleIsPublished: false })).toEqual([]);
     expect(
-      buildExploreCards({ ...EMPTY, scheduleIsPublished: true, showScheduleCta: false }),
+      buildExploreCards({
+        ...EMPTY,
+        scheduleIsPublished: true,
+        hasPublicScheduleContent: true,
+        showScheduleCta: false,
+      }),
     ).toEqual([]);
+  });
+
+  it('hides tracks while the schedule is draft and shows them after publication', () => {
+    expect(
+      buildExploreCards({ ...EMPTY, scheduleIsPublished: false, tracks: [track('a')] }),
+    ).toEqual([]);
+    expect(
+      buildExploreCards({ ...EMPTY, scheduleIsPublished: true, tracks: [track('a')] }).map(
+        (card) => card.key,
+      ),
+    ).toEqual(['tracks']);
   });
 
   it('sends the ticket card to an external seller in a new tab when one is configured', () => {

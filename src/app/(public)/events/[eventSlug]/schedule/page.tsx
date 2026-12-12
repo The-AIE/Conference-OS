@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
-import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
+import { filterPublicScheduleSessions } from '@/lib/schedule-editor';
 import {
   ATTENDEE_DIRECTORY_FLAG,
   isFeatureEnabled,
@@ -85,6 +85,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           speakerCompany: true,
           speakerPhoto: true,
           sessionType: true,
+          isPublished: true,
           startTime: true,
           endTime: true,
           track: {
@@ -123,13 +124,10 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
     return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} status={event.status} />;
   }
 
-  const publicSessions = event.sessions.filter((session) =>
-    isSessionWithinEventWindow(
-      session.startTime,
-      session.endTime,
-      event.startDate,
-      event.endDate
-    )
+  const publicSessions = filterPublicScheduleSessions(
+    event.sessions,
+    event.startDate,
+    event.endDate
   );
 
   const directoryEnabled = isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG);

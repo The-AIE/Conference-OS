@@ -51,6 +51,7 @@ function props(overrides: Partial<EventLandingSectionsProps> = {}): EventLanding
     venue: null,
     capacityAvailability: null,
     scheduleIsPublished: true,
+    hasPublicScheduleContent: true,
     ticketSaleOpen: false,
     cfpOpen: false,
     scholarshipOpen: false,

@@ -47,6 +47,7 @@ export function buildExploreCards(
     EventLandingSectionsProps,
     | "eventSlug"
     | "scheduleIsPublished"
+    | "hasPublicScheduleContent"
     | "showScheduleCta"
     | "featuredSpeakers"
     | "sponsorsByTier"
@@ -65,7 +66,11 @@ export function buildExploreCards(
   const base = `/events/${props.eventSlug}`;
   const cards: ExploreCard[] = [];
 
-  if (props.scheduleIsPublished && props.showScheduleCta !== false) {
+  if (
+    props.scheduleIsPublished &&
+    props.hasPublicScheduleContent &&
+    props.showScheduleCta !== false
+  ) {
     cards.push({
       key: "schedule",
       title: "Schedule",
@@ -89,7 +94,7 @@ export function buildExploreCards(
     });
   }
 
-  if (props.tracks.length > 0) {
+  if (props.scheduleIsPublished && props.tracks.length > 0) {
     cards.push({
       key: "tracks",
       title: "Tracks",

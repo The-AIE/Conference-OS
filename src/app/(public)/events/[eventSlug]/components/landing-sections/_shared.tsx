@@ -94,6 +94,8 @@ export type EventLandingSectionsProps = {
    */
   calendarExportAvailable?: boolean;
   scheduleIsPublished: boolean;
+  /** At least one published session whose full span is inside the event window. */
+  hasPublicScheduleContent: boolean;
   /**
    * Render socials in EventPublicFooter rather than the hero. Keep this optional prop for callers
    * that still supply it, but ignore its value here.
