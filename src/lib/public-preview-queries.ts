@@ -587,7 +587,7 @@ export async function loadEventFeaturedSessions(input: {
       eventId: input.eventId,
       isPublished: true,
       startTime: { gte: input.startDate },
-      endTime: { lte: input.endDate },
+      endTime: { gt: prisma.session.fields.startTime, lte: input.endDate },
     },
     include: featuredSessionInclude,
     orderBy: [{ startTime: 'asc' }, { id: 'asc' }],

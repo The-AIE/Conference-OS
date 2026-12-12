@@ -32,6 +32,7 @@ const EMPTY: ExploreInput = {
   eventSlug: 'example-conf-2027',
   scheduleIsPublished: false,
   hasPublicScheduleContent: false,
+  hasPublicSpeakerContent: false,
   featuredSpeakers: [],
   sponsorsByTier: [],
   communityPartners: [],
@@ -55,9 +56,11 @@ describe('buildExploreCards', () => {
       ...EMPTY,
       scheduleIsPublished: true,
       hasPublicScheduleContent: true,
+      hasPublicSpeakerContent: true,
       featuredSpeakers: [speaker],
       tracks: [track('a'), track('b')],
       venue: { name: 'Example Hall', city: 'Raleigh', state: 'NC' },
+      venueParkingInfo: 'Garage across the street.',
       hasFaq: true,
       scholarshipOpen: true,
       ticketSaleOpen: true,
@@ -75,7 +78,7 @@ describe('buildExploreCards', () => {
       ['Schedule', 'Every session by day, room and track. Build your own agenda.'],
       ['Speakers', 'Who is on stage, what they work on and when to catch them.'],
       ['Tracks', 'Pick the room that fits the job you do.'],
-      ['Venue & travel', 'Example Hall. Directions, parking and where to stay.'],
+      ['Venue & travel', 'Example Hall. Address and parking information.'],
       ['FAQ', 'Answers to what attendees ask before they register.'],
       ['Scholarships', 'Apply for a seat if cost stands between you and the room.'],
       ['Register', 'Seats are on sale. Claim yours.'],
@@ -205,7 +208,7 @@ describe('Explore presentation contracts (#726)', () => {
   it.each([3, 4, 5, 6, 7, 8, 9])('packs %i cards without holes in a three-column row', (count) => {
     const all = {
       ...EMPTY, scheduleIsPublished: true, hasPublicScheduleContent: true,
-      featuredSpeakers: [speaker], tracks: [track('a')],
+      hasPublicSpeakerContent: true, featuredSpeakers: [speaker], tracks: [track('a')],
       sponsorsByTier: [{ id: 's', logoUrl: null, sponsor: { companyName: 'Org', logoUrl: null } }],
       venue: { name: 'Hall', city: '', state: '' }, hasFaq: count >= 6,
       scholarshipOpen: count >= 7, ticketSaleOpen: count >= 8,
@@ -256,11 +259,22 @@ describe('Explore presentation contracts (#726)', () => {
     expect(html).toContain('Explore the event');
     expect(html).toContain('Everything at Example');
     expect(html).toContain('Venue &amp; travel');
-    expect(html).toContain('Hall. Directions, parking and where to stay.');
+    expect(html).toContain('Hall. Address information.');
     expect(html).toContain('FAQ');
     expect(html).toContain('Answers to what attendees ask before they register.');
     expect(html).toContain('Scholarships');
     expect(html).toContain('Apply for a seat if cost stands between you and the room.');
     expect(html).toContain('Open now');
+  });
+
+  it('describes venue address and only promises parking when parking information exists', () => {
+    const withoutParking = rendered();
+    expect(withoutParking).toContain('Hall. Address information.');
+    expect(withoutParking).not.toContain('Hall. Address and parking information.');
+    expect(withoutParking).not.toContain('where to stay');
+
+    const withParking = rendered({ venueParkingInfo: 'Garage on Morgan Street.' });
+    expect(withParking).toContain('Hall. Address and parking information.');
+    expect(withParking).not.toContain('where to stay');
   });
 });

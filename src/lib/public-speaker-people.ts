@@ -4,6 +4,13 @@
  */
 
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
+import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
+
+export const PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES = [
+  "BREAK",
+  "LUNCH",
+  "NETWORKING",
+] as const;
 
 /**
  * Use named speaker rows in display order, deduplicated by strict name key, and fall back to the
@@ -37,6 +44,28 @@ export type PublicSpeakerSessionSource = {
     jobTitle?: string | null;
   } | null;
 };
+
+export type PublicSpeakerRosterSession = PublicSpeakerSessionSource & {
+  startTime: Date;
+  endTime: Date;
+};
+
+/** Shared post-query policy for sessions that can produce a public speaker-roster card. */
+export function isPublicSpeakerRosterSession(
+  session: PublicSpeakerRosterSession,
+  eventStart: Date,
+  eventEnd: Date,
+): boolean {
+  return (
+    isSessionWithinEventWindow(
+      session.startTime,
+      session.endTime,
+      eventStart,
+      eventEnd,
+    ) &&
+    directorySpeakerIdentities(session).length > 0
+  );
+}
 
 export type PublicSpeakerPerson = {
   name: string;

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findMany: mocks.eventFindMany },
-    session: { findMany: mocks.sessionFindMany, count: mocks.sessionCount },
+    session: { fields: { startTime: 'startTime' }, findMany: mocks.sessionFindMany, count: mocks.sessionCount },
     sponsor: { findMany: mocks.sponsorFindMany },
     eventSponsor: { findMany: mocks.eventSponsorFindMany },
     eventAttendeeOrganization: {
@@ -220,7 +220,7 @@ describe('public preview query shapes (#1698)', () => {
           eventId: 'evt-1',
           isPublished: true,
           startTime: { gte: startDate },
-          endTime: { lte: endDate },
+          endTime: { gt: 'startTime', lte: endDate },
         },
         orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
       })

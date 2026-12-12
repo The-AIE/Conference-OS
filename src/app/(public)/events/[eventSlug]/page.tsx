@@ -45,6 +45,7 @@ import {
   loadEventFeaturedSpeakers,
   loadEventPaidSponsors,
 } from '@/lib/public-preview-queries';
+import { hasEventPublicSpeakerRoster } from '@/lib/public-speaker-roster';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
@@ -360,6 +361,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     hasPurchasableTicketTypes,
     featuredSessions,
     featuredSpeakers,
+    hasPublicSpeakerContent,
     keynoteSessions,
     sponsorsByTier,
     communityPartnerRows,
@@ -376,10 +378,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       endDate: event.endDate,
       scheduleStatus: event.scheduleStatus,
     }),
-    loadEventFeaturedSpeakers({
-      eventId: event.id,
-      scheduleStatus: event.scheduleStatus,
-    }),
+    loadEventFeaturedSpeakers({ eventId: event.id, scheduleStatus: event.scheduleStatus }),
+    hasEventPublicSpeakerRoster({ eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus }),
     loadEventFeaturedKeynotes({
       eventId: event.id,
       scheduleStatus: event.scheduleStatus,
@@ -525,7 +525,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
           calendarExportAvailable={event.status !== 'DRAFT'}
-          scheduleIsPublished={scheduleIsPublished} hasPublicScheduleContent={featuredSessions.length > 0}
+          scheduleIsPublished={scheduleIsPublished} hasPublicScheduleContent={featuredSessions.length > 0} hasPublicSpeakerContent={hasPublicSpeakerContent}
           ticketSaleOpen={showTicketsBand}
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}

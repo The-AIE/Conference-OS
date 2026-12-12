@@ -96,6 +96,8 @@ export type EventLandingSectionsProps = {
   scheduleIsPublished: boolean;
   /** At least one published session whose full span is inside the event window. */
   hasPublicScheduleContent: boolean;
+  /** At least one session that produces a card on the public speaker roster. */
+  hasPublicSpeakerContent?: boolean;
   /**
    * Render socials in EventPublicFooter rather than the hero. Keep this optional prop for callers
    * that still supply it, but ignore its value here.

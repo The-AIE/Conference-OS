@@ -18,6 +18,7 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
 import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
+import type * as SpeakerRosterModule from '@/lib/public-speaker-roster';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -41,7 +42,7 @@ const {
   sessionFindMany: vi.fn(),
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique }, session: { findMany: sessionFindMany } } }));
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique }, session: { fields: { startTime: 'startTime' }, findMany: sessionFindMany } } }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -106,6 +107,13 @@ vi.mock('@/lib/public-preview-queries', async (importOriginal) => {
   loadEventFeaturedSpeakers: async () => [],
   loadEventPaidSponsors: async () => [],
   };
+});
+vi.mock('@/lib/public-speaker-roster', async (importOriginal) => {
+  const actual = await importOriginal<typeof SpeakerRosterModule>();
+  return { ...actual, hasEventPublicSpeakerRoster: async (input: Parameters<typeof actual.hasEventPublicSpeakerRoster>[0]) => {
+    if (pageCoverage.enabled) return actual.hasEventPublicSpeakerRoster(input);
+    return false;
+  } };
 });
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
   getTicketInventoryCounts: async () => new Map(),
@@ -567,12 +575,16 @@ describe('real event page Explore availability (#726)', () => {
     ], 'PUBLISHED', false],
     ['excludes unpublished and out-of-window sessions', [{ ...visible, isPublished: false }], 'PUBLISHED', false],
     ['keeps a published session inside the event window', [visible], 'PUBLISHED', true],
+    ['rejects an otherwise eligible zero-length session', [
+      { ...visible, endTime: visible.startTime },
+    ], 'PUBLISHED', false],
     ['hides visible sessions while the schedule is draft', [visible], 'DRAFT', false],
   ] as const)('%s', async (_name, sessions, scheduleStatus, shown) => {
     // Emulate database predicates, not the loader: removing either SQL boundary leaks a card.
-    sessionFindMany.mockImplementation(async ({ where }: { where: { isPublished?: boolean; startTime?: { gte: Date }; endTime?: { lte: Date } } }) =>
+    sessionFindMany.mockImplementation(async ({ where }: { where: { isPublished?: boolean; startTime?: { gte: Date }; endTime?: { gt?: unknown; lte: Date } } }) =>
       sessions.filter((row) => (where.isPublished === undefined || row.isPublished === where.isPublished) &&
-        (!where.startTime || row.startTime >= where.startTime.gte) && (!where.endTime || row.endTime <= where.endTime.lte)));
+        (!where.startTime || row.startTime >= where.startTime.gte) &&
+        (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte))));
     findUnique.mockResolvedValue(event({ scheduleStatus, scholarshipOpen: true,
       _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
       pageConfig: { sections: [{ key: 'explore', visible: true }] },
@@ -584,5 +596,45 @@ describe('real event page Explore availability (#726)', () => {
       expect(html).toContain('Everything at Helios Summit 2027');
       expect(html).toContain('href="/events/helios-2027/schedule"');
     }
+  });
+
+  it.each([
+    ['an out-of-window named speaker', {
+      ...visible,
+      speakerName: 'Outside Speaker',
+      startTime: new Date('2027-04-30T22:00:00Z'),
+      endTime: new Date('2027-04-30T23:00:00Z'),
+      sessionType: 'TALK',
+    }, false],
+    ['an in-window linked-only speaker', {
+      ...visible,
+      speakerName: null,
+      sessionType: 'TALK',
+      speakers: [{ name: 'Linked Speaker', displayOrder: 0 }],
+    }, true],
+  ] as const)('%s controls the speaker card and three-card cutoff', async (_name, session, shown) => {
+    sessionFindMany.mockImplementation(async ({ where }: { where: {
+      isPublished?: boolean;
+      startTime?: { gte: Date };
+      endTime?: { gt?: unknown; lte: Date };
+      sessionType?: { notIn: readonly string[] };
+      OR?: Array<{ speakerName?: { not: null }; speakers?: { some: object } }>;
+    } }) => [session].filter((row) =>
+      (where.isPublished === undefined || row.isPublished === where.isPublished) &&
+      (!where.startTime || row.startTime >= where.startTime.gte) &&
+      (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
+      (!where.sessionType || !where.sessionType.notIn.includes(row.sessionType)) &&
+      (!where.OR || row.speakerName !== null || row.speakers.length > 0)));
+    findUnique.mockResolvedValue(event({
+      scheduleStatus: 'PUBLISHED',
+      scholarshipOpen: true,
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
+      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+    }));
+
+    const html = await render();
+    expect(html.includes('href="/events/helios-2027/speakers"')).toBe(shown);
+    expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
+    if (shown) expect(html).toContain('href="/events/helios-2027/schedule"');
   });
 });

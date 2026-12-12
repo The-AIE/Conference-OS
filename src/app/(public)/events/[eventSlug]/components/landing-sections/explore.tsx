@@ -49,12 +49,14 @@ export function buildExploreCards(
     | "eventSlug"
     | "scheduleIsPublished"
     | "hasPublicScheduleContent"
+    | "hasPublicSpeakerContent"
     | "showScheduleCta"
     | "featuredSpeakers"
     | "sponsorsByTier"
     | "communityPartners"
     | "tracks"
     | "venue"
+    | "venueParkingInfo"
     | "ticketSaleOpen"
     | "ticketCtaHref"
     | "ticketCtaExternal"
@@ -83,7 +85,7 @@ export function buildExploreCards(
     });
   }
 
-  if (props.featuredSpeakers.length > 0) {
+  if (props.hasPublicSpeakerContent) {
     cards.push({
       key: "speakers",
       title: "Speakers",
@@ -126,7 +128,9 @@ export function buildExploreCards(
     cards.push({
       key: "venue",
       title: "Venue & travel",
-      body: `${props.venue.name}. Directions, parking and where to stay.`,
+      body: props.venueParkingInfo?.trim()
+        ? `${props.venue.name}. Address and parking information.`
+        : `${props.venue.name}. Address information.`,
       href: `${base}/venue`,
       stat: [props.venue.city, props.venue.state].filter(Boolean).join(", ") || null,
       external: false,
