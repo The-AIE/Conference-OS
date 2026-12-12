@@ -126,7 +126,7 @@ describe('public session signup rate limiting (#35)', () => {
     vi.restoreAllMocks();
   });
 
-  it('AC2: admits ten valid reservations per IP, authenticates then refuses eleven before application work, and resets after one minute', async () => {
+  it('AC2: admits ten valid reservations per IP, limits then authenticates attempt eleven before refusing application work, and resets after one minute', async () => {
     for (let i = 1; i <= 10; i++) {
       expect(await signUpForSession('test-event', INPUT)).toEqual({
         success: true, id: `attendee-${i}`, status: 'SIGNED_UP',
@@ -167,15 +167,18 @@ describe('public session signup rate limiting (#35)', () => {
   });
 
 
-  it('awaits authentication before consulting the real limiter', async () => {
+  it('awaits the real limiter before authentication', async () => {
     let deny!: (error: Error) => void;
     mocks.requirePageActor.mockImplementation(() => new Promise((_resolve, reject) => { deny = reject; }));
     const pending = signUpForSession('test-event', INPUT);
-    expect(rateLimit.assertPublicActionRateLimit).not.toHaveBeenCalled();
-    expect(mocks.headers).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.requirePageActor).toHaveBeenCalledTimes(1));
+    expect(rateLimit.assertPublicActionRateLimit).toHaveBeenCalledExactlyOnceWith('public:session-signup', 'publicForm');
+    expect(mocks.headers).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(rateLimit.assertPublicActionRateLimit).mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.requirePageActor.mock.invocationCallOrder[0],
+    );
     deny(new Error('Unauthorized'));
     expect(await pending).toEqual({ success: false, error: 'Sign in to reserve a seat for this session.' });
-    expect(rateLimit.assertPublicActionRateLimit).toHaveBeenCalledExactlyOnceWith('public:session-signup', 'publicForm');
     expectNoApplicationWork();
   });
 
@@ -215,8 +218,8 @@ describe('public session signup rate limiting (#35)', () => {
     }
     expect(mocks.requirePageActor).toHaveBeenCalledTimes(10);
     expect(rateLimit.assertPublicActionRateLimit).toHaveBeenCalledTimes(10);
-    expect(mocks.requirePageActor.mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(rateLimit.assertPublicActionRateLimit).mock.invocationCallOrder[0],
+    expect(vi.mocked(rateLimit.assertPublicActionRateLimit).mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.requirePageActor.mock.invocationCallOrder[0],
     );
     if (['anonymous', 'unauthorized', 'missing actor id'].includes(scenario)) {
       expect(mocks.assertNotBot).not.toHaveBeenCalled();

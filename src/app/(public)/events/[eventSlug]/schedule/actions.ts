@@ -74,12 +74,12 @@ export async function signUpForSession(
   input: SessionSignupInput
 ): Promise<SessionSignupActionResult> {
   try {
+    // Charge every attempt before authentication. The shared limiter derives
+    // the address from trusted request headers.
+    const rateLimit = await assertPublicActionRateLimit('public:session-signup', 'publicForm');
     const user = await requirePageActor(`/events/${eventSlug}/schedule`).catch(
       () => null
     );
-    // Authenticate first; charge every attempt before returning an auth denial.
-    // The shared limiter derives the address from trusted request headers.
-    const rateLimit = await assertPublicActionRateLimit('public:session-signup', 'publicForm');
     if (!rateLimit.ok) return { success: false, error: rateLimit.error };
     if (!user?.id) {
       return {

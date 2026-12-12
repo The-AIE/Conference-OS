@@ -24,12 +24,15 @@ describe('session signup first-await guard contract (#35)', () => {
     expect(signupViolation(source)).toBeUndefined();
   });
 
-  it('rejects moving the limiter before authentication', () => {
+  it('rejects moving authentication before the limiter', () => {
     expect(source).toContain(guard);
     expect(source).toContain(limiter);
-    const mutant = source.replace(guard, '').replace(limiter, `${limiter}\n${guard}`);
+    const mutant = source.replace(limiter, '').replace(guard, `${guard}\n${limiter}`);
     expect(mutant).not.toBe(source);
-    expect(signupViolation(mutant)).toMatchObject({ code: 'unguarded-await', detail: 'the first straight-line await is assertPublicActionRateLimit' });
+    expect(signupViolation(mutant)).toMatchObject({
+      code: 'unguarded-await',
+      detail: 'assertPublicActionRateLimit must precede its directly adjacent authentication guard',
+    });
   });
 
   it('rejects removing authentication', () => {
