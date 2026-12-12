@@ -125,7 +125,12 @@ underlying records or unpublish its destination page.
 
 For a conference with no saved layout, the default order is hero → sizzle reel → about → keynotes → speakers → tracks →
 schedule → Explore → sponsors → reviews → tickets → travel → CFP →
-scholarships → recap. Other event types keep their type-specific defaults.
+scholarships → recap. Other event types keep their type-specific defaults:
+Explore follows the schedule for webinars and dinners, tickets for meetups and
+cohorts, and speakers for virtual and destination events. Saved layouts still win.
+Explore uses paid-sale wording only when registration is available and a positive
+price is configured; external sellers use the event's configured ticket prices.
+Without price evidence, the card uses registration, RSVP, or enrollment wording.
 Saved layouts keep their order and visibility. When a saved layout has no
 Explore entry, Explore is hidden until you explicitly enable it in **Public
 page → Explore the event (site tour)**. An explicit saved Explore setting wins.

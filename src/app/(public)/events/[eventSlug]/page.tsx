@@ -45,7 +45,6 @@ import {
   loadEventFeaturedSpeakers,
   loadEventPaidSponsors,
 } from '@/lib/public-preview-queries';
-import { hasEventPublicSpeakerRoster } from '@/lib/public-speaker-roster';
 import { EventLandingSections } from './components/event-landing-sections';
 import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
@@ -360,7 +359,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     purchasableTickets,
     featuredSessions,
     featuredSpeakers,
-    hasPublicSpeakerContent,
     keynoteSessions,
     sponsorsByTier,
     communityPartnerRows,
@@ -378,7 +376,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       scheduleStatus: event.scheduleStatus,
     }),
     loadEventFeaturedSpeakers({ eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus }),
-    hasEventPublicSpeakerRoster({ eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus }),
     loadEventFeaturedKeynotes({
       eventId: event.id,
       scheduleStatus: event.scheduleStatus,
@@ -524,13 +521,13 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
           calendarExportAvailable={event.status !== 'DRAFT'}
-          scheduleIsPublished={scheduleIsPublished} hasPublicScheduleContent={featuredSessions.length > 0} hasPublicSpeakerContent={hasPublicSpeakerContent}
+          scheduleIsPublished={scheduleIsPublished} hasPublicScheduleContent={featuredSessions.length > 0} hasPublicSpeakerContent={featuredSpeakers.length > 0}
           ticketSaleOpen={showTicketsBand}
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={purchasableTickets.length > 0}
-          paidTicketSaleOpen={showTicketsBand && ticketCta.kind === 'native' && purchasableTickets.some((ticket) => ticket.price > 0)}
+          paidTicketSaleOpen={showTicketsBand && (ticketCta.kind === 'external' ? event.ticketTypes : purchasableTickets).some((ticket) => ticket.price > 0)}
           attendeeOrganizations={eventPageMarquee(
             'landing',
             attendeeOrgsPage.items.map((org) => ({

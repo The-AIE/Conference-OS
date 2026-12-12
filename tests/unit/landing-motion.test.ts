@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import { hydrateRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent } from '@testing-library/react';
 import { render, screen } from '../helpers/component-render';
@@ -111,4 +113,33 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     fireEvent.keyDown(screen.getByRole('link'), { key: 'ArrowRight' });
     expect(scrollBy).not.toHaveBeenCalled();
   });
+});
+
+it('keeps both odd-row loop seams free of adjacent identical organizations', () => {
+  const { container } = render(createElement(CompanyMarquee, { items: entries(17), rows: 2 }));
+  for (const track of container.querySelectorAll('.public-ticker-track')) {
+    const names = [...track.querySelectorAll('img')].map(img => img.alt);
+    for (const sequence of [names, [...names].reverse()])
+      sequence.forEach((name, i) => expect(name).not.toBe(sequence[(i + 1) % sequence.length]));
+  }
+});
+it('reserves identical control geometry from server paint through overflow measurement', async () => {
+  let measure!: FrameRequestCallback;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { measure = callback; return 1; });
+  const element = createElement(ShowcaseScroller, { label: 'Speakers' }, ...['Ada', 'Bob'].map(name => createElement('a', { key: name, href: '/speaker' }, name)));
+  const host = document.createElement('div');
+  host.innerHTML = renderToString(element);
+  const before = host.querySelector('[data-showcase-controls]');
+  expect(before?.className).toContain('h-11');
+  expect(before?.getAttribute('aria-hidden')).toBe('true');
+  const geometry = before?.className;
+  const region = host.querySelector('[role="region"]')!;
+  Object.defineProperties(region, { clientWidth: { value: 320 }, scrollWidth: { value: 900 } });
+  const root = hydrateRoot(host, element);
+  await act(async () => {});
+  act(() => measure(0));
+  expect(host.querySelector('[data-showcase-controls]')?.className).toBe(geometry);
+  expect(host.querySelector('[data-showcase-controls]')?.getAttribute('aria-hidden')).toBe('false');
+  expect(host.querySelector('button[aria-label="More Speakers"]')?.hasAttribute('disabled')).toBe(false);
+  act(() => root.unmount());
 });

@@ -124,10 +124,6 @@
     "lines": 604
   },
   {
-    "path": "src/app/(public)/events/[eventSlug]/page.tsx",
-    "lines": 603
-  },
-  {
     "path": "src/app/(public)/events/[eventSlug]/register/actions.ts",
     "lines": 805
   },
@@ -301,7 +297,7 @@
   },
   {
     "path": "src/lib/public-preview-queries.ts",
-    "lines": 774
+    "lines": 719
   },
   {
     "path": "src/lib/registration-payment-state.ts",

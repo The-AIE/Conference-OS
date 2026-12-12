@@ -158,8 +158,8 @@ export function ShowcaseScroller({
           ))}
         </ul>
       </div>
-      {edges.overflow ? (
-        <div className="mt-5 flex items-center gap-4">
+      {items.length > 1 ? (
+        <div data-showcase-controls aria-hidden={!edges.overflow} style={{ visibility: edges.overflow ? 'visible' : 'hidden' }} className="mt-5 flex h-11 items-center gap-4">
           <div
             aria-hidden="true"
             className={`relative h-1 flex-1 overflow-hidden rounded-full ${bar.rail}`}

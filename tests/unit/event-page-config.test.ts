@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SECTION_ORDER,
+  getDefaultSectionConfig,
   aboutBodyToSafeHtml,
   buildEventPageDataAvailability,
   parseSectionConfig,
@@ -269,4 +270,16 @@ describe('aboutBodyToSafeHtml', () => {
     expect(html).toContain('<ul');
     expect(html).toContain('<li>one</li>');
   });
+});
+
+it.each([
+  ['CONFERENCE', 'hero sizzle about keynotes speakers tracks schedule explore sponsors reviews tickets travel cfp scholarships recap'],
+  ['WEBINAR', 'hero about tickets speakers schedule explore sponsors sizzle keynotes reviews recap cfp scholarships tracks travel'],
+  ['MEETUP', 'hero about schedule speakers tickets explore sponsors sizzle keynotes reviews recap cfp scholarships tracks travel'],
+  ['VIRTUAL', 'hero about schedule speakers explore tickets cfp sponsors scholarships tracks sizzle keynotes reviews recap travel'],
+  ['DINNER', 'hero about tickets schedule explore speakers sponsors cfp scholarships tracks sizzle keynotes reviews recap travel'],
+  ['COHORT', 'hero about schedule tickets explore speakers sponsors cfp scholarships tracks sizzle keynotes reviews recap travel'],
+  ['DESTINATION', 'hero about travel schedule speakers explore tickets tracks scholarships sponsors cfp sizzle keynotes reviews recap'],
+])('places Explore deliberately in the complete %s default', (type, order) => {
+  expect(getDefaultSectionConfig(type).map(entry => entry.key)).toEqual(order.split(' '));
 });

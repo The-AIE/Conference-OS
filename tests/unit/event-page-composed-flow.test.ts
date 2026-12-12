@@ -18,7 +18,8 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
 import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
-import type * as SpeakerRosterModule from '@/lib/public-speaker-roster';
+import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
+import { strictSpeakerNameKey } from '@/lib/speaker-display';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,7 +31,7 @@ const {
   loadHomepageCampaignState,
   standardLoaderCalls,
   pageCoverage,
-  sessionFindMany,
+  sessionFindMany, queryRaw,
 } = vi.hoisted(() => ({
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
@@ -39,10 +40,10 @@ const {
   loadHomepageCampaignState: vi.fn(),
   standardLoaderCalls: [] as string[],
   pageCoverage: { enabled: false },
-  sessionFindMany: vi.fn(),
+  sessionFindMany: vi.fn(), queryRaw: vi.fn(),
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique }, session: { fields: { startTime: 'startTime' }, findMany: sessionFindMany } } }));
+vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: queryRaw, event: { findUnique }, session: { fields: { startTime: 'startTime' }, findMany: sessionFindMany } } }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -110,13 +111,6 @@ vi.mock('@/lib/public-preview-queries', async (importOriginal) => {
   },
   loadEventPaidSponsors: async () => [],
   };
-});
-vi.mock('@/lib/public-speaker-roster', async (importOriginal) => {
-  const actual = await importOriginal<typeof SpeakerRosterModule>();
-  return { ...actual, hasEventPublicSpeakerRoster: async (input: Parameters<typeof actual.hasEventPublicSpeakerRoster>[0]) => {
-    if (pageCoverage.enabled) return actual.hasEventPublicSpeakerRoster(input);
-    return false;
-  } };
 });
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
   getTicketInventoryCounts: async () => new Map(),
@@ -564,6 +558,14 @@ describe('real event page Explore availability (#726)', () => {
     speakers: [], track: null, room: null, virtualSession: null };
   beforeEach(() => {
     pageCoverage.enabled = true;
+    sessionFindMany.mockClear(); queryRaw.mockReset();
+    queryRaw.mockImplementation(async () => {
+      const sessions = await sessionFindMany.getMockImplementation()?.({ where: { isPublished: true,
+        startTime: { gte: visible.startTime }, endTime: { gt: 'startTime', lte: new Date('2027-05-02') },
+        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] }, OR: [{}] } }) ?? [];
+      const people = sessions.flatMap(directorySpeakerIdentities);
+      return [...new Map(people.map((p: ReturnType<typeof directorySpeakerIdentities>[number]) => [strictSpeakerNameKey(p.name), { name: p.name, photo: p.photo, title: p.jobTitle, company: p.organization }])).values()].slice(0, 8);
+    });
     getOrganization.mockResolvedValue(null);
     attendeeOrganizationsLoader.mockResolvedValue({ items: [], nextCursor: null });
     loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
@@ -634,6 +636,35 @@ describe('real event page Explore availability (#726)', () => {
     expect(html).toContain('href="/events/helios-2027/speakers/reachable-speaker"');
     expect(html).toContain('href="/events/helios-2027/speakers"');
     expect(html).toContain('See all speakers');
+  });
+
+  it.each([0, 3, 12])('uses one bounded speaker read for %i identities and the teaser existence flag', async count => {
+    matchPublicSessionQueries(Array.from({ length: count }, (_, i) => ({ ...visible, speakerName: `Person ${i}`, sessionType: 'TALK' })));
+    findUnique.mockResolvedValue(event({ scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] } }));
+    const html = await render();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(sessionFindMany).toHaveBeenCalledTimes(1); // featured sessions only
+    expect(html.includes('See all speakers')).toBe(count > 0);
+    expect((html.match(/href="\/events\/helios-2027\/speakers\/person-/g) ?? [])).toHaveLength(Math.min(count, 8));
+  });
+  it.each(['CONFERENCE', 'DINNER', 'MEETUP', 'COHORT', 'WEBINAR'])('pins native/external paid, free and unavailable Explore copy for %s', async eventType => {
+    matchPublicSessionQueries([]);
+    const common = { eventType, venue: DURHAM_VENUE, scholarshipOpen: true,
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] } };
+    const freeCopy = ['DINNER', 'MEETUP'].includes(eventType) ? 'RSVP is open. Save your place.' : eventType === 'COHORT' ? 'Enrollment is open. Save your place.' : 'Registration is open. Save your place.';
+    for (const externalTicketUrl of [null, 'https://tickets.example/helios']) for (const price of [0, 49900]) {
+      const offer = { ...common, ticketSaleOpen: true, externalTicketUrl,
+        ticketTypes: [{ id: 'offer', price, quantity: 100, saleStartsAt: null, saleEndsAt: null }] };
+      findUnique.mockResolvedValue(event(offer));
+      expect(await render()).toContain(price > 0 ? 'Tickets are on sale. Claim yours.' : freeCopy);
+      findUnique.mockResolvedValue(event({ ...offer, ticketSaleOpen: false }));
+      const closed = await render();
+      expect(closed).not.toContain('Tickets are on sale. Claim yours.'); expect(closed).not.toContain(freeCopy);
+    }
+    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true, externalTicketUrl: 'https://tickets.example/helios' }));
+    expect(await render()).toContain(freeCopy); // no price evidence: no paid-sale claim
+    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true }));
+    expect(await render()).not.toContain(freeCopy); // no native inventory
   });
 
   it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {

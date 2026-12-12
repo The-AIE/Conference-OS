@@ -6,7 +6,7 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  eventFindMany: vi.fn(),
+  eventFindMany: vi.fn(), queryRaw: vi.fn(),
   sessionFindMany: vi.fn(),
   sessionCount: vi.fn(),
   sponsorFindMany: vi.fn(),
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $queryRaw: mocks.queryRaw,
     event: { findMany: mocks.eventFindMany },
     session: { fields: { startTime: 'startTime' }, findMany: mocks.sessionFindMany, count: mocks.sessionCount },
     sponsor: { findMany: mocks.sponsorFindMany },
@@ -58,6 +59,7 @@ describe('public preview query shapes (#1698)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.eventFindMany.mockResolvedValue([]);
+    mocks.queryRaw.mockResolvedValue([]);
     mocks.sessionFindMany.mockResolvedValue([]);
     mocks.sessionCount.mockResolvedValue(0);
     mocks.sponsorFindMany.mockResolvedValue([]);
@@ -239,18 +241,15 @@ describe('public preview query shapes (#1698)', () => {
         },
       })
     );
-    expect(mocks.sessionFindMany.mock.calls[2][0]).toEqual(
-      expect.objectContaining({
-        take: 16,
-        where: expect.objectContaining({
-          eventId: 'evt-1',
-          isPublished: true,
-          startTime: { gte: startDate },
-          endTime: { gt: 'startTime', lte: endDate },
-          OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
-        }),
-      })
-    );
+    const query = mocks.queryRaw.mock.calls[0][0];
+    expect(query.text).toContain('LIMIT 8');
+    expect(query.text).toContain('s."isPublished" = true');
+    expect(query.text).toContain('s."endTime" > s."startTime"');
+    expect(query.text).toContain('s."startTime" >=');
+    expect(query.text).toContain('s."endTime" <=');
+    expect(query.text).toContain('FROM people WHERE key');
+    expect(query.values).toEqual(expect.arrayContaining(['evt-1', startDate, endDate, 'BREAK', 'LUNCH', 'NETWORKING']));
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it('counts published sessions with prisma.session.count, not a row fetch', async () => {
@@ -677,9 +676,8 @@ describe('public preview query shapes (#1698)', () => {
         cfpSubmission: { jobTitle: 'Speaker', organization: 'Acme' },
       };
     }
-    // 9 raw distinct names, 8 unique after trim+case. Naive take:budget
-    // would keep " Ada " as a slot, drop Hal (the 8th unique / 9th raw),
-    // and never see Zoe. The buffer must keep Hal.
+    // SQL normally deduplicates before LIMIT. Exercise the strict-key fallback
+    // with a repeated identity and one identity beyond the eight-card budget.
     const rows = [
       session('Ada'),
       session(' Ada '),
@@ -692,7 +690,7 @@ describe('public preview query shapes (#1698)', () => {
       session('Hal'),
       session('Zoe'),
     ];
-    mocks.sessionFindMany.mockResolvedValue(rows);
+    mocks.queryRaw.mockResolvedValue(rows.map(row => ({ name: row.speakerName, photo: row.speakerPhoto, title: row.speakerTitle, company: row.speakerCompany })));
 
     const result = await loadEventFeaturedSpeakers({
       eventId: 'evt-1',
@@ -701,11 +699,8 @@ describe('public preview query shapes (#1698)', () => {
       scheduleStatus: 'PUBLISHED',
     });
 
-    expect(mocks.sessionFindMany.mock.calls[0][0]).toEqual(
-      expect.objectContaining({
-        take: 16,
-      })
-    );
+    expect(mocks.queryRaw.mock.calls[0][0].text).toContain('LIMIT 8');
+    expect(mocks.sessionFindMany).not.toHaveBeenCalled();
     expect(result).toHaveLength(budget);
     expect(result.filter((row) => row.name.toLowerCase() === 'ada')).toHaveLength(
       1

@@ -32,7 +32,7 @@ import {
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
-import { directorySpeakerIdentities, isPublicSpeakerRosterSession, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, sessionHasSpeakerRows } from '@/lib/public-speaker-people';
+export { loadPublicSpeakerPreview as loadEventFeaturedSpeakers, type FeaturedSpeakerRow } from '@/lib/public-speaker-roster';
 
 export const PUBLIC_PREVIEW_BUDGETS = {
   featuredSessions: { shown: 6, fetched: 6 },
@@ -601,65 +601,6 @@ export async function countEventPublishedSessions(
   return prisma.session.count({
     where: { eventId, isPublished: true },
   });
-}
-
-export type FeaturedSpeakerRow = {
-  name: string;
-  photo: string | null;
-  title: string | null;
-  company: string | null;
-};
-
-const FEATURED_SPEAKER_DEDUP_BUFFER = 2;
-const FEATURED_SPEAKER_FETCH_CEILING = 40;
-
-/** Bounded teaser using the same session and identity policy as the reachable public roster. */
-export async function loadEventFeaturedSpeakers(input: {
-  eventId: string;
-  startDate: Date;
-  endDate: Date;
-  scheduleStatus: ScheduleVisibilityState;
-}): Promise<FeaturedSpeakerRow[]> {
-  if (!isSchedulePublished(input.scheduleStatus)) return [];
-  const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched;
-  const sessions = await prisma.session.findMany({
-    where: {
-      eventId: input.eventId, isPublished: true,
-      sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
-      startTime: { gte: input.startDate },
-      endTime: { gt: prisma.session.fields.startTime, lte: input.endDate },
-      OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
-    },
-    select: {
-      startTime: true, endTime: true, sessionType: true,
-      speakerName: true, speakerPhoto: true, speakerTitle: true,
-      speakerCompany: true, speakerClerkUserId: true,
-      speakers: {
-        select: { name: true, title: true, company: true, imageUrl: true,
-          displayOrder: true, clerkUserId: true },
-        orderBy: { displayOrder: 'asc' },
-      },
-      cfpSubmission: { select: { organization: true, jobTitle: true } },
-    },
-    orderBy: [{ sessionType: 'asc' }, { speakerName: 'asc' },
-      { startTime: 'asc' }, { id: 'asc' }],
-    take: Math.min(budget * FEATURED_SPEAKER_DEDUP_BUFFER, FEATURED_SPEAKER_FETCH_CEILING),
-  });
-  const featured = new Map<string, FeaturedSpeakerRow>();
-  for (const session of sessions) {
-    if (!isPublicSpeakerRosterSession(session, input.startDate, input.endDate)) continue;
-    const flatOnly = !sessionHasSpeakerRows(session);
-    for (const person of directorySpeakerIdentities(session)) {
-      const key = person.name.toLowerCase();
-      if (featured.has(key)) continue;
-      featured.set(key, {
-        name: person.name, photo: person.photo,
-        title: flatOnly ? session.speakerTitle ?? person.jobTitle : person.jobTitle,
-        company: flatOnly ? session.speakerCompany ?? person.organization : person.organization,
-      });
-    }
-  }
-  return [...featured.values()].slice(0, budget);
 }
 
 export async function loadEventFeaturedKeynotes(input: {

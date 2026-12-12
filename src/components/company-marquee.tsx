@@ -325,7 +325,7 @@ export function CompanyMarquee({
                 <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
                 {trackItems.length < columns ? (
                   <span aria-hidden="true" className="contents">
-                    <MarqueeItems items={[trackItems[0]]} variant={variant} tone={tone} tile={tile} ariaHidden />
+                    <MarqueeItems items={[trackItems[Math.min(1, trackItems.length - 1)]]} variant={variant} tone={tone} tile={tile} ariaHidden />
                   </span>
                 ) : null}
               </div>
