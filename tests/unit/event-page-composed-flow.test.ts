@@ -16,6 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
+import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
+import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +28,8 @@ const {
   getOrganization,
   loadHomepageCampaignState,
   standardLoaderCalls,
+  pageCoverage,
+  sessionFindMany,
 } = vi.hoisted(() => ({
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
@@ -33,9 +37,11 @@ const {
   getOrganization: vi.fn(),
   loadHomepageCampaignState: vi.fn(),
   standardLoaderCalls: [] as string[],
+  pageCoverage: { enabled: false },
+  sessionFindMany: vi.fn(),
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique } } }));
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique }, session: { findMany: sessionFindMany } } }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -56,10 +62,11 @@ vi.mock('@/app/(public)/events/[eventSlug]/event-wrapper', () => ({
   EventWrapper: ({ children }: { children?: ReactNode }) =>
     createElement('div', { 'data-mock': 'EventWrapper' }, children),
 }));
-vi.mock('@/app/(public)/events/[eventSlug]/components/event-landing-sections', () => ({
-  EventLandingSections: () =>
-    createElement('div', { 'data-mock': 'EventLandingSections' }),
-}));
+vi.mock('@/app/(public)/events/[eventSlug]/components/event-landing-sections', async (importOriginal) => {
+  const actual = await importOriginal<typeof LandingSectionsModule>();
+  return { ...actual, EventLandingSections: (props: Parameters<typeof actual.EventLandingSections>[0]) =>
+    pageCoverage.enabled ? createElement(actual.EventLandingSections, props) : createElement('div', { 'data-mock': 'EventLandingSections' }) };
+});
 vi.mock('@/components/testimonials-section', () => ({
   TestimonialsSection: () =>
     createElement('div', { 'data-mock': 'TestimonialsSection' }),
@@ -84,18 +91,22 @@ vi.mock('@/lib/event-reviews-data', () => ({
     return { averageRating: null, count: 0, nps: null, featured: [] };
   },
 }));
-vi.mock('@/lib/public-preview-queries', () => ({
+vi.mock('@/lib/public-preview-queries', async (importOriginal) => {
+  const actual = await importOriginal<typeof PreviewQueriesModule>();
+  return { ...actual,
   countEventPublishedSessions: async () => 0,
   loadEventAttendeeOrganizationsPage: attendeeOrganizationsLoader,
   loadEventCommunityPartners: async () => [],
   loadEventFeaturedKeynotes: async () => [],
-  loadEventFeaturedSessions: async () => {
+  loadEventFeaturedSessions: async (input: Parameters<typeof actual.loadEventFeaturedSessions>[0]) => {
+    if (pageCoverage.enabled) return actual.loadEventFeaturedSessions(input);
     standardLoaderCalls.push('featuredSessions');
     return [];
   },
   loadEventFeaturedSpeakers: async () => [],
   loadEventPaidSponsors: async () => [],
-}));
+  };
+});
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
   getTicketInventoryCounts: async () => new Map(),
 }));
@@ -531,5 +542,47 @@ describe('event page JSON-LD (#2007)', () => {
       /<script type="application\/ld\+json">[\s\S]*<\/script><script>/,
     );
     expect(parseJsonLd(html)[0]?.name).toBe('Helios </script><script>alert(1)');
+  });
+});
+
+
+describe('real event page Explore availability (#726)', () => {
+  const visible = { id: 'visible', title: 'Visible session', isPublished: true,
+    startTime: new Date('2027-05-01T10:00:00Z'), endTime: new Date('2027-05-01T11:00:00Z'),
+    speakers: [], track: null, room: null, virtualSession: null };
+  beforeEach(() => {
+    pageCoverage.enabled = true;
+    getOrganization.mockResolvedValue(null);
+    attendeeOrganizationsLoader.mockResolvedValue({ items: [], nextCursor: null });
+    loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
+  });
+  afterEach(() => { pageCoverage.enabled = false; });
+
+  it.each([
+    ['reports no public content when there are zero sessions', [], 'PUBLISHED', false],
+    ['hides the schedule when only unpublished or out-of-window sessions exist', [
+      { ...visible, isPublished: false },
+      { ...visible, startTime: new Date('2027-04-30T23:00:00Z') },
+      { ...visible, endTime: new Date('2027-05-02T01:00:00Z') },
+    ], 'PUBLISHED', false],
+    ['excludes unpublished and out-of-window sessions', [{ ...visible, isPublished: false }], 'PUBLISHED', false],
+    ['keeps a published session inside the event window', [visible], 'PUBLISHED', true],
+    ['hides visible sessions while the schedule is draft', [visible], 'DRAFT', false],
+  ] as const)('%s', async (_name, sessions, scheduleStatus, shown) => {
+    // Emulate database predicates, not the loader: removing either SQL boundary leaks a card.
+    sessionFindMany.mockImplementation(async ({ where }: { where: { isPublished?: boolean; startTime?: { gte: Date }; endTime?: { lte: Date } } }) =>
+      sessions.filter((row) => (where.isPublished === undefined || row.isPublished === where.isPublished) &&
+        (!where.startTime || row.startTime >= where.startTime.gte) && (!where.endTime || row.endTime <= where.endTime.lte)));
+    findUnique.mockResolvedValue(event({ scheduleStatus, scholarshipOpen: true,
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
+      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+    }));
+    const html = await render();
+    expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
+    expect(html.includes('Every session by day, room and track. Build your own agenda.')).toBe(shown);
+    if (shown) {
+      expect(html).toContain('Everything at Helios Summit 2027');
+      expect(html).toContain('href="/events/helios-2027/schedule"');
+    }
   });
 });

@@ -87,30 +87,6 @@ export function isSessionWithinEventWindow(
   return start >= windowStart && end <= windowEnd;
 }
 
-/** Use one published/window rule for every public schedule surface. */
-export function filterPublicScheduleSessions<
-  T extends {
-    isPublished: boolean;
-    startTime: string | Date;
-    endTime: string | Date;
-  },
->(
-  sessions: readonly T[],
-  eventStart: string | Date,
-  eventEnd: string | Date
-): T[] {
-  return sessions.filter(
-    (session) =>
-      session.isPublished &&
-      isSessionWithinEventWindow(
-        session.startTime,
-        session.endTime,
-        eventStart,
-        eventEnd
-      )
-  );
-}
-
 function normalizeSpeakerName(value: string | null | undefined): string {
   return value?.trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US') ?? '';
 }

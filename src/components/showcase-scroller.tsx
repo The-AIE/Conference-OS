@@ -66,7 +66,7 @@ export function ShowcaseScroller({
   tone = 'dark',
   itemClassName = 'w-44 sm:w-52 lg:w-60',
 }: {
-  children: ReactNode;
+  children?: ReactNode;
   /** Accessible name for the scroll region, e.g. "Featured speakers". */
   label: string;
   tone?: ShowcaseTone;
@@ -139,10 +139,16 @@ export function ShowcaseScroller({
         aria-label={label}
         tabIndex={0}
         onScroll={scheduleSync}
-        className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth pb-2 [-ms-overflow-style:none] [scrollbar-width:none] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-nebula-400 motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
-        style={{
-          maskImage: `linear-gradient(90deg, ${fadeStart}, black 6%, black 94%, ${fadeEnd})`,
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          page(event.key === 'ArrowLeft' ? -1 : 1);
         }}
+        className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth -m-4 p-4 scroll-p-4 [-ms-overflow-style:none] [scrollbar-width:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-nebula-400 [mask-image:var(--showcase-mask)] focus-within:[mask-image:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
+        style={{
+          '--showcase-mask': `linear-gradient(90deg, ${fadeStart}, black 6%, black 94%, ${fadeEnd})`,
+        } as React.CSSProperties}
       >
         <ul className="flex w-max gap-4 sm:gap-5">
           {items.map((child, index) => (

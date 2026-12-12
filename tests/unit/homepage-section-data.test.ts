@@ -13,7 +13,7 @@ import {
   type SectionDataLoaderArgs,
   type SectionDataLoaders,
 } from '@/lib/homepage-section-data';
-import type { HomepageSectionType } from '@/lib/homepage-sections';
+import { DEFAULT_SECTION_ORDER, type HomepageSectionType } from '@/lib/homepage-sections';
 
 const ARGS: SectionDataLoaderArgs = {
   orgId: 'org-1',
@@ -328,5 +328,32 @@ describe('homepage section-data module boundary', () => {
     expect(rendererSource).not.toMatch(/from ['"]@prisma\//);
     expect(rendererSource).not.toMatch(/from ['"]@clerk\//);
     expect(rendererSource).not.toMatch(/from ['"]@\/lib\/db['"]/);
+  });
+});
+
+
+describe('unadopted homepage load plan (#726)', () => {
+  it('runs exactly the speakers, tracks, program days and testimonials registered loaders', async () => {
+    const calls: string[] = [];
+    const loaders = Object.fromEntries(Object.keys(SECTION_DATA_LOADERS).map((type) => [type, async () => {
+      calls.push(type); return { [type]: 'loaded' };
+    }])) as SectionDataLoaders;
+    const data = await loadHomepageSectionData(plan(...DEFAULT_SECTION_ORDER), ARGS, loaders);
+    expect(calls).toEqual(['SPEAKERS', 'TRACKS', 'PROGRAM_DAYS', 'TESTIMONIALS']);
+    expect(data).toEqual({ SPEAKERS: 'loaded', TRACKS: 'loaded', PROGRAM_DAYS: 'loaded', TESTIMONIALS: 'loaded' });
+  });
+
+  it('keeps paired source comments and the organizer guide truthful about defaults', () => {
+    const page = readFileSync(join(process.cwd(), 'src/app/(public)/page.tsx'), 'utf8');
+    const model = readFileSync(join(process.cwd(), 'src/lib/homepage-sections.ts'), 'utf8');
+    const guide = readFileSync(join(process.cwd(), 'docs/user/event-setup-how-to.md'), 'utf8');
+    for (const source of [page, model]) {
+      expect(source).toContain('marketing-first');
+      expect(source).toContain('TRACKS, PROGRAM_DAYS and TESTIMONIALS');
+      expect(source).not.toContain('directory-first');
+    }
+    expect(guide).toContain('Explore is hidden until you explicitly enable it');
+    expect(guide).toContain('Hiding a source section does not hide its Explore link');
+    expect(guide).toContain('hero → sponsor marquee → sizzle reel → speakers → tracks → program days → testimonials → events directory → news → newsletter → contact → site directory');
   });
 });

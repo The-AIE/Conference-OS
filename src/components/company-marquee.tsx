@@ -47,7 +47,7 @@ export type MarqueeTile = 'standard' | 'compact';
 /**
  * A long roster in one strip takes minutes to come around. From this many
  * entries up, the default is two rows moving in opposite directions, which
- * shows twice the organizations at the same reading pace.
+ * keeps both rows moving at the same speed.
  */
 export const MARQUEE_TWO_ROW_THRESHOLD = 16;
 
@@ -229,8 +229,9 @@ export function CompanyMarquee({
   tile?: MarqueeTile;
   /**
    * Full loop duration in seconds — lower is faster. Defaults to at least
-   * 220s and grows with the roster so adding historical organizations does
-   * not speed the logos past the reader. An explicit value overrides it.
+   * 220s for one row, divided by the number of rows. Larger rosters get
+   * 10s per entry before division. An explicit value overrides each row
+   * unchanged. Equal-width copies keep both rows at the same visual speed.
    */
   speedSeconds?: number;
   /**
@@ -251,10 +252,14 @@ export function CompanyMarquee({
   const rowCount: 1 | 2 =
     rows ?? (items.length >= MARQUEE_TWO_ROW_THRESHOLD ? 2 : 1);
   const tracks = splitMarqueeRows(items, rowCount);
-  // Each row carries a share of the roster, so it gets the same share of the
-  // loop time: the logos pass at the pace of the single strip, never faster.
-  const duration =
-    (speedSeconds ?? Math.max(220, items.length * 10)) / tracks.length;
+  const duration = speedSeconds ?? Math.max(220, items.length * 10) / tracks.length;
+  const columns = Math.ceil(items.length / tracks.length);
+  // Equal slots make both row distances identical, including mixed and odd rosters.
+  // Each copy fills at least the viewport; its trailing gap is part of the loop distance.
+  const compactMarks = tile === 'compact' && items.every((entry) =>
+    entry.kind === 'company' && entry.imageUrl && isVectorMark(entry.imageUrl));
+  const copyClass = `grid w-max min-w-[100vw] shrink-0 items-center justify-items-center gap-10 pr-10 sm:gap-16 sm:pr-16 ${compactMarks ? '[--marquee-slot:7rem] sm:[--marquee-slot:8rem]' : '[--marquee-slot:15rem]'}`;
+  const copyStyle = { gridTemplateColumns: `repeat(${columns}, minmax(var(--marquee-slot), 1fr))` };
 
   if (items.length === 0) return null;
 
@@ -286,22 +291,21 @@ export function CompanyMarquee({
         {tracks.map((trackItems, trackIndex) => (
           <div
             key={trackIndex}
-            className="public-ticker-track flex w-max items-center gap-10 sm:gap-16"
+            className="public-ticker-track flex w-max items-center"
             data-paused={paused ? 'true' : undefined}
             data-direction={trackIndex % 2 === 1 ? 'reverse' : undefined}
             style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
           >
-            <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
-            {/*
-             * Duplicate the content only for a seamless visual loop. Keep aria-hidden so assistive technology
-             * does not announce each organization twice.
-             */}
-            <div
-              aria-hidden="true"
-              className="flex items-center gap-10 sm:gap-16"
-            >
-              <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} ariaHidden />
-            </div>
+            {[false, true].map((duplicate) => (
+              <div key={String(duplicate)} aria-hidden={duplicate || undefined} className={copyClass} style={copyStyle}>
+                <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
+                {trackItems.length < columns ? (
+                  <span aria-hidden="true" className="contents">
+                    <MarqueeItems items={[trackItems[0]]} variant={variant} tone={tone} tile={tile} ariaHidden />
+                  </span>
+                ) : null}
+              </div>
+            ))}
           </div>
         ))}
       </div>

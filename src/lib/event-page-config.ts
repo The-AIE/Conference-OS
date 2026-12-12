@@ -154,7 +154,7 @@ export function getDefaultSectionConfig(
 /**
  * Parse EventPageConfig.sections JSON into a complete ordered list.
  * Unknown keys are dropped; missing default keys are appended with
- * type-aware visibility so partial configs never leave sections stranded.
+ * type-aware visibility; Explore requires explicit opt-in in saved layouts.
  *
  * When `sections` is null/invalid, defaults vary by `eventType` (e.g. Dinner
  * hides CFP/tracks/sponsors). Explicit saved entries always win for keys
@@ -192,12 +192,12 @@ export function parseSectionConfig(
     });
   }
 
-  // Append missing keys using type-aware default visibility (not always true).
+  // Explore is opt-in for saved layouts; other missing keys retain type-aware defaults.
   for (const key of DEFAULT_SECTION_ORDER) {
     if (!seen.has(key)) {
       ordered.push({
         key,
-        visible: defaultVisibility.get(key) !== false,
+        visible: key !== 'explore' && defaultVisibility.get(key) !== false,
       });
     }
   }

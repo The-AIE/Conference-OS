@@ -8,7 +8,6 @@ import {
   buildScheduleChangeEvents,
   durationForTalkFormat,
   evaluateSchedulePlacement,
-  filterPublicScheduleSessions,
   isSessionWithinEventWindow,
   moveEndTime,
   resizeEndTime,
@@ -199,45 +198,6 @@ describe('isSessionWithinEventWindow', () => {
         eventEnd
       )
     ).toBe(false);
-  });
-});
-
-describe('filterPublicScheduleSessions', () => {
-  const eventStart = '2027-03-23T12:00:00.000Z';
-  const eventEnd = '2027-03-24T22:00:00.000Z';
-  const visible = {
-    id: 'visible',
-    isPublished: true,
-    startTime: '2027-03-23T13:00:00.000Z',
-    endTime: '2027-03-23T14:00:00.000Z',
-  };
-
-  it('reports no public content when there are zero sessions', () => {
-    expect(filterPublicScheduleSessions([], eventStart, eventEnd)).toEqual([]);
-  });
-
-  it('excludes unpublished and out-of-window sessions', () => {
-    expect(
-      filterPublicScheduleSessions(
-        [
-          { ...visible, id: 'draft', isPublished: false },
-          {
-            ...visible,
-            id: 'outside',
-            startTime: '2027-03-25T13:00:00.000Z',
-            endTime: '2027-03-25T14:00:00.000Z',
-          },
-        ],
-        eventStart,
-        eventEnd
-      )
-    ).toEqual([]);
-  });
-
-  it('keeps a published session inside the event window', () => {
-    expect(filterPublicScheduleSessions([visible], eventStart, eventEnd)).toEqual([
-      visible,
-    ]);
   });
 });
 

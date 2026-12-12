@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import Link from "next/link";
+import { getReadableTextColor, isValidHex } from "@/lib/theme";
 import {
   ArrowUpRight,
   Building2,
@@ -114,7 +115,8 @@ export function buildExploreCards(
       title: "Sponsors & partners",
       body: "The organizations that make the event possible.",
       href: `${base}/sponsors`,
-      stat: count(partnerCount, "organization"),
+      // These arrays are capped previews, not organization totals.
+      stat: null,
       external: false,
       icon: Building2,
     });
@@ -187,58 +189,60 @@ export function buildExploreCards(
 export function ExploreSection(props: EventLandingSectionsProps) {
   const cards = buildExploreCards(props);
   if (cards.length < MIN_EXPLORE_CARDS) return null;
-  const accent = props.resolved.accentColor;
+  const broadside = props.visualTemplate === "broadside";
+  const accent = isValidHex(props.resolved.accentColor) ? props.resolved.accentColor : null;
 
   return (
     <section
-      className="bg-[#0B1426] py-16 sm:py-20"
+      className={`${broadside ? "bg-[#faf9f7]" : "bg-[#0B1426]"} py-16 sm:py-20`}
       aria-labelledby="explore-event-heading"
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/55">
+        <p className={`text-xs font-semibold uppercase tracking-[0.18em] ${broadside ? "text-stone-600" : "text-white/55"}`}>
           Explore the event
         </p>
         <h2
           id="explore-event-heading"
-          className="mt-3 max-w-3xl text-3xl font-bold text-white sm:text-4xl"
+          className={`mt-3 max-w-3xl text-3xl sm:text-4xl ${broadside ? "vt-hero-display text-stone-950" : "font-bold text-white"}`}
         >
           Everything at {props.eventName}
         </h2>
         <ul className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {cards.map((card, index) => {
             const Icon = card.icon;
-            // The first card spans two columns on wide screens so the grid
-            // reads as a bento, not a table.
-            const lead = index === 0 && cards.length % 3 !== 0;
+            // Complete the final row without leaving a hole before a wide card.
+            const span = cards.length % 3 === 1 && index === cards.length - 1
+              ? "lg:col-span-3"
+              : cards.length % 3 === 2 && index === 0 ? "lg:col-span-2" : undefined;
             return (
-              <li key={card.key} className={lead ? "lg:col-span-2" : undefined}>
+              <li key={card.key} className={span}>
                 <Link
                   href={card.href}
                   {...(card.external
                     ? { target: "_blank", rel: "noopener noreferrer" }
                     : {})}
-                  className="group flex h-full min-h-40 flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-6 hover:border-white/30 hover:bg-white/[0.08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] motion-safe:transition motion-safe:hover:-translate-y-0.5"
+                  className={`group flex h-full min-h-40 flex-col rounded-2xl border p-6 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition motion-safe:hover:-translate-y-0.5 ${broadside ? "border-stone-300 bg-white hover:border-stone-500 focus-visible:outline-stone-700" : "border-white/10 bg-white/[0.04] hover:border-white/30 hover:bg-white/[0.08] focus-visible:outline-[#66AAFF]"}`}
                 >
                   <div className="flex items-start justify-between gap-4">
                     <span
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-[#66AAFF]"
-                      style={accent ? { color: accent } : undefined}
+                      className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${broadside ? "bg-stone-100 text-stone-700" : "bg-white/10 text-[#66AAFF]"}`}
+                      style={accent ? { backgroundColor: accent, color: getReadableTextColor(accent) } : undefined}
                     >
                       <Icon className="h-5 w-5" aria-hidden="true" />
                     </span>
                     <ArrowUpRight
-                      className="h-5 w-5 text-white/40 group-hover:text-white motion-safe:transition-transform motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:translate-x-0.5"
+                      className={`h-5 w-5 motion-safe:transition-transform motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:translate-x-0.5 ${broadside ? "text-stone-600 group-hover:text-stone-950" : "text-white/55 group-hover:text-white"}`}
                       aria-hidden="true"
                     />
                   </div>
-                  <h3 className="mt-5 text-xl font-semibold text-white">
+                  <h3 className={`mt-5 text-xl font-semibold ${broadside ? "text-stone-950" : "text-white"}`}>
                     {card.title}
                   </h3>
-                  <p className="mt-2 text-sm leading-relaxed text-white/65">
+                  <p className={`mt-2 text-sm leading-relaxed ${broadside ? "text-stone-600" : "text-white/65"}`}>
                     {card.body}
                   </p>
                   {card.stat ? (
-                    <p className="mt-auto pt-5 font-mono-stat text-xs uppercase tracking-[0.14em] text-white/55">
+                    <p className={`mt-auto pt-5 font-mono-stat text-xs uppercase tracking-[0.14em] ${broadside ? "text-stone-600" : "text-white/55"}`}>
                       {card.stat}
                     </p>
                   ) : null}

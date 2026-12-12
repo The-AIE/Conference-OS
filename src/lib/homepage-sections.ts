@@ -33,6 +33,8 @@ const log = createLogger('lib-homepage-sections');
  *   program days -> testimonials -> events directory -> news ->
  *   newsletter -> contact -> site directory
  *
+ * The marketing-first plan runs the SPEAKERS, TRACKS, PROGRAM_DAYS and TESTIMONIALS
+ * registered loaders in addition to the shared homepage data reads.
  * Proof first (who shows up, what it feels like, who speaks, what is on),
  * then the directory. Sections without data render nothing, so a fresh
  * install still shows hero, directory, newsletter and site directory.
