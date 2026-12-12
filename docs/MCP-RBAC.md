@@ -447,6 +447,12 @@ exemption, or an open-issue gap. A PR that removes, renames, or deny-lists a
 referenced tool must update the manifest too. `BY_NAME` in
 `src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
 `MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
+Gap numbers must also appear in the reviewed open-gap inventory,
+`REVIEWED_OPEN_GAP_ISSUES` in `tests/unit/mcp-coverage.ts`; that checked-in
+inventory keeps ordinary local gates offline and must only contain issues
+confirmed open during review. When a top-level organizer area is legitimately
+renamed or removed, contributors must update both `docs/mcp-coverage.json` and
+the `REQUIRED_TOP_LEVEL_AREAS` invariant in `tests/unit/mcp-coverage.ts`.
 
 ## Organizer skills library
 

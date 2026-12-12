@@ -18,6 +18,10 @@ export const REQUIRED_TOP_LEVEL_AREAS = [
   "venues",
 ] as const;
 
+export const REVIEWED_OPEN_GAP_ISSUES: ReadonlySet<number> = new Set([
+  139, 152, 155, 167, 168, 171, 175, 178, 182, 186, 208, 736,
+]);
+
 const EXEMPTION_PLACEHOLDERS = new Set([
   "n/a",
   "na",
@@ -58,24 +62,21 @@ function urlSegments(segments: readonly string[], directoryName: string): string
 
 export type CoverageValidationOptions = {
   requiredTopLevelAreas?: readonly string[];
+  reviewedOpenGapIssues?: ReadonlySet<number>;
 };
 
-function topLevelKeys(raw: string): string[] {
-  const keys: string[] = [];
-  let objectDepth = 0;
+type SourceValue =
+  | { kind: "object"; entries: { key: string; value: SourceValue }[] }
+  | { kind: "other" };
 
-  for (let index = 0; index < raw.length; index += 1) {
-    const character = raw[index];
-    if (character === "{") {
-      objectDepth += 1;
-      continue;
-    }
-    if (character === "}") {
-      objectDepth -= 1;
-      continue;
-    }
-    if (character !== '"') continue;
+function parseSourceOrder(raw: string): SourceValue {
+  let index = 0;
 
+  function skipWhitespace(): void {
+    while (/\s/.test(raw[index] ?? "")) index += 1;
+  }
+
+  function readString(): string {
     const start = index;
     index += 1;
     while (index < raw.length) {
@@ -83,19 +84,64 @@ function topLevelKeys(raw: string): string[] {
         index += 2;
         continue;
       }
-      if (raw[index] === '"') break;
+      if (raw[index] === '"') {
+        index += 1;
+        return JSON.parse(raw.slice(start, index)) as string;
+      }
       index += 1;
     }
-
-    if (objectDepth !== 1) continue;
-    let after = index + 1;
-    while (/\s/.test(raw[after] ?? "")) after += 1;
-    if (raw[after] === ":") {
-      keys.push(JSON.parse(raw.slice(start, index + 1)) as string);
-    }
+    throw new Error("unterminated JSON string");
   }
 
-  return keys;
+  function readValue(): SourceValue {
+    skipWhitespace();
+    if (raw[index] === "{") return readObject();
+    if (raw[index] === "[") {
+      index += 1;
+      skipWhitespace();
+      while (raw[index] !== "]") {
+        readValue();
+        skipWhitespace();
+        if (raw[index] === ",") {
+          index += 1;
+          continue;
+        }
+        break;
+      }
+      index += 1;
+      return { kind: "other" };
+    }
+    if (raw[index] === '"') {
+      readString();
+      return { kind: "other" };
+    }
+    while (index < raw.length && !/[\s,}\]]/.test(raw[index] ?? "")) index += 1;
+    return { kind: "other" };
+  }
+
+  function readObject(): SourceValue {
+    const entries: { key: string; value: SourceValue }[] = [];
+    index += 1;
+    skipWhitespace();
+    while (raw[index] !== "}") {
+      const key = readString();
+      skipWhitespace();
+      index += 1;
+      const value = readValue();
+      entries.push({ key, value });
+      skipWhitespace();
+      if (raw[index] === ",") {
+        index += 1;
+        skipWhitespace();
+        continue;
+      }
+      break;
+    }
+    index += 1;
+    return { kind: "object", entries };
+  }
+
+  return readValue();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -118,13 +164,15 @@ export function validateMcpCoverage(
 
   if (!isRecord(parsed)) return ["manifest must be one top-level JSON object"];
 
-  const rawKeys = topLevelKeys(raw);
-  const duplicateKeys = rawKeys.filter((key, index) => rawKeys.indexOf(key) !== index);
+  const source = parseSourceOrder(raw);
+  if (source.kind !== "object") return ["manifest must be one top-level JSON object"];
+
+  const manifestKeys = source.entries.map(({ key }) => key);
+  const duplicateKeys = manifestKeys.filter((key, index) => manifestKeys.indexOf(key) !== index);
   for (const key of [...new Set(duplicateKeys)].sort()) {
     errors.push(`duplicate route key: ${key}`);
   }
 
-  const manifestKeys = Object.keys(parsed);
   const sortedManifestKeys = [...manifestKeys].sort();
   if (JSON.stringify(manifestKeys) !== JSON.stringify(sortedManifestKeys)) {
     errors.push("manifest route keys must be sorted");
@@ -154,7 +202,17 @@ export function validateMcpCoverage(
       errors.push(`${route}: coverage value must be an object`);
       continue;
     }
-    const discriminators = Object.keys(value);
+    const sourceValue = source.entries.filter(({ key }) => key === route).at(-1)?.value;
+    const discriminators =
+      sourceValue?.kind === "object"
+        ? sourceValue.entries.map(({ key }) => key)
+        : Object.keys(value);
+    const duplicateDiscriminators = discriminators.filter(
+      (key, index) => discriminators.indexOf(key) !== index,
+    );
+    for (const key of [...new Set(duplicateDiscriminators)].sort()) {
+      errors.push(`${route}: duplicate coverage key: ${key}`);
+    }
     if (
       discriminators.length !== 1 ||
       !["tools", "exempt", "gap"].includes(discriminators[0] ?? "")
@@ -186,6 +244,12 @@ export function validateMcpCoverage(
     } else if ("gap" in value) {
       if (!Number.isInteger(value.gap) || (value.gap as number) <= 0) {
         errors.push(`${route}: gap must be a positive integer issue number`);
+      } else if (
+        !(options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES).has(value.gap as number)
+      ) {
+        errors.push(
+          `${route}: gap issue #${String(value.gap)} is not in the reviewed open-gap inventory`,
+        );
       }
     } else {
       if (typeof value.exempt !== "string") {

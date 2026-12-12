@@ -2,11 +2,18 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
 import {
@@ -19,6 +26,26 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 const organizerRoot = path.join(repositoryRoot, "src/app/(admin)/organizer");
 const fixtureRoot = path.join(repositoryRoot, "tests/fixtures/mcp-coverage");
 const noRequiredAreas = { requiredTopLevelAreas: [] } as const;
+const temporaryRoots = new Set<string>();
+
+afterEach(() => {
+  const cleanupErrors: unknown[] = [];
+  for (const root of temporaryRoots) {
+    try {
+      rmSync(root, { force: true, recursive: true });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+  }
+  temporaryRoots.clear();
+  if (cleanupErrors.length > 0) throw cleanupErrors[0];
+});
+
+function temporaryRoot(prefix: string): string {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+  temporaryRoots.add(root);
+  return root;
+}
 
 function fixture(name: string): string {
   return readFileSync(path.join(fixtureRoot, name), "utf8");
@@ -40,6 +67,7 @@ describe("MCP organizer-route coverage", () => {
     const raw = readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8");
 
     expect(validateMcpCoverage(raw, routes, BY_NAME)).toEqual([]);
+    expect((JSON.parse(raw) as Record<string, unknown>)["admin/badges"]).toEqual({ gap: 736 });
   });
 
   it("keeps the required top-level inventory areas in the traversal denominator", () => {
@@ -50,20 +78,35 @@ describe("MCP organizer-route coverage", () => {
   });
 
   it("follows directory symlinks, ignores non-directory and broken symlinks, and sorts routes", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "mcp-coverage-"));
+    const root = temporaryRoot("mcp-coverage-");
     const target = path.join(root, "target");
     mkdirSync(target);
     writeFileSync(path.join(target, "page.tsx"), "export default function Page() {}\n");
     writeFileSync(path.join(root, "plain-file"), "not a directory\n");
-    symlinkSync(target, path.join(root, "alias"), "dir");
-    symlinkSync(path.join(root, "plain-file"), path.join(root, "file-link"), "file");
-    symlinkSync(path.join(root, "missing"), path.join(root, "broken"), "dir");
+    try {
+      symlinkSync(target, path.join(root, "alias"), "dir");
+      symlinkSync(path.join(root, "plain-file"), path.join(root, "file-link"), "file");
+      symlinkSync(path.join(root, "missing"), path.join(root, "broken"), "dir");
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        ["EACCES", "EPERM", "UNKNOWN"].includes(String(error.code))
+      ) {
+        for (const name of ["alias", "file-link", "broken"]) {
+          rmSync(path.join(root, name), { force: true });
+        }
+        expect(enumerateOrganizerRoutes(root)).toEqual(["target"]);
+        return;
+      }
+      throw error;
+    }
 
     expect(enumerateOrganizerRoutes(root)).toEqual(["alias", "target"]);
   });
 
   it("enumerates every configured page extension and rejects unsupported lookalikes", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "mcp-coverage-extensions-"));
+    const root = temporaryRoot("mcp-coverage-extensions-");
     for (const relativePath of [
       "javascript/page.js",
       "javascript-jsx/page.jsx",
@@ -85,7 +128,7 @@ describe("MCP organizer-route coverage", () => {
   });
 
   it("uses URL route keys for private folders, route groups, parallel slots, and nested routes", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "mcp-coverage-segments-"));
+    const root = temporaryRoot("mcp-coverage-segments-");
     writePage(root, "_nav/hidden/page.tsx");
     writePage(root, "(operations)/reports/page.tsx");
     writePage(root, "@analytics/insights/page.tsx");
@@ -101,8 +144,8 @@ describe("MCP organizer-route coverage", () => {
   });
 
   it("keeps route keys stable across URL-neutral group and slot reorganizations", () => {
-    const directRoot = mkdtempSync(path.join(tmpdir(), "mcp-coverage-direct-"));
-    const wrappedRoot = mkdtempSync(path.join(tmpdir(), "mcp-coverage-wrapped-"));
+    const directRoot = temporaryRoot("mcp-coverage-direct-");
+    const wrappedRoot = temporaryRoot("mcp-coverage-wrapped-");
     writePage(directRoot, "reports/page.tsx");
     writePage(wrappedRoot, "(operations)/@main/reports/page.tsx");
 
@@ -111,7 +154,7 @@ describe("MCP organizer-route coverage", () => {
   });
 
   it("rejects empty and broken traversal instead of passing vacuously", () => {
-    const emptyRoot = mkdtempSync(path.join(tmpdir(), "mcp-coverage-empty-"));
+    const emptyRoot = temporaryRoot("mcp-coverage-empty-");
     expect(validateMcpCoverage("{}", enumerateOrganizerRoutes(emptyRoot), BY_NAME, noRequiredAreas)).toContain(
       "route traversal found zero organizer pages",
     );
@@ -173,6 +216,46 @@ describe("MCP organizer-route coverage", () => {
     );
   });
 
+  it("uses source order for numeric-looking route keys", () => {
+    const sorted = '{"10":{"gap":736},"2":{"gap":736}}';
+    const unsorted = '{"2":{"gap":736},"10":{"gap":736}}';
+
+    expect(validateMcpCoverage(sorted, ["10", "2"], BY_NAME, noRequiredAreas)).toEqual([]);
+    expect(validateMcpCoverage(unsorted, ["10", "2"], BY_NAME, noRequiredAreas)).toContain(
+      "manifest route keys must be sorted",
+    );
+  });
+
+  it.each([
+    ['{"admin":{"tools":["get_event_info"],"tools":["bogus"]}}', "tools"],
+    ['{"admin":{"gap":1,"gap":0}}', "gap"],
+    [
+      '{"admin":{"exempt":"A durable human-only reason.","exempt":"Another durable reason."}}',
+      "exempt",
+    ],
+  ])("rejects duplicate route discriminator keys in %s", (raw, key) => {
+    expect(validateMcpCoverage(raw, ["admin"], BY_NAME, noRequiredAreas)).toContain(
+      `admin: duplicate coverage key: ${key}`,
+    );
+  });
+
+  it("accepts reviewed open gap #736 and rejects stale or unlisted issue numbers", () => {
+    expect(
+      validateMcpCoverage(
+        '{"admin/badges":{"gap":736}}',
+        ["admin/badges"],
+        BY_NAME,
+        noRequiredAreas,
+      ),
+    ).toEqual([]);
+    expect(
+      validateMcpCoverage('{"admin":{"gap":734}}', ["admin"], BY_NAME, noRequiredAreas),
+    ).toContain("admin: gap issue #734 is not in the reviewed open-gap inventory");
+    expect(
+      validateMcpCoverage('{"admin":{"gap":763}}', ["admin"], BY_NAME, noRequiredAreas),
+    ).toContain("admin: gap issue #763 is not in the reviewed open-gap inventory");
+  });
+
   it("rejects a non-object manifest top level", () => {
     expect(validateMcpCoverage("[]", ["admin"], BY_NAME, noRequiredAreas)).toEqual([
       "manifest must be one top-level JSON object",
@@ -205,6 +288,21 @@ describe("MCP organizer-route coverage", () => {
         noRequiredAreas,
       ),
     ).toContain("route traversal returned duplicate organizer routes");
+  });
+
+  it("rejects traversal that misses a required top-level area", () => {
+    expect(
+      validateMcpCoverage('{"admin":{"gap":736}}', ["admin"], BY_NAME, {
+        requiredTopLevelAreas: ["events"],
+      }),
+    ).toContain("route traversal missed required top-level area: events");
+  });
+
+  it("documents both maintenance points for the required top-level area invariant", () => {
+    const documentation = readFileSync(path.join(repositoryRoot, "docs/MCP-RBAC.md"), "utf8");
+
+    expect(documentation).toContain("REQUIRED_TOP_LEVEL_AREAS");
+    expect(documentation).toContain("tests/unit/mcp-coverage.ts");
   });
 
   it("rejects non-string and empty tool names", () => {
