@@ -10,8 +10,7 @@ import { prisma } from '@/lib/db';
 import { loadSiteChrome } from '@/lib/site-chrome-load';
 import { eventPageMarquee, placeSectionConfig } from '@/lib/site-chrome-marks';
 import { notFound } from 'next/navigation';
-import { format } from 'date-fns';
-import { tzDateTime } from '@/lib/format-time';
+import { formatEventDateRange, tzDateTime } from '@/lib/format-time';
 import { EventWrapper } from './event-wrapper';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { parseDemoRole, projectEventForDemoRole } from '@/lib/demo-mode';
@@ -393,8 +392,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   ]);
   // TODO: connect an attendee-organization load-more control to attendeeOrgsPage.nextCursor.
 
-  const eventStartDate = format(event.startDate, 'MMMM d, yyyy');
-  const eventEndDate = format(event.endDate, 'MMMM d, yyyy');
   const typePresentation = getEventTypePresentation(event.eventType);
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
   const cfpPresentation = resolveCfpPublicPresentation({ ...event, showCfp: typeCapabilities.showCfp, now });
@@ -424,10 +421,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     posterUrl: event.sizzlePosterUrl,
   };
 
+  // Read in the event's timezone, not the server's (UTC on Vercel): an evening
+  // event whose end crosses midnight UTC is still one local day (#147).
   const dateRange =
-    eventStartDate === eventEndDate
-      ? eventStartDate
-      : `${eventStartDate} – ${eventEndDate}`;
+    formatEventDateRange(event.startDate, event.endDate, event.timezone) ?? '';
 
   const hasTracks =
     typePresentation.showTracksSection &&

@@ -11,17 +11,18 @@
  *
  * Calendar entries are all-day. The calendar day of startDate/endDate is
  * read exactly the way the rest of the public site renders an event's date
- * label (event hero `format(event.startDate, 'MMMM d, yyyy')`, directory card
- * `format(..., 'MMM d, yyyy')`): date-fns in the server process timezone,
- * which is UTC on Vercel and in tests (vitest sets TZ=UTC). That is the UTC
- * calendar day — `calendarDayUtc`, the same key the Event Details date-only
- * inputs use — so the .ics, the save-the-date label and the Google/Outlook
- * links always agree with the dates the site shows. The end is made exclusive
- * (the day after the last day) as RFC 5545 §3.6.1, Google Calendar and
- * Outlook all expect for all-day events.
+ * label (event hero, directory card, events bar): `eventDisplayDays` in
+ * `src/lib/format-time.ts`, which reads each boundary in the event's own
+ * timezone and keeps date-only rows (both boundaries at midnight UTC) on
+ * their UTC day (#147). So the .ics, the save-the-date label and the
+ * Google/Outlook links always agree with the dates the site shows. The end is
+ * made exclusive (the day after the last day) as RFC 5545 §3.6.1, Google
+ * Calendar and Outlook all expect for all-day events.
  */
 
 import { calendarDayUtc } from '@/lib/event-date-change';
+import { eventDisplayDays } from '@/lib/format-time';
+import { formatCalendarDateIso } from '@/lib/ticket-refund-deadline';
 
 export type CalendarDays = {
   /** First day, YYYY-MM-DD (UTC calendar day, as the site renders it). */
@@ -61,18 +62,18 @@ export function addCalendarDays(day: string, days: number): string {
 }
 
 /**
- * All-day span of an event, with an exclusive end. Days are the UTC calendar
- * days of the stored instants — the same days the event hero and directory
- * card print (see the module comment). `timezone` is accepted for callers
- * passing an Event row but deliberately not used for the day.
+ * All-day span of an event, with an exclusive end. Days are the event-local
+ * calendar days the event hero and directory card print (see the module
+ * comment); an unparseable start falls back to its UTC day as before.
  */
 export function eventCalendarDays(event: {
   startDate: Date;
   endDate: Date;
   timezone?: string | null;
 }): CalendarDays {
-  const start = calendarDayUtc(event.startDate);
-  let endInclusive = calendarDayUtc(event.endDate);
+  const days = eventDisplayDays(event.startDate, event.endDate, event.timezone);
+  const start = days ? formatCalendarDateIso(days.start) : calendarDayUtc(event.startDate);
+  let endInclusive = days ? formatCalendarDateIso(days.end) : calendarDayUtc(event.endDate);
   if (endInclusive < start) endInclusive = start;
   return { start, endInclusive, endExclusive: addCalendarDays(endInclusive, 1) };
 }
