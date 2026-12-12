@@ -147,10 +147,8 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
       capacity: null,
     });
 
-    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
-      resource: 'room',
-      id: 'room-1',
-    });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
     expect(result).toEqual({ success: true });
     expect(mocks.roomUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -228,10 +226,8 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
       name: 'Updated Room',
       roomType: 'BREAKOUT',
     });
-    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
-      resource: 'room',
-      id: 'room-1',
-    });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
     expect(updated).toEqual({ success: false, error: 'Unauthorized' });
     expect(mocks.roomUpdate).not.toHaveBeenCalled();
   });
