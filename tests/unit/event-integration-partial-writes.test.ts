@@ -110,6 +110,14 @@ describe("485-AC2 owned fields and sanitation", () => {
     expect(state.log).not.toHaveBeenCalled();
   });
 
+  it("form rejects an invalid integration without a partial write", async () => {
+    const before = structuredClone(state.rows);
+    expect(await saveEventIntegrationConfigAction("event", "../invalid", { notes: "new" })).toEqual({ success: false, error: "Invalid integration" });
+    expect(state.rows).toEqual(before);
+    expect(state.attempts).toBe(0);
+    expect(state.revalidate).not.toHaveBeenCalled();
+  });
+
   it.each([
     { name: "mapping omission", save: mappings, input: undefined, error: "Field mappings must be a list" },
     { name: "mapping unowned source", save: mappings, input: [{ ...mapping[0], source: "token" }], error: "Mapping row 1 has an unknown source field" },

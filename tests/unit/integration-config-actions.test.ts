@@ -548,12 +548,12 @@ describe("saveEventIntegrationConfigAction", () => {
     expect(call.update.config.notes).toBe("updated note");
   });
 
-  it("still clears an integration's own allowlisted field when omitted from the new save (no regression from the merge fix)", async () => {
+  it("still clears an integration's own allowlisted field when explicitly empty (#485 partial updates)", async () => {
     mocks.eventIntegrationFindUnique.mockResolvedValue({
       config: { notes: "will be cleared" },
     });
 
-    await saveEventIntegrationConfigAction("demo-event", "future-esp", {});
+    await saveEventIntegrationConfigAction("demo-event", "future-esp", { notes: "" });
 
     const call = mocks.eventIntegrationUpsert.mock.calls[0][0] as {
       update: { config: Record<string, unknown> };

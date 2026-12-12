@@ -4,8 +4,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { Prisma } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+
+type TransactionWork = (tx: Prisma.TransactionClient) => Promise<unknown>;
+type TransactionOptions = Parameters<PrismaClient["$transaction"]>[1];
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
@@ -39,7 +42,7 @@ describeWithPostgres("event integration partial writes (#485)", (getDb) => {
     let release!: () => void;
     const barrier = new Promise<void>((resolve) => { release = resolve; });
     const timer = setTimeout(release, 5_000);
-    const observed = vi.spyOn(client, "$transaction").mockImplementation((async (work, options) => {
+    const observed = vi.spyOn(client, "$transaction").mockImplementation((async (work: TransactionWork, options: TransactionOptions): Promise<unknown> => {
       attempts++;
       try {
         return await transaction(async (tx) => {
@@ -114,13 +117,30 @@ describeWithPostgres("event integration partial writes (#485)", (getDb) => {
     } finally { await observer.$disconnect(); }
   });
 
+  it("485-AC1 retries two disjoint nested routing clears from the current row", async () => {
+    const { event, key } = await fixture("beehiiv", {
+      notes: "keep", signupRouting: { newsletterBoxSignupFlowId: "newsletter", registrationSignupFlowId: "registration" },
+    });
+    await race([
+      () => saveBeehiivSignupRoutingAction(event.slug, { newsletterBoxSignupFlowId: null }),
+      () => saveBeehiivSignupRoutingAction(event.slug, { registrationSignupFlowId: null }),
+    ]);
+    const observer = getDb().newClient();
+    try {
+      const rows = await observer.eventIntegration.findMany({ where: key });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].config).toEqual({ notes: "keep" });
+      expect(rows[0].enabled).toBe(true);
+    } finally { await observer.$disconnect(); }
+  });
+
   it("485-AC3 rolls back a write before retry exhaustion without touching another event", async () => {
     const { event, key } = await fixture("beehiiv", { notes: "original" });
     const other = await fixture("beehiiv", { notes: "other event" });
     const client = getDb().client;
     const transaction = client.$transaction.bind(client);
     let attempts = 0;
-    const observed = vi.spyOn(client, "$transaction").mockImplementation((async (work, options) => transaction(async (tx) => {
+    const observed = vi.spyOn(client, "$transaction").mockImplementation((async (work: TransactionWork, options: TransactionOptions): Promise<unknown> => transaction(async (tx) => {
       attempts++;
       await work(tx);
       throw new Prisma.PrismaClientKnownRequestError("Test serialization conflict", { code: "P2034", clientVersion: "test" });
