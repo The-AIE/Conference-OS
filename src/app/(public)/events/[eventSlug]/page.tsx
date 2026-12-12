@@ -178,7 +178,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       _count: {
         select: {
           registrations: true,
-          volunteerNeeds: { where: { isPublished: true } },
+          volunteerNeeds: { where: { isPublished: true } }, faqItems: { where: { isPublished: true } },
         },
       },
     },
@@ -544,7 +544,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           marqueeTile={siteChrome.marquee.tile}
           cfpPresentation={cfpPresentation}
           scholarshipOpen={event.scholarshipOpen}
-          hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
+          hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds} hasFaq={event._count.faqItems > 0}
           showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished}
           emphasizeVenue={typeCapabilities.emphasizeVenue}
           scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}

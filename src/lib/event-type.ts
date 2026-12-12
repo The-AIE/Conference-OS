@@ -25,6 +25,7 @@ export const EVENT_TYPE_SECTION_KEYS = [
   'reviews',
   'recap',
   'travel',
+  'explore',
 ] as const;
 
 export type EventTypeSectionKey = (typeof EVENT_TYPE_SECTION_KEYS)[number];
@@ -218,10 +219,30 @@ const CONFERENCE_SECTION_VISIBILITY: Record<EventTypeSectionKey, boolean> = {
   reviews: true,
   recap: true,
   travel: true,
+  explore: true,
 };
 
+/**
+ * Marketing-first: show what the event feels like (video, keynotes, speakers,
+ * tracks) before the logistics, tour the rest of the site with `explore`, then
+ * close with proof and the ways to take part. Saved organizer order still wins.
+ */
 const CONFERENCE_SECTION_ORDER: readonly EventTypeSectionKey[] = [
-  ...EVENT_TYPE_SECTION_KEYS,
+  'hero',
+  'sizzle',
+  'about',
+  'keynotes',
+  'speakers',
+  'tracks',
+  'schedule',
+  'explore',
+  'sponsors',
+  'reviews',
+  'tickets',
+  'travel',
+  'cfp',
+  'scholarships',
+  'recap',
 ];
 
 function buildCapabilities(
@@ -313,6 +334,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       reviews: true,
       recap: true,
       travel: false,
+      explore: true,
     },
     // Registration first: the whole page exists to get the seat booked.
     defaultSectionOrder: [
@@ -364,6 +386,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       reviews: true,
       recap: true,
       travel: true,
+      explore: true,
     },
     // Where and when carry a meetup, so venue-adjacent detail leads.
     defaultSectionOrder: [
@@ -447,6 +470,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       reviews: true,
       recap: true,
       travel: true,
+      explore: true,
     },
     defaultSectionOrder: [
       'hero',
@@ -497,6 +521,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       reviews: true,
       recap: true,
       travel: true,
+      explore: true,
     },
     defaultSectionOrder: [
       'hero',
@@ -544,6 +569,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
       reviews: true,
       recap: true,
       travel: true,
+      explore: true,
     },
     // Place Travel immediately after the venue-focused hero and about sections for destination events.
     // Hotel and transit information is central to planning these visits.

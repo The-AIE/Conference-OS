@@ -1,0 +1,248 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  Building2,
+  CalendarDays,
+  CircleHelp,
+  GraduationCap,
+  Layers,
+  MapPin,
+  Megaphone,
+  Mic,
+  Ticket,
+  type LucideIcon,
+} from "lucide-react";
+import { type EventLandingSectionsProps } from "./_shared";
+
+/*
+ * Show the whole event site from the landing page. Each card is a real destination with real
+ * data behind it; a card whose page would be empty is left out, and the section disappears
+ * when fewer than three remain, so a new event never advertises pages it has not filled in.
+ */
+
+export type ExploreCard = {
+  key: string;
+  title: string;
+  body: string;
+  href: string;
+  /** Short factual chip, e.g. "10 tracks". Omitted when there is nothing to count. */
+  stat: string | null;
+  external: boolean;
+  icon: LucideIcon;
+};
+
+/** Fewer cards than this reads as a stub, not a tour of the site. */
+export const MIN_EXPLORE_CARDS = 3;
+
+function count(n: number, singular: string, plural = `${singular}s`): string {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
+export function buildExploreCards(
+  props: Pick<
+    EventLandingSectionsProps,
+    | "eventSlug"
+    | "scheduleIsPublished"
+    | "showScheduleCta"
+    | "featuredSpeakers"
+    | "sponsorsByTier"
+    | "communityPartners"
+    | "tracks"
+    | "venue"
+    | "ticketSaleOpen"
+    | "ticketCtaHref"
+    | "ticketCtaExternal"
+    | "registerCtaLabel"
+    | "cfpPresentation"
+    | "scholarshipOpen"
+    | "hasFaq"
+  >,
+): ExploreCard[] {
+  const base = `/events/${props.eventSlug}`;
+  const cards: ExploreCard[] = [];
+
+  if (props.scheduleIsPublished && props.showScheduleCta !== false) {
+    cards.push({
+      key: "schedule",
+      title: "Schedule",
+      body: "Every session by day, room and track. Build your own agenda.",
+      href: `${base}/schedule`,
+      stat: null,
+      external: false,
+      icon: CalendarDays,
+    });
+  }
+
+  if (props.featuredSpeakers.length > 0) {
+    cards.push({
+      key: "speakers",
+      title: "Speakers",
+      body: "Who is on stage, what they work on and when to catch them.",
+      href: `${base}/speakers`,
+      stat: null,
+      external: false,
+      icon: Mic,
+    });
+  }
+
+  if (props.tracks.length > 0) {
+    cards.push({
+      key: "tracks",
+      title: "Tracks",
+      body: "Pick the room that fits the job you do.",
+      href: `${base}/tracks`,
+      stat: count(props.tracks.length, "track"),
+      external: false,
+      icon: Layers,
+    });
+  }
+
+  const partnerCount =
+    props.sponsorsByTier.length + (props.communityPartners?.length ?? 0);
+  if (partnerCount > 0) {
+    cards.push({
+      key: "sponsors",
+      title: "Sponsors & partners",
+      body: "The organizations that make the event possible.",
+      href: `${base}/sponsors`,
+      stat: count(partnerCount, "organization"),
+      external: false,
+      icon: Building2,
+    });
+  }
+
+  if (props.venue) {
+    cards.push({
+      key: "venue",
+      title: "Venue & travel",
+      body: `${props.venue.name}. Directions, parking and where to stay.`,
+      href: `${base}/venue`,
+      stat: [props.venue.city, props.venue.state].filter(Boolean).join(", ") || null,
+      external: false,
+      icon: MapPin,
+    });
+  }
+
+  if (props.hasFaq) {
+    cards.push({
+      key: "faq",
+      title: "FAQ",
+      body: "Answers to what attendees ask before they register.",
+      href: `${base}/faq`,
+      stat: null,
+      external: false,
+      icon: CircleHelp,
+    });
+  }
+
+  const cfp = props.cfpPresentation;
+  if (cfp && !cfp.featureOff && cfp.copy.state === "open") {
+    cards.push({
+      key: "cfp",
+      title: "Speak",
+      body: "The call for proposals is open. Pitch a session.",
+      href: `${base}/cfp`,
+      stat: "Open now",
+      external: false,
+      icon: Megaphone,
+    });
+  }
+
+  if (props.scholarshipOpen) {
+    cards.push({
+      key: "scholarships",
+      title: "Scholarships",
+      body: "Apply for a seat if cost stands between you and the room.",
+      href: `${base}/scholarships`,
+      stat: "Open now",
+      external: false,
+      icon: GraduationCap,
+    });
+  }
+
+  if (props.ticketSaleOpen) {
+    cards.push({
+      key: "tickets",
+      title: props.registerCtaLabel ?? "Register",
+      body: "Seats are on sale. Claim yours.",
+      href: props.ticketCtaHref ?? `${base}/register`,
+      stat: null,
+      external: Boolean(props.ticketCtaExternal),
+      icon: Ticket,
+    });
+  }
+
+  return cards;
+}
+
+export function ExploreSection(props: EventLandingSectionsProps) {
+  const cards = buildExploreCards(props);
+  if (cards.length < MIN_EXPLORE_CARDS) return null;
+  const accent = props.resolved.accentColor;
+
+  return (
+    <section
+      className="bg-[#0B1426] py-16 sm:py-20"
+      aria-labelledby="explore-event-heading"
+    >
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/55">
+          Explore the event
+        </p>
+        <h2
+          id="explore-event-heading"
+          className="mt-3 max-w-3xl text-3xl font-bold text-white sm:text-4xl"
+        >
+          Everything at {props.eventName}
+        </h2>
+        <ul className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {cards.map((card, index) => {
+            const Icon = card.icon;
+            // The first card spans two columns on wide screens so the grid
+            // reads as a bento, not a table.
+            const lead = index === 0 && cards.length % 3 !== 0;
+            return (
+              <li key={card.key} className={lead ? "lg:col-span-2" : undefined}>
+                <Link
+                  href={card.href}
+                  {...(card.external
+                    ? { target: "_blank", rel: "noopener noreferrer" }
+                    : {})}
+                  className="group flex h-full min-h-40 flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-6 hover:border-white/30 hover:bg-white/[0.08] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] motion-safe:transition motion-safe:hover:-translate-y-0.5"
+                >
+                  <div className="flex items-start justify-between gap-4">
+                    <span
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-[#66AAFF]"
+                      style={accent ? { color: accent } : undefined}
+                    >
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <ArrowUpRight
+                      className="h-5 w-5 text-white/40 group-hover:text-white motion-safe:transition-transform motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <h3 className="mt-5 text-xl font-semibold text-white">
+                    {card.title}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-white/65">
+                    {card.body}
+                  </p>
+                  {card.stat ? (
+                    <p className="mt-auto pt-5 font-mono-stat text-xs uppercase tracking-[0.14em] text-white/55">
+                      {card.stat}
+                    </p>
+                  ) : null}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}

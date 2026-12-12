@@ -122,6 +122,8 @@ export type EventLandingSectionsProps = {
   cfpPresentation?: CfpPublicPresentation;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
+  /** At least one published FAQ entry, so the Explore card never links to an empty page. */
+  hasFaq?: boolean;
   /**
    * Curated attendee organizations for the hero logo marquee. Omit the section when this list is
    * empty instead of rendering placeholders.

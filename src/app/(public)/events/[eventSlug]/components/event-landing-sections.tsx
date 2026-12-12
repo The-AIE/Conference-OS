@@ -19,6 +19,7 @@ import { SizzleSection } from "./landing-sections/sizzle";
 import { KeynotesSection } from "./landing-sections/keynotes";
 import { ReviewsSection } from "./landing-sections/reviews";
 import { TravelSection } from "./landing-sections/travel";
+import { ExploreSection } from "./landing-sections/explore";
 
 export type { FeaturedSpeaker } from "./landing-sections/_shared";
 export type { FeaturedSession } from "./landing-sections/_shared";
@@ -47,6 +48,7 @@ const SECTION_RENDERERS: Record<
   reviews: (p) => <ReviewsSection {...p} />,
   recap: (p) => <RecapSection {...p} />,
   travel: (p) => <TravelSection {...p} />,
+  explore: (p) => <ExploreSection {...p} />,
 };
 
 export function EventLandingSections(props: EventLandingSectionsProps) {

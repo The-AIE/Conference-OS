@@ -43,6 +43,25 @@ const COMPANY_TILE_CLASS =
 const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
 const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
 export type MarqueeTile = 'standard' | 'compact';
+
+/**
+ * A long roster in one strip takes minutes to come around. From this many
+ * entries up, the default is two rows moving in opposite directions, which
+ * shows twice the organizations at the same reading pace.
+ */
+export const MARQUEE_TWO_ROW_THRESHOLD = 16;
+
+/** Deal entries alternately so each row keeps the roster's ordering and mix. */
+export function splitMarqueeRows(
+  items: readonly MarqueeEntry[],
+  rows: 1 | 2,
+): MarqueeEntry[][] {
+  if (rows === 1) return [[...items]];
+  const first: MarqueeEntry[] = [];
+  const second: MarqueeEntry[] = [];
+  items.forEach((entry, index) => (index % 2 === 0 ? first : second).push(entry));
+  return second.length > 0 ? [first, second] : [first];
+}
 const MARK_TONE: Record<MarqueeVariant, string> = {
   orbit: '[filter:brightness(0)_invert(1)] opacity-60 hover:opacity-90',
   broadside: '[filter:brightness(0)] opacity-50 hover:opacity-80',
@@ -200,6 +219,7 @@ export function CompanyMarquee({
   tone = 'color',
   tile = 'standard',
   speedSeconds,
+  rows,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
@@ -213,6 +233,11 @@ export function CompanyMarquee({
    * not speed the logos past the reader. An explicit value overrides it.
    */
   speedSeconds?: number;
+  /**
+   * Strips to draw. Omitted picks two once the roster reaches
+   * MARQUEE_TWO_ROW_THRESHOLD; pass 1 to force a single strip.
+   */
+  rows?: 1 | 2;
 }) {
   // Two independent sources of "paused" so a hover-out never silently
   // resumes a scroll the user explicitly paused via the button — the
@@ -223,7 +248,13 @@ export function CompanyMarquee({
   const paused = explicitlyPaused || hovering;
   const reducedMotion = useReducedMotion();
   const labelId = useId();
-  const duration = speedSeconds ?? Math.max(220, items.length * 10);
+  const rowCount: 1 | 2 =
+    rows ?? (items.length >= MARQUEE_TWO_ROW_THRESHOLD ? 2 : 1);
+  const tracks = splitMarqueeRows(items, rowCount);
+  // Each row carries a share of the roster, so it gets the same share of the
+  // loop time: the logos pass at the pace of the single strip, never faster.
+  const duration =
+    (speedSeconds ?? Math.max(220, items.length * 10)) / tracks.length;
 
   if (items.length === 0) return null;
 
@@ -244,31 +275,35 @@ export function CompanyMarquee({
     <div className="relative">
       <div
         id={labelId}
-        className="overflow-hidden py-2"
+        className="space-y-4 overflow-hidden py-2 sm:space-y-6"
         style={{
           maskImage:
             'linear-gradient(90deg, transparent, black 10%, black 90%, transparent)',
         }}
+        onMouseEnter={() => setHovering(true)}
+        onMouseLeave={() => setHovering(false)}
       >
-        <div
-          className="public-ticker-track flex w-max items-center gap-10 sm:gap-16"
-          data-paused={paused ? 'true' : undefined}
-          style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
-          onMouseEnter={() => setHovering(true)}
-          onMouseLeave={() => setHovering(false)}
-        >
-          <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
-          {/*
-           * Duplicate the content only for a seamless visual loop. Keep aria-hidden so assistive technology
-           * does not announce each organization twice.
-           */}
+        {tracks.map((trackItems, trackIndex) => (
           <div
-            aria-hidden="true"
-            className="flex items-center gap-10 sm:gap-16"
+            key={trackIndex}
+            className="public-ticker-track flex w-max items-center gap-10 sm:gap-16"
+            data-paused={paused ? 'true' : undefined}
+            data-direction={trackIndex % 2 === 1 ? 'reverse' : undefined}
+            style={{ '--marquee-duration': `${duration}s` } as CSSProperties}
           >
-            <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} ariaHidden />
+            <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
+            {/*
+             * Duplicate the content only for a seamless visual loop. Keep aria-hidden so assistive technology
+             * does not announce each organization twice.
+             */}
+            <div
+              aria-hidden="true"
+              className="flex items-center gap-10 sm:gap-16"
+            >
+              <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} ariaHidden />
+            </div>
           </div>
-        </div>
+        ))}
       </div>
       <button
         type="button"

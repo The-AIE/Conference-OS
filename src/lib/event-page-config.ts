@@ -30,6 +30,7 @@ export const DEFAULT_SECTION_ORDER = [
   'reviews',
   'recap',
   'travel',
+  'explore',
 ] as const;
 
 export type EventPageSectionKey = (typeof DEFAULT_SECTION_ORDER)[number];
@@ -52,6 +53,7 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
   reviews: 'Reviews / testimonials',
   recap: 'Event recap',
   travel: 'Hotel & travel',
+  explore: 'Explore the event (site tour)',
 };
 
 export type SectionConfigEntry = {
@@ -364,6 +366,9 @@ export function buildEventPageDataAvailability(flags: {
     reviews: Boolean(flags.hasHighlightedReviews),
     recap: Boolean(flags.isCompleted),
     travel: Boolean(flags.hasTravelInfo),
+    // The section builds its own cards and renders nothing below three, so it
+    // is always offered; the organizer can still hide it.
+    explore: true,
   };
 }
 

@@ -38,20 +38,43 @@ const FULL_DATA = buildEventPageDataAvailability({
   hasTravelInfo: true,
 });
 
+// The zero-config conference page: what the event feels like first, a tour
+// of the rest of the site in the middle, the ways to take part last.
+const CONFERENCE_DEFAULT_ORDER = [
+  'hero',
+  'sizzle',
+  'about',
+  'keynotes',
+  'speakers',
+  'tracks',
+  'schedule',
+  'explore',
+  'sponsors',
+  'reviews',
+  'tickets',
+  'travel',
+  'cfp',
+  'scholarships',
+  'recap',
+];
+
 describe('parseSectionConfig', () => {
   it('returns the full default order when sections is null', () => {
     const entries = parseSectionConfig(null);
-    expect(entries.map((e) => e.key)).toEqual([...DEFAULT_SECTION_ORDER]);
+    expect(entries.map((e) => e.key)).toEqual(CONFERENCE_DEFAULT_ORDER);
+    expect([...entries.map((e) => e.key)].sort()).toEqual(
+      [...DEFAULT_SECTION_ORDER].sort()
+    );
     expect(entries.every((e) => e.visible)).toBe(true);
   });
 
   it('returns defaults for non-array / invalid JSON shapes', () => {
-    expect(parseSectionConfig('hero').map((e) => e.key)).toEqual([
-      ...DEFAULT_SECTION_ORDER,
-    ]);
-    expect(parseSectionConfig({ key: 'hero' }).map((e) => e.key)).toEqual([
-      ...DEFAULT_SECTION_ORDER,
-    ]);
+    expect(parseSectionConfig('hero').map((e) => e.key)).toEqual(
+      CONFERENCE_DEFAULT_ORDER
+    );
+    expect(parseSectionConfig({ key: 'hero' }).map((e) => e.key)).toEqual(
+      CONFERENCE_DEFAULT_ORDER
+    );
   });
 
   it('honors custom order and visibility; appends missing default keys', () => {
@@ -78,6 +101,7 @@ describe('parseSectionConfig', () => {
       'reviews',
       'recap',
       'travel',
+      'explore',
     ]);
     expect(entries.find((e) => e.key === 'hero')?.visible).toBe(false);
     expect(entries.find((e) => e.key === 'sponsors')?.visible).toBe(true);
@@ -91,7 +115,7 @@ describe('resolveEventPageConfig — merge + per-field fallback', () => {
     const dataNoAbout = { ...FULL_DATA, about: false };
     const resolved = resolveEventPageConfig(null, FALLBACK, dataNoAbout);
     expect(resolved.sections).toEqual(
-      DEFAULT_SECTION_ORDER.filter((k) => k !== 'about')
+      CONFERENCE_DEFAULT_ORDER.filter((k) => k !== 'about')
     );
     expect(resolved.heroHeadline).toBe('Example Conf 2027');
     expect(resolved.heroSubhead).toBe('A fictional sample conference.');
