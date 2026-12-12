@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
  * tests/e2e/responsive.spec.ts; this pins the fix in source.
  */
 const source = readFileSync(
-  join(process.cwd(), 'src/app/(public)/public-layout-client.tsx'),
+  join(process.cwd(), 'src/app/(public)/public-standalone-header.tsx'),
   'utf8',
 );
 

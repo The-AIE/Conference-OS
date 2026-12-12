@@ -10,6 +10,39 @@ This rehearsal requires PostgreSQL 16 client/server programs on `PATH`, OpenSSL,
 
 Leave `VERCEL` unset when self-hosting. Set `TRUSTED_PROXY_HOPS` only to the exact number of trusted proxies that append the real socket peer, and only when the origin is reachable only through that complete trusted proxy chain. A bypass or shorter path lets a caller supply the `X-Forwarded-For` value used for rate limits and request attribution. Follow the [rate-limiting proxy rule](../runbooks/rate-limiting.md#trusted-client-ip).
 
+For public-origin detection and custom-domain routing, `VERCEL=1` or a positive
+`TRUSTED_PROXY_HOPS` also enables `X-Forwarded-Host` and `X-Forwarded-Proto`.
+Every trusted proxy must preserve the edge's single public host (including any
+non-default port) and `http`/`https` protocol values; the edge must overwrite
+client-supplied values. Header lists and malformed values fail closed. With no
+trusted proxy configured, these forwarded headers are ignored and the request
+Host and protocol are used. For example, a trusted proxy terminating public
+`https://www.example.org` must send these headers even when its upstream uses HTTP:
+`X-Forwarded-Host: www.example.org` and `X-Forwarded-Proto: https`.
+
+**Upgrade behavior change:** previously, custom-domain routing used
+`X-Forwarded-Host` unconditionally. With the default `TRUSTED_PROXY_HOPS=0`,
+nginx/Caddy/ALB installations whose public host exists only in that header can
+now lose custom-domain routing. After TLS termination, the direct protocol may
+also be HTTP even when Host is preserved; the derived HTTP origin cannot classify
+a public HTTPS logo as CSP `self`. The application keeps ignoring untrusted
+forwarding and emits the non-fatal `untrusted_forwarding_ignored` configuration
+warning at most once per process when either forwarded host or protocol header
+arrives. The warning contains no request values or identifiers.
+
+For an origin isolated behind exactly one trusted proxy, set
+`TRUSTED_PROXY_HOPS=1`; for exactly two, set `TRUSTED_PROXY_HOPS=2`; for a longer
+chain, use its exact positive hop count. Apply the overwrite/preserve rules above
+for a single public host and protocol, and ensure each trusted proxy appends the
+real socket peer to `X-Forwarded-For`. Setting this value does not make a
+bypassable origin safe: first block direct access and shorter paths around the
+complete trusted chain. See the [upgrade note](../../CHANGELOG.md#unreleased).
+
+Middleware overwrites CSP origin metadata on matched requests. Logo actions
+ignore that raw header and recompute from Host and explicitly trusted forwarding;
+missing authority/protocol inputs fall back to the configured install origin.
+This uses the same isolated-origin trust requirement above.
+
 1. `npm ci`
 
    Install the revision's locked dependencies before invoking Prisma or `tsx` scripts.

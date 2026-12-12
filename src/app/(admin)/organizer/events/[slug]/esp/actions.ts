@@ -6,11 +6,10 @@
 
 import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
-import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { bulkSyncEvent } from "@/lib/esp/sync";
 import { requireEventPermission } from "@/lib/event-permission";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { updateEventIntegrationConfig } from "@/lib/integrations/update-event-config";
 import {
   testBeehiivConnection,
   type BeehiivConnectionResult,
@@ -24,7 +23,6 @@ import {
   type FieldMappingRule,
   type SourceFieldDescriptor,
 } from "@/lib/esp/field-mapping";
-import { preserveKnownConfigKeys } from "@/lib/integrations/config-fields";
 import { BeehiivProvider } from "@/lib/esp/providers/beehiiv";
 import type {
   BeehiivSignupFlowSummary,
@@ -37,14 +35,8 @@ const log = createLogger("slug-esp-actions");
 /** Use Beehiiv as the supported configurable field-mapping provider. */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
 
-/** This action's own EventIntegration.config key, excluded from what it preserves from elsewhere (it writes this one itself). */
-const FIELD_MAPPING_OWN_KEYS: ReadonlySet<string> = new Set(["fieldMappings"]);
-
 /** Store Beehiiv signup routing in the same integration row as field mappings. */
 const SIGNUP_ROUTING_INTEGRATION_ID = "beehiiv";
-
-/** This action's own EventIntegration.config key, excluded from what it preserves from elsewhere. */
-const SIGNUP_ROUTING_OWN_KEYS: ReadonlySet<string> = new Set(["signupRouting"]);
 
 interface UpdateEspConfigResult {
   success: boolean;
@@ -313,49 +305,10 @@ export async function saveBeehiivFieldMappingsAction(
       return { success: false, error: validation.error };
     }
 
-    // Read, merge, and write EventIntegration.config inside a retried SERIALIZABLE transaction. The
-    // generic integration editor updates the same column, so an external read would let concurrent
-    // saves discard each other's data.
-    await withSerializableRetry(async (tx) => {
-      const existing = await tx.eventIntegration.findUnique({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: FIELD_MAPPING_INTEGRATION_ID,
-          },
-        },
-        select: { config: true },
-      });
-      // Own only fieldMappings and preserve other explicitly allowed Beehiiv configuration through the
-      // shared positive allowlist. Spreading arbitrary stored objects or filtering secret names by
-      // blocklist could retain nested or newly named secrets.
-      const preserved = preserveKnownConfigKeys(
-        existing?.config,
-        FIELD_MAPPING_INTEGRATION_ID,
-        FIELD_MAPPING_OWN_KEYS,
-      );
-      const nextConfig = {
-        ...preserved,
-        fieldMappings: validation.mappings,
-      } as unknown as Prisma.InputJsonValue;
-
-      return tx.eventIntegration.upsert({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: FIELD_MAPPING_INTEGRATION_ID,
-          },
-        },
-        create: {
-          eventId: event.id,
-          integrationId: FIELD_MAPPING_INTEGRATION_ID,
-          enabled: false,
-          config: nextConfig,
-        },
-        update: {
-          config: nextConfig,
-        },
-      });
+    await updateEventIntegrationConfig(event.id, {
+      owner: "fieldMappings",
+      integrationId: FIELD_MAPPING_INTEGRATION_ID,
+      value: validation.mappings,
     });
 
     revalidatePath(`/organizer/events/${eventSlug}/esp`);
@@ -624,76 +577,22 @@ export async function saveBeehiivSignupRoutingAction(
       }
     }
 
-    let finalNewsletterBoxSignupFlowId: string | null = null;
-    let finalRegistrationSignupFlowId: string | null = null;
-
-    await withSerializableRetry(async (tx) => {
-      const existing = await tx.eventIntegration.findUnique({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: SIGNUP_ROUTING_INTEGRATION_ID,
-          },
-        },
-        select: { config: true },
-      });
-
-      // Re-derive the omitted field from THIS attempt's fresh read, not any
-      // snapshot taken before the transaction started.
-      const existingRouting = reconstructSignupRoutingConfig(
-        (existing?.config as Record<string, unknown> | null)?.signupRouting,
-      );
-      finalNewsletterBoxSignupFlowId = newsletterSupplied
-        ? newsletterValue
-        : (existingRouting?.newsletterBoxSignupFlowId ?? null);
-      finalRegistrationSignupFlowId = registrationSupplied
-        ? registrationValue
-        : (existingRouting?.registrationSignupFlowId ?? null);
-
-      const preserved = preserveKnownConfigKeys(
-        existing?.config,
-        SIGNUP_ROUTING_INTEGRATION_ID,
-        SIGNUP_ROUTING_OWN_KEYS,
-      );
-      const nextConfig: Record<string, unknown> = { ...preserved };
-      const routing: Record<string, string> = {};
-      if (finalNewsletterBoxSignupFlowId) {
-        routing.newsletterBoxSignupFlowId = finalNewsletterBoxSignupFlowId;
-      }
-      if (finalRegistrationSignupFlowId) {
-        routing.registrationSignupFlowId = finalRegistrationSignupFlowId;
-      }
-      if (Object.keys(routing).length > 0) {
-        nextConfig.signupRouting = routing;
-      } else {
-        delete nextConfig.signupRouting;
-      }
-
-      return tx.eventIntegration.upsert({
-        where: {
-          eventId_integrationId: {
-            eventId: event.id,
-            integrationId: SIGNUP_ROUTING_INTEGRATION_ID,
-          },
-        },
-        create: {
-          eventId: event.id,
-          integrationId: SIGNUP_ROUTING_INTEGRATION_ID,
-          enabled: false,
-          config: nextConfig as unknown as Prisma.InputJsonValue,
-        },
-        update: {
-          config: nextConfig as unknown as Prisma.InputJsonValue,
-        },
-      });
+    const saved = await updateEventIntegrationConfig(event.id, {
+      owner: "signupRouting",
+      integrationId: SIGNUP_ROUTING_INTEGRATION_ID,
+      value: {
+        ...(newsletterSupplied ? { newsletterBoxSignupFlowId: newsletterValue } : {}),
+        ...(registrationSupplied ? { registrationSignupFlowId: registrationValue } : {}),
+      },
     });
+    const finalRouting = reconstructSignupRoutingConfig(saved.config.signupRouting);
 
     revalidatePath(`/organizer/events/${eventSlug}/esp`);
 
     return {
       success: true,
-      selectedFlowId: finalNewsletterBoxSignupFlowId,
-      selectedRegistrationFlowId: finalRegistrationSignupFlowId,
+      selectedFlowId: finalRouting?.newsletterBoxSignupFlowId ?? null,
+      selectedRegistrationFlowId: finalRouting?.registrationSignupFlowId ?? null,
     };
   } catch (error) {
     log.error("Failed to save Beehiiv signup routing:", error instanceof Error ? error.message : "unknown error");
