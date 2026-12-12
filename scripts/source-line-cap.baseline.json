@@ -113,11 +113,11 @@
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
-    "lines": 916
+    "lines": 911
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx",
-    "lines": 901
+    "lines": 899
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",

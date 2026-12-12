@@ -26,7 +26,7 @@ const expectedPrimary: Record<string, string> = {
   VirtualRegistration: "id firstName lastName email organization joinedAt leftAt watchTimeSeconds createdAt",
   TicketOrder: "id purchaserFirstName purchaserLastName purchaserEmail billingCompany billingContactName billingEmail billingAddress taxId amountCents currency paymentMethod paymentStatus dueAt paidAt createdAt updatedAt",
   GroupSeat: "id inviteEmail claimedAt revokedAt createdAt updatedAt",
-  CfpSubmission: "id firstName lastName email bio photoUrl organization jobTitle linkedinUrl xHandle youtubeUrl websiteUrl talkTitle talkAbstract trackPreference slidesUrl videoUrl speakerNotes travelNeeds travelDetails avNeeds shirtSize status createdAt updatedAt",
+  CfpSubmission: "id firstName lastName email bio photoUrl organization jobTitle linkedinUrl xHandle youtubeUrl websiteUrl talkTitle talkAbstract trackPreference slidesUrl videoUrl speakerNotes coPresentersJson travelNeeds travelDetails avNeeds shirtSize status createdAt updatedAt",
   SpeakerComm: "id recipientEmail recipientName commType subject body status sentAt openedAt scheduledFor createdAt",
   VolunteerProfile: "id email emailNormalized name phone interests availability skills otherHelp internalNotes status statusUpdatedAt createdAt updatedAt",
   VolunteerBenefitGrant: "id labelSnapshot conditionsSnapshot status fulfilledAt createdAt updatedAt",

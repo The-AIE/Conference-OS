@@ -16,13 +16,7 @@ import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
 import { notifyDiscordCfpSubmission } from '@/lib/integrations/discord-notifications';
-import {
-  cfpEventIdSchema,
-  cfpRequestIdSchema,
-  cfpLegacyReplaySchema,
-  cfpSubmissionSchema,
-  matchesCfpRequestId,
-} from '@/lib/cfp-validation';
+import { cfpEventIdSchema, cfpRequestIdSchema, cfpLegacyReplaySchema, cfpSubmissionSchema, matchesCfpRequestId, serializeCfpCoPresenters } from '@/lib/cfp-validation';
 import { normalizeSafeText } from '@/lib/input-security';
 import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
 import { subscribeCfpSubmitterToEsp } from '@/lib/esp/cfp-submission-subscribe';
@@ -237,6 +231,7 @@ export async function submitCfpProposal(
             slidesUrl: input.slidesUrl || null,
             videoUrl: input.videoUrl || null,
             speakerNotes: input.speakerNotes || null,
+            coPresentersJson: serializeCfpCoPresenters(input.coPresenters),
             travelNeeds: input.travelNeeds,
             travelDetails: input.travelDetails || null,
             avNeeds: input.avNeeds || null,
