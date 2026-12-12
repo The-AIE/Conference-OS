@@ -149,7 +149,7 @@ describe('CFP communication rendering and delivery', () => {
       })
     );
     expect(mocks.speakerCommUpdateMany).toHaveBeenCalledWith({
-      where: { id: deliveryKey, status: { in: ['PENDING', 'FAILED'] } },
+      where: { id: deliveryKey, status: { in: ['PENDING'] } },
       data: expect.objectContaining({ status: 'SENT', sentAt: expect.any(Date) }),
     });
   });
@@ -157,7 +157,8 @@ describe('CFP communication rendering and delivery', () => {
   it('records provider failure without throwing or changing the committed decision', async () => {
     mocks.sendEmail.mockResolvedValue({
       success: false,
-      error: 'Email provider unavailable',
+      error: 'Email delivery failed',
+      outcome: 'refused',
       code: 'ERR_EMAIL_002',
     });
 
@@ -167,10 +168,10 @@ describe('CFP communication rendering and delivery', () => {
       emailed: false,
       commType: 'CFP_ACCEPTED',
       skipped: undefined,
-      error: 'Email provider unavailable',
+      error: 'Email delivery failed',
     });
     expect(mocks.speakerCommUpdateMany).toHaveBeenCalledWith({
-      where: { id: 'cfp-accepted-sub-1', status: { in: ['PENDING', 'FAILED'] } },
+      where: { id: 'cfp-accepted-sub-1', status: { in: ['PENDING'] } },
       data: expect.objectContaining({ status: 'FAILED', sentAt: null }),
     });
   });
@@ -279,7 +280,7 @@ describe('CFP communication rendering and delivery', () => {
     expect(mocks.speakerCommUpdateMany).toHaveBeenCalledWith({
       where: {
         id: ['cfp', 'received', 'sub', '1'].join('-'),
-        status: { in: ['PENDING', 'FAILED'] },
+        status: { in: ['PENDING'] },
       },
       data: expect.objectContaining({ status: 'SENT' }),
     });

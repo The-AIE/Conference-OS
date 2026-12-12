@@ -746,7 +746,7 @@ export default function CfpManagementClient({
         setStatusOverrides((prev) => ({ ...prev, [submissionId]: newStatus }));
         const statusMessage = `Status updated to ${newStatus.replace(/_/g, ' ')}`;
         if (result.emailError) {
-          const message = `${statusMessage}, but the applicant email was not sent. Retry the same status after email delivery recovers.`;
+          const message = `${statusMessage}. ${result.emailError}`;
           setBanner({ type: 'info', message });
           toast.error(message);
         } else {
@@ -801,7 +801,7 @@ export default function CfpManagementClient({
           (result.updatedCount ?? ids.length) === 1 ? '' : 's'
         } to ${bulkStatus.replace(/_/g, ' ')}`;
         if (result.emailFailedCount) {
-          const deliveryMessage = `${message}. ${result.emailFailedCount} applicant email${
+          const deliveryMessage = result.error ? `${message}. ${result.error}` : `${message}. ${result.emailFailedCount} applicant email${
             result.emailFailedCount === 1 ? '' : 's'
           } could not be sent; retry the same status after email delivery recovers.`;
           setBanner({ type: 'info', message: deliveryMessage });

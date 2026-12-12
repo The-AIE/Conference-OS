@@ -113,7 +113,7 @@
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
-    "lines": 911
+    "lines": 881
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/cfp/cfp-form.tsx",

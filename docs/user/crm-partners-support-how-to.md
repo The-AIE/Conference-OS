@@ -227,6 +227,12 @@ record. Event-private notes and sponsor relationships remain event-scoped.
 appears in relevant CRM support history without converting private content into
 public profile data.
 
+If a reply reports "Email delivery outcome unknown. Check delivery before taking
+manual action.", check the provider's delivery records before any manual follow-up.
+The reply is not recorded as sent without a provider success ID. Repeating the
+same reply with unchanged delivery settings and thread position retains its delivery key;
+the warning does not mean the provider refused the message.
+
 ## Transfer a case between event or sponsor queues
 
 1. Open the case and inspect its current event, queue, sender, organization,

@@ -19,7 +19,10 @@ import {
 import type { CommStatus, SpeakerCommType } from '@prisma/client';
 
 const log = createLogger('cfp-comms');
-const RETRYABLE_STATUSES: CommStatus[] = ['PENDING', 'FAILED'];
+// PENDING is an exclusive in-flight claim, also retained after an unknown outcome.
+// Never reclaim it automatically: a process can stop after the provider accepts mail.
+const RETRYABLE_STATUSES: CommStatus[] = ['FAILED'];
+export const CFP_DELIVERY_UNKNOWN = 'Email delivery outcome unknown. Check delivery before taking manual action.';
 
 export interface CfpNotificationTarget {
   submissionId: string;
@@ -47,6 +50,7 @@ type NotifyCfpResult = {
   alreadySent?: boolean;
   skipped?: boolean;
   error?: string;
+  outcome?: "unknown";
 };
 
 function hasPrismaCode(error: unknown, code: string): boolean {
@@ -182,9 +186,9 @@ async function deliverCfpEmail(
   deliveryKey: string,
   triggeredBy?: string
 ): Promise<NotifyCfpResult> {
-  let status: CommStatus | null = null;
+  let claimed = false;
   try {
-    const row = await prisma.speakerComm.create({
+    await prisma.speakerComm.create({
       data: {
         id: deliveryKey,
         eventId: target.eventId,
@@ -199,10 +203,10 @@ async function deliverCfpEmail(
       },
       select: { status: true },
     });
-    status = row.status;
+    claimed = true;
   } catch (error) {
     if (!hasPrismaCode(error, 'P2002')) {
-      log.error('Failed to create CFP email delivery claim', error);
+      log.error('Failed to create CFP email delivery claim');
       return { emailed: false, commType: email.commType, error: 'Delivery log unavailable' };
     }
     let existing: {
@@ -221,8 +225,8 @@ async function deliverCfpEmail(
           status: true,
         },
       });
-    } catch (lookupError) {
-      log.error('Failed to inspect existing CFP email delivery claim', lookupError);
+    } catch {
+      log.error('Failed to inspect existing CFP email delivery claim');
       return {
         emailed: false,
         commType: email.commType,
@@ -241,10 +245,20 @@ async function deliverCfpEmail(
     if (existing.status === 'SENT' || existing.status === 'DELIVERED') {
       return { emailed: false, commType: email.commType, alreadySent: true };
     }
-    status = existing.status;
+    if (existing.status === 'PENDING') {
+      return { emailed: false, commType: email.commType, error: CFP_DELIVERY_UNKNOWN, outcome: 'unknown' };
+    }
+    if (RETRYABLE_STATUSES.includes(existing.status)) {
+      const retry = await prisma.speakerComm.updateMany({
+        where: { id: deliveryKey, status: { in: RETRYABLE_STATUSES } },
+        data: { status: 'PENDING' },
+      });
+      claimed = retry.count === 1;
+      if (!claimed) return { emailed: false, commType: email.commType, error: CFP_DELIVERY_UNKNOWN, outcome: 'unknown' };
+    }
   }
 
-  if (!status || !RETRYABLE_STATUSES.includes(status)) {
+  if (!claimed) {
     return { emailed: false, commType: email.commType, skipped: true };
   }
 
@@ -257,27 +271,31 @@ async function deliverCfpEmail(
       text: email.text,
       idempotencyKey: deliveryKey,
     });
-  } catch (error) {
-    log.error('Unexpected CFP email provider failure', error);
-    delivery = { success: false, error: 'Email delivery failed', code: 'ERR_EMAIL_002' };
+  } catch {
+    log.error('Unexpected CFP email provider failure');
+    delivery = { success: false, error: 'Email delivery failed', code: 'ERR_EMAIL_002', outcome: 'unknown' };
   }
 
+  const unknown = !delivery.success && !('skipped' in delivery && delivery.skipped) &&
+    (!('outcome' in delivery) || delivery.outcome !== 'refused');
   try {
     await prisma.speakerComm.updateMany({
-      where: { id: deliveryKey, status: { in: RETRYABLE_STATUSES } },
+      where: { id: deliveryKey, status: { in: ['PENDING'] } },
       data: delivery.success
         ? { status: 'SENT', sentAt: new Date(), subject: email.subject, body: email.text }
-        : { status: 'FAILED', sentAt: null, subject: email.subject, body: email.text },
+        : { status: unknown ? 'PENDING' : 'FAILED', sentAt: null, subject: email.subject, body: email.text },
     });
-  } catch (error) {
-    log.error('Failed to update CFP email delivery log', error);
+  } catch {
+    log.error('Failed to update CFP email delivery log');
+    return { emailed: delivery.success, commType: email.commType, error: CFP_DELIVERY_UNKNOWN, outcome: 'unknown' };
   }
 
   return {
     emailed: delivery.success,
     commType: email.commType,
     skipped: 'skipped' in delivery ? delivery.skipped : undefined,
-    error: delivery.success ? undefined : delivery.error,
+    error: unknown ? CFP_DELIVERY_UNKNOWN : delivery.success ? undefined : delivery.error,
+    ...(unknown ? { outcome: 'unknown' as const } : {}),
   };
 }
 
@@ -291,8 +309,8 @@ export async function notifyCfpReceived(
       buildCfpReceivedEmail(target, settings),
       `cfp-received-${target.submissionId}`
     );
-  } catch (error) {
-    log.error('Failed to prepare CFP received email', error);
+  } catch {
+    log.error('Failed to prepare CFP received email');
     return { emailed: false, commType: 'CFP_RECEIVED', error: 'Email preparation failed' };
   }
 }
@@ -312,8 +330,8 @@ export async function notifyCfpStatusChange(
       `cfp-${email.commType.toLowerCase().replace('cfp_', '')}-${target.submissionId}`,
       opts?.triggeredBy
     );
-  } catch (error) {
-    log.error('Failed to prepare CFP status email', error);
+  } catch {
+    log.error('Failed to prepare CFP status email');
     return {
       emailed: false,
       commType: commTypeForStatus(status),

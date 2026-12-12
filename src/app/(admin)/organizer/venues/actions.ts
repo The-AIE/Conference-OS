@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import type { Venue, Room } from '@prisma/client';
 import type { VenueLayoutWithBooths } from '@/lib/services/venues';
@@ -130,7 +130,7 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
 
 export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> {
   try {
-    const actorId = await requireEventPermission('event:manage', { resource: 'room', id: input.id });
+    const actorId = await requireSiteAdmin();
     return await venues.updateRoom(input, actorId);
   } catch (error) {
     log.error('Failed to update room');
@@ -143,7 +143,7 @@ export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> 
 
 export async function deleteRoom(roomId: string): Promise<ActionResult> {
   try {
-    await requireEventPermission('event:manage', { resource: 'room', id: roomId });
+    await requireSiteAdmin();
 
     if (!roomId) {
       return { success: false, error: 'Room ID is required' };
@@ -285,7 +285,7 @@ export async function createVenueBoothAction(
 
 export async function updateVenueBoothAction(input: UpdateBoothInput): Promise<ActionResult> {
   try {
-    await requireEventPermission('event:manage', { resource: 'booth', id: input.id });
+    await requireSiteAdmin();
     await venueBoothLayouts.updateVenueBooth({
       id: input.id,
       boothNumber: input.boothNumber,
@@ -305,7 +305,7 @@ export async function updateVenueBoothAction(input: UpdateBoothInput): Promise<A
 
 export async function deleteVenueBoothAction(boothId: string): Promise<ActionResult> {
   try {
-    await requireEventPermission('event:manage', { resource: 'booth', id: boothId });
+    await requireSiteAdmin();
     if (!boothId) return { success: false, error: 'Booth ID is required' };
     await venueBoothLayouts.deleteVenueBooth(boothId);
     return { success: true };
@@ -323,7 +323,7 @@ export async function setVenueBoothArchivedAction(
   archived: boolean
 ): Promise<ActionResult> {
   try {
-    await requireEventPermission('event:manage', { resource: 'booth', id: boothId });
+    await requireSiteAdmin();
     if (!boothId) return { success: false, error: 'Booth ID is required' };
     await venueBoothLayouts.setVenueBoothArchived(boothId, archived);
     return { success: true };

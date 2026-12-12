@@ -891,3 +891,38 @@ test("track rename allowances admit no other declaration kind or barrel export",
     assert.throws(() => assertFrozenLiveExports(exported), assert.AssertionError, name);
   }
 });
+
+test("the exact #483 CFP decision adapter allowance rejects scope, actor, notify, stale-base, and neighboring edits", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  const cfp = files.find(file => file.name === "src/lib/mcp-tools/handlers/cfp.ts");
+  const declaration = source => {
+    const tree = ts.createSourceFile(cfp.name, source, ts.ScriptTarget.Latest, true);
+    const node = tree.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "setCfpStatus");
+    assert.ok(node);
+    return declarationSourceText(tree, node).trim();
+  };
+  const before = declaration(base);
+  const after = declaration(cfp.source);
+  const evaluate = (oldText, newText) => evaluateSources(oldText, [{ name: cfp.name, source: newText }]).status;
+  assert.equal(evaluate(before, after), "ok");
+  for (const [from, to] of [
+    ["!eventInScope(ctx, existing.eventId)", "false"],
+    ["mcpAuditActor(ctx)", "mcpAuditActor({ ...ctx, keyId: 'wrong' })"],
+    ["params.notify !== false", "true"],
+    ["decideCfpSubmission({", "otherCommand({"],
+    ["emailError: email.error", "emailError: existing.email"],
+  ]) {
+    const changed = after.replace(from, to);
+    assert.notEqual(changed, after);
+    assert.equal(evaluate(before, changed), "mismatch", from);
+  }
+  assert.equal(evaluate(before.replace("const notify", "const oldNotify"), after), "mismatch");
+  assert.equal(evaluate(before, after.replace("export async function", "async function")), "mismatch");
+  assert.equal(evaluate(before, after.replaceAll("setCfpStatus", "setCfpStatusExtra")), "mismatch");
+  assert.equal(evaluate(before, `${after}\nconst unapproved = true;`), "mismatch");
+  assert.equal(evaluateSources(base, files.map(file => file.name === cfp.name
+    ? { ...file, source: file.source.replace("return prisma.cfpSubmission.findMany", "return otherClient.cfpSubmission.findMany") }
+    : file)).status, "mismatch");
+});

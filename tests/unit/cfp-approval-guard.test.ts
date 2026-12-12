@@ -39,8 +39,12 @@ vi.mock('@/lib/cfp-reviewer-access', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    async $transaction(fn: (tx: unknown) => Promise<unknown>) { return fn(this); },
+    $queryRaw: async () => [],
+    domainEvent: { createMany: async () => ({ count: 1 }) },
     cfpSubmission: {
       findUnique: mocks.cfpSubmissionFindUnique,
+      findFirst: mocks.cfpSubmissionFindUnique,
       update: mocks.cfpSubmissionUpdate,
     },
     cfpScore: {
@@ -64,7 +68,8 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
-vi.mock('@/lib/cfp-comms', () => ({
+vi.mock('@/lib/cfp-comms', async original => ({
+  ...await original<typeof import('@/lib/cfp-comms')>(),
   notifyCfpReceived: vi.fn(),
   notifyCfpStatusChange: mocks.notifyCfpStatusChange,
 }));
@@ -177,7 +182,7 @@ describe('CFP approval guard — only organizers change status', () => {
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.cfpSubmissionUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'sub_1' },
+        where: { id: 'sub_1', eventId: 'event_1' },
         data: expect.objectContaining({ status: 'ACCEPTED' }),
       })
     );

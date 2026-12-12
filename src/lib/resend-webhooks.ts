@@ -192,6 +192,8 @@ export async function applyEmailDeliverabilityEvent(
         recipientEmail: { equals: email, mode: 'insensitive' },
         channel: { in: ['EMAIL', 'BOTH'] },
         status: { in: [...MARKABLE_STATUSES] },
+        // Recipient-only events cannot confirm an in-flight or unknown CFP send.
+        NOT: { cfpSubmissionId: { not: null }, status: 'PENDING', sentAt: null },
       },
       data: { status: 'BOUNCED' },
     });
