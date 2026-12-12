@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   send: vi.fn(),
   admin: vi.fn(),
   demo: vi.fn(),
+  log: vi.fn(),
 }));
 vi.mock("@/lib/db", () => { const prisma = {
   $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
@@ -76,10 +77,12 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/public-app-url", () => ({ publicAppUrl: (path: string) => `https://example.test${path}` }));
 vi.mock("resend", () => ({ Resend: class { emails = { send: state.send }; } }));
 vi.mock("@/lib/resend-rate-limit", () => ({ waitForResendSendSlot: async () => undefined }));
+vi.mock("@/lib/logger", () => ({ createLogger: () => ({ error: state.log }) }));
 
 import { updateCfpSubmissionStatus, bulkUpdateCfpSubmissionStatus } from "@/app/(public)/events/[eventSlug]/cfp/actions";
 import { setCfpStatus } from "@/lib/mcp-tools/handlers/cfp";
 import { sendEmail } from "@/lib/resend";
+import { prisma } from "@/lib/db";
 
 const ctx: McpAuthContext = { keyId: "caller-a", eventId: "event-a", role: "speaker_admin", scopes: ["mcp"] };
 const statuses = ["ACCEPTED", "DECLINED", "WAITLISTED"] as const;
@@ -94,6 +97,7 @@ async function decide(adapter: Adapter, status: string, notify: boolean) {
 }
 
 beforeEach(() => {
+  state.log.mockReset();
   state.demo.mockReset().mockResolvedValue(undefined);
   state.status = "SUBMITTED";
   state.feeds.length = 0;
@@ -104,7 +108,7 @@ beforeEach(() => {
   vi.stubEnv("RESEND_API_KEY", "test-key");
   vi.stubEnv("RESEND_FROM_EMAIL", "Conference OS <support@example-mail.org>");
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("#483 decided parity and notification contract", () => {
   it.each(matrix)("characterizes $status / $adapter / notify=$notify", async ({ status, adapter, notify }) => {
@@ -257,9 +261,90 @@ describe("#483 permission, identity, and unchanged nondecision status contracts"
   });
   it("keeps the exact bulk email-failure count for an unknown outcome", async () => {
     state.send.mockRejectedValueOnce(new Error("private transport detail"));
-    expect(await decide("organizer bulk", "DECLINED", true)).toEqual({ success: true, updatedCount: 1, emailFailedCount: 1, errors: undefined, error: undefined });
+    expect(await decide("organizer bulk", "DECLINED", true)).toEqual({ success: true, updatedCount: 1, emailFailedCount: 1, errors: undefined,
+      error: "Email delivery outcome unknown. Check delivery before taking manual action." });
     expect(state.status).toBe("DECLINED");
     expect(state.feeds).toHaveLength(1);
     expect(state.comms.get("cfp-declined-submission-a")).toMatchObject({ status: "PENDING" });
+  });
+});
+
+describe('#483 organizer delivery results', () => {
+  it.each([true, false])('returns the committed MCP result when audit metadata fails and delivery recorded=%s', async recorded => {
+    const updateAudit = vi.spyOn(prisma.auditLog, 'update').mockRejectedValueOnce(new Error('private database detail'));
+    if (!recorded) vi.spyOn(prisma.speakerComm, 'updateMany').mockRejectedValueOnce(new Error('private delivery log detail'));
+    expect(await setCfpStatus({ submissionId: 'submission-a', status: 'ACCEPTED' }, ctx)).toEqual({
+      id: 'submission-a', talkTitle: 'Example talk', status: 'ACCEPTED', emailed: true,
+      ...(!recorded ? { emailError: 'Email delivery outcome unknown. Check delivery before taking manual action.' } : {}),
+    });
+    expect(updateAudit).toHaveBeenCalledTimes(1);
+    expect(state.status).toBe('ACCEPTED');
+    expect(state.feeds).toHaveLength(1);
+    expect(state.audits).toEqual([expect.objectContaining({ diff: expect.objectContaining({ to: 'ACCEPTED', emailed: false }) })]);
+    expect(state.comms.get('cfp-accepted-submission-a')).toMatchObject({ status: recorded ? 'SENT' : 'PENDING' });
+    expect(state.log.mock.calls).toEqual([
+      ...(!recorded ? [['Failed to update CFP email delivery log']] : []),
+      ['Failed to update CFP decision audit metadata'],
+    ]);
+    const replay = await setCfpStatus({ submissionId: 'submission-a', status: 'ACCEPTED' }, ctx);
+    expect(replay).toEqual({ id: 'submission-a', talkTitle: 'Example talk', status: 'ACCEPTED', emailed: false,
+      ...(!recorded ? { emailError: 'Email delivery outcome unknown. Check delivery before taking manual action.' } : {}),
+    });
+    expect(state.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['organizer single', 'organizer bulk'] as const)('%s retains unknown, refusal, and accepted-but-unrecorded outcomes', async adapter => {
+    for (const outcome of ['unknown', 'refused', 'accepted but unrecorded']) {
+      state.comms.clear();
+      state.send.mockReset().mockResolvedValue({ data: { id: 'delivery-a' }, error: null });
+      if (outcome === 'unknown') state.send.mockRejectedValueOnce(new Error('private transport detail'));
+      if (outcome === 'refused') state.send.mockResolvedValueOnce({ data: null, error: { statusCode: 422, message: 'private refusal' } });
+      if (outcome === 'accepted but unrecorded') vi.spyOn(prisma.speakerComm, 'updateMany').mockRejectedValueOnce(new Error('private database detail'));
+      const result = await decide(adapter, 'ACCEPTED', true);
+      const unknown = 'Email delivery outcome unknown. Check delivery before taking manual action.';
+      if (adapter === 'organizer single') expect(result).toMatchObject({ success: true,
+        emailSent: outcome === 'accepted but unrecorded', emailError: outcome === 'refused' ? 'Email delivery failed' : unknown });
+      else expect(result).toEqual({ success: true, updatedCount: 1, emailFailedCount: 1, errors: undefined,
+        error: outcome === 'refused' ? undefined : unknown });
+      expect(state.comms.get('cfp-accepted-submission-a')).toMatchObject({ status: outcome === 'refused' ? 'FAILED' : 'PENDING' });
+      await decide(adapter, 'ACCEPTED', true);
+      expect(state.send).toHaveBeenCalledTimes(outcome === 'refused' ? 2 : 1);
+      expect(state.send.mock.calls.map(call => call[1])).toEqual(Array(outcome === 'refused' ? 2 : 1).fill({ idempotencyKey: 'cfp-accepted-submission-a' }));
+    }
+  });
+});
+
+describe.each(['single', 'bulk'])('#483 %s notification input boundary', entry => {
+  const invoke = (status: string, options: unknown) => entry === 'single'
+    ? Reflect.apply(updateCfpSubmissionStatus, undefined, ['submission-a', status, options])
+    : Reflect.apply(bulkUpdateCfpSubmissionStatus, undefined, [['submission-a'], status, options]);
+
+  it.each([undefined, {}, { notify: undefined }, { notify: true }, { notify: false }])('honors valid options %j', async options => {
+    const result = await invoke('ACCEPTED', options);
+    expect(result.success).toBe(true);
+    expect(state.status).toBe('ACCEPTED');
+    expect(state.feeds).toHaveLength(1);
+    const count = options?.notify === false ? 0 : 1;
+    expect(state.send).toHaveBeenCalledTimes(count);
+    expect(state.comms.size).toBe(count);
+    if (count) expect(state.comms.get('cfp-accepted-submission-a')).toMatchObject({ status: 'SENT' });
+  });
+
+  it.each(['false', 'true', null, 0, 1, [], {}])('rejects notify=%j before any read, write, or send', async notify => {
+    const read = vi.spyOn(prisma.cfpSubmission, 'findUnique');
+    const write = vi.spyOn(prisma.cfpSubmission, 'update');
+    for (const status of ['ACCEPTED', 'SUBMITTED']) {
+      expect(await invoke(status, { notify })).toEqual({ success: false,
+        error: entry === 'single' ? 'Failed to update submission status' : 'Failed to update submission statuses' });
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(state.status).toBe('SUBMITTED');
+    expect(state.feeds).toEqual([]);
+    expect(state.audits).toEqual([]);
+    expect(state.comms.size).toBe(0);
+    expect(state.send).not.toHaveBeenCalled();
+    expect(state.log.mock.calls).toEqual(Array(2).fill([entry === 'single'
+      ? 'Error updating CFP submission status' : 'Error bulk updating CFP statuses']));
   });
 });

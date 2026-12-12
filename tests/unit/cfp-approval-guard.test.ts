@@ -68,7 +68,8 @@ vi.mock('@/lib/db', () => ({
 }));
 
 vi.mock('@/lib/resend', () => ({ sendEmail: mocks.sendEmail }));
-vi.mock('@/lib/cfp-comms', () => ({
+vi.mock('@/lib/cfp-comms', async original => ({
+  ...await original<typeof import('@/lib/cfp-comms')>(),
   notifyCfpReceived: vi.fn(),
   notifyCfpStatusChange: mocks.notifyCfpStatusChange,
 }));

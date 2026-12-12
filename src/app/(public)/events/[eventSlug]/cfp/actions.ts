@@ -16,7 +16,7 @@ import { resolveAvatarUrl } from '@/lib/person-avatar';
 import type { CfpStatus } from '@prisma/client';
 import { notifySlackCfpSubmission } from '@/lib/integrations/slack-notifications';
 import { notifyDiscordCfpSubmission } from '@/lib/integrations/discord-notifications';
-import { cfpEventIdSchema, cfpRequestIdSchema, cfpLegacyReplaySchema, cfpSubmissionSchema, matchesCfpRequestId, serializeCfpCoPresenters } from '@/lib/cfp-validation';
+import { cfpDecisionOptionsSchema, cfpEventIdSchema, cfpRequestIdSchema, cfpLegacyReplaySchema, cfpSubmissionSchema, matchesCfpRequestId, serializeCfpCoPresenters } from '@/lib/cfp-validation';
 import { normalizeSafeText } from '@/lib/input-security';
 import { recordRecordingPhotoRelease } from '@/lib/recording-release-consent';
 import { subscribeCfpSubmitterToEsp } from '@/lib/esp/cfp-submission-subscribe';
@@ -28,7 +28,7 @@ import { after } from 'next/server';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
-import { notifyCfpReceived, notifyCfpStatusChange } from '@/lib/cfp-comms';
+import { CFP_DELIVERY_UNKNOWN, notifyCfpReceived, notifyCfpStatusChange } from '@/lib/cfp-comms';
 import { decideCfpSubmission, isCfpDecision } from '@/lib/cfp-decision';
 import { cfpIneligibleMessage, resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { parseCfpCommunicationSettingsInput } from '@/lib/cfp-templates';
@@ -562,6 +562,7 @@ export async function updateCfpSubmissionStatus(
   options?: { notify?: boolean }
 ) {
   try {
+    cfpDecisionOptionsSchema.parse(options);
     const adminId = await requireAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: 'Unauthorized' };
@@ -576,12 +577,6 @@ export async function updateCfpSubmissionStatus(
       select: {
         id: true,
         eventId: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        talkTitle: true,
-        talkFormat: true,
-        talkLevel: true,
         status: true,
         event: {
           select: { name: true, slug: true },
@@ -655,6 +650,7 @@ export async function bulkUpdateCfpSubmissionStatus(
   errors?: string[];
 }> {
   try {
+    cfpDecisionOptionsSchema.parse(options);
     const adminId = await requireAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: 'Unauthorized' };
@@ -671,6 +667,7 @@ export async function bulkUpdateCfpSubmissionStatus(
     const uniqueIds = [...new Set(submissionIds.filter(Boolean))];
     let updatedCount = 0;
     let emailFailedCount = 0;
+    let emailWarning: string | undefined;
     const errors: string[] = [];
 
     for (const id of uniqueIds) {
@@ -678,6 +675,9 @@ export async function bulkUpdateCfpSubmissionStatus(
       if (result.success) {
         updatedCount++;
         if (result.emailError) emailFailedCount++;
+        if (result.emailError === CFP_DELIVERY_UNKNOWN) {
+          emailWarning = result.emailError;
+        }
       } else {
         errors.push(`${id}: ${result.error || 'Failed'}`);
       }
@@ -690,11 +690,11 @@ export async function bulkUpdateCfpSubmissionStatus(
       errors: errors.length ? errors : undefined,
       error:
         errors.length > 0
-          ? `${updatedCount} updated, ${errors.length} failed — ${errors[0]}`
-          : undefined,
+          ? `${updatedCount} updated, ${errors.length} failed — ${errors[0]}${emailWarning ? `. ${emailWarning}` : ''}`
+          : emailWarning,
     };
-  } catch (error) {
-    log.error('Error bulk updating CFP statuses:', error);
+  } catch {
+    log.error('Error bulk updating CFP statuses');
     return { success: false, error: 'Failed to update submission statuses' };
   }
 }

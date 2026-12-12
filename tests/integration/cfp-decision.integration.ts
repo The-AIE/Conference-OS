@@ -242,4 +242,29 @@ describeWithPostgres("CFP decision atomicity and delivery (#483)", getDb => {
     });
     expect(state.send).toHaveBeenCalledTimes(1);
   });
+
+  it("returns MCP success when only the post-commit audit metadata update fails", async () => {
+    const { db, event, submission } = await fixture();
+    let attempts = 0;
+    state.client = db.$extends({ query: { auditLog: { async update() {
+      attempts++;
+      expect((await snapshot(event.id)).mail[0].status).toBe('SENT');
+      throw new Error('private database detail');
+    } } } });
+    expect(await setCfpStatus({ submissionId: submission.id, status: 'ACCEPTED' }, context(event.id))).toEqual({
+      id: submission.id, talkTitle: 'Proof', status: 'ACCEPTED', emailed: true,
+    });
+    expect(attempts).toBe(1);
+    const result = await snapshot(event.id);
+    expect(result.submissions[0].status).toBe('ACCEPTED');
+    expect(result.feed).toHaveLength(1);
+    expect(result.audit).toEqual([expect.objectContaining({ diff: expect.objectContaining({ from: 'SUBMITTED', to: 'ACCEPTED', emailed: false }) })]);
+    expect(result.mail).toHaveLength(1);
+    expect(result.mail[0].status).toBe('SENT');
+    expect(await setCfpStatus({ submissionId: submission.id, status: 'ACCEPTED' }, context(event.id))).toEqual({
+      id: submission.id, talkTitle: 'Proof', status: 'ACCEPTED', emailed: false,
+    });
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(attempts).toBe(1);
+  });
 }, { runChild: createSetsidPostgresRunner() });

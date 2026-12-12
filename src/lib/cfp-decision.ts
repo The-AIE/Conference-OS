@@ -7,6 +7,9 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { normalizeActivityWrite, ACTIVITY_EVENT_NAMES } from "@/lib/activity-write";
 import { notifyCfpStatusChange } from "@/lib/cfp-comms";
+import { createLogger } from "@/lib/logger";
+
+const log = createLogger("cfp-decision");
 
 export type CfpDecision = "ACCEPTED" | "DECLINED" | "WAITLISTED";
 export function isCfpDecision(status: string): status is CfpDecision {
@@ -101,12 +104,17 @@ export async function decideCfpSubmission(input: {
       )
     : { emailed: false };
   if (audit && email.emailed) {
-    await prisma.auditLog.update({
-      where: { id: audit.id },
-      data: {
-        diff: { ...(audit.diff as Prisma.JsonObject), emailed: true },
-      },
-    });
+    try {
+      await prisma.auditLog.update({
+        where: { id: audit.id },
+        data: {
+          diff: { ...(audit.diff as Prisma.JsonObject), emailed: true },
+        },
+      });
+    } catch {
+      // The decision and delivery already committed; metadata failure must not invite a resend.
+      log.error("Failed to update CFP decision audit metadata");
+    }
   }
   return { submission, email };
 }

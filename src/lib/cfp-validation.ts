@@ -14,6 +14,8 @@ import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-cons
 
 export const CFP_URL_MAX_LENGTH = 2_048;
 
+export const cfpDecisionOptionsSchema = z.object({ notify: z.boolean().optional() }).optional();
+
 export const cfpEventIdSchema = z
   .string()
   .trim()
