@@ -26,10 +26,8 @@ import { escapeCsvField } from '@/lib/reports/csv';
 import type { CfpCommunicationSettingsInput } from '@/lib/cfp-templates';
 import Link from 'next/link';
 import { EmptyState, StatusBanner } from '@/components/organizer';
-import {
-  ReviewersSection,
-  type CfpReviewerRow,
-} from './reviewers-section';
+import { ReviewersSection, type CfpReviewerRow } from './reviewers-section';
+import { CfpCoPresentersDetail, type CfpCoPresenterRow } from './cfp-co-presenters-detail';
 import { CfpCommunicationSettings } from './cfp-communication-settings';
 
 export interface CfpScoreAggregate {
@@ -79,6 +77,8 @@ export interface CfpSubmissionWithScores {
   slidesUrl?: string | null;
   videoUrl?: string | null;
   speakerNotes: string | null;
+  /** #723: named by the submitter; absent or empty for a solo proposal. */
+  coPresenters?: CfpCoPresenterRow[];
   travelNeeds: boolean;
   travelDetails: string | null;
   avNeeds: string | null;
@@ -326,6 +326,7 @@ export function CfpSubmissionDetail({
       <DetailEssay label="Abstract" value={submission.talkAbstract} />
       <DetailEssay label="Bio" value={submission.bio} />
       <DetailEssay label="Speaker notes" value={submission.speakerNotes} />
+      <CfpCoPresentersDetail submissionId={submission.id} coPresenters={submission.coPresenters} />
 
       <section
         className="space-y-3 rounded-md border border-gray-600 bg-gray-900/50 p-4"

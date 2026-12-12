@@ -57,11 +57,11 @@ function oracles(): Oracle[] {
     { model: "CfpSubmission", dirty: {
       firstName: "Ada", lastName: "Example", email, bio: "Bio", photoUrl: "photo", organization: "Example",
       jobTitle: "Engineer", linkedinUrl: "linkedin", xHandle: "ada", youtubeUrl: "youtube", websiteUrl: "website",
-      speakerNotes: "Notes", travelDetails: "Travel", avNeeds: "AV", shirtSize: "M",
+      speakerNotes: "Notes", coPresentersJson: '[{"name":"Grace Hopper"}]', travelDetails: "Travel", avNeeds: "AV", shirtSize: "M",
     }, terminal: {
       firstName: "Redacted", lastName: "Redacted", email: alias, bio: "[redacted]", photoUrl: null, organization: null,
       jobTitle: null, linkedinUrl: null, xHandle: null, youtubeUrl: null, websiteUrl: null,
-      speakerNotes: null, travelDetails: null, avNeeds: null, shirtSize: null,
+      speakerNotes: null, coPresentersJson: null, travelDetails: null, avNeeds: null, shirtSize: null,
     } },
     { model: "SpeakerComm", dirty: { recipientName: "Ada", recipientEmail: email, body: "Hello", subject: "Welcome" },
       terminal: { recipientName: "Redacted", recipientEmail: alias, body: "[redacted]", subject: "[redacted]" } },

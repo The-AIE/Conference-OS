@@ -18,13 +18,7 @@ import {
   type CrmSyncRecordTypeChoice,
 } from "@/lib/crm/sync";
 import { prisma } from "@/lib/db";
-import type { Prisma } from "@prisma/client";
-import { withSerializableRetry } from "@/lib/prisma-retry";
-import {
-  getAllowlistedConfigKeys,
-  preserveKnownConfigKeys,
-  sanitizeIntegrationConfig,
-} from "@/lib/integrations/config-fields";
+import { updateEventIntegrationConfig } from "@/lib/integrations/update-event-config";
 
 const log = createLogger("slug-integrations-actions");
 
@@ -176,56 +170,10 @@ export async function saveEventIntegrationConfigAction(
     }
 
     // Never log rawConfig — clients may smuggle secret field names.
-    const { config: sanitizedConfig, rejectedKeys } = sanitizeIntegrationConfig(
-      idResult.id,
-      rawConfig,
-    );
-
-    // Preserve only explicitly allowlisted foreign configuration while replacing this integration's own
-    // sanitized fields, preventing both cross-feature data loss and retention of unrecognized secrets.
-    // Read, merge, and write inside a retried SERIALIZABLE transaction so concurrent editors of the
-    // same JSON column cannot overwrite each other.
-    const ownAllowlist = getAllowlistedConfigKeys(idResult.id);
-    const row = await withSerializableRetry(async (tx) => {
-      const existing = await tx.eventIntegration.findUnique({
-        where: {
-          eventId_integrationId: {
-            eventId: resolved.eventId,
-            integrationId: idResult.id,
-          },
-        },
-        select: { config: true },
-      });
-      const preserved = preserveKnownConfigKeys(
-        existing?.config,
-        idResult.id,
-        ownAllowlist,
-      );
-      const config = {
-        ...preserved,
-        ...sanitizedConfig,
-      } as unknown as Prisma.InputJsonValue;
-
-      return tx.eventIntegration.upsert({
-        where: {
-          eventId_integrationId: {
-            eventId: resolved.eventId,
-            integrationId: idResult.id,
-          },
-        },
-        create: {
-          eventId: resolved.eventId,
-          integrationId: idResult.id,
-          enabled: false,
-          config,
-        },
-        update: {
-          config,
-        },
-        select: {
-          eventId: true,
-        },
-      });
+    const row = await updateEventIntegrationConfig(resolved.eventId, {
+      owner: "form",
+      integrationId: idResult.id,
+      values: rawConfig,
     });
 
     if (row.eventId !== resolved.eventId) {
@@ -238,8 +186,8 @@ export async function saveEventIntegrationConfigAction(
     // configuration or old secret-bearing values outside this action's ownership.
     return {
       success: true,
-      config: sanitizedConfig,
-      rejectedKeys,
+      config: row.formConfig,
+      rejectedKeys: row.rejectedKeys,
     };
   } catch (error) {
     log.error("Failed to save integration config:", error instanceof Error ? error.message : "unknown error");

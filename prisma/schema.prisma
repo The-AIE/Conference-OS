@@ -1061,6 +1061,11 @@ model CfpSubmission {
   slidesUrl       String?
   videoUrl        String?
   speakerNotes    String?
+  /// #723: co-presenters the submitter named: a serialized, ordered JSON array of
+  /// { name, jobTitle?, organization?, linkedinUrl? } (see cfp-co-presenters.ts).
+  /// Display identity only, no contact details; null for a solo proposal. Text
+  /// rather than Json so data-subject erasure clears it like speakerNotes.
+  coPresentersJson String?
   travelNeeds     Boolean       @default(false)
   travelDetails   String?
   avNeeds         String?

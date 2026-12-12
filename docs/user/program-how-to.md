@@ -131,6 +131,13 @@ speaker first, then the others in the order you set. Each person gets their
 own speaker page. A session can have up to 20 co-speakers, and the same person
 can't be listed twice.
 
+Submitters can name up to four co-presenters on a CFP proposal. They appear
+under **Co-presenters** in the submission's detail in **Program → CFP**, and
+reviewers do not see them. When you schedule an accepted co-presented talk, the
+submitter and each co-presenter are added to the session's lineup
+automatically, submitter first. Add each co-presenter's photo and bio in the
+session editor.
+
 When the primary speaker is one of the people in the lineup, a panelist's blank
 fields stay blank; they never show the primary speaker's photo, title, or
 company. Clearing one of the primary speaker's fields clears it on the public

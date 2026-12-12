@@ -128,6 +128,13 @@ replace event-level navigation and does not make a protected route public.
 5. Verify the provider-side result without printing or copying credentials.
 6. Document which system is authoritative and how failures are handled.
 
+Saving event integration settings preserves recognized settings from the other
+editors. A partial save also preserves fields it omits; submit an empty value to
+clear a field. Clearing all field mappings stores an empty list, clearing both
+signup flow selections removes routing, and blank CFP tags restore the default.
+Saving configuration does not change whether the integration is enabled; a new
+integration starts disabled.
+
 Credentials stay in the deployment or provider's secret-management surface.
 An unconfigured integration must degrade safely and must not be described as
 active.

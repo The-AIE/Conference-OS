@@ -66,7 +66,7 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
     delegate: "cfpSubmission", model: "CfpSubmission", ownership: "owned", exportFields: [],
     email: ["email"], id: [["clerkUserId", "clerk"]],
     redact: { ...name, email: "aliasAny", bio: "text", photoUrl: "null", organization: "null", jobTitle: "null",
-      linkedinUrl: "null", xHandle: "null", youtubeUrl: "null", websiteUrl: "null", speakerNotes: "null",
+      linkedinUrl: "null", xHandle: "null", youtubeUrl: "null", websiteUrl: "null", speakerNotes: "null", coPresentersJson: "null",
       travelDetails: "null", avNeeds: "null", shirtSize: "null" },
   },
   {

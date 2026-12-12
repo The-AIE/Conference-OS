@@ -68,7 +68,7 @@ describe("export policy schema and drift guards", () => {
       typeof treatment === "object" && "authored" in treatment && treatment.authored === "subject" ? [`${policy.model}.${name}`] : []));
     expect(fields.sort()).toEqual([
       "CeParticipantProfile.jurisdiction", "CeParticipantProfile.profession", "CeParticipantProfile.requestedBodies",
-      "CfpSubmission.avNeeds", "CfpSubmission.bio", "CfpSubmission.linkedinUrl",
+      "CfpSubmission.avNeeds", "CfpSubmission.bio", "CfpSubmission.coPresentersJson", "CfpSubmission.linkedinUrl",
       "CfpSubmission.photoUrl", "CfpSubmission.shirtSize", "CfpSubmission.slidesUrl",
       "CfpSubmission.speakerNotes", "CfpSubmission.talkAbstract", "CfpSubmission.talkTitle",
       "CfpSubmission.trackPreference", "CfpSubmission.travelDetails", "CfpSubmission.videoUrl",

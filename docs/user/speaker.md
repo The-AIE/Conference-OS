@@ -25,7 +25,17 @@ An open call states its closing date when one is configured.
    profile links.
 4. Describe the session with a clear title, abstract, audience level, format,
    and learning outcome.
-5. Review every field before submitting and keep the confirmation.
+5. If you are presenting with others, select **Add a co-presenter** on the
+   talk step and enter each person's name (job title, organization, and
+   LinkedIn URL are optional). You can list up to four co-presenters. Check
+   with them before you add their details.
+6. Review every field before submitting and keep the confirmation.
+
+Submit a co-presented talk once, from one presenter's account. Co-presenters
+do not need their own submission or account to be considered presenters. The
+person who submits remains the contact for the proposal. When an accepted talk
+is scheduled, everyone listed is added to the session's speaker lineup;
+organizers collect co-presenter biographies and headshots after acceptance.
 
 Choosing first-time speaker hides the past-talk video and slides URL fields,
 disables their validation, and excludes those keys from your submission. Your
@@ -44,8 +54,8 @@ the abstract.
 
 Organizers review proposals and may accept, decline, or waitlist them.
 ConferenceOS reviewers score proposals; only organizers make decisions. Use the
-organizer's contact channel for corrections, co-speaker changes, availability,
-accessibility, travel, or AV requirements.
+organizer's contact channel for corrections, changes to the co-presenters you
+listed, availability, accessibility, travel, or AV requirements.
 
 Do not create a second submission or account merely to correct a field unless
 the organizer asks you to.

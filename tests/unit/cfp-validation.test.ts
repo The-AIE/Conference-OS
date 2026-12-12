@@ -6,12 +6,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  CFP_MAX_CO_PRESENTERS,
   CFP_URL_MAX_LENGTH,
   cfpEventIdSchema,
   cfpRequestIdSchema,
   cfpSubmissionSchema,
   createCfpRequestId,
   matchesCfpRequestId,
+  parseCfpCoPresenters,
+  serializeCfpCoPresenters,
 } from '@/lib/cfp-validation';
 import { RECORDING_RELEASE_REQUIRED_MESSAGE } from '@/lib/recording-release-consent';
 
@@ -177,5 +180,85 @@ describe('shared CFP validation', () => {
     expect(action).toContain("cfpSubmissionSchema");
     expect(action).toContain("from '@/lib/cfp-validation'");
     expect(action).toContain('recordRecordingPhotoRelease');
+  });
+});
+
+describe('CFP co-presenters (#723)', () => {
+  const grace = {
+    name: '  Grace Hopper ',
+    jobTitle: ' Rear Admiral ',
+    organization: 'US Navy',
+    linkedinUrl: ' https://www.linkedin.com/in/grace ',
+  };
+
+  it('accepts and normalizes named co-presenters, with only a name required', () => {
+    const parsed = cfpSubmissionSchema.parse({
+      ...validProposal,
+      coPresenters: [grace, { name: 'Katherine Johnson', jobTitle: '', linkedinUrl: '' }],
+    });
+
+    expect(parsed.coPresenters).toEqual([
+      {
+        name: 'Grace Hopper',
+        jobTitle: 'Rear Admiral',
+        organization: 'US Navy',
+        linkedinUrl: 'https://www.linkedin.com/in/grace',
+      },
+      { name: 'Katherine Johnson' },
+    ]);
+  });
+
+  it('keeps a solo proposal byte-identical so existing request IDs still match', async () => {
+    const solo = cfpSubmissionSchema.parse(validProposal);
+    const emptyList = cfpSubmissionSchema.parse({ ...validProposal, coPresenters: [] });
+    const nonce = '4e7f6f0e-7d7b-4f0f-9d43-1f0a5a1f6a11';
+
+    expect(emptyList).toEqual(solo);
+    expect('coPresenters' in solo && solo.coPresenters !== undefined).toBe(false);
+    expect(await createCfpRequestId('event-1', emptyList, nonce)).toBe(
+      await createCfpRequestId('event-1', solo, nonce)
+    );
+  });
+
+  it('binds the request ID to the co-presenter list', async () => {
+    const withGrace = cfpSubmissionSchema.parse({ ...validProposal, coPresenters: [grace] });
+    const requestId = await createCfpRequestId('event-1', withGrace);
+
+    expect(await matchesCfpRequestId(requestId, 'event-1', withGrace)).toBe(true);
+    expect(
+      await matchesCfpRequestId(requestId, 'event-1', cfpSubmissionSchema.parse(validProposal))
+    ).toBe(false);
+  });
+
+  it.each([
+    ['a missing name', [{ name: '   ' }], ['coPresenters', 0, 'name']],
+    ['a non-http LinkedIn URL', [{ name: 'Grace Hopper', linkedinUrl: 'javascript:alert(1)' }], ['coPresenters', 0, 'linkedinUrl']],
+    ['the submitter listed as their own co-presenter', [{ name: 'ada  LOVELACE' }], ['coPresenters', 0, 'name']],
+    ['the same person listed twice', [{ name: 'Grace Hopper' }, { name: 'grace hopper' }], ['coPresenters', 1, 'name']],
+    ['an unknown field such as an email', [{ name: 'Grace Hopper', email: 'grace@example.com' }], ['coPresenters', 0]],
+  ])('rejects %s', (_label, coPresenters, path) => {
+    const result = cfpSubmissionSchema.safeParse({ ...validProposal, coPresenters });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path)).toContainEqual(path);
+  });
+
+  it(`rejects more than ${CFP_MAX_CO_PRESENTERS} co-presenters`, () => {
+    const coPresenters = Array.from({ length: CFP_MAX_CO_PRESENTERS + 1 }, (_, index) => ({
+      name: `Presenter ${index}`,
+    }));
+
+    expect(cfpSubmissionSchema.safeParse({ ...validProposal, coPresenters }).success).toBe(false);
+  });
+
+  it('round-trips the stored list and reads empty, erased or damaged values as none', () => {
+    const list = cfpSubmissionSchema.parse({ ...validProposal, coPresenters: [grace] }).coPresenters;
+
+    expect(parseCfpCoPresenters(serializeCfpCoPresenters(list))).toEqual(list);
+    expect(serializeCfpCoPresenters(undefined)).toBeNull();
+    expect(serializeCfpCoPresenters([])).toBeNull();
+    expect(parseCfpCoPresenters(null)).toEqual([]);
+    expect(parseCfpCoPresenters('{not json')).toEqual([]);
+    expect(parseCfpCoPresenters('[{"jobTitle":"no name"}]')).toEqual([]);
   });
 });

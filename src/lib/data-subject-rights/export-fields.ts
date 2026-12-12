@@ -81,7 +81,7 @@ export const PRIMARY_EXPORT_POLICIES: readonly ExportPolicy[] = Object.freeze([
     linkedinUrl: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, xHandle: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, youtubeUrl: { kind: "text?", authored: "subject", reason: SUBJECT_REASON },
     websiteUrl: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, talkTitle: { kind: "text", authored: "subject", reason: SUBJECT_REASON }, talkAbstract: { kind: "text", authored: "subject", reason: SUBJECT_REASON },
     trackPreference: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, slidesUrl: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, videoUrl: { kind: "text?", authored: "subject", reason: SUBJECT_REASON },
-    speakerNotes: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, travelNeeds: "boolean", travelDetails: { kind: "text?", authored: "subject", reason: SUBJECT_REASON },
+    speakerNotes: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, coPresentersJson: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, travelNeeds: "boolean", travelDetails: { kind: "text?", authored: "subject", reason: SUBJECT_REASON },
     avNeeds: { kind: "text?", authored: "subject", reason: SUBJECT_REASON }, shirtSize: { kind: "text?", authored: "subject", reason: SUBJECT_REASON },
     status: { values: ["SUBMITTED", "UNDER_REVIEW", "ACCEPTED", "DECLINED", "WAITLISTED", "WITHDRAWN", "CONFIRMED", "NO_SHOW"] }, createdAt: "date", updatedAt: "date",
   }),

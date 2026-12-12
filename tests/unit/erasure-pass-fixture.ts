@@ -19,7 +19,7 @@ export const fields: Record<string, Record<string, string>> = {
  VirtualRegistration: { name: "firstName lastName", row: "email", null: "organization" },
  TicketOrder: { name: "purchaserFirstName purchaserLastName billingCompany billingContactName", alias: "purchaserEmail billingEmail", text: "billingAddress", null: "taxId" },
  GroupSeat: { alias: "inviteEmail" },
- CfpSubmission: { name: "firstName lastName", alias: "email", text: "bio", null: "photoUrl organization jobTitle linkedinUrl xHandle youtubeUrl websiteUrl speakerNotes travelDetails avNeeds shirtSize" },
+ CfpSubmission: { name: "firstName lastName", alias: "email", text: "bio", null: "photoUrl organization jobTitle linkedinUrl xHandle youtubeUrl websiteUrl speakerNotes coPresentersJson travelDetails avNeeds shirtSize" },
  SpeakerComm: { name: "recipientName", alias: "recipientEmail", text: "body subject" },
  VolunteerProfile: { name: "name", row: "email emailNormalized", null: "phone statusUpdatedAt statusUpdatedById", empty: "interests", blank: "availability skills otherHelp internalNotes", withdrawn: "status" },
  VolunteerBenefitGrant: { text: "labelSnapshot conditionsSnapshot" },

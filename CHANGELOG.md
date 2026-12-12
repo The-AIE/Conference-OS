@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- CFP proposals can name up to four co-presenters (name, plus optional job
+  title, organization, and LinkedIn URL). Organizers see them on the submission,
+  and scheduling an accepted co-presented talk adds the whole lineup to the
+  session. Adds the nullable `CfpSubmission.coPresentersJson` column.
 - **Self-hosted reverse-proxy upgrade:** `X-Forwarded-Host` and
   `X-Forwarded-Proto` are now ignored unless running on Vercel or configured with
   a positive `TRUSTED_PROXY_HOPS`. With the default `TRUSTED_PROXY_HOPS=0`, an

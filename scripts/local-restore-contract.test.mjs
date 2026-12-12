@@ -1,0 +1,146 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { checkDocumentation, checkOperationalDocContracts } from "./check-front-door-docs.mjs";
+import {
+  LOCAL_RESTORE_GUIDE,
+  LOCAL_RESTORE_REVIEWED_COPY,
+  checkLocalRestoreContract,
+} from "./lib/local-restore-contract.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+const fixture = Buffer.from([
+  "Before the former section.",
+  "## Upgrade and restore a local install",
+  "Run literal $$, $&, $`, $', and $(echo inert) text.",
+  "## 3. Upgrade a self-hosted install",
+  "After the former section.",
+  "",
+].join("\n"));
+
+function changedByte(bytes, index, replacement = 0x58) {
+  const changed = Buffer.from(bytes);
+  changed[index] = replacement;
+  assert.notDeepEqual(changed, bytes, "mutation must change the raw bytes");
+  return changed;
+}
+
+function rejected(live, reviewed = fixture) {
+  assert.notDeepEqual(live, reviewed, "mutation must change the reviewed bytes");
+  const failure = checkLocalRestoreContract(live, reviewed);
+  assert.notEqual(failure, null);
+  assert.match(failure.detail, /any edit to the guide requires reviewing and updating the committed copy in the same PR/);
+  assert.doesNotMatch(failure.detail, /SHA-256|digest/i);
+  return failure;
+}
+
+function contractViolations(result) {
+  return result.violations.filter(({ code }) => code === "local-restore-command-contract");
+}
+
+function injectedReadFile(overrides = new Map()) {
+  return (path, encoding) => {
+    const file = relative(root, String(path));
+    if (overrides.has(file)) {
+      const value = overrides.get(file);
+      if (value instanceof Error) throw value;
+      return encoding ? Buffer.from(value).toString(encoding) : Buffer.from(value);
+    }
+    return readFileSync(path, encoding);
+  };
+}
+
+test("raw-byte comparator accepts exact bytes and rejects changes before, inside, and after the former section", () => {
+  assert.equal(checkLocalRestoreContract(fixture, Buffer.from(fixture)), null);
+  for (const index of [fixture.indexOf("Before"), fixture.indexOf("literal"), fixture.indexOf("After")]) {
+    rejected(changedByte(fixture, index));
+  }
+});
+
+test("raw-byte comparator rejects line endings, whitespace, Unicode, dollar sequences, comments, and fences", () => {
+  const text = fixture.toString("utf8");
+  const mutations = [
+    Buffer.from(text.replaceAll("\n", "\r\n")),
+    Buffer.from(text.replace("Before the former section.\n", "Before the former section. \n")),
+    Buffer.from(text.replace("former", "fοrmer")),
+    changedByte(fixture, fixture.indexOf("$$") + 1),
+    changedByte(fixture, fixture.indexOf("$&") + 1),
+    changedByte(fixture, fixture.indexOf("$`") + 1),
+    changedByte(fixture, fixture.indexOf("$'") + 1),
+    changedByte(fixture, fixture.indexOf("$(echo inert)") + 1),
+    Buffer.from(`<!-- hidden -->\n${text}`),
+    Buffer.from(`\`\`\`md\n${text}\`\`\`\n`),
+  ];
+  for (const mutation of mutations) rejected(mutation);
+});
+
+test("raw-byte comparator reports the first differing line and handles added or removed EOF bytes", () => {
+  assert.equal(rejected(changedByte(fixture, fixture.indexOf("literal"))).line, 3);
+
+  const addedLine = Buffer.from(textWith("## Upgrade and restore a local install\n", "## Upgrade and restore a local install\ninserted line\n"));
+  assert.equal(rejected(addedLine).line, 3);
+
+  const removedLine = Buffer.from(textWith("Before the former section.\n", ""));
+  assert.equal(rejected(removedLine).line, 1);
+
+  const addedEof = Buffer.concat([fixture, Buffer.from("added at EOF\n")]);
+  const addedFailure = rejected(addedEof);
+  assert.equal(addedFailure.line, 6);
+  assert.match(addedFailure.detail, /live guide has added bytes beginning at line 6/);
+
+  const removedEof = fixture.subarray(0, fixture.length - 1);
+  const removedFailure = rejected(removedEof);
+  assert.equal(removedFailure.line, 5);
+  assert.match(removedFailure.detail, /live guide ends before the reviewed copy at line 5/);
+});
+
+function textWith(before, after) {
+  const text = fixture.toString("utf8");
+  assert.equal(text.includes(before), true, "fixture mutation anchor must exist");
+  return text.replace(before, after);
+}
+
+test("both production checker entry points invoke the raw-byte contract", () => {
+  const changed = changedByte(fixture, 0);
+  const overrides = new Map([
+    [LOCAL_RESTORE_GUIDE, changed],
+    [LOCAL_RESTORE_REVIEWED_COPY, fixture],
+  ]);
+  for (const run of [checkOperationalDocContracts, checkDocumentation]) {
+    const failures = contractViolations(run(root, { readFile: injectedReadFile(overrides) }));
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].file, LOCAL_RESTORE_GUIDE);
+    assert.equal(failures[0].line, 1);
+  }
+});
+
+test("missing live guide and reviewed copy each fail once at both public checker entry points", () => {
+  for (const missing of [LOCAL_RESTORE_GUIDE, LOCAL_RESTORE_REVIEWED_COPY]) {
+    for (const code of ["ENOENT", "EACCES"]) {
+      const error = Object.assign(new Error("fixture read failure"), { code });
+      const overrides = new Map([[missing, error]]);
+      for (const run of [checkOperationalDocContracts, checkDocumentation]) {
+        const result = run(root, { readFile: injectedReadFile(overrides) });
+        const failures = result.violations.filter(({ file }) => file === missing);
+        assert.equal(failures.length, 1, JSON.stringify(failures));
+        assert.equal(failures[0].code, "missing-doc");
+        assert.equal(failures[0].detail, `cannot read ${missing}: ${code}`);
+      }
+    }
+  }
+});
+
+test("the committed reviewed copy is byte-identical to the live guide", () => {
+  const live = readFileSync(new URL(`../${LOCAL_RESTORE_GUIDE}`, import.meta.url));
+  const reviewed = readFileSync(new URL(`../${LOCAL_RESTORE_REVIEWED_COPY}`, import.meta.url));
+  assert.deepEqual(live, reviewed);
+  assert.equal(checkLocalRestoreContract(live, reviewed), null);
+});

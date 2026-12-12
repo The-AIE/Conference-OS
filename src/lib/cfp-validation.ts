@@ -62,6 +62,61 @@ const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
     z.enum(values).optional()
   );
 
+/** Most co-presenters one proposal can name (the submitter is not counted). */
+export const CFP_MAX_CO_PRESENTERS = 4;
+
+/**
+ * #723: one co-presenter named by the submitter. Display identity only (no
+ * contact details): the submitter stays the contact for the proposal, and bio
+ * and headshot are collected after acceptance.
+ */
+export const cfpCoPresenterSchema = z
+  .object({
+    name: requiredText(1, 200, 'Co-presenter name is required (200 characters max)'),
+    jobTitle: optionalText(200),
+    organization: optionalText(200),
+    linkedinUrl: optionalHttpUrlSchema('LinkedIn URL', CFP_URL_MAX_LENGTH),
+  })
+  .strict();
+
+export type CfpCoPresenterData = z.infer<typeof cfpCoPresenterSchema>;
+
+const personKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Stored form of the list on CfpSubmission.coPresentersJson; null when empty. */
+export function serializeCfpCoPresenters(
+  list: readonly CfpCoPresenterData[] | undefined
+): string | null {
+  return list && list.length > 0 ? JSON.stringify(list) : null;
+}
+
+const storedCoPresentersSchema = z
+  .array(
+    z.object({
+      name: z.string().min(1),
+      jobTitle: z.string().optional(),
+      organization: z.string().optional(),
+      linkedinUrl: z.string().optional(),
+    })
+  )
+  .max(CFP_MAX_CO_PRESENTERS);
+
+/**
+ * Read CfpSubmission.coPresentersJson. A solo proposal, an erased submission
+ * (null) or an unreadable value all yield an empty list rather than throwing.
+ */
+export function parseCfpCoPresenters(
+  raw: string | null | undefined
+): CfpCoPresenterData[] {
+  if (!raw) return [];
+  try {
+    const parsed = storedCoPresentersSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
 function buildCfpSubmissionSchema(profileRequired: boolean) {
   return z
   .object({
@@ -96,6 +151,14 @@ function buildCfpSubmissionSchema(profileRequired: boolean) {
     slidesUrl: optionalHttpUrlSchema('Slides URL', CFP_URL_MAX_LENGTH),
     videoUrl: optionalHttpUrlSchema('Video URL', CFP_URL_MAX_LENGTH),
     speakerNotes: optionalText(5_000),
+    // An empty list normalizes to undefined so a proposal without
+    // co-presenters keeps the exact payload digest (and request ID) it had
+    // before this field existed.
+    coPresenters: z
+      .array(cfpCoPresenterSchema)
+      .max(CFP_MAX_CO_PRESENTERS, `List up to ${CFP_MAX_CO_PRESENTERS} co-presenters`)
+      .optional()
+      .transform((value) => (value && value.length > 0 ? value : undefined)),
     travelNeeds: z.boolean().default(false),
     travelDetails: optionalText(5_000),
     avNeeds: optionalText(5_000),
@@ -127,6 +190,35 @@ function buildCfpSubmissionSchema(profileRequired: boolean) {
         });
       }
     }
+
+    // Co-presenters reach the public program when the talk is scheduled, so
+    // their display fields pass the same gate. Each person is listed once and
+    // the submitter is not their own co-presenter.
+    const seen = new Set([personKey(`${data.firstName} ${data.lastName}`)]);
+    (data.coPresenters ?? []).forEach((person, index) => {
+      for (const key of ['name', 'jobTitle', 'organization'] as const) {
+        const value = person[key];
+        if (typeof value === 'string' && detectDisallowedContent(value).flagged) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: MODERATION_REJECTION_MESSAGE,
+            path: ['coPresenters', index, key],
+          });
+        }
+      }
+      const key = personKey(person.name);
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            index === 0 || key === personKey(`${data.firstName} ${data.lastName}`)
+              ? 'List only your co-presenters here; each person once, and not yourself'
+              : 'This co-presenter is already listed',
+          path: ['coPresenters', index, 'name'],
+        });
+      }
+      seen.add(key);
+    });
   });
 }
 

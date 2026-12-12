@@ -7,6 +7,7 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { scoresExcludingRecusedReviewers } from '@/lib/cfp-recusal';
 import { DEFAULT_CFP_COMMUNICATION_SETTINGS } from '@/lib/cfp-templates';
+import { parseCfpCoPresenters } from '@/lib/cfp-validation';
 import CfpManagementClient from './cfp-management-client';
 
 interface CfpManagementPageProps {
@@ -67,6 +68,7 @@ export default async function CfpManagementPage({
         slidesUrl: true,
         videoUrl: true,
         speakerNotes: true,
+        coPresentersJson: true,
         travelNeeds: true,
         travelDetails: true,
         avNeeds: true,
@@ -165,6 +167,7 @@ export default async function CfpManagementPage({
       slidesUrl: s.slidesUrl,
       videoUrl: s.videoUrl,
       speakerNotes: s.speakerNotes,
+      coPresenters: parseCfpCoPresenters(s.coPresentersJson),
       travelNeeds: s.travelNeeds,
       travelDetails: s.travelDetails,
       avNeeds: s.avNeeds,

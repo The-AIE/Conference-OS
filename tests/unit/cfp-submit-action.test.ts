@@ -361,6 +361,32 @@ describe('submitCfpProposal input boundary', () => {
     });
   });
 
+  it('stores named co-presenters with the proposal, and nothing for a solo proposal (#723)', async () => {
+    const proposal = {
+      ...validProposal,
+      coPresenters: [
+        { name: ' Grace Hopper ', organization: 'US Navy', linkedinUrl: 'https://www.linkedin.com/in/grace' },
+        { name: 'Katherine Johnson' },
+      ],
+    };
+    requestId = await createCfpRequestId('event-1', cfpSubmissionSchema.parse(proposal), REQUEST_NONCE);
+
+    const result = await submitCfpProposal('event-1', requestId, proposal);
+
+    expect(result.success).toBe(true);
+    const stored = mocks.cfpSubmissionCreate.mock.calls[0][0].data.coPresentersJson;
+    expect(JSON.parse(stored)).toEqual([
+      { name: 'Grace Hopper', organization: 'US Navy', linkedinUrl: 'https://www.linkedin.com/in/grace' },
+      { name: 'Katherine Johnson' },
+    ]);
+
+    mocks.cfpSubmissionCreate.mockClear();
+    const soloId = await createCfpRequestId('event-1', cfpSubmissionSchema.parse(validProposal), REQUEST_NONCE);
+    await submitCfpProposal('event-1', soloId, validProposal);
+
+    expect(mocks.cfpSubmissionCreate.mock.calls[0][0].data.coPresentersJson).toBeNull();
+  });
+
   describe('pre-requirement payloads (no photo/organization/job title/LinkedIn)', () => {
     const legacyProposal = {
       firstName: validProposal.firstName,
