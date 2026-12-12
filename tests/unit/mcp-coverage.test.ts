@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
 import {
   enumerateOrganizerRoutes,
@@ -102,8 +103,17 @@ describe("MCP organizer-route coverage", () => {
 
   it("rejects a tool present in a fragment but absent from the supplied BY_NAME registry", () => {
     const fragmentOnly = fixture("fragment-only-tool.json");
-    expect(validateMcpCoverage(fragmentOnly, ["admin"], new Map(), noRequiredAreas)).toContain(
-      "admin: unknown BY_NAME tool: fragment_only_tool",
-    );
+    expect(MCP_CRM_TOOLS.some((tool) => tool.name === "crm_search_contacts")).toBe(true);
+    const registryWithoutFragmentTool = new Map(BY_NAME);
+    registryWithoutFragmentTool.delete("crm_search_contacts");
+
+    expect(
+      validateMcpCoverage(
+        fragmentOnly,
+        ["admin"],
+        registryWithoutFragmentTool,
+        noRequiredAreas,
+      ),
+    ).toContain("admin: unknown BY_NAME tool: crm_search_contacts");
   });
 });

@@ -2,7 +2,7 @@
   ".": { "tools": ["list_all_events"] },
   "admin": { "exempt": "Navigation hub with no independent organizer operation." },
   "admin/announcement": { "tools": ["get_site_announcement", "update_site_announcement"] },
-  "admin/badges": { "exempt": "Install-wide achievement policy requires direct site-admin review." },
+  "admin/badges": { "exempt": "Role-based achievement criteria affect durable public awards and remain human-managed." },
   "admin/demo-mode": { "exempt": "Install-wide demo state requires an interactive site-admin decision." },
   "admin/esp": { "exempt": "Provider credentials and connection setup must remain human-managed." },
   "admin/hardening": { "exempt": "Security hardening controls require direct site-admin review." },
