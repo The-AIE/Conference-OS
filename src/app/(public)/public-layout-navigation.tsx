@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { ChevronDown } from 'lucide-react';
 import { isNavGroup, isNavItemActive, isNavGroupActive, type NavEntry, type NavGroup, type NavLink } from '@/lib/public-event-nav';
 import { parentBarLinkClass, parentBarPanelLinkClass, parentBarPanelClass, publicNavigationStyles, linkTone } from './public-navigation-styles';
+import type { EventBarCta } from '@/lib/public-header-nav';
 import type { VisualTemplateId } from '@/lib/visual-templates';
 
 // Transforms, filters and backdrop-filter contain fixed descendants; subtract their viewport offset.
@@ -46,6 +47,8 @@ export function NavDropdown({
   const isBroadside = template === 'broadside' && !isParent;
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const open = openedAt === pathname;
+  // Forget the opening route when navigation dismisses the panel, including Back/Forward.
+  if (openedAt !== null && openedAt !== pathname) setOpenedAt(null);
   const close = () => setOpenedAt(null);
 
   // Horizontal overflow also clips vertically: use fixed, not absolute, panels inside the nav.
@@ -121,9 +124,7 @@ export function NavDropdown({
         aria-expanded={open}
         aria-controls={panelId}
         aria-current={active ? 'true' : undefined}
-        className={isParent ? `${parentBarLinkClass(active || open)} gap-1` : `vt-nav-link inline-flex min-h-11 shrink-0 items-center gap-1 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
-          linkTone(template, active || open)
-        } ${isBroadside && (active || open) ? 'decoration-stone-900' : ''}`}
+        className={isParent ? `${parentBarLinkClass(active || open)} gap-1` : `${publicNavigationStyles(template).navLinkClass(active || open)} inline-flex min-h-11 items-center gap-1`}
       >
         {group.label}
         <ChevronDown
@@ -148,7 +149,6 @@ export function NavDropdown({
               key={`${child.href}:${child.label}`}
               href={child.href}
               external={child.external}
-              title={child.title}
               aria-current={childActive ? 'page' : undefined}
               onClick={close}
               className={isParent ? parentBarPanelLinkClass(childActive) : `vt-nav-link flex min-h-11 items-center px-3 py-2 text-sm font-medium transition-colors ${
@@ -276,7 +276,6 @@ export function MobileNavEntries({
         key={`${link.href}:${link.label}`}
         href={link.href}
         external={link.external}
-        title={link.title}
         aria-current={active ? 'page' : undefined}
         className={linkClassName(active)}
         onClick={onNavigate}
@@ -316,10 +315,12 @@ export function DesktopNavEntries({
   template,
   idPrefix = 'nav-group',
   tone = 'default',
+  nativeRegistrationHref,
 }: {
   entries: readonly NavEntry[];
   pathname: string;
   template: VisualTemplateId;
+  nativeRegistrationHref?: string;
   idPrefix?: string;
   tone?: 'default' | 'parent';
 }) {
@@ -336,10 +337,30 @@ export function DesktopNavEntries({
         external={entry.external}
         aria-current={active ? 'page' : undefined}
         className={tone === 'parent' ? parentBarLinkClass(active) : navLinkClass(active)}
-        title={entry.title}
+        title={!entry.external && entry.href === nativeRegistrationHref ? 'View ticket pricing and tiers' : undefined}
       >
         {entry.label}
       </NavAnchor>
     );
   });
+}
+
+/** Render the resolved action consistently in every header and mobile panel. */
+export function PublicHeaderCta({ cta, current, ...props }: {
+  cta: EventBarCta | null;
+  current: 'page' | undefined;
+  className: string;
+  onClick?: () => void;
+}) {
+  return cta ? (
+    <NavAnchor
+      href={cta.href}
+      external={cta.external}
+      aria-label={cta.ariaLabel}
+      aria-current={current}
+      {...props}
+    >
+      {cta.label}
+    </NavAnchor>
+  ) : null;
 }

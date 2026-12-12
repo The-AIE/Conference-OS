@@ -102,8 +102,9 @@ saves the whole list. Hiding every item keeps the menu empty; deleting every
 saved row restores the defaults. Event identity, search, Help, account controls,
 and the separately managed registration action are outside this link list.
 
-The header marks the current ticket action using its resolved destination. A link
-labelled **Tickets** does not automatically receive a ticket-pricing tooltip.
+The current ticket action uses its resolved destination. Standalone event desktop
+menus keep the pricing tooltip on top-level native registration links, even when
+renamed. Other links do not gain the tooltip just from their label.
 
 ## Build and publish the program
 

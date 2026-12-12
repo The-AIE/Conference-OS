@@ -50,7 +50,7 @@ import PublicLayoutClient from '../../src/app/(public)/public-layout-client';
 import type { PublicBrandPayload } from '../../src/lib/public-brand';
 import { publicEventNav, isNavGroup, type NavEntry } from '../../src/lib/public-event-nav';
 import { featuredEventBarState, type PublicFamilyNav } from '../../src/lib/public-header-nav';
-import * as styles from '@/app/(public)/public-navigation-styles';
+import { buildNavTree, seedRowsFromNavEntries } from '@/lib/nav-items';
 import * as standalone from '@/app/(public)/public-standalone-header';
 import { usePublicMobileMenu } from '@/app/(public)/use-public-mobile-menu';
 import { parseSiteChrome } from '@/lib/site-chrome-config';
@@ -121,6 +121,15 @@ function standaloneSiteSeed(template: VisualTemplateId): PublicBrandPayload {
     visualTemplate: template,
     siteNav: STANDALONE_ENTRIES,
   };
+}
+
+function assertTone(element: Element, template: VisualTemplateId, active: boolean, trigger = false) {
+  const tokens = element.className.split(/\s+/);
+  const on = template === 'broadside' ? ['text-stone-900', 'underline', 'underline-offset-[0.35em]'] : ['bg-white/10', 'text-white'];
+  const off = template === 'broadside' ? ['text-stone-600', 'hover:text-stone-900'] : ['text-gray-300', 'hover:bg-white/10', 'hover:text-white'];
+  for (const token of active ? on : off) expect(tokens).toContain(token);
+  for (const token of active ? off : on) expect(tokens).not.toContain(token);
+  if (trigger && template === 'broadside' && active) expect(tokens.filter((t) => t === 'decoration-stone-900')).toHaveLength(1);
 }
 
 function shell(brand: PublicBrandPayload, branded = false) {
@@ -307,9 +316,7 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
     expect(expanded(returned)).toEqual(['Participate']);
   });
 
-
   it.each(['orbit', 'broadside'] as const)('characterizes desktop disclosure dismissal and focus through the entry point (%s, #432)', async (template) => {
-    vi.spyOn(styles, 'linkTone').mockImplementation((template, active) => `shared-${template}-${active}`);
     for (const page of ['site', 'event', 'brand', ...(template === 'orbit' ? ['family'] : [])]) {
       const seed = page === 'site' ? standaloneSiteSeed(template)
         : page === 'family' ? familySeed() : standaloneEventSeed(template);
@@ -324,13 +331,15 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
       const panel = document.getElementById(button.getAttribute('aria-controls')!) as HTMLElement;
       const child = panel.querySelector('a')!;
       if (page !== 'family') {
-        expect(button.className).toContain(`shared-${template}-false`);
-        expect(child.className).toContain(`shared-${template}-false`);
+        assertTone(button, template, false);
+        assertTone(child, template, false);
       }
       button.focus();
       await click(button);
       expect(panel.hidden).toBe(false);
-      if (page !== 'family') expect(button.className).toContain(`shared-${template}-true`);
+      if (page !== 'family') assertTone(button, template, true, true);
+      expect(button.getAttribute('aria-expanded')).toBe('true');
+      expect(button.hasAttribute('aria-current')).toBe(false);
       expect(document.activeElement).toBe(button); // Disclosure opening does not move focus.
       await act(async () => child.focus());
       expect(panel.hidden).toBe(false);
@@ -351,21 +360,22 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
       const next = page === 'site' ? '/news' : `${route}/schedule`;
       await render(seed, next, slug, page === 'brand');
       expect(panel.hidden).toBe(true);
-      // Preserve pre-split Back/Forward behavior; the reopen bug is deferred (#432).
+      // History navigation dismisses the disclosure without moving focus.
       const focused = document.activeElement;
       await render(seed, route, slug, page === 'brand');
-      expect(panel.hidden).toBe(false);
-      expect(document.activeElement).toBe(focused);
-      await click(button);
       expect(panel.hidden).toBe(true);
+      expect(button.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(focused);
       await click(button);
       expect(panel.hidden).toBe(false);
       await click(button);
       expect(panel.hidden).toBe(true);
       if (page !== 'family') {
         await render(seed, '/events/brand-2027/volunteers', slug, page === 'brand');
-        expect(button.className).toContain(`shared-${template}-true`);
-        expect(child.className).toContain(`shared-${template}-true`);
+        assertTone(button, template, true, true);
+        assertTone(child, template, true);
+        expect(button.getAttribute('aria-current')).toBe('true');
+        expect(child.getAttribute('aria-current')).toBe('page');
       }
     }
   });
@@ -398,17 +408,17 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
     expect(panel.style.getPropertyValue('--events-menu-top')).toBe('1px');
   });
 
-  it.each(['site', 'event', 'family', 'brand'])('preserves shared desktop entry targets, labels and current state: %s (#432)', async (page) => {
+  it.each(['site', 'event', 'family', 'brand'].flatMap((page) => [false, true].map((external) => ({ page, external }))))('preserves shared desktop entry targets, labels and current state: %s (#432)', async ({ page, external }) => {
     const route = page === 'site' ? '/news' : '/events/brand-2027/schedule';
-    const ticket = publicEventNav('brand-2027').filter(isNavGroup)[0].children[0];
-    expect(ticket.title).toBe('View ticket pricing and tiers');
-    const entries = [
+    const ticket = { ...publicEventNav('brand-2027').filter(isNavGroup)[0].children[0], href: external ? 'https://tickets.example.com/' : '/events/brand-2027/passes', external };
+    const entries = buildNavTree(seedRowsFromNavEntries([
       { ...ticket, label: 'Passes' },
       { label: 'Sales', children: [{ ...ticket, label: 'Admission' }] },
       { href: route, label: 'Tickets' },
       { href: 'https://partner.example.com/', label: 'Partner', external: true },
-    ];
+    ]));
     const seed = page === 'site' ? standaloneSiteSeed('orbit') : page === 'family' ? familySeed() : standaloneEventSeed('orbit');
+    seed.registerCta = { href: ticket.href, label: 'Buy Tickets', external };
     seed.siteNav = entries;
     seed.eventNavOverride = entries;
     if (seed.family) seed.family.parentNav = entries;
@@ -419,15 +429,29 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
     for (const scope of scopes) {
       const links = [...scope.querySelectorAll('a')].filter((a) => ['Passes', 'Admission', 'Tickets', 'Partner'].includes(a.textContent!));
       expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel'), a.getAttribute('aria-current'), a.getAttribute('title')])).toEqual([
-        ['Passes', ticket.href, null, null, null, ticket.title],
-        ['Admission', ticket.href, null, null, null, ticket.title],
+        ['Passes', ticket.href, external ? '_blank' : null, external ? 'noopener noreferrer' : null, null, page === 'event' && !external ? 'View ticket pricing and tiers' : null],
+        ['Admission', ticket.href, external ? '_blank' : null, external ? 'noopener noreferrer' : null, null, null],
         ['Tickets', route, null, null, 'page', null],
         ['Partner', 'https://partner.example.com/', '_blank', 'noopener noreferrer', null, null],
       ]);
     }
     for (const link of container.querySelectorAll('a')) {
-      if (['Passes', 'Admission'].includes(link.textContent!)) expect(link.title).toBe(ticket.title);
+      if (['Passes', 'Admission'].includes(link.textContent!)) expect(link.getAttribute('title')).toBe(
+        page === 'event' && !external && link.textContent === 'Passes' && scopes[0].contains(link) ? 'View ticket pricing and tiers' : null);
       if (link.textContent === 'Tickets') expect(link.hasAttribute('title')).toBe(false);
+    }
+  });
+
+  it('preserves default and saved-default tooltip scope across desktop and mobile (#432)', async () => {
+    for (const page of ['event', 'family', 'brand']) {
+      for (const saved of [false, true]) {
+        const seed = page === 'family' ? familySeed() : eventBrand();
+        if (saved) seed.eventNavOverride = buildNavTree(seedRowsFromNavEntries(publicEventNav(seed.eventSlug)));
+        await render(seed, '/events/brand-2027', seed.eventSlug, page === 'brand');
+        const links = [...container.querySelectorAll('a[href="/events/brand-2027/register"]')];
+        expect(links.length).toBeGreaterThanOrEqual(4);
+        for (const link of links) expect(link.hasAttribute('title')).toBe(false);
+      }
     }
   });
 
@@ -463,7 +487,7 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
     expect(cleanup.mock.calls.map(([event]) => event)).toEqual(['resize', 'scroll']);
   });
 
-  it('passes one normalized CTA and resolved current state to standalone headers (#432)', async () => {
+  it.each(['standalone', 'family', 'brand'])('passes one normalized CTA and resolved current state to standalone headers (#432)', async (variant) => {
     const header = vi.spyOn(standalone, 'PublicStandaloneHeader');
     for (const event of [false, true]) {
       for (const external of [undefined, true]) {
@@ -471,17 +495,17 @@ describe('hamburger menu groups are collapsed disclosures (#2039)', () => {
         nav.pathname = event ? '/events/brand-2027/passes' : '/';
         const href = external ? 'https://partner.example.com/' : nav.pathname;
         const brand = event ? standaloneEventSeed('orbit') : standaloneSiteSeed('orbit');
+        if (variant === 'family') brand.family = familySeed().family;
         brand.registerCta = { href, label: 'Buy Tickets', external: Boolean(external) };
         brand.showRegisterCta = true;
         const phase = { key: 'tickets' as const, label: 'Tickets available', startsAt: '2026-09-15T12:00:00.000Z',
           primaryCta: { href, text: 'Join updates', external: external as boolean }, secondaryCta: null, showKeys: [], hideKeys: [] };
-        await act(async () => root.render(createElement(PublicLayoutClient, { initialBrand: brand, initialHomepageCampaignPhase: phase })));
-        const cta = header.mock.lastCall![0].cta;
-        expect(cta?.external).toBe(Boolean(external));
-        const links = [...container.querySelectorAll('a.vt-register-cta')];
+        await act(async () => root.render(createElement(PublicLayoutClient, { initialBrand: brand, initialHomepageCampaignPhase: phase, siteChrome: variant === 'brand' ? parseSiteChrome({ presentation: 'brand' }) : null })));
+        if (variant === 'standalone') expect(header.mock.lastCall![0].cta?.external).toBe(Boolean(external));
+        const links = [...container.querySelectorAll('header a')].filter((a) => a.textContent === (event ? 'Buy Tickets' : 'Join updates'));
         expect(links).toHaveLength(2);
-        for (const link of links) expect([link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('aria-current')])
-          .toEqual([event ? 'Buy Tickets' : 'Join updates', href, external ? '_blank' : null, event && !external ? 'page' : null]);
+        for (const link of links) expect([link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('aria-current'), link.getAttribute('aria-label'), link.getAttribute('rel')])
+          .toEqual([event ? 'Buy Tickets' : 'Join updates', href, external ? '_blank' : null, event && !external ? 'page' : null, event ? 'Buy tickets for this event' : 'Join updates', external ? 'noopener noreferrer' : null]);
         await act(async () => root.render(null));
       }
     }

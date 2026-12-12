@@ -47,7 +47,7 @@ import {
   type VisualTemplateId,
 } from '@/lib/visual-templates';
 
-import { NavAnchor, DesktopNavEntries, MobileNavEntries } from './public-layout-navigation';
+import { NavAnchor, DesktopNavEntries, MobileNavEntries, PublicHeaderCta } from './public-layout-navigation';
 import { mobileMenuScrollClass, publicNavigationStyles, parentBarLinkClass, parentBarFocusClass } from './public-navigation-styles';
 import { ParentSiteBar } from '@/components/parent-site-header';
 import { usePublicMobileMenu } from './use-public-mobile-menu';
@@ -334,17 +334,7 @@ export default function PublicLayoutClient({
                 <DesktopNavEntries entries={eventSlug ? barEntries : items} pathname={pathname} template={visualTemplate} idPrefix="event-nav-group" />
               </div>
             </nav>
-            {barCta ? (
-              <NavAnchor
-                href={barCta.href}
-                external={barCta.external}
-                className={`${barCtaClass} hidden sm:inline-flex`}
-                aria-label={barCta.ariaLabel}
-                aria-current={barCtaCurrent}
-              >
-                {barCta.label}
-              </NavAnchor>
-            ) : null}
+            <PublicHeaderCta cta={barCta} current={barCtaCurrent} className={`${barCtaClass} hidden sm:inline-flex`} />
             <button
               ref={menuButtonRef}
               type="button"
@@ -412,18 +402,7 @@ export default function PublicLayoutClient({
                 />
               </nav>
             ))}
-            {barCta ? (
-              <NavAnchor
-                href={barCta.href}
-                external={barCta.external}
-                className={mobileBarCtaClass}
-                aria-label={barCta.ariaLabel}
-                aria-current={barCtaCurrent}
-                onClick={closeMenu}
-              >
-                {barCta.label}
-              </NavAnchor>
-            ) : null}
+            <PublicHeaderCta cta={barCta} current={barCtaCurrent} className={mobileBarCtaClass} onClick={closeMenu} />
           </div>
         </div>
       </header>
@@ -465,18 +444,7 @@ export default function PublicLayoutClient({
         <ConditionalUserButton signInClassName="inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap" />
       }
       helpSlot={<ContextualHelpPanel headerTone="light" iconOnly />}
-      desktopCta={
-        !eventSlug && homepageCampaignCta ? (
-          <NavAnchor
-            href={homepageCampaignCta.href}
-            external={homepageCampaignCta.external}
-            className={`${barCtaClass} shrink-0`}
-            aria-label={homepageCampaignCta.text}
-          >
-            {homepageCampaignCta.text}
-          </NavAnchor>
-        ) : null
-      }
+      desktopCta={!eventSlug && homepageCampaignCta ? <PublicHeaderCta cta={barCta} current={barCtaCurrent} className={`${barCtaClass} shrink-0`} /> : null}
       eventBar={eventSlug ? (
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 sm:gap-x-4">
@@ -502,17 +470,7 @@ export default function PublicLayoutClient({
                 <DesktopNavEntries entries={brandEventEntries} pathname={pathname} template={visualTemplate} idPrefix="event-nav-group" />
               </div>
             </nav>
-            {barCta ? (
-              <NavAnchor
-                href={barCta.href}
-                external={barCta.external}
-                className={`${barCtaClass} shrink-0`}
-                aria-label={barCta.ariaLabel}
-                aria-current={barCtaCurrent}
-              >
-                {barCta.label}
-              </NavAnchor>
-            ) : null}
+            <PublicHeaderCta cta={barCta} current={barCtaCurrent} className={`${barCtaClass} shrink-0`} />
           </div>
         </div>
       ) : null}
@@ -532,17 +490,8 @@ export default function PublicLayoutClient({
           />
         </nav>
       ) : null}
-      eventCta={barCta ? (
-        <NavAnchor
-          href={barCta.href}
-          external={barCta.external}
-          aria-label={barCta.ariaLabel}
-          onClick={closeMenu}
-          className="flex min-h-11 w-full items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold"
-        >
-          {barCta.label}
-        </NavAnchor>
-      ) : null}
+      eventCta={<PublicHeaderCta cta={barCta} current={barCtaCurrent} onClick={closeMenu}
+        className="flex min-h-11 w-full items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold" />}
     />
   ) : null;
 

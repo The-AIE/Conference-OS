@@ -14,7 +14,7 @@ import type { VisualTemplateId } from '@/lib/visual-templates';
 import type { PublicBrandPayload } from '@/lib/public-brand';
 import type { EventBarCta } from '@/lib/public-header-nav';
 import type { usePublicMobileMenu } from './use-public-mobile-menu';
-import { NavAnchor, DesktopNavEntries, MobileNavEntries } from './public-layout-navigation';
+import { DesktopNavEntries, MobileNavEntries, PublicHeaderCta } from './public-layout-navigation';
 import { mobileMenuScrollClass, publicNavigationStyles } from './public-navigation-styles';
 
 interface PublicStandaloneHeaderProps {
@@ -52,18 +52,6 @@ export function PublicStandaloneHeader({
     isBroadside, navLinkClass, mobileNavLinkClass,
     registerCtaClass, mobileRegisterCtaClass,
   } = publicNavigationStyles(visualTemplate);
-  const renderCta = (className: string, onClick?: () => void) => cta ? (
-    <NavAnchor
-      href={cta.href}
-      external={cta.external}
-      className={className}
-      aria-label={cta.ariaLabel}
-      aria-current={ctaCurrent}
-      onClick={onClick}
-    >
-      {cta.label}
-    </NavAnchor>
-  ) : null;
   const MobilePanel = eventSlug ? 'nav' : 'div';
   const mobileEntries = (
     <>
@@ -75,7 +63,7 @@ export function PublicStandaloneHeader({
         linkClassName={mobileNavLinkClass}
         onNavigate={closeMenu}
       />
-      {renderCta(mobileRegisterCtaClass, closeMenu)}
+      <PublicHeaderCta cta={cta} current={ctaCurrent} className={mobileRegisterCtaClass} onClick={closeMenu} />
     </>
   );
   return (
@@ -136,7 +124,7 @@ export function PublicStandaloneHeader({
             {eventSlug ? <div className="min-w-0 flex-1" aria-hidden="true" /> : null}
             <div className="flex shrink-0 items-center gap-2 sm:gap-3">
               {eventSlug && <Link href="/" className={navLinkClass(false)}>Events</Link>}
-              {renderCta(`${registerCtaClass} hidden md:inline-flex`)}
+              <PublicHeaderCta cta={cta} current={ctaCurrent} className={`${registerCtaClass} hidden md:inline-flex`} />
               <SearchForm
                 action="/search"
                 placeholder="Search"
@@ -182,7 +170,7 @@ export function PublicStandaloneHeader({
                 isBroadside ? 'border-stone-200/80' : 'border-white/10'
               }`}
             >
-              <DesktopNavEntries entries={items} pathname={pathname} template={visualTemplate} />
+              <DesktopNavEntries entries={items} pathname={pathname} template={visualTemplate} nativeRegistrationHref={cta && !cta.external ? cta.href : undefined} />
             </nav>
           ) : null}
           <MobilePanel

@@ -57,7 +57,7 @@ describe('public event navigation', () => {
     expect(groups.map((g) => g.label)).toEqual(['Participate', 'Event Info']);
     expect(participate.children).toEqual([
       { href: `/events/${SLUG}/cfp`, label: 'Submit a Talk' },
-      { href: `/events/${SLUG}/register`, label: 'Register', title: 'View ticket pricing and tiers' },
+      { href: `/events/${SLUG}/register`, label: 'Register' },
       { href: `/events/${SLUG}/scholarships`, label: 'Apply for a Scholarship' },
       { href: `/events/${SLUG}/volunteers`, label: 'Volunteer' },
       {
