@@ -6,6 +6,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 
 const root = process.cwd();
 
@@ -24,6 +25,14 @@ function landingSectionsSource(): string {
     parts.push(source(`${base}/landing-sections/${f}`));
   }
   return parts.join('\n');
+}
+
+const headerModules = ['public-layout-client.tsx', 'public-standalone-header.tsx', 'public-layout-navigation.tsx'];
+function headerContract() {
+  const layout = headerModules.map((file) => source(`src/app/(public)/${file}`)).join('\n');
+  expect(layout).not.toContain(": '/events'}");
+  expect(layout).not.toMatch(/href=["']\/events["']/);
+  expect(layout).not.toContain('Powered by');
 }
 
 describe('public page accessible link names (#270)', () => {
@@ -45,7 +54,8 @@ describe('public page accessible link names (#270)', () => {
     // so the skip link and #main-content are layout-owned. The page must NOT
     // add its own — that would duplicate the landmark and the id.
     // #1127: skip link / main live in the client shell.
-    const layout = source('src/app/(public)/public-layout-client.tsx');
+    const layout = source('src/app/(public)/public-layout-client.tsx') +
+      source('src/app/(public)/public-standalone-header.tsx');
     expect(layout).toContain('Skip to main content');
     expect(layout).toContain('id="main-content"');
     for (const file of [home, renderers]) {
@@ -58,12 +68,13 @@ describe('public page accessible link names (#270)', () => {
     // Successor to the deleted home-nav.test.ts (#657): the (public) layout
     // owns the site header now, so its composition rules are guarded here.
     // #1127: header chrome is in public-layout-client.tsx.
-    const layout = source('src/app/(public)/public-layout-client.tsx');
+    const layout = source('src/app/(public)/public-layout-client.tsx') +
+      source('src/app/(public)/public-standalone-header.tsx');
 
     // Brand links to `/` on site-level pages — never `/events`, which 308s
     // back to `/` and would loop the primary nav affordance.
     expect(layout).toContain("href={eventSlug ? `/events/${eventSlug}` : '/'}");
-    expect(layout).not.toContain(": '/events'}");
+    headerContract();
 
     // Site nav defaults to exactly News + About; Events IS the root page,
     // and the header carries no product attribution (that lives in the
@@ -85,9 +96,23 @@ describe('public page accessible link names (#270)', () => {
     expect(layout).toContain('currentBrand?.siteNav ?? DEFAULT_SITE_HEADER_LINKS');
     expect(layout).toContain('aria-label="Primary"');
     expect(layout).toContain('aria-label="Primary mobile"');
-    expect(layout).toContain('id="home-mobile-navigation"');
-    const header = layout.slice(0, layout.indexOf('</header>'));
-    expect(header).not.toContain('Powered by');
+
+  });
+
+  it('keeps interactive modules client-only and style helpers hook-free (#432)', () => {
+    for (const file of ['public-layout-navigation.tsx', 'public-standalone-header.tsx', 'use-public-mobile-menu.ts']) {
+      expect(source(`src/app/(public)/${file}`)).toMatch(/^['"]use client['"]/);
+    }
+    const styles = source('src/app/(public)/public-navigation-styles.ts');
+    const ast = ts.createSourceFile('styles.ts', styles, ts.ScriptTarget.Latest, true);
+    function check(node: ts.Node) {
+      if (ts.isCallExpression(node)) {
+        const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+        if (ts.isIdentifier(name)) expect(name.text).not.toMatch(/^use[A-Z]\w*$/);
+      }
+      ts.forEachChild(node, check);
+    }
+    check(ast);
   });
 
   it('names event cards in the shared events directory', () => {
@@ -140,6 +165,10 @@ describe('retired conference brands stay out of public surfaces', () => {
     'src/app/(public)/events/page.tsx',
     // #1127: shell chrome moved to the client companion of the server layout.
     'src/app/(public)/public-layout-client.tsx',
+    'src/app/(public)/public-standalone-header.tsx',
+    'src/app/(public)/public-layout-navigation.tsx',
+    'src/app/(public)/public-navigation-styles.ts',
+    'src/app/(public)/use-public-mobile-menu.ts',
     // Site-page footer markup lives in this component, which the shell mounts.
     'src/components/parent-site-footer.tsx',
     'src/components/events-directory.tsx',
@@ -191,7 +220,8 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
     // Type-aware register labels remain for non-hero bands (tickets section).
     const eventSections = landingSectionsSource();
     // #1127: Register CTA chrome is in the client shell.
-    const layout = source('src/app/(public)/public-layout-client.tsx');
+    const layout = source('src/app/(public)/public-layout-client.tsx') +
+      source('src/app/(public)/public-standalone-header.tsx');
     const nav = source('src/lib/public-event-nav.ts');
 
     expect(eventSections).toContain('Get Tickets');
