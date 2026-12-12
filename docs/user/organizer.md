@@ -349,6 +349,11 @@ Stripe invoice settlement divides the validated invoice total equally among its 
 
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
 
+Rooms and venue booth templates are shared across events. Updating or deleting a
+shared room or booth template, or archiving a booth template, requires a site
+administrator. Event ownership or event-admin membership alone does not grant
+these permissions. Demo access remains read-only.
+
 Required venue and room names and address fields are trimmed,
 capacities must be positive integers or unset,
 and soft capacity cannot exceed a set hard capacity. Changed rows and their
