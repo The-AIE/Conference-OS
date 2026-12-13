@@ -126,6 +126,12 @@ export function renderFeaturedEventHero(
   ctx: HomeRenderContext,
   config: Record<string, unknown>,
 ): ReactNode {
+  // The event page has already resolved capacity and purchasable inventory. Campaign copy may
+  // decorate that destination, but cannot revive a suppressed registration action.
+  if (ctx.onFeaturedEventPage && ctx.campaignPhase) ctx = { ...ctx, campaignPhase: ctx.featuredEventCta ? {
+    ...ctx.campaignPhase, primaryCta: ctx.campaignPhase.primaryCta.href === `/events/${ctx.featured?.slug}/register`
+      ? { ...ctx.campaignPhase.primaryCta, ...ctx.featuredEventCta } : ctx.campaignPhase.primaryCta,
+  } : null };
   const inline = saveTheDateInline(ctx);
   const subhead = ctx.featured ? (ctx.org?.heroSubhead ?? ctx.featured.description) : null;
 

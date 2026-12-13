@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isValidUrlOrPath } from '@/lib/url-field-guard';
+import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
+
 /**
  * Use the composed homepage only for the organization's featured event after explicit
  * section-registry adoption and without a demo-role projection. The zero-row default is not an
@@ -46,8 +49,12 @@ export function resolveComposedHeroCta(input: {
   if (input.ticketCta.kind !== 'hidden' || !input.allowCustomFallback) return null;
   const label = input.heroCtaLabel?.trim();
   const href = input.heroCtaHref?.trim();
-  if (label && href) {
-    return { href, external: /^https?:\/\//i.test(href), label };
+  if (label && href && href.length <= 2048 && !/[\s\p{Cc}]/u.test(href) && isValidUrlOrPath(href)) {
+    if (href.startsWith('/')) return { href, external: false, label };
+    try {
+      const normalized = normalizeOptionalHttpUrl(href);
+      if (normalized?.startsWith('https://')) return { href: normalized, external: true, label };
+    } catch { /* Fail closed for invalid or non-public destinations. */ }
   }
   return null;
 }

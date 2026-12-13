@@ -351,7 +351,7 @@ describe('PROGRAM_DAYS loader and registry integration', () => {
       select: {
         timezone: true,
         eventDays: {
-          take: undefined,
+          take: 16,
           orderBy: [{ orderIndex: 'asc' }, { key: 'asc' }],
           select: {
             id: true,

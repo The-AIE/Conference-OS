@@ -400,7 +400,7 @@ const featuredEventCta = resolveLandingTicketCta({ eventSlug, registrationClosed
   // Always surface capacity copy when closed (including uncapped), so past
   // events never omit the closed state or fall through to "Registration open".
   const capacityAvailability =
-    event.totalCapacity || registrationClosed
+    (ticketCta.kind !== 'external' && event.totalCapacity) || registrationClosed
       ? getCapacityAvailabilityMessage({
           capacity: event.totalCapacity,
           occupied: event._count.registrations,

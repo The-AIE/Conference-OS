@@ -327,4 +327,4 @@ Explore fills complete rows on tablet and desktop. Ticket bands and Explore desc
 
 Speaker previews resolve snapshot ownership and distinct identities in the database before returning at most eight people in one query. Speakerless sessions consume no preview slots. Larger rosters remain available in the speaker directory.
 
-Default homepage previews show up to 16 tracks and 16 program days; saved layouts retain the full lists. Explore uses the same resolved ticket action for availability and rendering, including sponsor and community-partner destinations.
+Default and saved homepage layouts fetch at most 16 tracks and 16 program days from the database. Explore uses the same resolved ticket action for availability and rendering, including sponsor and community-partner destinations.

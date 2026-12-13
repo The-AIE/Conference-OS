@@ -50,11 +50,11 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     await db.track.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, name: `Track ${i}`, listed: true })) });
     await db.eventDay.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, key: `day-${i}`, title: `Day ${i}`, date: input.startDate })) });
     await db.eventTestimonial.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, authorName: `Guest ${i}`, quote: 'Helpful sessions.', status: 'APPROVED', isHighlighted: true, consentedAt: input.startDate })) });
-    for (const scheduleStatus of ['DRAFT', 'PUBLISHED'] as const) {
+    for (const isDefault of [true, false]) for (const scheduleStatus of ['DRAFT', 'PUBLISHED'] as const) {
       await db.event.update({ where: { id: input.eventId }, data: { scheduleStatus } });
       probe.mockClear(); tracks.mockClear(); days.mockClear(); testimonials.mockClear();
-      const data = await loadHomepageSectionData(plan, args); expect(probe).not.toHaveBeenCalled(); expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual([1, 1, 1]); expect(data.testimonials).toHaveLength(8); expect(data.tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16); expect(data.programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16); expect((await loadTracksData(args)).tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 20);
-      expect((await loadProgramDaysData(args)).programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 20);
+      const data = await loadHomepageSectionData(plan.map(row => ({ ...row, isDefault })), args); expect(tracks.mock.lastCall?.[0]?.take).toBe(16); expect(days.mock.lastCall?.[0]?.select?.eventDays).toMatchObject({ take: 16 }); expect(probe).not.toHaveBeenCalled(); expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual([1, 1, 1]); expect(data.testimonials).toHaveLength(isDefault ? 8 : 20); expect(testimonials.mock.lastCall?.[0]?.take).toBe(isDefault ? 8 : 100); expect(data.tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16); expect(data.programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16); expect((await loadTracksData(args)).tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
+      expect((await loadProgramDaysData(args)).programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
     }
     const publication = vi.spyOn(publicListing, 'publicEventListingWhere').mockReturnValue({ AND: [{ status: { in: [] } }] });
     try { const data = await loadHomepageSectionData(plan, args);

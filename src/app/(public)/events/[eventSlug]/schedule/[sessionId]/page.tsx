@@ -26,7 +26,7 @@ import {
 } from '../session-detail';
 import SessionSignupForm from '../session-signup-form';
 import { occupyingInventoryWhere } from '../../register/inventory-core';
-import { isEventCapacityExhausted, resolvePublicTicketCta } from '@/lib/external-ticket';
+import { isEventCapacityExhausted, isEventSellableTicketsSoldOut, resolvePublicTicketCta } from '@/lib/external-ticket';
 
 interface SessionPageProps {
   params: Promise<{
@@ -98,6 +98,7 @@ const sessionSelect = {
       ticketSaleOpen: true,
       totalCapacity: true,
       externalTicketUrl: true,
+      ticketTypes: { select: { quantity: true, sold: true, isComped: true, isScholarship: true } },
       sessionSignupsEnabled: true,
     },
   },
@@ -157,6 +158,7 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
     eventSlug: session.event.slug,
     ticketSaleOpen: session.event.ticketSaleOpen,
     capacityExhausted: isEventCapacityExhausted(session.event),
+    allSellableTicketsSoldOut: isEventSellableTicketsSoldOut(session.event.ticketTypes),
     externalTicketUrl: session.event.externalTicketUrl,
     status: session.event.status,
     endDate: session.event.endDate,

@@ -209,7 +209,7 @@ describe('loadTracksData', () => {
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledWith({
       where: { eventId: 'featured-event', event: { AND: [publicEventListingWhere(), publishedScheduleWhere] }, listed: true },
-      take: undefined,
+      take: 16,
       orderBy: [
         { orderIndex: 'asc' },
         { name: 'asc' },
