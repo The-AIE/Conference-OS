@@ -94,12 +94,15 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
   });
   it.each(SEVEN_WRITERS)("%s emits no receipt when PostgreSQL rejects the final commit", async name => {
     const db = getDb().client; const before = await snapshot();
-    await db.$executeRawUnsafe("CREATE OR REPLACE FUNCTION receipt_reject_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Commit fixture failed'; END $$");
+    await db.$executeRawUnsafe("CREATE OR REPLACE FUNCTION receipt_reject_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private-commit-sentinel provider-detail=private-provider-detail'; END $$");
     await db.$executeRawUnsafe('CREATE CONSTRAINT TRIGGER receipt_reject_audit AFTER INSERT ON "AuditLog" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION receipt_reject_commit()');
     const f = sevenWriterFixtures(ids).find(f => f.tool === name)!;
     const response = await invoke(name, f.args);
     expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
     expect(await snapshot()).toEqual(before); expect(database.cache).not.toHaveBeenCalled();
+    if (name === "create_track") expect(response.error?.message).toBe("Failed to create track");
+    const published = JSON.stringify([response, vi.mocked(console.error).mock.calls, vi.mocked(console.warn).mock.calls]);
+    for (const privateValue of ["private-commit-sentinel", "private-provider-detail", ...PRIVATE_VALUES]) expect(published).not.toContain(privateValue);
   });
   it.each(UNAUDITED_NOOPS)("%s no-op does not add a PostgreSQL audit or receipt", async name => {
     const f = sevenWriterFixtures(ids).find(f => f.tool === name)!;

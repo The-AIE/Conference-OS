@@ -5,9 +5,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type * as TrackWriteService from "@/lib/track-write-service";
 import { Prisma } from "@prisma/client";
+import { SERIALIZABLE_CONFLICT } from "@/lib/prisma-retry";
 const state = vi.hoisted(() => ({
   tracks: [] as Record<string, unknown>[], submissions: [] as Record<string, unknown>[], audits: [] as Record<string, unknown>[],
-  attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, retryToNoop: false, missingCapture: false, cache: vi.fn(),
+  commitError: null as unknown, missingEvent: false, attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, retryToNoop: false, missingCapture: false, cache: vi.fn(),
 }));
 vi.mock("@/lib/track-write-service", async importOriginal => {
   const original = await importOriginal<typeof TrackWriteService>();
@@ -23,7 +24,7 @@ vi.mock("@/lib/track-write-service", async importOriginal => {
 vi.mock("next/cache", () => ({ revalidatePath: state.cache }));
 vi.mock("@/lib/db", () => {
   const reads = {
-    event: { findUnique: async () => ({ slug: "event" }) },
+    event: { findUnique: async () => state.missingEvent ? null : ({ slug: "event" }) },
     track: {
       findUnique: async () => ({ ...state.tracks[0], event: { slug: "event" } }),
       findMany: async () => state.tracks,
@@ -54,6 +55,7 @@ vi.mock("@/lib/db", () => {
           state.audits.push(row); return row;
         } },
       });
+      if (state.commitError) throw state.commitError;
       if (state.failCommit) throw new Error("commit failed");
       if (state.retryCommit && state.attempts === 1) throw Object.assign(new Error("retry commit"), { code: "40001" });
       return result;
@@ -73,7 +75,7 @@ const decode = (response: Awaited<ReturnType<typeof invoke>>) => {
   expect(response.error).toBeUndefined();
   return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
 };
-beforeEach(() => { state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.retryToNoop = false; state.missingCapture = false; state.cache.mockReset(); });
+beforeEach(() => { state.commitError = null; state.missingEvent = false; state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.retryToNoop = false; state.missingCapture = false; state.cache.mockReset(); });
 it("returns only the successful create retry audit and persisted track", async () => {
   state.retryCommit = true;
   const result = decode(await invoke("create_track", { name: "New", confirm: true }));
@@ -92,7 +94,7 @@ it("keeps a committed create and audit after swallowed cache failure, with one f
 it.each(["audit", "commit"])("returns no receipt and retains no transaction rows after %s failure", async failure => {
   const before = structuredClone([state.tracks, state.submissions, state.audits]);
   state.failAudit = failure === "audit"; state.failCommit = failure === "commit";
-  expect((await invoke("create_track", { name: "New", confirm: true })).error?.message).toBe(failure === "audit" ? "Audit write failed" : "commit failed");
+  expect((await invoke("create_track", { name: "New", confirm: true })).error?.message).toBe(failure === "audit" ? "Audit write failed" : "Failed to create track");
   expect([state.tracks, state.submissions, state.audits]).toEqual(before); expect(state.cache).not.toHaveBeenCalled(); expect(state.attempts).toBe(1);
 });
 it("preserves the exact create preview without a dryRun field and excludes duplicate/no-op receipts", async () => {
@@ -170,4 +172,27 @@ it("combines missing-outcome and cache warnings only on the first committed crea
   expect(repeated).toMatchObject({ id: "new-track", created: false });
   expect(repeated).not.toHaveProperty("receipt"); expect(repeated).not.toHaveProperty("postCommitWarnings");
   expect(state.tracks).toHaveLength(2); expect(state.audits).toHaveLength(1); expect(state.cache).toHaveBeenCalledTimes(1);
+});
+
+it.each(["error", "prisma", "non-error"])("sanitizes unexpected %s commit errors without retaining rows or exposing provider details", async kind => {
+  const detail = "private-commit-sentinel provider-detail=private-provider-detail";
+  state.commitError = kind === "prisma" ? new Prisma.PrismaClientKnownRequestError(detail, { code: "P2028", clientVersion: "private-provider-detail" })
+    : kind === "error" ? new Error(detail) : { message: detail, cause: { detail } };
+  const before = structuredClone([state.tracks, state.audits]);
+  const response = await invoke("create_track", { name: "New", confirm: true });
+  expect(response.error).toEqual({ code: -32000, message: "Failed to create track" });
+  expect(response.result).toBeUndefined();
+  expect(JSON.stringify(response)).not.toContain("private-");
+  expect([state.tracks, state.audits]).toEqual(before);
+  expect(state.cache).not.toHaveBeenCalled(); expect(state.attempts).toBe(1);
+});
+it("preserves the deliberate missing-event and exhausted-conflict business errors", async () => {
+  state.missingEvent = true;
+  expect((await invoke("create_track", { name: "New", confirm: true })).error?.message).toBe("Event not found");
+  expect(state.audits).toEqual([]); expect(state.tracks).toHaveLength(1);
+  state.missingEvent = false; state.attempts = 0;
+  state.commitError = Object.assign(new Error("private-provider-detail"), { code: "40001" });
+  expect((await invoke("create_track", { name: "New", confirm: true })).error?.message).toBe(SERIALIZABLE_CONFLICT.error);
+  expect(state.attempts).toBe(3); expect(state.audits).toEqual([]); expect(state.tracks).toHaveLength(1);
+  expect(state.cache).not.toHaveBeenCalled();
 });

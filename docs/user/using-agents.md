@@ -140,6 +140,7 @@ A track creation with `postCommitWarnings: ["RECEIPT_UNAVAILABLE"]` also committ
 but its receipt could not be captured; do not repeat the mutation for a receipt.
 These are the complete post-commit warning codes; each appears at most once, and both may appear together.
 A missing receipt on other tools does not prove that no rows were saved.
+Unexpected `create_track` transaction failures return `Failed to create track` without database or provider details.
 
 ## Setup (about five minutes)
 

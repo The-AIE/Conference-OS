@@ -7,6 +7,7 @@ import { TRACK_ICON_TOKENS } from "../../../components/homepage/track-icon-token
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
 import { auditLogCreateData, makeDef, reqStr, type ToolDescriptor } from "../_shared";
 import { receiptChanges, committedWrite, committedWithoutReceipt, type PostCommitWarning } from "../receipt";
+import { SERIALIZABLE_CONFLICT } from "../../prisma-retry";
 import { safeAuditWrite } from "../../services/audited-write";
 import { readTrackPresentation, readTrackName, readCreateTrack, CREATE_TRACK_COLUMNS, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
 import { crmWriteIsDryRun } from "../../mcp-crm";
@@ -128,6 +129,12 @@ export async function createTrack(
   const { business: result, outcome } = await createTrackRecord(eventId, data, {
     idempotent: true,
     audit: (tx, row) => safeAuditWrite(() => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) })),
+  }).catch((error: unknown) => {
+    // Commit can reject after the callback returns. Expose only fixed business messages;
+    // discard provider metadata and causes after the service has exhausted its retries.
+    const message = error instanceof Error && ["Event not found", "Track name already exists in this event", "Audit write failed", SERIALIZABLE_CONFLICT.error].includes(error.message)
+      ? error.message : "Failed to create track";
+    throw new Error(message);
   });
   const warnings: PostCommitWarning[] = [];
   if (result.created && !await revalidateTrackPages(result.slug)) warnings.push("CACHE_INVALIDATION_FAILED");
