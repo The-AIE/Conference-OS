@@ -426,7 +426,7 @@ client go through Clerk + `mcpAdmin`.
 
 | Concern | Module |
 |---|---|
-| Tool registry | `src/lib/mcp-tools/registry.ts` (`REGISTRY` / `BY_NAME` / `MCP_TOOLS`) |
+| Tool registry | `src/lib/mcp-tools/registry.ts` (`BY_NAME` / `MCP_TOOLS` / `toolsForRole()` / `toolsForPrincipal()`) |
 | Role enforcement + denylist | `src/lib/mcp-acl.ts` |
 | Dual auth resolver | `src/lib/mcp-auth.ts` |
 | mcpAdmin metadata helpers | `src/lib/mcp-admin-metadata.ts` |
@@ -436,8 +436,10 @@ client go through Clerk + `mcpAdmin`.
 
 ## Coverage rule
 
-[`docs/mcp-coverage.json`](mcp-coverage.json) is the organizer-route coverage
-manifest. A PR that adds, removes, moves, or renames a directory containing an
+[`docs/mcp-coverage.json`](mcp-coverage.json) is the generated organizer-route
+coverage manifest. Its single reviewed source is the gap, tool, and exemption
+inventory in `tests/unit/mcp-coverage.ts`; a deterministic render assertion
+rejects drift in the checked-in JSON. A PR that adds, removes, moves, or renames a directory containing an
 organizer page or route-handler file (`page.*` or `route.*` under
 the configured extensions), including a change introduced by merging current
 `main`, must update the final manifest in the same PR. Private
@@ -459,15 +461,15 @@ Gap numbers must also appear in the reviewed open-gap inventory,
 inventory records the exact issue URL, title, `OPEN` state, bounded verification
 date, and route-operation bindings so
 ordinary local gates remain offline while the review evidence stays auditable.
-Issue verification dates are checked against the repository-owned
-`REVIEWED_VERIFICATION_DATE`, never the wall clock, so unchanged source stays
-reproducible. Dates after the anchor fail as future and dates more than seven
-days before it fail as stale. A maintainer must reconcile reviewed evidence
-before moving the anchor; per-issue evidence fingerprints mean changing only the anchor, issue date, title, or bindings cannot renew the snapshot.
-Closed, malformed, unlisted, and unused inventory entries fail the guard. When
+Issue verification dates are checked against the UTC date captured when the
+gate runs. Explicit injected dates make the seven-day boundary tests deterministic;
+the default gate date advances, so unchanged evidence expires. Future dates and
+dates more than seven days old fail. Exact readable issue facts and route-operation
+bindings reject closed, substituted, malformed, unlisted, and unused entries.
+Unused reviewed tool and exemption entries fail too. When
 a top-level organizer area is legitimately renamed or removed, contributors
-must update both `docs/mcp-coverage.json` and
-the `REQUIRED_TOP_LEVEL_AREAS` invariant in `tests/unit/mcp-coverage.ts`.
+must update the reviewed inventory and the `REQUIRED_TOP_LEVEL_AREAS` invariant
+in `tests/unit/mcp-coverage.ts`, then regenerate `docs/mcp-coverage.json`.
 
 ## Organizer skills library
 
