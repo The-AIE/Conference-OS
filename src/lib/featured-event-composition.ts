@@ -35,9 +35,12 @@ export function resolveComposedHeroCta(input: {
   readonly heroCtaHref: string | null | undefined;
 }): ComposedHeroCta | null {
   if (input.showRegister && input.ticketCta.kind !== 'hidden') {
+    const label = input.heroCtaLabel?.trim();
+    const hasCustomDestination = Boolean(input.heroCtaHref?.trim());
     return {
       href: input.ticketCta.href,
       external: input.ticketCta.kind === 'external',
+      ...(label && !hasCustomDestination ? { label } : {}),
     };
   }
   if (input.ticketCta.kind !== 'hidden' || !input.allowCustomFallback) return null;

@@ -49,7 +49,6 @@ export function resolveLandingTicketCta(props: Pick<ExploreInput, 'resolvedTicke
   if (props.resolvedTicketCta !== undefined) return props.resolvedTicketCta;
   const kind = props.ticketCtaKind ?? (props.ticketCtaExternal ? 'external' : props.ticketSaleOpen ? 'native' : 'hidden');
   if (props.registrationClosed || (props.capacityExhausted && kind !== 'external')) return null;
-  const custom = Boolean(props.resolved?.heroCtaLabel?.trim() && props.resolved?.heroCtaHref?.trim()), showRegister = shouldShowHeroGetTicketsCta({ ticketCtaKind: kind, hasTicketTypes: props.hasTicketTypes === true, customHeroCta: false });
-  const cta = resolveComposedHeroCta({ showRegister, allowCustomFallback: !props.ticketSaleOpen && !props.registrationClosed && !props.externalTicketConfigured, ticketCta: { kind, href: props.ticketCtaHref || `/events/${props.eventSlug}/register` }, heroCtaLabel: props.resolved?.heroCtaLabel, heroCtaHref: props.resolved?.heroCtaHref });
-  return cta && !custom && props.resolved?.heroCtaLabel?.trim() ? { ...cta, label: props.resolved.heroCtaLabel.trim() } : cta;
+const showRegister = shouldShowHeroGetTicketsCta({ ticketCtaKind: kind, hasTicketTypes: props.hasTicketTypes === true, customHeroCta: false });
+return resolveComposedHeroCta({ showRegister, allowCustomFallback: !props.ticketSaleOpen && !props.registrationClosed && !props.externalTicketConfigured, ticketCta: { kind, href: props.ticketCtaHref || `/events/${props.eventSlug}/register` }, heroCtaLabel: props.resolved?.heroCtaLabel, heroCtaHref: props.resolved?.heroCtaHref });
 }

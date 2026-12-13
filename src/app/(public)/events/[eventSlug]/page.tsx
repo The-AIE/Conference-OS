@@ -72,7 +72,7 @@ import { occupyingInventoryWhere } from './register/inventory-core';
 // Use the organization's homepage builder and renderers for the featured event's composed landing
 // page.
 import { RENDERERS } from '@/components/homepage-renderers';
-import { resolveComposedHeroCta, shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
+import { shouldRenderComposedFeaturedEvent } from '@/lib/featured-event-composition';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { renderHomepage } from '@/lib/homepage-compose';
 import { buildHomeRenderContext } from '@/lib/homepage-render-context';
@@ -311,19 +311,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       demoRole: validDemoRole,
     })
   ) {
-    // Apply the standard ticket availability gate, then fall back to the configured pre-sale action.
-    const showRegister = shouldShowHeroGetTicketsCta({
-      ticketCtaKind: ticketCta.kind,
-      hasTicketTypes: (await loadPurchasableTickets()).length > 0,
-      customHeroCta: false,
-    });
-    const featuredEventCta = capacityExhausted || registrationClosed ? null : resolveComposedHeroCta({
-      showRegister,
-      allowCustomFallback: !event.ticketSaleOpen && !hasExternalTicketConfigured(event.externalTicketUrl),
-      ticketCta,
-      heroCtaLabel: event.pageConfig?.heroCtaLabel,
-      heroCtaHref: event.pageConfig?.heroCtaHref,
-    });
+const featuredEventCta = resolveLandingTicketCta({ eventSlug, registrationClosed, capacityExhausted, ticketCtaKind: ticketCta.kind, ticketCtaHref: ticketCta.kind === 'hidden' ? null : ticketCta.href, ticketSaleOpen: event.ticketSaleOpen, externalTicketConfigured: hasExternalTicketConfigured(event.externalTicketUrl), hasTicketTypes: (await loadPurchasableTickets()).length > 0, resolved: event.pageConfig ?? undefined });
     const attendeeOrgsPage = await loadEventAttendeeOrganizationsPage({
       eventId: event.id,
     });
