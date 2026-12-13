@@ -37,7 +37,7 @@ vi.mock("@/lib/db", () => {
           auditLog: { create: async ({ data }: { data: Row }) => {
             if (state.failAudit) throw new Error("audit unavailable");
             state.audits.push(data);
-            return data;
+            return { ...data, id: `audit-${state.audits.length}`, createdAt: new Date("2026-12-01") };
           } },
         });
         state.committed = true;
@@ -63,7 +63,9 @@ async function success(args: Row, principal = ctx) {
   const response = await call(args, principal);
   expect(response.error).toBeUndefined();
   const content = (response.result as { content: { text: string }[] }).content;
-  return JSON.parse(content[0].text) as Row;
+  const { receipt: _receipt, postCommitWarnings: _warnings, ...business } = JSON.parse(content[0].text) as Row;
+  // Preserve all existing business-result assertions; receipt behavior has its own stateful suite.
+  return business;
 }
 function noWrites() {
   expect(state.tracks).toEqual([]);
@@ -191,10 +193,25 @@ describe("create_track production router (#104)", () => {
     [{ orderIndex: -1 }, "orderIndex must be an integer from 0 to 999"],
     [{ listed: null }, "listed must be a boolean"],
     [{ icon: "bad" }, `icon must be null or one of: ${TRACK_ICON_TOKENS.join(", ")}`],
-    [{ color: "red", roomId: "room" }, "Unknown create_track field(s): color, roomId"],
+    [{ color: "red", roomId: "room" }, "Bad request"],
     [{ eventId: null }, "eventId does not match this API key's event scope"],
   ] as [Row, string][])("returns the documented validation error for %j", async (args, message) => {
     expect((await call({ name: "Invalid", confirm: true, ...args })).error?.message).toBe(message);
+    noWrites();
+  });
+
+  it.each([
+    { privateUnknownField: "private-value" },
+    { roomId: "room", color: "red" },
+    { color: "red", roomId: "room" },
+  ])("classifies unknown fields structurally without echoing their names: %j", async fields => {
+    const response = await call({ name: "Invalid", confirm: true, ...fields });
+    expect(response.error).toEqual({ code: -32000, message: "Bad request", data: { code: "ERR_API_001", status: 422 } });
+    expect(response.error?.message).not.toBe("Failed to create track");
+    expect(response.result).toBeUndefined();
+    for (const key of Object.keys(fields)) expect(JSON.stringify(response)).not.toContain(key);
+    expect(JSON.stringify(response)).not.toContain("private-value");
+    expect(state.transactions).toBe(0);
     noWrites();
   });
 
