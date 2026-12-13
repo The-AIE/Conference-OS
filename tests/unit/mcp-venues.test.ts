@@ -154,7 +154,7 @@ describe('venue MCP contract #172', () => {
     else { expect(value.name).toBe(fields.name); expect(db.auditLog.create).toHaveBeenCalledTimes(1); expect(db.$transaction).toHaveBeenCalledTimes(1); }
   });
   it.each(Object.entries(writes))('%s rejects contradictory flags and unknown fields', async (name, fields) => {
-    expect((await call(name, { ...fields, dryRun: true, confirm: true })).error?.message).toContain('VALIDATION'); noBusiness();
+    expect((await call(name, { ...fields, dryRun: true, confirm: true })).error).toEqual({ code: -32000, message: 'VALIDATION: dryRun and confirm must be booleans and cannot both be true.' }); noBusiness();
     for (const key of ['wifiNetwork', 'wifiPassword', 'boothLayouts', 'events', 'rooms', 'updatedAt', 'floorPlanUrls', 'extra']) {
       expect((await call(name, { ...fields, [key]: 'bad' })).error?.message).toContain('VALIDATION'); noBusiness();
     }

@@ -277,6 +277,45 @@ beforeEach(() => {
   state.locks = new Map();
 });
 
+describe('session speaker errors through handleMcpRequest', () => {
+  it.each([
+    ['invalid input', 'create_speaker', { sessionId: 'sess_1', name: 'Private Person', imageUrl: 'javascript:private-url' }, 'invalid_input', 422, 'invalid_input: Invalid session speaker input.'],
+    ['missing session', 'create_speaker', { sessionId: 'missing-session', name: 'Private Person' }, 'not_found', 404, 'not_found: Session speaker resource not found.'],
+    ['account-linked unlink', 'unlink_speaker_from_session', { sessionSpeakerId: 'r_linked' }, 'conflict', 409, 'conflict: The speaker change conflicts with the current session lineup.'],
+    ['primary-speaker conflict', 'unlink_speaker_from_session', { sessionSpeakerId: 'r_primary' }, 'conflict', 409, 'conflict: The speaker change conflicts with the current session lineup.'],
+    ['invalid unlink input', 'unlink_speaker_from_session', { sessionSpeakerId: '' }, 'invalid_input', 422, 'invalid_input: Invalid session speaker input.'],
+    ['foreign speaker', 'unlink_speaker_from_session', { sessionSpeakerId: 'r_foreign' }, 'not_found', 404, 'not_found: Session speaker resource not found.'],
+  ] as const)('preserves the public classification for %s without writing', async (_label, name, args, code, status, message) => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Private Primary' }), session({ id: 'sess_foreign', eventId: 'evt_b' }));
+    state.speakers.push(
+      speaker({ id: 'r_primary', sessionId: 'sess_1', name: 'Private Primary' }),
+      speaker({ id: 'r_linked', sessionId: 'sess_1', name: 'Private Linked', clerkUserId: 'private-account' }),
+      speaker({ id: 'r_foreign', sessionId: 'sess_foreign', name: 'Private Foreign' }),
+    );
+    const before = structuredClone({ sessions: state.sessions, speakers: state.speakers });
+    const response = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, ctxA);
+    expect(response.error).toEqual({ code: -32000, message, data: { code, status } });
+    expect(response.result).toBeUndefined();
+    expect(JSON.stringify(response)).not.toMatch(/Internal server error|Private|private-|missing-session|r_foreign/);
+    expect({ sessions: state.sessions, speakers: state.speakers }).toEqual(before);
+    expect(state.audits).toEqual([]);
+  });
+
+  it.each(['create_speaker', 'unlink_speaker_from_session'])('%s preserves internal_error after audit rollback', async name => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    state.speakers.push(speaker({ id: 'r_panelist', sessionId: 'sess_1', name: 'Private Panelist' }));
+    const before = structuredClone(state.speakers);
+    state.failAudit = true;
+    const args = name === 'create_speaker' ? { sessionId: 'sess_1', name: 'Private New' } : { sessionSpeakerId: 'r_panelist' };
+    const response = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, ctxA);
+    expect(response.error).toEqual({ code: -32000, message: 'internal_error: The speaker change could not be saved.', data: { code: 'internal_error', status: 500 } });
+    expect(response.result).toBeUndefined();
+    expect(JSON.stringify(response)).not.toMatch(/Internal server error|connection reset|Private/);
+    expect(state.speakers).toEqual(before);
+    expect(state.audits).toEqual([]);
+  });
+});
+
 it('receipts both actual created speaker IDs with the requested person as the primary audit target (#224)', async () => {
   state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace' }));
   const result = await receiptCall('create_speaker', { sessionId: 'sess_1', name: 'Grace Hopper' });

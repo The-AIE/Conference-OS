@@ -3,7 +3,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { ERROR_CODES, type ErrorCode } from "../errors";
+import type { SessionSpeakerErrorCode } from "../session-speaker-service";
 import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
+
+const speakerErrors = {
+  not_found: { message: "not_found: Session speaker resource not found.", status: 404 },
+  invalid_input: { message: "invalid_input: Invalid session speaker input.", status: 422 },
+  conflict: { message: "conflict: The speaker change conflicts with the current session lineup.", status: 409 },
+  internal_error: { message: "internal_error: The speaker change could not be saved.", status: 500 },
+} satisfies Record<SessionSpeakerErrorCode, { message: string; status: number }>;
 
 // Legacy untyped business errors are exposed only by exact, fixed vocabulary.
 const publicMessages = new Set([
@@ -16,12 +24,12 @@ const publicMessages = new Set([
   "marketingDescription must be a string or null", "marketingDescription must be at most 600 characters",
   "orderIndex must be an integer from 0 to 999", "listed must be a boolean",
   `icon must be null or one of: ${TRACK_ICON_TOKENS.join(", ")}`,
-  "Unknown create_track field(s): color, roomId",
   "Missing required parameter: eventId", "Missing required parameter: projectId",
   "Project data unavailable", "Project not found", "Invalid limit: expected an integer from 1 to 200",
   "Segment is outside this API key's event scope",
   "VALIDATION: Invalid or unknown selector fields.", "VALIDATION: Supply eventId or venueId, not both.",
   "VALIDATION: list_venues accepts eventId only.", "VALIDATION: eventId is required.",
+  "VALIDATION: dryRun and confirm must be booleans and cannot both be true.",
   "No built-in policy fields provided", "Unknown parameter: refund_policy", "Unknown parameter: organizationId",
   "Multiple custom policies share this exact title; pass id. No write.",
   "Concurrent custom-policy change for this title; refused with no write.", "Custom policy not found for this event.",
@@ -43,6 +51,10 @@ export function mcpToolError(error: unknown, tool: string) {
       if (typeof code === "string" && Object.hasOwn(ERROR_CODES, code)) {
         const definition = ERROR_CODES[code as ErrorCode];
         return { code: -32000, message: definition.message, data: { code: definition.code, status: definition.httpStatus } };
+      }
+      if ((tool === "create_speaker" || tool === "unlink_speaker_from_session") && typeof code === "string" && Object.hasOwn(speakerErrors, code)) {
+        const definition = speakerErrors[code as SessionSpeakerErrorCode];
+        return { code: -32000, message: definition.message, data: { code, status: definition.status } };
       }
       const message = Object.getOwnPropertyDescriptor(error, "message")?.value;
       if (typeof message === "string" && publicMessages.has(message)) return { code: -32000, message };
