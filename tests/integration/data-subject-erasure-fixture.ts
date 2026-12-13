@@ -8,17 +8,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { PrismaClient, Prisma } from "../../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { clerkIdentityProvider } from "../../src/lib/identity/clerk";
-import { assertHarnessDatabaseUrl, type ThrowawayPostgres } from "../helpers/postgres-harness";
+import { createArrivalBarrier, assertHarnessDatabaseUrl, type ThrowawayPostgres } from "../helpers/postgres-harness";
 
-/** Keep assertion diffs and Prisma parameters out of the reporter, including on failure. */
+import { privateProof } from "../helpers/transaction-proof";
+
+/** Preserve erasure's stricter reporting policy through the shared wrapper. */
 export function proofCase<Args extends unknown[]>(work: (...args: Args) => Promise<void>) {
-  return async (...args: Args) => {
-    try { await work(...args); }
-    catch (error) {
-      const location = error instanceof Error ? error.stack?.match(/data-subject-concurrency\.integration\.ts:(\d+):(\d+)/) : undefined;
-      throw new Error(location ? `Proof case failed at line ${location[1]}:${location[2]}` : "Proof case failed");
-    }
-  };
+  return privateProof(work, "erasure");
 }
 
 export type Call = { tx: boolean; model: string; method: string; args: unknown[]; run: () => Promise<unknown> };
@@ -28,16 +24,8 @@ export type Hooks = {
   afterCommit?: (isolation: string) => Promise<void>;
 };
 export function barrier(parties = 2) {
-  let arrived = 0;
-  let release!: () => void;
-  const ready = new Promise<void>(resolve => { release = resolve; });
-  return async () => {
-    if (++arrived === parties) release();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try { await Promise.race([ready, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Proof barrier timed out")), 10000);
-    })]); } finally { clearTimeout(timer); }
-  };
+  const gate = createArrivalBarrier(parties);
+  return () => gate.createWaiter()();
 }
 
 export function fixture(harness: ThrowawayPostgres) {

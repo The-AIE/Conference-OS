@@ -12,7 +12,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { emailIsOnSponsorRecord } from "@/lib/partner-onboarding-core";
-import { withSerializableRetry } from "@/lib/prisma-retry";
+import { withSerializableRetry, withSerializableRetryWithClient } from "@/lib/prisma-retry";
 import { prisma } from "@/lib/db";
 import { z } from "zod";
 import { mediumText } from "@/lib/schemas";
@@ -1378,13 +1378,16 @@ export type AllocatedCompTicket = {
  * Enforces allotment: used + count must not exceed allotment.
  * Returns raw tokens once (never stored).
  */
-export async function allocateCompTickets(
-  input: z.infer<typeof allocateCompTicketsSchema>
-): Promise<{ seats: AllocatedCompTicket[]; usage: CompTicketUsageSummary }> {
+export async function allocateCompTickets(input: z.infer<typeof allocateCompTicketsSchema>) {
+  return allocateCompTicketsWithClient(prisma, input);
+}
+export async function allocateCompTicketsWithClient(
+  client: Pick<typeof prisma, "$transaction" | "eventSponsor" | "ticketType">, input: z.infer<typeof allocateCompTicketsSchema>
+) {
   const data = allocateCompTicketsSchema.parse(input);
   requireEventId(data.eventId);
 
-  const es = await prisma.eventSponsor.findFirst({
+  const es = await client.eventSponsor.findFirst({
     where: { id: data.eventSponsorId, eventId: data.eventId },
     select: {
       id: true,
@@ -1394,15 +1397,14 @@ export async function allocateCompTickets(
   });
   if (!es) throw new Error("Sponsorship not found for this event.");
 
-  const ticketType = await prisma.ticketType.findFirst({
+  const ticketType = await client.ticketType.findFirst({
     where: { id: data.ticketTypeId, eventId: data.eventId },
     select: { id: true, name: true },
   });
   if (!ticketType) throw new Error("Ticket type not found for this event.");
 
   // Serializable so two concurrent allocate calls cannot overshoot allotment.
-  const seats = await withSerializableRetry(
-    async (tx) => {
+  const seats = await withSerializableRetryWithClient(client, async (tx) => {
       const current = await tx.eventSponsor.findFirst({
         where: { id: es.id, eventId: data.eventId }, select: { customBenefits: true, tier: { select: { ticketsIncluded: true } } },
       });
@@ -1452,11 +1454,9 @@ export async function allocateCompTickets(
         });
       }
       return created;
-    }
-  );
+    }, { classifier: "driver" });
 
-  const usage = await getCompTicketUsage(es.id);
-  return { seats, usage };
+  return { seats, usage: await getCompTicketUsage(es.id, client) };
 }
 
 /**

@@ -204,6 +204,7 @@ import {
   addOffer,
   addSponsorToEvent,
   allocateCompTickets,
+  allocateCompTicketsWithClient,
   claimCompTicket,
   confirmBooth,
   createBenefit,
@@ -250,6 +251,12 @@ const signup = {
 };
 
 const cases: Array<{ name: string; run: () => Promise<unknown> }> = [
+  {
+    name: "allocateCompTicketsWithClient",
+    run: () => allocateCompTicketsWithClient(prismaProxy as Parameters<typeof allocateCompTicketsWithClient>[0], {
+      eventId: "event_a", eventSponsorId: "es_b", ticketTypeId: "tt_b", count: 1,
+    }),
+  },
   { name: "updateTier", run: () => updateTier("event_a", "tier_b", { name: "Hijack" }) },
   { name: "deleteTier", run: () => deleteTier("event_a", "tier_b") },
   {
@@ -516,8 +523,9 @@ describe("sponsorship export census (#411)", () => {
 
   it("names every async export, and only the documented exceptions omit eventId", () => {
     const missing = exported.filter((name) => !signatureOf(name).includes("eventId"));
-    expect(missing.sort()).toEqual(["allocateCompTickets", "claimCompTicket", "sponsorForUser"]);
-    expect(exported).toHaveLength(40);
+    // Both allocation entry points carry eventId in the same validated input schema.
+    expect(missing.sort()).toEqual(["allocateCompTickets", "allocateCompTicketsWithClient", "claimCompTicket", "sponsorForUser"]);
+    expect(exported).toHaveLength(41);
     expect(source).toContain("eventId: z.string().min(1)");
     expect(source).toContain("where: { claimTokenHash: tokenHash, eventId: event.id }");
     expect(source).toContain(
@@ -526,4 +534,13 @@ describe("sponsorship export census (#411)", () => {
         " * and a current contact email; contact creation alone never grants portal or disclosure access."
     );
   });
+});
+
+it("injected allocation rejects a foreign sponsor even when its allotment has space", async () => {
+  setReadHandler((model, op, args) => model === "sponsorCompTicket" && op === "findMany" ? [] : defaultRead(model, op, args));
+  const result = await allocateCompTicketsWithClient(prismaProxy as Parameters<typeof allocateCompTicketsWithClient>[0], {
+    eventId: "event_a", eventSponsorId: "es_b", ticketTypeId: "tt_b", count: 1,
+  }).catch(error => error);
+  expect(writes).toEqual([]);
+  expect(result).toMatchObject({ message: "Sponsorship not found for this event." });
 });

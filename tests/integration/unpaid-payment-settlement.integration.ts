@@ -2,28 +2,21 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { privateProof, readBarrier } from '../helpers/transaction-proof';
+import { privateProof, pauseAfterFirstRead, runProofWorkers, traceTransactions, assertSerializationRetry, withPrivateProofLogs } from '../helpers/transaction-proof';
 import { randomUUID } from 'node:crypto';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient } from '../helpers/postgres-harness';
 import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
-const seam = vi.hoisted(() => ({ context: undefined as AsyncLocalStorage<PrismaClient> | undefined, attempts: 0, client: undefined as PrismaClient | undefined,
+const seam = vi.hoisted(() => ({ attempts: 0, client: undefined as PrismaClient | undefined,
   barrier: undefined as ((tx: Prisma.TransactionClient) => Promise<void>) | undefined,
   refundGate: undefined as (() => Promise<void>) | undefined,
   refundStatus: 'succeeded', refundKeys: new Set<string>(), refundCalls: 0, throwRefund: false,
   retrieveSession: vi.fn(), createSession: vi.fn(), expireCalls: [] as string[],
   expireSession: undefined as (() => Promise<void>) | undefined,
   refunds: new Map<string, { id: string; status: string }>(), }));
-seam.context = new AsyncLocalStorage<PrismaClient>();
-vi.mock('@/lib/db', () => ({ get prisma() { return seam.context!.getStore() ?? seam.client; } }));
-// Provider payloads and subject identifiers must not reach test output.
-vi.mock('@/lib/logger', async original => ({
-  ...await original<typeof import('@/lib/logger')>(),
-  createLogger: () => ({ debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }),
-}));
+vi.mock('@/lib/db', () => ({ get prisma() { return seam.client; } }));
 vi.mock('@/lib/stripe', () => ({ stripe: {
   checkout: { sessions: { create: seam.createSession, retrieve: seam.retrieveSession, expire: async (id: string) => { seam.expireCalls.push(id); await seam.expireSession?.(); return { status: 'expired' }; } } },
   webhooks: { constructEvent: (body: string) => JSON.parse(body) },
@@ -40,10 +33,11 @@ vi.mock('@/lib/integrations/slack-notifications', () => ({ notifySlackRegistrati
 vi.mock('@/lib/integrations/discord-notifications', () => ({ notifyDiscordRegistrationConfirmed: vi.fn(), retryFailedDiscordRegistrationConfirmation: vi.fn() }));
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOriginal => ({
   ...await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>(),
-  runInventoryTransaction: async (operation: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
-    let first = true; return runInventoryTransactionWithClient(seam.context!.getStore() ?? seam.client!, async tx => { seam.attempts++;
+  runInventoryTransaction: vi.fn(async (operation: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+    let first = true; return runInventoryTransactionWithClient(seam.client!, async tx => { seam.attempts++;
       if (first && seam.barrier) { first = false; await seam.barrier(tx); }
-      return operation(tx); }); }, }));
+      return operation(tx); }); }), }));
+import { runInventoryTransaction } from '@/app/(public)/events/[eventSlug]/register/inventory';
 import { expiredTicketHolds } from '@/inngest/expired-ticket-holds';
 import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state';
 import { GET } from '@/app/api/checkout/group/route';
@@ -92,24 +86,34 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     for (let retry = 0; retry < 3; retry++) expect((await f.webhook()).status).toBe(200);
     await assertSettlement(f, capacity === 2);
     expect(seam.refundCalls).toBe(capacity === 2 ? 0 : 1); });
-  it.each([2, 1])('serializes two simultaneous webhook deliveries with capacity %i', privateProof(async capacity => {
+  it.each([2, 1])('serializes two simultaneous webhook deliveries with capacity %i', privateProof(withPrivateProofLogs(async capacity => {
     const f = await fixture(capacity);
     await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id });
-    const gate = readBarrier();
+    const traces = [{ attempts: 0, conflicts: 0 }, { attempts: 0, conflicts: 0 }];
     let snapshots = 0;
-    seam.barrier = async tx => {
-      await tx.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } });
-      snapshots++; await gate();
-    };
-    const deliver = () => withPostgresClient(getDb(), client => seam.context!.run(client, () => f.webhook()));
-    const outcomes = await Promise.allSettled([deliver(), deliver()]);
+    const runner = vi.mocked(runInventoryTransaction), originalRunner = runner.getMockImplementation();
+    if (!originalRunner) throw new Error('Inventory runner is not initialized');
+    const outcomes = await withPostgresClient(getDb(), left => withPostgresClient(getDb(), async right => {
+      try { return await runProofWorkers([left, right].map((client, worker) => async wait => {
+      const trace = traces[worker];
+      const observed = pauseAfterFirstRead(client, "GroupOrder", "findUnique",
+        args => args.where.id === f.order.id && Boolean(args.include?.seats), wait, () => { snapshots++; });
+      // Each delivery's initial confirmation gets its own real pool. Later capacity/refund
+      // transactions retain the normal mock implementation and cannot inflate this trace.
+      runner.mockImplementationOnce(operation =>
+        runInventoryTransactionWithClient(traceTransactions(observed, trace), operation));
+      const response = await f.webhook();
+      expect(response.status).toBe(200);
+      return response;
+      })); }
+      finally { runner.mockReset().mockImplementation(originalRunner); }
+    }));
     const fulfilled = outcomes.filter(outcome => outcome.status === 'fulfilled');
     expect(fulfilled).toHaveLength(2);
     const responses = fulfilled.map(outcome => outcome.value);
     expect(snapshots).toBe(2);
-    expect(seam.attempts).toBeGreaterThanOrEqual(3);
+    assertSerializationRetry(traces);
     expect(responses.map(response => response.status)).toEqual([200, 200]);
-    seam.barrier = undefined;
     await withPostgresClient(getDb(), async fresh => {
       await assertSettlement({ ...f, db: fresh }, capacity === 2);
       const order = await fresh.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } });
@@ -124,14 +128,14 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
       const refundCount = capacity === 2 ? 0 : 1;
       expect(await fresh.pendingRefund.count({ where: { subjectId: f.order.id } })).toBe(0);
       expect(await fresh.domainEvent.count({ where: { eventId: f.event.id } })).toBe(refundCount);
-      expect((await deliver()).status).toBe(200);
+      expect((await f.webhook()).status).toBe(200);
       // A further delivery cannot rewrite paidAt, seats or durable refund/activity counts.
       expect(JSON.stringify(await fresh.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } })) === JSON.stringify(order)).toBe(true);
       expect(JSON.stringify(await fresh.registration.findMany({ where: { eventId: f.event.id }, orderBy: { id: 'asc' } })) === JSON.stringify(seats)).toBe(true);
       expect(await fresh.pendingRefund.count({ where: { subjectId: f.order.id } })).toBe(0);
       expect(await fresh.domainEvent.count({ where: { eventId: f.event.id } })).toBe(refundCount);
     });
-  }));
+  })));
   it.each([2, 1])('retries the webhook snapshot when the sweep wins with capacity %i', async capacity => {
     const f = await fixture(capacity);
     const { wait: snapshot, open: observed } = signal(), { wait: cancelled, open: release } = signal();

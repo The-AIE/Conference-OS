@@ -7,8 +7,7 @@
  * that inserts the registration. Occupancy uses the ticket-capacity
  * predicate (sold statuses plus unexpired PENDING), scoped to the code.
  */
-import type { PrismaClient } from "@prisma/client";
-import { privateProof, readBarrier } from "../helpers/transaction-proof";
+import { privateProof, pauseAfterFirstRead, runProofWorkers, assertUsageLimit, traceTransactions, assertSerializationRetry } from "../helpers/transaction-proof";
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import {
@@ -21,17 +20,6 @@ import {
   DiscountNotUsableError,
 } from "@/lib/discount-usage";
 import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient, type ThrowawayPostgres } from "../helpers/postgres-harness";
-
-function isUsageLimit(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const candidate = error as { code?: unknown; message?: unknown; name?: unknown };
-  return (
-    candidate.name === "DiscountNotUsableError" &&
-    candidate.code === "USAGE_LIMIT" &&
-    typeof candidate.message === "string" &&
-    candidate.message === "This discount code has reached its usage limit"
-  );
-}
 
 async function seedCappedCode(
   db: ThrowawayPostgres,
@@ -101,26 +89,21 @@ describeWithPostgres("discount code maxUses inside the inventory transaction (#4
   it("lets one of two concurrent registrations take a maxUses: 1 code", privateProof(async () => {
     const db = getDb();
     const seeded = await seedCappedCode(db, 1);
-    const gate = readBarrier();
+    const traces = [{ attempts: 0, conflicts: 0 }, { attempts: 0, conflicts: 0 }];
     let snapshots = 0;
     const inputs = ["ada", "grace"].map(buyer => registrationInput(seeded, buyer));
-    const attempts = await Promise.allSettled(inputs.map(input => withPostgresClient(db, async client => {
-      let first = true;
-      const observed = client.$extends({ query: { registration: { count: async ({ args, query }) => {
-        const count = await query(args);
-        if (first && args.where?.discountCodeId === seeded.discountCodeId) {
-          first = false; snapshots++; await gate();
-        }
-        return count;
-      } } } }) as unknown as PrismaClient;
-      return createRegistrationWithInventoryClient(observed, input);
+    const attempts = await runProofWorkers(inputs.map((input, worker) => async wait => withPostgresClient(db, async client => {
+      const observed = pauseAfterFirstRead(client, "Registration", "count",
+        args => args.where?.discountCodeId === seeded.discountCodeId, wait, () => { snapshots++; });
+      return createRegistrationWithInventoryClient(traceTransactions(observed, traces[worker]), input);
     })));
     expect(snapshots).toBe(2);
+    assertSerializationRetry(traces);
     const fulfilled = attempts.filter(attempt => attempt.status === "fulfilled");
     const rejected = attempts.filter(attempt => attempt.status === "rejected");
     expect(fulfilled).toHaveLength(1);
     expect(rejected).toHaveLength(1);
-    expect(isUsageLimit(rejected[0].reason)).toBe(true);
+    assertUsageLimit(rejected[0].reason);
     await withPostgresClient(db, async fresh => {
       expect(await fresh.registration.count({
         where: { eventId: seeded.eventId, discountCodeId: seeded.discountCodeId },
