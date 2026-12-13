@@ -14,25 +14,31 @@ import {
 } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
-/*
- * Horizontal showcase for cards (speakers, sessions, photos). The visitor drives it: swipe or
- * trackpad on the snap track, previous/next buttons, or arrow keys once the region has focus.
- * Nothing moves by itself, so there is no pause control to provide (WCAG 2.2.2) and reduced
- * motion only swaps smooth scrolling for an instant jump. When every card already fits, the
- * controls and edge fades disappear and the row reads as a plain list.
- */
-
+// User-driven scrolling; reduced motion uses instant paging. Controls reserve space during hydration.
 export type ShowcaseTone = 'dark' | 'light';
 
 type Edges = { atStart: boolean; atEnd: boolean; progress: number; overflow: boolean };
 
 const INITIAL_EDGES: Edges = { atStart: true, atEnd: true, progress: 0, overflow: false };
 
-function measure(el: HTMLElement): Edges {
+type ScrollAxis = { sign: number; fromEnd: boolean };
+function scrollAxis(el: HTMLElement): ScrollAxis {
+  if (getComputedStyle(el).direction !== 'rtl') return { sign: 1, fromEnd: false };
+  const probe = document.createElement('div');
+  probe.dir = 'rtl';
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:1px;overflow:scroll';
+  probe.innerHTML = '<div style="width:2px;height:1px"></div>';
+  document.body.appendChild(probe);
+  const fromEnd = probe.scrollLeft > 0;
+  probe.scrollLeft = 1;
+  const sign = fromEnd || probe.scrollLeft === 0 ? -1 : 1;
+  probe.remove();
+  return { sign, fromEnd };
+}
+function measure(el: HTMLElement, axis: ScrollAxis): Edges {
   const max = el.scrollWidth - el.clientWidth;
   if (max <= 1) return INITIAL_EDGES;
-  // RTL documents report a negative scrollLeft; the magnitude is what the bar shows.
-  const left = Math.abs(el.scrollLeft);
+  const left = (el.scrollLeft - (axis.fromEnd ? max : 0)) * axis.sign;
   return {
     atStart: left <= 1,
     atEnd: left >= max - 1,
@@ -67,21 +73,20 @@ export function ShowcaseScroller({
   itemClassName = 'w-44 sm:w-52 lg:w-60',
 }: {
   children?: ReactNode;
-  /** Accessible name for the scroll region, e.g. "Featured speakers". */
   label: string;
   tone?: ShowcaseTone;
-  /** Width classes for each card. Cards never shrink, so set a width. */
   itemClassName?: string;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const frame = useRef<number | null>(null);
+  const axis = useRef<ScrollAxis>({ sign: 1, fromEnd: false });
   const [edges, setEdges] = useState<Edges>(INITIAL_EDGES);
   const items = Children.toArray(children);
 
   const sync = useCallback(() => {
     const el = trackRef.current;
     if (!el) return;
-    const next = measure(el);
+    const next = measure(el, axis.current);
     setEdges((prev) =>
       prev.atStart === next.atStart &&
       prev.atEnd === next.atEnd &&
@@ -103,6 +108,7 @@ export function ShowcaseScroller({
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
+    axis.current = scrollAxis(el);
     scheduleSync();
     const observer =
       typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleSync) : null;
@@ -118,14 +124,13 @@ export function ShowcaseScroller({
     const el = trackRef.current;
     if (!el) return;
     el.scrollBy({
-      left: direction * Math.max(160, el.clientWidth * 0.85),
+      left: direction * axis.current.sign * Math.max(160, el.clientWidth * 0.85),
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
   }, []);
 
   if (items.length === 0) return null;
 
-  // Fade only the edge that hides more cards, so the first card is never dimmed at rest.
   const fadeStart = edges.overflow && !edges.atStart ? 'transparent' : 'black';
   const fadeEnd = edges.overflow && !edges.atEnd ? 'transparent' : 'black';
   const bar = BAR_TONE[tone];
@@ -139,15 +144,20 @@ export function ShowcaseScroller({
         aria-label={label}
         tabIndex={0}
         onScroll={scheduleSync}
+        onFocus={(event) => {
+          if (event.target !== event.currentTarget) {
+            event.target.scrollIntoView({ block: 'nearest', inline: 'start', behavior: 'instant' });
+          }
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
           event.preventDefault();
           page(event.key === 'ArrowLeft' ? -1 : 1);
         }}
-        className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth -m-4 p-4 scroll-p-4 [-ms-overflow-style:none] [scrollbar-width:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-nebula-400 [mask-image:var(--showcase-mask)] focus-within:[mask-image:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
+        className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth -m-4 p-4 scroll-p-4 [-ms-overflow-style:none] [scrollbar-width:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-nebula-400 [--showcase-angle:90deg] rtl:[--showcase-angle:270deg] [mask-image:var(--showcase-mask)] focus-within:[mask-image:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
         style={{
-          '--showcase-mask': `linear-gradient(90deg, ${fadeStart}, black 6%, black 94%, ${fadeEnd})`,
+          '--showcase-mask': `linear-gradient(var(--showcase-angle), ${fadeStart}, black 6%, black 94%, ${fadeEnd})`,
         } as React.CSSProperties}
       >
         <ul className="flex w-max gap-4 sm:gap-5">
@@ -168,7 +178,7 @@ export function ShowcaseScroller({
               className={`absolute inset-y-0 rounded-full ${bar.thumb}`}
               style={{
                 width: `${thumbWidth * 100}%`,
-                left: `${edges.progress * (1 - thumbWidth) * 100}%`,
+                insetInlineStart: `${edges.progress * (1 - thumbWidth) * 100}%`,
               }}
             />
           </div>
@@ -187,7 +197,7 @@ export function ShowcaseScroller({
                   }
                   className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed ${BUTTON_TONE[tone]}`}
                 >
-                  <Icon className="h-5 w-5" aria-hidden="true" />
+                  <Icon className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />
                 </button>
               );
             })}

@@ -242,7 +242,8 @@ describe('public preview query shapes (#1698)', () => {
       })
     );
     const query = mocks.queryRaw.mock.calls[0][0];
-    expect(query.text).toContain('LIMIT 8');
+    expect(query.text).toMatch(/LIMIT \$\d+/);
+    expect(query.values.at(-1)).toBe(8);
     expect(query.text).toContain('s."isPublished" = true');
     expect(query.text).toContain('s."endTime" > s."startTime"');
     expect(query.text).toContain('s."startTime" >=');
@@ -699,7 +700,8 @@ describe('public preview query shapes (#1698)', () => {
       scheduleStatus: 'PUBLISHED',
     });
 
-    expect(mocks.queryRaw.mock.calls[0][0].text).toContain('LIMIT 8');
+    expect(mocks.queryRaw.mock.calls[0][0].text).toMatch(/LIMIT \$\d+/);
+    expect(mocks.queryRaw.mock.calls[0][0].values.at(-1)).toBe(8);
     expect(mocks.sessionFindMany).not.toHaveBeenCalled();
     expect(result).toHaveLength(budget);
     expect(result.filter((row) => row.name.toLowerCase() === 'ada')).toHaveLength(
@@ -834,4 +836,13 @@ describe('10,000-row attendee-org cursor walk (#1698)', () => {
     });
     expect(decodePreviewCursor('%%%')).toBeNull();
   });
+});
+
+it('does not enumerate Unicode scalars during module initialization', async () => {
+  vi.resetModules();
+  const fromCodePoint = vi.spyOn(String, 'fromCodePoint');
+  try {
+    await import('@/lib/public-speaker-roster');
+    expect(fromCodePoint.mock.calls.length).toBeLessThan(1000);
+  } finally { fromCodePoint.mockRestore(); }
 });

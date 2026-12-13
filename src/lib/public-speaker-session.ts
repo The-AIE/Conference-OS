@@ -25,7 +25,7 @@ import {
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 
-const publicSpeakerSessionSelect = {
+const publicSpeakerSessionSelect = (eventSlug: string) => ({
   id: true,
   title: true,
   description: true,
@@ -53,7 +53,7 @@ const publicSpeakerSessionSelect = {
       endDate: true,
     },
   },
-  cfpSubmission: { select: { jobTitle: true, organization: true } },
+  cfpSubmission: { where: { event: { slug: eventSlug } }, select: { jobTitle: true, organization: true } },
   speakers: {
     select: {
       name: true,
@@ -66,7 +66,7 @@ const publicSpeakerSessionSelect = {
       clerkUserId: true,
     },
   },
-} as const;
+} as const);
 
 export async function findPublicSpeakerSessionUncached(eventSlug: string, sessionId: string) {
   const session = await prisma.session.findFirst({
@@ -76,7 +76,7 @@ export async function findPublicSpeakerSessionUncached(eventSlug: string, sessio
       speakerName: { not: null },
       event: { slug: eventSlug },
     },
-    select: publicSpeakerSessionSelect,
+    select: publicSpeakerSessionSelect(eventSlug),
   });
 
   return session && isSchedulePublished(session.event.scheduleStatus) ? session : null;
@@ -107,7 +107,7 @@ async function resolvePublicSpeakerDisplay(
     ? ownSession.speakerClerkUserId
     : soleLinkedAccount(sessions.map((session) => session.speakerClerkUserId));
   const primary = ownSession && linkedId ? ownSession : sessions[0]!;
-  const person = peopleOnSession(primary)[0];
+  const person = personOnSession(primary, strictSpeakerNameKey(primary.speakerName)) ?? peopleOnSession({ ...primary, speakers: [] })[0];
   const snapshot = speakerSnapshot({
     photo: person?.photo ?? null,
     company: person?.company ?? null,
@@ -215,7 +215,7 @@ async function findPublicEventSpeakerUncached(
           isPublished: true,
           speakerName: bySession.speakerName,
         },
-        select: publicSpeakerSessionSelect,
+        select: publicSpeakerSessionSelect(eventSlug),
         orderBy: { startTime: 'asc' },
       });
       const published = peers.filter(
@@ -243,7 +243,7 @@ async function findPublicEventSpeakerUncached(
         isPublished: true,
         OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
       },
-      select: publicSpeakerSessionSelect,
+      select: publicSpeakerSessionSelect(eventSlug),
       orderBy: { startTime: 'asc' },
     });
     const published = peers.filter(
@@ -284,7 +284,7 @@ async function findPublicEventSpeakerUncached(
       sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] },
       OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
     },
-    select: publicSpeakerSessionSelect,
+    select: publicSpeakerSessionSelect(eventSlug),
     orderBy: { startTime: 'asc' },
   });
 

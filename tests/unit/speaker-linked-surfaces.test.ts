@@ -492,11 +492,12 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
       expect(JSON.stringify(profile?.display)).not.toContain('Alex A');
     });
 
-    it("by session id: an unlinked session never borrows a same-name peer's account", async () => {
+    it.each([false, true])("by session id: an unlinked session never borrows a same-name peer's account", async panel => {
       mocks.sessionFindFirst.mockResolvedValue(unlinked);
-      mocks.sessionFindMany.mockResolvedValue([a1, unlinked]);
+      mocks.sessionFindMany.mockResolvedValue([{ ...a1, speakers: panel ? [{ name: 'Other Person', company: 'Other Org', imageUrl: '/other.png', title: 'Other Title' }] : [] }, unlinked]);
       const profile = await findPublicEventSpeaker('example-conf-2026', 'u1');
       expectNoAlexProfile(profile?.display);
+      expect(profile?.display).toMatchObject({ company: a1.speakerCompany, photo: a1.speakerPhoto, jobTitle: a1.speakerTitle });
       expect(mocks.userProfileFindMany).not.toHaveBeenCalled();
     });
   });

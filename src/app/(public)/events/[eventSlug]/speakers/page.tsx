@@ -10,12 +10,9 @@ import { normalizeOptionalDate } from "@/lib/optional-date";
 import { buildCfpInvitationCopy, buildSpeakerLineupCopy, resolveCfpPublicPresentation } from "@/lib/cfp-public-copy";
 import { getEventTypeCapabilities } from "@/lib/event-type";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
+import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";
-import {
-  directorySpeakerIdentities,
-  isPublicSpeakerRosterSession,
-  PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES,
-} from "@/lib/public-speaker-people";
+import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
 import {
   linkedSpeakerProfile,
   resolveSpeakerDisplay,
@@ -51,8 +48,6 @@ type SessionRow = {
   title: string;
   sessionType: string;
   startTime: Date;
-  endTime: Date;
-  isPublished: boolean;
   speakerName: string | null;
   speakerTitle?: string | null;
   speakerCompany?: string | null;
@@ -183,7 +178,7 @@ export default async function SpeakersPage({
       sessions: {
         where: {
           isPublished: true,
-          sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
+          sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
           OR: [
             { speakerName: { not: null } },
             { speakers: { some: {} } },
@@ -193,6 +188,7 @@ export default async function SpeakersPage({
           room: true,
           speakers: { orderBy: { displayOrder: "asc" } },
           cfpSubmission: {
+            where: { event: { slug: eventSlug } },
             select: {
               organization: true,
               jobTitle: true,
@@ -210,7 +206,12 @@ export default async function SpeakersPage({
   // never deep-link to #session-/* targets that the schedule omits.
   const publicSessions = isSchedulePublished(event.scheduleStatus)
     ? event.sessions.filter((session) =>
-        isPublicSpeakerRosterSession(session, event.startDate, event.endDate),
+        isSessionWithinEventWindow(
+          session.startTime,
+          session.endTime,
+          event.startDate,
+          event.endDate,
+        ),
       )
     : [];
   const profiles = await loadLinkedSpeakerProfiles(

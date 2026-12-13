@@ -313,7 +313,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
     registerCtaLabel: 'Save your seat',
     ticketsSectionTitle: 'Registration',
     ticketsSectionBody:
-      "Free to attend — register and we'll email you the link.",
+      "Register and we'll email you the link.",
     hideOrganizerNavSegments: ['cfp'],
     organizerNavLabels: {
       schedule: 'Run of show',
@@ -366,7 +366,7 @@ const CAPABILITIES: Record<EventTypeKey, EventTypeCapabilities> = {
     registerCtaLabel: 'RSVP',
     ticketsSectionTitle: 'RSVP',
     ticketsSectionBody:
-      'Free to attend — RSVP so we can plan the space.',
+      'RSVP so we can plan the space.',
     hideOrganizerNavSegments: ['cfp'],
     organizerNavLabels: {
       schedule: 'Agenda',

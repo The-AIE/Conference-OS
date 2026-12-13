@@ -19,6 +19,7 @@ import type { ReactNode } from 'react';
 import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
 import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
 import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
+import { PUBLIC_PREVIEW_BUDGETS } from '@/lib/public-preview-queries';
 import { strictSpeakerNameKey } from '@/lib/speaker-display';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -646,6 +647,13 @@ describe('real event page Explore availability (#726)', () => {
     expect(sessionFindMany).toHaveBeenCalledTimes(1); // featured sessions only
     expect(html.includes('See all speakers')).toBe(count > 0);
     expect((html.match(/href="\/events\/helios-2027\/speakers\/person-/g) ?? [])).toHaveLength(Math.min(count, 8));
+    const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers;
+    Object.assign(PUBLIC_PREVIEW_BUDGETS, { featuredSpeakers: { fetched: 5, shown: 3 } });
+    try {
+      const changed = await render();
+      expect(queryRaw.mock.lastCall?.[0].values.at(-1)).toBe(5);
+      expect((changed.match(/href="\/events\/helios-2027\/speakers\/person-/g) ?? [])).toHaveLength(Math.min(count, 3));
+    } finally { Object.assign(PUBLIC_PREVIEW_BUDGETS, { featuredSpeakers: budget }); }
   });
   it.each(['CONFERENCE', 'DINNER', 'MEETUP', 'COHORT', 'WEBINAR'])('pins native/external paid, free and unavailable Explore copy for %s', async eventType => {
     matchPublicSessionQueries([]);
@@ -657,6 +665,8 @@ describe('real event page Explore availability (#726)', () => {
         ticketTypes: [{ id: 'offer', price, quantity: 100, saleStartsAt: null, saleEndsAt: null }] };
       findUnique.mockResolvedValue(event(offer));
       const html = await render();
+      if (eventType === 'WEBINAR') expect(html).toContain('Register and we&#x27;ll email you the link.');
+      if (eventType === 'DINNER') expect(html).toContain('Reserve your seat — capacity is limited for this seated dinner.');
       const copy = price > 0 ? 'Tickets are on sale. Claim yours.' : freeCopy;
       expect(html).toContain(copy);
       expect(html.match(new RegExp(copy.replace(/\./g, '\\.'), 'g'))).toHaveLength(2);
@@ -666,10 +676,14 @@ describe('real event page Explore availability (#726)', () => {
       expect(closed).not.toContain('Tickets are on sale. Claim yours.'); expect(closed).not.toContain(freeCopy);
       expect(closed).not.toContain('tickets-heading');
     }
-    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true, externalTicketUrl: 'https://tickets.example/helios' }));
+    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true, externalTicketUrl: 'https://tickets.example/helios',
+      ticketTypes: [{ id: 'free', price: 0, quantity: 100 },
+        { id: 'expired', price: 100, quantity: 100, saleEndsAt: new Date('2020-01-01') },
+        { id: 'sold-out', price: 100, quantity: 0 }] }));
     const absent = await render();
     expect(absent).toContain(freeCopy); // no price evidence: no paid-sale claim
     expect(absent).not.toContain('Free to attend');
+    expect(absent).not.toContain('Tickets are on sale. Claim yours.');
     findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true }));
     const unavailable = await render();
     expect(unavailable).not.toContain(freeCopy); // no native inventory

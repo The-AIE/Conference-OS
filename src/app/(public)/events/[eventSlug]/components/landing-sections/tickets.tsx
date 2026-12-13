@@ -14,7 +14,7 @@ export function ticketAvailabilityCopy(props: Pick<EventLandingSectionsProps, 'p
 
 export function TicketsSection(props: EventLandingSectionsProps) {
   const title = props.ticketsSectionTitle || 'Tickets';
-  const body = ticketAvailabilityCopy(props);
+  const body = [ticketAvailabilityCopy(props), props.ticketsSectionBody].filter(Boolean).join(' ');
   const label =
     props.resolved.heroCtaLabel || props.registerCtaLabel || 'Register';
   const href =

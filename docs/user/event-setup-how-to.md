@@ -128,32 +128,13 @@ schedule → Explore → sponsors → reviews → tickets → travel → CFP →
 scholarships → recap. Other event types keep their type-specific defaults:
 Explore follows the schedule for webinars and dinners, tickets for meetups and
 cohorts, and speakers for virtual and destination events. Saved layouts still win.
-Explore uses paid-sale wording only when registration is available and a positive
-price is configured; external sellers use the event's configured ticket prices.
-Without price evidence, the card uses registration, RSVP, or enrollment wording.
-Saved layouts keep their order and visibility. When a saved layout has no
-Explore entry, Explore is hidden until you explicitly enable it in **Public
-page → Explore the event (site tour)**. An explicit saved Explore setting wins.
+Saved layouts keep their order and visibility. When a saved layout lacks an Explore entry, Explore is hidden until you explicitly enable it in **Public page → Explore the event (site tour)**.
 
-Explore renders only when at least three destinations have public content or
-an open participation path. Schedule requires a published schedule with at
-least one published session entirely inside the event dates; Tracks requires
-schedule publication. Sponsor previews do not show an organization total.
-Hiding a source section does not hide its Explore link: hide Explore itself to
-remove the tour, or change the destination's publication/availability settings.
-Broadside uses a light editorial tour; other templates use the dark treatment.
+Explore requires three destinations with public content or open participation. Schedule requires published, in-window sessions; Tracks requires schedule publication. Sponsor previews omit organization totals. Hiding a source section does not hide its Explore link: hide Explore to remove the tour, or unpublish the destination. Broadside uses a light tour; other templates use dark styling.
 
-Featured speakers use a horizontal showcase on non-broadside event pages. Swipe,
-use a trackpad, choose the previous/next buttons, or focus the row and use arrow
-keys. Tab reaches each speaker link. Broadside retains its editorial speaker
-layout. Organization marquees use two counter-moving rows at 16 entries; the
-pause button stops both rows. Reduced motion shows a static organization list
-and makes showcase paging instant.
+Featured speakers use a horizontal showcase outside Broadside: swipe, use a trackpad, choose previous/next, or focus the row and use arrow keys. Tab reaches each link. Broadside keeps its editorial layout. At 16 entries, organization marquees use two counter-moving rows; pause stops both. Reduced motion shows a static organization list and instant showcase paging.
 
-The organization homepage has separate defaults when it has no saved section
-rows: hero → sponsor marquee → sizzle reel → speakers → tracks → program days → testimonials → events directory → news → newsletter → contact → site directory.
-Sections without content are omitted. This default also loads tracks, program
-days and testimonials; a saved homepage keeps its configured order and visibility.
+The organization homepage has separate defaults without saved rows: hero → sponsor marquee → sizzle reel → speakers → tracks → program days → testimonials → events directory → news → newsletter → contact → site directory. Empty sections are omitted; saved layouts retain their order and visibility.
 
 ## Configure header and footer navigation
 
@@ -342,4 +323,4 @@ unlocked browser; an unlocked request forwards only that event's access cookie.
 
 The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.
 
-Ticket bands and Explore use the same sale wording: paid offers say tickets are on sale; zero-price or unpriced external offers use RSVP, enrollment, or registration wording. Closed sales and unavailable native tickets do not show a ticket band. Speaker previews share the profile’s trimmed snapshot fields; a flat speaker’s blank title or company falls back to their own CFP submission.
+Ticket bands and Explore use the same sale wording: purchasable paid offers say tickets are on sale; zero-price or unpriced external offers use RSVP, enrollment, or registration wording. Closed sales and unavailable native tickets do not show a ticket band. The ticket band also preserves webinar link-delivery and dinner seated-capacity details. Speaker previews, directory cards, and profiles use trimmed owned session snapshots before owned CFP title/company fallbacks.

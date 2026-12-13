@@ -20,18 +20,13 @@ import {
 } from "lucide-react";
 import { type EventLandingSectionsProps } from "./_shared";
 
-/*
- * Show the whole event site from the landing page. Each card is a real destination with real
- * data behind it; a card whose page would be empty is left out, and the section disappears
- * when fewer than three remain, so a new event never advertises pages it has not filled in.
- */
+// Only link to populated destinations; fewer than three cards hides this section.
 
 export type ExploreCard = {
   key: string;
   title: string;
   body: string;
   href: string;
-  /** Short factual chip, e.g. "10 tracks". Omitted when there is nothing to count. */
   stat: string | null;
   external: boolean;
   icon: LucideIcon;
@@ -45,30 +40,8 @@ function count(n: number, singular: string, plural = `${singular}s`): string {
 }
 
 export function buildExploreCards(
-  props: Pick<
-    EventLandingSectionsProps,
-    | "eventSlug"
-    | "eventType"
-    | "scheduleIsPublished"
-    | "hasPublicScheduleContent"
-    | "hasPublicSpeakerContent"
-    | "showScheduleCta"
-    | "sessionSignupsEnabled"
-    | "featuredSpeakers"
-    | "sponsorsByTier"
-    | "communityPartners"
-    | "tracks"
-    | "venue"
-    | "venueParkingInfo"
-    | "ticketSaleOpen"
-    | "paidTicketSaleOpen"
-    | "ticketCtaHref"
-    | "ticketCtaExternal"
-    | "registerCtaLabel"
-    | "cfpPresentation"
-    | "scholarshipOpen"
-    | "hasFaq"
-  >,
+  props: Pick<EventLandingSectionsProps, "eventSlug" | "eventType" | "sponsorsByTier" | "tracks"> &
+    Partial<EventLandingSectionsProps>,
 ): ExploreCard[] {
   const base = `/events/${props.eventSlug}`;
   const cards: ExploreCard[] = [];

@@ -4,13 +4,8 @@
  */
 
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
-import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 
-export const PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES = [
-  "BREAK",
-  "LUNCH",
-  "NETWORKING",
-] as const;
+export const PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES = ["BREAK", "LUNCH", "NETWORKING"] as const;
 
 /**
  * Use named speaker rows in display order, deduplicated by strict name key, and fall back to the
@@ -44,28 +39,6 @@ export type PublicSpeakerSessionSource = {
     jobTitle?: string | null;
   } | null;
 };
-
-export type PublicSpeakerRosterSession = PublicSpeakerSessionSource & {
-  startTime: Date;
-  endTime: Date;
-};
-
-/** Shared post-query policy for sessions that can produce a public speaker-roster card. */
-export function isPublicSpeakerRosterSession(
-  session: PublicSpeakerRosterSession,
-  eventStart: Date,
-  eventEnd: Date,
-): boolean {
-  return (
-    isSessionWithinEventWindow(
-      session.startTime,
-      session.endTime,
-      eventStart,
-      eventEnd,
-    ) &&
-    directorySpeakerIdentities(session).length > 0
-  );
-}
 
 export type PublicSpeakerPerson = {
   name: string;
@@ -160,11 +133,12 @@ export function peopleOnSession(
     seen.add(key);
     const flat = (value: string | null | undefined) =>
       mayUseFlatFields(ownerKey, key) ? text(value) : null;
+    const cfp = key === strictSpeakerNameKey(session.speakerName) ? session.cfpSubmission : null;
     people.push({
       name,
       photo: text(row.imageUrl) ?? flat(session.speakerPhoto),
-      company: text(row.company) ?? flat(session.speakerCompany),
-      jobTitle: text(row.title) ?? flat(session.speakerTitle),
+      company: text(row.company) ?? flat(session.speakerCompany) ?? flat(cfp?.organization),
+      jobTitle: text(row.title) ?? flat(session.speakerTitle) ?? flat(cfp?.jobTitle),
       bio: text(row.bio) ?? flat(session.speakerBio),
       linkedinUrl: text(row.linkedinUrl) ?? flat(session.speakerLinkedin),
       // SessionSpeaker has no x handle; the flat field is the only source.
@@ -176,8 +150,7 @@ export function peopleOnSession(
 }
 
 /**
- * Directory card identities. Flat sessions keep CFP title/org and the session
- * photo. Row sessions prefer the row, then flat speaker* fields, then CFP.
+ * Directory card identities use the owned session snapshot, then owned CFP fields.
  */
 export function directorySpeakerIdentities(
   session: PublicSpeakerSessionSource,
@@ -188,9 +161,9 @@ export function directorySpeakerIdentities(
     return [
       {
         name,
-        photo: session.speakerPhoto ?? null,
-        jobTitle: session.cfpSubmission?.jobTitle ?? null,
-        organization: session.cfpSubmission?.organization ?? null,
+        photo: text(session.speakerPhoto),
+        jobTitle: text(session.speakerTitle) ?? text(session.cfpSubmission?.jobTitle),
+        organization: text(session.speakerCompany) ?? text(session.cfpSubmission?.organization),
         clerkUserId: session.speakerClerkUserId ?? null,
       },
     ];
@@ -199,15 +172,15 @@ export function directorySpeakerIdentities(
   // The CFP submission belongs to the primary speaker, like the flat fields.
   const ownerKey = flatFieldsOwnerKey(session);
   return peopleOnSession(session).map((person) => {
-    const inherits = mayUseFlatFields(ownerKey, strictSpeakerNameKey(person.name));
+    const inherits = ownerKey === strictSpeakerNameKey(person.name);
     return {
       name: person.name,
-      photo: person.photo ?? (inherits ? session.speakerPhoto ?? null : null),
+      photo: person.photo ?? (inherits ? text(session.speakerPhoto) : null),
       jobTitle:
-        person.jobTitle ?? (inherits ? session.cfpSubmission?.jobTitle ?? null : null),
+        person.jobTitle ?? (inherits ? text(session.cfpSubmission?.jobTitle) : null),
       organization:
         person.company ??
-        (inherits ? session.cfpSubmission?.organization ?? null : null),
+        (inherits ? text(session.cfpSubmission?.organization) : null),
       clerkUserId: person.clerkUserId,
     };
   });

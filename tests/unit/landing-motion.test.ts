@@ -15,7 +15,7 @@ import { ShowcaseScroller } from '@/components/showcase-scroller';
 const entries = (length: number): MarqueeEntry[] => Array.from({ length }, (_, i) => ({
   name: `Org ${i}`, imageUrl: `/org-marks/org-${i}.svg`, kind: 'company',
 }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('marquee loop geometry and timing (#726)', () => {
   it.each([15, 16, 17, 23])('covers a 1920px viewport in both copies of a %i-entry compact roster', (length) => {
@@ -23,6 +23,7 @@ describe('marquee loop geometry and timing (#726)', () => {
     const tracks = [...container.querySelectorAll<HTMLElement>('.public-ticker-track')];
     expect(tracks).toHaveLength(length < 16 ? 1 : 2);
     const columns = Math.ceil(length / tracks.length);
+    expect(container.querySelector('[data-marquee-strip]')?.getAttribute('dir')).toBe('ltr');
     for (const track of tracks) {
       expect(track.className).not.toContain('gap-');
       expect(track.children).toHaveLength(2);
@@ -34,8 +35,15 @@ describe('marquee loop geometry and timing (#726)', () => {
       expect(original.style.gridTemplateColumns).toBe(`repeat(${columns}, minmax(var(--marquee-slot), 1fr))`);
       expect(original.className).toBe(duplicate.className);
       expect(original.style.cssText).toBe(duplicate.style.cssText);
-      expect(original.querySelectorAll('img')).toHaveLength(columns);
-      expect(duplicate.querySelectorAll('img')).toHaveLength(columns);
+      for (const copy of [original, duplicate]) {
+        expect(copy.children).toHaveLength(columns);
+        const names = [...copy.querySelectorAll('img')].map(img => img.alt);
+        expect(new Set(names).size).toBe(names.length);
+        expect(names.length).toBe(length < 16 ? length : track === tracks[0] ? columns : Math.floor(length / 2));
+        const filler = copy.querySelector('[data-marquee-filler]');
+        if (filler) expect(filler.outerHTML).toContain('aria-hidden="true" inert=""');
+        expect(copy.querySelector('[data-marquee-filler]')?.textContent ?? '').toBe('');
+      }
     }
     const visibleNames = [...container.querySelectorAll('img')].filter((img) => !img.closest('[aria-hidden="true"]')).map((img) => img.alt);
     expect(visibleNames.sort()).toEqual(entries(length).map((e) => e.name).sort());
@@ -93,25 +101,50 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     expect(region.className).not.toContain('outline-offset-4');
     region.focus();
     expect(document.activeElement).toBe(region);
+    screen.getByRole('link', { name: 'Ada' }).scrollIntoView = vi.fn();
     screen.getByRole('link', { name: 'Ada' }).focus();
+    expect(screen.getByRole('link', { name: 'Ada' }).scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'start', behavior: 'instant' });
     expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Ada' }));
     expect(container.querySelector('ul')?.className).toContain('gap-4');
   });
 
-  it('supports keyboard paging without stealing link keys and honors reduced motion', () => {
-    const scrollBy = vi.fn();
+  it.each(['ltr', 'negative', 'reverse', 'default'])('supports keyboard paging without stealing link keys and honors reduced motion', model => {
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
+      const el = create(tag, options);
+      el.style.direction = model === 'ltr' ? 'ltr' : 'rtl';
+      let left = model === 'default' ? 1 : 0;
+      Object.defineProperty(el, 'scrollLeft', { configurable: true, get: () => left,
+        set: value => { left = model === 'negative' ? Math.min(0, value) : value; } });
+      return el;
+    });
+    let measure!: FrameRequestCallback;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { measure = callback; return 1; });
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    render(createElement(ShowcaseScroller, { label: 'Speakers' }, createElement('a', { href: '/speaker' }, 'Ada')));
+    render(createElement(ShowcaseScroller, { label: 'Speakers' }, ...['One', 'Two', 'Three'].map(name => createElement('a', { key: name, href: '/speaker' }, name))));
     const region = screen.getByRole('region', { name: 'Speakers' });
-    Object.defineProperties(region, { clientWidth: { value: 400 }, scrollBy: { value: scrollBy } });
+    let position = model === 'default' ? 800 : 0;
+    const sign = model === 'negative' || model === 'default' ? -1 : 1;
+    const scrollBy = vi.fn(({ left }) => {
+      position = Math.max(model === 'negative' ? -800 : 0, Math.min(model === 'negative' ? 0 : 800, position + left));
+      fireEvent.scroll(region);
+    });
+    Object.defineProperties(region, { clientWidth: { value: 400 }, scrollWidth: { value: 1200 },
+      scrollBy: { value: scrollBy }, scrollLeft: { get: () => position } });
+    act(() => measure(0));
+    for (const label of ['More Speakers', 'Previous Speakers']) {
+      for (let i = 0; i < 3; i++) { fireEvent.click(screen.getByRole('button', { name: label })); act(() => measure(0)); }
+      expect(screen.getByRole('button', { name: label }).hasAttribute('disabled')).toBe(true);
+    }
     act(() => region.focus());
     fireEvent.keyDown(region, { key: 'ArrowRight' });
-    expect(scrollBy).toHaveBeenLastCalledWith({ left: 340, behavior: 'auto' });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 340 * sign, behavior: 'auto' });
     fireEvent.keyDown(region, { key: 'ArrowLeft' });
-    expect(scrollBy).toHaveBeenLastCalledWith({ left: -340, behavior: 'auto' });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: -340 * sign, behavior: 'auto' });
     scrollBy.mockClear();
-    fireEvent.keyDown(screen.getByRole('link'), { key: 'ArrowRight' });
+    fireEvent.keyDown(screen.getAllByRole('link')[0], { key: 'ArrowRight' });
     expect(scrollBy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 });
 

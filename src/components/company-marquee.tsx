@@ -44,11 +44,7 @@ const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
 const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
 export type MarqueeTile = 'standard' | 'compact';
 
-/**
- * A long roster in one strip takes minutes to come around. From this many
- * entries up, the default is two rows moving in opposite directions, which
- * keeps both rows moving at the same speed.
- */
+/** Split large rosters into equal-width rows moving in opposite directions. */
 export const MARQUEE_TWO_ROW_THRESHOLD = 16;
 
 /** Deal entries alternately so each row keeps the roster's ordering and mix. */
@@ -303,6 +299,7 @@ export function CompanyMarquee({
       </div>
       <div
         id={labelId}
+        dir="ltr"
         data-marquee-strip
         className="space-y-4 overflow-hidden py-2 sm:space-y-6"
         style={{
@@ -324,9 +321,7 @@ export function CompanyMarquee({
               <div key={String(duplicate)} aria-hidden={duplicate || undefined} className={copyClass} style={copyStyle}>
                 <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
                 {trackItems.length < columns ? (
-                  <span aria-hidden="true" className="contents">
-                    <MarqueeItems items={[trackItems[Math.min(1, trackItems.length - 1)]]} variant={variant} tone={tone} tile={tile} ariaHidden />
-                  </span>
+                  <span data-marquee-filler aria-hidden="true" inert />
                 ) : null}
               </div>
             ))}

@@ -12,6 +12,7 @@ import { loadEventFeaturedSpeakers } from '@/lib/public-preview-queries';
 import { hasEventPublicSpeakerRoster, speakerNameSqlKey, speakerNameNormalization } from '@/lib/public-speaker-roster';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import { slugify } from '@/lib/slug';
+import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
 import { strictSpeakerNameKey } from '@/lib/speaker-display';
 
 describeWithPostgres('bounded public speaker selection (#726)', getDb => {
@@ -42,9 +43,15 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     for (const result of raw.mock.results) expect((await result.value as unknown[]).length).toBeLessThanOrEqual(8);
     for (const [query] of raw.mock.calls) {
       expect((query as { text: string }).text).toContain('s."endTime" > s."startTime"');
-      expect((query as { text: string }).text).toContain('LIMIT 8');
+      expect((query as Prisma.Sql).text).toMatch(/LIMIT \$\d+/);
+      expect((query as Prisma.Sql).values.at(-1)).toBe(8);
     }
+    const query = raw.mock.calls[0][0] as Prisma.Sql;
     read.mockRestore(); raw.mockRestore();
+    const plan = await db.$queryRaw(Prisma.sql`EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ${query}`);
+    const nodes = JSON.stringify(plan);
+    expect(plan).toMatchObject([{ 'QUERY PLAN': [{ Plan: { Plans: expect.arrayContaining([expect.objectContaining({ 'Subplan Name': 'CTE keyed_people', 'Actual Loops': 1, 'Actual Rows': 5 })]) } }] }]);
+    expect(nodes).not.toContain('SubPlan');
   });
   it('preserves trimmed snapshot fields and flat-field ownership for panel people', async () => {
     const { db, input, session } = await fixture();
@@ -85,17 +92,20 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     expect(rows).toHaveLength(names.length);
     for (const row of rows) expect(row.key, JSON.stringify(row.name)).toBe(strictSpeakerNameKey(row.name));
   });
-  it.each(['  Host  ', '\t\u00a0'])('matches the flat profile snapshot and owned CFP fallback for title %j', async speakerTitle => {
+  it.each(['  Host  ', '\t\u00a0'].flatMap(title => [false, true, 'panel'].flatMap(rows => [false, true].map(foreign => ({ title, rows, foreign })))))('matches the flat profile snapshot and owned CFP fallback for title %j', async ({ title: speakerTitle, rows, foreign }) => {
     const { db, input, session } = await fixture();
-    const row = await db.session.create({ data: { ...session, speakerName: 'Flat Owner', speakerPhoto: ' /owner.png ',
-      speakerTitle, speakerCompany: ' Origin ', cfpSubmission: { create: { eventId: input.eventId,
+    const row = await db.session.create({ data: { ...session, speakerName: rows === 'panel' ? 'Panel' : 'Flat Owner', speakerPhoto: ' /owner.png ',
+      speakerTitle, speakerCompany: ' Origin ',
+      speakers: rows ? { create: [{ name: 'Flat Owner', title: '  ' }, { name: 'Other', displayOrder: 1 }] } : undefined, cfpSubmission: { create: { eventId: foreign ? (await fixture()).input.eventId : input.eventId,
         firstName: 'Flat', lastName: 'Owner', email: 'fixture@example.test', bio: 'Bio', talkTitle: 'Talk',
         talkAbstract: 'Abstract', talkFormat: 'SESSION', talkLevel: 'ALL_LEVELS',
-        jobTitle: ' CFP title ', organization: ' CFP company ', photoUrl: '/cfp.png' } } }, include: { event: true } });
+        jobTitle: ' CFP title ', organization: ' CFP company ', photoUrl: '/cfp.png' } } }, include: { event: true, speakers: true, cfpSubmission: { where: { eventId: input.eventId } } } });
     const preview = await loadEventFeaturedSpeakers(input);
-    const expected = { name: 'Flat Owner', photo: '/owner.png', title: speakerTitle.trim() || 'CFP title', company: 'Origin' };
-    expect(preview).toEqual([expected]);
-    const profile = await findPublicEventSpeaker(row.event.slug, slugify(row.speakerName!));
+    const expected = { name: 'Flat Owner', photo: '/owner.png', title: speakerTitle.trim() || (foreign || rows === 'panel' ? null : 'CFP title'), company: 'Origin' };
+    const other = rows === 'panel' ? { ...expected, name: 'Other' } : { name: 'Other', photo: null, title: null, company: null };
+    expect(preview).toEqual(rows ? [expected, other] : [expected]);
+    expect(directorySpeakerIdentities(row)[0]).toMatchObject({ photo: expected.photo, jobTitle: expected.title, organization: expected.company });
+    const profile = await findPublicEventSpeaker(row.event.slug, slugify('Flat Owner'));
     expect(profile?.display).toMatchObject({ photo: expected.photo, jobTitle: expected.title, company: expected.company });
   });
   it('never fetches a large roster for existence and pushes positive duration into SQL', async () => {

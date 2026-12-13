@@ -164,7 +164,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       ticketTypes: {
         where: publicCatalogTicketTypeWhere(),
         select: {
-          id: true, quantity: true, price: true,
+          id: true,
+          quantity: true,
+          price: true,
           isComped: true,
           isScholarship: true,
           saleStartsAt: true,
@@ -177,7 +179,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       _count: {
         select: {
           registrations: true,
-          volunteerNeeds: { where: { isPublished: true } }, faqItems: { where: { isPublished: true } },
+          volunteerNeeds: { where: { isPublished: true } },
+          faqItems: { where: { isPublished: true } },
         },
       },
     },
@@ -375,7 +378,12 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       endDate: event.endDate,
       scheduleStatus: event.scheduleStatus,
     }),
-    loadEventFeaturedSpeakers({ eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus }),
+    loadEventFeaturedSpeakers({
+      eventId: event.id,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      scheduleStatus: event.scheduleStatus,
+    }),
     loadEventFeaturedKeynotes({
       eventId: event.id,
       scheduleStatus: event.scheduleStatus,
@@ -521,13 +529,15 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
           calendarExportAvailable={event.status !== 'DRAFT'}
-          scheduleIsPublished={scheduleIsPublished} hasPublicScheduleContent={featuredSessions.length > 0} hasPublicSpeakerContent={featuredSpeakers.length > 0}
+          scheduleIsPublished={scheduleIsPublished}
+          hasPublicScheduleContent={featuredSessions.length > 0}
+          hasPublicSpeakerContent={featuredSpeakers.length > 0}
           ticketSaleOpen={showTicketsBand}
           ticketCtaHref={ticketCta.kind === 'hidden' ? null : ticketCta.href}
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={purchasableTickets.length > 0}
-          paidTicketSaleOpen={showTicketsBand && (ticketCta.kind === 'external' ? event.ticketTypes : purchasableTickets).some((ticket) => ticket.price > 0)}
+          paidTicketSaleOpen={showTicketsBand && purchasableTickets.some((ticket) => ticket.price > 0)}
           attendeeOrganizations={eventPageMarquee(
             'landing',
             attendeeOrgsPage.items.map((org) => ({
@@ -541,8 +551,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           marqueeTile={siteChrome.marquee.tile}
           cfpPresentation={cfpPresentation}
           scholarshipOpen={event.scholarshipOpen}
-          hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds} hasFaq={event._count.faqItems > 0}
-          showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished} sessionSignupsEnabled={event.sessionSignupsEnabled === true}
+          hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}
+          hasFaq={event._count.faqItems > 0}
+          showScheduleCta={typeCapabilities.showScheduleCta && scheduleIsPublished}
+          sessionSignupsEnabled={event.sessionSignupsEnabled === true}
           emphasizeVenue={typeCapabilities.emphasizeVenue}
           scheduleSectionTitle={typeCapabilities.scheduleSectionTitle}
           scheduleCtaLabel={typeCapabilities.scheduleCtaLabel}
@@ -550,18 +562,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketsSectionTitle={typeCapabilities.ticketsSectionTitle}
           ticketsSectionBody={typeCapabilities.ticketsSectionBody}
           featuredSpeakers={featuredSpeakers}
-          featuredSessions={featuredSessions.map((s) => ({
-            id: s.id,
-            title: s.title,
-            speakerName: s.speakerName,
-            description: s.description,
-            startTime: s.startTime,
-            track: s.track
-              ? { name: s.track.name, color: s.track.color }
-              : null,
-            room: s.room ? { name: s.room.name } : null,
-            virtualSession: s.virtualSession,
-          }))}
+          featuredSessions={featuredSessions}
           sponsorsByTier={
             typeCapabilities.showSponsors
               ? sponsorsByTier.map((es) => ({
@@ -584,16 +585,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
                 }))
               : []
           }
-          tracks={
-            typePresentation.showTracksSection
-              ? event.tracks.map((t) => ({
-                  id: t.id,
-                  name: t.name,
-                  description: t.description,
-                  color: t.color,
-                }))
-              : []
-          }
+          tracks={typePresentation.showTracksSection ? event.tracks : []}
           tracksSectionTitle={typePresentation.tracksSectionTitle}
           formatSessionTime={(startTime) =>
             tzDateTime(startTime, event.timezone)

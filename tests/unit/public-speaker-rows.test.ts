@@ -266,8 +266,8 @@ describe('speaker people (#2258)', () => {
       {
         name: 'Grace Hopper',
         photo: 'https://cdn.example.com/grace.jpg',
-        jobTitle: 'CFP Title',
-        organization: 'Navy',
+        jobTitle: 'Rear Admiral',
+        organization: 'US Navy',
         clerkUserId: null,
       },
     ]);
@@ -617,7 +617,7 @@ describe('event speaker directory (#2258)', () => {
       },
     ]);
     expect(cards(markup)).toEqual([
-      'Grace Hopper|https://cdn.example.com/grace.jpg|CFP Title|Navy',
+      'Grace Hopper|https://cdn.example.com/grace.jpg|Rear Admiral|US Navy',
     ]);
     expect(markup).toContain('data-talks="Compilers"');
     expect(mocks.eventFindUnique).toHaveBeenCalledWith(
