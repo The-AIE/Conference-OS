@@ -17,8 +17,7 @@ import { strictSpeakerNameKey } from '@/lib/speaker-display';
 
 describeWithPostgres('bounded public speaker selection (#726)', getDb => {
   async function fixture() {
-    const db = getDb().client;
-    state.client = db;
+    const db = getDb().client; state.client = db;
     const event = await db.event.create({ data: { slug: randomUUID(), name: 'Preview proof',
       startDate: new Date('2027-05-01'), endDate: new Date('2027-05-02'), scheduleStatus: 'PUBLISHED' } });
     const input = { eventId: event.id, startDate: event.startDate, endDate: event.endDate, scheduleStatus: event.scheduleStatus };
@@ -32,14 +31,10 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     await db.session.createMany({ data: ['Fay', 'Gus', 'Hal', 'Ivy'].map(speakerName => ({ ...session, speakerName })) });
     const raw = vi.spyOn(db, '$queryRaw');
     const result = await loadEventFeaturedSpeakers(input);
-    expect(result).toHaveLength(8);
-    expect(new Set(result.map(person => strictSpeakerNameKey(person.name))).size).toBe(8);
-    expect(result.some(person => person.name === 'Fay')).toBe(true);
-    expect(await loadEventFeaturedSpeakers(input)).toEqual(result);
-    const read = vi.spyOn(db.session, 'findMany');
-    expect(await hasEventPublicSpeakerRoster(input)).toBe(true);
-    expect(read.mock.calls.every(([args]) => typeof args?.take === 'number' && args.take <= 16)).toBe(true);
-    expect(raw).toHaveBeenCalledTimes(3);
+    expect(result).toHaveLength(8); expect(new Set(result.map(person => strictSpeakerNameKey(person.name))).size).toBe(8);
+    expect(result.some(person => person.name === 'Fay')).toBe(true); expect(await loadEventFeaturedSpeakers(input)).toEqual(result);
+    const read = vi.spyOn(db.session, 'findMany'); expect(await hasEventPublicSpeakerRoster(input)).toBe(true);
+    expect(read.mock.calls.every(([args]) => typeof args?.take === 'number' && args.take <= 16)).toBe(true); expect(raw).toHaveBeenCalledTimes(3);
     for (const result of raw.mock.results) expect((await result.value as unknown[]).length).toBeLessThanOrEqual(8);
     for (const [query] of raw.mock.calls) {
       expect((query as { text: string }).text).toContain('s."endTime" > s."startTime"');
@@ -48,49 +43,43 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     }
     const query = raw.mock.calls[0][0] as Prisma.Sql;
     read.mockRestore(); raw.mockRestore();
-    const plan = await db.$queryRaw(Prisma.sql`EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ${query}`);
-    const nodes = JSON.stringify(plan);
+    const plan = await db.$queryRaw(Prisma.sql`EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ${query}`); const nodes = JSON.stringify(plan);
     expect(plan).toMatchObject([{ 'QUERY PLAN': [{ Plan: { Plans: expect.arrayContaining([expect.objectContaining({ 'Subplan Name': 'CTE keyed_people', 'Actual Loops': 1, 'Actual Rows': 5 })]) } }] }]);
     expect(nodes).not.toContain('SubPlan');
+  });
+  it('orders the bounded roster deterministically by session type and speaker name', async () => {
+    const { db, input, session } = await fixture();
+    await db.session.createMany({ data: [['KEYNOTE', 'Keynote'], ['TALK', 'Zulu'], ['TALK', 'Alpha'], ['PANEL', 'Panel']]
+      .map(([sessionType, speakerName]) => ({ ...session, sessionType: sessionType as 'TALK', speakerName })) });
+    expect((await loadEventFeaturedSpeakers(input)).map(person => person.name)).toEqual(['Alpha', 'Zulu', 'Keynote', 'Panel']);
   });
   it('preserves trimmed snapshot fields and flat-field ownership for panel people', async () => {
     const { db, input, session } = await fixture();
     await db.session.create({ data: { ...session, speakerName: 'Owner', speakerPhoto: ' /owner.png ', speakerTitle: '\tHost\t', speakerCompany: ' Origin ',
       speakers: { create: [{ name: 'Owner', imageUrl: '\u00a0', title: '\t', displayOrder: 0 }, { name: 'Other', title: '\tGuest\t', displayOrder: 1 }] } } });
-    expect(await loadEventFeaturedSpeakers(input)).toEqual([
-      { name: 'Owner', photo: '/owner.png', title: 'Host', company: 'Origin' },
-      { name: 'Other', photo: null, title: 'Guest', company: null },
-    ]);
+    expect(await loadEventFeaturedSpeakers(input)).toEqual([{ name: 'Owner', photo: '/owner.png', title: 'Host', company: 'Origin' },
+      { name: 'Other', photo: null, title: 'Guest', company: null }]);
   });
   it('collapses case and internal whitespace while keeping different speaker identities', async () => {
-    const { db, input, session } = await fixture();
-    await db.session.createMany({ data: ['Ada  Lovelace', ' ADA Lovelace ', 'Ada\tLovelace', 'Ada Lovelace II'].map(speakerName => ({ ...session, speakerName })) });
+    const { db, input, session } = await fixture(); await db.session.createMany({ data: ['Ada  Lovelace', ' ADA Lovelace ', 'Ada\tLovelace', 'Ada Lovelace II'].map(speakerName => ({ ...session, speakerName })) });
     expect((await loadEventFeaturedSpeakers(input)).map(person => strictSpeakerNameKey(person.name)).sort()).toEqual(['ada lovelace', 'ada lovelace ii']);
   });
   it('deduplicates Unicode identities before the bound without merging distinct lowercase keys', async () => {
-    const { db, input, session } = await fixture();
-    const names = ['José', 'josé', 'JOSÉ', 'İpek', 'ipek', 'ΟΣ', 'οσ', 'Pia', 'Rae', 'Zoe'];
+    const { db, input, session } = await fixture(); const names = ['José', 'josé', 'JOSÉ', 'İpek', 'ipek', 'ΟΣ', 'οσ', 'Pia', 'Rae', 'Zoe'];
     await db.session.createMany({ data: names.map(speakerName => ({ ...session, speakerName })) });
-    const read = vi.spyOn(db, '$queryRaw');
-    const result = await loadEventFeaturedSpeakers(input);
-    expect(result).toHaveLength(8);
-    expect(result.map(p => strictSpeakerNameKey(p.name)).sort()).toEqual([...new Set(names.map(strictSpeakerNameKey))].sort());
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(await read.mock.results[0].value).toHaveLength(8);
+    const read = vi.spyOn(db, '$queryRaw'); const result = await loadEventFeaturedSpeakers(input);
+    expect(result).toHaveLength(8); expect(result.map(p => strictSpeakerNameKey(p.name)).sort()).toEqual([...new Set(names.map(strictSpeakerNameKey))].sort());
+    expect(read).toHaveBeenCalledTimes(1); expect(await read.mock.results[0].value).toHaveLength(8);
     read.mockRestore();
   });
   it('matches ECMAScript casing and context for every cased or case-ignorable Unicode scalar', async () => {
-    const { db } = await fixture();
-    const names = ['  José\t Lovelace\u00a0', 'İ', 'i', 'ΟΣ', 'οσ', 'AΣΣ', 'AΣ AΣ'];
-    for (let cp = 1; cp <= 0x10ffff; cp++) {
-      const char = String.fromCodePoint(cp);
-      if (/\p{Cased}|\p{Case_Ignorable}/u.test(char)) names.push(char, `A${char}Σ`, `AΣ${char}`, `AΣ${char}A`);
-    }
+    const { db } = await fixture(); const names = ['  José\t Lovelace\u00a0', 'İ', 'i', 'ΟΣ', 'οσ', 'AΣΣ', 'AΣ AΣ'];
+    for (let cp = 1; cp <= 0x10ffff; cp++) { const char = String.fromCodePoint(cp);
+      if (/\p{Cased}|\p{Case_Ignorable}/u.test(char)) names.push(char, `A${char}Σ`, `AΣ${char}`, `AΣ${char}A`); }
     const rows = await db.$queryRaw<{ name: string; key: string }[]>(Prisma.sql`
       WITH normalization AS (${speakerNameNormalization})
       SELECT name, ${speakerNameSqlKey(Prisma.sql`name`)} AS key FROM unnest(${names}::text[]) name CROSS JOIN normalization n`);
-    expect(rows).toHaveLength(names.length);
-    for (const row of rows) expect(row.key, JSON.stringify(row.name)).toBe(strictSpeakerNameKey(row.name));
+    expect(rows).toHaveLength(names.length); for (const row of rows) expect(row.key, JSON.stringify(row.name)).toBe(strictSpeakerNameKey(row.name));
   });
   it.each(['  Host  ', '\t\u00a0'].flatMap(title => [false, true, 'panel'].flatMap(rows => [false, true].map(foreign => ({ title, rows, foreign })))))('matches the flat profile snapshot and owned CFP fallback for title %j', async ({ title: speakerTitle, rows, foreign }) => {
     const { db, input, session } = await fixture();
@@ -100,17 +89,14 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
         firstName: 'Flat', lastName: 'Owner', email: 'fixture@example.test', bio: 'Bio', talkTitle: 'Talk',
         talkAbstract: 'Abstract', talkFormat: 'SESSION', talkLevel: 'ALL_LEVELS',
         jobTitle: ' CFP title ', organization: ' CFP company ', photoUrl: '/cfp.png' } } }, include: { event: true, speakers: true, cfpSubmission: { where: { eventId: input.eventId } } } });
-    const preview = await loadEventFeaturedSpeakers(input);
-    const expected = { name: 'Flat Owner', photo: '/owner.png', title: speakerTitle.trim() || (foreign || rows === 'panel' ? null : 'CFP title'), company: 'Origin' };
+    const preview = await loadEventFeaturedSpeakers(input); const expected = { name: 'Flat Owner', photo: '/owner.png', title: speakerTitle.trim() || (foreign || rows === 'panel' ? null : 'CFP title'), company: 'Origin' };
     const other = rows === 'panel' ? { ...expected, name: 'Other' } : { name: 'Other', photo: null, title: null, company: null };
     expect(preview).toEqual(rows ? [expected, other] : [expected]);
     expect(directorySpeakerIdentities(row)[0]).toMatchObject({ photo: expected.photo, jobTitle: expected.title, organization: expected.company });
-    const profile = await findPublicEventSpeaker(row.event.slug, slugify('Flat Owner'));
-    expect(profile?.display).toMatchObject({ photo: expected.photo, jobTitle: expected.title, company: expected.company });
+    const profile = await findPublicEventSpeaker(row.event.slug, slugify('Flat Owner')); expect(profile?.display).toMatchObject({ photo: expected.photo, jobTitle: expected.title, company: expected.company });
   });
   it('never fetches a large roster for existence and pushes positive duration into SQL', async () => {
-    const { db, input, session } = await fixture();
-    await db.session.createMany({ data: Array.from({ length: 400 }, () => ({ ...session, speakerName: 'Repeated' })) });
+    const { db, input, session } = await fixture(); await db.session.createMany({ data: Array.from({ length: 400 }, () => ({ ...session, speakerName: 'Repeated' })) });
     const read = vi.spyOn(db.session, 'findMany');
     expect(await hasEventPublicSpeakerRoster(input)).toBe(true);
     for (const result of read.mock.results) expect.soft((await result.value).length).toBeLessThanOrEqual(8);
@@ -118,20 +104,15 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     read.mockRestore();
   });
   it('keeps existence and teaser exact for empty identities, publication, event isolation and window boundaries', async () => {
-    const { db, input, session } = await fixture();
-    const foreign = await fixture(); state.client = db;
+    const { db, input, session } = await fixture(); const foreign = await fixture(); state.client = db;
     await db.session.create({ data: { ...foreign.session, speakerName: 'Foreign' } });
-    for (const patch of [{ speakerName: '   ' }, { isPublished: false }, { sessionType: 'BREAK' as const },
-      { endTime: session.startTime }, { endTime: new Date('2027-04-30') },
-      { startTime: new Date('2027-04-30') }, { endTime: new Date('2027-05-03') }]) {
+    for (const patch of [{ speakerName: '   ' }, { isPublished: false }, { sessionType: 'BREAK' as const }, { endTime: session.startTime },
+      { endTime: new Date('2027-04-30') }, { startTime: new Date('2027-04-30') }, { endTime: new Date('2027-05-03') }]) {
       await db.session.create({ data: { ...session, speakerName: 'Ineligible', ...patch } });
-      expect(await hasEventPublicSpeakerRoster(input)).toBe(false);
-      expect(await loadEventFeaturedSpeakers(input)).toEqual([]);
+      expect(await hasEventPublicSpeakerRoster(input)).toBe(false); expect(await loadEventFeaturedSpeakers(input)).toEqual([]);
     }
     await db.session.create({ data: { ...session, speakerName: null, speakers: { create: { name: 'Boundary Speaker', displayOrder: 0 } } } });
-    expect(await hasEventPublicSpeakerRoster(input)).toBe(true);
-    expect((await loadEventFeaturedSpeakers(input)).map(person => person.name)).toEqual(['Boundary Speaker']);
-    expect(await hasEventPublicSpeakerRoster({ ...input, scheduleStatus: 'DRAFT' })).toBe(false);
-    expect(await loadEventFeaturedSpeakers({ ...input, scheduleStatus: 'DRAFT' })).toEqual([]);
+    expect(await hasEventPublicSpeakerRoster(input)).toBe(true); expect((await loadEventFeaturedSpeakers(input)).map(person => person.name)).toEqual(['Boundary Speaker']);
+    expect(await hasEventPublicSpeakerRoster({ ...input, scheduleStatus: 'DRAFT' })).toBe(false); expect(await loadEventFeaturedSpeakers({ ...input, scheduleStatus: 'DRAFT' })).toEqual([]);
   });
 }, { runChild: createSetsidPostgresRunner() });

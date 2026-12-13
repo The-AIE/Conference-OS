@@ -89,6 +89,20 @@ describe('marquee loop geometry and timing (#726)', () => {
 });
 
 describe('showcase paint and keyboard contracts (#726)', () => {
+  it('keeps keyed card identity and focus through reorder, with an index fallback for unkeyed cards', () => {
+    const card = (name: string, key?: string) => createElement('input', { key, 'aria-label': name });
+    const { rerender } = render(createElement(ShowcaseScroller, { label: 'Speakers' }, card('Ada', 'ada'), card('Bob', 'bob')));
+    const ada = screen.getByRole('textbox', { name: 'Ada' });
+    ada.scrollIntoView = vi.fn(); ada.focus();
+    rerender(createElement(ShowcaseScroller, { label: 'Speakers' }, card('Bob', 'bob'), card('Ada', 'ada')));
+    expect(screen.getByRole('textbox', { name: 'Ada' })).toBe(ada); expect(document.activeElement).toBe(ada);
+    rerender(createElement(ShowcaseScroller, { label: 'Speakers' }, card('First'), card('Second')));
+    const first = screen.getByRole('textbox', { name: 'First' });
+    first.scrollIntoView = vi.fn(); first.focus();
+    rerender(createElement(ShowcaseScroller, { label: 'Speakers' }, card('First'), card('Changed')));
+    expect(screen.getByRole('textbox', { name: 'First' })).toBe(first); expect(document.activeElement).toBe(first);
+  });
+
   it('keeps focus and lifted cards inside padded unmasked paint space', () => {
     const { container } = render(createElement(ShowcaseScroller, { label: 'Speakers' },
       createElement('a', { href: '/speaker', className: 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' }, 'Ada')));

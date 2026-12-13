@@ -18,9 +18,7 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
 import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
-import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
 import { PUBLIC_PREVIEW_BUDGETS } from '@/lib/public-preview-queries';
-import { strictSpeakerNameKey } from '@/lib/speaker-display';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -207,6 +205,9 @@ function parseJsonLd(html: string): Array<Record<string, unknown>> {
     (match) => JSON.parse(match[1] ?? '{}') as Record<string, unknown>,
   );
 }
+
+const countLiteral = (value: string, needle: string) =>
+  needle ? value.split(needle).length - 1 : 0;
 
 const DURHAM_VENUE = {
   name: 'Durham Convention Center',
@@ -560,18 +561,18 @@ describe('real event page Explore availability (#726)', () => {
   beforeEach(() => {
     pageCoverage.enabled = true;
     sessionFindMany.mockClear(); queryRaw.mockReset();
-    queryRaw.mockImplementation(async () => {
-      const sessions = await sessionFindMany.getMockImplementation()?.({ where: { isPublished: true,
-        startTime: { gte: visible.startTime }, endTime: { gt: 'startTime', lte: new Date('2027-05-02') },
-        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] }, OR: [{}] } }) ?? [];
-      const people = sessions.flatMap(directorySpeakerIdentities);
-      return [...new Map(people.map((p: ReturnType<typeof directorySpeakerIdentities>[number]) => [strictSpeakerNameKey(p.name), { name: p.name, photo: p.photo, title: p.jobTitle, company: p.organization }])).values()].slice(0, 8);
-    });
+    queryRaw.mockResolvedValue([]);
     getOrganization.mockResolvedValue(null);
     attendeeOrganizationsLoader.mockResolvedValue({ items: [], nextCursor: null });
     loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
   });
   afterEach(() => { pageCoverage.enabled = false; });
+
+  it('composes the speaker section from the fixed raw roster response', async () => {
+    queryRaw.mockResolvedValue([{ name: 'Fixed Roster', photo: null, title: null, company: null }]);
+    matchPublicSessionQueries([]); findUnique.mockResolvedValue(event({ scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] } }));
+    expect(await render()).toContain('Fixed Roster');
+  });
 
   function matchPublicSessionQueries(sessions: Array<Omit<typeof visible, 'speakers'> & { speakers: readonly unknown[] } & Record<string, unknown>>) {
     sessionFindMany.mockImplementation(async (query) => {
@@ -608,6 +609,7 @@ describe('real event page Explore availability (#726)', () => {
       sessionType: 'TALK',
     }],
   ] as const)('does not advertise an unreachable %s speaker roster', async (_name, session) => {
+    queryRaw.mockResolvedValue([]);
     matchPublicSessionQueries([{ ...session, speakerPhoto: null, speakerTitle: null,
       speakerCompany: null, speakerClerkUserId: null, cfpSubmission: null }]);
     findUnique.mockResolvedValue(event({
@@ -623,6 +625,7 @@ describe('real event page Explore availability (#726)', () => {
   });
 
   it('renders a reachable profile href for an in-window positive-duration named speaker', async () => {
+    queryRaw.mockResolvedValue([{ name: 'Reachable Speaker', photo: null, title: null, company: null }]);
     matchPublicSessionQueries([{ ...visible, speakerName: 'Reachable Speaker', sessionType: 'TALK',
       speakerPhoto: null, speakerTitle: null, speakerCompany: null,
       speakerClerkUserId: null, cfpSubmission: null }]);
@@ -640,6 +643,7 @@ describe('real event page Explore availability (#726)', () => {
   });
 
   it.each([0, 3, 12])('uses one bounded speaker read for %i identities and the teaser existence flag', async count => {
+    queryRaw.mockResolvedValue(Array.from({ length: count }, (_, i) => ({ name: `Person ${i}`, photo: null, title: null, company: null })));
     matchPublicSessionQueries(Array.from({ length: count }, (_, i) => ({ ...visible, speakerName: `Person ${i}`, sessionType: 'TALK' })));
     findUnique.mockResolvedValue(event({ scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] } }));
     const html = await render();
@@ -669,7 +673,7 @@ describe('real event page Explore availability (#726)', () => {
       if (eventType === 'DINNER') expect(html).toContain('Reserve your seat — capacity is limited for this seated dinner.');
       const copy = price > 0 ? 'Tickets are on sale. Claim yours.' : freeCopy;
       expect(html).toContain(copy);
-      expect(html.match(new RegExp(copy.replace(/\./g, '\\.'), 'g'))).toHaveLength(2);
+      expect(countLiteral(html, copy)).toBe(2);
       if (price > 0) expect(html).not.toContain('Free to attend');
       findUnique.mockResolvedValue(event({ ...offer, ticketSaleOpen: false }));
       const closed = await render();
@@ -689,6 +693,9 @@ describe('real event page Explore availability (#726)', () => {
     expect(unavailable).not.toContain(freeCopy); // no native inventory
     expect(unavailable).not.toContain('tickets-heading');
   });
+
+  it('counts copy containing regular-expression metacharacters literally', () =>
+    expect(countLiteral('Join (now)? Join (now)?', 'Join (now)?')).toBe(2));
 
   it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {
     matchPublicSessionQueries([{ ...visible, speakerName: null, sessionType: 'TALK' }]);
@@ -773,6 +780,7 @@ describe('real event page Explore availability (#726)', () => {
       speakers: [{ name: 'Linked Speaker', displayOrder: 0 }],
     }, true],
   ] as const)('%s controls the speaker card and three-card cutoff', async (_name, session, shown) => {
+    queryRaw.mockResolvedValue(shown ? [{ name: 'Linked Speaker', photo: null, title: null, company: null }] : []);
     matchPublicSessionQueries([session]);
     findUnique.mockResolvedValue(event({
       scheduleStatus: 'PUBLISHED',

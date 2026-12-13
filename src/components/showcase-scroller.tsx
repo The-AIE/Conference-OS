@@ -6,6 +6,7 @@
 
 import {
   Children,
+  isValidElement,
   useCallback,
   useEffect,
   useRef,
@@ -18,7 +19,6 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 export type ShowcaseTone = 'dark' | 'light';
 
 type Edges = { atStart: boolean; atEnd: boolean; progress: number; overflow: boolean };
-
 const INITIAL_EDGES: Edges = { atStart: true, atEnd: true, progress: 0, overflow: false };
 
 type ScrollAxis = { sign: number; fromEnd: boolean };
@@ -48,17 +48,12 @@ function measure(el: HTMLElement, axis: ScrollAxis): Edges {
 }
 
 function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-
 const BUTTON_TONE: Record<ShowcaseTone, string> = {
   dark: 'border-white/20 bg-white/5 text-white hover:bg-white/15 focus-visible:outline-white disabled:text-white/30',
-  light:
-    'border-stone-300 bg-white text-stone-800 hover:bg-stone-100 focus-visible:outline-stone-700 disabled:text-stone-300',
+  light: 'border-stone-300 bg-white text-stone-800 hover:bg-stone-100 focus-visible:outline-stone-700 disabled:text-stone-300',
 };
 
 const BAR_TONE: Record<ShowcaseTone, { rail: string; thumb: string }> = {
@@ -81,7 +76,9 @@ export function ShowcaseScroller({
   const frame = useRef<number | null>(null);
   const axis = useRef<ScrollAxis>({ sign: 1, fromEnd: false });
   const [edges, setEdges] = useState<Edges>(INITIAL_EDGES);
-  const items = Children.toArray(children);
+  const items: Array<{ child: ReactNode; key: string | number }> = [];
+  Children.forEach(children, (child, index) => child !== null &&
+    items.push({ child, key: isValidElement(child) && child.key !== null ? child.key : index }));
 
   const sync = useCallback(() => {
     const el = trackRef.current;
@@ -161,9 +158,9 @@ export function ShowcaseScroller({
         } as React.CSSProperties}
       >
         <ul className="flex w-max gap-4 sm:gap-5">
-          {items.map((child, index) => (
-            <li key={index} className={`shrink-0 snap-start ${itemClassName}`}>
-              {child}
+          {items.map((item) => (
+            <li key={item.key} className={`shrink-0 snap-start ${itemClassName}`}>
+              {item.child}
             </li>
           ))}
         </ul>
