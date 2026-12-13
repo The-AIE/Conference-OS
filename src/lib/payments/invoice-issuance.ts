@@ -13,6 +13,12 @@ type LocalInvoice = Prisma.TicketInvoiceGetPayload<{ include: { ticketOrder: { i
   registrations: { include: { ticketType: true } }; event: { select: { name: true; slug: true; totalCapacity: true } };
 } } } }>;
 export const invoiceIssuanceId = (id: string) => `stripe-invoice-issuance:${id}`;
+export class InvoiceIssuanceEligibilityError extends Error {}
+export function assertInvoiceIssuanceEligible<T>(value: T | string | null): asserts value is T {
+  if (value === 'expired') throw new InvoiceIssuanceEligibilityError('The invoice seat hold has expired. Create a new order before sending a Stripe invoice.');
+  if (value === 'capacity') throw new InvoiceIssuanceEligibilityError('The invoice seats are no longer available.');
+  if (!value || typeof value === 'string') return fail();
+}
 const fail = () => { throw new Error('Stripe invoice issuance requires reconciliation'); };
 const sending = new Map<string, Promise<Stripe.Invoice>>();
 // Journal finite issuance; retry unknown creates only within 23 hours, before Stripe's 24-hour minimum retention.
@@ -20,8 +26,7 @@ export async function issueStripeInvoice(local: LocalInvoice, readEligible: (tx:
   const stripe = getStripe(), eventId = local.ticketOrder.eventId, id = invoiceIssuanceId(local.id);
   const audit = { id, actorType: 'SYSTEM' as const, actorId: 'stripe', action: 'invoice.issuance_started', entityType: 'TicketInvoice', entityId: local.id };
   const claim = !finiteDeadline || local.ticketOrder.stripeInvoiceId ? null : await runInventoryTransaction(async tx => {
-    const current = await readEligible(tx);
-    if (!current || typeof current === 'string') return fail();
+    const current = await readEligible(tx); assertInvoiceIssuanceEligible(current);
     // A concurrent legacy binding cannot be opted into finite holds.
     if (current.ticketOrder.stripeInvoiceId && !await tx.auditLog.findUnique({ where: { id } })) return fail();
     return tx.auditLog.upsert({ where: { id }, update: {}, create: { ...audit, diff: { startedAt: new Date().toISOString() } } });
@@ -65,20 +70,16 @@ export async function issueStripeInvoice(local: LocalInvoice, readEligible: (tx:
   }
   if ((finiteDeadline && !identityMatches(invoice)) || invoice.amount_due !== local.amountCents || invoice.currency !== local.currency) return fail();
   // Commit identity and capacity while the draft is unpayable, before finalization.
-  const binding = await runInventoryTransaction(async tx => {
-    const current = await readEligible(tx);
-    if (!current || typeof current === 'string') return current ?? 'unavailable';
+  await runInventoryTransaction(async tx => {
+    const current = await readEligible(tx); assertInvoiceIssuanceEligible(current);
     if (current.amountCents !== local.amountCents || current.currency !== local.currency) return fail();
     if (!finiteDeadline && await tx.auditLog.findUnique({ where: { id } })) return fail();
     if (current.ticketOrder.stripeInvoiceId && current.ticketOrder.stripeInvoiceId !== stripeInvoiceId) return fail();
-    if (current.ticketOrder.stripeInvoiceId && finiteDeadline) return 'bound';
+    if (current.ticketOrder.stripeInvoiceId && finiteDeadline) return;
     if (!current.ticketOrder.stripeInvoiceId && invoice.status !== 'draft') return fail();
     await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId, paymentMethod: 'STRIPE' } });
     await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
-    return 'bound';
   });
-  if (!finiteDeadline && binding === 'expired') return { error: 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' };
-  if (binding !== 'bound') return fail();
   if (invoice.status === 'draft') {
     invoice = await stripe.invoices.retrieve(stripeInvoiceId);
     if (invoice.amount_due !== local.amountCents || invoice.currency !== local.currency) return fail();
@@ -90,11 +91,13 @@ export async function issueStripeInvoice(local: LocalInvoice, readEligible: (tx:
   }
   if (finiteDeadline && !identityMatches(invoice)) return fail();
   if (invoice.status === 'paid') return { stripeInvoiceId, hostedInvoiceUrl: invoice.hosted_invoice_url };
+  if (finiteDeadline && invoice.status === 'open' && ((Number.isSafeInteger(invoice.due_date) && new Date(invoice.due_date! * 1000) <= new Date()) ||
+    (local.ticketOrder.stripeInvoiceId && local.ticketOrder.registrations.some(row => row.inventoryExpiresAt && row.inventoryExpiresAt <= new Date())))) assertInvoiceIssuanceEligible('expired');
   // Snapshot this immutable response once, before any send. No clock-dependent binding follows send.
   const dueAt = finiteDeadline ? confirmedInvoiceDueAt(invoice, expected) : null, deliveryId = `${id}:delivery`;
   const shouldSend = dueAt === null ? invoice.status === 'open' : await runInventoryTransaction(async tx => {
-    const current = await readEligible(tx);
-    if (!current || typeof current === 'string' || current.ticketOrder.stripeInvoiceId !== stripeInvoiceId ||
+    const current = await readEligible(tx); assertInvoiceIssuanceEligible(current);
+    if (current.ticketOrder.stripeInvoiceId !== stripeInvoiceId ||
       current.amountCents !== local.amountCents || current.currency !== local.currency) return fail();
     const finite = current.ticketOrder.registrations.filter(row => row.inventoryExpiresAt?.getTime() !== STRIPE_INVOICE_OPEN_HOLD_UNTIL.getTime());
     if (finite.some(row => row.inventoryExpiresAt?.getTime() !== dueAt.getTime()) ||

@@ -188,9 +188,9 @@ function reconciliationIds(invoice: Stripe.Invoice, capture?: string) {
   }) ?? [];
   return [...new Set(captures.length ? captures : ['unknown'])].map(id => `stripe-invoice-reconciliation:${invoice.id}:${id}`);
 }
-async function reconcileInvoiceEvidence(invoice: Stripe.Invoice, capture?: string) {
+async function reconcileInvoiceEvidence(invoice: Stripe.Invoice, capture?: string, db: Pick<Prisma.TransactionClient, 'auditLog'> = prisma) {
   if (invoice.status === 'paid' && (!invoice.payments || invoice.payments.has_more !== false)) throw new Error('Stripe invoice payment evidence requires reconciliation');
-  for (const id of reconciliationIds(invoice, capture)) await prisma.auditLog.upsert({ where: { id }, update: {}, create: {
+  for (const id of reconciliationIds(invoice, capture)) await db.auditLog.upsert({ where: { id }, update: {}, create: {
     id, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_reconciliation', entityType: 'StripeInvoice', entityId: invoice.id,
     diff: { reason: 'local_evidence_ambiguous', disposition: 'manual_review' },
   } });
@@ -280,10 +280,13 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       const current = await tx.ticketInvoice.findUnique({ where: { id: localId }, include: { ticketOrder: { include: { registrations: true } } } });
       const outcomeId = `stripe-invoice-reconciliation:${invoice.id}:${intent.id}`;
       if (await tx.auditLog.findUnique({ where: { id: outcomeId } })) return;
-      if (!current || current.ticketOrder.eventId !== localEventId || current.currency !== invoice.currency) return { reconciliation: true };
+      if (!current || current.ticketOrder.eventId !== localEventId || current.currency !== invoice.currency || current.amountCents !== local.amountCents ||
+        current.ticketOrder.amountCents !== local.ticketOrder.amountCents || current.ticketOrder.currency !== local.ticketOrder.currency) {
+        await reconcileInvoiceEvidence(invoice, intent.id, tx);
+        return;
+      }
       if ((current.ticketOrder.stripeInvoiceId !== invoice.id && !(unbound && current.ticketOrder.stripeInvoiceId === null)) ||
-        (!current.ticketOrder.stripeInvoiceId && current.status === 'PAID') ||
-        current.amountCents !== (partial ? invoice.amount_due : intent.amount_received)) {
+        (!current.ticketOrder.stripeInvoiceId && current.status === 'PAID')) {
         rejectEvidence('local_evidence_changed');
         // Reconcile a lost send-before-bind race using the original subject, without rebinding.
         return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };

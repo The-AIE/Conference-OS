@@ -17,7 +17,7 @@ import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-n
 import { log, revalidateEventTickets } from "./_shared";
 import { markInvoicePaidInTransaction, voidStripeInvoiceForOrder, assertInvoiceCancellationReady, StripeInvoiceCancellationError } from '@/lib/payments/ticket-invoice';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
-import { issueStripeInvoice, invoiceIssuanceId } from '@/lib/payments/invoice-issuance';
+import { issueStripeInvoice, invoiceIssuanceId, InvoiceIssuanceEligibilityError, assertInvoiceIssuanceEligible } from '@/lib/payments/invoice-issuance';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -149,7 +149,8 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       if (!invoice) return null;
       if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => row.status !== 'PENDING' || (!invoice.ticketOrder.stripeInvoiceId && !hasActiveInventoryReservation({ ...row, ticketOrder: { ...invoice.ticketOrder, invoice } })))) return 'expired';
       const rows = invoice.ticketOrder.registrations, now = new Date();
-      if (invoice.ticketOrder.paymentMethod === 'STRIPE' && invoice.ticketOrder.stripeInvoiceId && rows.some(row => row.inventoryExpiresAt && row.inventoryExpiresAt <= now)) return 'expired';
+      if (invoice.ticketOrder.paymentMethod === 'STRIPE' && invoice.ticketOrder.stripeInvoiceId && rows.some(row => row.inventoryExpiresAt && row.inventoryExpiresAt <= now &&
+        (row.inventoryExpiresAt.getTime() !== invoice.dueAt.getTime() || invoice.dueAt.getTime() !== invoice.ticketOrder.dueAt.getTime()))) return 'expired';
       // Occupancy reads create the reverse SSI dependency when another payment wins at expiry.
       for (const row of rows) {
         const where = { ...occupyingInventoryWhere({ ticketTypeId: row.ticketTypeId }, now), id: { notIn: rows.map(r => r.id) } };
@@ -161,8 +162,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     };
     const localInvoice = await readEligibleInvoice(prisma);
     if (!localInvoice) return { error: 'Outstanding invoice not found' };
-    if (localInvoice === 'capacity') return { error: 'The invoice seats are no longer available.' };
-    if (localInvoice === 'expired') return { error: 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' };
+    assertInvoiceIssuanceEligible(localInvoice);
 
     const issuance = await prisma.auditLog.findUnique({ where: { id: invoiceIssuanceId(localInvoice.id) } });
     // A persisted contract survives flag rollback; pre-existing bound invoices stay legacy.
@@ -171,7 +171,8 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     if ('error' in data) return { error: data.error };
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
     return { data };
-  } catch {
+  } catch (error) {
+    if (error instanceof InvoiceIssuanceEligibilityError) return { error: error.message };
     log.error('Stripe invoice operation failed');
     return { error: 'Failed to create Stripe invoice' };
   }
