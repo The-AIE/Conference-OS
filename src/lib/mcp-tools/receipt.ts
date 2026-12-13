@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-export type PersistedAudit = { id: string; createdAt: Date };
+import type { ChangedRow, PersistedAudit } from "../services/audited-write";
+export type { PersistedAudit } from "../services/audited-write";
 export type ReceiptChange = { entityType: string; entityId: string; fields: readonly string[] };
 export type PostCommitWarning = "CACHE_INVALIDATION_FAILED";
 
@@ -26,12 +27,18 @@ export function writtenColumns(data: object, allowlist: readonly string[]): stri
   return [...new Set(allowlist)].filter(field => Object.hasOwn(data, field) && (data as Record<string, unknown>)[field] !== undefined).sort();
 }
 
+/** Present only tool-allowlisted columns, never changed values. Null data marks a deletion. */
+export function receiptChanges(rows: readonly ChangedRow[], columns: readonly string[]): ReceiptChange[] {
+  return rows.map(({ entityType, entityId, data }) => ({ entityType, entityId, fields: data === null ? [] : writtenColumns(data, columns) }));
+}
 export function serializeWriteResult(value: unknown, tool: string): unknown {
   if (!(value instanceof CommittedWrite)) return value;
   const rows = new Map<string, ReceiptChange>();
   for (const row of value.changed) {
     const key = JSON.stringify([row.entityType, row.entityId]);
-    rows.set(key, { ...row, fields: row.fields.length ? [...(rows.get(key)?.fields ?? []), ...row.fields] : [] });
+    // Union is commutative: an empty deletion/touch marker cannot erase known writes.
+    // A row seen only with empty markers remains present with fields: [].
+    rows.set(key, { ...row, fields: [...(rows.get(key)?.fields ?? []), ...row.fields] });
   }
   const receipt = {
     auditId: value.audit.id, tool, at: value.audit.createdAt.toISOString(),
@@ -41,13 +48,9 @@ export function serializeWriteResult(value: unknown, tool: string): unknown {
   const warnings = value.warnings.length ? { postCommitWarnings: [...new Set(value.warnings)] } : {};
   const business = value.businessResult;
   const plain = business !== null && typeof business === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(business));
-  if (!plain || Object.hasOwn(business, "postCommitWarnings") || (Object.hasOwn(business, "receipt") && Object.hasOwn(business, "handlerReceipt"))) {
-    return { result: business, receipt, ...warnings };
+  if (!plain) return { result: business, receipt, ...warnings };
+  if (Object.hasOwn(business, "receipt") || Object.hasOwn(business, "postCommitWarnings")) {
+    throw new Error("Reserved MCP write metadata key");
   }
-  const original = business as Record<string, unknown>;
-  if (Object.hasOwn(original, "receipt")) {
-    const { receipt: handlerReceipt, ...rest } = original;
-    return { ...rest, handlerReceipt, receipt, ...warnings };
-  }
-  return { ...original, receipt, ...warnings };
+  return { ...business, receipt, ...warnings };
 }

@@ -13,19 +13,41 @@ it.each([null, 7, "value", ["array"], new Date("2026-01-01"), new (class { value
 });
 it.each([
   [{ value: 1 }, { value: 1, receipt }],
-  [{ receipt: "business" }, { handlerReceipt: "business", receipt }],
+  [{ receipt: "business" }, "Reserved MCP write metadata key"],
   [{ handlerReceipt: "business" }, { handlerReceipt: "business", receipt }],
-  [{ receipt: null, handlerReceipt: "owned" }, { result: { receipt: null, handlerReceipt: "owned" }, receipt }],
-  [{ postCommitWarnings: ["owned"] }, { result: { postCommitWarnings: ["owned"] }, receipt }],
+  [{ receipt: null, handlerReceipt: "owned" }, "Reserved MCP write metadata key"],
+  [{ postCommitWarnings: ["owned"] }, "Reserved MCP write metadata key"],
   [Object.assign(Object.create(null), { value: 2 }), { value: 2, receipt }],
 ])("preserves business-owned collision fields %j", (business, expected) => {
-  expect(serializeWriteResult(committedWrite(business, audit, []), "fixture")).toEqual(expected);
+  if (typeof expected === "string") {
+    expect(() => serializeWriteResult(committedWrite(business, audit, []), "fixture")).toThrow(expected);
+  } else {
+    expect(serializeWriteResult(committedWrite(business, audit, []), "fixture")).toEqual(expected);
+  }
 });
 it("orders and deduplicates warnings without overwriting any business collision", () => {
   const business = { receipt: "owned", handlerReceipt: "also owned", postCommitWarnings: null };
-  expect(serializeWriteResult(committedWrite(business, audit, [], ["CACHE_INVALIDATION_FAILED", "CACHE_INVALIDATION_FAILED"]), "fixture")).toEqual({
-    result: business, receipt, postCommitWarnings: ["CACHE_INVALIDATION_FAILED"],
-  });
+  expect(() => serializeWriteResult(committedWrite(business, audit, [], ["CACHE_INVALIDATION_FAILED", "CACHE_INVALIDATION_FAILED"]), "fixture")).toThrow("Reserved MCP write metadata key");
+  expect(serializeWriteResult(committedWrite({}, audit, [], ["CACHE_INVALIDATION_FAILED", "CACHE_INVALIDATION_FAILED"]), "fixture"))
+    .toEqual({ receipt, postCommitWarnings: ["CACHE_INVALIDATION_FAILED"] });
+});
+it.each([{ receipt: null }, { receipt: "owned" }, { postCommitWarnings: [] }])("rejects reserved metadata collision %j", business => {
+  expect(() => serializeWriteResult(committedWrite(business, audit, []), "fixture")).toThrow("Reserved MCP write metadata key");
+});
+it("unions duplicate row columns commutatively and retains an empty-only deletion marker", () => {
+  const entries = [
+    { entityType: "track", entityId: "same", fields: ["name"] },
+    { entityType: "track", entityId: "same", fields: [] },
+    { entityType: "track", entityId: "same", fields: ["listed", "name"] },
+  ];
+  for (const permutation of [[0,1,2], [0,2,1], [1,0,2], [1,2,0], [2,0,1], [2,1,0]]) {
+    const changes = [...permutation.map(i => entries[i]), { entityType: "track", entityId: "deleted", fields: [] }];
+    expect(serializeWriteResult(committedWrite({}, audit, changes), "fixture")).toEqual({ receipt: { ...receipt, changed: [
+      { entityType: "track", entityId: "deleted", fields: [] },
+      { entityType: "track", entityId: "same", fields: ["listed", "name"] },
+    ] } });
+  }
+  expect(entries.map(row => row.fields)).toEqual([["name"], [], ["listed", "name"]]);
 });
 it("keeps null and JSON columns, omits undefined and never copies values or nested keys", () => {
   expect(writtenColumns({ key: "sentinel", providerConfig: { nestedSecret: "sentinel" }, name: null, absent: undefined, extra: true }, ["key", "name", "absent", "providerConfig"]))

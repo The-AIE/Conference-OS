@@ -9,7 +9,7 @@ vi.mock("@/lib/db", () => {
     findUnique: async ({ where }: { where: { id: string } }) => rows[model].find(row => row.id === where.id),
     findFirst: async ({ where }: { where: { id: string } }) => rows[model].find(row => row.id === where.id),
     create: async ({ data }: { data: object }) => {
-      if (state.fail === model) throw new Error("private audit sentinel");
+      if (state.fail === model) throw Object.assign(new Prisma.PrismaClientKnownRequestError("private audit sentinel", { code: "P2000", clientVersion: "test", meta: { detail: "private audit sentinel" } }), { cause: new Error("private audit sentinel") });
       const row = { ...data, id: `stored-${model}-${rows[model].length}`, createdAt: new Date("2026-12-01") };
       rows[model].push(row); return row;
     },
@@ -23,6 +23,9 @@ vi.mock("@/lib/db", () => {
     state.rows = pending; return result;
   } : client(state.rows)[key as string] }) };
 });
+import { Prisma } from "@prisma/client";
+import { writeVenueEntity, updateVenue, updateRoom } from "@/lib/services/venues";
+import { logError } from "@/lib/logger";
 import { handleMcpRequest } from "@/lib/mcp-server";
 const invoke = (name: string, args: object) => handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { confirm: true, ...args } } }, { keyId: "actor", eventId: null, role: "cos_admin", scopes: ["mcp"] });
 const decode = (response: Awaited<ReturnType<typeof invoke>>) => {
@@ -56,4 +59,35 @@ it("preserves audited-write eligibility without treating previews or exact no-op
   expect(decode(await invoke("update_room", { id: "room", name: "Room" }))).not.toHaveProperty("receipt");
   expect(decode(await invoke("update_room", { id: "room", name: "New", confirm: false }))).toMatchObject({ dryRun: true });
   expect(state.rows).toEqual(before);
+});
+
+it.each([
+  ["update_venue", { id: "venue", name: "Venue", city: "Changed" }, "venue", ["city"]],
+  ["update_room", { id: "room", name: "Room", capacity: 20 }, "room", ["capacity"]],
+] as const)("%s receipts match the audit diff when changed and unchanged keys are submitted", async (tool, args, model, fields) => {
+  const value = decode(await invoke(tool, args));
+  expect(value.receipt.changed).toEqual([{ entityType: model, entityId: model, fields }]);
+  expect(Object.keys(state.rows.auditLog[0].diff as object)).toEqual([...fields, "principalType"]);
+  expect(state.rows[model][0]).toMatchObject(args);
+});
+it("returns JSON-serializable business data to a non-MCP caller after commit", async () => {
+  const saved = await writeVenueEntity("venue", false, { id: "venue", name: "Changed" }, false,
+    id => ({ actorType: "HUMAN", actorId: "actor", action: "UPDATE_VENUE", entityType: "venue", entityId: id }));
+  expect(JSON.parse(JSON.stringify(saved))).toEqual({ id: "venue", name: "Changed" });
+  expect(state.rows.venue[0].name).toBe("Changed");
+  expect(state.rows.auditLog).toHaveLength(1);
+});
+it.each(["venue", "room"] as const)("sanitizes organizer %s audit failures before callers can serialize or log them", async entity => {
+  const before = structuredClone(state.rows);
+  state.fail = "auditLog";
+  const sink = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const failure = await (entity === "venue" ? updateVenue({ id: "venue", name: "Changed" }, "actor") : updateRoom({ id: "room", name: "Changed" }, "actor")).catch(error => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toBe("Audit write failed");
+    expect(failure).not.toHaveProperty("meta"); expect(failure).not.toHaveProperty("cause");
+    logError("Audit write failed", failure);
+    expect(JSON.stringify([failure, failure.stack, sink.mock.calls])).not.toContain("private audit sentinel");
+    expect(state.rows).toEqual(before);
+  } finally { sink.mockRestore(); }
 });

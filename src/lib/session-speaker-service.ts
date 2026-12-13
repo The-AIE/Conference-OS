@@ -4,7 +4,7 @@
  */
 
 import type { Prisma } from "@prisma/client";
-import { writtenColumns, type ReceiptChange } from "./mcp-tools/receipt";
+import type { ChangedRow } from "./services/audited-write";
 import { prisma } from "@/lib/db";
 import {
   lockSessionForSpeakerLinkSql,
@@ -93,9 +93,8 @@ export type AuditWriter = (
   tx: Prisma.TransactionClient,
   entityId: string,
   diff: Record<string, unknown>,
-  changed: ReceiptChange[],
+  changed: ChangedRow[],
 ) => Promise<void>;
-const SPEAKER_COLUMNS = ["sessionId", "name", "title", "company", "imageUrl", "linkedinUrl", "bio", "displayOrder", "clerkUserId"];
 
 type PersonFields = Omit<CoSpeaker, "id">;
 
@@ -296,13 +295,13 @@ export async function createSessionSpeaker(input: {
         return { dryRun: true as const, wouldCreate: next, wouldCreatePrimary: primaryRow };
       }
 
-      const changed: ReceiptChange[] = [];
+      const changed: ChangedRow[] = [];
       if (primaryRow) {
         const savedPrimary = await tx.sessionSpeaker.create({ data: primaryRow, select: { id: true } });
-        changed.push({ entityType: "session_speaker", entityId: savedPrimary.id, fields: writtenColumns(primaryRow, SPEAKER_COLUMNS) });
+        changed.push({ entityType: "session_speaker", entityId: savedPrimary.id, data: primaryRow });
       }
       const created = await tx.sessionSpeaker.create({ data: next, select: ROW_SELECT });
-      changed.push({ entityType: "session_speaker", entityId: created.id, fields: writtenColumns(next, SPEAKER_COLUMNS) });
+      changed.push({ entityType: "session_speaker", entityId: created.id, data: next });
       await input.audit(tx, created.id, {
         eventId,
         sessionId,
@@ -386,7 +385,7 @@ export async function deleteSessionSpeaker(input: {
       if (dryRun) return { dryRun: true as const, wouldDelete: row };
 
       await tx.sessionSpeaker.delete({ where: { id: row.id } });
-      await input.audit(tx, row.id, { eventId, sessionId, deleted: row }, [{ entityType: "session_speaker", entityId: row.id, fields: [] }]);
+      await input.audit(tx, row.id, { eventId, sessionId, deleted: row }, [{ entityType: "session_speaker", entityId: row.id, data: null }]);
       return { dryRun: false as const, deleted: true, sessionSpeakerId };
     });
   } catch (error) {

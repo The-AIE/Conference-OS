@@ -3,11 +3,23 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, expect, it, vi } from "vitest";
+import type * as TrackWriteService from "@/lib/track-write-service";
 import { Prisma } from "@prisma/client";
 const state = vi.hoisted(() => ({
   tracks: [] as Record<string, unknown>[], submissions: [] as Record<string, unknown>[], audits: [] as Record<string, unknown>[],
-  attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, cache: vi.fn(),
+  attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, missingCapture: false, cache: vi.fn(),
 }));
+vi.mock("@/lib/track-write-service", async importOriginal => {
+  const original = await importOriginal<typeof TrackWriteService>();
+  return { ...original, createTrackRecord: (...args: Parameters<typeof original.createTrackRecord>) => {
+    if (!state.missingCapture) return original.createTrackRecord(...args);
+    // Simulate a service refactor that still commits its audit but omits the caller's capture hook.
+    const [eventId, input, options] = args;
+    return original.createTrackRecord(eventId, input, { ...options, audit: (tx, row) => tx.auditLog.create({
+      data: { actorType: "AGENT", actorId: "actor", action: "MCP_CREATE_TRACK", entityType: "track", entityId: row.id },
+    }) });
+  } };
+});
 vi.mock("next/cache", () => ({ revalidatePath: state.cache }));
 vi.mock("@/lib/db", () => {
   const reads = {
@@ -54,12 +66,12 @@ const decode = (response: Awaited<ReturnType<typeof invoke>>) => {
   expect(response.error).toBeUndefined();
   return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
 };
-beforeEach(() => { state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.cache.mockReset(); });
+beforeEach(() => { state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.missingCapture = false; state.cache.mockReset(); });
 it("returns only the successful create retry audit and persisted track", async () => {
   state.retryCommit = true;
   const result = decode(await invoke("create_track", { name: "New", confirm: true }));
   expect(result.receipt).toEqual({ auditId: "audit-attempt-2", tool: "create_track", at: "2026-12-01T00:00:00.000Z", changed: [
-    { entityType: "track", entityId: "new-track", fields: ["description", "eventId", "icon", "listed", "marketingDescription", "name", "orderIndex", "seedBatch"] },
+    { entityType: "track", entityId: "new-track", fields: ["description", "icon", "listed", "marketingDescription", "name", "orderIndex"] },
   ] });
   expect(state.attempts).toBe(2); expect(state.audits.map(row => row.id)).toEqual(["audit-attempt-2"]);
   expect(state.tracks.map(row => row.name)).toEqual(["Old", "New"]);
@@ -67,7 +79,7 @@ it("returns only the successful create retry audit and persisted track", async (
 it("keeps a committed create and audit after swallowed cache failure, with one fixed warning", async () => {
   state.cache.mockImplementation(() => { throw new Error("private cache sentinel"); });
   const result = decode(await invoke("create_track", { name: "New", confirm: true }));
-  expect(result).toMatchObject({ id: "new-track", created: true, postCommitWarnings: ["CACHE_INVALIDATION_FAILED"], receipt: { auditId: "audit-attempt-1", changed: [{ entityType: "track", entityId: "new-track", fields: ["description", "eventId", "icon", "listed", "marketingDescription", "name", "orderIndex", "seedBatch"] }] } });
+  expect(result).toMatchObject({ id: "new-track", created: true, postCommitWarnings: ["CACHE_INVALIDATION_FAILED"], receipt: { auditId: "audit-attempt-1", changed: [{ entityType: "track", entityId: "new-track", fields: ["description", "icon", "listed", "marketingDescription", "name", "orderIndex"] }] } });
   expect(state.tracks).toHaveLength(2); expect(state.audits).toHaveLength(1); expect(state.attempts).toBe(1); expect(state.cache).toHaveBeenCalledTimes(1);
 });
 it.each(["audit", "commit"])("returns no receipt and retains no transaction rows after %s failure", async failure => {
@@ -89,4 +101,30 @@ it.each(["prisma", "driver"])("preserves the %s audit-conflict retry through the
   expect(state.attempts).toBe(2); expect(state.auditAttempts).toBe(2);
   expect(state.audits.map(row => row.id)).toEqual(["audit-attempt-2"]);
   expect(state.tracks.map(row => row.name)).toEqual(["Old", "New"]);
+});
+
+it("returns a safe committed outcome when audit capture is missing, without duplicate writes or private errors", async () => {
+  state.missingCapture = true;
+  const value = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(value).toEqual({ id: "new-track", name: "New", description: null, icon: null, listed: true, marketingDescription: null, orderIndex: 0, created: true, postCommitWarnings: ["RECEIPT_UNAVAILABLE"] });
+  expect(state.tracks.map(row => row.name)).toEqual(["Old", "New"]);
+  expect(state.audits).toHaveLength(1); expect(state.auditAttempts).toBe(1);
+  expect(state.cache.mock.calls).toEqual([["/"], ["/events/event"]]);
+  const repeated = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(repeated).toMatchObject({ id: "new-track", created: false });
+  expect(repeated).not.toHaveProperty("receipt"); expect(repeated).not.toHaveProperty("postCommitWarnings");
+  expect(state.tracks).toHaveLength(2); expect(state.audits).toHaveLength(1); expect(state.auditAttempts).toBe(1);
+  expect(state.cache).toHaveBeenCalledTimes(2);
+});
+it.each([[{ listed: false }, [["/"], ["/events/event"]]], [{ name: "Renamed" }, [["/"], ["/events/event", "layout"]]]])("retains update invalidation paths for %j", async (patch, paths) => {
+  const value = decode(await invoke("update_track", { trackId: "track", ...patch }));
+  expect(value).toMatchObject(patch); expect(value).not.toHaveProperty("receipt");
+  expect(state.cache.mock.calls).toEqual(paths);
+});
+it("keeps update success when the shared invalidator fails", async () => {
+  state.cache.mockImplementation(() => { throw new Error("private cache sentinel"); });
+  const value = decode(await invoke("update_track", { trackId: "track", listed: false }));
+  expect(value).toMatchObject({ id: "track", listed: false });
+  expect(value).not.toHaveProperty("postCommitWarnings");
+  expect(state.tracks[0].listed).toBe(false); expect(state.audits).toHaveLength(1);
 });

@@ -12,8 +12,8 @@ import {
   type SpeakerSource,
 } from "../session-speaker-service";
 import { auditLogCreateData, makeDef, type ToolDescriptor } from "./_shared";
-import { committedWrite, type PersistedAudit, type ReceiptChange } from "./receipt";
-import { safeAuditWrite } from "./audit-write";
+import { receiptChanges, committedWrite, type PersistedAudit, type ReceiptChange } from "./receipt";
+import { safeAuditWrite } from "../services/audited-write";
 
 /**
  * Keep create_speaker and unlink_speaker_from_session as speaker-tier wrappers over
@@ -21,6 +21,7 @@ import { safeAuditWrite } from "./audit-write";
  * internal_error codes.
  */
 
+const SPEAKER_COLUMNS = ["sessionId", "name", "title", "company", "imageUrl", "linkedinUrl", "bio", "displayOrder", "clerkUserId"];
 const FIELD_KEYS = ["name", "title", "company", "imageUrl", "linkedinUrl", "bio"] as const;
 
 function invalid(detail: string): never {
@@ -53,7 +54,7 @@ function auditWriter(ctx: McpAuthContext, action: string, receipt: Capture): Aud
     receipt.audit = await safeAuditWrite(() => tx.auditLog.create({
       data: auditLogCreateData(ctx, action, "session_speaker", entityId, diff),
     }));
-    receipt.changed = changed;
+    receipt.changed = receiptChanges(changed, SPEAKER_COLUMNS);
   };
 }
 

@@ -4,7 +4,7 @@
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
-import { safeAuditWrite } from "@/lib/mcp-tools/audit-write";
+import { safeAuditWrite } from "@/lib/services/audited-write";
 import { isPrismaSerializationConflict } from "@/lib/prisma-retry";
 import { logError } from "@/lib/logger";
 vi.mock("@/lib/db", () => ({ prisma: {} }));

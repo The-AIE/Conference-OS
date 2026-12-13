@@ -40,6 +40,9 @@ vi.mock("@/lib/db", () => {
   } : client(state.rows, true)[key as string] }) };
 });
 import { handleMcpRequest } from "@/lib/mcp-server";
+import { createTrackRecord } from "@/lib/track-write-service";
+import { createSessionSpeaker } from "@/lib/session-speaker-service";
+import type { ChangedRow } from "@/lib/services/audited-write";
 import { BY_NAME } from "@/lib/mcp-tools/registry";
 const ids = { event: "event-row", createSession: "create-session", unlinkSession: "unlink-session", speaker: "speaker-row", venue: "venue-row", room: "room-row" };
 const fixtures = sevenWriterFixtures(ids);
@@ -108,7 +111,7 @@ it("keeps create-track business fields and one committed receipt when cache inva
 });
 
 it("pins the complete published receipt guidance", () => {
-  expect(readFileSync("docs/user/using-agents.md", "utf8")).toContain('## Write receipts\nThe seven tools `create_track`, `create_speaker`, `unlink_speaker_from_session`,\n`create_venue`, `update_venue`, `create_room`, and `update_room` return a `receipt`\nafter their business mutation and audit transaction commit. It contains the stored\naudit ID, tool name, audit timestamp, and changed business-row IDs and allowlisted\ncolumn names, never field values. Previews, refusals, failures, and unchanged or\nalready-existing results have no receipt. Other tools do not yet provide this receipt.\nA track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` committed,\nbut cache invalidation failed; do not repeat the mutation just to clear the warning.\nA missing receipt on other tools does not prove that no rows were saved.\n');
+  expect(readFileSync("docs/user/using-agents.md", "utf8")).toContain('## Write receipts\nThe seven tools `create_track`, `create_speaker`, `unlink_speaker_from_session`,\n`create_venue`, `update_venue`, `create_room`, and `update_room` return a `receipt`\nafter their business mutation and audit transaction commit. It contains the stored\naudit ID, tool name, audit timestamp, and changed business-row IDs and allowlisted\ncolumn names, never field values. Previews, refusals, failures, and unchanged or\nalready-existing results have no receipt. Other tools do not yet provide this receipt.\nA track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` committed,\nbut cache invalidation failed; do not repeat the mutation just to clear the warning.\nA track creation with `postCommitWarnings: ["RECEIPT_UNAVAILABLE"]` also committed,\nbut its receipt could not be captured; do not repeat the mutation for a receipt.\nA missing receipt on other tools does not prove that no rows were saved.\n');
 });
 
 it.each(fixtures)("$tool invalid input has no business mutation or receipt", async f => {
@@ -129,4 +132,26 @@ it.each([
   const response = await invoke(name, args);
   expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
   expect(state.rows).toEqual(before); expect(state.auditAttempts).toBe(0);
+});
+
+it("shared track and speaker services return JSON business data and neutral row changes", async () => {
+  const trackChanges: ChangedRow[] = [];
+  const track = await createTrackRecord(ids.event, { name: "Neutral track" }, { audit: async (tx, row, _patch, _previous, changed) => {
+    trackChanges.push(...changed);
+    await tx.auditLog.create({ data: { actorType: "HUMAN", actorId: "actor", action: "CREATE_TRACK", entityType: "track", entityId: row.id } });
+  } });
+  expect(JSON.parse(JSON.stringify(track))).toEqual(track);
+  expect(trackChanges).toEqual([{ entityType: "track", entityId: track.row.id, data: { name: "Neutral track", eventId: ids.event, seedBatch: null } }]);
+  const speakerChanges: ChangedRow[] = [];
+  const speaker = await createSessionSpeaker({ eventId: ids.event, sessionId: ids.createSession, source: { kind: "fields", name: "New speaker" }, dryRun: false,
+    audit: async (tx, entityId, _diff, changed) => {
+      speakerChanges.push(...changed);
+      await tx.auditLog.create({ data: { actorType: "HUMAN", actorId: "actor", action: "CREATE_SPEAKER", entityType: "session_speaker", entityId } });
+    },
+  });
+  expect(JSON.parse(JSON.stringify(speaker))).toEqual(speaker);
+  expect(speakerChanges.map(row => row.data)).toEqual(state.rows.sessionSpeaker.filter(row => row.sessionId === ids.createSession).map(({ id: _id, ...data }) => data));
+  expect(speakerChanges).toHaveLength(2);
+  expect(track).not.toHaveProperty("receipt"); expect(speaker).not.toHaveProperty("receipt");
+  expect(state.rows.auditLog).toHaveLength(2);
 });

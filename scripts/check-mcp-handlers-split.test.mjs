@@ -926,3 +926,24 @@ test("the exact #483 CFP decision adapter allowance rejects scope, actor, notify
     ? { ...file, source: file.source.replace("return prisma.cfpSubmission.findMany", "return otherClient.cfpSubmission.findMany") }
     : file)).status, "mismatch");
 });
+
+
+test("the exact #224 invalidator change rejects false success, lost failure, path and rename drift", (t) => {
+  if (!requirePinnedCommits(t, [PINNED_BASE_SHA], { cwd: root })) return;
+  const base = readPinnedBase(PINNED_BASE_SHA, gitRunner);
+  const files = loadWorkspaceFiles(root);
+  assert.equal(evaluateSources(base, files).status, "ok");
+  for (const [before, after] of [
+    ["return true;", "return false;"],
+    ["return false;", "return true;"],
+    ['revalidatePath("/")', 'revalidatePath("/other")'],
+    ['"layout"', '"page"'],
+    ["`/events/${slug}`", "`/other/${slug}`"],
+    ["renamed = false", "renamed = true"],
+  ]) {
+    const mutated = files.map(file => file.name === "src/lib/mcp-tools/handlers/tracks.ts"
+      ? { ...file, source: file.source.replace(before, after) } : file);
+    assert.notDeepEqual(mutated, files, before);
+    assert.equal(evaluateSources(base, mutated).status, "mismatch", before);
+  }
+});

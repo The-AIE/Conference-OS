@@ -5,6 +5,11 @@
 import { Prisma } from "@prisma/client";
 import { isDriverSerializationConflict } from "../serializable-retry-policy";
 
+/** Transaction-local row changes; values stay inside services and their trusted callers. */
+export type ChangedRow = { entityType: string; entityId: string; data: object | null };
+export type PersistedAudit = { id: string; createdAt: Date };
+export type AuditedChange = { audit: PersistedAudit; changed: ChangedRow[] };
+
 /** Strip raw error text and causes before any caller can serialize or log an audit failure. */
 export async function safeAuditWrite<T>(write: () => Promise<T>): Promise<T> {
   try { return await write(); } catch (error) {

@@ -28,8 +28,8 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
     vi.spyOn(console, "error").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {});
     await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS receipt_reject_audit ON "AuditLog"');
     await db.auditLog.deleteMany(); await db.sessionSpeaker.deleteMany(); await db.session.deleteMany(); await db.track.deleteMany(); await db.event.deleteMany(); await db.room.deleteMany(); await db.venue.deleteMany();
-    const venue = await db.venue.create({ data: { name: "Venue", address: "Street", city: "City", state: "State", zip: "12345" } });
-    const room = await db.room.create({ data: { venueId: venue.id, name: "Room" } });
+    const venue = await db.venue.create({ data: { name: "Venue", website: "https://old.example.invalid", address: "Street", city: "City", state: "State", zip: "12345" } });
+    const room = await db.room.create({ data: { venueId: venue.id, name: "Room", avEquipment: { projector: true } } });
     const event = await db.event.create({ data: { name: "Receipt fixture", slug: "receipt-fixture", startDate: new Date("2027-01-01"), endDate: new Date("2027-01-02") } });
     const sessionData = { eventId: event.id, title: "Receipt fixture", startTime: event.startDate, endTime: event.endDate };
     const createSession = await db.session.create({ data: { ...sessionData, speakerName: "Primary", speakerClerkUserId: "private-account" } });
@@ -54,10 +54,22 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
     const rows = name === "unlink_speaker_from_session" ? [{ id: ids.speaker }] : name === "create_speaker" ? stored.speakers.filter(r => r.sessionId === ids.createSession) : [...stored.tracks, ...stored.venues, ...stored.rooms].filter(r => r.id === value.id);
     expect(rows).toHaveLength(name === "create_speaker" ? 2 : 1);
     expect(value.receipt).toEqual({ auditId: audit.id, tool: name, at: audit.createdAt.toISOString(), changed: rows.map(row => ({ entityType: f.entity, entityId: row.id, fields: f.fields })).sort((a, b) => a.entityId.localeCompare(b.entityId)) });
+    if (name === "update_venue") expect(stored.venues.find(row => row.id === ids.venue)?.website).toBeNull();
+    if (name === "update_room") expect(stored.rooms.find(row => row.id === ids.room)?.avEquipment).toBeNull();
     if (name === "unlink_speaker_from_session") expect(await db.sessionSpeaker.findUnique({ where: { id: ids.speaker } })).toBeNull();
     if (name === "create_speaker") expect(audit.diff).toMatchObject({ created: { id: value.id, name: "New speaker" }, primaryRowCreated: { name: "Primary" } });
     expect(value).not.toHaveProperty("postCommitWarnings");
     for (const secret of [...PRIVATE_VALUES, "private-account", "privateNestedKey"]) expect(JSON.stringify([value.receipt, value.postCommitWarnings, vi.mocked(console.error).mock.calls, vi.mocked(console.warn).mock.calls])).not.toContain(secret);
+  });
+  it.each(["venue", "room"] as const)("%s mixed patches omit unchanged PostgreSQL columns from audit and receipt", async entity => {
+    const id = ids[entity];
+    const value = decode(await invoke(`update_${entity}`, { id, name: entity === "venue" ? "Venue" : "Room", ...(entity === "venue" ? { city: "Changed" } : { notes: "Changed" }), confirm: true }));
+    const field = entity === "venue" ? "city" : "notes";
+    expect(value.receipt.changed).toEqual([{ entityType: entity, entityId: id, fields: [field] }]);
+    const audit = await getDb().client.auditLog.findUniqueOrThrow({ where: { id: value.receipt.auditId } });
+    expect(Object.keys(audit.diff as object).sort()).toEqual([field, "principalType"].sort());
+    const stored = await snapshot();
+    expect(entity === "venue" ? stored.venues[0].city : stored.rooms[0].notes).toBe("Changed");
   });
   it.each(SEVEN_WRITERS)("%s previews and authorization refusals leave PostgreSQL unchanged", async name => {
     const f = sevenWriterFixtures(ids).find(f => f.tool === name)!; const before = await snapshot();

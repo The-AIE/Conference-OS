@@ -11,7 +11,7 @@ export const PRIVATE_TEXT = PRIVATE_VALUES.join(" ");
 export type FixtureIds = { event: string; createSession: string; unlinkSession: string; speaker: string; venue: string; room: string };
 export function sevenWriterFixtures(ids: FixtureIds) {
   return [
-    { tool: "create_track", entity: "track", action: "MCP_CREATE_TRACK", args: { eventId: ids.event, name: "New track", description: PRIVATE_TEXT, confirm: true }, fields: ["description", "eventId", "icon", "listed", "marketingDescription", "name", "orderIndex", "seedBatch"] },
+    { tool: "create_track", entity: "track", action: "MCP_CREATE_TRACK", args: { eventId: ids.event, name: "New track", description: PRIVATE_TEXT, confirm: true }, fields: ["description", "icon", "listed", "marketingDescription", "name", "orderIndex"] },
     { tool: "create_speaker", entity: "session_speaker", action: "MCP_CREATE_SESSION_SPEAKER", args: { eventId: ids.event, sessionId: ids.createSession, name: "New speaker", bio: PRIVATE_TEXT, dryRun: false }, fields: SPEAKER_FIELDS },
     { tool: "unlink_speaker_from_session", entity: "session_speaker", action: "MCP_DELETE_SESSION_SPEAKER", args: { eventId: ids.event, sessionSpeakerId: ids.speaker, dryRun: false }, fields: [] },
     { tool: "create_venue", entity: "venue", action: "MCP_CREATE_VENUE", args: { name: "New venue", address: "Street", city: "City", state: "State", zip: "12345", parkingInfo: PRIVATE_TEXT, confirm: true }, fields: ["address", "city", "country", "name", "parkingInfo", "state", "zip"] },

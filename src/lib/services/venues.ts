@@ -8,8 +8,7 @@ import { Prisma, type VenueBoothLayout, type VenueBooth } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { boundedVenueJson, parseVenueInput, venueCreate, venueUpdate, organizerVenueCreate, organizerVenueUpdate, roomCreate, roomUpdate, validateMergedRoom, roomData, normalizeOrganizerVenue } from './venue-validation';
 import type { z } from 'zod';
-import { committedWrite, writtenColumns, type PersistedAudit } from '../mcp-tools/receipt';
-import { safeAuditWrite } from '../mcp-tools/audit-write';
+import { safeAuditWrite, type PersistedAudit, type AuditedChange } from './audited-write';
 export type VenueLayoutWithBooths = VenueBoothLayout & { booths: VenueBooth[] };
 export type CreateVenueInput = z.input<typeof organizerVenueCreate>;
 export type UpdateVenueInput = z.input<typeof organizerVenueUpdate>;
@@ -80,8 +79,8 @@ async function finish<T extends { id: string }>(client: Prisma.TransactionClient
   if (current && !Object.keys(diff).length) return withoutPassword(current);
   const saved = await save();
   const writeAudit = () => client.auditLog.create({ data: auditLogCreateData(saved.id, diff) });
-  const primary = await (capture ? safeAuditWrite(writeAudit) : writeAudit());
-  capture?.(primary, saved.id, persisted);
+  const primary = await safeAuditWrite(writeAudit);
+  capture?.(primary, saved.id, current ? diff : persisted);
   return withoutPassword(saved);
 }
 function createVenueRow(input: z.infer<typeof organizerVenueCreate>, ctx: WriteContext) {
@@ -136,17 +135,17 @@ function updateRoomRow({ id, venueId, ...patch }: z.infer<typeof roomUpdate>, ct
   });
 }
 /** Authorization remains at each caller; all mutations share typed validation and atomic auditing. */
-export async function writeVenueEntity(entity: 'venue' | 'room', create: boolean, input: Record<string, unknown>, dryRun: boolean, auditLogCreateData: VenueAuditData) {
+export async function writeVenueEntity(entity: 'venue' | 'room', create: boolean, input: Record<string, unknown>, dryRun: boolean, auditLogCreateData: VenueAuditData, onCommitted?: (outcome: AuditedChange) => void) {
   if (!create && !input.id) throw new Error(entity === 'venue' ? 'Venue not found.' : 'Room not found.');
-  const receipt: { audit?: PersistedAudit; id?: string; fields?: string[] } = {};
-  const columns = entity === 'venue'
-    ? ['name', 'address', 'city', 'state', 'zip', 'country', 'website', 'mapUrl', 'parkingInfo', 'accessibilityInfo', 'emergencyContact', 'floorPlanUrl']
-    : ['venueId', 'name', 'capacity', 'softCapacity', 'roomType', 'floor', 'building', 'avEquipment', 'accessibleEntrance', 'notes', 'isActive'];
-  const ctx = { dryRun, auditLogCreateData, capture: (audit: PersistedAudit, id: string, data: object) => Object.assign(receipt, { audit, id, fields: writtenColumns(data, columns) }) };
+  let outcome: AuditedChange | undefined;
+  const ctx = { dryRun, auditLogCreateData, capture: (audit: PersistedAudit, id: string, data: object) => {
+    outcome = { audit, changed: [{ entityType: entity, entityId: id, data }] };
+  } };
   const business = entity === 'venue'
     ? await (create ? createVenueRow(parseVenueInput(venueCreate, input), ctx) : updateVenueRow(parseVenueInput(venueUpdate, input), ctx))
     : await (create ? createRoomRow(parseVenueInput(roomCreate, input), ctx) : updateRoomRow(parseVenueInput(roomUpdate, input), ctx));
-  return receipt.audit ? committedWrite(business, receipt.audit, [{ entityType: entity, entityId: receipt.id!, fields: receipt.fields! }]) : business;
+  if (outcome) onCommitted?.(outcome);
+  return business;
 }
 function organizerContext(actorId: string, action: string, entityType: string): WriteContext {
   return { dryRun: false, wifi: true, auditLogCreateData: (entityId, diff) => ({ actorType: 'HUMAN', actorId, action, entityType, entityId, diff: diff as Prisma.InputJsonObject }) };

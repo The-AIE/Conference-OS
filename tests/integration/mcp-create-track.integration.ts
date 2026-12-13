@@ -102,6 +102,13 @@ describeWithPostgres("MCP create_track PostgreSQL (#104)", getDb => {
     expect(created.created).toBe(true);
     expect(await db.track.count({ where: { id: created.id, eventId: target.id } })).toBe(1);
     expect(await db.auditLog.count({ where: { action: "MCP_CREATE_TRACK", entityId: created.id } })).toBe(1);
-    expect(result(await call(target.id, "durable"))).toEqual({ ...created, created: false });
+    const { receipt, postCommitWarnings, ...business } = created as typeof created & { receipt: unknown; postCommitWarnings: unknown };
+    expect(receipt).toMatchObject({ tool: "create_track", changed: [{ entityType: "track", entityId: created.id }] });
+    expect(postCommitWarnings).toEqual(["CACHE_INVALIDATION_FAILED"]);
+    expect(state.revalidate).toHaveBeenCalledTimes(1);
+    expect(result(await call(target.id, "durable"))).toEqual({ ...business, created: false });
+    expect(await db.track.count({ where: { eventId: target.id } })).toBe(1);
+    expect(await db.auditLog.count({ where: { action: "MCP_CREATE_TRACK", entityId: created.id } })).toBe(1);
+    expect(state.revalidate).toHaveBeenCalledTimes(1);
   });
 }, { runChild: createSetsidPostgresRunner() });

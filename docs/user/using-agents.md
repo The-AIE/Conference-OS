@@ -136,6 +136,8 @@ column names, never field values. Previews, refusals, failures, and unchanged or
 already-existing results have no receipt. Other tools do not yet provide this receipt.
 A track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` committed,
 but cache invalidation failed; do not repeat the mutation just to clear the warning.
+A track creation with `postCommitWarnings: ["RECEIPT_UNAVAILABLE"]` also committed,
+but its receipt could not be captured; do not repeat the mutation for a receipt.
 A missing receipt on other tools does not prove that no rows were saved.
 
 ## Setup (about five minutes)
