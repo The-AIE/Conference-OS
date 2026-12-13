@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractInterceptionRouteInformation } from "next/dist/shared/lib/router/utils/interception-routes";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
@@ -173,7 +174,7 @@ describe("MCP organizer-route coverage", () => {
     expect(enumerateOrganizerRoutes(root, { pageExtensions: ["tsx", "mdx"] })).toEqual([
       "markdown", "typescript-jsx",
     ]);
-    const customConfig = "const nextConfig = { pageExtensions: ['tsx', 'mdx'] };";
+    const customConfig = "const nextConfig = { pageExtensions: ['tsx', 'mdx'] }; export default nextConfig;";
     expect(pageExtensionsFromConfig(customConfig)).toEqual(["tsx", "mdx"]);
     expect(validatePageExtensionsConfig(customConfig, ["tsx"])).toContain(
       "configured pageExtensions do not match organizer route extensions",
@@ -883,7 +884,8 @@ describe("MCP organizer-route coverage", () => {
     writePage(chained, "@modal/(...)portal/(.)organizer-two/events/page.tsx");
     writePage(chained, "@modal/(...)portal/(..)escape/page.tsx");
     writePage(chained, "@modal/(...)portal/(.)/malformed/page.tsx");
-    expect(enumerateOrganizerRoutes(chained, { appRoot, organizerUrlPrefix: "portal/organizer-two" })).toEqual(["events"]);
+    expect(extractInterceptionRouteInformation("/portal/organizer-two/@modal/(...)portal/(.)organizer-two/events").interceptedRoute).toBe("/portal/(.)organizer-two/events");
+    expect(enumerateOrganizerRoutes(chained, { appRoot, organizerUrlPrefix: "portal/organizer-two" })).toEqual([]);
   });
   it("keeps duplicate and order scans correct for escaped keys and nested values", () => {
     const raw = '{"a":{"exempt":"A durable human-only reason with { nested-looking } text."},"a\\u002fb":{"exempt":"Another durable human-only route reason."},"a/b":{"exempt":"A duplicate escaped route reason."}}';
@@ -898,5 +900,56 @@ describe("MCP organizer-route coverage", () => {
     expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
       ...noRequiredAreas, reviewedOpenGapIssues: changed,
     })).toContain("reviewed open-gap inventory issue #736 has invalid reviewed metadata");
+  });
+  it("preserves later marker-looking segments with Next.js first-marker semantics", () => {
+    const root = temporaryRoot("mcp-coverage-first-marker-");
+    writePage(root, "events/settings/page.tsx");
+    for (const [source, target] of [
+      ["events/@modal/(...)organizer/events/(.)settings", "events/(.)settings"],
+      ["@modal/(...)organizer/(..)secret", "(..)secret"],
+    ]) {
+      expect(extractInterceptionRouteInformation(`/organizer/${source}`).interceptedRoute).toBe(`/organizer/${target}`);
+      writePage(root, `${source}/page.tsx`);
+    }
+    expect(enumerateOrganizerRoutes(root)).toEqual(["(..)secret", "events/(.)settings", "events/settings"]);
+  });
+  it("reads only exported config extensions despite comments and unrelated strings", () => {
+    const source = `// pageExtensions: ['tsx']
+      const note = "pageExtensions: ['js']";
+      const unused = { pageExtensions: ['jsx'] };
+      const nextConfig = { pageExtensions: ['tsx', /* markdown */ 'mdx'] }; export default nextConfig;`;
+    const pageExtensions = pageExtensionsFromConfig(source);
+    expect(pageExtensions).toEqual(["tsx", "mdx"]);
+    const root = temporaryRoot("mcp-coverage-config-extensions-");
+    writePage(root, "markdown/page.mdx");
+    expect(enumerateOrganizerRoutes(root, { pageExtensions })).toEqual(["markdown"]);
+  });
+  it.each([
+    "const extensions = ['tsx', 'mdx']; export default { pageExtensions: extensions };",
+    "const pageExtensions = ['tsx', 'mdx']; export default { pageExtensions };",
+    "export default { ...otherConfig };", "export default makeConfig();", "export default { pageExtensions: [ };",
+    "export default { pageExtensions: ['tsx'], pageExtensions: ['mdx'] };",
+  ])("rejects unsupported or ambiguous exported pageExtensions: %s", (source) => {
+    expect(() => pageExtensionsFromConfig(source)).toThrow(/next.config/);
+  });
+  it.each(["NA route is human only", "N/A route is human only", "to-do after security review", "to do after security review"])(
+    "rejects separator variants in both coverage rationales: %s", (reason) => {
+      expect.soft(validateMcpCoverage(JSON.stringify({ admin: { exempt: reason } }), ["admin"], BY_NAME, noRequiredAreas))
+        .toContain("admin: exempt reason must not be a placeholder");
+      expect.soft(validateMcpCoverage(JSON.stringify({ admin: { tools: ["whoami"], justification: `${reason} after the owner meeting.` } }), ["admin"], BY_NAME, noRequiredAreas))
+        .toContain("admin: tools coverage requires a concrete justification");
+    });
+  it("deduplicates parallel page companions while retaining slot-only and nested routes", () => {
+    const root = temporaryRoot("mcp-coverage-slot-companions-");
+    writePage(root, "feed/page.tsx");
+    writePage(root, "feed/@modal/page.tsx");
+    writePage(root, "feed/@aside/page.tsx");
+    expect(enumerateOrganizerRoutes(root)).toEqual(["feed"]);
+    writePage(root, "feed/@modal/photo/page.tsx");
+    writePage(root, "only/@modal/page.tsx");
+    writePage(root, "only/@aside/page.tsx");
+    expect(enumerateOrganizerRoutes(root)).toEqual(["feed", "feed/photo", "only"]);
+    writePage(root, "(ops)/feed/page.tsx");
+    expect(() => enumerateOrganizerRoutes(root)).toThrow(/route collision.*feed/);
   });
 });

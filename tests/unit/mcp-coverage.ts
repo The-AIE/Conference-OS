@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
 export const REQUIRED_TOP_LEVEL_AREAS = ["admin", "compliance", "events", "health", "legal", "organization", "reviews", "support", "venues"] as const;
 type GapBinding = { route: string; operations: readonly string[] };
@@ -102,12 +103,49 @@ const REVIEWED_EXEMPTIONS = new Map([
 ]);
 export const DEFAULT_PAGE_EXTENSIONS = ["js", "jsx", "ts", "tsx"] as const;
 export function pageExtensionsFromConfig(source: string): readonly string[] {
-  const match = source.match(/\bpageExtensions\s*:\s*\[([^\]]*)\]/);
-  if (!match) { if (/\bpageExtensions\s*:/.test(source)) throw new Error("next.config pageExtensions must be a literal string array"); return DEFAULT_PAGE_EXTENSIONS; }
-  const extensions = [...match[1].matchAll(/(["'])([^"'\\]+)\1/g)].map((item) => item[2]);
-  const residue = match[1].replace(/(["'])([^"'\\]+)\1/g, "").replace(/[\s,]/g, "");
-  if (extensions.length === 0 || residue !== "" || new Set(extensions).size !== extensions.length)
-    throw new Error("next.config pageExtensions must be a non-empty literal string array");
+  const tree = ts.createSourceFile("next.config.ts", source, ts.ScriptTarget.Latest, true);
+  const unsupported = (): never => { throw new Error("next.config pageExtensions require an unambiguous exported config and a non-empty literal string array"); };
+  if (ts.transpileModule(source, { reportDiagnostics: true }).diagnostics?.length) return unsupported();
+  const declarations = new Map<string, ts.Expression>(), wrappers = new Set<string>();
+  for (const statement of tree.statements) {
+    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const)
+      for (const declaration of statement.declarationList.declarations)
+        if (ts.isIdentifier(declaration.name) && declaration.initializer) declarations.set(declaration.name.text, declaration.initializer);
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) for (const binding of bindings.elements) {
+        const name = (binding.propertyName ?? binding.name).text;
+        if ((statement.moduleSpecifier.text === "botid/next/config" && name === "withBotId") ||
+            (statement.moduleSpecifier.text === "@sentry/nextjs/config" && name === "withSentryConfig")) wrappers.add(binding.name.text);
+      }
+    }
+  }
+  function config(expression: ts.Expression, seen = new Set<string>()): ts.ObjectLiteralExpression {
+    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) return config(expression.expression, seen);
+    if (ts.isObjectLiteralExpression(expression)) return expression;
+    if (ts.isIdentifier(expression) && !seen.has(expression.text)) {
+      const initializer = declarations.get(expression.text);
+      if (initializer) return config(initializer, new Set(seen).add(expression.text));
+    }
+    // Only the repository's imported wrappers preserve the underlying route config.
+    if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && wrappers.has(expression.expression.text) && expression.arguments[0])
+      return config(expression.arguments[0], seen);
+    if (ts.isConditionalExpression(expression)) {
+      const yes = config(expression.whenTrue, seen), no = config(expression.whenFalse, seen);
+      if (yes === no) return yes;
+    }
+    return unsupported();
+  }
+  const exports = tree.statements.filter(ts.isExportAssignment);
+  if (exports.length !== 1 || exports[0].isExportEquals) return unsupported();
+  const properties = config(exports[0].expression).properties;
+  if (properties.some((property) => ts.isSpreadAssignment(property) || (property.name && ts.isComputedPropertyName(property.name)))) return unsupported();
+  const matches = properties.filter((property) => property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "pageExtensions");
+  if (matches.length === 0) return DEFAULT_PAGE_EXTENSIONS;
+  const property = matches[0];
+  if (matches.length !== 1 || !ts.isPropertyAssignment(property) || !ts.isArrayLiteralExpression(property.initializer)) return unsupported();
+  const extensions = property.initializer.elements.map((element) => ts.isStringLiteral(element) ? element.text : unsupported());
+  if (!extensions.length || extensions.some((extension) => !extension) || new Set(extensions).size !== extensions.length) return unsupported();
   return extensions;
 }
 export function validatePageExtensionsConfig(source: string, extensions: readonly string[]): string[] {
@@ -120,46 +158,26 @@ export function validatePageExtensionsConfig(source: string, extensions: readonl
 }
 function isPlaceholderExemption(reason: string): boolean {
   const normalized = reason.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const exactTokens = new Set(["na", "n a", "todo", "t o d o", "tbd", "t b d", "later", "future"]);
-  if (exactTokens.has(normalized)) return true;
-  const phrases = [
-    "todo", "t o d o", "tbd", "t b d", "n a", "not yet", "not currently exposed",
-    "not yet exposed", "not applicable", "to be determined", "will add later", "not exposed yet",
-    "pending", "none", "coming soon", "not yet implemented", "later after",
-  ];
-  return phrases.some((phrase) => normalized === phrase || normalized.startsWith(`${phrase} `));
+  if (["later", "future"].includes(normalized)) return true;
+  const roots = ["na", "todo", "tbd", "not yet", "not currently exposed", "not yet exposed", "not applicable",
+    "to be determined", "will add later", "not exposed yet", "pending", "none", "coming soon", "not yet implemented", "later after"];
+  return roots.some((root) => new RegExp(`^${[...root.replaceAll(" ", "")].join(" *")}(?: |$)`).test(normalized));
 }
-function urlSegments(
-  segments: readonly string[],
-  directoryName: string,
-  organizerUrlPrefix: readonly string[],
-): { segments: string[]; intercepted: boolean } | null {
-  const absolutePending = segments[0] === "";
-  const intercept = ["(..)(..)", "(...)", "(..)", "(.)"].find((marker) => directoryName.startsWith(marker));
-  if (intercept && directoryName.length === intercept.length) return null;
-  const target = intercept ? directoryName.slice(intercept.length) : directoryName;
-  if (absolutePending && !directoryName.startsWith("@") && !(directoryName.startsWith("(") && directoryName.endsWith(")"))) {
-    if (intercept && intercept !== "(.)" && intercept !== "(...)") return null;
-    const absolute = intercept === "(...)" ? target.split("/").filter(Boolean) : [...segments.slice(1), target];
-    if (!absolute.every((segment, index) => organizerUrlPrefix[index] === segment)) return null;
-    return { segments: absolute.length === organizerUrlPrefix.length ? [] : ["", ...absolute], intercepted: Boolean(intercept) };
+function urlSegments(directories: readonly string[], prefix: readonly string[]): { segments: string[]; intercepted: boolean } | null {
+  const markers = ["(..)(..)", "(.)", "(..)", "(...)"];
+  const index = directories.findIndex((segment) => markers.some((marker) => segment.startsWith(marker)));
+  const marker = index < 0 ? undefined : markers.find((item) => directories[index].startsWith(item));
+  const visible = (segments: readonly string[]) => segments.filter((segment) => !segment.startsWith("@") && !(segment.startsWith("(") && segment.endsWith(")")));
+  let absolute = [...prefix, ...visible(directories)];
+  if (marker) {
+    const before = [...prefix, ...visible(directories.slice(0, index))];
+    const climb = marker === "(..)(..)" ? 2 : marker === "(..)" ? 1 : 0;
+    const target = directories[index].slice(marker.length);
+    if (!target || before.length < climb) throw new Error("invalid organizer interception route");
+    absolute = [...(marker === "(...)" ? [] : before.slice(0, before.length - climb)), ...visible([target, ...directories.slice(index + 1)])];
   }
-  if (intercept) {
-    if (intercept === "(.)") return { segments: [...segments, target], intercepted: true };
-    if (intercept === "(..)") return segments.length < 1 ? null : { segments: [...segments.slice(0, -1), target], intercepted: true };
-    if (intercept === "(..)(..)") return segments.length < 2 ? null : { segments: [...segments.slice(0, -2), target], intercepted: true };
-    const absolute = target.split("/").filter(Boolean);
-    if (!absolute.every((segment, index) => organizerUrlPrefix[index] === segment)) return null;
-    return { segments: absolute.length < organizerUrlPrefix.length
-      ? ["", ...absolute] : absolute.slice(organizerUrlPrefix.length), intercepted: true };
-  }
-  if (
-    directoryName.startsWith("@") ||
-    (directoryName.startsWith("(") && directoryName.endsWith(")"))
-  ) {
-    return { segments: [...segments], intercepted: false };
-  }
-  return { segments: [...segments, directoryName], intercepted: false };
+  if (!prefix.every((segment, index) => absolute[index] === segment)) return null;
+  return { segments: absolute.slice(prefix.length), intercepted: Boolean(marker) };
 }
 export type CoverageValidationOptions = { requiredTopLevelAreas?: readonly string[]; reviewedOpenGapIssues?: ReadonlyMap<number, ReviewedOpenGapIssue>;
   requireAllReviewedGapIssuesUsed?: boolean; enforceReviewedToolCoverage?: boolean; verificationDate?: string };
@@ -246,33 +264,20 @@ export function validateMcpCoverage(
     }
   }
   const sortedManifestKeys = [...manifestKeys].sort();
-  if (JSON.stringify(manifestKeys) !== JSON.stringify(sortedManifestKeys)) {
-    errors.push("manifest route keys must be sorted");
-  }
-  const sortedRouteKeys = [...routeKeys].sort();
+  if (JSON.stringify(manifestKeys) !== JSON.stringify(sortedManifestKeys)) errors.push("manifest route keys must be sorted");
   const routeKeySet = new Set(routeKeys);
-  if (sortedRouteKeys.length === 0)
-    errors.push("route traversal found zero organizer pages");
-  if (new Set(sortedRouteKeys).size !== sortedRouteKeys.length) {
-    errors.push("route traversal returned duplicate organizer routes");
-  }
-  for (const area of options.requiredTopLevelAreas ??
-    REQUIRED_TOP_LEVEL_AREAS) {
-    if (
-      !sortedRouteKeys.some((key) => key === area || key.startsWith(`${area}/`))
-    ) {
-      errors.push(`route traversal missed required top-level area: ${area}`);
-    }
+  if (routeKeys.length === 0) errors.push("route traversal found zero organizer pages");
+  if (routeKeySet.size !== routeKeys.length) errors.push("route traversal returned duplicate organizer routes");
+  for (const area of options.requiredTopLevelAreas ?? REQUIRED_TOP_LEVEL_AREAS) {
+    if (!routeKeys.some((key) => key === area || key.startsWith(`${area}/`))) errors.push(`route traversal missed required top-level area: ${area}`);
   }
   for (const route of routeKeySet) {
-    if (!Object.hasOwn(parsed, route))
-      errors.push(`missing route key: ${route}`);
+    if (!Object.hasOwn(parsed, route)) errors.push(`missing route key: ${route}`);
   }
   for (const route of manifestKeySet) {
     if (!routeKeySet.has(route)) errors.push(`stale route key: ${route}`);
   }
-  const reviewedGapIssues =
-    options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES;
+  const reviewedGapIssues = options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES;
   const gapIssuesByRouteInventory = gapIssuesByRoute(reviewedGapIssues);
   const usedGapIssues = new Set<number>();
   const seenBindings = new Set<string>();
@@ -293,9 +298,7 @@ export function validateMcpCoverage(
     if (metadata.url !== `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}`)
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed metadata`);
     const verifiedTimestamp = parseDate(metadata.verifiedAt);
-    if (verifiedTimestamp === null) {
-      errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`);
-    } else if (verifiedTimestamp > verificationTimestamp) {
+    if (verifiedTimestamp === null) errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`); else if (verifiedTimestamp > verificationTimestamp) {
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has future reviewed verification date`);
     } else if (verificationTimestamp - verifiedTimestamp > MAX_VERIFICATION_AGE_DAYS * 86_400_000) {
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has stale reviewed verification date`);
@@ -315,19 +318,12 @@ export function validateMcpCoverage(
       continue;
     }
     const coverageKeys = lastCoverageKeys.get(route) ?? Object.keys(value);
-    const discriminators = coverageKeys.filter((key) =>
-      ["tools", "exempt", "gap"].includes(key),
-    );
+    const discriminators = coverageKeys.filter((key) => ["tools", "exempt", "gap"].includes(key));
     if (discriminators.length !== 1) {
-      errors.push(
-        `${route}: coverage value must have exactly one of tools, exempt, or gap`,
-      );
+      errors.push(`${route}: coverage value must have exactly one of tools, exempt, or gap`);
       continue;
     }
-    const allowedKeys =
-      discriminators[0] === "tools"
-        ? new Set(["tools", "justification"])
-        : new Set(discriminators);
+    const allowedKeys = new Set(discriminators[0] === "tools" ? ["tools", "justification"] : discriminators);
     if (coverageKeys.some((key) => !allowedKeys.has(key))) {
       errors.push(`${route}: coverage value has an unsupported key`);
       continue;
@@ -346,11 +342,7 @@ export function validateMcpCoverage(
         errors.push(`${route}: tools must be a non-empty array`);
         continue;
       }
-      if (
-        value.tools.some(
-          (name) => typeof name !== "string" || name.length === 0,
-        )
-      ) {
+      if (value.tools.some((name) => typeof name !== "string" || name.length === 0)) {
         errors.push(`${route}: every tool name must be a non-empty string`);
         continue;
       }
@@ -360,20 +352,12 @@ export function validateMcpCoverage(
         value.justification.trim().length < 30 ||
         isPlaceholderExemption(value.justification)
       ) {
-        errors.push(
-          `${route}: tools coverage requires a concrete justification`,
-        );
+        errors.push(`${route}: tools coverage requires a concrete justification`);
       }
-      if (new Set(tools).size !== tools.length) {
-        errors.push(`${route}: tool names must be unique within the route`);
-      }
+      if (new Set(tools).size !== tools.length) errors.push(`${route}: tool names must be unique within the route`);
       for (const tool of tools) {
-        if (!toolRegistry.has(tool)) {
-          errors.push(`${route}: unknown BY_NAME tool: ${tool}`);
-        } else if (isDeniedMcpTool(tool)) {
-          errors.push(
-            `${route}: BY_NAME tool is not exposed by MCP policy: ${tool}`,
-          );
+        if (!toolRegistry.has(tool)) errors.push(`${route}: unknown BY_NAME tool: ${tool}`); else if (isDeniedMcpTool(tool)) {
+          errors.push(`${route}: BY_NAME tool is not exposed by MCP policy: ${tool}`);
         }
       }
       if (options.enforceReviewedToolCoverage !== false) {
@@ -402,9 +386,7 @@ export function validateMcpCoverage(
         for (const issueNumber of issueNumbers as number[]) {
           usedGapIssues.add(issueNumber);
           const metadata = reviewedGapIssues.get(issueNumber);
-          if (!metadata) {
-            errors.push(`${route}: gap issue #${issueNumber} is not in the reviewed open-gap inventory`);
-          } else if (metadata.state !== "OPEN") {
+          if (!metadata) errors.push(`${route}: gap issue #${issueNumber} is not in the reviewed open-gap inventory`); else if (metadata.state !== "OPEN") {
             errors.push(`${route}: gap issue #${issueNumber} is not recorded OPEN in reviewed metadata`);
           } else if (!Array.isArray(metadata.bindings) || !metadata.bindings.some((binding) => binding.route === route)) {
             errors.push(`${route}: gap issue #${issueNumber} is not bound to this route`);
@@ -419,9 +401,7 @@ export function validateMcpCoverage(
       const reason = value.exempt.trim();
       if (reason.length < 15)
         errors.push(`${route}: exempt reason must have at least 15 characters`);
-      if (isPlaceholderExemption(reason)) {
-        errors.push(`${route}: exempt reason must not be a placeholder`);
-      }
+      if (isPlaceholderExemption(reason)) errors.push(`${route}: exempt reason must not be a placeholder`);
       if (options.enforceReviewedToolCoverage !== false) {
         const reviewed = REVIEWED_EXEMPTIONS.get(route);
         if (!reviewed) errors.push(`${route}: exemption is not in the reviewed route inventory`);
@@ -431,11 +411,7 @@ export function validateMcpCoverage(
   }
   if (options.requireAllReviewedGapIssuesUsed ?? true) {
     for (const issueNumber of reviewedGapIssues.keys()) {
-      if (!usedGapIssues.has(issueNumber)) {
-        errors.push(
-          `reviewed open-gap inventory issue #${issueNumber} is unused`,
-        );
-      }
+      if (!usedGapIssues.has(issueNumber)) errors.push(`reviewed open-gap inventory issue #${issueNumber} is unused`);
     }
   }
   return errors;
@@ -445,11 +421,9 @@ export function isInsideOrganizerRoot(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
-export function enumerateOrganizerRoutes(
-  root: string,
-  options: RouteEnumerationOptions = {},
-): string[] {
-  const routes: Array<{ key: string; source: string; intercepted: boolean }> = [];
+export function enumerateOrganizerRoutes(root: string, options: RouteEnumerationOptions = {}): string[] {
+  type Source = { source: string; intercepted: boolean; companion: boolean; handler: boolean };
+  const byKey = new Map<string, Source[]>();
   const realRoot = realpathSync(root); options.onTraversalStart?.();
   const routeFiles = new Set((options.pageExtensions ?? DEFAULT_PAGE_EXTENSIONS)
     .flatMap((extension) => [`page.${extension}`, `route.${extension}`]));
@@ -459,71 +433,39 @@ export function enumerateOrganizerRoutes(
       .join("/")
     : "organizer")).split("/").filter(Boolean);
   const isInsideRoot = (target: string): boolean => isInsideOrganizerRoot(realRoot, target);
-  function visit(
-    directory: string,
-    segments: string[],
-    ancestors: ReadonlySet<string>,
-    intercepted: boolean,
-  ): void {
+  function visit(directory: string, segments: string[], ancestors: ReadonlySet<string>): void {
     const realDirectory = realpathSync(directory);
     if (!isInsideRoot(realDirectory)) return;
     if (ancestors.has(realDirectory)) return;
     const nextAncestors = new Set(ancestors).add(realDirectory);
-    const entries = readdirSync(directory, { withFileTypes: true }).sort(
-      (left, right) => left.name.localeCompare(right.name),
-    );
+    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
-      if (!routeFiles.has(entry.name))
-        continue;
-      const included = (() => {
-        if (entry.isFile()) return true;
-        if (!entry.isSymbolicLink()) return false;
-        try {
-          const entryPath = path.join(directory, entry.name);
-          return (
-            statSync(entryPath).isFile() &&
-            isInsideRoot(realpathSync(entryPath))
-          );
-        } catch {
-          return false;
-        }
-      })();
-      if (included && segments[0] !== "") {
-        routes.push({
-          key: segments.length === 0 ? "." : segments.join("/"),
-          source: path.relative(realRoot, path.join(directory, entry.name)),
-          intercepted,
-        });
-      }
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith("_")) continue;
       const entryPath = path.join(directory, entry.name);
-      let isDirectory = entry.isDirectory();
+      let info: Pick<typeof entry, "isFile" | "isDirectory"> = entry;
       if (entry.isSymbolicLink()) {
         try {
-          isDirectory =
-            statSync(entryPath).isDirectory() &&
-            isInsideRoot(realpathSync(entryPath));
-        } catch {
-          isDirectory = false;
+          if (!isInsideRoot(realpathSync(entryPath))) continue;
+          info = statSync(entryPath);
+        } catch { continue; /* Broken links are not routes. */ }
+      }
+      if (info.isFile() && routeFiles.has(entry.name)) {
+        const route = urlSegments(segments, organizerUrlPrefix);
+        if (route) {
+          const key = route.segments.join("/") || ".", handler = entry.name.startsWith("route.");
+          const sources = byKey.get(key) ?? [];
+          sources.push({ source: path.relative(realRoot, entryPath), intercepted: route.intercepted, handler,
+            companion: !handler && !route.intercepted && segments.some((segment) => segment.startsWith("@")) });
+          byKey.set(key, sources);
         }
       }
-      if (isDirectory) {
-        const next = urlSegments(segments, entry.name, organizerUrlPrefix);
-        if (next !== null) visit(entryPath, next.segments, nextAncestors, intercepted || next.intercepted);
-      }
+      if (info.isDirectory() && !entry.name.startsWith("_")) visit(entryPath, [...segments, entry.name], nextAncestors);
     }
   }
-  visit(root, [], new Set(), false);
-  const byKey = new Map<string, Array<{ source: string; intercepted: boolean }>>();
-  for (const route of routes) {
-    const sources = byKey.get(route.key) ?? [];
-    sources.push(route);
-    byKey.set(route.key, sources);
-  }
+  visit(root, [], new Set());
   for (const [key, sources] of byKey) {
-    if (sources.length > 1 && sources.filter(({ intercepted }) => !intercepted).length !== 1)
+    const canonical = sources.filter(({ intercepted, companion }) => !intercepted && !companion);
+    if (sources.length > 1 && (new Set(sources.map(({ handler }) => handler)).size > 1 || canonical.length > 1 ||
+        (canonical.length === 0 && sources.some(({ companion }) => !companion))))
       throw new Error(`organizer route collision for ${key}: ${sources.map(({ source }) => source).sort().join(", ")}`);
   }
   return [...byKey.keys()].sort();
