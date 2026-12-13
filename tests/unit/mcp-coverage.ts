@@ -503,7 +503,11 @@ export function enumerateOrganizerRoutes(
 ): string[] {
   const routes: Array<{ key: string; source: string }> = [];
   const realRoot = realpathSync(root);
-  const organizerUrlPrefix = options.organizerUrlPrefix ?? "organizer";
+  const organizerUrlPrefix = options.organizerUrlPrefix ?? (options.appRoot
+    ? path.relative(realpathSync(options.appRoot), realRoot).split(path.sep)
+      .filter((segment) => !(segment.startsWith("(") && segment.endsWith(")")))
+      .join("/")
+    : "organizer");
 
   function isInsideRoot(target: string): boolean {
     const relative = path.relative(realRoot, target);
