@@ -438,7 +438,7 @@ client go through Clerk + `mcpAdmin`.
 
 [`docs/mcp-coverage.json`](mcp-coverage.json) is the organizer-route coverage
 manifest. A PR that adds, removes, moves, or renames a directory containing an
-organizer page or route-handler file (`page.*` or `route.js` / `route.ts` under
+organizer page or route-handler file (`page.*` or `route.*` under
 the configured extensions), including a change introduced by merging current
 `main`, must update the final manifest in the same PR. Private
 folders are not routes; route groups and parallel slots do not add URL segments.
@@ -446,8 +446,9 @@ Intercepting folders use their Next.js URL target: `(.)` stays at the current
 route level, `(..)` and `(..)(..)` move up one or two route segments, and
 `(...)` starts at the Next.js app root; targets outside `/organizer` are not
 organizer routes. Each route must match the exact named-tool and operation
-contract in `REVIEWED_TOOL_COVERAGE`, a durable exemption, or one or more
-route-and-operation-bound open gaps. Mere registry membership or prose is
+contract in `REVIEWED_TOOL_COVERAGE`, a durable exemption (including exact
+reviewed rationales for deployment identity and event search), or every
+route-and-operation-bound open gap. Mere registry membership or prose is
 insufficient, and two source paths that resolve to one URL fail as a collision.
 A PR that removes, renames, or deny-lists a referenced tool must update the
 manifest too. `BY_NAME` in
@@ -458,6 +459,11 @@ Gap numbers must also appear in the reviewed open-gap inventory,
 inventory records the exact issue URL, title, `OPEN` state, bounded verification
 date, and route-operation bindings so
 ordinary local gates remain offline while the review evidence stays auditable.
+Snapshots expire after seven days, even without a code change: this is a
+fail-closed evidence-renewal requirement, not a live issue-state check. A
+maintainer must reconcile repository-owned reviewed evidence before renewing
+the snapshot; advancing its date alone is not verification. The 2026-12-13
+snapshot therefore fails from 2026-12-21 until reviewed evidence is renewed.
 Closed, malformed, unlisted, and unused inventory entries fail the guard. When
 a top-level organizer area is legitimately renamed or removed, contributors
 must update both `docs/mcp-coverage.json` and

@@ -5,7 +5,6 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
-
 export const REQUIRED_TOP_LEVEL_AREAS = [
   "admin",
   "compliance",
@@ -17,9 +16,7 @@ export const REQUIRED_TOP_LEVEL_AREAS = [
   "support",
   "venues",
 ] as const;
-
 type GapBinding = { route: string; operations: readonly string[] };
-
 type ReviewedOpenGapIssue = {
   state: "OPEN" | "CLOSED";
   title: string;
@@ -27,10 +24,8 @@ type ReviewedOpenGapIssue = {
   verifiedAt: string;
   bindings: readonly GapBinding[];
 };
-
 type GapContract = { title: string; bindings: readonly GapBinding[] };
 const binding = (route: string, ...operations: string[]): readonly GapBinding[] => [{ route, operations }];
-
 export const REVIEWED_GAP_CONTRACTS: ReadonlyMap<number, GapContract> = new Map([
   [139, { title: "MCP: add a read-only list_admins tool (install-wide roles, event members and API-key principals in one view)", bindings: binding("admin/users", "list privileged principals") }],
   [152, { title: "MCP: read and manage ticket types and discount codes", bindings: [...binding("events/[slug]/discount-codes", "manage discount codes"), ...binding("events/[slug]/tickets", "manage ticket types")] }],
@@ -44,7 +39,7 @@ export const REVIEWED_GAP_CONTRACTS: ReadonlyMap<number, GapContract> = new Map(
   [162, { title: "MCP: sponsorship tier, sponsor attachment and benefit-status writes with a dedicated pricing scope", bindings: binding("events/[slug]/sponsorship", "write tiers, sponsor attachments, and benefit status") }],
   [163, { title: "MCP: booth assignment and sponsor comp-ticket issuance", bindings: binding("events/[slug]/sponsorship", "assign booths and issue comp tickets") }],
   [167, { title: "MCP: draft and preview broadcasts, and schedule them once scheduled sending exists (no immediate send)", bindings: binding("events/[slug]/messaging", "draft, preview, and schedule broadcasts") }],
-  [168, { title: "MCP: support desk tools beyond listing cases (read thread, assign, status, note, draft reply, route)", bindings: [...binding("events/[slug]/support/cases/[caseId]", "manage support case"), ...binding("events/[slug]/support/settings", "manage support routing")] }],
+  [168, { title: "MCP: support desk tools beyond listing cases (read thread, assign, status, note, draft reply, route)", bindings: [...binding("events/[slug]/support", "seed default support queues", "create saved support views", "delete saved support views"), ...binding("events/[slug]/support/cases/[caseId]", "manage support case"), ...binding("events/[slug]/support/settings", "manage support routing")] }],
   [171, { title: "MCP: tools for volunteers, vendors, offsite events, community and media partners, media resources and virtual sessions", bindings: ["community-partners", "media", "media-partners", "offsite-events", "vendors", "virtual", "volunteers"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage ${area}`] })) }],
   [175, { title: "MCP: read-only reports, revenue, traffic, activity and CE-readiness tools", bindings: [...["activity", "analytics", "ce-readiness", "reports", "revenue", "traffic"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`read ${area}`] })), ...binding("events/[slug]/reports/export", "export reports")] }],
   [178, { title: "MCP: reviews, testimonials, pull-quotes and session feedback moderation", bindings: [...["moderation", "pull-quotes", "reviews"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage ${area}`] })), ...binding("reviews", "manage site reviews")] }],
@@ -71,7 +66,6 @@ export const REVIEWED_GAP_CONTRACTS: ReadonlyMap<number, GapContract> = new Map(
   [754, { title: "MCP coverage gap: remaining CRM workspace and sponsorship-deal operations", bindings: ["crm", "crm/people/[kind]/[id]", "crm/pipeline", "crm/pipeline/deals/[eventSponsorId]"].map((area) => ({ route: `events/[slug]/${area}`, operations: ["complete residual CRM route operations"] })) }],
   [755, { title: "MCP coverage gap: venue deletion, layouts, and booth catalog", bindings: binding("venues", "manage venue deletions, layouts, and booth catalog") }],
 ]);
-
 export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue> = new Map(
   [...REVIEWED_GAP_CONTRACTS].map(([number, contract]) => [number, {
     ...contract, state: "OPEN" as const,
@@ -79,22 +73,22 @@ export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue>
     verifiedAt: "2026-12-13",
   }]),
 );
-
 type ToolCoverage = { tools: readonly string[]; operations: readonly string[] };
 const toolCoverage = (tools: string[], ...operations: string[]): ToolCoverage => ({ tools, operations });
 export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = new Map([
   [".", toolCoverage(["list_all_events"], "list available events")],
   ["admin/announcement", toolCoverage(["get_site_announcement", "update_site_announcement"], "read and update site announcement")],
-  ["admin/system", toolCoverage(["whoami", "get_design_contract", "install_status"], "read principal and installation diagnostics")],
   ["admin/updates", toolCoverage(["install_status", "promote_install"], "read and promote installation")],
   ["events", toolCoverage(["list_all_events", "create_event"], "list and create events")],
   ["events/[slug]", toolCoverage(["get_event_info"], "read event overview")],
-  ["events/[slug]/support", toolCoverage(["crm_list_support_cases"], "list event support cases")],
   ["events/new", toolCoverage(["create_event"], "create event")],
   ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "manage legal documents")],
   ["organization/homepage", toolCoverage(["update_organization_homepage", "add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "manage organization homepage")],
 ]);
-
+const REVIEWED_EXEMPTIONS = new Map([
+  ["admin/system", "Reads this deployment's version, commit SHA, environment, and git ref for direct human troubleshooting; deployment identity inspection remains a site-admin diagnostic workflow."],
+  ["events/[slug]/search", "Searches this event's sessions, registrations, sponsors, CFP submissions, expenses, and vendors, including registration data; this cross-record navigation read remains human-only so an organizer reviews potentially personal results in the authenticated event UI."],
+]);
 const EXEMPTION_PLACEHOLDERS = new Set([
   "n/a",
   "na",
@@ -110,18 +104,18 @@ const EXEMPTION_PLACEHOLDERS = new Set([
   "not exposed yet",
 ]);
 
-const ORGANIZER_PAGE_FILES = new Set([
-  "page.js",
-  "page.jsx",
-  "page.ts",
-  "page.tsx",
-]);
+const ORGANIZER_ROUTE_FILES = new Set(
+  ["js", "jsx", "ts", "tsx"].flatMap((extension) => [
+    `page.${extension}`, `route.${extension}`,
+  ]),
+);
 
 function isPlaceholderExemption(reason: string): boolean {
   const normalized = reason
     .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ")
+.toLowerCase()
+.replace(/^(n[\W_]*a|t[\W_]*b[\W_]*d|t[\W_]*o[\W_]*d[\W_]*o)\b/, (token) => token.replace(/[\W_]/g, ""))
+.replace(/\s+/g, " ")
     .replace(/[.!?;:,]+$/g, "");
   if (EXEMPTION_PLACEHOLDERS.has(normalized)) return true;
 
@@ -456,6 +450,10 @@ export function validateMcpCoverage(
       ) {
         errors.push(`${route}: gap must be a positive integer issue number`);
       } else {
+        for (const [issueNumber, contract] of REVIEWED_GAP_CONTRACTS) {
+          if (contract.bindings.some((binding) => binding.route === route) && !issueNumbers.includes(issueNumber))
+            errors.push(`${route}: missing reviewed gap issue #${issueNumber}`);
+        }
         for (const issueNumber of issueNumbers as number[]) {
           usedGapIssues.add(issueNumber);
           const metadata = reviewedGapIssues.get(issueNumber);
@@ -479,6 +477,8 @@ export function validateMcpCoverage(
       if (isPlaceholderExemption(reason)) {
         errors.push(`${route}: exempt reason must not be a placeholder`);
       }
+      if (REVIEWED_EXEMPTIONS.has(route) && reason !== REVIEWED_EXEMPTIONS.get(route))
+        errors.push(`${route}: exemption does not match reviewed operation rationale`);
     }
   }
 
@@ -497,6 +497,11 @@ export function validateMcpCoverage(
 
 type RouteEnumerationOptions = { appRoot?: string; organizerUrlPrefix?: string };
 
+export function isInsideOrganizerRoot(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 export function enumerateOrganizerRoutes(
   root: string,
   options: RouteEnumerationOptions = {},
@@ -509,13 +514,7 @@ export function enumerateOrganizerRoutes(
       .join("/")
     : "organizer");
 
-  function isInsideRoot(target: string): boolean {
-    const relative = path.relative(realRoot, target);
-    return (
-      relative === "" ||
-      (!relative.startsWith("..") && !path.isAbsolute(relative))
-    );
-  }
+  const isInsideRoot = (target: string): boolean => isInsideOrganizerRoot(realRoot, target);
 
   function visit(
     directory: string,
@@ -531,7 +530,7 @@ export function enumerateOrganizerRoutes(
     );
 
     for (const entry of entries) {
-      if (!ORGANIZER_PAGE_FILES.has(entry.name) && !["route.js", "route.ts"].includes(entry.name))
+      if (!ORGANIZER_ROUTE_FILES.has(entry.name))
         continue;
       const included = (() => {
         if (entry.isFile()) return true;
