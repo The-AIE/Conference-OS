@@ -11,7 +11,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
 import configuredPageExtensions from "../../src/lib/page-extensions.json";
-import { enumerateOrganizerRoutes, isInsideOrganizerRoot, REQUIRED_TOP_LEVEL_AREAS,
+import { compareMcpCoverageRouteKeys, enumerateOrganizerRoutes, isInsideOrganizerRoot, REQUIRED_TOP_LEVEL_AREAS,
   REVIEWED_GAP_EVIDENCE, REVIEWED_OPEN_GAP_ISSUES, REVIEWED_TOOL_COVERAGE, validateMcpCoverage,
   renderReviewedMcpCoverageManifest } from "./mcp-coverage";
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -421,14 +421,33 @@ describe("MCP organizer-route coverage", () => {
     );
   });
   it("uses code-unit ordering for digits, punctuation, brackets, and case", () => {
-    const keys = ["a", "[", "9", "A", "_", "-", "0", "]"];
-    const ordered = [...keys].sort();
+    const keys = ["events/admin", "events/[slug]", "events/2026-recap", "events/Zebra"];
+    expect(compareMcpCoverageRouteKeys).toBeTypeOf("function");
+    const ordered = [...keys].sort(compareMcpCoverageRouteKeys);
+    expect(ordered).toEqual([
+      "events/2026-recap",
+      "events/Zebra",
+      "events/[slug]",
+      "events/admin",
+    ]);
     const raw = `{${ordered.map((key) => `${JSON.stringify(key)}:${JSON.stringify({
       exempt: `Concrete human-only operation for route ${key} remains in the authenticated UI.`,
     })}`).join(",")}}`;
     expect(validateMcpCoverage(raw, ordered, BY_NAME, noRequiredAreas)).toEqual([]);
-    expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8"))
-      .not.toContain("localeCompare");
+    for (let index = 0; index < ordered.length - 1; index += 1) {
+      const mutated = [...ordered];
+      [mutated[index], mutated[index + 1]] = [mutated[index + 1], mutated[index]];
+      const unsortedRaw = `{${mutated.map((key) => `${JSON.stringify(key)}:${JSON.stringify({
+        exempt: `Concrete human-only operation for route ${key} remains in the authenticated UI.`,
+      })}`).join(",")}}`;
+      expect(validateMcpCoverage(unsortedRaw, ordered, BY_NAME, noRequiredAreas)).toContain(
+        "manifest route keys must be sorted",
+      );
+    }
+    const source = readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8");
+    expect(source).not.toContain("localeCompare");
+    expect(source).toContain(".sort(([left], [right]) => compareMcpCoverageRouteKeys(left, right))");
+    expect(source).toContain("const sortedManifestKeys = [...manifestKeys].sort(compareMcpCoverageRouteKeys);");
   });
   it.each([
     ['{"admin":{"tools":["get_event_info"],"tools":["bogus"]}}', "tools"],

@@ -101,7 +101,7 @@ export const REVIEWED_GAP_EVIDENCE: ReadonlyMap<number, ReviewedGapEvidence> = n
 export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = REVIEWED_COVERAGE_SOURCE.tools;
 const REVIEWED_EXEMPTIONS: ReadonlyMap<string, string> = REVIEWED_COVERAGE_SOURCE.exemptions;
 type CoverageEntry = { gap: number | number[] } | { tools: readonly string[]; justification: string } | { exempt: string };
-const compareCodeUnits = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0;
+export const compareMcpCoverageRouteKeys = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0;
 export function renderReviewedMcpCoverageManifest(): string {
   const entries = new Map<string, CoverageEntry>(), gaps = gapIssuesByRoute(REVIEWED_OPEN_GAP_ISSUES);
   for (const [route, numbers] of gaps) entries.set(route, { gap: numbers.length === 1 ? numbers[0] : numbers });
@@ -113,7 +113,7 @@ export function renderReviewedMcpCoverageManifest(): string {
     if (entries.has(route)) throw new Error(`reviewed coverage route has conflicting sources: ${route}`);
     entries.set(route, { exempt });
   }
-  return `${JSON.stringify(Object.fromEntries([...entries].sort(([left], [right]) => compareCodeUnits(left, right))))}\n`;
+  return `${JSON.stringify(Object.fromEntries([...entries].sort(([left], [right]) => compareMcpCoverageRouteKeys(left, right))))}\n`;
 }
 function isPlaceholderExemption(reason: string): boolean {
   const normalized = reason.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -222,7 +222,7 @@ export function validateMcpCoverage(
       errors.push(`${label}: duplicate coverage key: ${key}`);
     }
   }
-  const sortedManifestKeys = [...manifestKeys].sort();
+  const sortedManifestKeys = [...manifestKeys].sort(compareMcpCoverageRouteKeys);
   if (JSON.stringify(manifestKeys) !== JSON.stringify(sortedManifestKeys)) errors.push("manifest route keys must be sorted");
   const routeKeySet = new Set(routeKeys);
   if (routeKeys.length === 0) errors.push("route traversal found zero organizer pages");
@@ -246,7 +246,7 @@ export function validateMcpCoverage(
   const reviewedGapEvidence: ReadonlyMap<number, unknown> = options.reviewedGapEvidence ?? REVIEWED_GAP_EVIDENCE;
   const validGapEvidence = new Map<number, ReviewedGapEvidence>();
   for (const [issueNumber, evidence] of reviewedGapEvidence) {
-    if (!isRecord(evidence) || Object.keys(evidence).sort(compareCodeUnits).join(",") !== "state,url,verifiedAt") {
+    if (!isRecord(evidence) || Object.keys(evidence).sort(compareMcpCoverageRouteKeys).join(",") !== "state,url,verifiedAt") {
       errors.push(`reviewed open-gap evidence issue #${issueNumber} must have exactly state, url, and verifiedAt`);
       continue;
     }
@@ -430,7 +430,7 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
     if (!isInsideRoot(realDirectory)) return;
     if (ancestors.has(realDirectory)) return;
     const nextAncestors = new Set(ancestors).add(realDirectory);
-    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) => compareCodeUnits(left.name, right.name));
+    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) => compareMcpCoverageRouteKeys(left.name, right.name));
     for (const entry of entries) {
       const entryPath = path.join(directory, entry.name);
       let info: Pick<typeof entry, "isFile" | "isDirectory"> = entry;
