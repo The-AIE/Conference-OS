@@ -360,10 +360,10 @@ describe("MCP organizer-route coverage", () => {
         "These tools report the authenticated principal, design contract, and installation status shown by this diagnostic route.",
     },
     {
-      route: "events/[slug]/schedule",
-      tools: ["list_sessions", "create_session", "update_session", "list_tracks"],
+      route: "legal",
+      tools: ["list_legal_documents", "upsert_legal_document"],
       justification:
-        "These event-scoped read and write tools cover the route's session schedule and track operations.",
+        "These system-scoped read and write tools cover the route's legal-document operations.",
     },
   ])("accepts reviewed mixed-capability coverage for $route", ({ route, tools, justification }) => {
     const raw = JSON.stringify({ [route]: { tools, justification } });

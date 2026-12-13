@@ -50,7 +50,7 @@ export const REVIEWED_GAP_CONTRACTS: ReadonlyMap<number, GapContract> = new Map(
   [178, { title: "MCP: reviews, testimonials, pull-quotes and session feedback moderation", bindings: [...["moderation", "pull-quotes", "reviews"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage ${area}`] })), ...binding("reviews", "manage site reviews")] }],
   [182, { title: "MCP: projects, tasks and event-plan tools", bindings: [...binding("events/[slug]/projects", "manage projects, tasks, milestones, and event plan"), ...binding("events/[slug]/projects/[projectId]", "manage project detail, tasks, and milestones"), ...binding("events/[slug]/projects/team", "manage project team")] }],
   [186, { title: "MCP: integration status, event navigation and webhook subscriptions (tracking; no secrets over MCP)", bindings: ["esp", "integrations", "navigation"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage event ${area}`] })) }],
-  [208, { title: "CRM MCP: write tools for create, update, link, import and archive, plus list reads", bindings: [...binding("events/[slug]/crm/import", "import CRM records"), ...binding("events/[slug]/crm/orgs", "list CRM organizations and deals")] }],
+  [208, { title: "CRM MCP: write tools for create, update, link, import and archive, plus list reads", bindings: [...binding("events/[slug]/crm", "list and manage CRM people"), ...binding("events/[slug]/crm/import", "import CRM records"), ...binding("events/[slug]/crm/orgs", "list CRM organizations and deals"), ...binding("events/[slug]/crm/people/[kind]/[id]", "manage CRM subject detail"), ...binding("events/[slug]/crm/pipeline", "manage sponsorship pipeline"), ...binding("events/[slug]/crm/pipeline/deals/[eventSponsorId]", "manage sponsorship deal detail")] }],
   [736, { title: "MCP coverage gap: admin/badges catalog operations", bindings: binding("admin/badges", "manage badge catalog") }],
   [738, { title: "MCP coverage gap: paid promotions operations", bindings: binding("events/[slug]/promotions", "manage paid promotions") }],
   [739, { title: "MCP coverage gap: organization homepage campaign phases", bindings: binding("organization/homepage/campaign", "manage campaign phases") }],
@@ -64,6 +64,12 @@ export const REVIEWED_GAP_CONTRACTS: ReadonlyMap<number, GapContract> = new Map(
   [747, { title: "MCP coverage gap: site-wide sponsor support inbox", bindings: binding("support/sponsors", "read cross-event sponsor support and assign unrouted mail") }],
   [748, { title: "MCP coverage gap: remaining sponsorship manager operations", bindings: binding("events/[slug]/sponsorship", "manage benefits, add-ons, booth catalog, sponsor details, inventory, revocation, and invitations") }],
   [749, { title: "MCP coverage gap: remaining project and plan-of-record operations", bindings: [...binding("events/[slug]/projects", "manage playbook templates and plan-of-record data"), ...binding("events/[slug]/projects/[projectId]", "manage project ordering, team, attachments, reanchoring, and plan history")] }],
+  [750, { title: "MCP coverage gap: remaining karma catalog operations", bindings: binding("admin/karma", "delete and seed karma activities") }],
+  [751, { title: "MCP coverage gap: complete CFP management and review operations", bindings: [...binding("events/[slug]/cfp", "manage CFP lifecycle, reviewers, communication, and export"), ...binding("events/[slug]/cfp/review", "score and annotate CFP reviews")] }],
+  [752, { title: "MCP coverage gap: complete expense board lifecycle", bindings: binding("events/[slug]/expenses", "manage complete expense category and item lifecycle") }],
+  [753, { title: "MCP coverage gap: complete schedule management operations", bindings: binding("events/[slug]/schedule", "manage complete schedule, material, publication, and signup lifecycle") }],
+  [754, { title: "MCP coverage gap: remaining CRM workspace and sponsorship-deal operations", bindings: ["crm", "crm/people/[kind]/[id]", "crm/pipeline", "crm/pipeline/deals/[eventSponsorId]"].map((area) => ({ route: `events/[slug]/${area}`, operations: ["complete residual CRM route operations"] })) }],
+  [755, { title: "MCP coverage gap: venue deletion, layouts, and booth catalog", bindings: binding("venues", "manage venue deletions, layouts, and booth catalog") }],
 ]);
 
 export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue> = new Map(
@@ -79,24 +85,14 @@ const toolCoverage = (tools: string[], ...operations: string[]): ToolCoverage =>
 export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = new Map([
   [".", toolCoverage(["list_all_events"], "list available events")],
   ["admin/announcement", toolCoverage(["get_site_announcement", "update_site_announcement"], "read and update site announcement")],
-  ["admin/karma", toolCoverage(["list_karma_activity", "create_karma_activity", "update_karma_activity"], "manage karma activities")],
   ["admin/system", toolCoverage(["whoami", "get_design_contract", "install_status"], "read principal and installation diagnostics")],
   ["admin/updates", toolCoverage(["install_status", "promote_install"], "read and promote installation")],
   ["events", toolCoverage(["list_all_events", "create_event"], "list and create events")],
   ["events/[slug]", toolCoverage(["get_event_info"], "read event overview")],
-  ["events/[slug]/cfp", toolCoverage(["list_cfp_submissions", "set_cfp_status", "create_speaker"], "list and decide CFP submissions")],
-  ["events/[slug]/cfp/review", toolCoverage(["list_cfp_submissions", "set_cfp_status"], "review CFP submissions")],
-  ["events/[slug]/crm", toolCoverage(["crm_search_contacts", "crm_get_subject", "crm_add_note", "crm_add_tag", "crm_create_task"], "manage CRM people workspace")],
-  ["events/[slug]/crm/people/[kind]/[id]", toolCoverage(["crm_get_subject", "crm_get_contact_history", "crm_add_note", "crm_add_tag", "crm_create_task"], "read and annotate CRM person")],
-  ["events/[slug]/crm/pipeline", toolCoverage(["crm_list_pipeline", "crm_set_pipeline_stage"], "read and update pipeline")],
-  ["events/[slug]/crm/pipeline/deals/[eventSponsorId]", toolCoverage(["crm_list_pipeline", "crm_set_pipeline_stage", "list_sponsors"], "read and update sponsor deal")],
-  ["events/[slug]/expenses", toolCoverage(["list_expense_categories", "list_expense_items", "create_expense_category", "create_expense_item", "update_expense_item", "import_expenses"], "manage expenses")],
-  ["events/[slug]/schedule", toolCoverage(["list_sessions", "create_session", "update_session", "list_tracks", "create_track", "update_track", "list_rooms"], "manage schedule and tracks")],
   ["events/[slug]/support", toolCoverage(["crm_list_support_cases"], "list event support cases")],
   ["events/new", toolCoverage(["create_event"], "create event")],
   ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "manage legal documents")],
   ["organization/homepage", toolCoverage(["update_organization_homepage", "add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "manage organization homepage")],
-  ["venues", toolCoverage(["list_venues", "get_venue_info", "create_venue", "update_venue", "list_rooms", "create_room", "update_room"], "manage venues and rooms")],
 ]);
 
 const EXEMPTION_PLACEHOLDERS = new Set([
