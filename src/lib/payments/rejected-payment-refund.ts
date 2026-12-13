@@ -172,12 +172,6 @@ export async function refundCapturedPayment(
     return 'succeeded';
   }
   const rowScope = `${subject.kind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subject.id}`;
-  // An earlier invoice delivery may have lost its response under the old key.
-  // Only that exact capture may retry it; another capture keeps its own key.
-  if (legacyIdempotencyScope && await prisma.pendingRefund.findFirst({
-    where: { stripeRefundId: `uncreated:${legacyIdempotencyScope}`, paymentIntentId: paymentIntent,
-      subjectKind: subject.kind, subjectId: subject.id }, select: { id: true },
-  })) idempotencyScope = legacyIdempotencyScope;
   const activityKey = rejectedActivityKey(
     `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${subject.kind === 'GROUP_ORDER' ? 'group:' : ''}${subject.id}`,
     idempotencyScope === rowScope,
@@ -187,23 +181,27 @@ export async function refundCapturedPayment(
     where: { id: activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey) }, select: { payload: true },
   });
   const payload = prior?.payload;
+  const captureScope = idempotencyScope;
   // Serialize only local reconciliation, never the provider call. A successful
   // response dominates an overlapping transport failure, even on the first delivery.
   const reconcileOutcome = (outcome: RefundOutcome, refund?: Stripe.Refund, attempt = 0): Promise<RefundOutcome> => runInventoryTransactionWithClient(prisma, async tx => {
     const id = activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey);
-    const marker = `uncreated:${idempotencyScope}`;
+    const marker = `uncreated:${captureScope}`;
     const current = await tx.domainEvent.findUnique({ where: { id }, select: { payload: true } });
-    const known = await tx.pendingRefund.findFirst({ where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, NOT: { stripeRefundId: marker } } });
+    const known = await tx.pendingRefund.findFirst({ where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, NOT: { stripeRefundId: { startsWith: 'uncreated:' } } } });
     const currentPayload = current?.payload;
     if ((currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) && currentPayload.refundStatus === 'succeeded') || known?.status === 'SUCCEEDED') outcome = 'succeeded';
     else if (known && (!refund || (known.status === 'FAILED' && outcome !== 'succeeded'))) outcome = known.status === 'PENDING' ? 'pending' : 'failed';
-    const failedAttempt = await tx.pendingRefund.findUnique({ where: { stripeRefundId: marker } });
+    const legacyMarker = legacyIdempotencyScope ? { stripeRefundId: `uncreated:${legacyIdempotencyScope}`, subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent } : null;
+    const failedAttempt = await tx.pendingRefund.findUnique({ where: { stripeRefundId: marker } })
+      ?? (legacyMarker ? await tx.pendingRefund.findFirst({ where: legacyMarker }) : null);
     if (refund && failedAttempt && !known) await tx.pendingRefund.upsert({
       where: { stripeRefundId: refund.id }, update: {},
       create: { stripeRefundId: refund.id, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId, status: outcome === 'succeeded' ? 'SUCCEEDED' : outcome === 'pending' ? 'PENDING' : 'FAILED', lastError: refund.failure_reason ?? null, resolvedAt: outcome === 'succeeded' ? new Date() : null },
     });
     if (refund || known || outcome === 'succeeded') {
       await tx.pendingRefund.deleteMany({ where: { stripeRefundId: marker } });
+      if (legacyMarker) await tx.pendingRefund.deleteMany({ where: legacyMarker });
       if (outcome === 'succeeded' && refund) await tx.pendingRefund.updateMany({ where: { stripeRefundId: refund.id }, data: { status: 'SUCCEEDED', lastError: null, resolvedAt: new Date() } });
     } else await tx.pendingRefund.upsert({
       where: { stripeRefundId: marker }, update: {},
@@ -218,7 +216,9 @@ export async function refundCapturedPayment(
         ...(subject.kind === 'REGISTRATION' ? { registrationId: subject.id, paidAmountCents: session.amount_total } : { groupOrderId: subject.id }),
         subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
         stripePaymentId: paymentIntent, sessionId: session.id,
+        refundIdempotencyScope: idempotencyScope,
         ...(currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) ? currentPayload : {}),
+        ...(refund ? { stripeRefundId: refund.id } : {}),
         code: outcome === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
         refundStatus: outcome, summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', outcome),
       },
@@ -243,13 +243,29 @@ export async function refundCapturedPayment(
     if (tracked) return reconcileOutcome(await closeOutIfAlreadyResolved({ id: tracked.stripeRefundId })
       ?? (tracked.status === 'PENDING' ? 'pending' : 'failed'));
   }
+  const retryLegacy = payload && typeof payload === 'object' && !Array.isArray(payload) && payload.refundIdempotencyScope === legacyIdempotencyScope;
+  if (legacyIdempotencyScope && (retryLegacy || !await prisma.pendingRefund.findFirst({
+    where: { stripeRefundId: `uncreated:${captureScope}`, paymentIntentId: paymentIntent,
+      subjectKind: subject.kind, subjectId: subject.id }, select: { id: true },
+  }))) idempotencyScope = legacyIdempotencyScope;
   let refundReturned = false;
   try {
-    const refund = await stripe.refunds.create(
-      { payment_intent: paymentIntent },
-      { idempotencyKey: `conference-os-refund-${idempotencyScope}` }
-    );
+    let refund: Stripe.Refund;
+    try {
+      refund = await stripe.refunds.create({ payment_intent: paymentIntent },
+        { idempotencyKey: `conference-os-refund-${idempotencyScope}` });
+    } catch (error) {
+      // Only Stripe's parameter-mismatch response proves the legacy key belongs
+      // to another capture. Transport failures must keep the original key.
+      if (idempotencyScope !== legacyIdempotencyScope || captureScope === legacyIdempotencyScope ||
+        typeof error !== 'object' || error === null || !('type' in error) || error.type !== 'StripeIdempotencyError') throw error;
+      idempotencyScope = captureScope;
+      refund = await stripe.refunds.create({ payment_intent: paymentIntent },
+        { idempotencyKey: `conference-os-refund-${idempotencyScope}` });
+    }
     refundReturned = true;
+    const returnedPayment = typeof refund.payment_intent === 'string' ? refund.payment_intent : refund.payment_intent?.id;
+    if ((legacyIdempotencyScope || returnedPayment) && returnedPayment !== paymentIntent) throw new Error('Refund payment evidence requires reconciliation');
     // Stripe Refund.status: succeeded | pending | requires_action | failed |
     // canceled. Only failed/canceled means the money did NOT start coming back.
     if (refund.status === 'failed' || refund.status === 'canceled') {
@@ -297,6 +313,9 @@ export async function refundCapturedPayment(
     // A persistence failure after a provider response must retry; it must not
     // be recorded as a failed refund creation or overwrite the known outcome.
     if (refundReturned) throw err;
+    if (typeof err === 'object' && err !== null && 'type' in err && err.type === 'StripeIdempotencyError') {
+      throw new Error('Refund idempotency evidence requires reconciliation');
+    }
     log.error('Failed to create refund for a captured payment', err, {
       code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
       sessionId: session.id,

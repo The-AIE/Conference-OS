@@ -70,7 +70,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
         return item;
       })) },
       paymentIntents: { retrieve: vi.fn(() => network(() => intent)) },
-      refunds: { create: refund }, webhooks: { constructEvent: (body: string) => JSON.parse(body) } };
+      refunds: { create: async (params: { payment_intent: string }, options: { idempotencyKey: string }) => ({ payment_intent: params.payment_intent, ...await (refund as ProviderMock)(params, options) as object }) }, webhooks: { constructEvent: (body: string) => JSON.parse(body) } };
   });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
   async function fixture(seatCount = 2) {
@@ -153,14 +153,40 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { discountCodeId: discount.id } });
     expect(await f.send()).toHaveProperty('data'); vi.setSystemTime(due);
     if (mode !== 'concurrent buyer') await f.db.registration.update({ where: { id: f.order.registrations[0].id }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
-    const buy = () => createRegistrationWithInventoryClient(f.db, { data: { eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id,
+    const settlementRead = signal(), buyerRead = signal(), release = signal(); let reads = 0;
+    const buyerClient = getDb().newClient();
+    const competing = buyerClient.$extends({ query: { registration: { count: async ({ args, query }) => {
+      const count = await query(args);
+      if (args.where?.discountCodeId === discount.id) buyerRead.open();
+      return count;
+    } } } }) as unknown as PrismaClient;
+    if (mode === 'concurrent buyer') seam.db = f.db.$extends({ query: { registration: { count: async ({ args, query }) => {
+      const count = await query(args);
+      if (args.where?.discountCodeId === discount.id && ++reads === 1) { settlementRead.open(); await release.wait; }
+      return count;
+    } } } }) as unknown as PrismaClient;
+    const buy = () => createRegistrationWithInventoryClient(competing, { data: { eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id,
       discountCodeId: discount.id, firstName: 'External', lastName: 'Buyer', email: 'external@example.com', status: 'CONFIRMED' } });
     if (mode === 'external use') await buy(); invoice.status = 'paid';
-    const results = await Promise.allSettled([f.deliver('invoice.paid'), ...(mode === 'concurrent buyer' ? [buy()] : [])]);
+    const settlement = f.deliver('invoice.paid');
+    const results: PromiseSettledResult<unknown>[] = [];
+    try {
+      if (mode === 'concurrent buyer') {
+        await settlementRead.wait;
+        const buying = Promise.allSettled([buy()]);
+        await buyerRead.wait;
+        // Commit the competing use while settlement still holds its stale read.
+        // Serializable retry must then re-read the cap and refund the loser.
+        results[1] = (await buying)[0]; release.open();
+      }
+      results[0] = (await Promise.allSettled([settlement]))[0];
+    } finally { release.open(); await buyerClient.$disconnect(); }
+    if (mode === 'concurrent buyer') { expect(reads).toBeGreaterThan(1); expect(results[1].status).toBe('fulfilled'); }
+
     expect(results[0]).toMatchObject({ status: 'fulfilled', value: { status: 200 } });
     const settled = await f.snapshot(), rejected = settled.invoice?.status === 'VOID';
     expect(settled.invoice?.status).toBe(mode === 'external use' ? 'VOID' : mode === 'active sibling' ? 'PAID' : rejected ? 'VOID' : 'PAID');
-    if (mode === 'concurrent buyer') expect(results[1].status).toBe(rejected ? 'fulfilled' : 'rejected');
+    if (mode === 'concurrent buyer') { expect(results[1].status).toBe(rejected ? 'fulfilled' : 'rejected'); expect(rejected).toBe(true); }
     expect(await f.db.registration.count({ where: { discountCodeId: discount.id, ...occupyingInventoryWhere({}, due) } })).toBe(rejected ? 1 : 2);
     expect(settled.seats.map(row => row.status)).toEqual(Array(2).fill(rejected ? 'CANCELLED' : 'CONFIRMED'));
     expect(refund).toHaveBeenCalledTimes(Number(rejected));
@@ -193,7 +219,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     refund.mockImplementation(async (...args: unknown[]) => network(() => {
       const paymentId = (args[0] as { payment_intent: string }).payment_intent, key = (args[1] as { idempotencyKey: string }).idempotencyKey;
       let effect = effects.get(key);
-      if (effect && effect.paymentId !== paymentId) throw new Error('Synthetic idempotency body mismatch');
+      if (effect && effect.paymentId !== paymentId) throw Object.assign(new Error('Synthetic idempotency body mismatch'), { type: 'StripeIdempotencyError' });
       if (!effect) { effect = { paymentId, id: `re_${f.order.id}_${paymentId}`, status: paymentId === 'pi_second' && mode === 'pending' ? 'pending' : 'succeeded' }; effects.set(key, effect); }
       if (paymentId === 'pi_second' && loseResponse) { loseResponse = false; throw new Error('Synthetic lost refund response'); }
       return effect;
@@ -214,7 +240,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect((await f.deliver('invoice.paid')).status).toBe(200);
     const calls = refund.mock.calls.length, settled = await f.snapshot();
     expect(settled.audit.filter(row => row.action === 'invoice.payment_rejected').map(row => row.diff)).toEqual([{ refundStatus: 'succeeded' }, { refundStatus: 'succeeded' }]);
-    expect([...effects.keys()].sort()).toEqual([firstPayment, intent.id].map(id => `conference-os-refund-ticket-invoice-${invoice.id}-${id}`).sort());
+    expect([...effects.keys()].sort()).toEqual([`conference-os-refund-ticket-invoice-${invoice.id}`, `conference-os-refund-ticket-invoice-${invoice.id}-${intent.id}`].sort());
     const activities = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
     expect(activities).toHaveLength(2);
     for (const id of [firstPayment, intent.id]) {
@@ -248,6 +274,71 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(await f.db.domainEvent.findFirst({ where: { eventId: f.event.id, payload: { path: ['stripePaymentId'], equals: intent.id } } })).toMatchObject({ payload: expect.objectContaining({ stripePaymentId: intent.id, refundStatus: 'succeeded' }) });
     expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id, status: { not: 'SUCCEEDED' } } })).toBe(0);
     expect((await f.deliver('invoice.paid')).status).toBe(200); expect(refund).toHaveBeenCalledTimes(calls); expect(await f.snapshot()).toEqual(state);
+  });
+  it.each(['normal', 'overpaid'] as const)('round 5 every capture has a durable outcome for %s multiple payments', async mode => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid';
+    invoice.payments.data.push({ ...invoice.payments.data[0], payment: { type: 'payment_intent', payment_intent: 'pi_second' } });
+    if (mode === 'overpaid') invoice.amount_paid = 4000;
+    (seam.stripe.paymentIntents as { retrieve: ProviderMock }).retrieve.mockImplementation(async id => ({ ...intent, id }));
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    const state = await f.snapshot(); expect(state.invoice?.status).toBe('PAID');
+    expect(state.seats.every(row => row.stripePaymentId === 'pi_fixture')).toBe(true);
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect(await f.db.domainEvent.findMany({ where: { eventId: f.event.id } })).toEqual([
+      expect.objectContaining({ payload: expect.objectContaining({ stripePaymentId: 'pi_second', refundStatus: 'succeeded' }) }),
+    ]);
+    invoice.payments.data.reverse();
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    expect(await f.snapshot()).toEqual(state); expect(refund).toHaveBeenCalledTimes(1);
+  });
+  it.each(['missing', 'unknown completeness', 'incomplete', 'amount mismatch'] as const)('round 5 incomplete paid evidence retries: %s', async mode => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid'; const before = await f.snapshot();
+    if (mode === 'missing') Reflect.deleteProperty(invoice, 'payments');
+    if (mode === 'unknown completeness') Reflect.deleteProperty(invoice.payments, 'has_more');
+    if (mode === 'incomplete') invoice.payments.has_more = true;
+    if (mode === 'amount mismatch') invoice.amount_paid = 1;
+    expect((await f.deliver('invoice.paid')).status).toBe(500);
+    expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+  });
+  it('round 5 historical refund lost before any local write recovers before a distinct capture', async () => {
+    const f = await fixture(); enableDueHolds();
+    expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data'); invoice.status = 'paid';
+    const legacyKey = `conference-os-refund-ticket-invoice-${invoice.id}`;
+    const effects = new Map<string, { payment_intent: string; id: string; status: string }>(); let lose = true;
+    refund.mockImplementation(async (...args: unknown[]) => network(() => {
+      const paymentId = (args[0] as { payment_intent: string }).payment_intent, key = (args[1] as { idempotencyKey: string }).idempotencyKey;
+      const prior = effects.get(key);
+      if (prior && prior.payment_intent !== paymentId) throw Object.assign(new Error('Synthetic parameter mismatch'), { type: 'StripeIdempotencyError' });
+      const effect = prior ?? { payment_intent: paymentId, id: `re_${paymentId}`, status: 'succeeded' }; effects.set(key, effect);
+      if (lose) { lose = false; throw new Error('Synthetic lost historical response'); } return effect;
+    }));
+    await expect((refund as ProviderMock)({ payment_intent: intent.id }, { idempotencyKey: legacyKey })).rejects.toThrow('Synthetic lost historical response');
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    expect([...effects.keys()]).toEqual([legacyKey]); expect(refund).toHaveBeenCalledTimes(2);
+    intent = { ...intent, id: 'pi_second' }; invoice.payments.data[0].payment.payment_intent = intent.id;
+    expect((await f.deliver('invoice.paid')).status).toBe(200);
+    expect([...effects.keys()]).toEqual([legacyKey, `${legacyKey}-${intent.id}`]); expect(refund).toHaveBeenCalledTimes(4);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+    const outcomes = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } }); expect(outcomes).toHaveLength(2);
+    for (const paymentId of ['pi_fixture', 'pi_second']) {
+      expect(outcomes).toContainEqual(expect.objectContaining({ payload: expect.objectContaining({ stripePaymentId: paymentId, stripeRefundId: `re_${paymentId}`, refundStatus: 'succeeded' }) }));
+      intent = { ...intent, id: paymentId }; invoice.payments.data[0].payment.payment_intent = paymentId;
+      expect((await f.deliver('invoice.paid')).status).toBe(200);
+    }
+    expect(refund).toHaveBeenCalledTimes(4); expect(effects.size).toBe(2);
+  });
+  it.each(['missing identity', 'different identity', 'scoped mismatch'] as const)('round 5 unconfirmed refund evidence retries without a false failure marker: %s', async mode => {
+    const f = await fixture(); enableDueHolds();
+    expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data'); invoice.status = 'paid';
+    if (mode === 'scoped mismatch') refund.mockRejectedValue(Object.assign(new Error('Synthetic mismatch'), { type: 'StripeIdempotencyError' }));
+    else refund.mockResolvedValueOnce({ id: 're_fixture', status: 'succeeded', payment_intent: mode === 'missing identity' ? undefined : 'pi_unrelated' } as never);
+    expect((await f.deliver('invoice.paid')).status).toBe(500);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+    expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
+    expect(refund).toHaveBeenCalledTimes(mode === 'scoped mismatch' ? 2 : 1);
   });
   it.each([undefined, '', 'false', 'TRUE', '1', ' true ', 'malformed'])('due holds remain dark for flag %s', async flag => {
     const f = await fixture();
@@ -401,7 +492,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     if (failure === 'amount') invoice.amount_paid = 1;
     if (failure === 'currency') invoice.currency = 'eur';
     if (failure === 'transport') retrieve.mockImplementationOnce(() => { throw new Error('Synthetic transport uncertainty'); });
-    expect((await f.deliver('invoice.paid', delivered)).status).toBe(failure === 'transport' ? 500 : 200);
+    expect((await f.deliver('invoice.paid', delivered)).status).toBe(['transport', 'amount', 'currency'].includes(failure) ? 500 : 200);
     expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
   });
 
@@ -450,7 +541,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     const responses = await Promise.all(Array.from({ length: together ? 2 : 1 }, () => f.deliver('invoice.paid')));
     expect(responses.map(response => response.status)).toEqual(together ? [200, 200] : [200]);
     expect(insideTransaction).toEqual(together ? [false, false] : [false]);
-    for (const request of requests) expect(request).toEqual([{ payment_intent: intent.id }, { idempotencyKey: `conference-os-refund-ticket-invoice-${invoice.id}-${intent.id}` }]);
+    for (const request of requests) expect(request).toEqual([{ payment_intent: intent.id }, { idempotencyKey: `conference-os-refund-ticket-invoice-${invoice.id}` }]);
     expect(createdRefunds.size).toBe(mode === 'uncertain' ? 0 : 1);
     const first = await f.snapshot();
     expect({ ...first, audit: paidLocally.audit }).toEqual(paidLocally);
@@ -730,7 +821,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       if (kind === 'missing status') Reflect.deleteProperty(intent, 'status');
       if (kind === 'open') invoice.status = 'open';
       const before = await f.snapshot(); seam.audit.mockClear();
-      expect((await f.deliver('invoice.paid', delivered)).status).toBe(200);
+      expect((await f.deliver('invoice.paid', delivered)).status).toBe(['invoice amount', 'currency', 'amount due', 'partial', 'multiple', 'credit', 'out of band', 'intent amount', 'intent currency', 'unsuccessful', 'uncaptured', 'incomplete list', 'pending payment', 'missing amount', 'missing currency', 'missing status'].includes(kind) ? 500 : 200);
       const after = await f.snapshot();
       if (kind === 'different payment') {
         expect({ ...after, audit: before.audit }).toEqual(before);

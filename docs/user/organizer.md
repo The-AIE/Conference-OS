@@ -361,6 +361,8 @@ If a previously issued card Checkout Session is paid for an invoice registration
 
 Stripe invoice settlement divides the validated invoice total equally among its seats in whole cents, assigning any remainder one cent at a time by ascending registration ID. These amounts are stored with the shared PaymentIntent and remain unchanged on replay. Bulk refunds use each selected seat's stored amount; a seat allocated zero cents is refused without a provider refund.
 
+Incomplete Stripe invoice payment evidence is retried without acknowledging settlement. When an invoice has multiple captured payments, settlement retains one payment identity and records a refund or reconciliation outcome for each additional capture. Historical refund retries recover the original invoice-scoped request before using a distinct capture's refund key.
+
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
 
 Rooms and venue booth templates are shared across events. Updating or deleting a

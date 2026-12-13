@@ -62,7 +62,7 @@ function fixture() {
   const api = { retrieve: vi.fn(async () => structuredClone(provider)), create: vi.fn(async () => provider),
     finalizeInvoice: vi.fn(async () => { provider.status = 'open'; return structuredClone(provider); }),
     sendInvoice: vi.fn(async () => structuredClone(provider)) };
-  const refund = vi.fn(async () => ({ id: 're_fixture', status: 'succeeded' }));
+  const refund = vi.fn(async () => ({ id: 're_fixture', status: 'succeeded', payment_intent: 'pi_fixture' }));
   seam.db = db; seam.stripe = { customers: { create: vi.fn(async () => ({ id: 'cus_fixture' })) }, invoices: api, refunds: { create: refund }, paymentIntents: { retrieve: vi.fn(async () => ({ id: 'pi_fixture', status: 'succeeded', currency: 'usd', amount: 2000, amount_received: 2000 })) } };
   return { order, local, provider, db, api, snapshot, boundSnapshot, audits, activities, refund, send: () => sendInvoiceWithStripe(local.id, order.eventId) };
 }
@@ -115,7 +115,7 @@ it.each(['before', 'after available', 'after full'] as const)('mocked invoice pa
   for (const type of ['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'] as const) await deliver(type);
   expect(f.snapshot()).toEqual(settled); expect(f.audits).toEqual(audits); expect(f.activities).toEqual(activities);
   expect(f.refund).toHaveBeenCalledTimes(mode === 'after full' ? 1 : 0);
-  if (mode === 'after full') expect(f.refund).toHaveBeenCalledWith({ payment_intent: 'pi_fixture' }, { idempotencyKey: 'conference-os-refund-ticket-invoice-in_fixture-pi_fixture' });
+  if (mode === 'after full') expect(f.refund).toHaveBeenCalledWith({ payment_intent: 'pi_fixture' }, { idempotencyKey: 'conference-os-refund-ticket-invoice-in_fixture' });
 });
 
 it('organizer recovery instructions distinguish a send attempt from delivery and refund from manual action', () => {
@@ -123,4 +123,5 @@ it('organizer recovery instructions distinguish a send attempt from delivery and
   expect(guide).toContain('Enabled finite holds stop counting at the exact due instant, even without a cleanup sweep. Those seats remain pending so an eventual payment rechecks seat capacity and reacquires expired discount uses for the whole order in the existing serializable transaction. Still-active holds keep their reserved discount uses. Payment confirms only if capacity is available and the reacquired discount uses remain valid; otherwise the existing cancellation and refund reconciliation path applies. Replayed or out-of-order invoice events do not recreate the hold or duplicate successful settlement/refund. Legacy invoices stored with payment method `INVOICE`, null expiries, and existing sentinel holds retain their original protection. Card and non-Stripe group holds are unchanged. Turning the flag off restores the default indefinite inventory treatment for outstanding Stripe invoices, so the owner must consider already-issued finite holds before changing it.');
   expect(guide).toContain('Enabled issuance records one email attempt before calling Stripe. Retrying an open invoice recovers its existing link without emailing again, even after provider idempotency expires. An interrupted or uncertain send requires checking delivery in Stripe; a successful retry does not confirm email delivery.');
   expect(guide).toContain('This also applies when an order was marked PAID locally or is now bound to a different invoice: the additional captured payment is automatically submitted for refund, without changing the existing payment or seats. Check the recorded refund outcome before taking manual action. Each captured PaymentIntent has its own refund outcome, even on the same invoice. A succeeded outcome needs no second refund for that capture; pending or uncertain outcomes require reconciling the original refund in Stripe, not issuing another refund blindly.');
+  expect(guide).toContain("Incomplete Stripe invoice payment evidence is retried without acknowledging settlement. When an invoice has multiple captured payments, settlement retains one payment identity and records a refund or reconciliation outcome for each additional capture. Historical refund retries recover the original invoice-scoped request before using a distinct capture's refund key.");
 });
