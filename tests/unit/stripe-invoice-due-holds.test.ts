@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, stripe: {} as Record<string, unknown> }));
@@ -28,7 +29,7 @@ function fixture() {
   const audits = new Map<string, Record<string, unknown>>(), activities = new Map<string, Record<string, unknown>>();
   const db = {
     ticketInvoice: { findUnique: vi.fn(async () => structuredClone(local)), findFirst: vi.fn(async () => structuredClone(local)), update: vi.fn(async ({ data }: { data: object }) => Object.assign(local, data)) },
-    ticketOrder: { updateMany: vi.fn(async ({ data }: { data: object }) => { Object.assign(order, data); return { count: 1 }; }), update: vi.fn(async ({ data }: { data: object }) => Object.assign(order, data)) },
+    ticketOrder: { findUniqueOrThrow: vi.fn(async () => structuredClone(order)), updateMany: vi.fn(async ({ data }: { data: object }) => { Object.assign(order, data); return { count: 1 }; }), update: vi.fn(async ({ data }: { data: object }) => Object.assign(order, data)) },
     registration: { count: vi.fn(async () => 0),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(order.registrations.find(row => row.id === where.id)!, data)),
       updateMany: vi.fn(async ({ where, data }: { where: { status?: string; groupSeat?: object }; data: object }) => {
@@ -37,6 +38,7 @@ function fixture() {
       }) },
     groupOrder: { updateMany: vi.fn(async () => ({ count: 0 })) },
     auditLog: {
+      findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => audits.get(where.id)!),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => audits.get(where.id) ?? null),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(audits.get(where.id)!, data)),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { audits.set(String(audits.size), structuredClone(data)); return data; }),
@@ -114,4 +116,10 @@ it.each(['before', 'after available', 'after full'] as const)('mocked invoice pa
   expect(f.snapshot()).toEqual(settled); expect(f.audits).toEqual(audits); expect(f.activities).toEqual(activities);
   expect(f.refund).toHaveBeenCalledTimes(mode === 'after full' ? 1 : 0);
   if (mode === 'after full') expect(f.refund).toHaveBeenCalledWith({ payment_intent: 'pi_fixture' }, { idempotencyKey: 'conference-os-refund-ticket-invoice-in_fixture' });
+});
+
+it('organizer recovery instructions distinguish a send attempt from delivery and refund from manual action', () => {
+  const guide = readFileSync('docs/user/organizer.md', 'utf8');
+  expect(guide).toContain('Enabled issuance records one email attempt before calling Stripe. Retrying an open invoice recovers its existing link without emailing again, even after provider idempotency expires. An interrupted or uncertain send requires checking delivery in Stripe; a successful retry does not confirm email delivery.');
+  expect(guide).toContain('This also applies when an order was marked PAID locally or is now bound to a different invoice: the additional captured payment is automatically submitted for refund, without changing the existing payment or seats. Check the recorded refund outcome before taking manual action. A succeeded outcome needs no second refund; pending or uncertain outcomes require reconciling the original refund in Stripe, not issuing another refund blindly.');
 });

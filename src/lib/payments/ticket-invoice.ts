@@ -168,24 +168,24 @@ function rejectEvidence(reason: string) {
 export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
   const delivered = event.data.object;
   let local = await prisma.ticketInvoice.findFirst({
-    where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: { include: { groupOrder: true, registrations: { orderBy: { id: 'asc' } } } } },
+    where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
   });
   if (!local) {
-    // Recover historic unbound issuance even after the flag is disabled. Correlate
+    // Recover historic issuance even after rebinding or disabling the flag. Correlate
     // all metadata before using the same paid-evidence and serializable settlement.
     const metadata = delivered.metadata;
     if (metadata?.ticketInvoiceId && metadata.ticketOrderId && metadata.eventId) {
       local = await prisma.ticketInvoice.findFirst({ where: {
         id: metadata.ticketInvoiceId, ticketOrderId: metadata.ticketOrderId,
-        ticketOrder: { eventId: metadata.eventId, stripeInvoiceId: null },
-      }, include: { ticketOrder: { include: { groupOrder: true, registrations: { orderBy: { id: 'asc' } } } } } });
+        ticketOrder: { eventId: metadata.eventId },
+      }, include: { ticketOrder: true } });
     }
   }
   if (!local) return rejectEvidence('unbound_invoice');
   const unbound = !local.ticketOrder.stripeInvoiceId;
   const invoice = await stripe.invoices.retrieve(delivered.id, { expand: ['payments'] });
   if (invoice.id !== delivered.id) return rejectEvidence('provider_identity');
-  if (unbound && (invoice.collection_method !== 'send_invoice' || invoice.metadata?.ticketInvoiceId !== local.id ||
+  if (local.ticketOrder.stripeInvoiceId !== delivered.id && (invoice.collection_method !== 'send_invoice' || invoice.metadata?.ticketInvoiceId !== local.id ||
     invoice.metadata?.ticketOrderId !== local.ticketOrderId || invoice.metadata?.eventId !== local.ticketOrder.eventId)) return rejectEvidence('metadata_mismatch');
   for (const metadata of [delivered.metadata, invoice.metadata]) {
     if (metadata && ((metadata.ticketInvoiceId !== undefined && metadata.ticketInvoiceId !== local.id) ||
@@ -239,7 +239,12 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   });
   if (!result) return;
   if ('rejected' in result && result.rejected) {
-    const order = result.rejected.ticketOrder;
+    // Refund subjects are only needed after rejection. Fetch one deterministic
+    // registration (or the group identity), never the whole group on normal delivery.
+    const order = await prisma.ticketOrder.findUniqueOrThrow({ where: { id: result.rejected.ticketOrderId }, select: {
+      eventId: true, groupOrder: { select: { id: true } }, registrations: { orderBy: { id: 'asc' }, take: 1, select: { id: true } },
+    } });
+    if (!order.groupOrder && !order.registrations.length) throw new Error('Invoice refund subject requires reconciliation');
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
     const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: invoice.amount_paid } as Stripe.Checkout.Session,
       `ticket-invoice-${invoice.id}`, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' });
