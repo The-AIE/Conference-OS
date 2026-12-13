@@ -94,6 +94,16 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     return { db, event, order, send, deliver, snapshot };
   }
 
+  function refundLedger(effect: (paymentId: string) => { id: string; status: string }, after = (_paymentId: string) => {}) {
+    const effects = new Map<string, { paymentId: string; payment_intent: string; id: string; status: string }>();
+    refund.mockImplementation(async (...args: unknown[]) => network(() => {
+      const paymentId = (args[0] as { payment_intent: string }).payment_intent, key = (args[1] as { idempotencyKey: string }).idempotencyKey, prior = effects.get(key);
+      if (prior && prior.paymentId !== paymentId) throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters they were first used with.'), { type: 'StripeIdempotencyError' });
+      const result = prior ?? { paymentId, payment_intent: paymentId, ...effect(paymentId) }; effects.set(key, result); after(paymentId); return result;
+    })); return effects;
+  }
+  const buyerData = (f: Awaited<ReturnType<typeof fixture>>) => ({ eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id,
+    firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED' as const });
   const due = new Date(now.getTime() + 7 * 86400_000);
   function enableDueHolds() {
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
@@ -171,12 +181,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     if (mode === 'reverse') invoice.payments.data.reverse();
     if (mode === 'ownership') Object.assign(invoice.payments.data[1], { invoice: 'in_unrelated' });
     if (mode === 'cancelled') await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } });
-    const refunds = new Map<string, { id: string; status: string; payment_intent: string }>();
-    refund.mockImplementation(async (...args: unknown[]) => {
-      const id = (args[0] as { payment_intent: string }).payment_intent, key = (args[1] as { idempotencyKey: string }).idempotencyKey, prior = refunds.get(key);
-      if (prior && prior.payment_intent !== id) throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters they were first used with.'), { type: 'StripeIdempotencyError' });
-      const result = prior ?? { id: `re_${id}`, payment_intent: id, status: 'succeeded' }; refunds.set(key, result); return result;
-    });
+    const refunds = refundLedger(id => ({ id: `re_${id}`, status: 'succeeded' }));
     const deliveries = await Promise.all(Array.from({ length: mode === 'concurrent' ? 2 : 1 }, () => f.deliver('invoice.paid')));
     expect(deliveries.map(result => result.status)).toEqual(deliveries.map(() => 200)); const state = await f.snapshot(), valid = ['valid', 'reverse', 'concurrent'].includes(mode);
     if (mode === 'cancelled') {
@@ -337,10 +342,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { discountCodeId: discount.id } });
       expect(await f.send()).toHaveProperty('data');
       vi.setSystemTime(new Date(due.getTime() + offset));
-      if (kind === 'capped' && offset === 0) await createRegistrationWithInventoryClient(f.db, { data: {
-        eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, discountCodeId: discount.id,
-        firstName: 'External', lastName: 'Buyer', email: 'external@example.com', status: 'CONFIRMED',
-      } });
+      if (kind === 'capped' && offset === 0) await createRegistrationWithInventoryClient(f.db, { data: { ...buyerData(f), discountCodeId: discount.id, firstName: 'External', email: 'external@example.com' } });
       const refundCalls = refund.mock.calls.length;
       invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200);
       const rejected = offset === 0 && kind !== 'available', settled = await f.snapshot();
@@ -427,16 +429,10 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     const f = await fixture(); enableDueHolds();
     if (context === 'local PAID') expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data');
     else await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: 'in_replacement', paymentMethod: 'STRIPE' } });
-    const before = await f.snapshot(); invoice.status = 'paid'; const effects = new Map<string, { paymentId: string; id: string; status: string }>();
-    let loseResponse = mode === 'lost response';
-    refund.mockImplementation(async (...args: unknown[]) => network(() => {
-      const paymentId = (args[0] as { payment_intent: string }).payment_intent, key = (args[1] as { idempotencyKey: string }).idempotencyKey;
-      let effect = effects.get(key);
-      if (effect && effect.paymentId !== paymentId) throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters they were first used with.'), { type: 'StripeIdempotencyError' });
-      if (!effect) { effect = { paymentId, id: `re_${f.order.id}_${paymentId}`, status: paymentId === 'pi_second' && mode === 'pending' ? 'pending' : 'succeeded' }; effects.set(key, effect); }
+    const before = await f.snapshot(); invoice.status = 'paid'; let loseResponse = mode === 'lost response';
+    const effects = refundLedger(paymentId => ({ id: `re_${f.order.id}_${paymentId}`, status: paymentId === 'pi_second' && mode === 'pending' ? 'pending' : 'succeeded' }), paymentId => {
       if (paymentId === 'pi_second' && loseResponse) { loseResponse = false; throw new Error('Synthetic lost refund response'); }
-      return effect;
-    }));
+    });
     (seam.stripe.refunds as Record<string, ProviderMock>).retrieve = vi.fn(async () => ({ status: 'pending' }));
     expect((await f.deliver('invoice.paid')).status).toBe(200);
     expect((await f.deliver('invoice.paid')).status).toBe(200); expect(refund).toHaveBeenCalledTimes(1);
@@ -511,6 +507,29 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect((await f.deliver('invoice.paid')).status).toBe(200);
     expect(await f.snapshot()).toEqual(state); expect(refund).toHaveBeenCalledTimes(1);
   });
+  it.each([false, true].flatMap(reverse => [false, true].flatMap(smallFirst => ['valid', 'ownership', 'currency', 'overage', 'cancelled', 'manual'].map(mode => ({ reverse, smallFirst, mode })))))('round 10 covering capture owns settlement: $mode reverse=$reverse smallFirst=$smallFirst', async ({ reverse, smallFirst, mode }) => {
+    const f = await fixture(); await f.send(); invoice.status = 'paid'; if (mode === 'cancelled') await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } }); const before = await f.snapshot();
+    const covering = smallFirst ? 'pi_z_cover' : 'pi_a_cover', surplus = smallFirst ? 'pi_a_small' : 'pi_z_small';
+    invoice.payments.data = [500, mode === 'overage' ? 2500 : 2000].map((amount, index) => ({ status: 'paid', amount_paid: amount, currency: mode === 'currency' && index ? 'eur' : 'usd', payment: { type: 'payment_intent', payment_intent: index ? covering : surplus } }));
+    if (mode === 'ownership') Object.assign(invoice.payments.data[1], { invoice: 'in_unrelated' });
+    if (mode === 'manual') await f.db.auditLog.create({ data: { id: `stripe-invoice-reconciliation:${invoice.id}:${covering}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_reconciliation', entityType: 'StripeInvoice', entityId: invoice.id, diff: { disposition: 'manual_review' } } });
+    invoice.amount_paid = invoice.payments.data.reduce((sum, row) => sum + row.amount_paid!, 0); if (reverse) invoice.payments.data.reverse();
+    (seam.stripe.paymentIntents as { retrieve: ProviderMock }).retrieve.mockImplementation(async id => { const row = invoice.payments.data.find(row => row.payment.payment_intent === id)!; return { ...intent, id, currency: row.currency, amount: row.amount_paid, amount_received: row.amount_paid }; });
+    expect((await f.deliver('invoice.paid')).status).toBe(200); const state = await f.snapshot();
+    if (mode === 'cancelled') { expect(state.invoice?.status).toBe('VOID'); expect(state.seats.every(row => row.status === 'CANCELLED')).toBe(true); expect(refund).toHaveBeenCalledTimes(2); } else if (mode === 'valid') {
+      expect(state.invoice?.status).toBe('PAID'); expect(state.order?.paymentStatus).toBe('PAID');
+      expect(state.seats.map(row => ({ status: row.status, payment: row.stripePaymentId, amount: row.paidAmountCents }))).toEqual(Array(2).fill({ status: 'CONFIRMED', payment: covering, amount: 1000 }));
+      expect(refund).toHaveBeenCalledExactlyOnceWith({ payment_intent: surplus }, { idempotencyKey: `conference-os-refund-ticket-invoice-${invoice.id}` });
+      expect(await f.db.domainEvent.findMany({ where: { eventId: f.event.id } })).toEqual([expect.objectContaining({ payload: expect.objectContaining({ sessionId: invoice.id, stripePaymentId: surplus, paidAmountCents: 500, refundStatus: 'succeeded', registrationId: state.seats[0].id }) })]);
+    } else { expect(state).toEqual(before); expect(refund).not.toHaveBeenCalled(); }
+    const calls = refund.mock.calls.length, outcomes = await f.db.auditLog.findMany({ where: { entityId: invoice.id }, orderBy: { id: 'asc' } });
+    if (!['valid', 'cancelled'].includes(mode)) expect(outcomes).toHaveLength(2);
+    invoice.payments.data.reverse(); vi.setSystemTime(new Date(now.getTime() + 2 * 86400_000));
+    for (const type of ['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible']) expect((await f.deliver(type)).status).toBe(200);
+    expect(await f.snapshot()).toEqual(state); expect(refund).toHaveBeenCalledTimes(calls);
+    expect(await f.db.auditLog.findMany({ where: { entityId: invoice.id }, orderBy: { id: 'asc' } })).toEqual(outcomes);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
+  });
   it.each(['missing', 'unknown completeness', 'incomplete', 'amount mismatch'] as const)('round 5 incomplete paid evidence retries: %s', async mode => {
     const f = await fixture(); await f.send(); invoice.status = 'paid'; const before = await f.snapshot();
     if (mode === 'missing') Reflect.deleteProperty(invoice, 'payments');
@@ -524,13 +543,10 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   it('round 5 historical refund lost before any local write recovers before a distinct capture', async () => {
     const f = await fixture(); enableDueHolds();
     expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data'); invoice.status = 'paid';
-    const legacyKey = `conference-os-refund-ticket-invoice-${invoice.id}`; const effects = new Map<string, { payment_intent: string; id: string; status: string }>(); let lose = true;
-    refund.mockImplementation(async (...args: unknown[]) => network(() => {
-      const paymentId = (args[0] as { payment_intent: string }).payment_intent, key = (args[1] as { idempotencyKey: string }).idempotencyKey; const prior = effects.get(key);
-      if (prior && prior.payment_intent !== paymentId) throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters they were first used with.'), { type: 'StripeIdempotencyError' });
-      const effect = prior ?? { payment_intent: paymentId, id: `re_${paymentId}`, status: 'succeeded' }; effects.set(key, effect);
-      if (lose) { lose = false; throw new Error('Synthetic lost historical response'); } return effect;
-    }));
+    const legacyKey = `conference-os-refund-ticket-invoice-${invoice.id}`; let lose = true;
+    const effects = refundLedger(paymentId => ({ id: `re_${paymentId}`, status: 'succeeded' }), () => {
+      if (lose) { lose = false; throw new Error('Synthetic lost historical response'); }
+    });
     await expect((refund as ProviderMock)({ payment_intent: intent.id }, { idempotencyKey: legacyKey })).rejects.toThrow('Synthetic lost historical response');
     expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
     expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
@@ -586,19 +602,15 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     const invalidDue: Record<string, unknown> = { string: String(invoice.due_date), nan: NaN, infinite: Infinity, overflow: Number.MAX_SAFE_INTEGER,
       fractional: Number(invoice.due_date) + 0.5, expired: now.getTime() / 1000 - 1, boundary: now.getTime() / 1000 };
     if (failure in invalidDue) invoice.due_date = invalidDue[failure];
-    if (failure === 'invoice') invoice.metadata.ticketInvoiceId = 'other';
-    if (failure === 'order') invoice.metadata.ticketOrderId = 'other';
-    if (failure === 'event') invoice.metadata.eventId = 'other';
+    const metadataKey = ({ invoice: 'ticketInvoiceId', order: 'ticketOrderId', event: 'eventId' } as Record<string, string>)[failure];
+    if (metadataKey) invoice.metadata[metadataKey] = 'other';
     if (failure === 'metadata missing') invoice.metadata = {};
     if (failure === 'collection') invoice.collection_method = 'charge_automatically';
-    if (failure === 'retrieve') retrieve.mockImplementationOnce(() => { throw new Error('Synthetic transport uncertainty'); });
-    if (failure === 'finalize') api.finalizeInvoice.mockRejectedValueOnce(new Error('Synthetic transport uncertainty'));
-    if (failure === 'send') api.sendInvoice.mockRejectedValueOnce(new Error('Synthetic transport uncertainty'));
-    if (failure === 'id') api.sendInvoice.mockResolvedValueOnce({ ...invoice, id: 'in_other', status: 'open' });
-    if (failure === 'send amount') api.sendInvoice.mockResolvedValueOnce({ ...invoice, status: 'open', amount_due: 1 });
-    if (failure === 'send currency') api.sendInvoice.mockResolvedValueOnce({ ...invoice, status: 'open', currency: 'eur' });
-    if (failure === 'send metadata') api.sendInvoice.mockResolvedValueOnce({ ...invoice, status: 'open', metadata: {} });
-    if (failure === 'send status') api.sendInvoice.mockResolvedValueOnce({ ...invoice, status: 'draft' });
+    const unavailable = { retrieve, finalize: api.finalizeInvoice, send: api.sendInvoice };
+    unavailable[failure as keyof typeof unavailable]?.mockRejectedValueOnce(new Error('Synthetic transport uncertainty'));
+    const invalidSend: Record<string, Partial<typeof invoice>> = { id: { id: 'in_other' }, 'send amount': { amount_due: 1 },
+      'send currency': { currency: 'eur' }, 'send metadata': { metadata: {} }, 'send status': { status: 'draft' } };
+    if (failure in invalidSend) api.sendInvoice.mockResolvedValueOnce({ ...invoice, status: 'open', ...invalidSend[failure] });
     if (failure === 'commit boundary') api.sendInvoice.mockImplementationOnce(async () => { vi.setSystemTime(due); return invoice; });
     if (failure === 'write boundary') seam.db = f.db.$extends({ query: { registration: { updateMany: async ({ args, query }) => {
       const result = await query(args); vi.setSystemTime(due); return result;
@@ -622,9 +634,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       await expectOccupancy(f, 0);
       expect(await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id })).toBe(0);
     }
-    if (mode === 'after full') await createRegistrationWithInventoryClient(f.db, { data: {
-      eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED',
-    } });
+    if (mode === 'after full') await createRegistrationWithInventoryClient(f.db, { data: buyerData(f) });
     invoice.status = 'paid';
     expect((await f.deliver('invoice.paid')).status).toBe(200);
     const settled = await f.snapshot();
@@ -639,9 +649,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   it('expired due invoice cannot reserve seats against concurrent buyers', async () => {
     const f = await fixture(); enableDueHolds(); expect(await f.send()).toHaveProperty('data');
     vi.setSystemTime(due); await expectOccupancy(f, 0);
-    const results = await Promise.allSettled(Array.from({ length: 4 }, () => createRegistrationWithInventoryClient(f.db, { data: {
-      eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED',
-    } })));
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => createRegistrationWithInventoryClient(f.db, { data: buyerData(f) })));
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(2); expect(results.filter(result => result.status === 'rejected')).toHaveLength(2);
     expect((await f.snapshot()).occupied).toBe(2);
     invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200);
@@ -665,9 +673,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     let firstDeliveryStatus: number | undefined;
     api.sendInvoice.mockImplementationOnce(async () => {
       vi.setSystemTime(new Date(due.getTime() + (mode === 'before' ? -1 : 0)));
-      if (mode === 'after full') await createRegistrationWithInventoryClient(f.db, { data: {
-        eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED',
-      } });
+      if (mode === 'after full') await createRegistrationWithInventoryClient(f.db, { data: buyerData(f) });
       invoice.status = 'paid';
       firstDeliveryStatus = (await f.deliver('invoice.paid')).status;
       return invoice;
@@ -682,9 +688,8 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   it.each(['metadata missing', 'invoice', 'order', 'event', 'collection', 'amount', 'currency', 'transport'])('unbound paid invoice rejects %s without a binding or settlement', async failure => {
     const f = await fixture(); enableDueHolds(); invoice.status = 'paid'; const delivered = structuredClone(invoice), before = await f.snapshot();
     if (failure === 'metadata missing') invoice.metadata = {};
-    if (failure === 'invoice') invoice.metadata.ticketInvoiceId = 'other';
-    if (failure === 'order') invoice.metadata.ticketOrderId = 'other';
-    if (failure === 'event') invoice.metadata.eventId = 'other';
+    const metadataKey = ({ invoice: 'ticketInvoiceId', order: 'ticketOrderId', event: 'eventId' } as Record<string, string>)[failure];
+    if (metadataKey) invoice.metadata[metadataKey] = 'other';
     if (failure === 'collection') invoice.collection_method = 'charge_automatically';
     if (failure === 'amount') invoice.amount_paid = 1;
     if (failure === 'currency') invoice.currency = 'eur';
@@ -776,8 +781,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     seam.db = competing;
     const results = await Promise.allSettled([
       f.deliver('invoice.paid'),
-      createRegistrationWithInventoryClient(competing, { data: { eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id,
-        firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED' } }),
+      createRegistrationWithInventoryClient(competing, { data: buyerData(f) }),
     ]);
     expect(arrivals).toBe(2); expect(results[0]).toMatchObject({ status: 'fulfilled', value: { status: 200 } });
     const state = await f.snapshot();
@@ -1592,8 +1596,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     let buyer: { id: string } | undefined;
     (seam.stripe.customers as Record<string, ProviderMock>).create.mockImplementationOnce(async () => {
       vi.setSystemTime(new Date(now.getTime() + 61 * 60_000));
-      buyer = await createRegistrationWithInventoryClient(f.db, { data: { eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id,
-        firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED' } });
+      buyer = await createRegistrationWithInventoryClient(f.db, { data: buyerData(f) });
       return { id: 'cus_fixture' };
     });
     expect(await f.send()).toHaveProperty('error'); expect(buyer).toBeDefined(); expect((await f.snapshot()).order?.stripeInvoiceId).toBeNull(); expect(invoice.status).toBe('draft');

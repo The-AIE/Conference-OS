@@ -65,7 +65,12 @@ export function checkoutExpiresAtFromReservation(
 }
 
 export function hasActiveInventoryReservation(
-  registration: InventoryReservation & { status: string },
+  registration: {
+    status: string;
+    createdAt: Date;
+    inventoryExpiresAt: Date | null;
+    ticketOrder: InventoryReservation['ticketOrder'];
+  },
   now: Date = new Date()
 ): boolean {
   return (

@@ -277,8 +277,9 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   }
   const partial = captures.length > 1 && captures.every(capture => capture.amount_received < local.amountCents);
   if (partial && (reconciled.size > 0 || captures.reduce((sum, capture) => sum + capture.amount_received, 0) !== local.amountCents)) return reconcile('capture_aggregate');
-  // Recheck allocations serializably, including concurrent deliveries with different capture lists.
-  captures.sort((a, b) => a.id.localeCompare(b.id));
+  if (!partial && !captures.some(capture => capture.amount_received === local.amountCents)) return reconcile('capture_aggregate');
+  // Apply an exact covering capture first; serializable seat ownership identifies surplus on replay.
+  captures.sort((a, b) => Number(b.amount_received === local.amountCents) - Number(a.amount_received === local.amountCents) || a.id.localeCompare(b.id));
   for (const intent of captures) {
     if (reconciled.has(reconciliationIds(invoice, intent.id)[0])) continue;
     const localId = local.id, localEventId = local.ticketOrder.eventId, capturedInvoice = local;
@@ -305,6 +306,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
         return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };
       }
       // Settlement reads the pre-bind reservation; binding first would resurrect expired discount holds.
+      if (!partial && current.status !== 'VOID' && intent.amount_received !== current.amountCents) return { reconciliation: true };
       const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
       if (partial && !('rejected' in settled) && !('error' in settled)) {
         // A seat may span captures: keep its amount, but never attribute the entire total to one intent.
