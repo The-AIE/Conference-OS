@@ -4,7 +4,7 @@
  */
 
 import type { Prisma } from "@prisma/client";
-import type { ChangedRow } from "./services/audited-write";
+import { auditedWriteResult, type ChangedRow, type PersistedAudit, type AuditedWriteResult } from "./services/audited-write";
 import { prisma } from "@/lib/db";
 import {
   lockSessionForSpeakerLinkSql,
@@ -94,7 +94,7 @@ export type AuditWriter = (
   entityId: string,
   diff: Record<string, unknown>,
   changed: ChangedRow[],
-) => Promise<void>;
+) => Promise<PersistedAudit | void>;
 
 type PersonFields = Omit<CoSpeaker, "id">;
 
@@ -229,7 +229,7 @@ export async function createSessionSpeaker(input: {
   source: SpeakerSource;
   dryRun: boolean;
   audit: AuditWriter;
-}): Promise<CreateSessionSpeakerResult> {
+}): Promise<AuditedWriteResult<CreateSessionSpeakerResult>> {
   const { eventId, sessionId, dryRun } = input;
   await loadSessionInEvent(sessionId, eventId);
   const person = await personFromSource(input.source, eventId, sessionId);
@@ -264,9 +264,9 @@ export async function createSessionSpeaker(input: {
         (row) => normalizeSpeakerPersonName(row.name) === personKey,
       );
       if (existing) {
-        return dryRun
+        return auditedWriteResult(dryRun
           ? { dryRun: true as const, created: false as const, ...existing }
-          : { dryRun: false as const, created: false, primaryCreated: false, ...existing };
+          : { dryRun: false as const, created: false, primaryCreated: false, ...existing });
       }
 
       // The first row on a session with a named primary who is someone else:
@@ -292,7 +292,7 @@ export async function createSessionSpeaker(input: {
       };
 
       if (dryRun) {
-        return { dryRun: true as const, wouldCreate: next, wouldCreatePrimary: primaryRow };
+        return auditedWriteResult({ dryRun: true as const, wouldCreate: next, wouldCreatePrimary: primaryRow });
       }
 
       const changed: ChangedRow[] = [];
@@ -302,18 +302,18 @@ export async function createSessionSpeaker(input: {
       }
       const created = await tx.sessionSpeaker.create({ data: next, select: ROW_SELECT });
       changed.push({ entityType: "session_speaker", entityId: created.id, data: next });
-      await input.audit(tx, created.id, {
+      const audit = await input.audit(tx, created.id, {
         eventId,
         sessionId,
         created,
         primaryRowCreated: primaryRow,
       }, changed);
-      return {
+      return auditedWriteResult({
         dryRun: false as const,
         created: true,
         primaryCreated: primaryRow !== null,
         ...created,
-      };
+      }, audit, changed);
     });
   } catch (error) {
     wrapInternal(error);
@@ -335,16 +335,16 @@ export async function deleteSessionSpeaker(input: {
   sessionSpeakerId: string;
   dryRun: boolean;
   audit: AuditWriter;
-}): Promise<DeleteSessionSpeakerResult> {
+}): Promise<AuditedWriteResult<DeleteSessionSpeakerResult>> {
   const { eventId, sessionSpeakerId, dryRun } = input;
   const found = await prisma.sessionSpeaker.findUnique({
     where: { id: sessionSpeakerId },
     select: { sessionId: true, session: { select: { eventId: true } } },
   });
   if (!found) {
-    return dryRun
-      ? { dryRun: true, wouldDelete: null }
-      : { dryRun: false, deleted: false, sessionSpeakerId };
+    return auditedWriteResult(dryRun
+      ? { dryRun: true as const, wouldDelete: null }
+      : { dryRun: false as const, deleted: false, sessionSpeakerId });
   }
   if (found.session.eventId !== eventId) {
     throw new SessionSpeakerServiceError("not_found", "Session speaker not found for this event.");
@@ -365,9 +365,9 @@ export async function deleteSessionSpeaker(input: {
       });
       const row = rows.find((r) => r.id === sessionSpeakerId);
       if (!row) {
-        return dryRun
+        return auditedWriteResult(dryRun
           ? { dryRun: true as const, wouldDelete: null }
-          : { dryRun: false as const, deleted: false, sessionSpeakerId };
+          : { dryRun: false as const, deleted: false, sessionSpeakerId });
       }
       if (row.clerkUserId) {
         throw new SessionSpeakerServiceError(
@@ -382,11 +382,12 @@ export async function deleteSessionSpeaker(input: {
           "This row is the session's primary speaker. Change the primary speaker in the session editor first.",
         );
       }
-      if (dryRun) return { dryRun: true as const, wouldDelete: row };
+      if (dryRun) return auditedWriteResult({ dryRun: true as const, wouldDelete: row });
 
       await tx.sessionSpeaker.delete({ where: { id: row.id } });
-      await input.audit(tx, row.id, { eventId, sessionId, deleted: row }, [{ entityType: "session_speaker", entityId: row.id, data: null }]);
-      return { dryRun: false as const, deleted: true, sessionSpeakerId };
+      const changed = [{ entityType: "session_speaker", entityId: row.id, data: null }];
+      const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row }, changed);
+      return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, audit, changed);
     });
   } catch (error) {
     wrapInternal(error);

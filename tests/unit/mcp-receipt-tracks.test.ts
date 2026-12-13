@@ -7,17 +7,17 @@ import type * as TrackWriteService from "@/lib/track-write-service";
 import { Prisma } from "@prisma/client";
 const state = vi.hoisted(() => ({
   tracks: [] as Record<string, unknown>[], submissions: [] as Record<string, unknown>[], audits: [] as Record<string, unknown>[],
-  attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, missingCapture: false, cache: vi.fn(),
+  attempts: 0, auditAttempts: 0, auditConflict: "", failAudit: false, failCommit: false, retryCommit: false, retryToNoop: false, missingCapture: false, cache: vi.fn(),
 }));
 vi.mock("@/lib/track-write-service", async importOriginal => {
   const original = await importOriginal<typeof TrackWriteService>();
   return { ...original, createTrackRecord: (...args: Parameters<typeof original.createTrackRecord>) => {
     if (!state.missingCapture) return original.createTrackRecord(...args);
-    // Simulate a service refactor that still commits its audit but omits the caller's capture hook.
+    // Simulate a service refactor that commits its audit but omits the returned audit outcome.
     const [eventId, input, options] = args;
-    return original.createTrackRecord(eventId, input, { ...options, audit: (tx, row) => tx.auditLog.create({
+    return original.createTrackRecord(eventId, input, { ...options, audit: async (tx, row) => { await tx.auditLog.create({
       data: { actorType: "AGENT", actorId: "actor", action: "MCP_CREATE_TRACK", entityType: "track", entityId: row.id },
-    }) });
+    }); } });
   } };
 });
 vi.mock("next/cache", () => ({ revalidatePath: state.cache }));
@@ -57,16 +57,23 @@ vi.mock("@/lib/db", () => {
       if (state.failCommit) throw new Error("commit failed");
       if (state.retryCommit && state.attempts === 1) throw Object.assign(new Error("retry commit"), { code: "40001" });
       return result;
-    } catch (error) { [state.tracks, state.submissions, state.audits] = before; throw error; }
+    } catch (error) {
+      [state.tracks, state.submissions, state.audits] = before;
+      if (state.retryToNoop && state.attempts === 1) state.tracks.push({ id: "concurrent-track", eventId: "event", name: "New" });
+      throw error;
+    }
   } } };
 });
+import { createTrackRecord } from "@/lib/track-write-service";
+import { CREATE_TRACK_COLUMNS, readCreateTrack } from "@/lib/track-management";
+import { MCP_TRACK_WRITE_TOOLS } from "@/lib/mcp-tools/handlers/tracks";
 import { handleMcpRequest } from "@/lib/mcp-server";
 const invoke = (name: string, args: object) => handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { keyId: "actor", eventId: "event", role: "event_admin", scopes: ["mcp"] });
 const decode = (response: Awaited<ReturnType<typeof invoke>>) => {
   expect(response.error).toBeUndefined();
   return JSON.parse((response.result as { content: { text: string }[] }).content[0].text);
 };
-beforeEach(() => { state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.missingCapture = false; state.cache.mockReset(); });
+beforeEach(() => { state.tracks = [{ id: "track", name: "Old", eventId: "event" }]; state.submissions = [{ id: "cfp-z", trackPreference: "Old" }, { id: "cfp-a", trackPreference: "Old" }]; state.audits = []; state.attempts = 0; state.auditAttempts = 0; state.auditConflict = ""; state.failAudit = false; state.failCommit = false; state.retryCommit = false; state.retryToNoop = false; state.missingCapture = false; state.cache.mockReset(); });
 it("returns only the successful create retry audit and persisted track", async () => {
   state.retryCommit = true;
   const result = decode(await invoke("create_track", { name: "New", confirm: true }));
@@ -127,4 +134,40 @@ it("keeps update success when the shared invalidator fails", async () => {
   expect(value).toMatchObject({ id: "track", listed: false });
   expect(value).not.toHaveProperty("postCommitWarnings");
   expect(state.tracks[0].listed).toBe(false); expect(state.audits).toHaveLength(1);
+});
+
+it("uses one create-column contract for validation, tool inputs and receipt presentation", async () => {
+  const input = { name: "New", description: "Detail", icon: null, marketingDescription: "Public", orderIndex: 3, listed: false };
+  const columns = Object.keys(input).sort();
+  expect(CREATE_TRACK_COLUMNS).toHaveLength(columns.length);
+  expect([...CREATE_TRACK_COLUMNS].sort()).toEqual(columns);
+  expect(Object.keys(readCreateTrack(input)).sort()).toEqual(columns);
+  const tool = MCP_TRACK_WRITE_TOOLS.find(tool => tool.def.name === "create_track")!;
+  expect(Object.keys(tool.def.inputSchema.properties!).filter(key => !["eventId", "dryRun", "confirm"].includes(key)).sort()).toEqual(columns);
+  for (const key of columns) expect(() => readCreateTrack({ ...input, [key]: input[key as keyof typeof input] })).not.toThrow();
+  for (const key of ["seedBatch", "internalField"]) expect(() => readCreateTrack({ ...input, [key]: "hidden" })).toThrow("Unknown create_track field(s)");
+  const value = decode(await invoke("create_track", { ...input, eventId: "event", confirm: true }));
+  expect(value.receipt.changed).toEqual([{ entityType: "track", entityId: "new-track", fields: columns }]);
+  expect(JSON.stringify(value.receipt)).not.toMatch(/seedBatch|eventId/);
+});
+
+it("a retry ending in a no-op cannot return an earlier attempt's audit outcome", async () => {
+  state.retryCommit = true; state.retryToNoop = true;
+  const result = await createTrackRecord("event", { name: "New" }, { idempotent: true,
+    audit: (tx, row) => tx.auditLog.create({ data: { actorType: "HUMAN", actorId: "actor", action: "CREATE_TRACK", entityType: "track", entityId: row.id } }),
+  });
+  expect(result).toEqual({ business: { row: { id: "concurrent-track", eventId: "event", name: "New" }, slug: "event", created: false } });
+  expect(state.audits).toEqual([]); expect(state.auditAttempts).toBe(1); expect(state.attempts).toBe(2);
+  expect(state.tracks.map(row => row.id)).toEqual(["track", "concurrent-track"]);
+});
+
+it("combines missing-outcome and cache warnings only on the first committed create", async () => {
+  state.missingCapture = true;
+  state.cache.mockImplementation(() => { throw new Error("private cache sentinel"); });
+  const value = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(value).toEqual({ id: "new-track", name: "New", description: null, icon: null, listed: true, marketingDescription: null, orderIndex: 0, created: true, postCommitWarnings: ["CACHE_INVALIDATION_FAILED", "RECEIPT_UNAVAILABLE"] });
+  const repeated = decode(await invoke("create_track", { name: "New", confirm: true }));
+  expect(repeated).toMatchObject({ id: "new-track", created: false });
+  expect(repeated).not.toHaveProperty("receipt"); expect(repeated).not.toHaveProperty("postCommitWarnings");
+  expect(state.tracks).toHaveLength(2); expect(state.audits).toHaveLength(1); expect(state.cache).toHaveBeenCalledTimes(1);
 });

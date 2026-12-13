@@ -6,9 +6,9 @@ import { prisma } from "../../db";
 import { TRACK_ICON_TOKENS } from "../../../components/homepage/track-icon-tokens";
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
 import { auditLogCreateData, makeDef, reqStr, type ToolDescriptor } from "../_shared";
-import { receiptChanges, committedWrite, type PersistedAudit, type ReceiptChange, type PostCommitWarning } from "../receipt";
+import { receiptChanges, committedWrite, committedWithoutReceipt, type PostCommitWarning } from "../receipt";
 import { safeAuditWrite } from "../../services/audited-write";
-import { readTrackPresentation, readTrackName, readCreateTrack, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
+import { readTrackPresentation, readTrackName, readCreateTrack, CREATE_TRACK_COLUMNS, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
 import { crmWriteIsDryRun } from "../../mcp-crm";
 import { createTrackRecord, updateTrackRecord, findNamedTrack } from "../../track-write-service";
 export { TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
@@ -110,7 +110,6 @@ export async function createTrack(
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  const CREATE_TRACK_COLUMNS = ["name", "description", "icon", "marketingDescription", "orderIndex", "listed"];
   const data = readCreateTrack(params);
   // The router's resolved target is authoritative, never a caller fallback.
   if (!eventId?.trim()) throw new Error("eventId is required");
@@ -126,21 +125,20 @@ export async function createTrack(
     const { id, name, description, icon, orderIndex, listed, marketingDescription } = existing;
     return { id, name, description, icon, orderIndex, listed, marketingDescription, created: false };
   }
-  const receipt: { audit?: PersistedAudit; changed?: ReceiptChange[] } = {};
-  const result = await createTrackRecord(eventId, data, {
+  const { business: result, outcome } = await createTrackRecord(eventId, data, {
     idempotent: true,
-    audit: async (tx, row, _patch, _previous, changed) => { receipt.audit = await safeAuditWrite(() => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) })); receipt.changed = receiptChanges(changed, CREATE_TRACK_COLUMNS); },
+    audit: (tx, row) => safeAuditWrite(() => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) })),
   });
   const warnings: PostCommitWarning[] = [];
   if (result.created && !await revalidateTrackPages(result.slug)) warnings.push("CACHE_INVALIDATION_FAILED");
   const { id, name, description, icon, orderIndex, listed, marketingDescription } = result.row;
   const business = { id, name, description, icon, orderIndex, listed, marketingDescription, created: result.created };
   if (!result.created) return business;
-  if (!receipt.audit || !receipt.changed) {
+  if (!outcome) {
     // Never turn a committed write into a retryable error if the capture contract is violated.
-    return { ...business, postCommitWarnings: [...warnings, "RECEIPT_UNAVAILABLE"] };
+    return committedWithoutReceipt(business, warnings);
   }
-  return committedWrite(business, receipt.audit, receipt.changed, warnings);
+  return committedWrite(business, outcome.audit, receiptChanges(outcome.changed, CREATE_TRACK_COLUMNS), warnings);
 }
 
 export const MCP_TRACK_WRITE_TOOLS: ToolDescriptor[] = [

@@ -2,7 +2,6 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import type { AuditedChange } from '../services/audited-write';
 import { committedWrite, receiptChanges } from './receipt';
 import { RoomType } from '@prisma/client';
 import { z } from 'zod';
@@ -68,10 +67,8 @@ function writeTool(entity: 'venue' | 'room', create: boolean): ToolDescriptor {
       if (!flags.success) throw new Error('VALIDATION: dryRun and confirm must be booleans and cannot both be true.');
       const { dryRun: _dryRun, confirm: _confirm, ...input } = params;
       try {
-        const captured: { outcome?: AuditedChange } = {};
-        const business = await writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
-          auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff), outcome => { captured.outcome = outcome; });
-        const outcome = captured.outcome;
+        const { business, outcome } = await writeVenueEntity(entity, create, input, crmWriteIsDryRun(flags.data), (id, diff) =>
+          auditLogCreateData(ctx, `MCP_${name.toUpperCase()}`, entity, id, diff));
         return outcome ? committedWrite(business, outcome.audit, receiptChanges(outcome.changed, [...Object.keys(fields), ...(entity === 'room' ? ['venueId'] : [])])) : business;
       } catch (error) {
         if (error instanceof VenueValidationError) throw new Error(error.machineMessage());

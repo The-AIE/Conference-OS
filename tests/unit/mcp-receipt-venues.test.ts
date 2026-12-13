@@ -71,7 +71,7 @@ it.each([
   expect(state.rows[model][0]).toMatchObject(args);
 });
 it("returns JSON-serializable business data to a non-MCP caller after commit", async () => {
-  const saved = await writeVenueEntity("venue", false, { id: "venue", name: "Changed" }, false,
+  const { business: saved } = await writeVenueEntity("venue", false, { id: "venue", name: "Changed" }, false,
     id => ({ actorType: "HUMAN", actorId: "actor", action: "UPDATE_VENUE", entityType: "venue", entityId: id }));
   expect(JSON.parse(JSON.stringify(saved))).toEqual({ id: "venue", name: "Changed" });
   expect(state.rows.venue[0].name).toBe("Changed");
@@ -90,4 +90,30 @@ it.each(["venue", "room"] as const)("sanitizes organizer %s audit failures befor
     expect(JSON.stringify([failure, failure.stack, sink.mock.calls])).not.toContain("private audit sentinel");
     expect(state.rows).toEqual(before);
   } finally { sink.mockRestore(); }
+});
+
+it.each([
+  ["create_venue", { name: "New", address: "Street", city: "City", state: "State", zip: "12345", website: null }, "venue"],
+  ["create_room", { venueId: "venue", name: "New", roomType: "BREAKOUT", notes: null }, "room"],
+] as const)("%s receipt fields come from its committed create audit diff, including null writes", async (tool, args, model) => {
+  const value = decode(await invoke(tool, args));
+  const { principalType: _principal, ...diff } = state.rows.auditLog[0].diff as Record<string, unknown>;
+  expect(value.receipt.changed).toEqual([{ entityType: model, entityId: value.id, fields: Object.keys(diff).sort() }]);
+  expect(diff[model === "venue" ? "website" : "notes"]).toEqual({ before: null, after: null });
+});
+it("returns the committed venue audit alongside business data without callbacks or transport carriers", async () => {
+  const result = await writeVenueEntity("venue", false, { id: "venue", name: "Changed" }, false,
+    (id, diff) => ({ actorType: "HUMAN", actorId: "actor", action: "UPDATE_VENUE", entityType: "venue", entityId: id, diff: diff as Prisma.InputJsonObject }));
+  expect(result).toEqual({ business: { id: "venue", name: "Changed" }, outcome: {
+    audit: { id: "stored-auditLog-0", createdAt: new Date("2026-12-01") },
+    changed: [{ entityType: "venue", entityId: "venue", data: { name: { before: "Venue", after: "Changed" } } }],
+  } });
+  expect(JSON.parse(JSON.stringify(result))).toMatchObject({ business: { name: "Changed" }, outcome: { audit: { createdAt: "2026-12-01T00:00:00.000Z" } } });
+});
+
+it.each(["venue", "room"] as const)("rejects a duplicate %s patch input before any write", async entity => {
+  const before = structuredClone(state.rows);
+  const response = await invoke(`update_${entity}`, { id: entity, name: "New", patch: { name: "Wrong" } });
+  expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
+  expect(state.rows).toEqual(before); expect(state.transactions).toBe(0);
 });

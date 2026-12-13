@@ -7,14 +7,14 @@ import type { Prisma, Track } from "@prisma/client";
 import { prisma } from "./db";
 import { normalizeTrackName, readTrackName } from "./track-management";
 import { isPrismaSerializationConflict, SERIALIZABLE_CONFLICT, withSerializableRetry } from "./prisma-retry";
-import type { ChangedRow } from "./services/audited-write";
+import { auditedWriteResult, type ChangedRow, type PersistedAudit } from "./services/audited-write";
 
 type Client = Prisma.TransactionClient;
 export type TrackChanges = Partial<Pick<Track, "name" | "description" | "color" | "roomId" | "icon" | "marketingDescription" | "orderIndex" | "listed">>;
 const include = { event: { select: { slug: true } } } as const;
 type StoredTrack = Prisma.TrackGetPayload<{ include: typeof include }>;
 type Audit = (tx: Client, row: Track, patch: TrackChanges, previous: TrackChanges) => Promise<unknown>;
-type CreateAudit = (...args: [...Parameters<Audit>, ChangedRow[]]) => Promise<unknown>;
+type CreateAudit = (...args: [...Parameters<Audit>, ChangedRow[]]) => Promise<PersistedAudit | void>;
 
 /** One deterministic collision predicate for all create/rename doors. */
 export async function findNamedTrack(client: Pick<Client, "track">, eventId: string, name: string, excludeId?: string) {
@@ -49,11 +49,12 @@ export async function createTrackRecord(eventId: string, input: TrackChanges & {
     const existing = await findNamedTrack(tx, eventId, data.name);
     if (existing) {
       if (!options.idempotent) throw new Error("Track name already exists in this event");
-      return { row: existing, slug: event.slug, created: false };
+      return auditedWriteResult({ row: existing, slug: event.slug, created: false });
     }
     const row = await tx.track.create({ data: { ...data, eventId, seedBatch: null } });
-    await options.audit?.(tx, row, data, {}, [{ entityType: "track", entityId: row.id, data: { ...data, eventId, seedBatch: null } }]);
-    return { row, slug: event.slug, created: true };
+    const changed = [{ entityType: "track", entityId: row.id, data: { ...data, eventId, seedBatch: null } }];
+    const audit = await options.audit?.(tx, row, data, {}, changed);
+    return auditedWriteResult({ row, slug: event.slug, created: true }, audit, changed);
   });
 }
 

@@ -138,6 +138,7 @@ A track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` commit
 but cache invalidation failed; do not repeat the mutation just to clear the warning.
 A track creation with `postCommitWarnings: ["RECEIPT_UNAVAILABLE"]` also committed,
 but its receipt could not be captured; do not repeat the mutation for a receipt.
+These are the complete post-commit warning codes; each appears at most once, and both may appear together.
 A missing receipt on other tools does not prove that no rows were saved.
 
 ## Setup (about five minutes)

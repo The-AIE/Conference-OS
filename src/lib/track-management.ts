@@ -91,9 +91,11 @@ export function readTrackName(value: unknown): string {
   return name;
 }
 
+export const CREATE_TRACK_COLUMNS = ["name", "description", "icon", "marketingDescription", "orderIndex", "listed"] as const;
+const CREATE_TRACK_KEYS: ReadonlySet<string> = new Set([...CREATE_TRACK_COLUMNS, "eventId", "dryRun", "confirm"]);
+
 export function readCreateTrack(params: Record<string, unknown>) {
-  const allowed = new Set(["eventId", "name", "description", "icon", "marketingDescription", "orderIndex", "listed", "dryRun", "confirm"]);
-  const unknown = Object.keys(params).filter(key => !allowed.has(key));
+  const unknown = Object.keys(params).filter(key => !CREATE_TRACK_KEYS.has(key));
   if (unknown.length) throw new Error(`Unknown create_track field(s): ${unknown.join(", ")}`);
   const name = readTrackName(params.name);
   if (params.description !== undefined && params.description !== null && typeof params.description !== "string") {

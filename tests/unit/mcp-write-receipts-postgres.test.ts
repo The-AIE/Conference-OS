@@ -54,6 +54,10 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
     const rows = name === "unlink_speaker_from_session" ? [{ id: ids.speaker }] : name === "create_speaker" ? stored.speakers.filter(r => r.sessionId === ids.createSession) : [...stored.tracks, ...stored.venues, ...stored.rooms].filter(r => r.id === value.id);
     expect(rows).toHaveLength(name === "create_speaker" ? 2 : 1);
     expect(value.receipt).toEqual({ auditId: audit.id, tool: name, at: audit.createdAt.toISOString(), changed: rows.map(row => ({ entityType: f.entity, entityId: row.id, fields: f.fields })).sort((a, b) => a.entityId.localeCompare(b.entityId)) });
+    if (["create_venue", "update_venue", "create_room", "update_room"].includes(name)) {
+      const { principalType: _principal, ...diff } = audit.diff as Record<string, unknown>;
+      expect(value.receipt.changed[0].fields).toEqual(Object.keys(diff).sort());
+    }
     if (name === "update_venue") expect(stored.venues.find(row => row.id === ids.venue)?.website).toBeNull();
     if (name === "update_room") expect(stored.rooms.find(row => row.id === ids.room)?.avEquipment).toBeNull();
     if (name === "unlink_speaker_from_session") expect(await db.sessionSpeaker.findUnique({ where: { id: ids.speaker } })).toBeNull();

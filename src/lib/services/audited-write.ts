@@ -10,6 +10,11 @@ export type ChangedRow = { entityType: string; entityId: string; data: object | 
 export type PersistedAudit = { id: string; createdAt: Date };
 export type AuditedChange = { audit: PersistedAudit; changed: ChangedRow[] };
 
+/** Return this transaction-local value through the transaction promise, never through a capture callback. */
+export type AuditedWriteResult<T> = { business: T; outcome?: AuditedChange };
+export function auditedWriteResult<T>(business: T, audit?: PersistedAudit | void, changed: ChangedRow[] = []): AuditedWriteResult<T> {
+  return { business, ...(audit ? { outcome: { audit: { id: audit.id, createdAt: audit.createdAt }, changed } } : {}) };
+}
 /** Strip raw error text and causes before any caller can serialize or log an audit failure. */
 export async function safeAuditWrite<T>(write: () => Promise<T>): Promise<T> {
   try { return await write(); } catch (error) {

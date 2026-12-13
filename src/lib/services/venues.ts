@@ -8,7 +8,7 @@ import { Prisma, type VenueBoothLayout, type VenueBooth } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { boundedVenueJson, parseVenueInput, venueCreate, venueUpdate, organizerVenueCreate, organizerVenueUpdate, roomCreate, roomUpdate, validateMergedRoom, roomData, normalizeOrganizerVenue } from './venue-validation';
 import type { z } from 'zod';
-import { safeAuditWrite, type PersistedAudit, type AuditedChange } from './audited-write';
+import { safeAuditWrite, auditedWriteResult } from './audited-write';
 export type VenueLayoutWithBooths = VenueBoothLayout & { booths: VenueBooth[] };
 export type CreateVenueInput = z.input<typeof organizerVenueCreate>;
 export type UpdateVenueInput = z.input<typeof organizerVenueUpdate>;
@@ -47,7 +47,7 @@ export async function listEventRooms(eventId: string, venueId?: string) {
 }
 
 type VenueAuditData = (id: string, diff: Record<string, unknown>) => Prisma.AuditLogCreateInput;
-type WriteContext = { dryRun: boolean; auditLogCreateData: VenueAuditData; wifi?: boolean; capture?: (audit: PersistedAudit, id: string, data: object) => void };
+type WriteContext = { dryRun: boolean; auditLogCreateData: VenueAuditData; wifi?: boolean; entity: 'venue' | 'room' };
 type VenueRow = Prisma.VenueGetPayload<{ select: typeof VENUE_SELECT }> & { wifiPassword?: string | null };
 type RoomRow = Prisma.RoomGetPayload<{ select: typeof ROOM_SELECT }>;
 const venueDefaults = { country: 'USA', website: null, mapUrl: null, parkingInfo: null, accessibilityInfo: null, wifiNetwork: null, emergencyContact: null, floorPlanUrl: null };
@@ -63,7 +63,7 @@ function changes(before: object | null, after: object, fields: object) {
     if (key === 'id' || (key === 'venueId' && before !== null) || next[key] === undefined) continue;
     const a = before ? previous[key] : null; const b = next[key];
     const bounded = boundedVenueJson(a) && boundedVenueJson(b);
-    if (a === b || (bounded && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b))))) continue;
+    if (before && (a === b || (bounded && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)))))) continue;
     diff[key] = ['emergencyContact', 'wifiNetwork', 'wifiPassword'].includes(key) || !bounded
       ? { changed: true } : { before: a, after: b };
   }
@@ -73,21 +73,20 @@ function withoutPassword<T extends object>(row: T) {
   const { wifiPassword: _password, ...safe } = row as T & { wifiPassword?: unknown };
   return safe;
 }
-async function finish<T extends { id: string }>(client: Prisma.TransactionClient, { dryRun, auditLogCreateData, capture }: WriteContext, current: T | null, wouldBe: object, patch: object, save: () => Promise<T>, persisted: object) {
-  if (dryRun) return { dryRun: true, current: current && withoutPassword(current), wouldBe: withoutPassword(wouldBe) };
+async function finish<T extends { id: string }>(client: Prisma.TransactionClient, { dryRun, auditLogCreateData, entity }: WriteContext, current: T | null, wouldBe: object, patch: object, save: () => Promise<T>) {
+  if (dryRun) return auditedWriteResult({ dryRun: true, current: current && withoutPassword(current), wouldBe: withoutPassword(wouldBe) });
   const diff = changes(current, wouldBe, patch);
-  if (current && !Object.keys(diff).length) return withoutPassword(current);
+  if (current && !Object.keys(diff).length) return auditedWriteResult(withoutPassword(current));
   const saved = await save();
   const writeAudit = () => client.auditLog.create({ data: auditLogCreateData(saved.id, diff) });
   const primary = await safeAuditWrite(writeAudit);
-  capture?.(primary, saved.id, current ? diff : persisted);
-  return withoutPassword(saved);
+  return auditedWriteResult(withoutPassword(saved), primary, [{ entityType: entity, entityId: saved.id, data: diff }]);
 }
 function createVenueRow(input: z.infer<typeof organizerVenueCreate>, ctx: WriteContext) {
   return transaction(ctx, async client => {
     const wouldBe = { ...venueDefaults, ...input };
-    return finish<VenueRow>(client, ctx, null, wouldBe, wouldBe,
-      () => client.venue.create({ data: input, select: { ...VENUE_SELECT, wifiPassword: ctx.wifi === true } }), input);
+    return finish<VenueRow>(client, ctx, null, wouldBe, input,
+      () => client.venue.create({ data: input, select: { ...VENUE_SELECT, wifiPassword: ctx.wifi === true } }));
   });
 }
 function updateVenueRow({ id, ...patch }: z.infer<typeof organizerVenueUpdate>, ctx: WriteContext) {
@@ -103,7 +102,7 @@ function updateVenueRow({ id, ...patch }: z.infer<typeof organizerVenueUpdate>, 
       patch = validated;
     }
     return finish(client, ctx, current, { ...current, ...patch }, patch,
-      () => client.venue.update({ where: { id }, data: patch, select: { ...VENUE_SELECT, wifiPassword: ctx.wifi === true } }), patch);
+      () => client.venue.update({ where: { id }, data: patch, select: { ...VENUE_SELECT, wifiPassword: ctx.wifi === true } }));
   });
 }
 function createRoomRow(input: z.infer<typeof roomCreate>, ctx: WriteContext) {
@@ -111,8 +110,8 @@ function createRoomRow(input: z.infer<typeof roomCreate>, ctx: WriteContext) {
     if (!await client.venue.findUnique({ where: { id: input.venueId }, select: { id: true } })) throw new Error('Venue not found.');
     validateMergedRoom(input);
     const wouldBe = { ...roomDefaults, ...input };
-    return finish(client, ctx, null, wouldBe, wouldBe,
-      () => client.room.create({ data: roomData(input), select: ROOM_SELECT }), input);
+    return finish(client, ctx, null, wouldBe, input,
+      () => client.room.create({ data: roomData(input), select: ROOM_SELECT }));
   });
 }
 function updateRoomRow({ id, venueId, ...patch }: z.infer<typeof roomUpdate>, ctx: WriteContext) {
@@ -131,27 +130,23 @@ function updateRoomRow({ id, venueId, ...patch }: z.infer<typeof roomUpdate>, ct
     const wouldBe = { ...current, ...patch };
     if (patch.capacity !== undefined || patch.softCapacity !== undefined) validateMergedRoom(wouldBe);
     return finish<RoomRow>(client, ctx, current, wouldBe, patch,
-      () => client.room.update({ where: { id }, data: roomData(patch), select: ROOM_SELECT }), patch);
+      () => client.room.update({ where: { id }, data: roomData(patch), select: ROOM_SELECT }));
   });
 }
 /** Authorization remains at each caller; all mutations share typed validation and atomic auditing. */
-export async function writeVenueEntity(entity: 'venue' | 'room', create: boolean, input: Record<string, unknown>, dryRun: boolean, auditLogCreateData: VenueAuditData, onCommitted?: (outcome: AuditedChange) => void) {
+export async function writeVenueEntity(entity: 'venue' | 'room', create: boolean, input: Record<string, unknown>, dryRun: boolean, auditLogCreateData: VenueAuditData) {
   if (!create && !input.id) throw new Error(entity === 'venue' ? 'Venue not found.' : 'Room not found.');
-  let outcome: AuditedChange | undefined;
-  const ctx = { dryRun, auditLogCreateData, capture: (audit: PersistedAudit, id: string, data: object) => {
-    outcome = { audit, changed: [{ entityType: entity, entityId: id, data }] };
-  } };
-  const business = entity === 'venue'
-    ? await (create ? createVenueRow(parseVenueInput(venueCreate, input), ctx) : updateVenueRow(parseVenueInput(venueUpdate, input), ctx))
-    : await (create ? createRoomRow(parseVenueInput(roomCreate, input), ctx) : updateRoomRow(parseVenueInput(roomUpdate, input), ctx));
-  if (outcome) onCommitted?.(outcome);
-  return business;
+  const ctx = { dryRun, auditLogCreateData, entity };
+  return entity === 'venue'
+    ? (create ? createVenueRow(parseVenueInput(venueCreate, input), ctx) : updateVenueRow(parseVenueInput(venueUpdate, input), ctx))
+    : (create ? createRoomRow(parseVenueInput(roomCreate, input), ctx) : updateRoomRow(parseVenueInput(roomUpdate, input), ctx));
 }
-function organizerContext(actorId: string, action: string, entityType: string): WriteContext {
-  return { dryRun: false, wifi: true, auditLogCreateData: (entityId, diff) => ({ actorType: 'HUMAN', actorId, action, entityType, entityId, diff: diff as Prisma.InputJsonObject }) };
+
+function organizerContext(actorId: string, action: string, entityType: 'venue' | 'room'): WriteContext {
+  return { dryRun: false, wifi: true, entity: entityType, auditLogCreateData: (entityId, diff) => ({ actorType: 'HUMAN', actorId, action, entityType, entityId, diff: diff as Prisma.InputJsonObject }) };
 }
 export async function createVenue(input: CreateVenueInput, actorId: string): Promise<ActionResult & { venueId?: string }> {
-  const saved = await createVenueRow(parseVenueInput(organizerVenueCreate, normalizeOrganizerVenue(input)), organizerContext(actorId, 'CREATE_VENUE', 'venue'));
+  const { business: saved } = await createVenueRow(parseVenueInput(organizerVenueCreate, normalizeOrganizerVenue(input)), organizerContext(actorId, 'CREATE_VENUE', 'venue'));
   return { success: true, venueId: 'id' in saved ? saved.id : undefined };
 }
 export async function updateVenue(input: UpdateVenueInput, actorId: string): Promise<ActionResult> {
@@ -159,7 +154,7 @@ export async function updateVenue(input: UpdateVenueInput, actorId: string): Pro
   return { success: true };
 }
 export async function createRoom(input: CreateRoomInput, actorId: string): Promise<ActionResult & { roomId?: string }> {
-  const saved = await createRoomRow(parseVenueInput(roomCreate, input), organizerContext(actorId, 'CREATE_ROOM', 'room'));
+  const { business: saved } = await createRoomRow(parseVenueInput(roomCreate, input), organizerContext(actorId, 'CREATE_ROOM', 'room'));
   return { success: true, roomId: 'id' in saved ? saved.id : undefined };
 }
 export async function updateRoom(input: UpdateRoomInput, actorId: string): Promise<ActionResult> {

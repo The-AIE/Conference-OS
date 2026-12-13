@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { expect, it } from "vitest";
-import { committedWrite, serializeWriteResult, writtenColumns } from "@/lib/mcp-tools/receipt";
+import { committedWrite, committedWithoutReceipt, serializeWriteResult, writtenColumns, type PostCommitWarning } from "@/lib/mcp-tools/receipt";
 
 const audit = { id: "stored-audit", createdAt: new Date("2026-12-01T01:02:03.456Z") };
 const receipt = { auditId: audit.id, tool: "fixture", at: audit.createdAt.toISOString(), changed: [] };
@@ -66,4 +66,16 @@ it("cannot serialize an internal carrier or mistake a business object for one", 
   expect(() => JSON.stringify(committedWrite({}, audit, []))).toThrow("Internal MCP write carrier");
   const business = { businessResult: 1, receiptRecord: audit, receipt: "owned" };
   expect(serializeWriteResult(business, "fixture")).toBe(business);
+});
+
+it("serializes missing receipts through the typed warning vocabulary and deduplication", () => {
+  const warnings: PostCommitWarning[] = ["RECEIPT_UNAVAILABLE", "CACHE_INVALIDATION_FAILED", "RECEIPT_UNAVAILABLE"];
+  expect(serializeWriteResult(committedWithoutReceipt({ created: true }, warnings), "create_track"))
+    .toEqual({ created: true, postCommitWarnings: ["RECEIPT_UNAVAILABLE", "CACHE_INVALIDATION_FAILED"] });
+  expect(serializeWriteResult(committedWithoutReceipt(null), "create_track"))
+    .toEqual({ result: null, postCommitWarnings: ["RECEIPT_UNAVAILABLE"] });
+  expect(() => serializeWriteResult(committedWithoutReceipt({ receipt: "owned" }), "create_track"))
+    .toThrow("Reserved MCP write metadata key");
+  // @ts-expect-error Undeclared warning codes must not reach a carrier.
+  committedWithoutReceipt({}, ["RECEIPT_UNAVAILBLE"]);
 });
