@@ -29,15 +29,9 @@ const log = createLogger('lib-homepage-sections');
  * The page as it renders today, in source order, per the section-order comment
  * at the top of `src/app/(public)/page.tsx`:
  *
- *   hero -> sponsor marquee -> sizzle reel -> past speakers -> tracks ->
- *   program days -> testimonials -> events directory -> news ->
- *   newsletter -> contact -> site directory
- *
- * The marketing-first plan runs SPEAKERS. TRACKS, PROGRAM_DAYS and TESTIMONIALS
- * run only when a bounded availability probe finds content.
- * Proof first (who shows up, what it feels like, who speaks, what is on),
- * then the directory. Sections without data render nothing, so a fresh
- * install still shows hero, directory, newsletter and site directory.
+ *   hero -> sponsor marquee -> sizzle reel -> past speakers -> tracks -> program days ->
+ *   testimonials -> events directory -> news -> newsletter -> contact -> site directory
+ * The marketing-first plan runs TRACKS, PROGRAM_DAYS and TESTIMONIALS only when available.
  *
  * Keep this list and that comment in step. Every zero-row tenant renders this,
  * so a wrong entry here silently changes every unadopted homepage.

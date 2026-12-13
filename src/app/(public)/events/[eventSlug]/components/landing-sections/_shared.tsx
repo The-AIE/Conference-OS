@@ -88,6 +88,7 @@ export type EventLandingSectionsProps = {
    * a past, completed, or cancelled event.
    */
   registrationClosed?: boolean;
+  capacityExhausted?: boolean;
   /**
    * The event has a public calendar export (/calendar.ics; not DRAFT). Gates
    * the hero "Add to calendar" link. Omitted/false → link hidden.
@@ -96,7 +97,6 @@ export type EventLandingSectionsProps = {
   scheduleIsPublished: boolean;
   /** At least one published session whose full span is inside the event window. */
   hasPublicScheduleContent: boolean;
-  /** At least one session that produces a card on the public speaker roster. */
   hasPublicSpeakerContent?: boolean;
   /**
    * Render socials in EventPublicFooter rather than the hero. Keep this optional prop for callers
@@ -139,7 +139,6 @@ export type EventLandingSectionsProps = {
   marqueeTile?: 'standard' | 'compact';
   /** Choose presentation based on the event type. */
   showScheduleCta?: boolean;
-  /** Whether attendees can save sessions to a personal agenda. */
   sessionSignupsEnabled?: boolean;
   emphasizeVenue?: boolean;
   scheduleSectionTitle?: string;

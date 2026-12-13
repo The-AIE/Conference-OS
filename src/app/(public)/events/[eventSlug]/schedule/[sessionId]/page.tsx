@@ -25,7 +25,8 @@ import {
   type ScheduleSessionDetail,
 } from '../session-detail';
 import SessionSignupForm from '../session-signup-form';
-import { resolvePublicTicketCta } from '@/lib/external-ticket';
+import { occupyingInventoryWhere } from '../../register/inventory-core';
+import { isEventCapacityExhausted, resolvePublicTicketCta } from '@/lib/external-ticket';
 
 interface SessionPageProps {
   params: Promise<{
@@ -95,6 +96,7 @@ const sessionSelect = {
       endDate: true,
       status: true,
       ticketSaleOpen: true,
+      totalCapacity: true,
       externalTicketUrl: true,
       sessionSignupsEnabled: true,
     },
@@ -108,7 +110,9 @@ const findPublishedSession = cache(async (eventSlug: string, sessionId: string) 
       isPublished: true,
       event: { slug: eventSlug },
     },
-    select: sessionSelect,
+    select: { ...sessionSelect, event: { select: { ...sessionSelect.event.select,
+      _count: { select: { registrations: { where: occupyingInventoryWhere({}) } } },
+    } } },
   });
   if (!session || !isSchedulePublished(session.event.scheduleStatus)) return null;
   // Keep parity with the schedule list — out-of-window talks are not public.
@@ -152,6 +156,7 @@ export default async function ScheduleSessionPage({ params }: SessionPageProps) 
   const ticketCta = resolvePublicTicketCta({
     eventSlug: session.event.slug,
     ticketSaleOpen: session.event.ticketSaleOpen,
+    capacityExhausted: isEventCapacityExhausted(session.event),
     externalTicketUrl: session.event.externalTicketUrl,
     status: session.event.status,
     endDate: session.event.endDate,

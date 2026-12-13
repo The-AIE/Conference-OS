@@ -9,6 +9,7 @@ import { CalendarPlus } from "lucide-react";
 import Link from "next/link";
 import { NewsletterSignupForm } from "@/components/newsletter-signup-form";
 import { shouldShowHeroGetTicketsCta, shouldShowHeroSubmitTalkCta } from "@/lib/event-hero-ctas";
+import { resolveComposedHeroCta } from '@/lib/featured-event-composition';
 import type { PublicTicketCta } from "@/lib/external-ticket";
 import { getEventTypeBadgeClassName, getEventTypeLabel } from "@/lib/event-type";
 import { PrimaryCta, SecondaryCta, HeroSupportingMeta, AttendeeOrganizationsMarquee, VenueHighlight, HeroMetaGrid, type EventLandingSectionsProps } from "./_shared";
@@ -39,16 +40,6 @@ export function HeroSection(props: EventLandingSectionsProps) {
     visualTemplate = 'orbit',
   } = props;
 
-  // Gate ticket CTAs on availability. A configured custom label and href select the organizer's
-  // destination and shared registration label.
-  const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
-  const ticketsHref = customHeroCta
-    ? resolved.heroCtaHref!
-    : ticketCtaHref || `/events/${eventSlug}/register`;
-  const ticketsExternal = customHeroCta
-    ? /^https?:\/\//i.test(resolved.heroCtaHref || '')
-    : ticketCtaExternal;
-
   const resolvedKind: PublicTicketCta['kind'] =
     ticketCtaKind ??
     (ticketCtaHref
@@ -59,10 +50,11 @@ export function HeroSection(props: EventLandingSectionsProps) {
         ? 'native'
         : 'hidden');
 
-  const showTicketsCta = shouldShowHeroGetTicketsCta({
-    ticketCtaKind: resolvedKind,
-    hasTicketTypes,
-    customHeroCta,
+  const heroCta = props.capacityExhausted || registrationClosed ? null : resolveComposedHeroCta({
+    showRegister: shouldShowHeroGetTicketsCta({ ticketCtaKind: resolvedKind, hasTicketTypes, customHeroCta: false }),
+    ticketCta: { kind: resolvedKind, href: ticketCtaHref || `/events/${eventSlug}/register` },
+    heroCtaLabel: resolved.heroCtaLabel,
+    heroCtaHref: resolvedKind === 'hidden' ? resolved.heroCtaHref : null,
   });
   const showSubmitTalkCta = shouldShowHeroSubmitTalkCta({
     cfpOpen: !cfpPresentation.featureOff && cfpPresentation.copy.state === "open",
@@ -118,12 +110,12 @@ export function HeroSection(props: EventLandingSectionsProps) {
                   </p>
                 )}
                 <div className="mb-10 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center">
-                  {showTicketsCta ? (
+                  {heroCta ? (
                     <PrimaryCta
-                      href={ticketsHref}
+                      href={heroCta.href}
                       resolved={resolved}
                       className="shrink-0 !rounded-sm"
-                      external={ticketsExternal}
+                      external={heroCta.external}
                     >
                       {resolved.heroCtaLabel || registerCtaLabel}
                     </PrimaryCta>
@@ -279,12 +271,12 @@ export function HeroSection(props: EventLandingSectionsProps) {
            * footer.
            */}
           <div className="mb-8 flex flex-col items-center gap-4 sm:flex-row sm:flex-wrap sm:justify-center">
-            {showTicketsCta ? (
+            {heroCta ? (
               <PrimaryCta
-                href={ticketsHref}
+                href={heroCta.href}
                 resolved={resolved}
                 className="shrink-0"
-                external={ticketsExternal}
+                external={heroCta.external}
               >
                 {resolved.heroCtaLabel || registerCtaLabel}
               </PrimaryCta>

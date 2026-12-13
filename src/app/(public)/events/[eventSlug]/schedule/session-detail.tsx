@@ -380,14 +380,14 @@ function WorkshopMaterialsSection({
                     Register / buy a ticket to unlock workshop materials
                   </Link>
                 )
-              ) : (
+              ) : ticketCtaHref === undefined ? (
                 <Link
                   href={`/events/${eventSlug}/register`}
                   className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-nebula-500 px-4 py-2 text-sm font-semibold text-white hover:bg-nebula-600"
                 >
                   Register / buy a ticket to unlock workshop materials
                 </Link>
-              )}
+              ) : null}
             </div>
           </div>
         </div>

@@ -5,7 +5,6 @@
  */
 import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-// User-driven scrolling; reduced motion uses instant paging. Controls reserve space during hydration.
 export type ShowcaseTone = 'dark' | 'light';
 type Edges = { atStart: boolean; atEnd: boolean; progress: number; overflow: boolean };
 const INITIAL_EDGES: Edges = { atStart: true, atEnd: true, progress: 0, overflow: false };
@@ -43,28 +42,24 @@ const BAR_TONE: Record<ShowcaseTone, { rail: string; thumb: string }> = {
 };
 export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName = 'w-44 sm:w-52 lg:w-60', }: { children?: ReactNode; label: string; tone?: ShowcaseTone; itemClassName?: string; }) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const pointerFocus = useRef(false);
   const frame = useRef<number | null>(null);
   const axis = useRef<ScrollAxis>({ sign: 1, fromEnd: false });
   const [edges, setEdges] = useState<Edges>(INITIAL_EDGES);
-  const items: Array<{ child: ReactNode; key: string | number }> = [];
-  Children.forEach(children, (child, index) => child !== null &&
-    items.push({ child, key: isValidElement(child) && child.key !== null ? child.key : index }));
-  const sync = useCallback(() => {
-    const el = trackRef.current;
-    if (!el) return;
-    const next = measure(el, axis.current);
-    setEdges((prev) =>
-      prev.atStart === next.atStart && prev.atEnd === next.atEnd && prev.overflow === next.overflow &&
-      Math.abs(prev.progress - next.progress) < 0.005 ? prev : next,
-    );
-  }, []);
+  const items = Children.toArray(children);
   const scheduleSync = useCallback(() => {
     if (frame.current !== null) return;
     frame.current = window.requestAnimationFrame(() => {
       frame.current = null;
-      sync();
+      const el = trackRef.current;
+      if (!el) return;
+      const next = measure(el, axis.current);
+      setEdges((prev) =>
+        prev.atStart === next.atStart && prev.atEnd === next.atEnd && prev.overflow === next.overflow &&
+        Math.abs(prev.progress - next.progress) < 0.005 ? prev : next,
+      );
     });
-  }, [sync]);
+  }, []);
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
@@ -96,31 +91,27 @@ export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName
       <div
         ref={trackRef} role="region" aria-label={label} tabIndex={0}
         onScroll={scheduleSync}
+        onPointerDownCapture={() => { pointerFocus.current = true; }}
+        onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) pointerFocus.current = false; }}
+        onKeyDownCapture={() => { pointerFocus.current = false; }}
         onFocus={(event) => {
-          if (event.target !== event.currentTarget) {
-            event.target.scrollIntoView({ block: 'nearest', inline: 'start', behavior: 'instant' });
-          }
+          if (pointerFocus.current || event.target === event.currentTarget) return;
+          event.target.scrollIntoView({ block: 'nearest', inline: 'start', behavior: 'instant' });
         }}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return;
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          if (event.target !== event.currentTarget || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
           event.preventDefault();
           page(event.key === 'ArrowLeft' ? -1 : 1);
         }}
         className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth -m-4 p-4 scroll-p-4 [-ms-overflow-style:none] [scrollbar-width:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-nebula-400 [--showcase-angle:90deg] rtl:[--showcase-angle:270deg] [mask-image:var(--showcase-mask)] focus-within:[mask-image:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
-        style={{
-          '--showcase-mask': `linear-gradient(var(--showcase-angle), ${fadeStart}, black 6%, black 94%, ${fadeEnd})`,
-        } as React.CSSProperties}>
+        style={{ '--showcase-mask': `linear-gradient(var(--showcase-angle), ${fadeStart}, black 6%, black 94%, ${fadeEnd})` } as React.CSSProperties}>
         <ul className="flex w-max gap-4 sm:gap-5">
-          {items.map((item) => (
-            <li key={item.key} className={`shrink-0 snap-start ${itemClassName}`}>{item.child}</li>
-          ))}
+          {items.map((child, index) => <li key={isValidElement(child) ? child.key : index} className={`shrink-0 snap-start ${itemClassName}`}>{child}</li>)}
         </ul>
       </div>
       {items.length > 1 ? (
         <div data-showcase-controls aria-hidden={!edges.overflow} style={{ visibility: edges.overflow ? 'visible' : 'hidden' }} className="mt-5 flex h-11 items-center gap-4">
-          <div aria-hidden="true"
-            className={`relative h-1 flex-1 overflow-hidden rounded-full ${bar.rail}`}>
+          <div aria-hidden="true" className={`relative h-1 flex-1 overflow-hidden rounded-full ${bar.rail}`}>
             <div className={`absolute inset-y-0 rounded-full ${bar.thumb}`}
               style={{ width: `${thumbWidth * 100}%`, insetInlineStart: `${edges.progress * (1 - thumbWidth) * 100}%` }}/>
           </div>
@@ -129,9 +120,7 @@ export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName
               const disabled = direction === -1 ? edges.atStart : edges.atEnd;
               const Icon = direction === -1 ? ChevronLeft : ChevronRight;
               return (
-                <button
-                  key={direction} type="button"
-                  onClick={() => page(direction)}
+                <button key={direction} type="button" onClick={() => page(direction)}
                   disabled={disabled} aria-label={direction === -1 ? `Previous ${label}` : `More ${label}`}
                   className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed ${BUTTON_TONE[tone]}`}>
                   <Icon className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />

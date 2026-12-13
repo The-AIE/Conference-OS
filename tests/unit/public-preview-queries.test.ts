@@ -843,7 +843,7 @@ it('does not enumerate Unicode scalars during module initialization', async () =
   vi.resetModules();
   const fromCodePoint = vi.spyOn(String, 'fromCodePoint');
   try {
-    await import('@/lib/public-speaker-roster');
+    await import('@/lib/public-preview-queries');
     expect(fromCodePoint.mock.calls.length).toBeLessThan(1000);
   } finally { fromCodePoint.mockRestore(); }
 });

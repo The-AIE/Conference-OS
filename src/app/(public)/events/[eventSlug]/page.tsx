@@ -51,6 +51,7 @@ import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
 import { buildEventMetadata } from '@/lib/event-metadata';
 import {
   isEventRegistrationClosed,
+  isEventCapacityExhausted,
   resolvePublicTicketCta,
 } from '@/lib/external-ticket';
 import {
@@ -191,13 +192,14 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     notFound();
   }
 
-  const capacityExhausted = event.totalCapacity != null && event._count.registrations >= event.totalCapacity;
+  const capacityExhausted = isEventCapacityExhausted(event);
 
   // Resolve the common public ticket CTA before inventory loading. Hidden and external CTAs can then
   // skip registration aggregates whose results they do not use.
   const ticketCta = resolvePublicTicketCta({
     eventSlug,
-    ticketSaleOpen: event.ticketSaleOpen && !capacityExhausted,
+    ticketSaleOpen: event.ticketSaleOpen,
+    capacityExhausted,
     externalTicketUrl: event.externalTicketUrl,
     status: event.status,
     endDate: event.endDate,
@@ -533,6 +535,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           }
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
+          capacityExhausted={capacityExhausted}
           calendarExportAvailable={event.status !== 'DRAFT'}
           scheduleIsPublished={scheduleIsPublished}
           hasPublicScheduleContent={featuredSessions.length > 0}

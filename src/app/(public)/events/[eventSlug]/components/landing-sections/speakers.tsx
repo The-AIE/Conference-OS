@@ -2,9 +2,10 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { Fragment } from "react";
+import { ShowcaseScroller } from "@/components/showcase-scroller";
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
-import { ShowcaseScroller } from "@/components/showcase-scroller";
 import { SpeakerTradingCardFace } from "@/components/speaker-portrait-frame";
 import { slugify } from "@/lib/slug";
 import { speakerProfileHref } from "@/lib/speaker-session-href";
@@ -14,6 +15,8 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
   const { eventSlug, featuredSpeakers, visualTemplate = 'orbit' } = props;
   if (featuredSpeakers.length === 0) return null;
   const isBroadside = visualTemplate === 'broadside';
+  const List = isBroadside ? 'ul' : ShowcaseScroller;
+  const Item = isBroadside ? 'li' : Fragment;
   return (
     <section
       className={
@@ -47,18 +50,18 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             See all speakers →
           </Link>
         </div>
-        {isBroadside ? (
-          <ul className="grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3">
-            {featuredSpeakers.map((speaker) => {
-              const subtitle = [speaker.title, speaker.company]
-                .filter(Boolean)
-                .join(' · ');
-              const profileHref = speakerProfileHref(
-                eventSlug,
-                slugify(speaker.name),
-              );
-              return (
-                <li key={speaker.name}>
+        <List label="Featured speakers" {...(isBroadside ? { className: 'grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3' } : {})}>
+          {featuredSpeakers.map((speaker) => {
+            const subtitle = [speaker.title, speaker.company]
+              .filter(Boolean)
+              .join(' · ');
+            const profileHref = speakerProfileHref(
+              eventSlug,
+              slugify(speaker.name),
+            );
+            return (
+              <Item key={speaker.name}>
+                {isBroadside ? (
                   <article className="vt-speaker-card flex h-full flex-col gap-4 border-b border-stone-200 pb-8 sm:flex-row sm:items-start">
                     <PersonAvatar
                       name={speaker.name}
@@ -81,25 +84,8 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
                       ) : null}
                     </div>
                   </article>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          // One swipeable row instead of a grid several screens tall: the
-          // visitor sees the lineup at a glance and the page keeps moving.
-          <ShowcaseScroller label="Featured speakers" tone="dark">
-            {featuredSpeakers.map((speaker) => {
-              const subtitle = [speaker.title, speaker.company]
-                .filter(Boolean)
-                .join(' · ');
-              const profileHref = speakerProfileHref(
-                eventSlug,
-                slugify(speaker.name),
-              );
-              return (
+                ) : (
                   <Link
-                    key={speaker.name}
                     href={profileHref}
                     className="vt-speaker-card block focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nebula-600"
                   >
@@ -114,10 +100,11 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
                       }
                     />
                   </Link>
-              );
-            })}
-          </ShowcaseScroller>
-        )}
+                )}
+              </Item>
+            );
+          })}
+        </List>
       </div>
     </section>
   );

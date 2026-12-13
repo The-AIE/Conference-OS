@@ -17,7 +17,9 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
  */
 
 import { prisma } from '@/lib/db';
+import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import {
+  isEventCapacityExhausted,
   isEventSellableTicketsSoldOut,
   publicTicketCtaLabel,
   readExternalTicketUrl,
@@ -253,6 +255,8 @@ async function loadEventBrand(
       logoUrl: true,
       slug: true,
       ticketSaleOpen: true,
+      totalCapacity: true,
+      _count: { select: { registrations: { where: occupyingInventoryWhere({}) } } },
       externalTicketUrl: true,
       status: true,
       startDate: true,
@@ -274,6 +278,7 @@ async function loadEventBrand(
   const preliminaryCta = resolvePublicTicketCta({
     eventSlug: event.slug,
     ticketSaleOpen: event.ticketSaleOpen,
+    capacityExhausted: isEventCapacityExhausted(event),
     externalTicketUrl: event.externalTicketUrl,
     status: event.status,
     endDate: event.endDate,
@@ -307,6 +312,7 @@ async function loadEventBrand(
   const ticketCta = resolvePublicTicketCta({
     eventSlug: event.slug,
     ticketSaleOpen: event.ticketSaleOpen,
+    capacityExhausted: isEventCapacityExhausted(event),
     externalTicketUrl: event.externalTicketUrl,
     status: event.status,
     endDate: event.endDate,

@@ -103,6 +103,10 @@ export function isEventSellableTicketsSoldOut(
   return sellable.every((ticket) => ticket.quantity - ticket.sold <= 0);
 }
 
+export function isEventCapacityExhausted(event: { totalCapacity?: number | null; _count?: { registrations: number } }): boolean {
+  return event.totalCapacity != null && (event._count?.registrations ?? 0) >= event.totalCapacity;
+}
+
 /**
  * Hide ticket actions for closed sales, past events, or already-registered viewers; otherwise use a
  * valid external HTTPS destination or native /register with sellable inventory. Optional viewer and
@@ -117,13 +121,15 @@ export function resolvePublicTicketCta(input: {
   now?: Date;
   /** Hide when the signed-in visitor already holds a non-cancelled Registration. */
   alreadyRegistered?: boolean;
+  /** Occupying inventory includes confirmed registrations and active pending holds. */
+  capacityExhausted?: boolean;
   /**
    * Hide native CTAs when every non-comped/scholarship TicketType is sold out.
    * Ignored for external CTAs (local inventory does not gate third-party sales).
    */
   allSellableTicketsSoldOut?: boolean;
 }): PublicTicketCta {
-  if (input.alreadyRegistered) {
+  if (input.alreadyRegistered || input.capacityExhausted) {
     return { kind: 'hidden' };
   }
 

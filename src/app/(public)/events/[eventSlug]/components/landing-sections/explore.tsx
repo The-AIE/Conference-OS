@@ -7,18 +7,13 @@ import { ticketAvailabilityCopy } from "./tickets";
 import { getReadableTextColor, isValidHex } from "@/lib/theme";
 import { ArrowUpRight, Building2, CalendarDays, CircleHelp, GraduationCap, Layers, MapPin, Megaphone, Mic, Ticket, type LucideIcon } from "lucide-react";
 import { type EventLandingSectionsProps } from "./_shared";
-// Only link to populated destinations; fewer than three cards hides this section.
 export type ExploreCard = {
   key: string; title: string; href: string;
   body: string; stat: string | null;
   external: boolean; icon: LucideIcon;
 };
-/** Fewer cards than this reads as a stub, not a tour of the site. */
 export const MIN_EXPLORE_CARDS = 3;
-export function buildExploreCards(
-  props: Pick<EventLandingSectionsProps, "eventSlug" | "eventType" | "sponsorsByTier" | "tracks"> &
-    Partial<EventLandingSectionsProps>,
-): ExploreCard[] {
+export function buildExploreCards(props: Pick<EventLandingSectionsProps, "eventSlug" | "eventType" | "sponsorsByTier" | "tracks"> & Partial<EventLandingSectionsProps>): ExploreCard[] {
   const base = `/events/${props.eventSlug}`;
   const cards: ExploreCard[] = [];
   const add = (key: string, title: string, body: string, icon: LucideIcon,
@@ -29,9 +24,7 @@ export function buildExploreCards(
       ? "Every session by day, room and track. Build your own agenda."
       : "Every session by day, room and track.", CalendarDays);
   }
-  if (props.hasPublicSpeakerContent) {
-    add("speakers", "Speakers", "Who is on stage, what they work on and when to catch them.", Mic);
-  }
+  if (props.hasPublicSpeakerContent) add("speakers", "Speakers", "Who is on stage, what they work on and when to catch them.", Mic);
   if (props.scheduleIsPublished && props.tracks.length > 0) {
     add("tracks", "Tracks", "Explore the topics that fit the work you do.", Layers, `${props.tracks.length} ${props.tracks.length === 1 ? "track" : "tracks"}`);
   }
@@ -45,16 +38,12 @@ export function buildExploreCards(
       : `${props.venue.name}. Address information.`, MapPin,
       [props.venue.city, props.venue.state].filter(Boolean).join(", ") || null);
   }
-  if (props.hasFaq) {
-    add("faq", "FAQ", "Answers to what attendees ask before they register.", CircleHelp);
-  }
+  if (props.hasFaq) add("faq", "FAQ", "Answers to what attendees ask before they register.", CircleHelp);
   const cfp = props.cfpPresentation;
   if (cfp && !cfp.featureOff && cfp.copy.state === "open") {
     add("cfp", "Speak", "The call for proposals is open. Pitch a session.", Megaphone, "Open now");
   }
-  if (props.scholarshipOpen) {
-    add("scholarships", "Scholarships", "Apply for a seat if cost stands between you and the room.", GraduationCap, "Open now");
-  }
+  if (props.scholarshipOpen) add("scholarships", "Scholarships", "Apply for a seat if cost stands between you and the room.", GraduationCap, "Open now");
   if (props.ticketSaleOpen) {
     add("tickets", props.resolved?.heroCtaLabel || props.registerCtaLabel || "Register", ticketAvailabilityCopy(props), Ticket, null,
       props.ticketCtaHref ?? `${base}/register`, Boolean(props.ticketCtaExternal));
@@ -84,8 +73,7 @@ export function ExploreSection(props: EventLandingSectionsProps) {
               : cards.length % 3 === 2 && index === 0 ? "lg:col-span-2" : "lg:col-span-1";
             return (
               <li key={card.key} className={`${cards.length % 2 && index === cards.length - 1 ? "sm:col-span-2 " : ""}${span}`}>
-                <Link
-                  href={card.href}
+                <Link href={card.href}
                   {...(card.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
                   className={`group flex h-full min-h-40 flex-col rounded-2xl border p-6 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition motion-safe:hover:-translate-y-0.5 ${broadside ? "border-stone-300 bg-white hover:border-stone-500 focus-visible:outline-stone-700" : "border-white/10 bg-white/[0.04] hover:border-white/30 hover:bg-white/[0.08] focus-visible:outline-[#66AAFF]"}`}>
                   <div className="flex items-start justify-between gap-4">
@@ -98,9 +86,7 @@ export function ExploreSection(props: EventLandingSectionsProps) {
                   </div>
                   <h3 className={`mt-5 text-xl font-semibold ${broadside ? "text-stone-950" : "text-white"}`}>{card.title}</h3>
                   <p className={`mt-2 text-sm leading-relaxed ${broadside ? "text-stone-600" : "text-white/65"}`}>{card.body}</p>
-                  {card.stat ? (
-                    <p className={`mt-auto pt-5 font-mono-stat text-xs uppercase tracking-[0.14em] ${broadside ? "text-stone-600" : "text-white/55"}`}>{card.stat}</p>
-                  ) : null}
+                  {card.stat ? <p className={`mt-auto pt-5 font-mono-stat text-xs uppercase tracking-[0.14em] ${broadside ? "text-stone-600" : "text-white/55"}`}>{card.stat}</p> : null}
                 </Link>
               </li>
             );

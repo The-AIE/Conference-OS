@@ -297,7 +297,7 @@
   },
   {
     "path": "src/lib/public-preview-queries.ts",
-    "lines": 719
+    "lines": 768
   },
   {
     "path": "src/lib/registration-payment-state.ts",

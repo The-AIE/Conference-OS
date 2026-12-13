@@ -14,8 +14,8 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createElement } from 'react';
-import type { ReactNode } from 'react';
+import { cloneElement, createElement, type ReactNode } from 'react';
+import { parseSiteChrome } from '@/lib/site-chrome-config';
 import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
 import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
 import { PUBLIC_PREVIEW_BUDGETS } from '@/lib/public-preview-queries';
@@ -30,7 +30,7 @@ const {
   loadHomepageCampaignState,
   standardLoaderCalls,
   pageCoverage,
-  sessionFindMany, queryRaw, sessionStartTime,
+  sessionFindMany, sessionFindFirst, queryRaw, sessionStartTime,
 } = vi.hoisted(() => ({
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
@@ -39,10 +39,10 @@ const {
   loadHomepageCampaignState: vi.fn(),
   standardLoaderCalls: [] as string[],
   pageCoverage: { enabled: false, sections: [] as string[] },
-  sessionFindMany: vi.fn(), queryRaw: vi.fn(), sessionStartTime: Object.freeze({ modelName: 'Session', name: 'startTime' }),
+  sessionFindMany: vi.fn(), sessionFindFirst: vi.fn(), queryRaw: vi.fn(), sessionStartTime: Object.freeze({ modelName: 'Session', name: 'startTime' }),
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: queryRaw, event: { findUnique }, session: { fields: { startTime: sessionStartTime }, findMany: sessionFindMany } } }));
+vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: queryRaw, event: { findUnique }, organization: { findFirst: async () => null }, ticketType: { findMany: async () => [{ quantity: 100, sold: 0 }] }, session: { fields: { startTime: sessionStartTime }, findFirst: sessionFindFirst, findMany: sessionFindMany } } }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -55,14 +55,28 @@ vi.mock('@/components/homepage-renderers', () => ({
     NEWS: () => createElement('div', { 'data-mock': 'ComposedNews' }),
   },
 }));
-vi.mock('@/app/(public)/homepage-campaign-phase-client', () => ({
+vi.mock('@/app/(public)/homepage-campaign-phase-client', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/(public)/homepage-campaign-phase-client')>(),
   HomepageCampaignPhaseBridge: () =>
     createElement('div', { 'data-mock': 'PhaseBridge' }),
 }));
-vi.mock('@/app/(public)/events/[eventSlug]/event-wrapper', () => ({
-  EventWrapper: ({ children }: { children?: ReactNode }) =>
-    createElement('div', { 'data-mock': 'EventWrapper' }, children),
-}));
+vi.mock('@/app/(public)/events/[eventSlug]/event-wrapper', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/event-wrapper')>();
+  return { ...actual, EventWrapper: (props: Parameters<typeof actual.EventWrapper>[0]) => pageCoverage.enabled
+    ? createElement(actual.EventWrapper, props) : createElement('div', { 'data-mock': 'EventWrapper' }, props.children) };
+});
+vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-pathname': '/events/helios-2027' }), cookies: async () => ({ get: () => undefined }) }));
+vi.mock('next/navigation', async importOriginal => ({ ...await importOriginal<typeof import('next/navigation')>(), usePathname: () => '/events/helios-2027', useParams: () => ({ eventSlug: 'helios-2027' }), useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('@/lib/public-event-access', () => ({ resolvePublicEventAccess: async () => ({ ok: true }) }));
+vi.mock('@/lib/nav-items-query', () => ({ getEventHeaderNavOverride: async () => null, getSiteFooterOverride: async () => null, getSiteFooterLegalOverride: async () => null, getSiteFooterLegalLinks: async () => [] }));
+vi.mock('@/lib/site-announcement-public', () => ({ getPublicSiteAnnouncement: async () => null }));
+vi.mock('@/lib/organization-root-branding', () => ({ getCachedOrgRootBranding: async () => ({ blurb: null }) }));
+vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => null }));
+vi.mock('@/lib/workshop-access-server', () => ({ viewerHoldsEventTicket: async () => false }));
+vi.mock('@/components/clerk-provider-wrapper', () => ({ ConditionalUserButton: () => null }));
+vi.mock('@/components/contextual-help-panel', () => ({ ContextualHelpPanel: () => null }));
+vi.mock('@/components/analytics/site-analytics', () => ({ SiteAnalytics: () => null }));
+vi.mock('@/components/analytics/marketing-consent-banner', () => ({ MarketingConsentBanner: () => null }));
 vi.mock('@/app/(public)/events/[eventSlug]/components/event-landing-sections', async (importOriginal) => {
   const actual = await importOriginal<typeof LandingSectionsModule>();
   return { ...actual, EventLandingSections: (props: Parameters<typeof actual.EventLandingSections>[0]) =>
@@ -116,6 +130,8 @@ vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import PublicLayout from '@/app/(public)/layout';
+import ScheduleSessionPage from '@/app/(public)/events/[eventSlug]/schedule/[sessionId]/page';
 import EventPage from '@/app/(public)/events/[eventSlug]/page';
 
 const EVENT_ID = 'event-1';
@@ -183,12 +199,17 @@ function campaignState(overrides: Record<string, unknown> = {}) {
   });
 }
 
-async function render(demo?: string): Promise<string> {
+async function render(demo?: string, shell = false): Promise<string> {
   const element = await EventPage({
     params: Promise.resolve({ eventSlug: 'helios-2027' }),
     searchParams: Promise.resolve(demo ? { demo } : {}),
   });
-  return renderToStaticMarkup(element);
+  return shell ? renderPublic(element) : renderToStaticMarkup(element);
+}
+
+async function renderPublic(children: ReactNode) {
+  const layout = await PublicLayout({ children });
+  return ['compact', 'brand'].map(presentation => renderToStaticMarkup(cloneElement(layout, { siteChrome: parseSiteChrome({ presentation }) }))).join('');
 }
 
 const COMPOSED_HERO = 'data-mock="ComposedHero"';
@@ -679,16 +700,49 @@ describe('real event page Explore availability (#726)', () => {
       for (const price of [0, 49900]) for (const occupied of [0, 1]) for (const externalTicketUrl of [null, 'https://tickets.example/helios']) {
         findUnique.mockResolvedValue(event({ eventType, totalCapacity: 1, ticketSaleOpen: true, externalTicketUrl,
           venue: DURHAM_VENUE, scholarshipOpen: true, _count: { registrations: occupied, faqItems: 1 },
-          pageConfig: { sections: ['explore', 'tickets'].map(key => ({ key, visible: true })) },
+          pageConfig: { sections: ['hero', 'explore', 'tickets'].map(key => ({ key, visible: true })) },
           ticketTypes: [{ id: 'remaining', price, quantity: 100 }] }));
-        const html = await render();
+        const html = await render(undefined, true);
         expect(html.includes('tickets-heading')).toBe(occupied === 0);
         if (occupied) {
           for (const copy of ['Tickets are on sale', 'Registration is open', 'RSVP is open', 'Enrollment is open']) expect(html).not.toContain(copy);
           expect(html).not.toContain('href="/events/helios-2027/register"'); if (externalTicketUrl) expect(html).not.toContain(`href="${externalTicketUrl}"`);
         } else if (price) expect(html).toContain(externalTicketUrl ? 'Registration is open. View ticket options.' : 'Tickets are on sale. Claim yours.');
       }
-      expect(findUnique.mock.lastCall?.[0].include._count.select.registrations).toEqual({ where: occupyingInventoryWhere({}, new Date()) });
+      expect(findUnique.mock.calls.filter(([args]) => args.include).at(-1)?.[0].include._count.select.registrations).toEqual({ where: occupyingInventoryWhere({}, new Date()) });
+    } finally { vi.useRealTimers(); }
+  });
+  it.each([null, 'https://tickets.example/helios'])('shares the resolved %s destination across hero, band and Explore', async externalTicketUrl => {
+    const heroCtaHref = 'https://legacy.example/checkout';
+    findUnique.mockResolvedValue(event({ ticketSaleOpen: true, externalTicketUrl, venue: DURHAM_VENUE,
+      ticketTypes: [{ id: 'remaining', price: 100, quantity: 100 }], _count: { registrations: 0, faqItems: 1 },
+      pageConfig: { heroCtaLabel: 'Register', heroCtaHref, sections: ['hero', 'tickets', 'explore'].map(key => ({ key, visible: true })) } }));
+    const html = await render();
+    expect(countLiteral(html, `href="${externalTicketUrl ?? '/events/helios-2027/register'}"`)).toBe(3);
+    expect(html).not.toContain(heroCtaHref);
+    expect(countLiteral(html, 'target="_blank"')).toBe(externalTicketUrl ? 3 : 0);
+    findUnique.mockResolvedValue(event({ externalTicketUrl, venue: DURHAM_VENUE, scholarshipOpen: true, _count: { registrations: 0, faqItems: 1 }, pageConfig: { heroCtaLabel: 'Save the date', heroCtaHref, sections: ['hero', 'tickets', 'explore'].map(key => ({ key, visible: true })) } }));
+    const closed = await render();
+    expect(countLiteral(closed, `href="${heroCtaHref}"`)).toBe(1);
+    expect(closed).not.toContain(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`);
+    expect(closed).not.toContain('tickets-heading');
+  });
+  it.each([null, 'https://tickets.example/helios'])('hides full-event shell and session registration for %s including pending holds', async externalTicketUrl => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2027-04-01'));
+    try {
+      for (const occupied of [0, 1]) {
+        const fullEvent = event({ totalCapacity: 1, ticketSaleOpen: true, externalTicketUrl, scheduleStatus: 'PUBLISHED', _count: { registrations: occupied } });
+        findUnique.mockResolvedValue(fullEvent);
+        sessionFindFirst.mockResolvedValue({ id: 'talk', title: 'Capacity workshop', sessionType: 'WORKSHOP', startTime: fullEvent.startDate, endTime: fullEvent.endDate,
+          event: fullEvent, speakers: [], signups: [], tags: [], workshopMaterials: [{ id: 'material', title: 'Workbook', url: 'https://example.test/workbook', isGated: true }] });
+        const detail = await ScheduleSessionPage({ params: Promise.resolve({ eventSlug: fullEvent.slug, sessionId: 'talk' }) });
+        const html = await renderPublic(detail);
+        expect(html.includes(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`)).toBe(!occupied);
+        expect(renderToStaticMarkup(detail).includes(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`)).toBe(!occupied);
+        if (occupied) expect(html).not.toContain('href="/events/helios-2027/register"');
+        expect(findUnique.mock.lastCall?.[0].select._count.select.registrations).toEqual({ where: occupyingInventoryWhere({}, new Date()) });
+        expect(sessionFindFirst.mock.lastCall?.[0].select.event.select._count.select.registrations).toEqual({ where: occupyingInventoryWhere({}, new Date()) });
+      }
     } finally { vi.useRealTimers(); }
   });
   it.each(['Buy passes', null])('uses the shared %s CTA label on all three surfaces', async heroCtaLabel => {

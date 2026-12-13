@@ -44,19 +44,10 @@ const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
 const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
 export type MarqueeTile = 'standard' | 'compact';
 
-/** Split large rosters into rows moving in opposite directions. */
 export const MARQUEE_TWO_ROW_THRESHOLD = 16;
-
-/** Deal entries alternately so each row keeps the roster's ordering and mix. */
-export function splitMarqueeRows(
-  items: readonly MarqueeEntry[],
-  rows: 1 | 2,
-): MarqueeEntry[][] {
-  if (rows === 1) return [[...items]];
-  const first: MarqueeEntry[] = [];
-  const second: MarqueeEntry[] = [];
-  items.forEach((entry, index) => (index % 2 === 0 ? first : second).push(entry));
-  return second.length > 0 ? [first, second] : [first];
+/** Deal alternately; omit an empty second row. */
+export function splitMarqueeRows(items: readonly MarqueeEntry[], rows: 1 | 2): MarqueeEntry[][] {
+  return Array.from({ length: rows }, (_, row) => items.filter((_, index) => index % rows === row)).filter((row, index) => row.length || index === 0);
 }
 const MARK_TONE: Record<MarqueeVariant, string> = {
   orbit: '[filter:brightness(0)_invert(1)] opacity-60 hover:opacity-90',
@@ -231,15 +222,10 @@ export function CompanyMarquee({
   tile?: MarqueeTile;
   /**
    * Full loop duration in seconds — lower is faster. Defaults to at least
-   * 220s for one row, divided by the number of rows. Larger rosters get
-   * 10s per entry before division. An explicit value overrides each row
-   * unchanged. Each row repeats equal-width copies for a continuous loop.
+   * 220s or 10s per entry, divided by rows. An explicit value applies to each row.
    */
   speedSeconds?: number;
-  /**
-   * Strips to draw. Omitted picks two once the roster reaches
-   * MARQUEE_TWO_ROW_THRESHOLD; pass 1 to force a single strip.
-   */
+  /** Omitted picks two rows at MARQUEE_TWO_ROW_THRESHOLD. */
   rows?: 1 | 2;
 }) {
   // Two independent sources of "paused" so a hover-out never silently
@@ -249,6 +235,7 @@ export function CompanyMarquee({
   const [explicitlyPaused, setExplicitlyPaused] = useState(false);
   const [hovering, setHovering] = useState(false);
   const paused = explicitlyPaused || hovering;
+  const PauseIcon = explicitlyPaused ? Play : Pause;
   const reducedMotion = useReducedMotion();
   const labelId = useId();
   const viewport = useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
@@ -302,11 +289,7 @@ export function CompanyMarquee({
               : 'border-white/15 bg-space-900/80 text-white/70 hover:text-white focus-visible:outline-white'
           }`}
         >
-          {explicitlyPaused ? (
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
+          <PauseIcon className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
       <div

@@ -83,6 +83,20 @@ describe('marquee loop geometry and timing (#726)', () => {
   });
 });
 describe('showcase paint and keyboard contracts (#726)', () => {
+  it('keeps pointer focus stationary and scrolls keyboard focus on a non-leading speaker link', () => {
+    render(createElement(ShowcaseScroller, { label: 'Speakers' }, ...['Ada', 'Bob'].map(name => createElement('a', { key: name, href: `/speakers/${name}` }, name))));
+    const bob = screen.getByRole('link', { name: 'Bob' });
+    bob.scrollIntoView = vi.fn();
+    fireEvent.pointerDown(bob);
+    bob.focus();
+    expect(bob.scrollIntoView).not.toHaveBeenCalled();
+    fireEvent.pointerUp(bob);
+    expect(bob.getAttribute('href')).toBe('/speakers/Bob');
+    bob.blur();
+    fireEvent.keyDown(screen.getByRole('region'), { key: 'Tab' });
+    bob.focus();
+    expect(bob.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'start', behavior: 'instant' });
+  });
   it('keeps keyed card identity and focus through reorder, with an index fallback for unkeyed cards', () => {
     const card = (name: string, key?: string) => createElement('input', { key, 'aria-label': name });
     const { rerender } = render(createElement(ShowcaseScroller, { label: 'Speakers' }, card('Ada', 'ada'), card('Bob', 'bob')));

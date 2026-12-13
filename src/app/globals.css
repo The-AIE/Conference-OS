@@ -252,8 +252,6 @@
   animation-play-state: paused;
 }
 
-/* Second marquee row runs the other way so two rows read as one moving wall
-   rather than a duplicated strip. */
 .public-ticker-track[data-direction="reverse"] {
   animation-direction: reverse;
 }

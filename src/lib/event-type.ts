@@ -222,27 +222,10 @@ const CONFERENCE_SECTION_VISIBILITY: Record<EventTypeSectionKey, boolean> = {
   explore: true,
 };
 
-/**
- * Marketing-first: show what the event feels like (video, keynotes, speakers,
- * tracks) before the logistics, tour the rest of the site with `explore`, then
- * close with proof and the ways to take part. Saved organizer order still wins.
- */
 const CONFERENCE_SECTION_ORDER: readonly EventTypeSectionKey[] = [
-  'hero',
-  'sizzle',
-  'about',
-  'keynotes',
-  'speakers',
-  'tracks',
-  'schedule',
-  'explore',
-  'sponsors',
-  'reviews',
-  'tickets',
-  'travel',
-  'cfp',
-  'scholarships',
-  'recap',
+  'hero', 'sizzle', 'about', 'keynotes', 'speakers',
+  'tracks', 'schedule', 'explore', 'sponsors', 'reviews',
+  'tickets', 'travel', 'cfp', 'scholarships', 'recap',
 ];
 
 function buildCapabilities(

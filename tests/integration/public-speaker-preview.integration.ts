@@ -4,12 +4,22 @@
  */
 import { Prisma, type RegistrationStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
-const state = vi.hoisted(() => ({ client: undefined as unknown }));
+const state = vi.hoisted(() => ({ client: undefined as unknown, slug: '' }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
-import { PUBLIC_PREVIEW_BUDGETS, loadEventFeaturedSpeakers } from '@/lib/public-preview-queries';
-import { PUBLIC_SPEAKER_SOURCE_LIMIT } from '@/lib/public-speaker-roster';
+vi.mock('next/navigation', async importOriginal => ({ ...await importOriginal<typeof import('next/navigation')>(), usePathname: () => `/events/${state.slug}`, useParams: () => ({ eventSlug: state.slug }), useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => null }));
+vi.mock('@/lib/workshop-access-server', () => ({ viewerHoldsEventTicket: async () => false }));
+vi.mock('@/components/clerk-provider-wrapper', () => ({ ConditionalUserButton: () => null }));
+vi.mock('@/components/contextual-help-panel', () => ({ ContextualHelpPanel: () => null }));
+import { getPublicBrand } from '@/lib/public-brand';
+import PublicLayoutClient from '@/app/(public)/public-layout-client';
+import ScheduleSessionPage from '@/app/(public)/events/[eventSlug]/schedule/[sessionId]/page';
+import { parseSiteChrome } from '@/lib/site-chrome-config';
+import { PUBLIC_PREVIEW_BUDGETS, PUBLIC_SPEAKER_SOURCE_LIMIT, loadEventFeaturedSpeakers } from '@/lib/public-preview-queries';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import { slugify } from '@/lib/slug';
 import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
@@ -68,6 +78,26 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
       expect(page._count.registrations, JSON.stringify([status, age, inventoryExpiresAt])).toBe(Number(occupies));
       expect(await db.registration.count({ where: occupyingInventoryWhere({ eventId: input.eventId }, now) })).toBe(page._count.registrations);
       await db.registration.delete({ where: { id: row.id } });
+    }
+  });
+  it('renders full-event shell and session CTAs from confirmed and active-pending PostgreSQL inventory', async () => {
+    const { db, input, session } = await fixture();
+    const ticket = await db.ticketType.create({ data: { eventId: input.eventId, name: 'Available tier', price: 100, quantity: 100 } });
+    const talk = await db.session.create({ data: { ...session, sessionType: 'WORKSHOP', workshopMaterials: { create: { title: 'Workbook', url: 'https://example.test/workbook', isGated: true } } } });
+    const registration = await db.registration.create({ data: { eventId: input.eventId, ticketTypeId: ticket.id, firstName: 'Capacity', lastName: 'Fixture', email: 'capacity@example.test', status: 'PENDING', inventoryExpiresAt: new Date(Date.now() + 600000) } });
+    for (const externalTicketUrl of [null, 'https://tickets.example/event']) {
+      const event = await db.event.update({ where: { id: input.eventId }, data: { status: 'PUBLISHED', totalCapacity: 1, ticketSaleOpen: true, externalTicketUrl } });
+      state.slug = event.slug;
+      for (const status of ['CONFIRMED', 'PENDING', 'CANCELLED'] as const) {
+        await db.registration.update({ where: { id: registration.id }, data: { status } });
+        const brand = await getPublicBrand(event.slug);
+        const detail = await ScheduleSessionPage({ params: Promise.resolve({ eventSlug: event.slug, sessionId: talk.id }) });
+        for (const presentation of ['compact', 'brand']) {
+          const html = renderToStaticMarkup(createElement(PublicLayoutClient, { initialBrand: brand!, siteChrome: parseSiteChrome({ presentation }) }, detail));
+          expect(html.includes(`href="${externalTicketUrl ?? `/events/${event.slug}/register`}"`)).toBe(status === 'CANCELLED');
+          if (status !== 'CANCELLED') expect(html).not.toContain(`href="/events/${event.slug}/register"`);
+        }
+      }
     }
   });
   it('returns eight unique reachable people after repeated speakers and a five-person panel, with bounded transfer', async () => {
