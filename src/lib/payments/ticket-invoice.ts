@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type Stripe from 'stripe';
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
@@ -19,7 +20,7 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
         include: {
           event: { select: { slug: true, totalCapacity: true } },
           groupOrder: true,
-          registrations: { orderBy: { id: 'asc' }, include: { ticketType: true, groupSeat: { select: { revokedAt: true } } } },
+          registrations: { orderBy: { id: 'asc' }, include: { ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder, ticketType: true, groupSeat: { select: { revokedAt: true } } } },
         },
       },
     },
