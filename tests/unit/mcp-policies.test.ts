@@ -668,7 +668,7 @@ describe("update_event_policies", () => {
       { refundPolicy: "new refund", dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/connection reset/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
     expect(probe.committed()).toBe(false);
     expect(probe.txAudit).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -933,7 +933,7 @@ describe("upsert_event_custom_policy", () => {
       { title: "Photo Release", body: "Bring a camera.", isPublished: true, dryRun: false },
       key()
     );
-    expect(res.error?.message).toMatch(/connection reset/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
     expect(probe.committed()).toBe(false);
     expect(probe.txAudit).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).not.toHaveBeenCalled();
@@ -1308,7 +1308,7 @@ describe("upsert_legal_document", () => {
       },
       systemKey()
     );
-    expect(res.error?.message).toMatch(/connection reset/);
+    expect(res.error).toEqual({ code: -32000, message: "Internal server error" });
     expect(probe.committed()).toBe(false);
     expect(probe.txAudit).toHaveBeenCalledTimes(1);
     expect(mockAuditLogCreate).not.toHaveBeenCalled();

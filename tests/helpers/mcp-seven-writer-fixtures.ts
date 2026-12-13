@@ -16,7 +16,7 @@ export function sevenWriterFixtures(ids: FixtureIds) {
     { tool: "unlink_speaker_from_session", entity: "session_speaker", action: "MCP_DELETE_SESSION_SPEAKER", args: { eventId: ids.event, sessionSpeakerId: ids.speaker, dryRun: false }, fields: [] },
     { tool: "create_venue", entity: "venue", action: "MCP_CREATE_VENUE", args: { name: "New venue", address: "Street", city: "City", state: "State", zip: "12345", parkingInfo: PRIVATE_TEXT, confirm: true }, fields: ["address", "city", "country", "name", "parkingInfo", "state", "zip"] },
     { tool: "update_venue", entity: "venue", action: "MCP_UPDATE_VENUE", args: { id: ids.venue, name: "Changed venue", parkingInfo: PRIVATE_TEXT, website: null, confirm: true }, fields: ["name", "parkingInfo", "website"] },
-    { tool: "create_room", entity: "room", action: "MCP_CREATE_ROOM", args: { venueId: ids.venue, name: "New room", roomType: "BREAKOUT", avEquipment: { privateNestedKey: PRIVATE_TEXT }, confirm: true }, fields: ["accessibleEntrance", "avEquipment", "capacity", "isActive", "name", "roomType", "softCapacity", "venueId"] },
+    { tool: "create_room", entity: "room", action: "MCP_CREATE_ROOM", args: { venueId: ids.venue, name: "New room", roomType: "BREAKOUT", avEquipment: { privateNestedKey: PRIVATE_TEXT }, confirm: true }, fields: ["accessibleEntrance", "avEquipment", "isActive", "name", "roomType", "venueId"] },
     { tool: "update_room", entity: "room", action: "MCP_UPDATE_ROOM", args: { id: ids.room, notes: PRIVATE_TEXT, avEquipment: null, confirm: true }, fields: ["avEquipment", "notes"] },
   ] as const;
 }

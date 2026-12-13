@@ -36,7 +36,7 @@ beforeEach(() => { state.rows = { venue: [{ id: "venue", name: "Venue" }], room:
 it.each([
   ["create_venue", { name: "New", address: "Street", city: "City", state: "State", zip: "12345" }, "venue", ["address", "city", "country", "name", "state", "zip"]],
   ["update_venue", { id: "venue", name: "New", website: null }, "venue", ["name", "website"]],
-  ["create_room", { venueId: "venue", name: "New", roomType: "BREAKOUT", avEquipment: { secret: "private sentinel" } }, "room", ["accessibleEntrance", "avEquipment", "capacity", "isActive", "name", "roomType", "softCapacity", "venueId"]],
+  ["create_room", { venueId: "venue", name: "New", roomType: "BREAKOUT", avEquipment: { secret: "private sentinel" } }, "room", ["accessibleEntrance", "avEquipment", "isActive", "name", "roomType", "venueId"]],
   ["update_room", { id: "room", notes: null, avEquipment: [] }, "room", ["avEquipment", "notes"]],
 ] as const)("captures %s persisted columns and IDs only after commit", async (tool, args, model, fields) => {
   const value = decode(await invoke(tool, args));
@@ -99,7 +99,7 @@ it.each([
   const value = decode(await invoke(tool, args));
   const { principalType: _principal, ...diff } = state.rows.auditLog[0].diff as Record<string, unknown>;
   expect(value.receipt.changed).toEqual([{ entityType: model, entityId: value.id, fields: Object.keys(diff).sort() }]);
-  expect(diff[model === "venue" ? "website" : "notes"]).toEqual({ before: null, after: null });
+  expect(diff).not.toHaveProperty(model === "venue" ? "website" : "notes");
 });
 it("returns the committed venue audit alongside business data without callbacks or transport carriers", async () => {
   const result = await writeVenueEntity("venue", false, { id: "venue", name: "Changed" }, false,
