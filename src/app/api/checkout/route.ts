@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -93,6 +94,7 @@ export async function GET(request: NextRequest) {
         event: true,
         ticketType: true,
         discountCode: true,
+        ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder,
       },
     });
 

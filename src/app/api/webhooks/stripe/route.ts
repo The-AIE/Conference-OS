@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
@@ -149,15 +150,13 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       select: {
         id: true,
         eventId: true,
-        status: true,
+        ...INVENTORY_RESERVATION_SELECT,
         stripePaymentId: true,
         paidAmountCents: true,
         stripeCheckoutSessionId: true,
         ticketTypeId: true,
         ticketOrderId: true,
         discountCodeId: true,
-        createdAt: true,
-        inventoryExpiresAt: true,
         ticketType: { select: { quantity: true } },
         event: { select: { totalCapacity: true, demoMode: true } },
       },
@@ -378,11 +377,9 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
             registration: {
               select: {
                 id: true,
-                status: true,
+                ...INVENTORY_RESERVATION_SELECT,
                 ticketTypeId: true,
                 discountCodeId: true,
-                inventoryExpiresAt: true,
-                createdAt: true,
                 ticketType: { select: { name: true, quantity: true } },
               },
             },
