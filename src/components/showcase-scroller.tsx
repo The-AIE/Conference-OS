@@ -3,7 +3,6 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-
 import {
   Children,
   isValidElement,
@@ -14,13 +13,10 @@ import {
   type ReactNode,
 } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-
 // User-driven scrolling; reduced motion uses instant paging. Controls reserve space during hydration.
 export type ShowcaseTone = 'dark' | 'light';
-
 type Edges = { atStart: boolean; atEnd: boolean; progress: number; overflow: boolean };
 const INITIAL_EDGES: Edges = { atStart: true, atEnd: true, progress: 0, overflow: false };
-
 type ScrollAxis = { sign: number; fromEnd: boolean };
 function scrollAxis(el: HTMLElement): ScrollAxis {
   if (getComputedStyle(el).direction !== 'rtl') return { sign: 1, fromEnd: false };
@@ -46,7 +42,6 @@ function measure(el: HTMLElement, axis: ScrollAxis): Edges {
     overflow: true,
   };
 }
-
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -55,12 +50,10 @@ const BUTTON_TONE: Record<ShowcaseTone, string> = {
   dark: 'border-white/20 bg-white/5 text-white hover:bg-white/15 focus-visible:outline-white disabled:text-white/30',
   light: 'border-stone-300 bg-white text-stone-800 hover:bg-stone-100 focus-visible:outline-stone-700 disabled:text-stone-300',
 };
-
 const BAR_TONE: Record<ShowcaseTone, { rail: string; thumb: string }> = {
   dark: { rail: 'bg-white/10', thumb: 'bg-white/70' },
   light: { rail: 'bg-stone-200', thumb: 'bg-stone-700' },
 };
-
 export function ShowcaseScroller({
   children,
   label,
@@ -79,7 +72,6 @@ export function ShowcaseScroller({
   const items: Array<{ child: ReactNode; key: string | number }> = [];
   Children.forEach(children, (child, index) => child !== null &&
     items.push({ child, key: isValidElement(child) && child.key !== null ? child.key : index }));
-
   const sync = useCallback(() => {
     const el = trackRef.current;
     if (!el) return;
@@ -93,7 +85,6 @@ export function ShowcaseScroller({
         : next,
     );
   }, []);
-
   const scheduleSync = useCallback(() => {
     if (frame.current !== null) return;
     frame.current = window.requestAnimationFrame(() => {
@@ -101,7 +92,6 @@ export function ShowcaseScroller({
       sync();
     });
   }, [sync]);
-
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
@@ -116,7 +106,6 @@ export function ShowcaseScroller({
       frame.current = null;
     };
   }, [scheduleSync, items.length]);
-
   const page = useCallback((direction: -1 | 1) => {
     const el = trackRef.current;
     if (!el) return;
@@ -125,14 +114,11 @@ export function ShowcaseScroller({
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
   }, []);
-
   if (items.length === 0) return null;
-
   const fadeStart = edges.overflow && !edges.atStart ? 'transparent' : 'black';
   const fadeEnd = edges.overflow && !edges.atEnd ? 'transparent' : 'black';
   const bar = BAR_TONE[tone];
   const thumbWidth = 0.28;
-
   return (
     <div data-showcase-scroller data-overflow={edges.overflow ? 'true' : 'false'}>
       <div

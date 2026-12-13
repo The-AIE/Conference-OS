@@ -19,9 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { type EventLandingSectionsProps } from "./_shared";
-
 // Only link to populated destinations; fewer than three cards hides this section.
-
 export type ExploreCard = {
   key: string;
   title: string;
@@ -31,25 +29,20 @@ export type ExploreCard = {
   external: boolean;
   icon: LucideIcon;
 };
-
 /** Fewer cards than this reads as a stub, not a tour of the site. */
 export const MIN_EXPLORE_CARDS = 3;
-
 function count(n: number, singular: string, plural = `${singular}s`): string {
   return `${n} ${n === 1 ? singular : plural}`;
 }
-
 export function buildExploreCards(
   props: Pick<EventLandingSectionsProps, "eventSlug" | "eventType" | "sponsorsByTier" | "tracks"> &
     Partial<EventLandingSectionsProps>,
 ): ExploreCard[] {
   const base = `/events/${props.eventSlug}`;
   const cards: ExploreCard[] = [];
-
   const add = (key: string, title: string, body: string, icon: LucideIcon,
     stat: string | null = null, href = `${base}/${key}`, external = false) =>
     cards.push({ key, title, body, icon, stat, href, external });
-
   if (props.scheduleIsPublished && props.hasPublicScheduleContent && props.showScheduleCta !== false) {
     add("schedule", "Schedule", props.sessionSignupsEnabled
       ? "Every session by day, room and track. Build your own agenda."
@@ -85,16 +78,13 @@ export function buildExploreCards(
     add("tickets", props.registerCtaLabel ?? "Register", ticketAvailabilityCopy(props), Ticket, null,
       props.ticketCtaHref ?? `${base}/register`, Boolean(props.ticketCtaExternal));
   }
-
   return cards;
 }
-
 export function ExploreSection(props: EventLandingSectionsProps) {
   const cards = buildExploreCards(props);
   if (cards.length < MIN_EXPLORE_CARDS) return null;
   const broadside = props.visualTemplate === "broadside";
   const accent = isValidHex(props.resolved.accentColor) ? props.resolved.accentColor : null;
-
   return (
     <section
       className={`${broadside ? "bg-[#faf9f7]" : "bg-[#0B1426]"} py-16 sm:py-20`}
@@ -116,9 +106,9 @@ export function ExploreSection(props: EventLandingSectionsProps) {
             // Complete the final row without leaving a hole before a wide card.
             const span = cards.length % 3 === 1 && index === cards.length - 1
               ? "lg:col-span-3"
-              : cards.length % 3 === 2 && index === 0 ? "lg:col-span-2" : undefined;
+              : cards.length % 3 === 2 && index === 0 ? "lg:col-span-2" : "lg:col-span-1";
             return (
-              <li key={card.key} className={span}>
+              <li key={card.key} className={`${cards.length % 2 && index === cards.length - 1 ? "sm:col-span-2 " : ""}${span}`}>
                 <Link
                   href={card.href}
                   {...(card.external

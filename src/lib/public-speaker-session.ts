@@ -10,7 +10,7 @@ import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
 import { isSchedulePublished } from '@/lib/schedule-visibility';
 import { slugify } from '@/lib/slug';
 import {
-  peopleOnSession,
+  peopleOnSession, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES,
   sessionHasSpeakerRows,
   type PublicSpeakerPerson,
   type PublicSpeakerSessionSource,
@@ -73,6 +73,7 @@ export async function findPublicSpeakerSessionUncached(eventSlug: string, sessio
     where: {
       id: sessionId,
       isPublished: true,
+      sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
       speakerName: { not: null },
       event: { slug: eventSlug },
     },
@@ -112,9 +113,9 @@ async function resolvePublicSpeakerDisplay(
     photo: person?.photo ?? null,
     company: person?.company ?? null,
     jobTitle: person?.jobTitle ?? null,
-    bio: primary.speakerBio,
-    linkedinUrl: primary.speakerLinkedin,
-    xHandle: primary.speakerXHandle,
+    bio: person?.bio ?? null,
+    linkedinUrl: person?.linkedinUrl ?? null,
+    xHandle: person?.xHandle ?? null,
   });
   if (!linkedId) return snapshot;
   const profiles = await loadLinkedSpeakerProfiles([linkedId]);
@@ -213,6 +214,7 @@ async function findPublicEventSpeakerUncached(
         where: {
           event: { slug: eventSlug },
           isPublished: true,
+          sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
           speakerName: bySession.speakerName,
         },
         select: publicSpeakerSessionSelect(eventSlug),
@@ -241,6 +243,7 @@ async function findPublicEventSpeakerUncached(
       where: {
         event: { slug: eventSlug },
         isPublished: true,
+        sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
         OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
       },
       select: publicSpeakerSessionSelect(eventSlug),
@@ -281,7 +284,7 @@ async function findPublicEventSpeakerUncached(
     where: {
       event: { slug: eventSlug },
       isPublished: true,
-      sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] },
+      sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
       OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
     },
     select: publicSpeakerSessionSelect(eventSlug),

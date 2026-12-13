@@ -58,8 +58,9 @@ let operations: string[];
 function matches(row: Row, where: Where = {}): boolean {
   return Object.entries(where).every(([key, condition]) => {
     if (condition !== null && typeof condition === 'object') {
-      const operator = condition as { in?: unknown[]; not?: unknown };
+      const operator = condition as { in?: unknown[]; notIn?: unknown[]; not?: unknown };
       if (Array.isArray(operator.in)) return operator.in.includes(row[key]);
+      if (Array.isArray(operator.notIn)) return !operator.notIn.includes(row[key]);
       if ('not' in operator) return row[key] !== operator.not;
       const related = row[key];
       if (related === null || typeof related !== 'object') {

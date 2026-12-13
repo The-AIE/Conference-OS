@@ -25,44 +25,28 @@ import {
   parseSectionConfig,
   sectionRowsToConfig,
 } from '@/lib/event-page-config';
-
 type ExploreInput = Parameters<typeof buildExploreCards>[0];
-
 const EMPTY: ExploreInput = {
-  eventSlug: 'example-conf-2027',
-  eventType: 'CONFERENCE',
-  scheduleIsPublished: false,
-  hasPublicScheduleContent: false,
-  hasPublicSpeakerContent: false,
-  sponsorsByTier: [],
-  communityPartners: [],
-  tracks: [],
-  venue: null,
-  ticketSaleOpen: false,
-  scholarshipOpen: false,
+  eventSlug: 'example-conf-2027', eventType: 'CONFERENCE', scheduleIsPublished: false,
+  hasPublicScheduleContent: false, hasPublicSpeakerContent: false,
+  sponsorsByTier: [], communityPartners: [], tracks: [], venue: null,
+  ticketSaleOpen: false, scholarshipOpen: false,
 };
-
 const track = (id: string) => ({ id, name: `Track ${id}`, description: null, color: null });
 const cardsFor = (overrides: Partial<ExploreInput> = {}) => buildExploreCards({ ...EMPTY, ...overrides });
 const keysFor = (overrides: Partial<ExploreInput>) => cardsFor(overrides).map(card => card.key);
-
 describe('buildExploreCards', () => {
   it('offers nothing for an event with no published content', () => {
     expect(buildExploreCards(EMPTY)).toEqual([]);
     expect(MIN_EXPLORE_CARDS).toBe(3);
   });
-
   it('links only to pages that have something behind them, with real counts', () => {
     const cards = cardsFor({
-      scheduleIsPublished: true,
-      hasPublicScheduleContent: true,
-      hasPublicSpeakerContent: true,
+      scheduleIsPublished: true, hasPublicScheduleContent: true, hasPublicSpeakerContent: true,
       tracks: [track('a'), track('b')],
       venue: { name: 'Example Hall', city: 'Example City', state: 'EX' },
       venueParkingInfo: 'Garage across the street.',
-      hasFaq: true,
-      scholarshipOpen: true,
-      ticketSaleOpen: true,
+      hasFaq: true, scholarshipOpen: true, ticketSaleOpen: true,
     });
     expect(cards.map((card) => [card.key, card.href])).toEqual([
       ['schedule', '/events/example-conf-2027/schedule'],
@@ -85,25 +69,20 @@ describe('buildExploreCards', () => {
     expect(cards.find((card) => card.key === 'tracks')?.stat).toBe('2 tracks');
     expect(cards.find((card) => card.key === 'venue')?.stat).toBe('Example City, EX');
   });
-
   it('hides the schedule when the published schedule has zero sessions', () => {
     expect(cardsFor({ scheduleIsPublished: true, hasPublicScheduleContent: false })).toEqual([]);
   });
-
   it('shows the schedule when at least one session is publicly visible', () => {
     expect(keysFor({ scheduleIsPublished: true, hasPublicScheduleContent: true })).toEqual(['schedule']);
   });
-
   it('hides the schedule until it is published and when the event type has no schedule page', () => {
     expect(cardsFor({ scheduleIsPublished: false })).toEqual([]);
     expect(cardsFor({ scheduleIsPublished: true, hasPublicScheduleContent: true, showScheduleCta: false })).toEqual([]);
   });
-
   it('hides tracks while the schedule is draft and shows them after publication', () => {
     expect(cardsFor({ scheduleIsPublished: false, tracks: [track('a')] })).toEqual([]);
     expect(keysFor({ scheduleIsPublished: true, tracks: [track('a')] })).toEqual(['tracks']);
   });
-
   it('sends the ticket card to an external seller in a new tab when one is configured', () => {
     const [card] = cardsFor({
       ticketSaleOpen: true,
@@ -112,14 +91,11 @@ describe('buildExploreCards', () => {
       registerCtaLabel: 'Get tickets',
     });
     expect(card).toMatchObject({
-      key: 'tickets',
-      title: 'Get tickets',
-      href: 'https://tickets.example.com/conf',
-      external: true,
+      key: 'tickets', title: 'Get tickets',
+      href: 'https://tickets.example.com/conf', external: true,
     });
   });
 });
-
 describe('explore section registration', () => {
   it('is a known section, always offered, and sits mid-page in the conference default', () => {
     expect(EVENT_PAGE_SECTION_KEYS).toContain('explore');
@@ -131,30 +107,23 @@ describe('explore section registration', () => {
     expect([...order].sort()).toEqual([...EVENT_PAGE_SECTION_KEYS].sort());
   });
 });
-
 describe('splitMarqueeRows', () => {
   const entries: MarqueeEntry[] = Array.from({ length: 5 }, (_, index) => ({
-    name: `Org ${index}`,
-    imageUrl: null,
-    kind: 'company',
+    name: `Org ${index}`, imageUrl: null, kind: 'company',
   }));
-
   it('keeps one strip intact', () => {
     expect(splitMarqueeRows(entries, 1)).toEqual([entries]);
   });
-
   it('deals two rows alternately without losing or repeating an entry', () => {
     const [first, second] = splitMarqueeRows(entries, 2);
     expect(first.map((entry) => entry.name)).toEqual(['Org 0', 'Org 2', 'Org 4']);
     expect(second.map((entry) => entry.name)).toEqual(['Org 1', 'Org 3']);
   });
-
   it('never returns an empty second row', () => {
     expect(splitMarqueeRows(entries.slice(0, 1), 2)).toHaveLength(1);
     expect(MARQUEE_TWO_ROW_THRESHOLD).toBeGreaterThan(8);
   });
 });
-
 function rendered(overrides: Partial<EventLandingSectionsProps> = {}) {
   return renderToStaticMarkup(createElement(ExploreSection, {
     ...EMPTY, eventName: 'Example', resolved: { accentColor: null },
@@ -162,7 +131,6 @@ function rendered(overrides: Partial<EventLandingSectionsProps> = {}) {
     ...overrides,
   } as EventLandingSectionsProps));
 }
-
 describe('Explore presentation contracts (#726)', () => {
   it.each([[11, 0], [12, 0], [13, 0], [0, 11], [0, 12], [0, 13], [11, 11], [12, 12], [40, 20]])(
     'never presents preview lengths as an exact organization total (%i paid, %i community)', (paid, community) => {
@@ -177,7 +145,6 @@ describe('Explore presentation contracts (#726)', () => {
       expect(card).toMatchObject({ key: 'sponsors', title: 'Sponsors & partners', body: 'The organizations that make the event possible.', stat: null, href: '/events/example-conf-2027/sponsors' });
     },
   );
-
   it.each([3, 4, 5, 6, 7, 8, 9])('packs %i cards without holes in a three-column row', (count) => {
     const all = {
       ...EMPTY, scheduleIsPublished: true, hasPublicScheduleContent: true,
@@ -195,14 +162,15 @@ describe('Explore presentation contracts (#726)', () => {
       expect(html).toContain('The call for proposals is open. Pitch a session.');
     }
     const spans = [...html.matchAll(/<li(?: class="([^"]*)")?>/g)].map((m) =>
-      m[1]?.includes('col-span-3') ? 3 : m[1]?.includes('col-span-2') ? 2 : 1);
+      m[1]?.includes('lg:col-span-3') ? 3 : m[1]?.includes('lg:col-span-2') ? 2 : 1);
+    const tablet = [...html.matchAll(/<li(?: class="([^"]*)")?>/g)].map(m => m[1]?.includes('sm:col-span-2') ? 2 : 1);
+    expect(tablet).toEqual([...Array(count - 1).fill(1), count % 2 ? 2 : 1]);
     expect(spans).toHaveLength(count);
     expect(spans).toEqual(count % 3 === 1 ? [...Array(count - 1).fill(1), 3] : count % 3 === 2 ? [2, ...Array(count - 1).fill(1)] : Array(count).fill(1));
     let occupied = 0;
     for (const span of spans) { expect(occupied + span).toBeLessThanOrEqual(3); occupied = (occupied + span) % 3; }
     expect(occupied).toBe(0);
   });
-
   it.each(['orbit', 'broadside'] as const)('respects the %s template and accessible accent badge', (visualTemplate) => {
     for (const accent of ['#000000', '#ffffff', '#0B1426', 'invalid']) {
       const html = rendered({ visualTemplate, resolved: { accentColor: accent } as EventLandingSectionsProps['resolved'] });
@@ -215,7 +183,6 @@ describe('Explore presentation contracts (#726)', () => {
       }
     }
   });
-
   it('requires opt-in for saved legacy layouts and preserves explicit Explore visibility', () => {
     expect(parseSectionConfig([{ key: 'hero', visible: false }]).find((s) => s.key === 'explore')?.visible).toBe(false);
     expect(sectionRowsToConfig([{ sectionKey: 'hero', position: 0, isVisible: true }])?.find((s) => s.key === 'explore')?.visible).toBe(false);
@@ -224,7 +191,6 @@ describe('Explore presentation contracts (#726)', () => {
     }
     expect(parseSectionConfig(null).find((s) => s.key === 'explore')?.visible).toBe(true);
   });
-
   it('renders nothing below three cards and renders the complete three-card tour', () => {
     expect(rendered({ hasFaq: false, scholarshipOpen: false, venue: null })).toBe('');
     expect(rendered({ venue: null })).toBe('');
@@ -239,13 +205,11 @@ describe('Explore presentation contracts (#726)', () => {
     expect(html).toContain('Apply for a seat if cost stands between you and the room.');
     expect(html).toContain('Open now');
   });
-
   it('describes venue address and only promises parking when parking information exists', () => {
     const withoutParking = rendered();
     expect(withoutParking).toContain('Hall. Address information.');
     expect(withoutParking).not.toContain('Hall. Address and parking information.');
     expect(withoutParking).not.toContain('where to stay');
-
     const withParking = rendered({ venueParkingInfo: 'Garage on Example Street.' });
     expect(withParking).toContain('Hall. Address and parking information.');
     expect(withParking).not.toContain('where to stay');

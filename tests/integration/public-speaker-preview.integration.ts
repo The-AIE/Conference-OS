@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { Prisma } from '@prisma/client';
+import { Prisma, type RegistrationStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
@@ -13,8 +13,9 @@ import { hasEventPublicSpeakerRoster, speakerNameSqlKey, speakerNameNormalizatio
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import { slugify } from '@/lib/slug';
 import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
+import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import { strictSpeakerNameKey } from '@/lib/speaker-display';
-
 describeWithPostgres('bounded public speaker selection (#726)', getDb => {
   async function fixture() {
     const db = getDb().client; state.client = db;
@@ -24,6 +25,27 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     const session = { eventId: event.id, title: 'Talk', startTime: event.startDate, endTime: event.endDate, isPublished: true, sessionType: 'TALK' as const };
     return { db, input, session };
   }
+  it('counts every occupying status and exact pending-hold boundary identically for page and inventory', async () => {
+    const { db, input } = await fixture(); const now = new Date('2027-04-01');
+    const at = (offset: number) => new Date(+now + offset);
+    const ticket = await db.ticketType.create({ data: { eventId: input.eventId, name: 'Remaining', price: 100, quantity: 100 } });
+    const cases: [RegistrationStatus, number, Date | null, boolean][] = [
+      ...(['GROUP_RESERVED', 'CONFIRMED', 'CHECKED_IN', 'DISPUTED', 'CANCELLED'] as const).map(status => [status, -7200000, at(-1), status !== 'CANCELLED'] as [RegistrationStatus, number, Date, boolean]),
+      ['PENDING', -1, at(1), true], ['PENDING', -1, now, false], ['PENDING', -1, at(-1), false],
+      ['PENDING', -2700000 + 1, null, true], ['PENDING', -2700000, null, false],
+      ['PENDING', -3600000 + 1, at(1), true], ['PENDING', -3600000, at(1), false],
+      ['PENDING', -7200000, STRIPE_INVOICE_OPEN_HOLD_UNTIL, true],
+    ];
+    for (const [status, age, inventoryExpiresAt, occupies] of cases) {
+      const row = await db.registration.create({ data: { eventId: input.eventId, ticketTypeId: ticket.id,
+        firstName: 'Capacity', lastName: 'Fixture', email: 'capacity@example.test', status, createdAt: at(age), inventoryExpiresAt } });
+      const page = await db.event.findUniqueOrThrow({ where: { id: input.eventId }, include: {
+        _count: { select: { registrations: { where: occupyingInventoryWhere({}, now) } } } } });
+      expect(page._count.registrations, JSON.stringify([status, age, inventoryExpiresAt])).toBe(Number(occupies));
+      expect(await db.registration.count({ where: occupyingInventoryWhere({ eventId: input.eventId }, now) })).toBe(page._count.registrations);
+      await db.registration.delete({ where: { id: row.id } });
+    }
+  });
   it('returns eight unique reachable people after repeated speakers and a five-person panel, with bounded transfer', async () => {
     const { db, input, session } = await fixture();
     await db.session.createMany({ data: Array.from({ length: 400 }, (_, i) => ({ ...session, speakerName: ['Ada  Lovelace', ' ADA Lovelace ', 'Bob', 'Cara'][i % 4] })) });
@@ -37,6 +59,7 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     expect(read.mock.calls.every(([args]) => typeof args?.take === 'number' && args.take <= 16)).toBe(true); expect(raw).toHaveBeenCalledTimes(3);
     for (const result of raw.mock.results) expect((await result.value as unknown[]).length).toBeLessThanOrEqual(8);
     for (const [query] of raw.mock.calls) {
+      expect((query as Prisma.Sql).text).not.toMatch(/SELECT [sp]\.\*/);
       expect((query as { text: string }).text).toContain('s."endTime" > s."startTime"');
       expect((query as Prisma.Sql).text).toMatch(/LIMIT \$\d+/);
       expect((query as Prisma.Sql).values.at(-1)).toBe(8);

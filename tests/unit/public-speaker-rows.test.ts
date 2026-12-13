@@ -364,6 +364,13 @@ describe('public speaker resolution (#2258)', () => {
     expect(divya?.sessions.map((item) => item.id)).toEqual(['sess-early']);
   });
 
+  it('keeps the legacy flat lookup snapshot consistent when its earliest peer has a speaker row', async () => {
+    table = [session('snapshot-source', { id: 'row-peer', speakerName: 'Ada', speakerBio: 'Stale bio', speakerLinkedin: 'https://example.test/stale',
+      speakers: [{ name: 'Ada', bio: 'Row bio', linkedinUrl: 'https://example.test/row', title: 'Row title' }] }),
+      session('snapshot-source', { id: 'flat-lookup', speakerName: 'Ada', startTime: new Date('2026-03-23T18:00:00Z') })];
+    expect((await findPublicEventSpeaker('snapshot-source', 'flat-lookup'))?.display).toMatchObject({
+      bio: 'Row bio', linkedinUrl: 'https://example.test/row', jobTitle: 'Row title' });
+  });
   it('prefers row fields and falls back to flat speaker fields when the row field is null', async () => {
     table = [
       session('precedence-event', {
@@ -524,6 +531,15 @@ describe('public speaker resolution (#2258)', () => {
     expect(profile?.sessions.map((item) => item.id)).toEqual(['sess-pair']);
   });
 
+  it.each([false, true])('excludes non-speaker session IDs and peers with rows=%s', async rows => {
+    for (const sessionType of ['BREAK', 'LUNCH', 'NETWORKING']) {
+      const speakers = rows ? [{ name: 'Ada', displayOrder: 0 }] : [];
+      table = [session('id-gates', { id: 'excluded', speakerName: 'Ada', sessionType, speakers }),
+        session('id-gates', { id: 'talk', speakerName: 'Ada', speakers })];
+      expect(await findPublicEventSpeaker('id-gates', 'excluded')).toBeNull();
+      expect((await findPublicEventSpeaker('id-gates', 'talk'))?.sessions.map(item => item.id)).toEqual(['talk']);
+    }
+  });
   it('omits unpublished sessions, a draft schedule, break sessions, and out-of-window sessions', async () => {
     table = [
       session('gate-event', {

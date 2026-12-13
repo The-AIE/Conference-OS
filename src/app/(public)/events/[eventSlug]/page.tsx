@@ -66,6 +66,7 @@ import {
   getTicketInventoryCounts,
   type TicketInventoryCount,
 } from './register/inventory';
+import { occupyingInventoryWhere } from './register/inventory-core';
 // Use the organization's homepage builder and renderers for the featured event's composed landing
 // page.
 import { RENDERERS } from '@/components/homepage-renderers';
@@ -140,6 +141,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     await captureReferralClickFromRequest({ refParam });
   }
 
+  const now = new Date();
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     include: {
@@ -178,7 +180,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       },
       _count: {
         select: {
-          registrations: true,
+          registrations: { where: occupyingInventoryWhere({}, now) },
           volunteerNeeds: { where: { isPublished: true } },
           faqItems: { where: { isPublished: true } },
         },
@@ -190,7 +192,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     notFound();
   }
 
-  const now = new Date();
+  const capacityExhausted = event.totalCapacity != null && event._count.registrations >= event.totalCapacity;
 
   // Resolve the common public ticket CTA before inventory loading. Hidden and external CTAs can then
   // skip registration aggregates whose results they do not use.
@@ -211,6 +213,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // Share /register's purchasable-inventory gate across both render paths so sold-out or
   // out-of-window tickets never expose a purchase action.
   const loadPurchasableTickets = async () => {
+    if (capacityExhausted) return [];
     const ticketInventory =
       ticketCta.kind === 'native'
         ? await getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
@@ -438,10 +441,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     scheduleIsPublished &&
     event.tracks.length > 0;
 
-  // Reuse the hero ticket gate for the lower ticket band so both agree: hidden stays hidden, external
+  // With capacity remaining, reuse the hero ticket gate for the lower band: hidden stays hidden, external
   // shows, and native requires purchasable inventory. Pass customHeroCta as false because this
   // section has no custom action.
-  const showTicketsBand = shouldShowHeroGetTicketsCta({
+  const showTicketsBand = !capacityExhausted && shouldShowHeroGetTicketsCta({
     ticketCtaKind: ticketCta.kind,
     hasTicketTypes: purchasableTickets.length > 0,
     customHeroCta: false,

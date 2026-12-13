@@ -12,7 +12,7 @@ import { getEventTypeCapabilities } from "@/lib/event-type";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import { resolveVisualTemplate } from "@/lib/visual-templates";
-import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
+import { directorySpeakerIdentities, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES } from "@/lib/public-speaker-people";
 import {
   linkedSpeakerProfile,
   resolveSpeakerDisplay,
@@ -178,7 +178,7 @@ export default async function SpeakersPage({
       sessions: {
         where: {
           isPublished: true,
-          sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
+          sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
           OR: [
             { speakerName: { not: null } },
             { speakers: { some: {} } },

@@ -4,11 +4,10 @@
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
-import { PUBLIC_PREVIEW_BUDGETS } from '@/lib/public-preview-queries';
+import { PUBLIC_PREVIEW_BUDGETS } from '@/lib/public-preview-budgets';
 import { PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES } from '@/lib/public-speaker-people';
 import { strictSpeakerNameKey } from '@/lib/speaker-display';
 import { isSchedulePublished, type ScheduleVisibilityState } from '@/lib/schedule-visibility';
-
 export type PublicSpeakerInput = { eventId: string; startDate: Date; endDate: Date; scheduleStatus: ScheduleVisibilityState };
 export type FeaturedSpeakerRow = { name: string; photo: string | null; title: string | null; company: string | null };
 // Use ECMAScript whitespace rather than PostgreSQL's locale-dependent whitespace class.
@@ -28,9 +27,7 @@ export const speakerNameNormalization = Prisma.sql`SELECT ${unicode.upper}::text
 export const speakerNameSqlKey = (column: Prisma.Sql) => Prisma.sql`btrim(regexp_replace(replace(translate(
   regexp_replace(coalesce(${optionalText(column)}, '') COLLATE "C", n.sigma, '\\1ς', 'g'),
   n.upper, n.lower), 'İ', 'i̇'), ${whitespace}, ' ', 'g')) COLLATE "C"`;
-
 const optionalText = (column: Prisma.Sql) => Prisma.sql`nullif(regexp_replace(${column} COLLATE "C", ${`^${whitespace}|${whitespace}$`}, '', 'g'), '')`;
-
 /** One SQL policy for existence and the teaser. Deduplicate identities before LIMIT, not sessions.
  * PostgreSQL may scan eligible rows, but returns at most the configured budget of narrow cards and no relation arrays.
  */
@@ -38,14 +35,14 @@ export async function loadPublicSpeakerPreview(input: PublicSpeakerInput): Promi
   if (!isSchedulePublished(input.scheduleStatus)) return [];
   const rows = await prisma.$queryRaw<FeaturedSpeakerRow[]>(Prisma.sql`
     WITH normalization AS (${speakerNameNormalization}), keyed_sessions AS MATERIALIZED (
-      SELECT s.*, ${speakerNameSqlKey(Prisma.sql`s."speakerName"`)} AS key
+      SELECT s.id, s."eventId", s."sessionType", s."speakerName", s."startTime", s."speakerPhoto", s."speakerTitle", s."speakerCompany", ${speakerNameSqlKey(Prisma.sql`s."speakerName"`)} AS key
       FROM "Session" s CROSS JOIN normalization n
       WHERE s."eventId" = ${input.eventId} AND s."isPublished" = true
         AND s."sessionType"::text NOT IN (${Prisma.join([...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES])})
         AND s."startTime" >= ${input.startDate} AND s."endTime" <= ${input.endDate}
         AND s."endTime" > s."startTime"
     ), keyed_people AS MATERIALIZED (
-      SELECT p.*, s.key AS "flatKey", ${speakerNameSqlKey(Prisma.sql`p.name`)} AS key
+      SELECT p.id, p."sessionId", p.name, p.title, p.company, p."imageUrl", p."displayOrder", s.key AS "flatKey", ${speakerNameSqlKey(Prisma.sql`p.name`)} AS key
       FROM keyed_sessions s JOIN "SessionSpeaker" p ON p."sessionId" = s.id CROSS JOIN normalization n
     ), owners AS (
       SELECT *, bool_or(key = "flatKey") OVER (PARTITION BY "sessionId") AS "hasOwner"
@@ -74,7 +71,6 @@ export async function loadPublicSpeakerPreview(input: PublicSpeakerInput): Promi
   }
   return [...people.values()].slice(0, PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.shown);
 }
-
 export async function hasEventPublicSpeakerRoster(input: PublicSpeakerInput): Promise<boolean> {
   return (await loadPublicSpeakerPreview(input)).length > 0;
 }

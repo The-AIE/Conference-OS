@@ -11,12 +11,10 @@ import { act, fireEvent } from '@testing-library/react';
 import { render, screen } from '../helpers/component-render';
 import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { ShowcaseScroller } from '@/components/showcase-scroller';
-
 const entries = (length: number): MarqueeEntry[] => Array.from({ length }, (_, i) => ({
   name: `Org ${i}`, imageUrl: `/org-marks/org-${i}.svg`, kind: 'company',
 }));
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-
 describe('marquee loop geometry and timing (#726)', () => {
   it.each([15, 16, 17, 23])('covers a 1920px viewport in both copies of a %i-entry compact roster', (length) => {
     const { container } = render(createElement(CompanyMarquee, { items: entries(length), tile: 'compact' }));
@@ -49,7 +47,6 @@ describe('marquee loop geometry and timing (#726)', () => {
     expect(visibleNames.sort()).toEqual(entries(length).map((e) => e.name).sort());
     expect(tracks[1]?.dataset.direction).toBe(length >= 16 ? 'reverse' : undefined);
   });
-
   it('renders a single reachable static roster for reduced motion', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     const { container } = render(createElement(CompanyMarquee, { items: entries(17) }));
@@ -57,7 +54,6 @@ describe('marquee loop geometry and timing (#726)', () => {
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getAllByRole('img')).toHaveLength(17);
   });
-
   it.each([1, 2] as const)('preserves explicit duration and equal default row speeds with %i rows', (rows) => {
     const { container, rerender } = render(createElement(CompanyMarquee, { items: entries(17), rows, speedSeconds: 300 }));
     const durations = () => [...container.querySelectorAll<HTMLElement>('.public-ticker-track')].map((el) => el.style.getPropertyValue('--marquee-duration'));
@@ -68,7 +64,6 @@ describe('marquee loop geometry and timing (#726)', () => {
     expect([...container.querySelectorAll('.public-ticker-track')].every((el) => el.getAttribute('data-paused') === 'true')).toBe(true);
     expect(screen.getByRole('button', { name: 'Resume scrolling' }).getAttribute('aria-pressed')).toBe('true');
   });
-
   it('reserves non-overlapping mobile space for the two-row pause control', () => {
     const { container } = render(createElement(CompanyMarquee, {
       items: entries(17),
@@ -77,7 +72,6 @@ describe('marquee loop geometry and timing (#726)', () => {
     const button = screen.getByRole('button', { name: 'Pause scrolling' });
     const controls = container.querySelector<HTMLElement>('[data-marquee-controls]');
     const strip = container.querySelector<HTMLElement>('[data-marquee-strip]');
-
     expect(controls).not.toBeNull();
     expect(strip).not.toBeNull();
     expect(controls?.contains(button)).toBe(true);
@@ -87,7 +81,6 @@ describe('marquee loop geometry and timing (#726)', () => {
     expect(controls?.nextElementSibling).toBe(strip);
   });
 });
-
 describe('showcase paint and keyboard contracts (#726)', () => {
   it('keeps keyed card identity and focus through reorder, with an index fallback for unkeyed cards', () => {
     const card = (name: string, key?: string) => createElement('input', { key, 'aria-label': name });
@@ -102,7 +95,6 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     rerender(createElement(ShowcaseScroller, { label: 'Speakers' }, card('First'), card('Changed')));
     expect(screen.getByRole('textbox', { name: 'First' })).toBe(first); expect(document.activeElement).toBe(first);
   });
-
   it('keeps focus and lifted cards inside padded unmasked paint space', () => {
     const { container } = render(createElement(ShowcaseScroller, { label: 'Speakers' },
       createElement('a', { href: '/speaker', className: 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' }, 'Ada')));
@@ -121,7 +113,6 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Ada' }));
     expect(container.querySelector('ul')?.className).toContain('gap-4');
   });
-
   it.each(['ltr', 'negative', 'reverse', 'default'])('supports keyboard paging without stealing link keys and honors reduced motion', model => {
     const create = document.createElement.bind(document);
     vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
@@ -161,7 +152,6 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     vi.restoreAllMocks();
   });
 });
-
 it('keeps both odd-row loop seams free of adjacent identical organizations', () => {
   const { container } = render(createElement(CompanyMarquee, { items: entries(17), rows: 2 }));
   for (const track of container.querySelectorAll('.public-ticker-track')) {

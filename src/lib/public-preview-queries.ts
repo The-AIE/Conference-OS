@@ -32,23 +32,17 @@ import {
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/lib/participating-organizations';
-export { loadPublicSpeakerPreview as loadEventFeaturedSpeakers, type FeaturedSpeakerRow } from '@/lib/public-speaker-roster';
+export {
+  loadPublicSpeakerPreview as loadEventFeaturedSpeakers,
+  type FeaturedSpeakerRow
+} from '@/lib/public-speaker-roster';
 
-export const PUBLIC_PREVIEW_BUDGETS = {
-  featuredSessions: { shown: 6, fetched: 6 },
-  featuredKeynotes: { shown: 6, fetched: 6 },
-  featuredSpeakers: { shown: 8, fetched: 8 },
-  paidSponsors: { shown: 12, fetched: 12 },
-  communityPartners: { shown: 12, fetched: 12 },
-  attendeeOrganizations: { shown: 16, fetched: 17 },
-  upcomingEvents: { shown: 6, fetched: 7 },
-  pastEvents: { shown: 6, fetched: 7 },
-  // Allow ten source rows per displayed organization for historical repeats
-  // and missing logos. Both limits are explicit; the source sentinel reports
-  // incomplete coverage, even when deduplication leaves fewer than 500 entries.
-  sitewideSponsors: { shown: 500, fetched: 5001 },
-  pastSpeakers: { shown: 12, fetched: 13 },
-} as const;
+export {
+  PUBLIC_PREVIEW_BUDGETS
+} from '@/lib/public-preview-budgets';
+import {
+  PUBLIC_PREVIEW_BUDGETS
+} from '@/lib/public-preview-budgets';
 
 export type PreviewPage<T> = {
   items: T[];
@@ -586,7 +580,10 @@ export async function loadEventFeaturedSessions(input: {
       eventId: input.eventId,
       isPublished: true,
       startTime: { gte: input.startDate },
-      endTime: { gt: prisma.session.fields.startTime, lte: input.endDate },
+      endTime: {
+        gt: prisma.session.fields.startTime,
+        lte: input.endDate
+      },
     },
     include: featuredSessionInclude,
     orderBy: [{ startTime: 'asc' }, { id: 'asc' }],

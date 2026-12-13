@@ -214,6 +214,7 @@ describe('public session-card data route', () => {
         where: {
           id: 'session-one',
           isPublished: true,
+          sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] },
           speakerName: { not: null },
           event: { slug: 'event-one' },
         },

@@ -30,7 +30,7 @@ const {
   loadHomepageCampaignState,
   standardLoaderCalls,
   pageCoverage,
-  sessionFindMany, queryRaw,
+  sessionFindMany, queryRaw, sessionStartTime,
 } = vi.hoisted(() => ({
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
@@ -39,10 +39,10 @@ const {
   loadHomepageCampaignState: vi.fn(),
   standardLoaderCalls: [] as string[],
   pageCoverage: { enabled: false },
-  sessionFindMany: vi.fn(), queryRaw: vi.fn(),
+  sessionFindMany: vi.fn(), queryRaw: vi.fn(), sessionStartTime: Object.freeze({ modelName: 'Session', name: 'startTime' }),
 }));
 
-vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: queryRaw, event: { findUnique }, session: { fields: { startTime: 'startTime' }, findMany: sessionFindMany } } }));
+vi.mock('@/lib/db', () => ({ prisma: { $queryRaw: queryRaw, event: { findUnique }, session: { fields: { startTime: sessionStartTime }, findMany: sessionFindMany } } }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -115,6 +115,7 @@ vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
   getTicketInventoryCounts: async () => new Map(),
 }));
 
+import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import EventPage from '@/app/(public)/events/[eventSlug]/page';
 
 const EVENT_ID = 'event-1';
@@ -208,7 +209,6 @@ function parseJsonLd(html: string): Array<Record<string, unknown>> {
 
 const countLiteral = (value: string, needle: string) =>
   needle ? value.split(needle).length - 1 : 0;
-
 const DURHAM_VENUE = {
   name: 'Durham Convention Center',
   address: '301 W Morgan St',
@@ -552,8 +552,6 @@ describe('event page JSON-LD (#2007)', () => {
     expect(parseJsonLd(html)[0]?.name).toBe('Helios </script><script>alert(1)');
   });
 });
-
-
 describe('real event page Explore availability (#726)', () => {
   const visible = { id: 'visible', title: 'Visible session', isPublished: true,
     startTime: new Date('2027-05-01T10:00:00Z'), endTime: new Date('2027-05-01T11:00:00Z'),
@@ -567,81 +565,51 @@ describe('real event page Explore availability (#726)', () => {
     loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
   });
   afterEach(() => { pageCoverage.enabled = false; });
-
   it('composes the speaker section from the fixed raw roster response', async () => {
     queryRaw.mockResolvedValue([{ name: 'Fixed Roster', photo: null, title: null, company: null }]);
     matchPublicSessionQueries([]); findUnique.mockResolvedValue(event({ scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] } }));
     expect(await render()).toContain('Fixed Roster');
   });
-
   function matchPublicSessionQueries(sessions: Array<Omit<typeof visible, 'speakers'> & { speakers: readonly unknown[] } & Record<string, unknown>>) {
-    sessionFindMany.mockImplementation(async (query) => {
-      const where = query.where as {
-      isPublished?: boolean;
-      startTime?: { gte: Date };
-      endTime?: { gt?: unknown; lte: Date };
-      sessionType?: { notIn: readonly string[] };
-      speakerName?: { not: null };
-      OR?: Array<{ speakerName?: { not: null }; speakers?: { some: object } }>;
-      };
-      return sessions.filter((row) =>
-      (where.isPublished === undefined || row.isPublished === where.isPublished) &&
-      (!where.startTime || row.startTime >= where.startTime.gte) &&
-      (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
-      (!where.sessionType || !where.sessionType.notIn.includes(String(row.sessionType))) &&
-      (!where.speakerName || row.speakerName !== null) &&
-      (!where.OR || row.speakerName !== null || row.speakers.length > 0));
+    sessionFindMany.mockImplementation(async ({ where }) => {
+      expect(where).toEqual({ eventId: EVENT_ID, isPublished: true,
+        startTime: { gte: event().startDate }, endTime: { gt: sessionStartTime, lte: event().endDate } });
+      return sessions;
     });
   }
-
+  it('rejects an input-date substitute for the featured-session field reference', async () => {
+    matchPublicSessionQueries([]); findUnique.mockResolvedValue(event({ scheduleStatus: 'PUBLISHED' }));
+    await render(); expect(sessionFindMany).toHaveBeenCalledTimes(1);
+  });
   it.each([
-    ['out-of-window-only', {
-      ...visible,
-      speakerName: 'Outside Speaker',
-      startTime: new Date('2027-04-30T22:00:00Z'),
-      endTime: new Date('2027-04-30T23:00:00Z'),
-      sessionType: 'TALK',
-    }],
-    ['zero-duration-only', {
-      ...visible,
-      speakerName: 'Zero Speaker',
-      endTime: visible.startTime,
-      sessionType: 'TALK',
-    }],
+    ['out-of-window-only', { ...visible, speakerName: 'Outside Speaker', sessionType: 'TALK',
+      startTime: new Date('2027-04-30T22:00:00Z'), endTime: new Date('2027-04-30T23:00:00Z') }],
+    ['zero-duration-only', { ...visible, speakerName: 'Zero Speaker', endTime: visible.startTime, sessionType: 'TALK' }],
   ] as const)('does not advertise an unreachable %s speaker roster', async (_name, session) => {
     queryRaw.mockResolvedValue([]);
-    matchPublicSessionQueries([{ ...session, speakerPhoto: null, speakerTitle: null,
-      speakerCompany: null, speakerClerkUserId: null, cfpSubmission: null }]);
+    matchPublicSessionQueries([]);
     findUnique.mockResolvedValue(event({
-      scheduleStatus: 'PUBLISHED',
-      pageConfig: { sections: [{ key: 'speakers', visible: true }] },
+      scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] },
     }));
-
     const html = await render();
-
     expect(html).not.toContain(String(session.speakerName));
     expect(html).not.toContain('href="/events/helios-2027/speakers"');
     expect(html).not.toContain('See all speakers');
   });
-
   it('renders a reachable profile href for an in-window positive-duration named speaker', async () => {
     queryRaw.mockResolvedValue([{ name: 'Reachable Speaker', photo: null, title: null, company: null }]);
     matchPublicSessionQueries([{ ...visible, speakerName: 'Reachable Speaker', sessionType: 'TALK',
       speakerPhoto: null, speakerTitle: null, speakerCompany: null,
       speakerClerkUserId: null, cfpSubmission: null }]);
     findUnique.mockResolvedValue(event({
-      scheduleStatus: 'PUBLISHED',
-      pageConfig: { sections: [{ key: 'speakers', visible: true }] },
+      scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] },
     }));
-
     const html = await render();
-
     expect(html).toContain('Reachable Speaker');
     expect(html).toContain('href="/events/helios-2027/speakers/reachable-speaker"');
     expect(html).toContain('href="/events/helios-2027/speakers"');
     expect(html).toContain('See all speakers');
   });
-
   it.each([0, 3, 12])('uses one bounded speaker read for %i identities and the teaser existence flag', async count => {
     queryRaw.mockResolvedValue(Array.from({ length: count }, (_, i) => ({ name: `Person ${i}`, photo: null, title: null, company: null })));
     matchPublicSessionQueries(Array.from({ length: count }, (_, i) => ({ ...visible, speakerName: `Person ${i}`, sessionType: 'TALK' })));
@@ -693,36 +661,48 @@ describe('real event page Explore availability (#726)', () => {
     expect(unavailable).not.toContain(freeCopy); // no native inventory
     expect(unavailable).not.toContain('tickets-heading');
   });
-
+  it.each(['CONFERENCE', 'WEBINAR', 'MEETUP', 'DINNER', 'COHORT'])('closes native ticket presentation at total capacity for %s', async eventType => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date('2027-04-01'));
+    try {
+      matchPublicSessionQueries([]);
+      for (const price of [0, 49900]) for (const occupied of [0, 1]) for (const externalTicketUrl of [null, 'https://tickets.example/helios']) {
+        findUnique.mockResolvedValue(event({ eventType, totalCapacity: 1, ticketSaleOpen: true, externalTicketUrl,
+          venue: DURHAM_VENUE, scholarshipOpen: true, _count: { registrations: occupied, faqItems: 1 },
+          pageConfig: { sections: ['explore', 'tickets'].map(key => ({ key, visible: true })) },
+          ticketTypes: [{ id: 'remaining', price, quantity: 100 }] }));
+        const html = await render();
+        expect(html.includes('tickets-heading')).toBe(occupied === 0);
+        if (occupied) {
+          for (const copy of ['Tickets are on sale', 'Registration is open', 'RSVP is open', 'Enrollment is open']) expect(html).not.toContain(copy);
+          expect(html).not.toContain('href="/events/helios-2027/register"'); if (externalTicketUrl) expect(html).toContain(`href="${externalTicketUrl}"`);
+        } else if (price) expect(html).toContain('Tickets are on sale. Claim yours.');
+      }
+      expect(findUnique.mock.lastCall?.[0].include._count.select.registrations).toEqual({ where: occupyingInventoryWhere({}, new Date()) });
+    } finally { vi.useRealTimers(); }
+  });
   it('counts copy containing regular-expression metacharacters literally', () =>
     expect(countLiteral('Join (now)? Join (now)?', 'Join (now)?')).toBe(2));
-
   it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {
     matchPublicSessionQueries([{ ...visible, speakerName: null, sessionType: 'TALK' }]);
     const common = {
-      scheduleStatus: 'PUBLISHED',
-      scholarshipOpen: true,
+      scheduleStatus: 'PUBLISHED', scholarshipOpen: true,
       venue: DURHAM_VENUE,
       tracks: [{ id: 'track-1', name: 'Systems', description: null, color: null,
         sessions: [{ id: 'visible' }] }],
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
-      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] },
     };
-
     findUnique.mockResolvedValue(event(common));
     const signupOff = await render();
     expect(signupOff).toContain('Every session by day, room and track.');
     expect(signupOff).not.toContain('Build your own agenda.');
     expect(signupOff).toContain('Explore the topics that fit the work you do.');
     expect(signupOff).not.toContain('Pick the room that fits the job you do.');
-
     findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true,
       ticketTypes: [{ id: 'paid', price: 2500, quantity: 100, isComped: false,
         isScholarship: false, saleStartsAt: null, saleEndsAt: null,
         tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
     const paid = await render();
     expect(paid).toContain('Tickets are on sale. Claim yours.');
-
     findUnique.mockResolvedValue(event({ ...common, eventType: 'DINNER', ticketSaleOpen: true,
       ticketTypes: [{ id: 'free', price: 0, quantity: 100, isComped: false,
         isScholarship: false, saleStartsAt: null, saleEndsAt: null,
@@ -732,7 +712,6 @@ describe('real event page Explore availability (#726)', () => {
     expect(dinner).toContain('RSVP is open. Save your place.');
     expect(dinner).not.toContain('Tickets are on sale.');
   });
-
   it.each([
     ['reports no public content when there are zero sessions', [], 'PUBLISHED', false],
     ['hides the schedule when only unpublished or out-of-window sessions exist', [
@@ -742,19 +721,13 @@ describe('real event page Explore availability (#726)', () => {
     ], 'PUBLISHED', false],
     ['excludes unpublished and out-of-window sessions', [{ ...visible, isPublished: false }], 'PUBLISHED', false],
     ['keeps a published session inside the event window', [visible], 'PUBLISHED', true],
-    ['rejects an otherwise eligible zero-length session', [
-      { ...visible, endTime: visible.startTime },
-    ], 'PUBLISHED', false],
+    ['rejects an otherwise eligible zero-length session', [{ ...visible, endTime: visible.startTime }], 'PUBLISHED', false],
     ['hides visible sessions while the schedule is draft', [visible], 'DRAFT', false],
   ] as const)('%s', async (_name, sessions, scheduleStatus, shown) => {
-    // Emulate database predicates, not the loader: removing either SQL boundary leaks a card.
-    sessionFindMany.mockImplementation(async ({ where }: { where: { isPublished?: boolean; startTime?: { gte: Date }; endTime?: { gt?: unknown; lte: Date } } }) =>
-      sessions.filter((row) => (where.isPublished === undefined || row.isPublished === where.isPublished) &&
-        (!where.startTime || row.startTime >= where.startTime.gte) &&
-        (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte))));
+    // Fixed database results; the exact query assertion owns predicate coverage.
+    matchPublicSessionQueries(shown ? [...sessions] : []);
     findUnique.mockResolvedValue(event({ scheduleStatus, scholarshipOpen: true,
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
-      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] },
     }));
     const html = await render();
     expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
@@ -764,31 +737,18 @@ describe('real event page Explore availability (#726)', () => {
       expect(html).toContain('href="/events/helios-2027/schedule"');
     }
   });
-
   it.each([
-    ['an out-of-window named speaker', {
-      ...visible,
-      speakerName: 'Outside Speaker',
-      startTime: new Date('2027-04-30T22:00:00Z'),
-      endTime: new Date('2027-04-30T23:00:00Z'),
-      sessionType: 'TALK',
-    }, false],
-    ['an in-window linked-only speaker', {
-      ...visible,
-      speakerName: null,
-      sessionType: 'TALK',
-      speakers: [{ name: 'Linked Speaker', displayOrder: 0 }],
-    }, true],
+    ['an out-of-window named speaker', { ...visible, speakerName: 'Outside Speaker', sessionType: 'TALK',
+      startTime: new Date('2027-04-30T22:00:00Z'), endTime: new Date('2027-04-30T23:00:00Z') }, false],
+    ['an in-window linked-only speaker', { ...visible, speakerName: null, sessionType: 'TALK',
+      speakers: [{ name: 'Linked Speaker', displayOrder: 0 }] }, true],
   ] as const)('%s controls the speaker card and three-card cutoff', async (_name, session, shown) => {
     queryRaw.mockResolvedValue(shown ? [{ name: 'Linked Speaker', photo: null, title: null, company: null }] : []);
-    matchPublicSessionQueries([session]);
+    matchPublicSessionQueries(shown ? [session] : []);
     findUnique.mockResolvedValue(event({
-      scheduleStatus: 'PUBLISHED',
-      scholarshipOpen: true,
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 },
-      pageConfig: { sections: [{ key: 'explore', visible: true }] },
+      scheduleStatus: 'PUBLISHED', scholarshipOpen: true,
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] },
     }));
-
     const html = await render();
     expect(html.includes('href="/events/helios-2027/speakers"')).toBe(shown);
     expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
