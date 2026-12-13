@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { crmCollisionReviewRow, type CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
 import { CRM_COLLISION_SNAPSHOT_SELECT } from "@/lib/crm/collision-snapshot";
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
@@ -41,7 +42,6 @@ import {
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
 import {
-  crmCollisionSnapshotFingerprint,
   crmCollisionSourceFingerprint,
 } from '@/lib/crm/local-core';
 import {
@@ -934,29 +934,7 @@ export async function skipCrmContactCollisionAction(
   }
 }
 
-export type CrmCollisionReviewRow = {
-  id: string;
-  status: string;
-  source: string;
-  sourceLabel: string | null;
-  incomingEmail: string;
-  incomingFirstName: string | null;
-  incomingLastName: string | null;
-  incomingCompanyName: string | null;
-  incomingJobTitle: string | null;
-  /** Show the incoming phone in the modal because acceptance applies it to the contact. */
-  incomingPhone: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName: string | null;
-  existingLastName: string | null;
-  createdAt: string;
-  /**
-   * Return this fingerprint unchanged on same-person, different-person, or skip decisions for the
-   * server freshness check, including the stored incoming event used by acceptance.
-   */
-  snapshotFingerprint: string;
-};
+export type { CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
 
 const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
@@ -1005,11 +983,7 @@ export async function listCrmContactCollisionsAction(
     return {
       success: true,
       truncated,
-      rows: rows.map((r) => ({
-        ...r,
-        createdAt: r.createdAt.toISOString(),
-        snapshotFingerprint: crmCollisionSnapshotFingerprint(r),
-      })),
+      rows: rows.map(crmCollisionReviewRow),
     };
   } catch (error) {
     log.error('listCrmContactCollisionsAction failed:', error);

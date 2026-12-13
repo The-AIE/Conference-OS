@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import * as actions from "@/app/(admin)/organizer/events/[slug]/crm/actions";
+import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
+import { revalidatePath } from "next/cache";
 
 const state = vi.hoisted(() => ({ client: undefined as unknown, admin: vi.fn(), log: vi.fn() }));
 vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
@@ -31,6 +33,13 @@ const changes = [
   { incomingTags: ["second", "first"] }, { incomingRoleHints: ["speaker", "sponsor"] },
   { existingFirstName: "Changed" }, { existingLastName: "Changed" },
   { source: "historical_audit" }, { sourceLabel: "" },
+  { incomingEventId: null }, { incomingEventId: "" },
+  { incomingFirstName: null }, { incomingFirstName: "" },
+  { incomingLastName: null }, { incomingLastName: "" },
+  { existingFirstName: null }, { existingFirstName: "" },
+  { existingLastName: null }, { existingLastName: "" },
+  { incomingTags: ["first", "second", "second"] },
+  { incomingRoleHints: ["sponsor", "speaker", "speaker"] },
 ];
 
 describeWithPostgres("CRM collision snapshot production actions (#471)", getDb => {
@@ -70,6 +79,44 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     return row!;
   }
 
+  for (const scope of ["other-event", "eventless", "dangling-event"] as const) {
+    it(`listing exposes only reviewed client fields with an opaque fingerprint for ${scope}`, async () => {
+      const { db, event, collision } = await fixture();
+      const other = await db.event.create({ data: { name: "Private event", slug: randomUUID(), startDate: new Date(), endDate: new Date() } });
+      const incomingEventId = scope === "eventless" ? null : scope === "other-event" ? other.id : `dangling-${randomUUID()}`;
+      await db.crmContactCollision.update({ where: { id: collision.id }, data: { incomingEventId, incomingPhone: "+12025550123" } });
+      // Simulate a future selected private field without deriving any expectations from the schema.
+      const privateValue = `private-${randomUUID()}`;
+      state.client = db.$extends({ query: { crmContactCollision: {
+        async findMany({ args, query }) {
+          return (await query(args)).map(row => ({ ...row, futurePrivateField: privateValue }));
+        },
+      } } });
+      const before = await snapshot();
+      const row = await listed(event.slug, collision.id);
+      const serialized = JSON.stringify(row);
+      expect(Object.hasOwn(row, "incomingEventId")).toBe(false);
+      expect(serialized.includes("incomingEventId")).toBe(false);
+      expect(serialized.includes(privateValue)).toBe(false);
+      expect(Object.keys(row).sort()).toEqual([
+        "id", "status", "source", "sourceLabel", "incomingEmail", "incomingFirstName",
+        "incomingLastName", "incomingCompanyName", "incomingJobTitle", "incomingPhone",
+        "incomingTags", "incomingRoleHints", "existingFirstName", "existingLastName",
+        "createdAt", "snapshotFingerprint",
+      ].sort());
+      expect(/^[a-f0-9]{64}$/.test(row.snapshotFingerprint)).toBe(true);
+      expect(row.snapshotFingerprint.includes(row.incomingEmail)).toBe(false);
+      expect(row.snapshotFingerprint.includes(row.incomingPhone!)).toBe(false);
+      if (incomingEventId !== null) {
+        expect(serialized.includes(incomingEventId)).toBe(false);
+        expect(row.snapshotFingerprint.includes(incomingEventId)).toBe(false);
+      }
+      expect((await listed(event.slug, collision.id)).snapshotFingerprint === row.snapshotFingerprint).toBe(true);
+      expect(await snapshot()).toEqual(before);
+      expect(state.log).not.toHaveBeenCalled();
+    });
+  }
+
   for (const decision of decisions) {
     it(`${decision.name} succeeds for an unchanged CSV snapshot returned by the real listing`, async () => {
       const { db, event, contact, collision } = await fixture();
@@ -91,15 +138,23 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
         const { db, event, collision } = await fixture();
         const row = await listed(event.slug, collision.id);
         await db.crmContactCollision.update({ where: { id: row.id }, data: change });
+        const refreshed = await listed(event.slug, row.id);
+        expect(refreshed.snapshotFingerprint === row.snapshotFingerprint).toBe(false);
         const before = await snapshot();
+        vi.mocked(enrichCrmContactSafe).mockClear();
+        vi.mocked(revalidatePath).mockClear();
         expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual(stale);
         expect(await snapshot()).toEqual(before);
         expect(state.log).not.toHaveBeenCalled();
+        expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+        expect(revalidatePath).not.toHaveBeenCalled();
       });
 
       it(`${decision.name} atomically refuses a ${Object.keys(change)[0]} refresh after its decision read`, async () => {
         const { db, event, collision } = await fixture();
         const row = await listed(event.slug, collision.id);
+        vi.mocked(enrichCrmContactSafe).mockClear();
+        vi.mocked(revalidatePath).mockClear();
         let before: Awaited<ReturnType<typeof snapshot>> | undefined;
         state.client = db.$extends({ query: { crmContactCollision: {
           async findUnique({ args, query }) {
@@ -115,6 +170,9 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
         });
         expect(before).toBeDefined();
         expect(await snapshot()).toEqual(before);
+        expect(state.log).not.toHaveBeenCalled();
+        expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+        expect(revalidatePath).not.toHaveBeenCalled();
       });
     }
 
@@ -177,5 +235,24 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     } } });
     expect(await actions.listCrmContactCollisionsAction(event.slug)).toEqual({ success: false, error: "Invalid collision snapshot — refresh and try again." });
     expect(JSON.stringify(state.log.mock.calls)).not.toContain(event.id);
+  });
+
+  it("authorizes listing and every decision before any existence query", async () => {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const before = await snapshot();
+    let queries = 0;
+    state.client = db.$extends({ query: { $allModels: {
+      async $allOperations() { queries++; throw new Error("Unexpected database access"); },
+    } } });
+    state.admin.mockRejectedValue(new Error("Forbidden"));
+    for (const slug of [event.slug, "missing-event"]) {
+      expect(await actions.listCrmContactCollisionsAction(slug)).toEqual({ success: false, error: "Forbidden" });
+      for (const { action } of decisions) {
+        expect(await action(slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Forbidden" });
+      }
+    }
+    expect(queries).toBe(0);
+    expect(await snapshot()).toEqual(before);
   });
 }, { runChild: createSetsidPostgresRunner() });
