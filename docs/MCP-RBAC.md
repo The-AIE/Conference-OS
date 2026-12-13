@@ -438,15 +438,18 @@ client go through Clerk + `mcpAdmin`.
 
 [`docs/mcp-coverage.json`](mcp-coverage.json) is the generated organizer-route
 coverage manifest. Its single reviewed source is the gap, tool, and exemption
-inventory in `tests/unit/mcp-coverage.ts`; a deterministic render assertion
+inventory in `scripts/mcp-coverage.ts`; a deterministic render assertion
 rejects drift in the checked-in JSON. A PR that adds, removes, moves, or renames a directory containing an
 organizer page or route-handler file (`page.*` or `route.*` under
 the configured extensions), including a change introduced by merging current
 `main`, must update the final manifest in the same PR. Private
 folders are not routes; route groups and parallel slots do not add URL segments.
-[`src/lib/page-extensions.json`](../src/lib/page-extensions.json) is the literal
+[`src/lib/page-extensions.ts`](../src/lib/page-extensions.ts) is the literal
 extension source imported directly by both `next.config.ts` and the coverage
-guard; JSON syntax rejects aliases, reassignment, and effectful configuration.
+guard. The gate accepts only a default-exported array of literal, unique,
+non-empty extensions. It loads Next's config and compares both the base config
+and final wrapped config with that literal, rejecting late assignments and
+wrapper changes. The order preserves Next's `tsx`, `ts`, `jsx`, `js` precedence.
 Intercepting folders use their Next.js URL target: `(.)` stays at the current
 route level, `(..)` and `(..)(..)` move up one or two route segments, and
 `(...)` starts at the Next.js app root; targets outside `/organizer` are not
@@ -460,19 +463,25 @@ manifest too. `BY_NAME` in
 `src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
 `MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
 Gap numbers must also appear in the route-operation contract inventory derived
-from `REVIEWED_COVERAGE_SOURCE` in `tests/unit/mcp-coverage.ts`. That same source
-derives the reviewed issue URL, `OPEN` state, verification date, tool contracts,
-exemptions, and checked-in manifest; there is no parallel evidence or manifest
-authority. The offline gate cannot discover a hosted state change until that
-source is reviewed again. It rejects checked-in closed, malformed, substituted,
-unlisted, and unused evidence. Explicitly injected reference dates additionally
-exercise future and seven-day-staleness checks without making the required gate
-depend on the wall clock. Route-operation contracts reject
+from `REVIEWED_COVERAGE_SOURCE` in `scripts/mcp-coverage.ts`. The separate literal
+`REVIEWED_GAP_EVIDENCE` inventory records each reviewed
+issue number, canonical URL, state, and individual `verifiedAt` date; none are
+derived from the route contracts. The offline gate cannot discover a hosted
+state change until this evidence is reviewed again. Its default entry point
+rejects missing, closed, malformed, substituted, unlisted, and unused evidence,
+and enforces a seven-day window against the checked-in `REVIEWED_GAP_REVIEW_DATE`
+without consulting the wall clock. Advance that reference date when reviewing
+evidence; update only the individual issues actually checked. An unchanged
+issue's date is never renewed by changing a shared timestamp. Integration/ESP
+and navigation gaps cite open children #183 and #184, respectively. Parent
+#186's historical webhook title is not a gap binding: #185 is closed/not planned,
+so outbound webhook subscriptions are excluded from these contracts.
+Route-operation contracts reject
 missing, substituted, duplicated, and unused issue bindings.
 Unused reviewed tool and exemption entries fail too. When
 a top-level organizer area is legitimately renamed or removed, contributors
 must update the reviewed inventory and the `REQUIRED_TOP_LEVEL_AREAS` invariant
-in `tests/unit/mcp-coverage.ts`, then run `npm run gen:mcp-coverage` to
+in `scripts/mcp-coverage.ts`, then run `npm run gen:mcp-coverage` to
 regenerate `docs/mcp-coverage.json`. The focused verification command is
 `npx vitest run tests/unit/mcp-coverage.test.ts --maxWorkers=2`.
 

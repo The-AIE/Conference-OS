@@ -2,20 +2,22 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
-import pageExtensions from "../../src/lib/page-extensions.json";
+import ts from "typescript";
+import loadConfig from "next/dist/server/config";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { isDeniedMcpTool } from "../src/lib/mcp-acl";
+import pageExtensions from "../src/lib/page-extensions";
 export const REQUIRED_TOP_LEVEL_AREAS = ["admin", "compliance", "events", "health", "legal", "organization", "reviews", "support", "venues"] as const;
 type GapBinding = { route: string; operations: readonly string[] };
 type ReviewedOpenGapIssue = { title: string; bindings: readonly GapBinding[] };
-type ReviewedGapEvidence = { state: "OPEN" | "CLOSED"; url: string; verifiedAt: string };
+type ReviewedGapEvidence = { number: number; state: "OPEN" | "CLOSED"; url: string; verifiedAt: string };
 type ToolCoverage = { tools: readonly string[]; justification: string };
 const binding = (route: string, ...operations: string[]): readonly GapBinding[] => [{ route, operations }];
 const issue = (number: number, title: string, bindings: readonly GapBinding[]) => [number, { title, bindings }] as const;
 const toolCoverage = (tools: string[], justification: string): ToolCoverage => ({ tools, justification });
 const REVIEWED_COVERAGE_SOURCE = {
-  evidenceVerifiedAt: "2026-12-13",
   gaps: new Map([
   issue(139, "MCP: add a read-only list_admins tool (install-wide roles, event members and API-key principals in one view)", binding("admin/users", "list privileged principals")),
   issue(152, "MCP: read and manage ticket types and discount codes", [...binding("events/[slug]/discount-codes", "manage discount codes"), ...binding("events/[slug]/tickets", "manage ticket types")]),
@@ -29,7 +31,11 @@ const REVIEWED_COVERAGE_SOURCE = {
   issue(175, "MCP: read-only reports, revenue, traffic, activity and CE-readiness tools", [...["activity", "analytics", "ce-readiness", "reports", "revenue", "traffic"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`read ${area}`] })), ...binding("events/[slug]/reports/export", "export reports")]),
   issue(178, "MCP: reviews, testimonials, pull-quotes and session feedback moderation", [...["moderation", "pull-quotes", "reviews"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage ${area}`] })), ...binding("reviews", "manage site reviews")]),
   issue(182, "MCP: projects, tasks and event-plan tools", [...binding("events/[slug]/projects", "manage projects, tasks, milestones, and event plan"), ...binding("events/[slug]/projects/[projectId]", "manage project detail, tasks, and milestones"), ...binding("events/[slug]/projects/team", "manage project team")]),
-  issue(186, "MCP: integration status, event navigation and webhook subscriptions (tracking; no secrets over MCP)", ["esp", "integrations", "navigation"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage event ${area}`] }))),
+  issue(183, "MCP: integration, ESP and embed status reads and the event-scoped integration enable flag (no secrets)", [
+    ...binding("events/[slug]/esp", "read redacted ESP and embed status; credential setup remains human-managed"),
+    ...binding("events/[slug]/integrations", "read redacted integration status and toggle event-scoped enablement; credential setup remains human-managed"),
+  ]),
+  issue(184, "MCP: event navigation read and edit", binding("events/[slug]/navigation", "read and edit event header and footer navigation")),
   issue(208, "CRM MCP: write tools for create, update, link, import and archive, plus list reads", [...binding("events/[slug]/crm", "list and manage CRM people"), ...binding("events/[slug]/crm/import", "import CRM records"), ...binding("events/[slug]/crm/orgs", "list CRM organizations and deals"), ...binding("events/[slug]/crm/people/[kind]/[id]", "manage CRM subject detail"), ...binding("events/[slug]/crm/pipeline", "manage sponsorship pipeline"), ...binding("events/[slug]/crm/pipeline/deals/[eventSponsorId]", "manage sponsorship deal detail")]),
   issue(736, "MCP coverage gap: admin/badges catalog operations", binding("admin/badges", "manage badge catalog")),
   issue(738, "MCP coverage gap: paid promotions operations", binding("events/[slug]/promotions", "manage paid promotions")),
@@ -91,13 +97,47 @@ const REVIEWED_COVERAGE_SOURCE = {
   ]),
 } as const;
 export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue> = REVIEWED_COVERAGE_SOURCE.gaps;
-export const REVIEWED_GAP_EVIDENCE: ReadonlyMap<number, ReviewedGapEvidence> = new Map(
-  [...REVIEWED_COVERAGE_SOURCE.gaps.keys()].map((number) => [number, {
-    state: "OPEN" as const,
-    url: `https://github.com/The-AIE/Conference-OS/issues/${number}`,
-    verifiedAt: REVIEWED_COVERAGE_SOURCE.evidenceVerifiedAt,
-  }]),
-);
+// Snapshot review date, deliberately independent of each issue's verification date.
+export const REVIEWED_GAP_REVIEW_DATE = "2026-12-13";
+export const REVIEWED_GAP_EVIDENCE: ReadonlyMap<number, ReviewedGapEvidence> = new Map([
+  [139, { number: 139, url: "https://github.com/The-AIE/Conference-OS/issues/139", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [152, { number: 152, url: "https://github.com/The-AIE/Conference-OS/issues/152", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [155, { number: 155, url: "https://github.com/The-AIE/Conference-OS/issues/155", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [161, { number: 161, url: "https://github.com/The-AIE/Conference-OS/issues/161", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [162, { number: 162, url: "https://github.com/The-AIE/Conference-OS/issues/162", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [163, { number: 163, url: "https://github.com/The-AIE/Conference-OS/issues/163", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [167, { number: 167, url: "https://github.com/The-AIE/Conference-OS/issues/167", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [168, { number: 168, url: "https://github.com/The-AIE/Conference-OS/issues/168", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [171, { number: 171, url: "https://github.com/The-AIE/Conference-OS/issues/171", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [175, { number: 175, url: "https://github.com/The-AIE/Conference-OS/issues/175", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [178, { number: 178, url: "https://github.com/The-AIE/Conference-OS/issues/178", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [182, { number: 182, url: "https://github.com/The-AIE/Conference-OS/issues/182", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [183, { number: 183, url: "https://github.com/The-AIE/Conference-OS/issues/183", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [184, { number: 184, url: "https://github.com/The-AIE/Conference-OS/issues/184", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [208, { number: 208, url: "https://github.com/The-AIE/Conference-OS/issues/208", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [736, { number: 736, url: "https://github.com/The-AIE/Conference-OS/issues/736", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [738, { number: 738, url: "https://github.com/The-AIE/Conference-OS/issues/738", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [739, { number: 739, url: "https://github.com/The-AIE/Conference-OS/issues/739", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [740, { number: 740, url: "https://github.com/The-AIE/Conference-OS/issues/740", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [741, { number: 741, url: "https://github.com/The-AIE/Conference-OS/issues/741", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [742, { number: 742, url: "https://github.com/The-AIE/Conference-OS/issues/742", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [743, { number: 743, url: "https://github.com/The-AIE/Conference-OS/issues/743", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [744, { number: 744, url: "https://github.com/The-AIE/Conference-OS/issues/744", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [745, { number: 745, url: "https://github.com/The-AIE/Conference-OS/issues/745", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [746, { number: 746, url: "https://github.com/The-AIE/Conference-OS/issues/746", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [747, { number: 747, url: "https://github.com/The-AIE/Conference-OS/issues/747", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [748, { number: 748, url: "https://github.com/The-AIE/Conference-OS/issues/748", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [749, { number: 749, url: "https://github.com/The-AIE/Conference-OS/issues/749", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [750, { number: 750, url: "https://github.com/The-AIE/Conference-OS/issues/750", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [751, { number: 751, url: "https://github.com/The-AIE/Conference-OS/issues/751", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [752, { number: 752, url: "https://github.com/The-AIE/Conference-OS/issues/752", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [753, { number: 753, url: "https://github.com/The-AIE/Conference-OS/issues/753", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [754, { number: 754, url: "https://github.com/The-AIE/Conference-OS/issues/754", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [755, { number: 755, url: "https://github.com/The-AIE/Conference-OS/issues/755", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [756, { number: 756, url: "https://github.com/The-AIE/Conference-OS/issues/756", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [757, { number: 757, url: "https://github.com/The-AIE/Conference-OS/issues/757", state: "OPEN", verifiedAt: "2026-12-13" }],
+  [758, { number: 758, url: "https://github.com/The-AIE/Conference-OS/issues/758", state: "OPEN", verifiedAt: "2026-12-13" }],
+]);
 export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = REVIEWED_COVERAGE_SOURCE.tools;
 const REVIEWED_EXEMPTIONS: ReadonlyMap<string, string> = REVIEWED_COVERAGE_SOURCE.exemptions;
 type CoverageEntry = { gap: number | number[] } | { tools: readonly string[]; justification: string } | { exempt: string };
@@ -125,13 +165,17 @@ function urlSegments(directories: readonly string[], prefix: readonly string[]):
   const markers = ["(..)(..)", "(.)", "(..)", "(...)"];
   let absolute = [...prefix], intercepted = false;
   for (const segment of directories) {
-    if (segment.startsWith("@") || (segment.startsWith("(") && segment.endsWith(")"))) continue;
+    if (segment.startsWith("@")) continue;
     const marker = markers.find((item) => segment.startsWith(item));
-    if (!marker) { absolute.push(segment); continue; }
+    if (!marker) {
+      if (segment.startsWith("(") && segment.endsWith(")")) continue;
+      if (segment.startsWith("(")) throw new Error("invalid organizer interception route");
+      absolute.push(segment); continue;
+    }
     intercepted = true;
     const target = segment.slice(marker.length);
     const climb = marker === "(..)(..)" ? 2 : marker === "(..)" ? 1 : 0;
-    if (!target || absolute.length < climb) throw new Error("invalid organizer interception route");
+    if (!target || target.startsWith("(") || absolute.length < climb) throw new Error("invalid organizer interception route");
     absolute = marker === "(...)" ? [] : absolute.slice(0, absolute.length - climb);
     absolute.push(target);
   }
@@ -189,7 +233,7 @@ export function validateMcpCoverage(
 ): string[] {
   if ((options.reviewedOpenGapIssues === undefined) !== (options.reviewedGapEvidence === undefined))
     return ["reviewed gap inventory and evidence must be injected together"];
-  const verificationTimestamp = options.verificationDate === undefined ? undefined : parseDate(options.verificationDate);
+  const verificationTimestamp = parseDate(options.verificationDate ?? REVIEWED_GAP_REVIEW_DATE);
   if (verificationTimestamp === null) return ["verificationDate must be a valid YYYY-MM-DD date"];
   const errors: string[] = [];
   let parsed: unknown;
@@ -246,8 +290,8 @@ export function validateMcpCoverage(
   const reviewedGapEvidence: ReadonlyMap<number, unknown> = options.reviewedGapEvidence ?? REVIEWED_GAP_EVIDENCE;
   const validGapEvidence = new Map<number, ReviewedGapEvidence>();
   for (const [issueNumber, evidence] of reviewedGapEvidence) {
-    if (!isRecord(evidence) || Object.keys(evidence).sort(compareMcpCoverageRouteKeys).join(",") !== "state,url,verifiedAt") {
-      errors.push(`reviewed open-gap evidence issue #${issueNumber} must have exactly state, url, and verifiedAt`);
+    if (!isRecord(evidence) || Object.keys(evidence).sort(compareMcpCoverageRouteKeys).join(",") !== "number,state,url,verifiedAt") {
+      errors.push(`reviewed open-gap evidence issue #${issueNumber} must have exactly number, state, url, and verifiedAt`);
       continue;
     }
     if (typeof evidence.state !== "string") {
@@ -285,12 +329,12 @@ export function validateMcpCoverage(
     }
     if (evidence.state !== "OPEN")
       errors.push(`reviewed open-gap inventory issue #${issueNumber} is not recorded OPEN`);
-    if (evidence.url !== `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}`)
+    if (evidence.number !== issueNumber || evidence.url !== `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}`)
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed metadata`);
     const verifiedTimestamp = parseDate(evidence.verifiedAt);
-    if (verifiedTimestamp === null) errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`); else if (verificationTimestamp !== undefined && verifiedTimestamp > verificationTimestamp) {
+    if (verifiedTimestamp === null) errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`); else if (verifiedTimestamp > verificationTimestamp) {
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has future reviewed verification date`);
-    } else if (verificationTimestamp !== undefined && verificationTimestamp - verifiedTimestamp > MAX_VERIFICATION_AGE_DAYS * 86_400_000) {
+    } else if (verificationTimestamp - verifiedTimestamp > MAX_VERIFICATION_AGE_DAYS * 86_400_000) {
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has stale reviewed verification date`);
     }
     for (const { route, operations } of Array.isArray(metadata.bindings) ? metadata.bindings : []) {
@@ -390,7 +434,7 @@ export function validateMcpCoverage(
         errors.push(`${route}: exempt must be a string`);
         continue;
       }
-      const reason = value.exempt.trim();
+      const reason = value.exempt;
       if (reason.length < 15)
         errors.push(`${route}: exempt reason must have at least 15 characters`);
       if (isPlaceholderExemption(reason)) errors.push(`${route}: exempt reason must not be a placeholder`);
@@ -425,6 +469,22 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
       .join("/")
     : "organizer")).split("/").filter(Boolean);
   const isInsideRoot = (target: string): boolean => isInsideOrganizerRoot(realRoot, target);
+  function containedPath(candidate: string, hops = 0): string {
+    if (hops > 40) throw new Error("organizer route filesystem error: ELOOP");
+    if (!candidate.startsWith(`${realRoot}${path.sep}`) && candidate !== realRoot)
+      throw new Error(`organizer route escapes root: ${candidate}`);
+    let current = realRoot;
+    const segments = candidate.slice(realRoot.length).split(path.sep).filter(Boolean);
+    for (let index = 0; index < segments.length; index += 1) {
+      current = path.resolve(current, segments[index]);
+      if (!isInsideRoot(current)) throw new Error(`organizer route escapes root: ${candidate}`);
+      if (lstatSync(current).isSymbolicLink()) {
+        const link = readlinkSync(current), target = path.isAbsolute(link) ? link : `${path.dirname(current)}${path.sep}${link}`;
+        return containedPath(`${target}${path.sep}${segments.slice(index + 1).join(path.sep)}`, hops + 1);
+      }
+    }
+    return current;
+  }
   function visit(directory: string, segments: string[], ancestors: ReadonlySet<string>): void {
     const realDirectory = realpathSync(directory);
     if (!isInsideRoot(realDirectory)) return;
@@ -435,13 +495,14 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
       const entryPath = path.join(directory, entry.name);
       let info: Pick<typeof entry, "isFile" | "isDirectory"> = entry;
       if (entry.isSymbolicLink()) {
-        let target: string;
         try {
-          target = realpathSync(entryPath);
-          info = statSync(entryPath);
-        } catch { continue; /* Broken links are not routes. */ }
-        if (!isInsideRoot(target))
-          throw new Error(`organizer route escapes root: ${path.relative(realRoot, entryPath)} -> ${target}`);
+          info = lstatSync(containedPath(entryPath));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          if (error instanceof Error && error.message.startsWith("organizer route escapes root"))
+            throw new Error(`organizer route escapes root: ${path.relative(realRoot, entryPath)} -> ${error.message}`);
+          throw error;
+        }
       }
       if (info.isFile() && routeFiles.has(entry.name)) {
         const route = urlSegments(segments, organizerUrlPrefix);
@@ -456,11 +517,41 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
       if (info.isDirectory() && !entry.name.startsWith("_")) visit(entryPath, [...segments, entry.name], nextAncestors);
     }
   }
-  visit(root, [], new Set());
+  try { visit(realRoot, [], new Set()); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM") throw new Error(`organizer route filesystem access denied: ${code}`);
+    throw error;
+  }
   for (const [key, sources] of byKey) {
     const canonical = sources.filter(({ intercepted, companion }) => !intercepted && !companion);
     if (sources.length > 1 && (new Set(sources.map(({ handler }) => handler)).size > 1 || canonical.length !== 1))
       throw new Error(`organizer route collision for ${key}: ${sources.map(({ source }) => source).sort().join(", ")}`);
   }
   return [...byKey.keys()].sort();
+}
+
+export function generateMcpCoverageManifest(outputPath = "docs/mcp-coverage.json"): void {
+  writeFileSync(outputPath, renderReviewedMcpCoverageManifest());
+}
+
+/** Validate the literal before Next executes it, then check Next's final wrapped config. */
+export async function verifyPageExtensionsContract(repositoryRoot: string): Promise<string[]> {
+  const source = ts.createSourceFile("page-extensions.ts", readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.ts"), "utf8"), ts.ScriptTarget.Latest, true);
+  const statement = source.statements[0];
+  if (source.statements.length !== 1 || !statement || !ts.isExportAssignment(statement) || statement.isExportEquals ||
+      !ts.isArrayLiteralExpression(statement.expression) || statement.expression.elements.length === 0 ||
+      !statement.expression.elements.every((element) => ts.isStringLiteral(element) && /^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(element.text)))
+    throw new Error("invalid literal pageExtensions module");
+  const extensions = statement.expression.elements.map((element) => (element as ts.StringLiteral).text);
+  if (new Set(extensions).size !== extensions.length) throw new Error("invalid literal pageExtensions module");
+  const config = await loadConfig(PHASE_PRODUCTION_BUILD, repositoryRoot, { silent: true });
+  const raw = await loadConfig(PHASE_PRODUCTION_BUILD, repositoryRoot, { silent: true, rawConfig: true }) as unknown as { nextConfig?: { pageExtensions?: unknown } };
+  for (const value of [raw.nextConfig?.pageExtensions, config.pageExtensions])
+    if (JSON.stringify(value) !== JSON.stringify(extensions)) throw new Error("Next pageExtensions contract differs from the literal module");
+  return extensions;
+}
+export async function enumerateConfiguredOrganizerRoutes(repositoryRoot: string): Promise<string[]> {
+  const extensions = await verifyPageExtensionsContract(repositoryRoot);
+  return enumerateOrganizerRoutes(path.join(repositoryRoot, "src/app/(admin)/organizer"), { pageExtensions: extensions });
 }

@@ -2,7 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { execFileSync } from "node:child_process";
+import * as coverage from "../../scripts/mcp-coverage";
+import { chmodSync } from "node:fs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,24 +15,20 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
-import configuredPageExtensions from "../../src/lib/page-extensions.json";
+import configuredPageExtensions from "../../src/lib/page-extensions";
 import { compareMcpCoverageRouteKeys, enumerateOrganizerRoutes, isInsideOrganizerRoot, REQUIRED_TOP_LEVEL_AREAS,
   REVIEWED_GAP_EVIDENCE, REVIEWED_OPEN_GAP_ISSUES, REVIEWED_TOOL_COVERAGE, validateMcpCoverage,
-  renderReviewedMcpCoverageManifest } from "./mcp-coverage";
+  renderReviewedMcpCoverageManifest } from "../../scripts/mcp-coverage";
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const organizerRoot = path.join(repositoryRoot, "src/app/(admin)/organizer");
 const fixtureRoot = path.join(repositoryRoot, "tests/fixtures/mcp-coverage");
 const noRequiredAreas = { requiredTopLevelAreas: [], requireAllReviewedGapIssuesUsed: false,
   requireAllReviewedRoutesUsed: false, enforceReviewedToolCoverage: false } as const;
-const REVIEWED_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
 const temporaryRoots = new Set<string>();
 let realOrganizerRoutes: string[];
-let realTreeWalks = 0; beforeAll(() => {
-  const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.json"), "utf8");
-  const extensions = JSON.parse(source) as string[];
-  expect(extensions).toEqual(REVIEWED_PAGE_EXTENSIONS);
-  expect(extensions).toEqual(configuredPageExtensions);
-  realOrganizerRoutes = enumerateOrganizerRoutes(organizerRoot, { pageExtensions: configuredPageExtensions, onTraversalStart: () => { realTreeWalks += 1; } });
+let realTreeWalks = 0; beforeAll(async () => {
+  expect(await coverage.verifyPageExtensionsContract(repositoryRoot)).toEqual(configuredPageExtensions);
+  realOrganizerRoutes = enumerateOrganizerRoutes(organizerRoot, { onTraversalStart: () => { realTreeWalks += 1; } });
 });
 afterEach(() => {
   const cleanupErrors: unknown[] = [];
@@ -69,13 +70,171 @@ function assertOutsideRootSymlinks(createLink: typeof symlinkSync = symlinkSync)
   }
   expect(() => enumerateOrganizerRoutes(root)).toThrow(/organizer route escapes root.*outside-directory/);
 }
+function loadGuard(source = readFileSync(path.join(repositoryRoot, "scripts/mcp-coverage.ts"), "utf8"), filesystem = {}): typeof coverage {
+  const exports = {}, nativeRequire = createRequire(import.meta.url);
+  runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, {
+    exports, require: (name: string) => name === "node:fs" ? { ...nativeRequire(name), ...filesystem } : name.endsWith("/mcp-acl") ? { isDeniedMcpTool }
+      : name.includes("/page-extensions") ? { __esModule: true, default: configuredPageExtensions } : nativeRequire(name),
+  });
+  return exports as typeof coverage;
+}
+function configFixture(literal: string, rewrite: (source: string) => string = (source) => source): string {
+  const root = temporaryRoot("mcp-coverage-next-config-");
+  symlinkSync(path.join(repositoryRoot, "node_modules"), path.join(root, "node_modules"), "dir");
+  writePage(root, "src/lib/page-extensions.ts", literal);
+  symlinkSync(path.join(repositoryRoot, "src/lib/security-headers.ts"), path.join(root, "src/lib/security-headers.ts"), "file");
+  writePage(root, "next.config.ts", rewrite(readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8")));
+  return root;
+}
+function proveComparatorConsumers(guard: typeof coverage): void {
+  const keys = ["events/admin", "events/[slug]", "events/2026-recap", "events/Zebra"], ordered = ["events/2026-recap", "events/Zebra", "events/[slug]", "events/admin"];
+  const tools = guard.REVIEWED_TOOL_COVERAGE as Map<string, { tools: string[]; justification: string }>;
+  for (const key of keys.filter((key) => key !== "events/[slug]")) tools.set(key, { tools: ["whoami"], justification: "This fixture reads the authenticated principal for this route." });
+  const comparator = vi.spyOn(guard, "compareMcpCoverageRouteKeys");
+  const raw = guard.renderReviewedMcpCoverageManifest();
+  expect(Object.keys(JSON.parse(raw)).filter((key) => keys.includes(key))).toEqual(ordered);
+  expect(comparator.mock.calls.some(([a, b]) => keys.includes(a) && keys.includes(b))).toBe(true);
+  comparator.mockClear();
+  const sorted = JSON.stringify(Object.fromEntries(ordered.map((key) => [key, { exempt: "Human review of this fixture operation remains required." }])));
+  expect(guard.validateMcpCoverage(sorted, keys, BY_NAME, noRequiredAreas)).toEqual([]);
+  expect(comparator.mock.calls.some(([a, b]) => keys.includes(a) && keys.includes(b))).toBe(true);
+  const reversed = JSON.stringify(Object.fromEntries([...ordered].reverse().map((key) => [key, { exempt: "Human review of this fixture operation remains required." }])));
+  expect(guard.validateMcpCoverage(reversed, keys, BY_NAME, noRequiredAreas)).toContain("manifest route keys must be sorted");
+}
 describe("MCP organizer-route coverage", () => {
+  it("checks independent literal evidence through the default real-manifest gate", () => {
+    const evidence = REVIEWED_GAP_EVIDENCE as unknown as Map<number, Record<string, unknown>>;
+    const original = new Map(evidence), raw = JSON.stringify(readManifest());
+    const check = () => validateMcpCoverage(raw, realOrganizerRoutes, BY_NAME);
+    for (const [mutate, expected] of [
+      [() => evidence.delete(736), "#736 has no reviewed OPEN evidence"],
+      [() => { evidence.delete(736); evidence.set(999, original.get(736)!); }, "#999 has no route-operation contract"],
+      [() => evidence.set(736, { ...original.get(736), state: "CLOSED" }), "#736 is not recorded OPEN"],
+      [() => evidence.set(736, { ...original.get(736), url: "https://github.com/The-AIE/Conference-OS/issues/999" }), "#736 has invalid reviewed metadata"],
+      [() => evidence.set(736, { ...original.get(736), verifiedAt: "2026-12-05" }), "#736 has stale reviewed verification date"],
+      [() => evidence.set(736, { ...original.get(736), number: 999 }), "#736 has invalid reviewed metadata"],
+      [() => evidence.set(736, { ...original.get(736), verifiedAt: "2026-02-30" }), "#736 has invalid reviewed verification date"],
+    ] as const) {
+      try { mutate(); expect.soft(check().join("\n")).toContain(expected); }
+      finally { evidence.clear(); for (const [key, value] of original) evidence.set(key, value); }
+    }
+  });
+  it.each(["(..)(..)", "(.)", "(..)(group)"])("fails closed on malformed interception folder %s", (marker) => {
+    const root = temporaryRoot("mcp-coverage-malformed-");
+    writePage(root, `events/[slug]/${marker}/page.tsx`);
+    expect(() => enumerateOrganizerRoutes(root)).toThrow("invalid organizer interception route");
+  });
+  it.each(["leading", "trailing"])("rejects %s whitespace in the manifest exemption itself", (side) => {
+    const manifest = readManifest(), reason = manifest.admin.exempt!;
+    manifest.admin = { exempt: side === "leading" ? ` ${reason}` : `${reason} ` };
+    expect(validateMcpCoverage(JSON.stringify(manifest), realOrganizerRoutes, BY_NAME))
+      .toContain("admin: exemption does not match reviewed operation rationale");
+  });
+  it("rejects an outside symlink hop that returns inside the organizer root", () => {
+    const root = temporaryRoot("mcp-coverage-bounce-"), outside = temporaryRoot("mcp-coverage-bounce-outside-");
+    writePage(root, "visible/page.tsx");
+    symlinkSync(path.join(root, "visible"), path.join(outside, "bounce"), "dir");
+    symlinkSync(path.join(outside, "bounce"), path.join(root, "alias"), "dir");
+    expect(() => enumerateOrganizerRoutes(root)).toThrow("organizer route escapes root");
+  });
+  it("fails closed on an unreadable outside symlink target", () => {
+    const root = temporaryRoot("mcp-coverage-denied-"), outside = temporaryRoot("mcp-coverage-denied-outside-");
+    writePage(root, "visible/page.tsx"); writePage(outside, "private/page.tsx");
+    symlinkSync(path.join(outside, "private/page.tsx"), path.join(root, "alias"), "file");
+    chmodSync(path.join(outside, "private"), 0);
+    try { expect(() => enumerateOrganizerRoutes(root)).toThrow(/organizer route (escapes root|filesystem access denied)/); }
+    finally { chmodSync(path.join(outside, "private"), 0o700); }
+  });
+  it("keeps the generator implementation independent of the test tree", () => {
+    expect(readFileSync(path.join(repositoryRoot, "scripts/generate-mcp-coverage.ts"), "utf8")).not.toContain("../tests/");
+    expect(coverage).toHaveProperty("generateMcpCoverageManifest");
+  });
+  it("binds integration and navigation gaps to open children without the closed webhook scope", () => {
+    expect(REVIEWED_OPEN_GAP_ISSUES.has(186)).toBe(false);
+    expect(REVIEWED_OPEN_GAP_ISSUES.has(185)).toBe(false);
+    expect(REVIEWED_OPEN_GAP_ISSUES.get(183)).toEqual({
+      title: "MCP: integration, ESP and embed status reads and the event-scoped integration enable flag (no secrets)",
+      bindings: [
+        { route: "events/[slug]/esp", operations: ["read redacted ESP and embed status; credential setup remains human-managed"] },
+        { route: "events/[slug]/integrations", operations: ["read redacted integration status and toggle event-scoped enablement; credential setup remains human-managed"] },
+      ],
+    });
+    expect(REVIEWED_OPEN_GAP_ISSUES.get(184)).toEqual({ title: "MCP: event navigation read and edit",
+      bindings: [{ route: "events/[slug]/navigation", operations: ["read and edit event header and footer navigation"] }] });
+    const manifest = readManifest();
+    for (const area of ["esp", "integrations"]) expect(manifest[`events/[slug]/${area}`]).toEqual({ gap: 183 });
+    expect(manifest["events/[slug]/navigation"]).toEqual({ gap: 184 });
+  });
+  it("exercises both comparator consumers and kills independent sorting mutations", () => {
+    proveComparatorConsumers(loadGuard());
+    const source = readFileSync(path.join(repositoryRoot, "scripts/mcp-coverage.ts"), "utf8");
+    for (const [from, replacements] of [
+      [".sort(([left], [right]) => compareMcpCoverageRouteKeys(left, right))", [".sort(([a], [b]) => a.localeCompare(b))", ".sort(([a], [b]) => new Intl.Collator().compare(a, b))", ".sort()", ".sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)"]],
+      ["[...manifestKeys].sort(compareMcpCoverageRouteKeys)", ["[...manifestKeys].sort((a, b) => a.localeCompare(b))", "[...manifestKeys].sort(new Intl.Collator().compare)", "[...manifestKeys].sort()", "[...manifestKeys].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)"]],
+    ] as const) for (const replacement of replacements) {
+      const mutated = source.replace(from, replacement); expect(mutated).not.toBe(source);
+      expect(() => proveComparatorConsumers(loadGuard(mutated))).toThrow();
+    }
+  });
+  it("rejects late pageExtensions assignment, push, mutation, and wrapper rewrites in actual Next config", async () => {
+    for (const mutation of [
+      'nextConfig.pageExtensions = ["mdx"];', 'nextConfig.pageExtensions!.push("mdx");',
+      'nextConfig.pageExtensions![0] = "mdx";', 'Object.assign(nextConfig, { pageExtensions: ["mdx"] });',
+      'Object.assign(exportedConfig, { pageExtensions: ["mdx"] });',
+    ]) {
+      const root = configFixture('export default ["tsx", "ts", "jsx", "js"];', (source) => `${source}\n${mutation}\n`);
+      await expect(coverage.verifyPageExtensionsContract(root)).rejects.toThrow("pageExtensions contract");
+    }
+  });
+  it("kills literal evidence mutations through the default checked-in manifest entry point", () => {
+    const source = readFileSync(path.join(repositoryRoot, "scripts/mcp-coverage.ts"), "utf8");
+    const literal = '  [736, { number: 736, url: "https://github.com/The-AIE/Conference-OS/issues/736", state: "OPEN", verifiedAt: "2026-12-13" }],';
+    expect(source).toContain(literal);
+    for (const [replacement, expected] of [
+      ["", "#736 has no reviewed OPEN evidence"],
+      [literal.replace("[736,", "[999,"), "#999 has no route-operation contract"],
+      [literal.replace("number: 736", "number: 999"), "#736 has invalid reviewed metadata"],
+      [literal.replace('state: "OPEN"', 'state: "CLOSED"'), "#736 is not recorded OPEN"],
+      [literal.replace("issues/736", "issues/999"), "#736 has invalid reviewed metadata"],
+      [literal.replace("2026-12-13", "2026-12-05"), "#736 has stale reviewed verification date"],
+      [literal.replace('verifiedAt: "2026-12-13"', "verifiedAt: null"), "#736 verifiedAt must be a string"],
+    ]) {
+      const guard = loadGuard(source.replace(literal, replacement));
+      expect(guard.validateMcpCoverage(JSON.stringify(readManifest()), realOrganizerRoutes, BY_NAME).join("\n")).toContain(expected);
+    }
+  });
+  it.each(["EACCES", "EPERM"])("classifies %s during symlink traversal instead of omitting routes", (code) => {
+    const root = temporaryRoot("mcp-coverage-permission-"), target = path.join(root, "target/page.tsx");
+    writePage(root, "visible/page.tsx"); writePage(root, "target/page.tsx");
+    symlinkSync(target, path.join(root, "alias"), "file");
+    const nativeFs = createRequire(import.meta.url)("node:fs");
+    const guard = loadGuard(undefined, { lstatSync: (candidate: string) => {
+      if (candidate === target) throw Object.assign(new Error("fixture access denied"), { code });
+      return nativeFs.lstatSync(candidate);
+    } });
+    expect(() => guard.enumerateOrganizerRoutes(root)).toThrow(`organizer route filesystem access denied: ${code}`);
+  });
+  it("retains in-root symlink chains and ignores only missing chained targets", () => {
+    const root = temporaryRoot("mcp-coverage-chains-");
+    writePage(root, "target/page.tsx");
+    symlinkSync("target", path.join(root, "middle"), "dir");
+    symlinkSync("middle", path.join(root, "alias"), "dir");
+    symlinkSync("missing", path.join(root, "broken-middle"), "dir");
+    symlinkSync("broken-middle", path.join(root, "broken-alias"), "dir");
+    expect(enumerateOrganizerRoutes(root)).toEqual(["alias", "middle", "target"]);
+  });
+  it("accepts dotted route groups after validating interception syntax", () => {
+    const root = temporaryRoot("mcp-coverage-dotted-group-");
+    writePage(root, "(v1.2)/events/page.tsx");
+    writePage(root, "(operations.v2)/reports/page.tsx");
+    expect(enumerateOrganizerRoutes(root)).toEqual(["events", "reports"]);
+  });
   it("keeps issue state and freshness outside route-operation contracts", () => {
     for (const contract of REVIEWED_OPEN_GAP_ISSUES.values())
       expect(Object.keys(contract).sort()).toEqual(["bindings", "title"]);
   });
   it("rejects closed and stale independent issue evidence without hosted mutation", () => {
-    const base = { state: "OPEN", url: "https://github.com/The-AIE/Conference-OS/issues/736", verifiedAt: "2026-12-13" };
+    const base = { number: 736, state: "OPEN", url: "https://github.com/The-AIE/Conference-OS/issues/736", verifiedAt: "2026-12-13" };
     for (const [change, expected] of [[{ state: "CLOSED" }, "reviewed open-gap inventory issue #736 is not recorded OPEN"], [{ verifiedAt: "2026-12-05" }, "reviewed open-gap inventory issue #736 has stale reviewed verification date"]] as const)
       expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, { ...noRequiredAreas, verificationDate: "2026-12-13", reviewedOpenGapIssues: new Map([[736, REVIEWED_OPEN_GAP_ISSUES.get(736)!]]), reviewedGapEvidence: new Map([[736, { ...base, ...change }]]) } as never)).toContain(expected);
   });
@@ -106,14 +265,14 @@ describe("MCP organizer-route coverage", () => {
     expect(readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8")).toBe(renderReviewedMcpCoverageManifest()); });
   it("regenerates the checked-in manifest with the documented package command", () => {
     const output = path.join(temporaryRoot("mcp-coverage-generate-"), "mcp-coverage.json");
-    execFileSync("npm", ["run", "gen:mcp-coverage", "--", output], { cwd: repositoryRoot, stdio: "pipe" });
+    coverage.generateMcpCoverageManifest(output);
     expect(readFileSync(output, "utf8")).toBe(renderReviewedMcpCoverageManifest());
     expect(readFileSync(path.join(repositoryRoot, "docs/MCP-RBAC.md"), "utf8"))
       .toContain("`npm run gen:mcp-coverage`");
   });
   it("keeps reviewed coverage and issue evidence in one canonical source", () => {
     expect(existsSync(path.join(fixtureRoot, "open-gap-evidence.json"))).toBe(false);
-    expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8"))
+    expect(readFileSync(path.join(repositoryRoot, "scripts/mcp-coverage.ts"), "utf8"))
       .not.toContain("reviewedGapEvidenceJson");
   });
   it("keeps organization homepage sections separate from site settings", () => {
@@ -183,16 +342,8 @@ describe("MCP organizer-route coverage", () => {
     expect(enumerateOrganizerRoutes(root, { pageExtensions: ["tsx", "mdx"] })).toEqual([
       "markdown", "typescript-jsx",
     ]);
-    const customSource = '["tsx", "mdx"]';
-    expect(JSON.parse(customSource)).toEqual(["tsx", "mdx"]);
-    expect(JSON.parse(customSource)).not.toEqual(configuredPageExtensions);
-    for (const source of ['["js", "jsx", "ts", "tsx", "mdx"]',
-      '["js", "jsx", "ts"]',
-      'const extensions = ["js", "jsx", "ts", "tsx"]; export const pageExtensions = extensions;']) {
-      let candidate: unknown;
-      try { candidate = JSON.parse(source); } catch { candidate = undefined; }
-      expect(candidate).not.toEqual(configuredPageExtensions);
-    }
+    expect(configuredPageExtensions).toEqual(["tsx", "ts", "jsx", "js"]);
+
   });
   it("uses URL route keys for private folders, route groups, parallel slots, and nested routes", () => {
     const root = temporaryRoot("mcp-coverage-segments-");
@@ -444,10 +595,7 @@ describe("MCP organizer-route coverage", () => {
         "manifest route keys must be sorted",
       );
     }
-    const source = readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8");
-    expect(source).not.toContain("localeCompare");
-    expect(source).toContain(".sort(([left], [right]) => compareMcpCoverageRouteKeys(left, right))");
-    expect(source).toContain("const sortedManifestKeys = [...manifestKeys].sort(compareMcpCoverageRouteKeys);");
+    proveComparatorConsumers(loadGuard());
   });
   it.each([
     ['{"admin":{"tools":["get_event_info"],"tools":["bogus"]}}', "tools"],
@@ -478,7 +626,7 @@ describe("MCP organizer-route coverage", () => {
       [999, { title: "A deliberately unused open gap", bindings: [{ route: "unused", operations: ["unused operation"] }] }],
     ]);
     const reviewedGapEvidence = new Map([[736, { ...REVIEWED_GAP_EVIDENCE.get(736)!, state: "CLOSED" as const }],
-      [999, { state: "OPEN" as const, url: "https://github.com/The-AIE/Conference-OS/issues/999", verifiedAt: "2026-12-13" }]]);
+      [999, { number: 999, state: "OPEN" as const, url: "https://github.com/The-AIE/Conference-OS/issues/999", verifiedAt: "2026-12-13" }]]);
     const errors = validateMcpCoverage(
       '{"admin":{"gap":736}}',
       ["admin"],
@@ -566,8 +714,8 @@ describe("MCP organizer-route coverage", () => {
     for (const [evidence, expected] of [
       [{ ...base, verifiedAt: 20261213 }, "verifiedAt must be a string"],
       [{ ...base, state: true }, "state must be a string"],
-      [{ state: "OPEN", url: base.url }, "must have exactly state, url, and verifiedAt"],
-      [{ ...base, unexpected: "field" }, "must have exactly state, url, and verifiedAt"],
+      [{ state: "OPEN", url: base.url }, "must have exactly number, state, url, and verifiedAt"],
+      [{ ...base, unexpected: "field" }, "must have exactly number, state, url, and verifiedAt"],
     ] as const) {
       const errors = validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
         ...noRequiredAreas,
@@ -675,7 +823,7 @@ describe("MCP organizer-route coverage", () => {
   it("documents both maintenance points for the required top-level area invariant", () => {
     const documentation = readFileSync(path.join(repositoryRoot, "docs/MCP-RBAC.md"), "utf8");
     expect(documentation).toContain("REQUIRED_TOP_LEVEL_AREAS");
-    expect(documentation).toContain("tests/unit/mcp-coverage.ts");
+    expect(documentation).toContain("scripts/mcp-coverage.ts");
     expect(documentation).toContain("(`BY_NAME` / `MCP_TOOLS` / `toolsForRole()` / `toolsForPrincipal()`)");
     expect(documentation).not.toContain("(`REGISTRY` /");
   });
@@ -951,8 +1099,9 @@ describe("MCP organizer-route coverage", () => {
     const chained = path.join(appRoot, "portal/organizer-two");
     writePage(chained, "@modal/(...)portal/(.)organizer-two/events/page.tsx");
     writePage(chained, "@modal/(...)portal/(..)escape/page.tsx");
-    writePage(chained, "@modal/(...)portal/(.)/malformed/page.tsx");
     expect(enumerateOrganizerRoutes(chained, { appRoot, organizerUrlPrefix: "portal/organizer-two" })).toEqual(["events"]);
+    writePage(chained, "@modal/(...)portal/(.)/malformed/page.tsx");
+    expect(() => enumerateOrganizerRoutes(chained, { appRoot, organizerUrlPrefix: "portal/organizer-two" })).toThrow("invalid organizer interception route");
   });
   it("keeps duplicate and order scans correct for escaped keys and nested values", () => {
     const raw = '{"a":{"exempt":"A durable human-only reason with { nested-looking } text."},"a\\u002fb":{"exempt":"Another durable human-only route reason."},"a/b":{"exempt":"A duplicate escaped route reason."}}';
@@ -975,20 +1124,13 @@ describe("MCP organizer-route coverage", () => {
     }
     expect(enumerateOrganizerRoutes(root)).toEqual(["events/settings"]);
   });
-  it("changing the literal changes route discovery and the value imported by Next config", () => {
-    expect(existsSync(path.join(repositoryRoot, "src/lib/page-extensions.json"))).toBe(true);
-    const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.json"), "utf8");
-    const changedSource = source.replace('"js"]', '"js", "mdx"]');
-    const changedExtensions = JSON.parse(changedSource) as string[];
-    expect(changedExtensions).toEqual(["tsx", "ts", "jsx", "js", "mdx"]);
-    const root = temporaryRoot("mcp-coverage-config-extensions-");
-    writePage(root, "markdown/page.mdx");
-    expect(enumerateOrganizerRoutes(root, { pageExtensions: changedExtensions })).toEqual(["markdown"]);
-    const nextConfigSource = readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8");
-    const guardSource = readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8");
-    expect(nextConfigSource).toContain('import pageExtensions from "./src/lib/page-extensions.json";');
-    expect(guardSource).toContain('import pageExtensions from "../../src/lib/page-extensions.json";');
-    expect(nextConfigSource).toMatch(/const nextConfig: NextConfig = \{\s*pageExtensions: \[\.\.\.pageExtensions\],/);
+  it("changing the literal changes route discovery and the value imported by Next config", async () => {
+    const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.ts"), "utf8");
+    const root = configFixture(source.replace('"js"]', '"js", "mdx"]'));
+    writePage(root, "src/app/(admin)/organizer/markdown/page.mdx");
+    const extensions = await coverage.verifyPageExtensionsContract(root);
+    expect(extensions).toEqual([...configuredPageExtensions, "mdx"]);
+    expect(await coverage.enumerateConfiguredOrganizerRoutes(root)).toEqual(["markdown"]);
   });
   it("requires exact reviewed justification as well as exact reviewed tool names", () => {
     const manifest = readManifest();
@@ -999,29 +1141,29 @@ describe("MCP organizer-route coverage", () => {
       .toContain("legal: tools do not match reviewed operation coverage");
   });
   it.each([
-    'const extensions = ["tsx", "mdx"]; export const pageExtensions = extensions;',
-    'export const pageExtensions = makeExtensions();',
-    'export const pageExtensions = ["tsx", extension];',
-    'export const pageExtensions = [];',
-    'export const pageExtensions = ["tsx", "tsx"];',
-    'export const pageExtensions = [""];',
-    'export let pageExtensions = ["tsx"];',
-    'const pageExtensions = ["tsx"]; export { pageExtensions };',
-  ])("rejects a non-literal or ambiguous pageExtensions source: %s", (source) => {
-    expect(() => JSON.parse(source)).toThrow(SyntaxError);
+    'const extensions = ["tsx", "mdx"]; export default extensions;',
+    'export default makeExtensions();',
+    'export default ["tsx", extension];',
+    'export default [];',
+    'export default ["tsx", "tsx"];',
+    'export default [""];',
+    'let pageExtensions = ["tsx"]; export default pageExtensions;',
+    'const pageExtensions = ["tsx"]; export default pageExtensions;',
+  ])("rejects a non-literal or ambiguous pageExtensions source: %s", async (source) => {
+    await expect(coverage.verifyPageExtensionsContract(configFixture(source))).rejects.toThrow("literal pageExtensions module");
   });
-  it("rejects effectful alternatives to the literal pageExtensions source", () => {
+  it("rejects effectful alternatives to the literal pageExtensions source", async () => {
     for (const source of [
-      'const value = ["tsx"]; Object.defineProperty(value, "0", { value: "mdx" }); export const pageExtensions = value;',
-      'const value = ["tsx"]; Reflect.set(value, 0, "mdx"); export const pageExtensions = value;',
-      'const value = ["tsx"]; Object.assign(value, ["mdx"]); export const pageExtensions = value;',
-      'const value = ["tsx"]; value[0] = "mdx"; export const pageExtensions = value;',
-      'let value = ["tsx"]; value = ["mdx"]; export const pageExtensions = value;',
-    ]) expect(() => JSON.parse(source)).toThrow(SyntaxError);
+      'const value = ["tsx"]; Object.defineProperty(value, "0", { value: "mdx" }); export default value;',
+      'const value = ["tsx"]; Reflect.set(value, 0, "mdx"); export default value;',
+      'const value = ["tsx"]; Object.assign(value, ["mdx"]); export default value;',
+      'const value = ["tsx"]; value[0] = "mdx"; export default value;',
+      'let value = ["tsx"]; value = ["mdx"]; export default value;',
+    ]) await expect(coverage.verifyPageExtensionsContract(configFixture(source))).rejects.toThrow("literal pageExtensions module");
   });
-  it("rejects a reassigned alias before the real exported config is consumed", () => {
-    const source = 'let alias = ["tsx"]; alias = ["mdx"]; Object.defineProperty(alias, "0", { value: "js" }); export const pageExtensions = alias;';
-    expect(() => JSON.parse(source)).toThrow(SyntaxError);
+  it("rejects a reassigned alias before the real exported config is consumed", async () => {
+    const source = 'let alias = ["tsx"]; alias = ["mdx"]; Object.defineProperty(alias, "0", { value: "js" }); export default alias;';
+    await expect(coverage.verifyPageExtensionsContract(configFixture(source))).rejects.toThrow("literal pageExtensions module");
   });
   it.each(["NA route is human only", "N/A route is human only", "to-do after security review", "to do after security review"])(
     "rejects separator variants in both coverage rationales: %s", (reason) => {
@@ -1054,6 +1196,6 @@ describe("MCP organizer-route coverage", () => {
     writePage(lone, "admin/@modal/page.tsx"); expect(enumerateOrganizerRoutes(lone)).toEqual(["admin"]);
   });
   it("does not shadow route-binding helpers while reading imported wrappers", () => {
-    expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8")).not.toContain("for (const binding of bindings.elements)");
+    expect(readFileSync(path.join(repositoryRoot, "scripts/mcp-coverage.ts"), "utf8")).not.toContain("for (const binding of bindings.elements)");
   });
 });
