@@ -438,23 +438,25 @@ client go through Clerk + `mcpAdmin`.
 
 [`docs/mcp-coverage.json`](mcp-coverage.json) is the organizer-route coverage
 manifest. A PR that adds, removes, moves, or renames a directory containing an
-organizer page file—`page.js`, `page.jsx`, `page.ts`, or `page.tsx` under the
-repository's default Next.js `pageExtensions`—including a change introduced by
-merging current `main`, must update the final manifest in the same PR. Private
+organizer page or route-handler file (`page.*` or `route.js` / `route.ts` under
+the configured extensions), including a change introduced by merging current
+`main`, must update the final manifest in the same PR. Private
 folders are not routes; route groups and parallel slots do not add URL segments.
 Intercepting folders use their Next.js URL target: `(.)` stays at the current
 route level, `(..)` and `(..)(..)` move up one or two route segments, and
-`(...)` starts at the organizer root. Each route must name registered,
-non-denylisted MCP tools with a concrete reviewable justification, a permanent
-exemption, or an open-issue gap. The justification states why the named tools
-cover the route's actual operations; mere registry membership is insufficient.
+`(...)` starts at the Next.js app root; targets outside `/organizer` are not
+organizer routes. Each route must match the exact named-tool and operation
+contract in `REVIEWED_TOOL_COVERAGE`, a durable exemption, or one or more
+route-and-operation-bound open gaps. Mere registry membership or prose is
+insufficient, and two source paths that resolve to one URL fail as a collision.
 A PR that removes, renames, or deny-lists a referenced tool must update the
 manifest too. `BY_NAME` in
 `src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
 `MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
 Gap numbers must also appear in the reviewed open-gap inventory,
 `REVIEWED_OPEN_GAP_ISSUES` in `tests/unit/mcp-coverage.ts`; that checked-in
-inventory records the issue URL, title, `OPEN` state, and verification date so
+inventory records the exact issue URL, title, `OPEN` state, bounded verification
+date, and route-operation bindings so
 ordinary local gates remain offline while the review evidence stays auditable.
 Closed, malformed, unlisted, and unused inventory entries fail the guard. When
 a top-level organizer area is legitimately renamed or removed, contributors

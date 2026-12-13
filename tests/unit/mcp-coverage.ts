@@ -18,163 +18,85 @@ export const REQUIRED_TOP_LEVEL_AREAS = [
   "venues",
 ] as const;
 
+type GapBinding = { route: string; operations: readonly string[] };
+
 type ReviewedOpenGapIssue = {
-  state: "OPEN";
+  state: "OPEN" | "CLOSED";
   title: string;
   url: string;
   verifiedAt: string;
+  bindings: readonly GapBinding[];
 };
 
-export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<
-  number,
-  ReviewedOpenGapIssue
-> = new Map([
-  [
-    139,
-    {
-      state: "OPEN",
-      title: "MCP: add a read-only list_admins tool",
-      url: "https://github.com/The-AIE/Conference-OS/issues/139",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    152,
-    {
-      state: "OPEN",
-      title: "MCP: read and manage ticket types and discount codes",
-      url: "https://github.com/The-AIE/Conference-OS/issues/152",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    155,
-    {
-      state: "OPEN",
-      title: "MCP: registrations, attendees, orders and check-in",
-      url: "https://github.com/The-AIE/Conference-OS/issues/155",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    167,
-    {
-      state: "OPEN",
-      title: "MCP: draft, preview and schedule broadcasts",
-      url: "https://github.com/The-AIE/Conference-OS/issues/167",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    168,
-    {
-      state: "OPEN",
-      title: "MCP: support desk tools beyond listing cases",
-      url: "https://github.com/The-AIE/Conference-OS/issues/168",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    171,
-    {
-      state: "OPEN",
-      title: "MCP: partner, media, vendor, volunteer and virtual-event tools",
-      url: "https://github.com/The-AIE/Conference-OS/issues/171",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    175,
-    {
-      state: "OPEN",
-      title:
-        "MCP: read-only reports, revenue, traffic, activity and CE-readiness",
-      url: "https://github.com/The-AIE/Conference-OS/issues/175",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    178,
-    {
-      state: "OPEN",
-      title: "MCP: reviews, testimonials, pull-quotes and feedback moderation",
-      url: "https://github.com/The-AIE/Conference-OS/issues/178",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    182,
-    {
-      state: "OPEN",
-      title: "MCP: projects, tasks and event-plan tools",
-      url: "https://github.com/The-AIE/Conference-OS/issues/182",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    186,
-    {
-      state: "OPEN",
-      title: "MCP: integration status and site/event navigation",
-      url: "https://github.com/The-AIE/Conference-OS/issues/186",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    208,
-    {
-      state: "OPEN",
-      title: "CRM MCP: bounded contact and organization writes",
-      url: "https://github.com/The-AIE/Conference-OS/issues/208",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    736,
-    {
-      state: "OPEN",
-      title: "MCP coverage gap: admin/badges catalog operations",
-      url: "https://github.com/The-AIE/Conference-OS/issues/736",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    738,
-    {
-      state: "OPEN",
-      title: "MCP coverage gap: paid promotions operations",
-      url: "https://github.com/The-AIE/Conference-OS/issues/738",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    739,
-    {
-      state: "OPEN",
-      title: "MCP coverage gap: organization homepage campaign phases",
-      url: "https://github.com/The-AIE/Conference-OS/issues/739",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    740,
-    {
-      state: "OPEN",
-      title:
-        "MCP coverage gap: session recap generate, edit, publish, and export",
-      url: "https://github.com/The-AIE/Conference-OS/issues/740",
-      verifiedAt: "2026-12-13",
-    },
-  ],
-  [
-    741,
-    {
-      state: "OPEN",
-      title: "MCP coverage gap: organization site-profile settings",
-      url: "https://github.com/The-AIE/Conference-OS/issues/741",
-      verifiedAt: "2026-12-13",
-    },
-  ],
+type GapContract = { title: string; bindings: readonly GapBinding[] };
+const binding = (route: string, ...operations: string[]): readonly GapBinding[] => [{ route, operations }];
+
+export const REVIEWED_GAP_CONTRACTS: ReadonlyMap<number, GapContract> = new Map([
+  [139, { title: "MCP: add a read-only list_admins tool (install-wide roles, event members and API-key principals in one view)", bindings: binding("admin/users", "list privileged principals") }],
+  [152, { title: "MCP: read and manage ticket types and discount codes", bindings: [...binding("events/[slug]/discount-codes", "manage discount codes"), ...binding("events/[slug]/tickets", "manage ticket types")] }],
+  [155, { title: "MCP: read registrations, attendees, orders and check-in; guarded check-in and confirmation writes", bindings: [
+    ...binding("events/[slug]/attendance", "read attendance"), ...binding("events/[slug]/attendance/export", "export attendance"),
+    ...binding("events/[slug]/checkin", "check in attendees"), ...binding("events/[slug]/invites", "manage invite lists"),
+    ...binding("events/[slug]/invites/[listId]", "manage invite-list members"), ...binding("events/[slug]/registrations", "manage registrations"),
+    ...binding("events/[slug]/scholarships", "manage scholarship applications"),
+  ] }],
+  [161, { title: "MCP: sponsorship read tools (tiers, sponsor detail, booth spaces, benefit status)", bindings: binding("events/[slug]/sponsorship", "read sponsorship inventory and status") }],
+  [162, { title: "MCP: sponsorship tier, sponsor attachment and benefit-status writes with a dedicated pricing scope", bindings: binding("events/[slug]/sponsorship", "write tiers, sponsor attachments, and benefit status") }],
+  [163, { title: "MCP: booth assignment and sponsor comp-ticket issuance", bindings: binding("events/[slug]/sponsorship", "assign booths and issue comp tickets") }],
+  [167, { title: "MCP: draft and preview broadcasts, and schedule them once scheduled sending exists (no immediate send)", bindings: binding("events/[slug]/messaging", "draft, preview, and schedule broadcasts") }],
+  [168, { title: "MCP: support desk tools beyond listing cases (read thread, assign, status, note, draft reply, route)", bindings: [...binding("events/[slug]/support/cases/[caseId]", "manage support case"), ...binding("events/[slug]/support/settings", "manage support routing")] }],
+  [171, { title: "MCP: tools for volunteers, vendors, offsite events, community and media partners, media resources and virtual sessions", bindings: ["community-partners", "media", "media-partners", "offsite-events", "vendors", "virtual", "volunteers"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage ${area}`] })) }],
+  [175, { title: "MCP: read-only reports, revenue, traffic, activity and CE-readiness tools", bindings: [...["activity", "analytics", "ce-readiness", "reports", "revenue", "traffic"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`read ${area}`] })), ...binding("events/[slug]/reports/export", "export reports")] }],
+  [178, { title: "MCP: reviews, testimonials, pull-quotes and session feedback moderation", bindings: [...["moderation", "pull-quotes", "reviews"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage ${area}`] })), ...binding("reviews", "manage site reviews")] }],
+  [182, { title: "MCP: projects, tasks and event-plan tools", bindings: [...binding("events/[slug]/projects", "manage projects, tasks, milestones, and event plan"), ...binding("events/[slug]/projects/[projectId]", "manage project detail, tasks, and milestones"), ...binding("events/[slug]/projects/team", "manage project team")] }],
+  [186, { title: "MCP: integration status, event navigation and webhook subscriptions (tracking; no secrets over MCP)", bindings: ["esp", "integrations", "navigation"].map((area) => ({ route: `events/[slug]/${area}`, operations: [`manage event ${area}`] })) }],
+  [208, { title: "CRM MCP: write tools for create, update, link, import and archive, plus list reads", bindings: [...binding("events/[slug]/crm/import", "import CRM records"), ...binding("events/[slug]/crm/orgs", "list CRM organizations and deals")] }],
+  [736, { title: "MCP coverage gap: admin/badges catalog operations", bindings: binding("admin/badges", "manage badge catalog") }],
+  [738, { title: "MCP coverage gap: paid promotions operations", bindings: binding("events/[slug]/promotions", "manage paid promotions") }],
+  [739, { title: "MCP coverage gap: organization homepage campaign phases", bindings: binding("organization/homepage/campaign", "manage campaign phases") }],
+  [740, { title: "MCP coverage gap: session recap generate, edit, publish, and export", bindings: binding("events/[slug]/recap", "generate, edit, publish, and export recaps") }],
+  [741, { title: "MCP coverage gap: organization site-profile settings", bindings: binding("organization", "manage site profile settings") }],
+  [742, { title: "MCP coverage gap: site navigation editor operations", bindings: binding("admin/navigation", "manage site navigation rows") }],
+  [743, { title: "MCP coverage gap: event settings surfaces", bindings: binding("events/[slug]/settings", "manage all event settings surfaces") }],
+  [744, { title: "MCP coverage gap: CRM collision decisions", bindings: binding("events/[slug]/crm/collisions", "list and decide CRM collisions") }],
+  [745, { title: "MCP coverage gap: saved-segment lifecycle and export", bindings: [...binding("events/[slug]/segments", "create, update, delete, query, evaluate, and push segments"), ...binding("events/[slug]/segments/export", "export segment matches")] }],
+  [746, { title: "MCP coverage gap: speaker-card QA and export", bindings: binding("events/[slug]/speaker-cards", "QA-filter and download existing speaker cards") }],
+  [747, { title: "MCP coverage gap: site-wide sponsor support inbox", bindings: binding("support/sponsors", "read cross-event sponsor support and assign unrouted mail") }],
+  [748, { title: "MCP coverage gap: remaining sponsorship manager operations", bindings: binding("events/[slug]/sponsorship", "manage benefits, add-ons, booth catalog, sponsor details, inventory, revocation, and invitations") }],
+  [749, { title: "MCP coverage gap: remaining project and plan-of-record operations", bindings: [...binding("events/[slug]/projects", "manage playbook templates and plan-of-record data"), ...binding("events/[slug]/projects/[projectId]", "manage project ordering, team, attachments, reanchoring, and plan history")] }],
+]);
+
+export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue> = new Map(
+  [...REVIEWED_GAP_CONTRACTS].map(([number, contract]) => [number, {
+    ...contract, state: "OPEN" as const,
+    url: `https://github.com/The-AIE/Conference-OS/issues/${number}`,
+    verifiedAt: "2026-12-13",
+  }]),
+);
+
+type ToolCoverage = { tools: readonly string[]; operations: readonly string[] };
+const toolCoverage = (tools: string[], ...operations: string[]): ToolCoverage => ({ tools, operations });
+export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = new Map([
+  [".", toolCoverage(["list_all_events"], "list available events")],
+  ["admin/announcement", toolCoverage(["get_site_announcement", "update_site_announcement"], "read and update site announcement")],
+  ["admin/karma", toolCoverage(["list_karma_activity", "create_karma_activity", "update_karma_activity"], "manage karma activities")],
+  ["admin/system", toolCoverage(["whoami", "get_design_contract", "install_status"], "read principal and installation diagnostics")],
+  ["admin/updates", toolCoverage(["install_status", "promote_install"], "read and promote installation")],
+  ["events", toolCoverage(["list_all_events", "create_event"], "list and create events")],
+  ["events/[slug]", toolCoverage(["get_event_info"], "read event overview")],
+  ["events/[slug]/cfp", toolCoverage(["list_cfp_submissions", "set_cfp_status", "create_speaker"], "list and decide CFP submissions")],
+  ["events/[slug]/cfp/review", toolCoverage(["list_cfp_submissions", "set_cfp_status"], "review CFP submissions")],
+  ["events/[slug]/crm", toolCoverage(["crm_search_contacts", "crm_get_subject", "crm_add_note", "crm_add_tag", "crm_create_task"], "manage CRM people workspace")],
+  ["events/[slug]/crm/people/[kind]/[id]", toolCoverage(["crm_get_subject", "crm_get_contact_history", "crm_add_note", "crm_add_tag", "crm_create_task"], "read and annotate CRM person")],
+  ["events/[slug]/crm/pipeline", toolCoverage(["crm_list_pipeline", "crm_set_pipeline_stage"], "read and update pipeline")],
+  ["events/[slug]/crm/pipeline/deals/[eventSponsorId]", toolCoverage(["crm_list_pipeline", "crm_set_pipeline_stage", "list_sponsors"], "read and update sponsor deal")],
+  ["events/[slug]/expenses", toolCoverage(["list_expense_categories", "list_expense_items", "create_expense_category", "create_expense_item", "update_expense_item", "import_expenses"], "manage expenses")],
+  ["events/[slug]/schedule", toolCoverage(["list_sessions", "create_session", "update_session", "list_tracks", "create_track", "update_track", "list_rooms"], "manage schedule and tracks")],
+  ["events/[slug]/support", toolCoverage(["crm_list_support_cases"], "list event support cases")],
+  ["events/new", toolCoverage(["create_event"], "create event")],
+  ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "manage legal documents")],
+  ["organization/homepage", toolCoverage(["update_organization_homepage", "add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "manage organization homepage")],
+  ["venues", toolCoverage(["list_venues", "get_venue_info", "create_venue", "update_venue", "list_rooms", "create_room", "update_room"], "manage venues and rooms")],
 ]);
 
 const EXEMPTION_PLACEHOLDERS = new Set([
@@ -211,13 +133,15 @@ function isPlaceholderExemption(reason: string): boolean {
     /^(?:todo|tbd)(?:\b|\s*[-:])/,
     /^n\s*\/?\s*a(?:\b|\s*[-:])/,
     /^not\s+(?:yet|currently)\s+exposed\b/,
+    /^(?:not applicable|to be determined|will add later|later)\b/,
   ].some((pattern) => pattern.test(normalized));
 }
 
 function urlSegments(
   segments: readonly string[],
   directoryName: string,
-): string[] {
+  organizerUrlPrefix: string,
+): string[] | null {
   const intercept = ["(..)(..)", "(...)", "(..)", "(.)"].find(
     (marker) =>
       directoryName.startsWith(marker) && directoryName.length > marker.length,
@@ -227,7 +151,8 @@ function urlSegments(
     if (intercept === "(.)") return [...segments, target];
     if (intercept === "(..)") return [...segments.slice(0, -1), target];
     if (intercept === "(..)(..)") return [...segments.slice(0, -2), target];
-    return [target];
+    const absolute = target.split("/").filter(Boolean);
+    return absolute[0] === organizerUrlPrefix ? absolute.slice(1) : null;
   }
   if (
     directoryName.startsWith("@") ||
@@ -242,7 +167,19 @@ export type CoverageValidationOptions = {
   requiredTopLevelAreas?: readonly string[];
   reviewedOpenGapIssues?: ReadonlyMap<number, ReviewedOpenGapIssue>;
   requireAllReviewedGapIssuesUsed?: boolean;
+  enforceReviewedToolCoverage?: boolean;
+  verificationDate?: string;
 };
+
+const MAX_VERIFICATION_AGE_DAYS = 7;
+
+function parseDate(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value
+    ? timestamp
+    : null;
+}
 
 type SourceValue =
   | { kind: "object"; entries: { key: string; value: SourceValue }[] }
@@ -355,6 +292,19 @@ export function validateMcpCoverage(
   for (const key of [...new Set(duplicateKeys)].sort()) {
     errors.push(`duplicate route key: ${key}`);
   }
+  const routeOccurrences = new Map<string, number>();
+  for (const { key: route, value } of source.entries) {
+    const occurrence = (routeOccurrences.get(route) ?? 0) + 1;
+    routeOccurrences.set(route, occurrence);
+    if (value.kind !== "object") continue;
+    const keys = value.entries.map(({ key }) => key);
+    for (const key of [...new Set(keys.filter((item, index) => keys.indexOf(item) !== index))].sort()) {
+      const label = manifestKeys.filter((item) => item === route).length > 1
+        ? `${route}[${occurrence}]`
+        : route;
+      errors.push(`${label}: duplicate coverage key: ${key}`);
+    }
+  }
 
   const sortedManifestKeys = [...manifestKeys].sort();
   if (JSON.stringify(manifestKeys) !== JSON.stringify(sortedManifestKeys)) {
@@ -389,6 +339,41 @@ export function validateMcpCoverage(
   const reviewedGapIssues =
     options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES;
   const usedGapIssues = new Set<number>();
+  const verificationTimestamp = parseDate(
+    options.verificationDate ?? new Date().toISOString().slice(0, 10),
+  ) as number;
+  const seenBindings = new Set<string>();
+  for (const [issueNumber, metadata] of reviewedGapIssues) {
+    const contract = REVIEWED_GAP_CONTRACTS.get(issueNumber);
+    if (!contract) {
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} has no route-operation contract`);
+      continue;
+    }
+    if (metadata.title !== contract.title)
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} does not match exact reviewed title`);
+    if (JSON.stringify(metadata.bindings) !== JSON.stringify(contract.bindings))
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} does not match reviewed route-operation bindings`);
+    if (metadata.state !== "OPEN")
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} is not recorded OPEN`);
+    if (metadata.url !== `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}`)
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed metadata`);
+    const verifiedTimestamp = parseDate(metadata.verifiedAt);
+    if (verifiedTimestamp === null) {
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`);
+    } else if (verifiedTimestamp > verificationTimestamp) {
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} has future reviewed verification date`);
+    } else if (verificationTimestamp - verifiedTimestamp > MAX_VERIFICATION_AGE_DAYS * 86_400_000) {
+      errors.push(`reviewed open-gap inventory issue #${issueNumber} has stale reviewed verification date`);
+    }
+    for (const { route, operations } of Array.isArray(metadata.bindings) ? metadata.bindings : []) {
+      for (const operation of operations) {
+        const key = `${route}\0${operation}`;
+        if (seenBindings.has(key))
+          errors.push(`reviewed open-gap inventory has duplicate route-operation binding: ${route} / ${operation}`);
+        seenBindings.add(key);
+      }
+    }
+  }
 
   for (const [route, value] of Object.entries(parsed)) {
     if (!isRecord(value)) {
@@ -402,12 +387,6 @@ export function validateMcpCoverage(
       sourceValue?.kind === "object"
         ? sourceValue.entries.map(({ key }) => key)
         : Object.keys(value);
-    const duplicateDiscriminators = coverageKeys.filter(
-      (key, index) => coverageKeys.indexOf(key) !== index,
-    );
-    for (const key of [...new Set(duplicateDiscriminators)].sort()) {
-      errors.push(`${route}: duplicate coverage key: ${key}`);
-    }
     const discriminators = coverageKeys.filter((key) =>
       ["tools", "exempt", "gap"].includes(key),
     );
@@ -462,30 +441,35 @@ export function validateMcpCoverage(
           );
         }
       }
+      if (options.enforceReviewedToolCoverage !== false) {
+        const reviewed = REVIEWED_TOOL_COVERAGE.get(route);
+        if (
+          !reviewed ||
+          reviewed.operations.length === 0 ||
+          JSON.stringify([...tools].sort()) !== JSON.stringify([...reviewed.tools].sort())
+        ) {
+          errors.push(`${route}: tools do not match reviewed operation coverage`);
+        }
+      }
     } else if ("gap" in value) {
-      if (!Number.isInteger(value.gap) || (value.gap as number) <= 0) {
+      const issueNumbers = Array.isArray(value.gap) ? value.gap : [value.gap];
+      if (
+        issueNumbers.length === 0 ||
+        issueNumbers.some((number) => !Number.isInteger(number) || (number as number) <= 0) ||
+        new Set(issueNumbers).size !== issueNumbers.length
+      ) {
         errors.push(`${route}: gap must be a positive integer issue number`);
       } else {
-        const issueNumber = value.gap as number;
-        usedGapIssues.add(issueNumber);
-        const metadata = reviewedGapIssues.get(issueNumber);
-        if (!metadata) {
-          errors.push(
-            `${route}: gap issue #${String(value.gap)} is not in the reviewed open-gap inventory`,
-          );
-        } else if (metadata.state !== "OPEN") {
-          errors.push(
-            `${route}: gap issue #${issueNumber} is not recorded OPEN in reviewed metadata`,
-          );
-        } else if (
-          metadata.url !==
-            `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}` ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(metadata.verifiedAt) ||
-          metadata.title.trim().length === 0
-        ) {
-          errors.push(
-            `${route}: gap issue #${issueNumber} has invalid reviewed metadata`,
-          );
+        for (const issueNumber of issueNumbers as number[]) {
+          usedGapIssues.add(issueNumber);
+          const metadata = reviewedGapIssues.get(issueNumber);
+          if (!metadata) {
+            errors.push(`${route}: gap issue #${issueNumber} is not in the reviewed open-gap inventory`);
+          } else if (metadata.state !== "OPEN") {
+            errors.push(`${route}: gap issue #${issueNumber} is not recorded OPEN in reviewed metadata`);
+          } else if (!REVIEWED_GAP_CONTRACTS.get(issueNumber)?.bindings.some((binding) => binding.route === route)) {
+            errors.push(`${route}: gap issue #${issueNumber} is not bound to this route`);
+          }
         }
       }
     } else {
@@ -502,10 +486,7 @@ export function validateMcpCoverage(
     }
   }
 
-  if (
-    options.requireAllReviewedGapIssuesUsed ??
-    options.requiredTopLevelAreas === undefined
-  ) {
+  if (options.requireAllReviewedGapIssuesUsed ?? true) {
     for (const issueNumber of reviewedGapIssues.keys()) {
       if (!usedGapIssues.has(issueNumber)) {
         errors.push(
@@ -518,9 +499,15 @@ export function validateMcpCoverage(
   return errors;
 }
 
-export function enumerateOrganizerRoutes(root: string): string[] {
-  const routes = new Set<string>();
+type RouteEnumerationOptions = { appRoot?: string; organizerUrlPrefix?: string };
+
+export function enumerateOrganizerRoutes(
+  root: string,
+  options: RouteEnumerationOptions = {},
+): string[] {
+  const routes: Array<{ key: string; source: string }> = [];
   const realRoot = realpathSync(root);
+  const organizerUrlPrefix = options.organizerUrlPrefix ?? "organizer";
 
   function isInsideRoot(target: string): boolean {
     const relative = path.relative(realRoot, target);
@@ -543,9 +530,10 @@ export function enumerateOrganizerRoutes(root: string): string[] {
       (left, right) => left.name.localeCompare(right.name),
     );
 
-    if (
-      entries.some((entry) => {
-        if (!ORGANIZER_PAGE_FILES.has(entry.name)) return false;
+    for (const entry of entries) {
+      if (!ORGANIZER_PAGE_FILES.has(entry.name) && !["route.js", "route.ts"].includes(entry.name))
+        continue;
+      const included = (() => {
         if (entry.isFile()) return true;
         if (!entry.isSymbolicLink()) return false;
         try {
@@ -557,9 +545,13 @@ export function enumerateOrganizerRoutes(root: string): string[] {
         } catch {
           return false;
         }
-      })
-    ) {
-      routes.add(segments.length === 0 ? "." : segments.join("/"));
+      })();
+      if (included) {
+        routes.push({
+          key: segments.length === 0 ? "." : segments.join("/"),
+          source: path.relative(realRoot, path.join(directory, entry.name)),
+        });
+      }
     }
 
     for (const entry of entries) {
@@ -575,11 +567,23 @@ export function enumerateOrganizerRoutes(root: string): string[] {
           isDirectory = false;
         }
       }
-      if (isDirectory)
-        visit(entryPath, urlSegments(segments, entry.name), nextAncestors);
+      if (isDirectory) {
+        const nextSegments = urlSegments(segments, entry.name, organizerUrlPrefix);
+        if (nextSegments !== null) visit(entryPath, nextSegments, nextAncestors);
+      }
     }
   }
 
   visit(root, [], new Set());
-  return [...routes].sort();
+  const byKey = new Map<string, string[]>();
+  for (const route of routes) {
+    const sources = byKey.get(route.key) ?? [];
+    sources.push(route.source);
+    byKey.set(route.key, sources);
+  }
+  for (const [key, sources] of byKey) {
+    if (sources.length > 1)
+      throw new Error(`organizer route collision for ${key}: ${sources.sort().join(", ")}`);
+  }
+  return [...byKey.keys()].sort();
 }
