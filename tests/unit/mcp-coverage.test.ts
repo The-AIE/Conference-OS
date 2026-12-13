@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
 import { enumerateOrganizerRoutes, isInsideOrganizerRoot, REQUIRED_TOP_LEVEL_AREAS,
-  REVIEWED_OPEN_GAP_ISSUES, validateMcpCoverage } from "./mcp-coverage";
+  REVIEWED_OPEN_GAP_ISSUES, REVIEWED_TOOL_COVERAGE, validateMcpCoverage } from "./mcp-coverage";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const organizerRoot = path.join(repositoryRoot, "src/app/(admin)/organizer");
@@ -116,6 +116,16 @@ describe("MCP organizer-route coverage", () => {
     expect(coverage["organization/homepage/campaign"]).toEqual({ gap: 739 });
   });
 
+  it("keeps organization homepage sections separate from site settings", () => {
+    const tools = ["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], manifest = readManifest(), routes = enumerateOrganizerRoutes(organizerRoot);
+    expect(REVIEWED_TOOL_COVERAGE.get("organization/homepage")).toEqual({ tools, operations: ["add, order, show or hide, and configure homepage sections"] }); expect(manifest["organization/homepage"]).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." });
+    manifest["organization/homepage"] = { ...manifest["organization/homepage"], tools: [...tools, "update_organization_homepage"] }; expect(validateMcpCoverage(JSON.stringify(manifest), routes, BY_NAME)).toContain("organization/homepage: tools do not match reviewed operation coverage");
+    manifest["organization/homepage"] = { tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." }; manifest.organization = { tools, justification: "These homepage section tools do not cover the separate site settings route." }; expect(validateMcpCoverage(JSON.stringify(manifest), routes, BY_NAME)).toContain("organization: coverage discriminator does not match reviewed gap coverage");
+  });
+  it("keeps organization writer imports on their owning modules", () => {
+    const source = (relative: string) => readFileSync(path.join(organizerRoot, "organization", relative), "utf8"), homepage = ["homepage/page.tsx", "homepage/homepage-add-section-form.tsx", "homepage/homepage-order-client.tsx", "homepage/actions.ts"].map(source).join("\n"), organization = ["page.tsx", "organization-client.tsx", "actions.ts"].map(source).join("\n");
+    expect(homepage).toContain("addHomepageSection"); expect(homepage).toContain("saveHomepageOrder"); expect(homepage).toContain("saveHomepageConfig"); expect(homepage).not.toContain("saveOrganization"); expect(organization).toContain("saveOrganization"); for (const writer of ["addHomepageSection", "saveHomepageOrder", "saveHomepageConfig"]) expect(organization).not.toContain(writer);
+  });
   it("keeps the required top-level inventory areas in the traversal denominator", () => {
     const routes = enumerateOrganizerRoutes(organizerRoot);
     for (const area of REQUIRED_TOP_LEVEL_AREAS) {

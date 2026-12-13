@@ -64,7 +64,7 @@ export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = new Map
   ["events", toolCoverage(["list_all_events"], "list events")],
   ["events/new", toolCoverage(["create_event"], "create event")],
   ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "manage legal documents")],
-  ["organization/homepage", toolCoverage(["update_organization_homepage", "add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "manage organization homepage")],
+  ["organization/homepage", toolCoverage(["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "add, order, show or hide, and configure homepage sections")],
 ]);
 const REVIEWED_EXEMPTIONS = new Map([
   [".", "Redirects to /organizer/events and has no independent organizer operation."],
