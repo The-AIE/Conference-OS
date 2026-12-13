@@ -67,7 +67,17 @@ describe("MCP organizer-route coverage", () => {
     const raw = readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8");
 
     expect(validateMcpCoverage(raw, routes, BY_NAME)).toEqual([]);
-    expect((JSON.parse(raw) as Record<string, unknown>)["admin/badges"]).toEqual({ gap: 736 });
+    const coverage = JSON.parse(raw) as Record<string, unknown>;
+    expect(coverage["admin/badges"]).toEqual({ gap: 736 });
+    expect(coverage["admin/mcp-access"]).toEqual({
+      exempt:
+        "OAuth credential revocation and connector session-lifetime administration must remain human-controlled.",
+    });
+    expect(coverage["admin/navigation"]).toEqual({ gap: 186 });
+    expect(coverage["events/[slug]/promotions"]).toEqual({ gap: 738 });
+    expect(coverage["events/[slug]/recap"]).toEqual({ gap: 740 });
+    expect(coverage.organization).toEqual({ gap: 741 });
+    expect(coverage["organization/homepage/campaign"]).toEqual({ gap: 739 });
   });
 
   it("keeps the required top-level inventory areas in the traversal denominator", () => {
@@ -143,6 +153,60 @@ describe("MCP organizer-route coverage", () => {
     ]);
   });
 
+  it("resolves every Next.js intercepting-folder marker to its URL route", () => {
+    const root = temporaryRoot("mcp-coverage-intercepts-");
+    writePage(root, "feed/@modal/(.)compose/page.tsx");
+    writePage(root, "feed/@modal/(..)photo/[id]/page.tsx");
+    writePage(root, "dashboard/reports/@modal/(..)(..)settings/page.tsx");
+    writePage(root, "deep/nested/@modal/(...)help/[topic]/page.tsx");
+
+    expect(enumerateOrganizerRoutes(root)).toEqual([
+      "feed/compose",
+      "help/[topic]",
+      "photo/[id]",
+      "settings",
+    ]);
+  });
+
+  it("includes in-root page symlinks and rejects file and directory links outside the root", () => {
+    const root = temporaryRoot("mcp-coverage-safe-links-");
+    const outside = temporaryRoot("mcp-coverage-outside-links-");
+    writePage(root, "shared/page.tsx");
+    writePage(outside, "escaped-directory/page.tsx");
+    writePage(outside, "escaped-file/page.tsx");
+    mkdirSync(path.join(root, "alias"), { recursive: true });
+    mkdirSync(path.join(root, "outside-file"), { recursive: true });
+
+    try {
+      symlinkSync(
+        path.join(root, "shared/page.tsx"),
+        path.join(root, "alias/page.tsx"),
+        "file",
+      );
+      symlinkSync(
+        path.join(outside, "escaped-file/page.tsx"),
+        path.join(root, "outside-file/page.tsx"),
+        "file",
+      );
+      symlinkSync(
+        path.join(outside, "escaped-directory"),
+        path.join(root, "outside-directory"),
+        "dir",
+      );
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        ["EACCES", "EPERM", "UNKNOWN"].includes(String(error.code))
+      ) {
+        return;
+      }
+      throw error;
+    }
+
+    expect(enumerateOrganizerRoutes(root)).toEqual(["alias", "shared"]);
+  });
+
   it("keeps route keys stable across URL-neutral group and slot reorganizations", () => {
     const directRoot = temporaryRoot("mcp-coverage-direct-");
     const wrappedRoot = temporaryRoot("mcp-coverage-wrapped-");
@@ -191,6 +255,10 @@ describe("MCP organizer-route coverage", () => {
 
   it.each([
     "Not currently exposed.",
+    "Not applicable.",
+    "To be determined",
+    "Will add later.",
+    "Not exposed yet.",
     "TODO: decide later on this",
     "N/A - not yet exposed here",
   ])("rejects placeholder-intent exemption %s", (reason) => {
@@ -207,6 +275,33 @@ describe("MCP organizer-route coverage", () => {
       },
     });
     expect(validateMcpCoverage(raw, ["admin"], BY_NAME, noRequiredAreas)).toEqual([]);
+  });
+
+  it("requires a concrete reviewable justification for registered tool coverage", () => {
+    const raw = JSON.stringify({ admin: { tools: ["whoami"] } });
+
+    expect(validateMcpCoverage(raw, ["admin"], BY_NAME, noRequiredAreas)).toContain(
+      "admin: tools coverage requires a concrete justification",
+    );
+  });
+
+  it.each([
+    {
+      route: "admin/system",
+      tools: ["whoami", "get_design_contract", "install_status"],
+      justification:
+        "These tools report the authenticated principal, design contract, and installation status shown by this diagnostic route.",
+    },
+    {
+      route: "events/[slug]/schedule",
+      tools: ["list_sessions", "create_session", "update_session", "list_tracks"],
+      justification:
+        "These event-scoped read and write tools cover the route's session schedule and track operations.",
+    },
+  ])("accepts reviewed mixed-capability coverage for $route", ({ route, tools, justification }) => {
+    const raw = JSON.stringify({ [route]: { tools, justification } });
+
+    expect(validateMcpCoverage(raw, [route], BY_NAME, noRequiredAreas)).toEqual([]);
   });
 
   it("rejects unsorted manifest route keys", () => {
@@ -254,6 +349,49 @@ describe("MCP organizer-route coverage", () => {
     expect(
       validateMcpCoverage('{"admin":{"gap":763}}', ["admin"], BY_NAME, noRequiredAreas),
     ).toContain("admin: gap issue #763 is not in the reviewed open-gap inventory");
+  });
+
+  it("rejects closed and unused reviewed gap metadata without a network lookup", () => {
+    const reviewedOpenGapIssues = new Map([
+      [
+        736,
+        {
+          state: "CLOSED",
+          url: "https://github.com/The-AIE/Conference-OS/issues/736",
+          verifiedAt: "2026-12-13",
+        },
+      ],
+      [
+        999,
+        {
+          state: "OPEN",
+          url: "https://github.com/The-AIE/Conference-OS/issues/999",
+          verifiedAt: "2026-12-13",
+        },
+      ],
+    ]);
+
+    const errors = validateMcpCoverage(
+      '{"admin":{"gap":736}}',
+      ["admin"],
+      BY_NAME,
+      { ...noRequiredAreas, reviewedOpenGapIssues } as never,
+    );
+
+    expect(errors).toContain("admin: gap issue #736 is not recorded OPEN in reviewed metadata");
+    expect(errors).toContain("reviewed open-gap inventory issue #999 is unused");
+  });
+
+  it("reports a duplicated stale route only once in addition to its duplicate-key error", () => {
+    const errors = validateMcpCoverage(
+      '{"admin":{"gap":736},"stale":{"gap":736},"stale":{"gap":736}}',
+      ["admin"],
+      BY_NAME,
+      noRequiredAreas,
+    );
+
+    expect(errors.filter((error) => error === "stale route key: stale")).toHaveLength(1);
+    expect(errors).toContain("duplicate route key: stale");
   });
 
   it("rejects a non-object manifest top level", () => {
