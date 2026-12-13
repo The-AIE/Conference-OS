@@ -4,7 +4,7 @@
  */
 export const PUBLIC_PREVIEW_BUDGETS = {
   featuredSessions: { shown: 6, fetched: 6 }, featuredKeynotes: { shown: 6, fetched: 6 },
-  featuredSpeakers: { shown: 8, fetched: 8 },
+  featuredSpeakers: { shown: 8, fetched: 1025 },
   paidSponsors: { shown: 12, fetched: 12 }, communityPartners: { shown: 12, fetched: 12 },
   attendeeOrganizations: { shown: 16, fetched: 17 },
   upcomingEvents: { shown: 6, fetched: 7 }, pastEvents: { shown: 6, fetched: 7 },

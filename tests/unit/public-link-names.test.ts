@@ -216,15 +216,14 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
   it('uses availability-gated Get Tickets + Subscribe on the hero; Register stays a header CTA', () => {
     // #318 moved the configurable public-page sections (incl. the hero/primary
     // CTA) into event-landing-sections.tsx; page.tsx now delegates to it.
-    // #322: Get Tickets + optional Submit a Talk (CFP-open only) + subscribe.
-    // Type-aware register labels remain for non-hero bands (tickets section).
+    // #726 shares configured/type-aware registration labels across hero, band and Explore.
     const eventSections = landingSectionsSource();
     // #1127: Register CTA chrome is in the client shell.
     const layout = source('src/app/(public)/public-layout-client.tsx') +
       source('src/app/(public)/public-standalone-header.tsx');
     const nav = source('src/lib/public-event-nav.ts');
 
-    expect(eventSections).toContain('Get Tickets');
+    expect(eventSections).toContain('resolved.heroCtaLabel || registerCtaLabel');
     expect(eventSections).toContain('Subscribe to stay in the loop');
     expect(eventSections).toContain('NewsletterSignupForm');
     // #322: Submit a Talk is gated by shouldShowHeroSubmitTalkCta (cfpOpen).

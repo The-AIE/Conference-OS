@@ -242,13 +242,15 @@ describe('public preview query shapes (#1698)', () => {
       })
     );
     const query = mocks.queryRaw.mock.calls[0][0];
+    expect(Buffer.byteLength(JSON.stringify(query.values))).toBeLessThan(2048); expect(Buffer.byteLength(query.text)).toBeLessThan(2048);
+    expect(query.text).not.toMatch(/translate|regexp_replace/);
     expect(query.text).toMatch(/LIMIT \$\d+/);
-    expect(query.values.at(-1)).toBe(8);
+    expect(query.values.at(-1)).toBe(1025);
     expect(query.text).toContain('s."isPublished" = true');
     expect(query.text).toContain('s."endTime" > s."startTime"');
     expect(query.text).toContain('s."startTime" >=');
     expect(query.text).toContain('s."endTime" <=');
-    expect(query.text).toContain('FROM people WHERE key');
+    expect(query.text).toContain('ORDER BY s.');
     expect(query.values).toEqual(expect.arrayContaining(['evt-1', startDate, endDate, 'BREAK', 'LUNCH', 'NETWORKING']));
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
   });
@@ -662,7 +664,7 @@ describe('public preview query shapes (#1698)', () => {
   });
 
   it('dedupes featured speakers case/whitespace-insensitively and backfills the budget', async () => {
-    const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched;
+    const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.shown;
     function session(name: string) {
       return {
         startTime: new Date('2026-09-01T10:00:00.000Z'),
@@ -677,8 +679,7 @@ describe('public preview query shapes (#1698)', () => {
         cfpSubmission: { jobTitle: 'Speaker', organization: 'Acme' },
       };
     }
-    // SQL normally deduplicates before LIMIT. Exercise the strict-key fallback
-    // with a repeated identity and one identity beyond the eight-card budget.
+    // Deduplicate the bounded source rows before the eight-card display limit.
     const rows = [
       session('Ada'),
       session(' Ada '),
@@ -701,7 +702,7 @@ describe('public preview query shapes (#1698)', () => {
     });
 
     expect(mocks.queryRaw.mock.calls[0][0].text).toMatch(/LIMIT \$\d+/);
-    expect(mocks.queryRaw.mock.calls[0][0].values.at(-1)).toBe(8);
+    expect(mocks.queryRaw.mock.calls[0][0].values.at(-1)).toBe(1025);
     expect(mocks.sessionFindMany).not.toHaveBeenCalled();
     expect(result).toHaveLength(budget);
     expect(result.filter((row) => row.name.toLowerCase() === 'ada')).toHaveLength(

@@ -40,7 +40,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
   } = props;
 
   // Gate ticket CTAs on availability. A configured custom label and href select the organizer's
-  // destination, while the visible label remains Get Tickets.
+  // destination and shared registration label.
   const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
   const ticketsHref = customHeroCta
     ? resolved.heroCtaHref!
@@ -125,7 +125,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
                       className="shrink-0 !rounded-sm"
                       external={ticketsExternal}
                     >
-                      Get Tickets
+                      {resolved.heroCtaLabel || registerCtaLabel}
                     </PrimaryCta>
                   ) : null}
                   {showSubmitTalkCta ? (
@@ -286,7 +286,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
                 className="shrink-0"
                 external={ticketsExternal}
               >
-                Get Tickets
+                {resolved.heroCtaLabel || registerCtaLabel}
               </PrimaryCta>
             ) : null}
             {showSubmitTalkCta ? (

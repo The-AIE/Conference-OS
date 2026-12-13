@@ -8,23 +8,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { EventLandingSectionsProps } from '@/app/(public)/events/[eventSlug]/components/landing-sections/_shared';
 import { getReadableTextColor } from '@/lib/theme';
 import { contrastRatio } from '@/lib/site-announcement';
-import {
-  ExploreSection,
-  buildExploreCards,
-  MIN_EXPLORE_CARDS,
-} from '@/app/(public)/events/[eventSlug]/components/landing-sections/explore';
-import {
-  MARQUEE_TWO_ROW_THRESHOLD,
-  splitMarqueeRows,
-  type MarqueeEntry,
-} from '@/components/company-marquee';
-import {
-  buildEventPageDataAvailability,
-  EVENT_PAGE_SECTION_KEYS,
-  getDefaultSectionConfig,
-  parseSectionConfig,
-  sectionRowsToConfig,
-} from '@/lib/event-page-config';
+import { ExploreSection, buildExploreCards, MIN_EXPLORE_CARDS } from '@/app/(public)/events/[eventSlug]/components/landing-sections/explore';
+import { MARQUEE_TWO_ROW_THRESHOLD, splitMarqueeRows, type MarqueeEntry } from '@/components/company-marquee';
+import { buildEventPageDataAvailability, EVENT_PAGE_SECTION_KEYS, getDefaultSectionConfig, parseSectionConfig, sectionRowsToConfig, resolveSectionEntries, resolveEventPageConfig } from '@/lib/event-page-config';
 type ExploreInput = Parameters<typeof buildExploreCards>[0];
 const EMPTY: ExploreInput = {
   eventSlug: 'example-conf-2027', eventType: 'CONFERENCE', scheduleIsPublished: false,
@@ -37,24 +23,19 @@ const cardsFor = (overrides: Partial<ExploreInput> = {}) => buildExploreCards({ 
 const keysFor = (overrides: Partial<ExploreInput>) => cardsFor(overrides).map(card => card.key);
 describe('buildExploreCards', () => {
   it('offers nothing for an event with no published content', () => {
-    expect(buildExploreCards(EMPTY)).toEqual([]);
-    expect(MIN_EXPLORE_CARDS).toBe(3);
+    expect(buildExploreCards(EMPTY)).toEqual([]); expect(MIN_EXPLORE_CARDS).toBe(3);
   });
   it('links only to pages that have something behind them, with real counts', () => {
     const cards = cardsFor({
       scheduleIsPublished: true, hasPublicScheduleContent: true, hasPublicSpeakerContent: true,
       tracks: [track('a'), track('b')],
-      venue: { name: 'Example Hall', city: 'Example City', state: 'EX' },
-      venueParkingInfo: 'Garage across the street.',
+      venue: { name: 'Example Hall', city: 'Example City', state: 'EX' }, venueParkingInfo: 'Garage across the street.',
       hasFaq: true, scholarshipOpen: true, ticketSaleOpen: true,
     });
     expect(cards.map((card) => [card.key, card.href])).toEqual([
-      ['schedule', '/events/example-conf-2027/schedule'],
-      ['speakers', '/events/example-conf-2027/speakers'],
-      ['tracks', '/events/example-conf-2027/tracks'],
-      ['venue', '/events/example-conf-2027/venue'],
-      ['faq', '/events/example-conf-2027/faq'],
-      ['scholarships', '/events/example-conf-2027/scholarships'],
+      ['schedule', '/events/example-conf-2027/schedule'], ['speakers', '/events/example-conf-2027/speakers'],
+      ['tracks', '/events/example-conf-2027/tracks'], ['venue', '/events/example-conf-2027/venue'],
+      ['faq', '/events/example-conf-2027/faq'], ['scholarships', '/events/example-conf-2027/scholarships'],
       ['tickets', '/events/example-conf-2027/register'],
     ]);
     expect(cards.map(({ title, body }) => [title, body])).toEqual([
@@ -66,8 +47,7 @@ describe('buildExploreCards', () => {
       ['Scholarships', 'Apply for a seat if cost stands between you and the room.'],
       ['Register', 'Registration is open. Save your place.'],
     ]);
-    expect(cards.find((card) => card.key === 'tracks')?.stat).toBe('2 tracks');
-    expect(cards.find((card) => card.key === 'venue')?.stat).toBe('Example City, EX');
+    expect(cards.find((card) => card.key === 'tracks')?.stat).toBe('2 tracks'); expect(cards.find((card) => card.key === 'venue')?.stat).toBe('Example City, EX');
   });
   it('hides the schedule when the published schedule has zero sessions', () => {
     expect(cardsFor({ scheduleIsPublished: true, hasPublicScheduleContent: false })).toEqual([]);
@@ -76,12 +56,10 @@ describe('buildExploreCards', () => {
     expect(keysFor({ scheduleIsPublished: true, hasPublicScheduleContent: true })).toEqual(['schedule']);
   });
   it('hides the schedule until it is published and when the event type has no schedule page', () => {
-    expect(cardsFor({ scheduleIsPublished: false })).toEqual([]);
-    expect(cardsFor({ scheduleIsPublished: true, hasPublicScheduleContent: true, showScheduleCta: false })).toEqual([]);
+    expect(cardsFor({ scheduleIsPublished: false })).toEqual([]); expect(cardsFor({ scheduleIsPublished: true, hasPublicScheduleContent: true, showScheduleCta: false })).toEqual([]);
   });
   it('hides tracks while the schedule is draft and shows them after publication', () => {
-    expect(cardsFor({ scheduleIsPublished: false, tracks: [track('a')] })).toEqual([]);
-    expect(keysFor({ scheduleIsPublished: true, tracks: [track('a')] })).toEqual(['tracks']);
+    expect(cardsFor({ scheduleIsPublished: false, tracks: [track('a')] })).toEqual([]); expect(keysFor({ scheduleIsPublished: true, tracks: [track('a')] })).toEqual(['tracks']);
   });
   it('sends the ticket card to an external seller in a new tab when one is configured', () => {
     const [card] = cardsFor({
@@ -99,11 +77,9 @@ describe('buildExploreCards', () => {
 describe('explore section registration', () => {
   it('is a known section, always offered, and sits mid-page in the conference default', () => {
     expect(EVENT_PAGE_SECTION_KEYS).toContain('explore');
-    expect(buildEventPageDataAvailability({}).explore).toBe(true);
+    expect(buildEventPageDataAvailability({ explore: { ...EMPTY, hasFaq: true, scholarshipOpen: true, ticketSaleOpen: true } }).explore).toBe(true);
     const order = getDefaultSectionConfig('CONFERENCE').map((entry) => entry.key);
-    expect(order[0]).toBe('hero');
-    expect(order.indexOf('speakers')).toBeLessThan(order.indexOf('explore'));
-    expect(order.indexOf('explore')).toBeLessThan(order.indexOf('tickets'));
+    expect(order[0]).toBe('hero'); expect(order.indexOf('speakers')).toBeLessThan(order.indexOf('explore')); expect(order.indexOf('explore')).toBeLessThan(order.indexOf('tickets'));
     expect([...order].sort()).toEqual([...EVENT_PAGE_SECTION_KEYS].sort());
   });
 });
@@ -116,12 +92,10 @@ describe('splitMarqueeRows', () => {
   });
   it('deals two rows alternately without losing or repeating an entry', () => {
     const [first, second] = splitMarqueeRows(entries, 2);
-    expect(first.map((entry) => entry.name)).toEqual(['Org 0', 'Org 2', 'Org 4']);
-    expect(second.map((entry) => entry.name)).toEqual(['Org 1', 'Org 3']);
+    expect(first.map((entry) => entry.name)).toEqual(['Org 0', 'Org 2', 'Org 4']); expect(second.map((entry) => entry.name)).toEqual(['Org 1', 'Org 3']);
   });
   it('never returns an empty second row', () => {
-    expect(splitMarqueeRows(entries.slice(0, 1), 2)).toHaveLength(1);
-    expect(MARQUEE_TWO_ROW_THRESHOLD).toBeGreaterThan(8);
+    expect(splitMarqueeRows(entries.slice(0, 1), 2)).toHaveLength(1); expect(MARQUEE_TWO_ROW_THRESHOLD).toBeGreaterThan(8);
   });
 });
 function rendered(overrides: Partial<EventLandingSectionsProps> = {}) {
@@ -158,14 +132,12 @@ describe('Explore presentation contracts (#726)', () => {
     if (count === 4) all.venue = null;
     const html = rendered(all);
     if (count === 9) {
-      expect(html).toContain('Speak</h3>');
-      expect(html).toContain('The call for proposals is open. Pitch a session.');
+      expect(html).toContain('Speak</h3>'); expect(html).toContain('The call for proposals is open. Pitch a session.');
     }
     const spans = [...html.matchAll(/<li(?: class="([^"]*)")?>/g)].map((m) =>
       m[1]?.includes('lg:col-span-3') ? 3 : m[1]?.includes('lg:col-span-2') ? 2 : 1);
     const tablet = [...html.matchAll(/<li(?: class="([^"]*)")?>/g)].map(m => m[1]?.includes('sm:col-span-2') ? 2 : 1);
-    expect(tablet).toEqual([...Array(count - 1).fill(1), count % 2 ? 2 : 1]);
-    expect(spans).toHaveLength(count);
+    expect(tablet).toEqual([...Array(count - 1).fill(1), count % 2 ? 2 : 1]); expect(spans).toHaveLength(count);
     expect(spans).toEqual(count % 3 === 1 ? [...Array(count - 1).fill(1), 3] : count % 3 === 2 ? [2, ...Array(count - 1).fill(1)] : Array(count).fill(1));
     let occupied = 0;
     for (const span of spans) { expect(occupied + span).toBeLessThanOrEqual(3); occupied = (occupied + span) % 3; }
@@ -174,12 +146,10 @@ describe('Explore presentation contracts (#726)', () => {
   it.each(['orbit', 'broadside'] as const)('respects the %s template and accessible accent badge', (visualTemplate) => {
     for (const accent of ['#000000', '#ffffff', '#0B1426', 'invalid']) {
       const html = rendered({ visualTemplate, resolved: { accentColor: accent } as EventLandingSectionsProps['resolved'] });
-      expect(html).toContain(visualTemplate === 'broadside' ? 'bg-[#faf9f7]' : 'bg-[#0B1426]');
-      expect(html).toContain(visualTemplate === 'broadside' ? 'text-stone-950' : 'text-white');
+      expect(html).toContain(visualTemplate === 'broadside' ? 'bg-[#faf9f7]' : 'bg-[#0B1426]'); expect(html).toContain(visualTemplate === 'broadside' ? 'text-stone-950' : 'text-white');
       if (accent === 'invalid') expect(html).not.toContain('invalid');
       else {
-        expect(html).toContain(`background-color:${accent};color:${getReadableTextColor(accent)}`);
-        expect(contrastRatio(accent, getReadableTextColor(accent))).toBeGreaterThanOrEqual(4.5);
+        expect(html).toContain(`background-color:${accent};color:${getReadableTextColor(accent)}`); expect(contrastRatio(accent, getReadableTextColor(accent))).toBeGreaterThanOrEqual(4.5);
       }
     }
   });
@@ -191,27 +161,22 @@ describe('Explore presentation contracts (#726)', () => {
     }
     expect(parseSectionConfig(null).find((s) => s.key === 'explore')?.visible).toBe(true);
   });
+  it.each([false, true])('aligns Explore availability and rendering when the third card is %s', scholarshipOpen => {
+    const props = { ...EMPTY, hasFaq: true, venue: { name: 'Hall', city: '', state: '' }, scholarshipOpen };
+    const data = buildEventPageDataAvailability({ explore: props }); expect(data.explore).toBe(scholarshipOpen); expect(Boolean(rendered(props))).toBe(scholarshipOpen); const rows = [{ sectionKey: 'explore', position: 0, isVisible: true }]; expect(resolveSectionEntries(rows, null, 'CONFERENCE')[0]).toEqual({ key: 'explore', visible: true }); expect(resolveEventPageConfig(null, { name: 'Example' }, data, 'CONFERENCE', rows).sections.includes('explore')).toBe(scholarshipOpen);
+  });
   it('renders nothing below three cards and renders the complete three-card tour', () => {
-    expect(rendered({ hasFaq: false, scholarshipOpen: false, venue: null })).toBe('');
-    expect(rendered({ venue: null })).toBe('');
+    expect(rendered({ hasFaq: false, scholarshipOpen: false, venue: null })).toBe(''); expect(rendered({ venue: null })).toBe('');
     const html = rendered();
-    expect(html).toContain('Explore the event');
-    expect(html).toContain('Everything at Example');
-    expect(html).toContain('Venue &amp; travel');
-    expect(html).toContain('Hall. Address information.');
-    expect(html).toContain('FAQ');
-    expect(html).toContain('Answers to what attendees ask before they register.');
-    expect(html).toContain('Scholarships');
-    expect(html).toContain('Apply for a seat if cost stands between you and the room.');
-    expect(html).toContain('Open now');
+    expect(html).toContain('Explore the event'); expect(html).toContain('Everything at Example'); expect(html).toContain('Venue &amp; travel'); expect(html).toContain('Hall. Address information.');
+    expect(html).toContain('FAQ'); expect(html).toContain('Answers to what attendees ask before they register.'); expect(html).toContain('Scholarships');
+    expect(html).toContain('Apply for a seat if cost stands between you and the room.'); expect(html).toContain('Open now');
   });
   it('describes venue address and only promises parking when parking information exists', () => {
     const withoutParking = rendered();
-    expect(withoutParking).toContain('Hall. Address information.');
-    expect(withoutParking).not.toContain('Hall. Address and parking information.');
+    expect(withoutParking).toContain('Hall. Address information.'); expect(withoutParking).not.toContain('Hall. Address and parking information.');
     expect(withoutParking).not.toContain('where to stay');
     const withParking = rendered({ venueParkingInfo: 'Garage on Example Street.' });
-    expect(withParking).toContain('Hall. Address and parking information.');
-    expect(withParking).not.toContain('where to stay');
+    expect(withParking).toContain('Hall. Address and parking information.'); expect(withParking).not.toContain('where to stay');
   });
 });

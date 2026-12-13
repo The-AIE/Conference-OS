@@ -3,15 +3,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import {
-  Children,
-  isValidElement,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 // User-driven scrolling; reduced motion uses instant paging. Controls reserve space during hydration.
 export type ShowcaseTone = 'dark' | 'light';
@@ -35,12 +27,7 @@ function measure(el: HTMLElement, axis: ScrollAxis): Edges {
   const max = el.scrollWidth - el.clientWidth;
   if (max <= 1) return INITIAL_EDGES;
   const left = (el.scrollLeft - (axis.fromEnd ? max : 0)) * axis.sign;
-  return {
-    atStart: left <= 1,
-    atEnd: left >= max - 1,
-    progress: Math.min(1, Math.max(0, left / max)),
-    overflow: true,
-  };
+  return { atStart: left <= 1, atEnd: left >= max - 1, progress: Math.min(1, Math.max(0, left / max)), overflow: true };
 }
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
@@ -54,17 +41,7 @@ const BAR_TONE: Record<ShowcaseTone, { rail: string; thumb: string }> = {
   dark: { rail: 'bg-white/10', thumb: 'bg-white/70' },
   light: { rail: 'bg-stone-200', thumb: 'bg-stone-700' },
 };
-export function ShowcaseScroller({
-  children,
-  label,
-  tone = 'dark',
-  itemClassName = 'w-44 sm:w-52 lg:w-60',
-}: {
-  children?: ReactNode;
-  label: string;
-  tone?: ShowcaseTone;
-  itemClassName?: string;
-}) {
+export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName = 'w-44 sm:w-52 lg:w-60', }: { children?: ReactNode; label: string; tone?: ShowcaseTone; itemClassName?: string; }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const frame = useRef<number | null>(null);
   const axis = useRef<ScrollAxis>({ sign: 1, fromEnd: false });
@@ -77,12 +54,8 @@ export function ShowcaseScroller({
     if (!el) return;
     const next = measure(el, axis.current);
     setEdges((prev) =>
-      prev.atStart === next.atStart &&
-      prev.atEnd === next.atEnd &&
-      prev.overflow === next.overflow &&
-      Math.abs(prev.progress - next.progress) < 0.005
-        ? prev
-        : next,
+      prev.atStart === next.atStart && prev.atEnd === next.atEnd && prev.overflow === next.overflow &&
+      Math.abs(prev.progress - next.progress) < 0.005 ? prev : next,
     );
   }, []);
   const scheduleSync = useCallback(() => {
@@ -97,8 +70,7 @@ export function ShowcaseScroller({
     if (!el) return;
     axis.current = scrollAxis(el);
     scheduleSync();
-    const observer =
-      typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleSync) : null;
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleSync) : null;
     observer?.observe(el);
     return () => {
       observer?.disconnect();
@@ -122,10 +94,7 @@ export function ShowcaseScroller({
   return (
     <div data-showcase-scroller data-overflow={edges.overflow ? 'true' : 'false'}>
       <div
-        ref={trackRef}
-        role="region"
-        aria-label={label}
-        tabIndex={0}
+        ref={trackRef} role="region" aria-label={label} tabIndex={0}
         onScroll={scheduleSync}
         onFocus={(event) => {
           if (event.target !== event.currentTarget) {
@@ -141,29 +110,19 @@ export function ShowcaseScroller({
         className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain scroll-smooth -m-4 p-4 scroll-p-4 [-ms-overflow-style:none] [scrollbar-width:none] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-nebula-400 [--showcase-angle:90deg] rtl:[--showcase-angle:270deg] [mask-image:var(--showcase-mask)] focus-within:[mask-image:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden"
         style={{
           '--showcase-mask': `linear-gradient(var(--showcase-angle), ${fadeStart}, black 6%, black 94%, ${fadeEnd})`,
-        } as React.CSSProperties}
-      >
+        } as React.CSSProperties}>
         <ul className="flex w-max gap-4 sm:gap-5">
           {items.map((item) => (
-            <li key={item.key} className={`shrink-0 snap-start ${itemClassName}`}>
-              {item.child}
-            </li>
+            <li key={item.key} className={`shrink-0 snap-start ${itemClassName}`}>{item.child}</li>
           ))}
         </ul>
       </div>
       {items.length > 1 ? (
         <div data-showcase-controls aria-hidden={!edges.overflow} style={{ visibility: edges.overflow ? 'visible' : 'hidden' }} className="mt-5 flex h-11 items-center gap-4">
-          <div
-            aria-hidden="true"
-            className={`relative h-1 flex-1 overflow-hidden rounded-full ${bar.rail}`}
-          >
-            <div
-              className={`absolute inset-y-0 rounded-full ${bar.thumb}`}
-              style={{
-                width: `${thumbWidth * 100}%`,
-                insetInlineStart: `${edges.progress * (1 - thumbWidth) * 100}%`,
-              }}
-            />
+          <div aria-hidden="true"
+            className={`relative h-1 flex-1 overflow-hidden rounded-full ${bar.rail}`}>
+            <div className={`absolute inset-y-0 rounded-full ${bar.thumb}`}
+              style={{ width: `${thumbWidth * 100}%`, insetInlineStart: `${edges.progress * (1 - thumbWidth) * 100}%` }}/>
           </div>
           <div className="flex shrink-0 gap-2">
             {([-1, 1] as const).map((direction) => {
@@ -171,15 +130,10 @@ export function ShowcaseScroller({
               const Icon = direction === -1 ? ChevronLeft : ChevronRight;
               return (
                 <button
-                  key={direction}
-                  type="button"
+                  key={direction} type="button"
                   onClick={() => page(direction)}
-                  disabled={disabled}
-                  aria-label={
-                    direction === -1 ? `Previous ${label}` : `More ${label}`
-                  }
-                  className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed ${BUTTON_TONE[tone]}`}
-                >
+                  disabled={disabled} aria-label={direction === -1 ? `Previous ${label}` : `More ${label}`}
+                  className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed ${BUTTON_TONE[tone]}`}>
                   <Icon className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />
                 </button>
               );

@@ -23,36 +23,42 @@ describe('marquee loop geometry and timing (#726)', () => {
     const columns = Math.ceil(length / tracks.length);
     expect(container.querySelector('[data-marquee-strip]')?.getAttribute('dir')).toBe('ltr');
     for (const track of tracks) {
-      expect(track.className).not.toContain('gap-');
-      expect(track.children).toHaveLength(2);
+      expect(track.className).not.toContain('gap-'); expect(track.children).toHaveLength(2);
       const [original, duplicate] = [...track.children] as HTMLElement[];
-      expect(duplicate.getAttribute('aria-hidden')).toBe('true');
-      expect(original.className).toContain('min-w-[100vw]');
-      expect(original.className).toContain('pr-10');
-      expect(original.className).toContain('sm:pr-16');
-      expect(original.style.gridTemplateColumns).toBe(`repeat(${columns}, minmax(var(--marquee-slot), 1fr))`);
-      expect(original.className).toBe(duplicate.className);
-      expect(original.style.cssText).toBe(duplicate.style.cssText);
+      expect(duplicate.getAttribute('aria-hidden')).toBe('true'); expect(original.className).toContain('min-w-[100vw]'); expect(original.className).toContain('pr-10');
+      expect(original.className).toContain('sm:pr-16'); expect(original.style.gridTemplateColumns).toBe(`repeat(${columns}, minmax(var(--marquee-slot), 1fr))`);
+      expect(original.className).toBe(duplicate.className); expect(original.style.cssText).toBe(duplicate.style.cssText);
       for (const copy of [original, duplicate]) {
         expect(copy.children).toHaveLength(columns);
         const names = [...copy.querySelectorAll('img')].map(img => img.alt);
-        expect(new Set(names).size).toBe(names.length);
-        expect(names.length).toBe(length < 16 ? length : track === tracks[0] ? columns : Math.floor(length / 2));
+        expect(new Set(names).size).toBe(names.length); expect(names.length).toBe(length < 16 ? length : track === tracks[0] ? columns : Math.floor(length / 2));
         const filler = copy.querySelector('[data-marquee-filler]');
         if (filler) expect(filler.outerHTML).toContain('aria-hidden="true" inert=""');
         expect(copy.querySelector('[data-marquee-filler]')?.textContent ?? '').toBe('');
       }
     }
     const visibleNames = [...container.querySelectorAll('img')].filter((img) => !img.closest('[aria-hidden="true"]')).map((img) => img.alt);
-    expect(visibleNames.sort()).toEqual(entries(length).map((e) => e.name).sort());
-    expect(tracks[1]?.dataset.direction).toBe(length >= 16 ? 'reverse' : undefined);
+    expect(visibleNames.sort()).toEqual(entries(length).map((e) => e.name).sort()); expect(tracks[1]?.dataset.direction).toBe(length >= 16 ? 'reverse' : undefined);
+  });
+  it.each([375, 1920])('packs avatars and mixed logos and removes failures from both copies at %ipx', width => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    const items: MarqueeEntry[] = [{ name: 'Ada', imageUrl: '/ada.png', kind: 'person' }, { name: 'Bob', imageUrl: '/bob.png', kind: 'person' }, ...entries(2)];
+    const { container } = render(createElement(CompanyMarquee, { items }));
+    const copies = () => [...container.querySelectorAll<HTMLElement>('.public-ticker-track > div')];
+    if (width === 1920) expect(copies()[0].querySelector('[data-marquee-repeat]')).not.toBeNull(); expect(copies()[0].className).toContain('flex'); expect(copies()[0].className).not.toContain('grid');
+    for (const name of ['Ada', 'Org 0', 'Bob']) {
+      fireEvent.error(container.querySelector(`img[alt="${name}"]`)!);
+      expect(container.querySelector(`img[alt="${name}"]`)).toBeNull();
+      expect(copies().map(copy => [...copy.querySelectorAll('img')].filter(img => !img.closest('[data-marquee-repeat]')).length)).toEqual([items.length - ['Ada', 'Org 0', 'Bob'].indexOf(name) - 1, items.length - ['Ada', 'Org 0', 'Bob'].indexOf(name) - 1]);
+      expect(copies()[0].innerHTML).toBe(copies()[1].innerHTML);
+    }
+    const pause = screen.getByRole('button', { name: 'Pause scrolling' }); pause.focus();
+    expect(document.activeElement).toBe(pause); fireEvent.click(pause); expect(container.querySelector('.public-ticker-track')?.getAttribute('data-paused')).toBe('true');
   });
   it('renders a single reachable static roster for reduced motion', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     const { container } = render(createElement(CompanyMarquee, { items: entries(17) }));
-    expect(container.querySelector('.public-ticker-track')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.getAllByRole('img')).toHaveLength(17);
+    expect(container.querySelector('.public-ticker-track')).toBeNull(); expect(screen.queryByRole('button')).toBeNull(); expect(screen.getAllByRole('img')).toHaveLength(17);
   });
   it.each([1, 2] as const)('preserves explicit duration and equal default row speeds with %i rows', (rows) => {
     const { container, rerender } = render(createElement(CompanyMarquee, { items: entries(17), rows, speedSeconds: 300 }));
@@ -72,13 +78,8 @@ describe('marquee loop geometry and timing (#726)', () => {
     const button = screen.getByRole('button', { name: 'Pause scrolling' });
     const controls = container.querySelector<HTMLElement>('[data-marquee-controls]');
     const strip = container.querySelector<HTMLElement>('[data-marquee-strip]');
-    expect(controls).not.toBeNull();
-    expect(strip).not.toBeNull();
-    expect(controls?.contains(button)).toBe(true);
-    expect(controls?.className).toContain('min-h-7');
-    expect(button.className).not.toContain('absolute');
-    expect(button.className).not.toContain('-translate-y-1/2');
-    expect(controls?.nextElementSibling).toBe(strip);
+    expect(controls).not.toBeNull(); expect(strip).not.toBeNull(); expect(controls?.contains(button)).toBe(true); expect(controls?.className).toContain('min-h-7');
+    expect(button.className).not.toContain('absolute'); expect(button.className).not.toContain('-translate-y-1/2'); expect(controls?.nextElementSibling).toBe(strip);
   });
 });
 describe('showcase paint and keyboard contracts (#726)', () => {
@@ -99,19 +100,15 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     const { container } = render(createElement(ShowcaseScroller, { label: 'Speakers' },
       createElement('a', { href: '/speaker', className: 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' }, 'Ada')));
     const region = screen.getByRole('region', { name: 'Speakers' });
-    expect(region.className).toContain('overflow-x-auto');
-    expect(region.className).toContain('p-4');
-    expect(region.className).toContain('-m-4');
-    expect(region.className).toContain('focus-visible:-outline-offset-2');
-    expect(region.className).toContain('focus-within:[mask-image:none]');
+    expect(region.className).toContain('overflow-x-auto'); expect(region.className).toContain('p-4'); expect(region.className).toContain('-m-4');
+    expect(region.className).toContain('focus-visible:-outline-offset-2'); expect(region.className).toContain('focus-within:[mask-image:none]');
     expect(region.className).not.toContain('outline-offset-4');
     region.focus();
     expect(document.activeElement).toBe(region);
     screen.getByRole('link', { name: 'Ada' }).scrollIntoView = vi.fn();
     screen.getByRole('link', { name: 'Ada' }).focus();
     expect(screen.getByRole('link', { name: 'Ada' }).scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'start', behavior: 'instant' });
-    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Ada' }));
-    expect(container.querySelector('ul')?.className).toContain('gap-4');
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Ada' })); expect(container.querySelector('ul')?.className).toContain('gap-4');
   });
   it.each(['ltr', 'negative', 'reverse', 'default'])('supports keyboard paging without stealing link keys and honors reduced motion', model => {
     const create = document.createElement.bind(document);
@@ -167,16 +164,14 @@ it('reserves identical control geometry from server paint through overflow measu
   const host = document.createElement('div');
   host.innerHTML = renderToString(element);
   const before = host.querySelector('[data-showcase-controls]');
-  expect(before?.className).toContain('h-11');
-  expect(before?.getAttribute('aria-hidden')).toBe('true');
+  expect(before?.className).toContain('h-11'); expect(before?.getAttribute('aria-hidden')).toBe('true');
   const geometry = before?.className;
   const region = host.querySelector('[role="region"]')!;
   Object.defineProperties(region, { clientWidth: { value: 320 }, scrollWidth: { value: 900 } });
   const root = hydrateRoot(host, element);
   await act(async () => {});
   act(() => measure(0));
-  expect(host.querySelector('[data-showcase-controls]')?.className).toBe(geometry);
-  expect(host.querySelector('[data-showcase-controls]')?.getAttribute('aria-hidden')).toBe('false');
+  expect(host.querySelector('[data-showcase-controls]')?.className).toBe(geometry); expect(host.querySelector('[data-showcase-controls]')?.getAttribute('aria-hidden')).toBe('false');
   expect(host.querySelector('button[aria-label="More Speakers"]')?.hasAttribute('disabled')).toBe(false);
   act(() => root.unmount());
 });

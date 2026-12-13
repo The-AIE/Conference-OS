@@ -8,13 +8,16 @@ import { expect, it, vi } from 'vitest';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
-import { loadEventFeaturedSpeakers } from '@/lib/public-preview-queries';
-import { hasEventPublicSpeakerRoster, speakerNameSqlKey, speakerNameNormalization } from '@/lib/public-speaker-roster';
+import { PUBLIC_PREVIEW_BUDGETS, loadEventFeaturedSpeakers } from '@/lib/public-preview-queries';
+import { PUBLIC_SPEAKER_SOURCE_LIMIT } from '@/lib/public-speaker-roster';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 import { slugify } from '@/lib/slug';
 import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
 import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
+import { loadHomepageSectionData } from '@/lib/homepage-section-data';
+import { loadTracksData } from '@/components/homepage/tracks';
+import { loadProgramDaysData } from '@/components/homepage/program-days';
 import { strictSpeakerNameKey } from '@/lib/speaker-display';
 describeWithPostgres('bounded public speaker selection (#726)', getDb => {
   async function fixture() {
@@ -25,6 +28,27 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     const session = { eventId: event.id, title: 'Talk', startTime: event.startDate, endTime: event.endDate, isPublished: true, sessionType: 'TALK' as const };
     return { db, input, session };
   }
+  it('bounds default homepage work and hides draft schedule content in both loaders', async () => {
+    const { db, input } = await fixture();
+    await db.event.update({ where: { id: input.eventId }, data: { status: 'PUBLISHED', visibility: 'PUBLIC' } });
+    const args = { orgId: 'site', featuredEventId: input.eventId };
+    const plan = (['TRACKS', 'PROGRAM_DAYS', 'TESTIMONIALS'] as const).map(type => ({ type, isDefault: true }));
+    const probe = vi.spyOn(db, '$queryRaw'), tracks = vi.spyOn(db.track, 'findMany'), days = vi.spyOn(db.event, 'findUnique'), testimonials = vi.spyOn(db.eventTestimonial, 'findMany');
+    await loadHomepageSectionData(plan, args); expect(probe).toHaveBeenCalledTimes(1);
+    expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual([0, 0, 0]);
+    await db.track.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, name: `Track ${i}`, listed: true })) });
+    await db.eventDay.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, key: `day-${i}`, title: `Day ${i}`, date: input.startDate })) });
+    await db.eventTestimonial.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, authorName: `Guest ${i}`, quote: 'Helpful sessions.', status: 'APPROVED', isHighlighted: true, consentedAt: input.startDate })) });
+    for (const scheduleStatus of ['DRAFT', 'PUBLISHED'] as const) {
+      await db.event.update({ where: { id: input.eventId }, data: { scheduleStatus } });
+      probe.mockClear(); tracks.mockClear(); days.mockClear(); testimonials.mockClear();
+      const data = await loadHomepageSectionData(plan, args); expect(probe).toHaveBeenCalledTimes(1);
+      expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual(scheduleStatus === 'DRAFT' ? [0, 0, 1] : [1, 1, 1]); expect(data.testimonials).toHaveLength(8);
+      expect((await loadTracksData(args)).tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
+      expect((await loadProgramDaysData(args)).programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
+    }
+    probe.mockRestore(); tracks.mockRestore(); days.mockRestore(); testimonials.mockRestore();
+  });
   it('counts every occupying status and exact pending-hold boundary identically for page and inventory', async () => {
     const { db, input } = await fixture(); const now = new Date('2027-04-01');
     const at = (offset: number) => new Date(+now + offset);
@@ -55,20 +79,18 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     const result = await loadEventFeaturedSpeakers(input);
     expect(result).toHaveLength(8); expect(new Set(result.map(person => strictSpeakerNameKey(person.name))).size).toBe(8);
     expect(result.some(person => person.name === 'Fay')).toBe(true); expect(await loadEventFeaturedSpeakers(input)).toEqual(result);
-    const read = vi.spyOn(db.session, 'findMany'); expect(await hasEventPublicSpeakerRoster(input)).toBe(true);
-    expect(read.mock.calls.every(([args]) => typeof args?.take === 'number' && args.take <= 16)).toBe(true); expect(raw).toHaveBeenCalledTimes(3);
-    for (const result of raw.mock.results) expect((await result.value as unknown[]).length).toBeLessThanOrEqual(8);
+    const read = vi.spyOn(db.session, 'findMany');
+    expect(read.mock.calls.every(([args]) => typeof args?.take === 'number' && args.take <= 16)).toBe(true); expect(raw).toHaveBeenCalledTimes(2);
+    for (const result of raw.mock.results) expect((await result.value as unknown[]).length).toBeLessThanOrEqual(PUBLIC_SPEAKER_SOURCE_LIMIT + 1);
     for (const [query] of raw.mock.calls) {
-      expect((query as Prisma.Sql).text).not.toMatch(/SELECT [sp]\.\*/);
-      expect((query as { text: string }).text).toContain('s."endTime" > s."startTime"');
-      expect((query as Prisma.Sql).text).toMatch(/LIMIT \$\d+/);
-      expect((query as Prisma.Sql).values.at(-1)).toBe(8);
+      expect((query as Prisma.Sql).text).not.toMatch(/SELECT [sp]\.\*/); expect(Buffer.byteLength(JSON.stringify((query as Prisma.Sql).values))).toBeLessThan(2048);
+      expect((query as { text: string }).text).toContain('s."endTime" > s."startTime"'); expect((query as Prisma.Sql).text).toMatch(/LIMIT \$\d+/);
+      expect((query as Prisma.Sql).values.at(-1)).toBe(PUBLIC_SPEAKER_SOURCE_LIMIT + 1);
     }
     const query = raw.mock.calls[0][0] as Prisma.Sql;
     read.mockRestore(); raw.mockRestore();
     const plan = await db.$queryRaw(Prisma.sql`EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) ${query}`); const nodes = JSON.stringify(plan);
-    expect(plan).toMatchObject([{ 'QUERY PLAN': [{ Plan: { Plans: expect.arrayContaining([expect.objectContaining({ 'Subplan Name': 'CTE keyed_people', 'Actual Loops': 1, 'Actual Rows': 5 })]) } }] }]);
-    expect(nodes).not.toContain('SubPlan');
+    expect(plan).toMatchObject([{ 'QUERY PLAN': [{ Plan: { 'Node Type': 'Limit', 'Actual Loops': 1 } }] }]); expect(nodes).not.toContain('SubPlan');
   });
   it('orders the bounded roster deterministically by session type and speaker name', async () => {
     const { db, input, session } = await fixture();
@@ -92,17 +114,26 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     await db.session.createMany({ data: names.map(speakerName => ({ ...session, speakerName })) });
     const read = vi.spyOn(db, '$queryRaw'); const result = await loadEventFeaturedSpeakers(input);
     expect(result).toHaveLength(8); expect(result.map(p => strictSpeakerNameKey(p.name)).sort()).toEqual([...new Set(names.map(strictSpeakerNameKey))].sort());
-    expect(read).toHaveBeenCalledTimes(1); expect(await read.mock.results[0].value).toHaveLength(8);
+    expect(read).toHaveBeenCalledTimes(1); expect(await read.mock.results[0].value).toHaveLength(names.length);
     read.mockRestore();
   });
   it('matches ECMAScript casing and context for every cased or case-ignorable Unicode scalar', async () => {
-    const { db } = await fixture(); const names = ['  José\t Lovelace\u00a0', 'İ', 'i', 'ΟΣ', 'οσ', 'AΣΣ', 'AΣ AΣ'];
+    const { db, input, session } = await fixture(); const names = ['  José\t Lovelace\u00a0', 'İ', 'i', 'ΟΣ', 'οσ', 'AΣΣ', 'AΣ AΣ'];
     for (let cp = 1; cp <= 0x10ffff; cp++) { const char = String.fromCodePoint(cp);
       if (/\p{Cased}|\p{Case_Ignorable}/u.test(char)) names.push(char, `A${char}Σ`, `AΣ${char}`, `AΣ${char}A`); }
-    const rows = await db.$queryRaw<{ name: string; key: string }[]>(Prisma.sql`
-      WITH normalization AS (${speakerNameNormalization})
-      SELECT name, ${speakerNameSqlKey(Prisma.sql`name`)} AS key FROM unnest(${names}::text[]) name CROSS JOIN normalization n`);
+    const inputs = Array.from({ length: Math.ceil(names.length / 4) }, () => ({ ...input, eventId: randomUUID() }));
+    await db.event.createMany({ data: inputs.map(i => ({ id: i.eventId, slug: i.eventId, name: 'Unicode', startDate: i.startDate, endDate: i.endDate })) });
+    const sources = names.flatMap((name, index) => [name, strictSpeakerNameKey(name)].map(alias => ({ ...session, eventId: inputs[Math.floor(index / 4)].eventId, speakerName: `${index} ${alias}` })));
+    for (let i = 0; i < sources.length; i += 500) await db.session.createMany({ data: sources.slice(i, i + 500) });
+    const rows: { name: string; key: string }[] = [];
+    for (const input of inputs) for (const person of await loadEventFeaturedSpeakers(input)) rows.push({ name: names[parseInt(person.name, 10)], key: strictSpeakerNameKey(person.name).replace(/^\d+ ?/, '') });
     expect(rows).toHaveLength(names.length); for (const row of rows) expect(row.key, JSON.stringify(row.name)).toBe(strictSpeakerNameKey(row.name));
+  }, 120000);
+  it('omits a panel split by the source bound instead of borrowing its absent owner snapshot', async () => {
+    const { db, input, session } = await fixture(); const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers;
+    await db.session.create({ data: { ...session, speakerName: 'Owner', speakerPhoto: '/owner.png', speakers: { create: ['Guest', 'Other', 'Owner'].map((name, displayOrder) => ({ name, displayOrder })) } } });
+    Object.assign(PUBLIC_PREVIEW_BUDGETS, { featuredSpeakers: { shown: 8, fetched: 3 } });
+    try { expect(await loadEventFeaturedSpeakers(input)).toEqual([]); } finally { Object.assign(PUBLIC_PREVIEW_BUDGETS, { featuredSpeakers: budget }); }
   });
   it.each(['  Host  ', '\t\u00a0'].flatMap(title => [false, true, 'panel'].flatMap(rows => [false, true].map(foreign => ({ title, rows, foreign })))))('matches the flat profile snapshot and owned CFP fallback for title %j', async ({ title: speakerTitle, rows, foreign }) => {
     const { db, input, session } = await fixture();
@@ -118,24 +149,16 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     expect(directorySpeakerIdentities(row)[0]).toMatchObject({ photo: expected.photo, jobTitle: expected.title, organization: expected.company });
     const profile = await findPublicEventSpeaker(row.event.slug, slugify('Flat Owner')); expect(profile?.display).toMatchObject({ photo: expected.photo, jobTitle: expected.title, company: expected.company });
   });
-  it('never fetches a large roster for existence and pushes positive duration into SQL', async () => {
-    const { db, input, session } = await fixture(); await db.session.createMany({ data: Array.from({ length: 400 }, () => ({ ...session, speakerName: 'Repeated' })) });
-    const read = vi.spyOn(db.session, 'findMany');
-    expect(await hasEventPublicSpeakerRoster(input)).toBe(true);
-    for (const result of read.mock.results) expect.soft((await result.value).length).toBeLessThanOrEqual(8);
-    for (const [args] of read.mock.calls) expect.soft(args?.where?.endTime).toHaveProperty('gt');
-    read.mockRestore();
-  });
   it('keeps existence and teaser exact for empty identities, publication, event isolation and window boundaries', async () => {
     const { db, input, session } = await fixture(); const foreign = await fixture(); state.client = db;
     await db.session.create({ data: { ...foreign.session, speakerName: 'Foreign' } });
     for (const patch of [{ speakerName: '   ' }, { isPublished: false }, { sessionType: 'BREAK' as const }, { endTime: session.startTime },
       { endTime: new Date('2027-04-30') }, { startTime: new Date('2027-04-30') }, { endTime: new Date('2027-05-03') }]) {
       await db.session.create({ data: { ...session, speakerName: 'Ineligible', ...patch } });
-      expect(await hasEventPublicSpeakerRoster(input)).toBe(false); expect(await loadEventFeaturedSpeakers(input)).toEqual([]);
+      expect(await loadEventFeaturedSpeakers(input)).toEqual([]);
     }
     await db.session.create({ data: { ...session, speakerName: null, speakers: { create: { name: 'Boundary Speaker', displayOrder: 0 } } } });
-    expect(await hasEventPublicSpeakerRoster(input)).toBe(true); expect((await loadEventFeaturedSpeakers(input)).map(person => person.name)).toEqual(['Boundary Speaker']);
-    expect(await hasEventPublicSpeakerRoster({ ...input, scheduleStatus: 'DRAFT' })).toBe(false); expect(await loadEventFeaturedSpeakers({ ...input, scheduleStatus: 'DRAFT' })).toEqual([]);
+    expect((await loadEventFeaturedSpeakers(input)).map(person => person.name)).toEqual(['Boundary Speaker']);
+    expect(await loadEventFeaturedSpeakers({ ...input, scheduleStatus: 'DRAFT' })).toEqual([]);
   });
 }, { runChild: createSetsidPostgresRunner() });

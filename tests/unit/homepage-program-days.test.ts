@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publishedScheduleWhere } from '@/lib/schedule-visibility';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 
@@ -346,10 +347,11 @@ describe('PROGRAM_DAYS loader and registry integration', () => {
 
     expect(mocks.eventFindUnique).toHaveBeenCalledTimes(1);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
-      where: { id: 'featured-event', AND: [publicEventListingWhere()] },
+      where: { id: 'featured-event', AND: [publicEventListingWhere(), publishedScheduleWhere] },
       select: {
         timezone: true,
         eventDays: {
+          take: 16,
           orderBy: [{ orderIndex: 'asc' }, { key: 'asc' }],
           select: {
             id: true,

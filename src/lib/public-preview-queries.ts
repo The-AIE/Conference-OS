@@ -37,12 +37,12 @@ export {
   type FeaturedSpeakerRow
 } from '@/lib/public-speaker-roster';
 
-export {
-  PUBLIC_PREVIEW_BUDGETS
-} from '@/lib/public-preview-budgets';
 import {
   PUBLIC_PREVIEW_BUDGETS
 } from '@/lib/public-preview-budgets';
+export {
+  PUBLIC_PREVIEW_BUDGETS
+};
 
 export type PreviewPage<T> = {
   items: T[];

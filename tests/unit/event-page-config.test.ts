@@ -24,6 +24,7 @@ const FALLBACK = {
 };
 
 const FULL_DATA = buildEventPageDataAvailability({
+  explore: { eventSlug: 'test', eventType: 'CONFERENCE', sponsorsByTier: [], tracks: [], hasFaq: true, scholarshipOpen: true, ticketSaleOpen: true },
   hasAboutBody: true,
   hasFeaturedSessions: true,
   hasFeaturedSpeakers: true,

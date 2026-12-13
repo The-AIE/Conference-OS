@@ -16,3 +16,6 @@ export function isSchedulePublished(status: ScheduleVisibilityState) {
 export function effectiveScheduleStatus(status: ScheduleVisibilityState) {
   return isSchedulePublished(status) ? 'PUBLISHED' : 'DRAFT';
 }
+
+/** Prisma equivalent of isSchedulePublished for persisted schedule states. */
+export const publishedScheduleWhere = { OR: [{ scheduleStatus: null }, { scheduleStatus: 'PUBLISHED' as const }] };

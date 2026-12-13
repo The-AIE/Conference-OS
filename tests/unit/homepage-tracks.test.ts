@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publishedScheduleWhere } from '@/lib/schedule-visibility';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 
@@ -207,7 +208,8 @@ describe('loadTracksData', () => {
     ).resolves.toEqual({ tracks: rows });
     expect(FIND_MANY).toHaveBeenCalledTimes(1);
     expect(FIND_MANY).toHaveBeenCalledWith({
-      where: { eventId: 'featured-event', event: publicEventListingWhere(), listed: true },
+      where: { eventId: 'featured-event', event: { AND: [publicEventListingWhere(), publishedScheduleWhere] }, listed: true },
+      take: 16,
       orderBy: [
         { orderIndex: 'asc' },
         { name: 'asc' },
@@ -228,7 +230,7 @@ describe('loadTracksData', () => {
       { ...track({ id: 'keynote', name: 'Closing Keynote', orderIndex: 0 }), listed: false },
       { ...track({ id: 'builders', name: 'Builders', orderIndex: 1 }), listed: true },
       { ...track({ id: 'ignition', name: 'Ignition Talks', orderIndex: 2 }), listed: false },
-    ].map((row) => ({ ...row, eventId: 'featured-event', event: { visibility: 'PUBLIC', status: 'PUBLISHED' } }));
+    ].map((row) => ({ ...row, eventId: 'featured-event', event: { visibility: 'PUBLIC', status: 'PUBLISHED', scheduleStatus: 'PUBLISHED' } }));
     function matches(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
       return Object.entries(where).every(([key, value]) => {
         if (key === 'AND') return (value as Record<string, unknown>[]).every((v) => matches(row, v));

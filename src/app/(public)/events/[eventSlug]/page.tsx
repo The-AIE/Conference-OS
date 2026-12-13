@@ -64,7 +64,6 @@ import {
 } from '@/lib/public-tickets';
 import {
   getTicketInventoryCounts,
-  type TicketInventoryCount,
 } from './register/inventory';
 import { occupyingInventoryWhere } from './register/inventory-core';
 // Use the organization's homepage builder and renderers for the featured event's composed landing
@@ -198,7 +197,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // skip registration aggregates whose results they do not use.
   const ticketCta = resolvePublicTicketCta({
     eventSlug,
-    ticketSaleOpen: event.ticketSaleOpen,
+    ticketSaleOpen: event.ticketSaleOpen && !capacityExhausted,
     externalTicketUrl: event.externalTicketUrl,
     status: event.status,
     endDate: event.endDate,
@@ -213,11 +212,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // Share /register's purchasable-inventory gate across both render paths so sold-out or
   // out-of-window tickets never expose a purchase action.
   const loadPurchasableTickets = async () => {
-    if (capacityExhausted) return [];
-    const ticketInventory =
-      ticketCta.kind === 'native'
-        ? await getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now)
-        : new Map<string, TicketInventoryCount>();
+    if (ticketCta.kind !== 'native') return [];
+    const ticketInventory = await getTicketInventoryCounts(event.ticketTypes, { eventId: event.id }, now);
     return annotatePublicTicketsWithLadders(
       event.ticketTypes.map((ticket) => ({
         ...ticket,
@@ -315,7 +311,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       hasTicketTypes: (await loadPurchasableTickets()).length > 0,
       customHeroCta: false,
     });
-    const featuredEventCta = resolveComposedHeroCta({
+    const featuredEventCta = capacityExhausted ? null : resolveComposedHeroCta({
       showRegister,
       ticketCta,
       heroCtaLabel: event.pageConfig?.heroCtaLabel,
@@ -444,7 +440,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   // With capacity remaining, reuse the hero ticket gate for the lower band: hidden stays hidden, external
   // shows, and native requires purchasable inventory. Pass customHeroCta as false because this
   // section has no custom action.
-  const showTicketsBand = !capacityExhausted && shouldShowHeroGetTicketsCta({
+  const showTicketsBand = shouldShowHeroGetTicketsCta({
     ticketCtaKind: ticketCta.kind,
     hasTicketTypes: purchasableTickets.length > 0,
     customHeroCta: false,
@@ -455,6 +451,12 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const venueParkingInfo = event.venue?.parkingInfo ?? null;
   const hasTravelInfo = hasTravelSectionData(travelContent, Boolean(venueParkingInfo?.trim()));
   const dataAvailability = buildEventPageDataAvailability({
+    explore: { eventSlug, eventType: event.eventType, scheduleIsPublished,
+      hasPublicScheduleContent: featuredSessions.length > 0, hasPublicSpeakerContent: featuredSpeakers.length > 0,
+      tracks: typePresentation.showTracksSection ? event.tracks : [], sponsorsByTier: typeCapabilities.showSponsors ? [...sponsorsByTier, ...communityPartnerRows] : [],
+      venue: event.venue,
+      hasFaq: event._count.faqItems > 0, scholarshipOpen: event.scholarshipOpen, cfpPresentation,
+      showScheduleCta: typeCapabilities.showScheduleCta, ticketSaleOpen: showTicketsBand },
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
     hasFeaturedSpeakers: featuredSpeakers.length > 0,
@@ -540,7 +542,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={purchasableTickets.length > 0}
-          paidTicketSaleOpen={showTicketsBand && purchasableTickets.some((ticket) => ticket.price > 0)}
+          paidTicketSaleOpen={ticketCta.kind === 'native' && showTicketsBand && purchasableTickets.some((ticket) => ticket.price > 0)}
           attendeeOrganizations={eventPageMarquee(
             'landing',
             attendeeOrgsPage.items.map((org) => ({

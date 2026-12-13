@@ -44,7 +44,7 @@ const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
 const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
 export type MarqueeTile = 'standard' | 'compact';
 
-/** Split large rosters into equal-width rows moving in opposite directions. */
+/** Split large rosters into rows moving in opposite directions. */
 export const MARQUEE_TWO_ROW_THRESHOLD = 16;
 
 /** Deal entries alternately so each row keeps the roster's ordering and mix. */
@@ -81,6 +81,10 @@ function getReducedMotionSnapshot(): boolean {
   return window.matchMedia(REDUCED_MOTION_QUERY).matches;
 }
 
+function subscribeToViewport(callback: () => void) {
+  window.addEventListener('resize', callback);
+  return () => window.removeEventListener('resize', callback);
+}
 function getReducedMotionServerSnapshot(): boolean {
   return false;
 }
@@ -103,21 +107,21 @@ function MarqueeItem({
   entry,
   variant,
   tone,
-  tile = 'standard',
+  tile = 'standard', onFailure,
 }: {
+  onFailure: (url: string) => void;
   entry: MarqueeEntry;
   variant: MarqueeVariant;
   tone: MarqueeTone;
   tile?: MarqueeTile;
 }) {
-  const [errored, setErrored] = useState(false);
   const toneClass = tone === 'grayscale' ? ` ${GRAYSCALE_CLASS}` : '';
   const isBroadside = variant === 'broadside';
 
   if (entry.kind === 'person') {
     // Render nothing at all — the wrapper div lives in here so a failed
     // portrait doesn't leave an empty flex item eating a gap in the strip.
-    if (!entry.imageUrl || errored) return null;
+    if (!entry.imageUrl) return null;
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
@@ -131,12 +135,12 @@ function MarqueeItem({
         className={`h-10 w-10 shrink-0 rounded-full border object-cover opacity-80 transition-opacity duration-150 hover:opacity-100 ${
           isBroadside ? 'border-stone-300' : 'border-white/15'
         }`}
-        onError={() => setErrored(true)}
+        onError={() => onFailure(entry.imageUrl!)}
       />
     );
   }
 
-  if (entry.imageUrl && !errored && isVectorMark(entry.imageUrl)) {
+  if (entry.imageUrl && isVectorMark(entry.imageUrl)) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
@@ -148,12 +152,12 @@ function MarqueeItem({
         loading="lazy"
         decoding="async"
         className={`${tile === 'compact' ? COMPACT_MARK_CLASS : MARK_CLASS} ${MARK_TONE[variant]} transition-opacity duration-150`}
-        onError={() => setErrored(true)}
+        onError={() => onFailure(entry.imageUrl!)}
       />
     );
   }
 
-  if (entry.imageUrl && !errored) {
+  if (entry.imageUrl) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
@@ -165,7 +169,7 @@ function MarqueeItem({
         loading="lazy"
         decoding="async"
         className={`${COMPANY_TILE_CLASS} object-contain${toneClass}`}
-        onError={() => setErrored(true)}
+        onError={() => onFailure(entry.imageUrl!)}
       />
     );
   }
@@ -184,8 +188,9 @@ function MarqueeItems({
   variant,
   tone,
   tile = 'standard',
-  ariaHidden = false,
+  ariaHidden = false, onFailure,
 }: {
+  onFailure: (url: string) => void;
   items: MarqueeEntry[];
   variant: MarqueeVariant;
   tone: MarqueeTone;
@@ -200,6 +205,7 @@ function MarqueeItems({
         <MarqueeItem
           key={`${ariaHidden ? 'dup' : 'live'}-${entry.name}-${i}`}
           entry={entry}
+          onFailure={onFailure}
           variant={variant}
           tone={tone}
           tile={tile}
@@ -227,7 +233,7 @@ export function CompanyMarquee({
    * Full loop duration in seconds — lower is faster. Defaults to at least
    * 220s for one row, divided by the number of rows. Larger rosters get
    * 10s per entry before division. An explicit value overrides each row
-   * unchanged. Equal-width copies keep both rows at the same visual speed.
+   * unchanged. Each row repeats equal-width copies for a continuous loop.
    */
   speedSeconds?: number;
   /**
@@ -245,19 +251,25 @@ export function CompanyMarquee({
   const paused = explicitlyPaused || hovering;
   const reducedMotion = useReducedMotion();
   const labelId = useId();
+  const viewport = useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
+  const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(new Set());
+  const onFailure = (url: string) => setFailedImages(previous => new Set([...previous, url]));
+  const visibleItems = items.filter(entry => entry.kind === 'person' && !entry.imageUrl ? false : !entry.imageUrl || !failedImages.has(entry.imageUrl));
   const rowCount: 1 | 2 =
     rows ?? (items.length >= MARQUEE_TWO_ROW_THRESHOLD ? 2 : 1);
-  const tracks = splitMarqueeRows(items, rowCount);
+  const tracks = splitMarqueeRows(visibleItems, rowCount);
   const duration = speedSeconds ?? Math.max(220, items.length * 10) / tracks.length;
-  const columns = Math.ceil(items.length / tracks.length);
-  // Equal slots make both row distances identical, including mixed and odd rosters.
+  const columns = Math.ceil(visibleItems.length / tracks.length);
+  // Compact vector marks share their natural size; mixed content packs in flex rows.
   // Each copy fills at least the viewport; its trailing gap is part of the loop distance.
-  const compactMarks = tile === 'compact' && items.every((entry) =>
+  const compactMarks = tile === 'compact' && visibleItems.every((entry) =>
     entry.kind === 'company' && entry.imageUrl && isVectorMark(entry.imageUrl));
-  const copyClass = `grid w-max min-w-[100vw] shrink-0 items-center justify-items-center gap-10 pr-10 sm:gap-16 sm:pr-16 ${compactMarks ? '[--marquee-slot:7rem] sm:[--marquee-slot:8rem]' : '[--marquee-slot:15rem]'}`;
-  const copyStyle = { gridTemplateColumns: `repeat(${columns}, minmax(var(--marquee-slot), 1fr))` };
+  const copyClass = `w-max min-w-[100vw] shrink-0 items-center gap-10 pr-10 sm:gap-16 sm:pr-16 ${compactMarks ? 'grid justify-items-center [--marquee-slot:7rem] sm:[--marquee-slot:8rem]' : 'flex'}`;
+  // Use mobile size floors to fill short rows without stretching items or excessive repeats.
+  const minimumWidth = (entries: MarqueeEntry[]) => entries.reduce((width, entry) => width + 40 + (entry.kind === 'person' ? 40 : entry.imageUrl && isVectorMark(entry.imageUrl) ? tile === 'compact' ? 112 : 176 : 208), 0);
+  const copyStyle = compactMarks ? { gridTemplateColumns: `repeat(${columns}, minmax(var(--marquee-slot), 1fr))` } : undefined;
 
-  if (items.length === 0) return null;
+  if (visibleItems.length === 0) return null;
 
   const isBroadside = variant === 'broadside';
 
@@ -267,7 +279,7 @@ export function CompanyMarquee({
   if (reducedMotion) {
     return (
       <div className="flex flex-wrap items-center justify-center gap-x-10 gap-y-4 px-4 py-2 sm:gap-x-16">
-        <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
+        <MarqueeItems items={visibleItems} variant={variant} tone={tone} tile={tile} onFailure={onFailure} />
       </div>
     );
   }
@@ -319,8 +331,13 @@ export function CompanyMarquee({
           >
             {[false, true].map((duplicate) => (
               <div key={String(duplicate)} aria-hidden={duplicate || undefined} className={copyClass} style={copyStyle}>
-                <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} />
-                {trackItems.length < columns ? (
+                <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} onFailure={onFailure} />
+                {!compactMarks && Array.from({ length: Math.max(0, Math.ceil(viewport / minimumWidth(trackItems)) - 1) }, (_, i) => (
+                  <span key={i} className="contents" aria-hidden="true" data-marquee-repeat>
+                    <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} onFailure={onFailure} />
+                  </span>
+                ))}
+                {compactMarks && trackItems.length < columns ? (
                   <span data-marquee-filler aria-hidden="true" inert />
                 ) : null}
               </div>
