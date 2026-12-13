@@ -117,6 +117,7 @@ beforeEach(() => {
           status: reg.status,
           inventoryExpiresAt: reg.inventoryExpiresAt,
           createdAt: reg.createdAt,
+          ticketOrder: reg.ticketOrder ?? null,
         }]
       : [];
   });

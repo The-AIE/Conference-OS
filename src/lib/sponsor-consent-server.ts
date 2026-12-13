@@ -821,9 +821,11 @@ async function retryHolderChangedUnderLock(
   registration: { email: string },
   requireActive = false
 ): Promise<'registration-gone' | 'holder-changed' | 'registration-inactive' | null> {
-  const [holder] = await db.$queryRaw<
-    Array<{ eventId: string; email: string; transferredAt: Date | null } & Omit<RetryRegistrationState, 'ticketOrder'>>
-  >`SELECT "eventId", "email", "transferredAt", "status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
+  const [holder] = await db.$queryRaw<Array<{ eventId: string; email: string; transferredAt: Date | null } & RetryRegistrationState>>
+  `SELECT (SELECT jsonb_build_object('stripeInvoiceId', o."stripeInvoiceId", 'paymentMethod', o."paymentMethod", 'invoice',
+      (SELECT jsonb_build_object('status', i."status") FROM "TicketInvoice" i WHERE i."ticketOrderId" = o."id" FOR SHARE))
+      FROM "TicketOrder" o WHERE o."id" = "Registration"."ticketOrderId" FOR SHARE) AS "ticketOrder",
+    "eventId", "email", "transferredAt", "status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
   if (!holder || holder.eventId !== job.eventId) return 'registration-gone';
   if (
     !sameOptOutHolder(job, requestedAt, holder) ||
@@ -831,9 +833,7 @@ async function retryHolderChangedUnderLock(
   ) {
     return 'holder-changed';
   }
-  const state = requireActive ? await db.registration.findUniqueOrThrow({
-    where: { id: job.registrationId }, select: { ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder } }) : null;
-  if (state && !registrationActiveForGrant({ ...state, ...holder })) return 'registration-inactive';
+  if (requireActive && !registrationActiveForGrant(holder)) return 'registration-inactive';
   return null;
 }
 

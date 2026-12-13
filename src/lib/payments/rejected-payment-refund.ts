@@ -156,6 +156,13 @@ async function closeOutIfAlreadyResolved(
   }
 }
 
+function parameterMismatch(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const value = error as { type?: string; code?: string; statusCode?: number; message?: string };
+  return value.type === 'StripeIdempotencyError' && value.code !== 'idempotency_key_in_use' && value.statusCode !== 409 &&
+    !!value.message?.startsWith('Keys for idempotent requests can only be used with the same parameters');
+}
+
 export async function refundCapturedPayment(
   session: Stripe.Checkout.Session,
   idempotencyScope: string,
@@ -258,7 +265,7 @@ export async function refundCapturedPayment(
       // Only Stripe's parameter-mismatch response proves the legacy key belongs
       // to another capture. Transport failures must keep the original key.
       if (idempotencyScope !== legacyIdempotencyScope || captureScope === legacyIdempotencyScope ||
-        typeof error !== 'object' || error === null || !('type' in error) || error.type !== 'StripeIdempotencyError') throw error;
+        !parameterMismatch(error)) throw error;
       idempotencyScope = captureScope;
       refund = await stripe.refunds.create({ payment_intent: paymentIntent },
         { idempotencyKey: `conference-os-refund-${idempotencyScope}` });
@@ -314,7 +321,8 @@ export async function refundCapturedPayment(
     // be recorded as a failed refund creation or overwrite the known outcome.
     if (refundReturned) throw err;
     if (typeof err === 'object' && err !== null && 'type' in err && err.type === 'StripeIdempotencyError') {
-      throw new Error('Refund idempotency evidence requires reconciliation');
+      if (legacyIdempotencyScope && parameterMismatch(err)) throw new Error('Refund idempotency evidence requires reconciliation');
+      return reconcileOutcome('failed');
     }
     log.error('Failed to create refund for a captured payment', err, {
       code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',

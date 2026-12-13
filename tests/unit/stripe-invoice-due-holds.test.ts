@@ -11,9 +11,9 @@ vi.mock('@/lib/stripe', () => ({ get stripe() { return seam.stripe; }, getStripe
 vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn(), requireSiteAdmin: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 import { sendInvoiceWithStripe } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
-import { handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
+import * as inventory from '@/app/(public)/events/[eventSlug]/register/inventory';
+import { markInvoicePaidInTransaction, handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
-
 const now = new Date('2026-12-06T12:00:00Z'), due = new Date('2026-12-13T12:00:00Z');
 function fixture() {
   const order = { id: 'order', eventId: 'event', paymentStatus: 'PENDING', paymentMethod: 'INVOICE', stripeInvoiceId: null as string | null,
@@ -38,10 +38,11 @@ function fixture() {
       }) },
     groupOrder: { updateMany: vi.fn(async () => ({ count: 0 })) },
     auditLog: {
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => [...audits.values()].find(row => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => audits.get(where.id)!),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => audits.get(where.id) ?? null),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(audits.get(where.id)!, data)),
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { audits.set(String(audits.size), structuredClone(data)); return data; }),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { audits.set(String(data.id ?? audits.size), structuredClone(data)); return data; }),
       upsert: vi.fn(async ({ where, create, update }: { where: { id: string }; create: Record<string, unknown>; update: object }) => {
         const row = audits.get(where.id); if (row) Object.assign(row, update); else audits.set(where.id, structuredClone(create)); return audits.get(where.id);
       }),
@@ -99,7 +100,6 @@ it('resending after due cannot recreate or extend an expired invoice hold', asyn
   vi.setSystemTime(due); f.provider.due_date = due.getTime() / 1000 + 86400;
   expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(issued);
 });
-
 it.each(['before', 'after available', 'after full'] as const)('mocked invoice payment %s preserves the real settlement and refund-once path', async mode => {
   const f = fixture(); expect(await f.send()).toHaveProperty('data');
   vi.setSystemTime(new Date(due.getTime() + (mode === 'before' ? -1 : 0)));
@@ -117,11 +117,20 @@ it.each(['before', 'after available', 'after full'] as const)('mocked invoice pa
   expect(f.refund).toHaveBeenCalledTimes(mode === 'after full' ? 1 : 0);
   if (mode === 'after full') expect(f.refund).toHaveBeenCalledWith({ payment_intent: 'pi_fixture' }, { idempotencyKey: 'conference-os-refund-ticket-invoice-in_fixture' });
 });
-
 it('organizer recovery instructions distinguish a send attempt from delivery and refund from manual action', () => {
   const guide = readFileSync('docs/user/organizer.md', 'utf8');
+  expect(guide).toContain('A missing invoice or order, changed event ownership, or currency drift during settlement records manual reconciliation instead of automatically refunding an ambiguous capture. These outcomes appear as `invoice.payment_reconciliation` audit rows. Compatible historical paid invoices with missing or legacy seat payment references remain paid on replay. Recovery before the payment webhook returns the existing paid invoice link without another email; expired-hold recovery remains refused.');
   expect(guide).toContain('Enabled finite holds stop counting at the exact due instant, even without a cleanup sweep. Those seats remain pending so an eventual payment rechecks seat capacity and reacquires expired discount uses for the whole order in the existing serializable transaction. Still-active holds keep their reserved discount uses. Payment confirms only if capacity is available and the reacquired discount uses remain valid; otherwise the existing cancellation and refund reconciliation path applies. Replayed or out-of-order invoice events do not recreate the hold or duplicate successful settlement/refund. Legacy invoices stored with payment method `INVOICE`, null expiries, and existing sentinel holds retain their original protection. Card and non-Stripe group holds are unchanged. Turning the flag off restores the default indefinite inventory treatment for outstanding Stripe invoices, so the owner must consider already-issued finite holds before changing it.');
-  expect(guide).toContain('Enabled issuance records one email attempt before calling Stripe. Retrying an open invoice recovers its existing link without emailing again, even after provider idempotency expires. An interrupted or uncertain send requires checking delivery in Stripe; a successful retry does not confirm email delivery.');
+  expect(guide).toContain('Enabled issuance records a delivery attempt before calling Stripe and confirms delivery only after a validated response. Failed or interrupted sends retry with the same provider key for less than 23 hours. Confirmed delivery is never sent again. An unconfirmed attempt outside that window returns an error and requires checking delivery in Stripe.');
   expect(guide).toContain('This also applies when an order was marked PAID locally or is now bound to a different invoice: the additional captured payment is automatically submitted for refund, without changing the existing payment or seats. Check the recorded refund outcome before taking manual action. Each captured PaymentIntent has its own refund outcome, even on the same invoice. A succeeded outcome needs no second refund for that capture; pending or uncertain outcomes require reconciling the original refund in Stripe, not issuing another refund blindly.');
-  expect(guide).toContain("Incomplete Stripe invoice payment evidence is retried without acknowledging settlement. When an invoice has multiple captured payments, settlement retains one payment identity and records a refund or reconciliation outcome for each additional capture. Historical refund retries recover the original invoice-scoped request before using a distinct capture's refund key.");
+  expect(guide).toContain("Incomplete Stripe invoice payment lists and ambiguous invoice amount or currency evidence remain retryable. Empty or deterministically invalid capture evidence records durable manual reconciliation before acknowledgement. Valid partial captures that sum to the invoice total settle together with one journal per capture; seat refunds require manual handling when a seat can span PaymentIntents. Additional full captures retain separate refund outcomes. Historical refund retries keep the original invoice-scoped key unless Stripe proves a parameter mismatch; in-flight conflicts never switch keys.");
+});
+it('round 6 settlement evaluates each reservation once for discount and capacity decisions', async () => {
+  const f = fixture(), policy = vi.spyOn(inventory, 'hasActiveInventoryReservation');
+  f.order.registrations.forEach(row => Object.assign(row, { discountCodeId: 'discount' }));
+  try {
+    expect(await markInvoicePaidInTransaction(f.db as unknown as Prisma.TransactionClient, f.local.id, f.order.eventId, 'pi_fixture')).toMatchObject({ alreadyPaid: false });
+    expect(policy).toHaveBeenCalledTimes(f.order.registrations.length);
+    expect(f.db.registration.count).toHaveBeenCalledTimes(4); expect(f.order.registrations.every(row => row.status === 'CONFIRMED')).toBe(true);
+  } finally { policy.mockRestore(); }
 });

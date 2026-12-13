@@ -17,7 +17,7 @@ import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-n
 import { log, revalidateEventTickets } from "./_shared";
 import { markInvoicePaidInTransaction, voidStripeInvoiceForOrder, assertInvoiceCancellationReady, StripeInvoiceCancellationError } from '@/lib/payments/ticket-invoice';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
-import { issueFiniteInvoice, invoiceIssuanceId } from '@/lib/payments/invoice-issuance';
+import { issueStripeInvoice, invoiceIssuanceId } from '@/lib/payments/invoice-issuance';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -167,86 +167,10 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
     const issuance = await prisma.auditLog.findUnique({ where: { id: invoiceIssuanceId(localInvoice.id) } });
     // A persisted contract survives flag rollback; pre-existing bound invoices stay legacy.
     const finiteInvoice = localInvoice.ticketOrder.paymentMethod === 'STRIPE' && localInvoice.ticketOrder.stripeInvoiceId && localInvoice.ticketOrder.registrations.every(row => row.inventoryExpiresAt && row.inventoryExpiresAt < STRIPE_INVOICE_OPEN_HOLD_UNTIL);
-    if (issuance || finiteInvoice || (invoiceDueDateHoldsEnabled() && !localInvoice.ticketOrder.stripeInvoiceId)) {
-      const data = await issueFiniteInvoice(localInvoice, readEligibleInvoice);
-      revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
-      return { data };
-    }
-    const stripe = getStripe();
-    const customer = await stripe.customers.create({
-      email: localInvoice.ticketOrder.billingEmail,
-      name: localInvoice.ticketOrder.billingCompany,
-      address: { line1: localInvoice.ticketOrder.billingAddress.slice(0, 200) },
-      metadata: { ticketOrderId: localInvoice.ticketOrderId, eventId },
-    }, { idempotencyKey: `conference-os-invoice-customer-${localInvoice.ticketOrderId}` });
-
-    let stripeInvoiceId = localInvoice.ticketOrder.stripeInvoiceId;
-    if (!stripeInvoiceId) {
-      const created = await stripe.invoices.create({
-        customer: customer.id,
-        collection_method: 'send_invoice',
-        auto_advance: false,
-        days_until_due: 30,
-        description: `${localInvoice.ticketOrder.event.name} registration`,
-        metadata: { ticketInvoiceId: localInvoice.id, ticketOrderId: localInvoice.ticketOrderId, eventId },
-      }, { idempotencyKey: `conference-os-invoice-${localInvoice.id}` });
-      stripeInvoiceId = created.id;
-
-    }
-
-    let stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
-    if (stripeInvoice.status === 'draft' && stripeInvoice.lines.data.length === 0) {
-      await stripe.invoiceItems.create({
-        customer: customer.id,
-        invoice: stripeInvoiceId,
-        amount: localInvoice.amountCents,
-        currency: localInvoice.currency,
-        description: `${localInvoice.ticketOrder.event.name} registration (${localInvoice.number})`,
-      }, { idempotencyKey: `conference-os-invoice-item-${localInvoice.id}` });
-    }
-    if (!localInvoice.ticketOrder.stripeInvoiceId && stripeInvoice.status === 'draft') {
-      stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
-      if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
-    }
-    const bind = () => runInventoryTransaction(async tx => {
-      const current = await readEligibleInvoice(tx);
-      if (!current || typeof current === 'string') return current ?? 'unavailable';
-      // Serialize with enabled issuance so an in-flight legacy sender cannot reset its deadline.
-      if (await tx.auditLog.findUnique({ where: { id: invoiceIssuanceId(current.id) } })) return 'conflict';
-      if (current.ticketOrder.stripeInvoiceId && current.ticketOrder.stripeInvoiceId !== stripeInvoiceId) return 'conflict';
-      if (current.amountCents !== localInvoice.amountCents || current.currency !== localInvoice.currency) return 'conflict';
-      if (!current.ticketOrder.stripeInvoiceId && stripeInvoice.status !== 'draft') return 'conflict';
-      await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId, paymentMethod: 'STRIPE' } });
-      await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
-      return 'bound';
-    });
-    const binding = await bind();
-    if (binding !== 'bound') {
-      // A concurrent sender may have bound this shared draft; leave it alone.
-      // With auto_advance: false, the draft cannot be paid or finalize itself.
-      return { error: binding === 'expired' ? 'The invoice seat hold has expired. Create a new order before sending a Stripe invoice.' : 'Failed to create Stripe invoice' };
-    }
-    if (stripeInvoice.status === 'draft') {
-      stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
-      if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
-    }
-    if (stripeInvoice.status === 'draft') {
-      stripeInvoice = await stripe.invoices.finalizeInvoice(
-        stripeInvoiceId,
-        {},
-        { idempotencyKey: `conference-os-invoice-finalize-${localInvoice.id}` }
-      );
-    }
-    if (stripeInvoice.status === 'open') {
-      if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
-      stripeInvoice = await stripe.invoices.sendInvoice(
-        stripeInvoiceId,
-        {},
-        { idempotencyKey: `conference-os-invoice-send-${localInvoice.id}` }
-      );
-    }
+    const data = await issueStripeInvoice(localInvoice, readEligibleInvoice, !!(issuance || finiteInvoice || (invoiceDueDateHoldsEnabled() && !localInvoice.ticketOrder.stripeInvoiceId)));
+    if ('error' in data) return { error: data.error };
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
-    return { data: { stripeInvoiceId, hostedInvoiceUrl: stripeInvoice.hosted_invoice_url } };
+    return { data };
   } catch {
     log.error('Stripe invoice operation failed');
     return { error: 'Failed to create Stripe invoice' };
