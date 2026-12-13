@@ -6,9 +6,9 @@ import type Stripe from 'stripe';
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
-import { refundCapturedPayment } from './rejected-payment-refund';
+import { refundCapturedPayment, rejectedRefundScope, rejectedActivityKey } from './rejected-payment-refund';
 import type { Prisma } from '@prisma/client';
-import { assertDiscountUsable } from '@/lib/discount-usage';
+import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
 import { runInventoryTransaction, hasActiveInventoryReservation, occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory';
 
 export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient, invoiceId: string, eventId?: string, stripePaymentId?: string) {
@@ -46,6 +46,23 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
   const registrations = invoice.ticketOrder.registrations, orderIds = registrations.map(row => row.id);
   if (stripePaymentId && (!registrations.length || !Number.isSafeInteger(invoice.amountCents) || invoice.amountCents < 0)) {
     throw new Error('Invoice has no safe per-seat payment allocation');
+  }
+  if (stripePaymentId) {
+    // Reacquire all expired uses together. Active sibling holds already occupy
+    // their discount uses and must neither be revalidated nor counted twice.
+    const expiredUses = new Map<string, number>();
+    for (const registration of registrations) {
+      if (registration.discountCodeId && !hasActiveInventoryReservation({ ...registration, ticketOrder: { ...invoice.ticketOrder, invoice } }, now)) {
+        expiredUses.set(registration.discountCodeId, (expiredUses.get(registration.discountCodeId) ?? 0) + 1);
+      }
+    }
+    try {
+      for (const [discountCodeId, seats] of expiredUses) await assertDiscountUsable(tx, { eventId: scopedEventId, discountCodeId, seats, now });
+    } catch (error) {
+      if (!(error instanceof DiscountNotUsableError)) throw error;
+      await cancelInvoiceInTransaction(tx, invoice.id, 'invoice.reservation_cancelled');
+      return { alreadyPaid: false, rejected: invoice };
+    }
   }
   for (const registration of registrations) {
     if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
@@ -246,10 +263,12 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     } });
     if (!order.groupOrder && !order.registrations.length) throw new Error('Invoice refund subject requires reconciliation');
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
+    const refundScope = rejectedRefundScope(`ticket-invoice-${invoice.id}`, false, intent.id);
+    const auditId = rejectedActivityKey(`stripe-invoice-rejected:${invoice.id}`, false, intent.id);
     const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: invoice.amount_paid } as Stripe.Checkout.Session,
-      `ticket-invoice-${invoice.id}`, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' });
-    await prisma.auditLog.upsert({ where: { id: `stripe-invoice-rejected:${invoice.id}` }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
-      id: `stripe-invoice-rejected:${invoice.id}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,
+      refundScope, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' }, `ticket-invoice-${invoice.id}`);
+    await prisma.auditLog.upsert({ where: { id: auditId }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
+      id: auditId, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,
       diff: { refundStatus },
     } });
   } else if ('error' in result) throw new Error(result.error);

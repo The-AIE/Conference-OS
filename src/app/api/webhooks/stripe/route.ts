@@ -297,7 +297,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
     {
       let discountUnavailable = false;
       try {
-        if (!hasActiveInventoryReservation(registration, now)) await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+        if (!hasActiveInventoryReservation({ ...registration, ticketOrder: null }, now)) await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
       } catch (error) {
         if (!(error instanceof DiscountNotUsableError)) throw error;
         discountUnavailable = true;
@@ -491,7 +491,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       { // Always read capacity predicates: an active hold can expire before commit.
         let discountUnavailable = false;
         try {
-          if (seat.revokedAt || !hasActiveInventoryReservation(registration, now)) await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+          if (seat.revokedAt || !hasActiveInventoryReservation({ ...registration, ticketOrder: null }, now)) await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
         } catch (error) {
           if (!(error instanceof DiscountNotUsableError)) throw error;
           discountUnavailable = true;

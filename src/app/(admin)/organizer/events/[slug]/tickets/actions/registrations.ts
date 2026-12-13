@@ -147,7 +147,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         include: { ticketOrder: { include: { registrations: { include: { ticketType: true } }, event: { select: { name: true, slug: true, totalCapacity: true } } } } },
       });
       if (!invoice) return null;
-      if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => row.status !== 'PENDING' || (!invoice.ticketOrder.stripeInvoiceId && !hasActiveInventoryReservation(row)))) return 'expired';
+      if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => row.status !== 'PENDING' || (!invoice.ticketOrder.stripeInvoiceId && !hasActiveInventoryReservation({ ...row, ticketOrder: { ...invoice.ticketOrder, invoice } })))) return 'expired';
       const rows = invoice.ticketOrder.registrations, now = new Date();
       if (invoice.ticketOrder.paymentMethod === 'STRIPE' && invoice.ticketOrder.stripeInvoiceId && rows.some(row => row.inventoryExpiresAt && row.inventoryExpiresAt <= now)) return 'expired';
       // Occupancy reads create the reverse SSI dependency when another payment wins at expiry.

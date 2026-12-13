@@ -18,7 +18,7 @@ import { inngest } from '@/inngest/client';
 import { findIdsByEmail } from '@/lib/people/email-match';
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { actorVerifiedEmails, type VerifiedEmailSource } from '@/lib/identity/verified-emails';
-import { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
+import { effectiveInventoryExpiresAt, INVENTORY_RESERVATION_SELECT, type InventoryReservation } from '@/lib/ticketing/inventory-policy';
 import {
   BADGE_SCAN_SHARING_PURPOSE,
   badgeScanChoiceSource,
@@ -749,7 +749,7 @@ export type LostSponsorGrantResult =
   | 'none';
 
 /** The registration fields that say whether it still holds a ticket. */
-type RetryRegistrationState = { status: string; inventoryExpiresAt: Date | null; createdAt: Date };
+type RetryRegistrationState = InventoryReservation & { status: string };
 
 /**
  * Whether a deferred sponsor grant may still be written for this
@@ -782,9 +782,7 @@ async function loadRetryHolder(job: LostBadgeScanOptOut) {
       email: true,
       clerkUserId: true,
       transferredAt: true,
-      status: true,
-      inventoryExpiresAt: true,
-      createdAt: true,
+      ...INVENTORY_RESERVATION_SELECT,
       event: { select: { name: true } },
     },
   });
@@ -824,7 +822,7 @@ async function retryHolderChangedUnderLock(
   requireActive = false
 ): Promise<'registration-gone' | 'holder-changed' | 'registration-inactive' | null> {
   const [holder] = await db.$queryRaw<
-    Array<{ eventId: string; email: string; transferredAt: Date | null } & RetryRegistrationState>
+    Array<{ eventId: string; email: string; transferredAt: Date | null } & Omit<RetryRegistrationState, 'ticketOrder'>>
   >`SELECT "eventId", "email", "transferredAt", "status", "inventoryExpiresAt", "createdAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
   if (!holder || holder.eventId !== job.eventId) return 'registration-gone';
   if (
@@ -833,7 +831,9 @@ async function retryHolderChangedUnderLock(
   ) {
     return 'holder-changed';
   }
-  if (requireActive && !registrationActiveForGrant(holder)) return 'registration-inactive';
+  const state = requireActive ? await db.registration.findUniqueOrThrow({
+    where: { id: job.registrationId }, select: { ticketOrder: INVENTORY_RESERVATION_SELECT.ticketOrder } }) : null;
+  if (state && !registrationActiveForGrant({ ...state, ...holder })) return 'registration-inactive';
   return null;
 }
 

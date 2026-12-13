@@ -75,7 +75,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(client, {
     eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
-    registration: { findMany: mocks.registrationFindMany, findUnique: mocks.registrationFindUnique },
+    registration: { findMany: mocks.registrationFindMany, findUnique: mocks.registrationFindUnique, findUniqueOrThrow: vi.fn(async () => ({ ticketOrder: null })) },
     $queryRaw: mocks.queryRaw,
     attendeeConsent: { findMany: mocks.consentFindMany, create: mocks.consentCreate },
     auditLog: { create: mocks.auditCreate },

@@ -155,7 +155,7 @@ export async function GET(request: NextRequest) {
     }
 
     const now = new Date();
-    if (!hasActiveInventoryReservation(registration, now)) {
+    if (!hasActiveInventoryReservation({ ...registration, ticketOrder: null }, now)) {
       await cancelPendingRegistration(registration.id);
       return fail('ERR_REG_003');
     }
@@ -196,7 +196,7 @@ export async function GET(request: NextRequest) {
     );
 
     const checkoutExpiresAt = checkoutExpiresAtFromReservation(
-      effectiveInventoryExpiresAt(registration)
+      effectiveInventoryExpiresAt({ ...registration, ticketOrder: null })
     );
     if (checkoutExpiresAt.getTime() < now.getTime() + STRIPE_MINIMUM_EXPIRY_MS) {
       await cancelPendingRegistration(registration.id);

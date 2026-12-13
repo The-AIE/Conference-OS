@@ -30,8 +30,13 @@ export const CANCELLED_GROUP_PAYMENT_NOTICE =
 export type InventoryReservation = {
   createdAt: Date;
   inventoryExpiresAt: Date | null;
-  ticketOrder?: { stripeInvoiceId: string | null; paymentMethod: string; invoice?: { status: string } | null } | null;
+  ticketOrder: { stripeInvoiceId: string | null; paymentMethod: string; invoice: { status: string } | null } | null;
 };
+/** Load the complete object-policy contract, including an explicit null for non-invoice seats. */
+export const INVENTORY_RESERVATION_SELECT = {
+  status: true, createdAt: true, inventoryExpiresAt: true,
+  ticketOrder: { select: { stripeInvoiceId: true, paymentMethod: true, invoice: { select: { status: true } } } },
+} as const;
 type HoldRule = { invoice?: true; paymentMethod?: string; maxAgeMs?: number; expiry: 'stored' | 'missing' | 'sentinel' | 'any' };
 
 // One policy supplies the object evaluator and both database adapters. A finite deadline
@@ -49,6 +54,9 @@ function pendingHoldRules(): HoldRule[] {
   ];
 }
 export function effectiveInventoryExpiresAt(registration: InventoryReservation): Date {
+  if (invoiceDueDateHoldsEnabled() && (registration.ticketOrder === undefined || (registration.ticketOrder && registration.ticketOrder.invoice === undefined))) {
+    throw new Error('Invoice inventory state must be loaded');
+  }
   const deadlines = pendingHoldRules().flatMap(rule => {
     const order = registration.ticketOrder, expires = registration.inventoryExpiresAt;
     if (rule.invoice && (!order?.stripeInvoiceId || order.invoice?.status !== 'OUTSTANDING' || (rule.paymentMethod && order.paymentMethod !== rule.paymentMethod))) return [];

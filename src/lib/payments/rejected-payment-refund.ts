@@ -13,8 +13,7 @@ import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state'
 
 const log = createLogger('stripe-webhook');
 
-// route.ts keeps its own paymentIntentId for the confirm functions.
-// Duplicated here so refundCapturedPayment's body takes no new parameter.
+// Accept both expanded and unexpanded PaymentIntent references.
 function paymentIntentId(session: Stripe.Checkout.Session): string | null {
   if (typeof session.payment_intent === 'string') return session.payment_intent;
   return session.payment_intent?.id ?? null;
@@ -126,7 +125,7 @@ async function persistPendingRefund(input: {
  * the race with an earlier refund update webhook. The scheduled sweep remains the fallback.
  */
 async function closeOutIfAlreadyResolved(
-  refund: Stripe.Response<Stripe.Refund>
+  refund: Pick<Stripe.Refund, 'id'>
 ): Promise<RefundOutcome | null> {
   try {
     const fresh = await stripe.refunds.retrieve(refund.id);
@@ -160,7 +159,8 @@ async function closeOutIfAlreadyResolved(
 export async function refundCapturedPayment(
   session: Stripe.Checkout.Session,
   idempotencyScope: string,
-  subject: RefundReconciliationSubject
+  subject: RefundReconciliationSubject,
+  legacyIdempotencyScope?: string
 ): Promise<RefundOutcome> {
   const paymentIntent = paymentIntentId(session);
   if (!paymentIntent) {
@@ -172,6 +172,12 @@ export async function refundCapturedPayment(
     return 'succeeded';
   }
   const rowScope = `${subject.kind === 'GROUP_ORDER' ? 'group-order' : 'registration'}-${subject.id}`;
+  // An earlier invoice delivery may have lost its response under the old key.
+  // Only that exact capture may retry it; another capture keeps its own key.
+  if (legacyIdempotencyScope && await prisma.pendingRefund.findFirst({
+    where: { stripeRefundId: `uncreated:${legacyIdempotencyScope}`, paymentIntentId: paymentIntent,
+      subjectKind: subject.kind, subjectId: subject.id }, select: { id: true },
+  })) idempotencyScope = legacyIdempotencyScope;
   const activityKey = rejectedActivityKey(
     `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${subject.kind === 'GROUP_ORDER' ? 'group:' : ''}${subject.id}`,
     idempotencyScope === rowScope,
@@ -228,6 +234,15 @@ export async function refundCapturedPayment(
   if (await prisma.pendingRefund.findFirst({
     where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' }, select: { id: true },
   })) return reconcileOutcome('succeeded');
+  if (legacyIdempotencyScope) {
+    const tracked = await prisma.pendingRefund.findFirst({
+      where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent,
+        NOT: { stripeRefundId: { startsWith: 'uncreated:' } } },
+      select: { stripeRefundId: true, status: true },
+    });
+    if (tracked) return reconcileOutcome(await closeOutIfAlreadyResolved({ id: tracked.stripeRefundId })
+      ?? (tracked.status === 'PENDING' ? 'pending' : 'failed'));
+  }
   let refundReturned = false;
   try {
     const refund = await stripe.refunds.create(

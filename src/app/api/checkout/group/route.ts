@@ -4,6 +4,7 @@
  */
 import { effectiveInventoryExpiresAt, runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { createLogger } from "@/lib/logger";
+import { INVENTORY_RESERVATION_SELECT } from "@/lib/ticketing/inventory-policy";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -61,7 +62,7 @@ export async function GET(request: NextRequest) {
         seats: {
           select: {
             registration: {
-              select: { inventoryExpiresAt: true, createdAt: true, status: true },
+              select: INVENTORY_RESERVATION_SELECT,
             },
           },
         },
