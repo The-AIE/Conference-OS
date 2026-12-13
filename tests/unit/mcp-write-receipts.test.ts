@@ -8,11 +8,26 @@ import { Prisma } from "@prisma/client";
 import { PRIVATE_TEXT, PRIVATE_VALUES, SEVEN_WRITERS, UNAUDITED_NOOPS, sevenWriterFixtures } from "../helpers/mcp-seven-writer-fixtures";
 
 type Row = Record<string, unknown>;
-const state = vi.hoisted(() => ({ rows: {} as Record<string, Row[]>, active: false, fail: "", auditAttempts: 0, commits: 0, attempts: 0, fault: "", cache: vi.fn() }));
+const state = vi.hoisted(() => ({ rows: {} as Record<string, Row[]>, active: false, fail: "", auditAttempts: 0, commits: 0, attempts: 0, fault: "", traversals: 0, cache: vi.fn() }));
 vi.mock("@/lib/services/audited-write", async importOriginal => {
   const original = await importOriginal<typeof import("@/lib/services/audited-write")>();
   return { ...original, auditedWriteResult: (...args: Parameters<typeof original.auditedWriteResult>) => {
     if (state.fault === "receipt" || state.fault === "postCommitWarnings") Object.assign(args[0] as object, { [state.fault]: "private-format-sentinel" });
+    if (state.fault === "business-serializer") {
+      let visits = 0;
+      const business = args[0] as { row?: Record<string, unknown> };
+      if (business.row) {
+        const name = business.row.name; let reads = 0;
+        business.row = Object.defineProperty({ ...business.row }, "name", { enumerable: true, get() {
+          if (++reads > 1) throw new Error("private-format-sentinel"); return name;
+        } });
+      }
+      Object.defineProperty(args[0], "toJSON", { value() {
+        state.traversals++;
+        if (++visits > 1) throw new Error("private-format-sentinel");
+        return { ...(args[0] as object) };
+      } });
+    }
     return original.auditedWriteResult(...args);
   } };
 });
@@ -66,10 +81,22 @@ const invoke = (name: string, args: object, role: "cos_admin" | "speaker_admin" 
 const decode = (response: Awaited<ReturnType<typeof invoke>>) => { expect(response.error).toBeUndefined(); return JSON.parse((response.result as { content: { text: string }[] }).content[0].text); };
 beforeEach(() => {
   state.rows = { event: [{ id: ids.event, slug: "fixture" }], track: [], session: [{ id: ids.createSession, eventId: ids.event, speakerName: "Primary", speakerClerkUserId: "private-account" }, { id: ids.unlinkSession, eventId: ids.event }], sessionSpeaker: [{ id: ids.speaker, sessionId: ids.unlinkSession, name: "Existing", displayOrder: 0 }], venue: [{ id: ids.venue, name: "Venue" }], room: [{ id: ids.room, venueId: ids.venue, name: "Room", capacity: null, softCapacity: null }], auditLog: [] };
-  state.fault = ""; state.attempts = 0; state.fail = ""; state.active = false; state.auditAttempts = 0; state.commits = 0; state.cache.mockReset();
+  state.fault = ""; state.traversals = 0; state.attempts = 0; state.fail = ""; state.active = false; state.auditAttempts = 0; state.commits = 0; state.cache.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
+it.each(UNAUDITED_NOOPS)("%s serializes business once and a repeat cannot duplicate durable state", async name => {
+  state.fault = "business-serializer";
+  const f = fixtures.find(f => f.tool === name)!;
+  const first = decode(await invoke(name, f.args));
+  expect(first.receipt.auditId).toBe(state.rows.auditLog[0].id);
+  expect(state.traversals).toBe(1); expect(state.commits).toBe(1); expect(state.rows.auditLog).toHaveLength(1);
+  const before = structuredClone(state.rows); const invalidations = state.cache.mock.calls.length;
+  const repeated = decode(await invoke(name, f.args));
+  expect(repeated).not.toHaveProperty("receipt"); expect(repeated).not.toHaveProperty("postCommitWarnings");
+  expect(state.traversals).toBe(2); expect(state.rows).toEqual(before); expect(state.auditAttempts).toBe(1);
+  expect(state.cache).toHaveBeenCalledTimes(invalidations);
+});
 it("executes an explicit seven-writer inventory without claiming registry-wide completeness", () => {
   expect(fixtures.map(f => f.tool)).toEqual(SEVEN_WRITERS);
   expect(new Set(fixtures.map(f => f.tool)).size).toBe(7);
@@ -224,4 +251,31 @@ it.each(fixtures)("$tool preview never warns about missing audit outcomes", asyn
   const preview = decode(await invoke(f.tool, { ...f.args, confirm: false, dryRun: true }));
   expect(preview).not.toHaveProperty("receipt"); expect(preview).not.toHaveProperty("postCommitWarnings");
   expect(state.rows).toEqual(before); expect(state.auditAttempts).toBe(0);
+});
+it.each(["create_track", "create_speaker", "update_venue", "future_writer"])("%s never exposes unknown provider errors at the transport boundary", async name => {
+  const source = BY_NAME.get(name === "future_writer" ? "update_venue" : name)!;
+  if (name === "future_writer") BY_NAME.set(name, { ...source, def: { ...source.def, name } });
+  try {
+    const handler = vi.spyOn(BY_NAME.get(name)!, "handler");
+    const detail = "private-provider-detail private-person-sentinel";
+    for (const failure of [new Error(detail), new Prisma.PrismaClientKnownRequestError(detail, { code: "P2028", clientVersion: detail }), { message: detail }, Object.defineProperty({}, "message", { get() { throw new Error(detail); } })]) {
+      handler.mockRejectedValueOnce(failure);
+      const response = await invoke(name, { eventId: ids.event });
+      expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
+      expect(JSON.stringify([response, vi.mocked(console.error).mock.calls, vi.mocked(console.warn).mock.calls])).not.toContain("private-");
+      expect(state.rows.auditLog).toEqual([]); expect(state.commits).toBe(0);
+    }
+  } finally { if (name === "future_writer") BY_NAME.delete(name); }
+});
+it.each([
+  ["budgetedCents must be an integer (private-provider-detail)", "Cents must be finite non-negative integer numbers; currency strings are not accepted"],
+  ["body: Unsubstituted template tokens: private-provider-detail", "body: Unsubstituted template tokens cannot be published."],
+  ["body: Unsubstituted template tokens: {{REFUND_DEADLINE}} private-provider-detail", "body: Unsubstituted template tokens: {{REFUND_DEADLINE}} requires a featured event refund deadline."],
+  ["VALIDATION: private-provider-detail: Invalid field", "VALIDATION: Invalid field"],
+])("pins safe public classification for %s", async (detail, message) => {
+  vi.spyOn(BY_NAME.get("update_venue")!, "handler").mockRejectedValueOnce(new Error(detail));
+  expect((await invoke("update_venue", {})).error).toEqual({ code: -32000, message });
+});
+it("pins the transport error guidance", () => {
+  expect(readFileSync("docs/user/using-agents.md", "utf8")).toContain("Tool-handler failures use fixed public messages. Registered business errors include\ntheir canonical code and status in `error.data`; provider details are omitted.");
 });

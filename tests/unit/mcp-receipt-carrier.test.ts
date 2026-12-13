@@ -4,9 +4,55 @@
  */
 import { expect, it } from "vitest";
 import { committedWrite, committedWithoutReceipt, serializeWriteResult, writtenColumns, type PostCommitWarning } from "@/lib/mcp-tools/receipt";
+import { presentAuditedWrite } from "@/lib/mcp-tools/receipt";
+import { auditedWriteResult } from "@/lib/services/audited-write";
 
 const audit = { id: "stored-audit", createdAt: new Date("2026-12-01T01:02:03.456Z") };
 const receipt = { auditId: audit.id, tool: "fixture", at: audit.createdAt.toISOString(), changed: [] };
+
+it("snapshots stateful business values once before commit and never traverses them during presentation", () => {
+  let traversals = 0;
+  const business = { id: "saved", nested: { toJSON() { if (++traversals > 1) throw new Error("private-provider-detail"); return { value: 1 }; } } };
+  const write = auditedWriteResult(business, { audit, changed: [] });
+  const carrier = presentAuditedWrite(write, []);
+  expect(JSON.parse(JSON.stringify(serializeWriteResult(carrier, "fixture")))).toEqual({ id: "saved", nested: { value: 1 }, receipt });
+  expect(traversals).toBe(1);
+  expect(Object.isFrozen(carrier)).toBe(true);
+});
+it("isolates direct carrier business data and validates a large nested payload only once", () => {
+  let reads = 0;
+  const business = { id: "room", avEquipment: { get layouts() { reads++; return Array.from({ length: 100 }, () => ({ seats: Array(100).fill({ label: "seat" }) })); } } };
+  const carrier = committedWrite(business, audit, []);
+  business.id = "changed";
+  const value = serializeWriteResult(carrier, "fixture");
+  expect(JSON.parse(JSON.stringify(value))).toMatchObject({ id: "room", receipt });
+  expect(reads).toBe(1);
+});
+it("keeps the normalized carrier payload immutable", () => {
+  const carrier = committedWithoutReceipt(null);
+  expect(Object.isFrozen(carrier.businessResult)).toBe(true);
+  expect(serializeWriteResult(carrier, "fixture")).toEqual({ result: null, postCommitWarnings: ["RECEIPT_UNAVAILABLE"] });
+});
+it.each([null, { created: true }, "plain value"])("preserves a Date's one-time business serialization %j", expected => {
+  let reads = 0;
+  const business = Object.assign(new Date(), { toJSON() { if (++reads > 1) throw new Error("private-format-sentinel"); return expected; } });
+  expect(JSON.parse(JSON.stringify(serializeWriteResult(committedWrite(business, audit, []), "fixture")))).toEqual({ result: expected, receipt });
+  expect(reads).toBe(1);
+});
+it.each([null, 7, "value", ["array"], new (class { value = 1; })(), Object.assign(Object.create(null), { value: 2 }), { value: 3 }])("uses a stable business shape for mutated and unchanged outcomes %j", business => {
+  const unchanged = serializeWriteResult(presentAuditedWrite(auditedWriteResult(business), []), "fixture");
+  const changed = serializeWriteResult(presentAuditedWrite(auditedWriteResult(business, { audit, changed: [] }), []), "fixture") as Record<string, unknown>;
+  const { receipt: actualReceipt, ...payload } = changed;
+  expect(actualReceipt).toEqual(receipt);
+  expect(JSON.parse(JSON.stringify(unchanged))).toEqual(JSON.parse(JSON.stringify(payload)));
+});
+it("rejects unserializable business and metadata collisions introduced by toJSON before construction", () => {
+  const cycle: { child?: unknown } = {}; cycle.child = cycle;
+  for (const business of [cycle, { value: BigInt(1) }, { toJSON() { return { receipt: "owned" }; } }, { toJSON() { return { postCommitWarnings: [] }; } }]) {
+    expect(() => auditedWriteResult(business, { audit, changed: [] })).toThrow();
+    expect(() => committedWrite(business, audit, [])).toThrow();
+  }
+});
 
 it.each([null, 7, "value", ["array"], new Date("2026-01-01"), new (class { value = 1; })()])("wraps non-plain business result %j", business => {
   expect(serializeWriteResult(committedWrite(business, audit, []), "fixture")).toEqual({ result: business, receipt });
@@ -80,7 +126,7 @@ it("serializes missing receipts through the typed warning vocabulary and dedupli
   committedWithoutReceipt({}, ["RECEIPT_UNAVAILBLE"]);
 });
 
-it.each([new Date(NaN), "private-format-sentinel", null])("preserves business success for unusable audit dates %j", createdAt => {
+it.each([new Date(NaN), "private-format-sentinel", null, Object.assign(new Date(), { toISOString: () => "private-format-sentinel" })])("preserves business success for unusable audit dates %j", createdAt => {
   const invalidAudit = { ...audit, createdAt } as typeof audit;
   expect(serializeWriteResult(committedWrite({ id: "saved" }, invalidAudit, [], ["RECEIPT_UNAVAILABLE"]), "fixture"))
     .toEqual({ id: "saved", postCommitWarnings: ["RECEIPT_UNAVAILABLE"] });

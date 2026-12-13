@@ -14,16 +14,34 @@ export type AuditedChange = { audit: PersistedAudit; changed: ChangedRow[] };
 export type AuditedWriteResult<T> = { business: T; mutated: boolean; outcome?: AuditedChange };
 
 /** Validate before the transaction resolves; malformed business responses must roll back. */
-export function validateWriteBusiness(business: unknown): void {
+export function validateWriteBusiness<T>(business: T): T {
   if (business !== null && typeof business === "object" &&
       [Object.prototype, null].includes(Object.getPrototypeOf(business)) &&
       (Object.hasOwn(business, "receipt") || Object.hasOwn(business, "postCommitWarnings"))) {
     throw new Error("Reserved MCP write metadata key");
   }
-  try { JSON.stringify(business); } catch { throw new Error("Invalid write business result"); }
+  let snapshot: T;
+  try {
+    snapshot = JSON.parse(JSON.stringify(business)) as T;
+    // Retain canonical Dates for legacy callers without changing custom JSON values.
+    const date = business instanceof Date && typeof snapshot === "string" ? new Date(snapshot) : undefined;
+    if (date && Number.isFinite(date.getTime()) && date.toISOString() === snapshot) snapshot = date as T;
+  } catch { throw new Error("Invalid write business result"); }
+  if (snapshot !== null && typeof snapshot === "object" &&
+      (Object.hasOwn(snapshot, "receipt") || Object.hasOwn(snapshot, "postCommitWarnings"))) {
+    throw new Error("Reserved MCP write metadata key");
+  }
+  function freeze(value: unknown): void {
+    if (value !== null && typeof value === "object") {
+      Object.values(value).forEach(freeze);
+      Object.freeze(value);
+    }
+  }
+  freeze(snapshot);
+  return snapshot;
 }
 export function auditedWriteResult<T>(business: T, mutation?: { audit: PersistedAudit | void; changed: ChangedRow[] }): AuditedWriteResult<T> {
-  validateWriteBusiness(business);
+  business = validateWriteBusiness(business);
   const audit = mutation?.audit;
   return { business, mutated: mutation !== undefined, ...(audit ? { outcome: { audit: { id: audit.id, createdAt: audit.createdAt }, changed: mutation!.changed } } : {}) };
 }

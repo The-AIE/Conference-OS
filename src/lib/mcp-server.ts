@@ -6,6 +6,7 @@ import { authorizeToolCall, canUseSiteContentTool, describeMcpAcl, isContentOnly
 import { str, audit, type McpInputSchema, type McpToolDefinition } from "./mcp-tools/_shared";
 import { BY_NAME, MCP_TOOLS, toolsForPrincipal } from "./mcp-tools/registry";
 import { serializeWriteResult } from "./mcp-tools/receipt";
+import { mcpToolError } from "./mcp-tools/errors";
 
 export type { McpInputSchema } from "./mcp-tools/_shared";
 export type { McpToolDefinition } from "./mcp-tools/_shared";
@@ -286,11 +287,10 @@ export async function handleMcpRequest(
         result: { content: [{ type: "text", text: JSON.stringify(serializeWriteResult(result, toolName)) }] },
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Internal error";
       return {
         jsonrpc: "2.0",
         id,
-        error: { code: -32000, message },
+        error: mcpToolError(err, toolName),
       };
     }
   }

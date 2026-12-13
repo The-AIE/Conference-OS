@@ -70,6 +70,7 @@ import { createTrackRecord } from "@/lib/track-write-service";
 import { CREATE_TRACK_COLUMNS, readCreateTrack } from "@/lib/track-management";
 import { MCP_TRACK_WRITE_TOOLS } from "@/lib/mcp-tools/handlers/tracks";
 import { handleMcpRequest } from "@/lib/mcp-server";
+import { appError } from "@/lib/errors";
 const invoke = (name: string, args: object) => handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { keyId: "actor", eventId: "event", role: "event_admin", scopes: ["mcp"] });
 const decode = (response: Awaited<ReturnType<typeof invoke>>) => {
   expect(response.error).toBeUndefined();
@@ -195,4 +196,29 @@ it("preserves the deliberate missing-event and exhausted-conflict business error
   expect((await invoke("create_track", { name: "New", confirm: true })).error?.message).toBe(SERIALIZABLE_CONFLICT.error);
   expect(state.attempts).toBe(3); expect(state.audits).toEqual([]); expect(state.tracks).toHaveLength(1);
   expect(state.cache).not.toHaveBeenCalled();
+});
+it("preserves typed exhausted conflicts and registry errors without provider details", async () => {
+  state.commitError = Object.assign(new Error("private-provider-detail"), { code: "40001" });
+  const conflict = await invoke("create_track", { name: "New", confirm: true });
+  expect(conflict.error).toEqual({ code: -32000, message: SERIALIZABLE_CONFLICT.error, data: { code: "ERR_API_006", status: 409 } });
+  expect(state.attempts).toBe(3); expect(state.audits).toEqual([]); expect(state.tracks).toHaveLength(1);
+  state.commitError = appError("ERR_API_001", { message: "private-provider-detail", cause: new Error("private-provider-detail") });
+  const failure = await invoke("create_track", { name: "New", confirm: true });
+  expect(failure.error).toEqual({ code: -32000, message: "Bad request", data: { code: "ERR_API_001", status: 422 } });
+  expect(JSON.stringify(failure)).not.toContain("private-provider-detail");
+  expect(state.audits).toEqual([]); expect(state.tracks).toHaveLength(1);
+});
+it("pins the shared track projection for new preview, persisted create and existing preview", async () => {
+  const fields = { name: "New", description: "Detail", icon: null, marketingDescription: "Public", listed: false, orderIndex: 3 };
+  expect(decode(await invoke("create_track", fields))).toEqual({ ...fields, created: true });
+  const created = decode(await invoke("create_track", { ...fields, confirm: true }));
+  const existing = decode(await invoke("create_track", fields));
+  expect(created).toEqual({ ...fields, id: "new-track", created: true, receipt: created.receipt });
+  expect(existing).toEqual({ ...fields, id: "new-track", created: false });
+  expect(Object.keys(existing).sort()).toEqual([...Object.keys(fields), "id", "created"].sort());
+  for (const key of Object.keys(fields)) {
+    const missing = { ...existing }; delete missing[key];
+    expect(missing).not.toEqual({ ...fields, id: "new-track", created: false });
+  }
+  expect({ ...existing, internalField: true }).not.toEqual({ ...fields, id: "new-track", created: false });
 });

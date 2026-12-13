@@ -117,3 +117,17 @@ it.each(["venue", "room"] as const)("rejects a duplicate %s patch input before a
   expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
   expect(state.rows).toEqual(before); expect(state.transactions).toBe(0);
 });
+it.each([
+  ["create_venue", { name: "New", address: "Street", city: "City", state: "State", zip: "12345", website: null }, "venue", "website", "country", "USA"],
+  ["create_room", { venueId: "venue", name: "New", roomType: "BREAKOUT", floor: null, notes: null }, "room", "notes", "accessibleEntrance", true],
+] as const)("%s audits persisted defaults once and excludes unchanged explicit nulls", async (tool, args, model, absent, defaultField, defaultValue) => {
+  const value = decode(await invoke(tool, args));
+  expect(state.rows[model].find(row => row.id === value.id)).toMatchObject({ [defaultField]: defaultValue });
+  expect(state.rows.auditLog).toHaveLength(1);
+  const diff = state.rows.auditLog[0].diff as Record<string, unknown>;
+  expect(diff[defaultField]).toEqual({ before: null, after: defaultValue });
+  expect(diff).not.toHaveProperty(absent); expect(diff).not.toHaveProperty("floor");
+  expect(value.receipt.changed[0].fields).toContain(defaultField);
+  expect(value.receipt.changed[0].fields).not.toContain(absent);
+  expect(value.receipt.changed[0].fields).not.toContain("floor");
+});

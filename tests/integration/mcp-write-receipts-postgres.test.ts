@@ -7,7 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import { PRIVATE_VALUES, SEVEN_WRITERS, UNAUDITED_NOOPS, sevenWriterFixtures, type FixtureIds } from "../helpers/mcp-seven-writer-fixtures";
 
-const database = vi.hoisted(() => ({ client: null as PrismaClient | null, cache: vi.fn(), fault: "", attempts: 0 }));
+const database = vi.hoisted(() => ({ client: null as PrismaClient | null, cache: vi.fn(), fault: "", attempts: 0, traversals: 0 }));
 vi.mock("@/lib/db", () => ({ prisma: new Proxy({}, {
   get: (_target, key) => {
     if (!database.client) throw new Error("Disposable test database not started");
@@ -26,6 +26,21 @@ vi.mock("@/lib/services/audited-write", async importOriginal => {
   const original = await importOriginal<typeof import("@/lib/services/audited-write")>();
   return { ...original, auditedWriteResult: (...args: Parameters<typeof original.auditedWriteResult>) => {
     if (database.fault === "receipt" || database.fault === "postCommitWarnings") Object.assign(args[0] as object, { [database.fault]: "private-format-sentinel" });
+    if (database.fault === "business-serializer") {
+      let visits = 0;
+      const business = args[0] as { row?: Record<string, unknown> };
+      if (business.row) {
+        const name = business.row.name; let reads = 0;
+        business.row = Object.defineProperty({ ...business.row }, "name", { enumerable: true, get() {
+          if (++reads > 1) throw new Error("private-format-sentinel"); return name;
+        } });
+      }
+      Object.defineProperty(args[0], "toJSON", { value() {
+        database.traversals++;
+        if (++visits > 1) throw new Error("private-format-sentinel");
+        return { ...(args[0] as object) };
+      } });
+    }
     if (args[1]) {
       if (database.fault === "missing") args[1].audit = undefined;
       else if (database.fault === "invalid-date" || database.fault === "non-date") args[1].audit = { id: args[1].audit!.id, createdAt: database.fault === "invalid-date" ? new Date(NaN) : "private-format-sentinel" as unknown as Date };
@@ -42,7 +57,7 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
   let ids: FixtureIds;
   beforeEach(async () => {
     const db = database.client = getDb().client;
-    database.cache.mockReset(); database.fault = ""; database.attempts = 0;
+    database.cache.mockReset(); database.fault = ""; database.attempts = 0; database.traversals = 0;
     vi.spyOn(console, "error").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {});
     await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS receipt_reject_audit ON "AuditLog"');
     await db.auditLog.deleteMany(); await db.sessionSpeaker.deleteMany(); await db.session.deleteMany(); await db.track.deleteMany(); await db.event.deleteMany(); await db.room.deleteMany(); await db.venue.deleteMany();
@@ -60,6 +75,34 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
     const db = getDb().client;
     return { tracks: await db.track.findMany({ orderBy: { id: "asc" } }), speakers: await db.sessionSpeaker.findMany({ orderBy: { id: "asc" } }), venues: await db.venue.findMany({ orderBy: { id: "asc" } }), rooms: await db.room.findMany({ orderBy: { id: "asc" } }), audits: await db.auditLog.findMany({ orderBy: { id: "asc" } }) };
   }
+  it.each(SEVEN_WRITERS)("%s validates stateful business once before its PostgreSQL commit", async name => {
+    database.fault = "business-serializer";
+    const f = sevenWriterFixtures(ids).find(f => f.tool === name)!;
+    const value = decode(await invoke(name, f.args));
+    const stored = await snapshot();
+    expect(database.traversals).toBe(1); expect(stored.audits).toHaveLength(1);
+    expect(value.receipt.auditId).toBe(stored.audits[0].id); expect(value).not.toHaveProperty("postCommitWarnings");
+    if ((UNAUDITED_NOOPS as readonly string[]).includes(name)) {
+      const invalidations = database.cache.mock.calls.length;
+      const repeat = decode(await invoke(name, f.args));
+      expect(repeat).not.toHaveProperty("receipt"); expect(repeat).not.toHaveProperty("postCommitWarnings");
+      expect(await snapshot()).toEqual(stored); expect(database.cache).toHaveBeenCalledTimes(invalidations);
+    }
+  });
+  it("stores and audits create defaults once without null-to-null venue or room changes", async () => {
+    const venue = decode(await invoke("create_venue", { name: "New", address: "Street", city: "City", state: "State", zip: "12345", website: null, confirm: true }));
+    const room = decode(await invoke("create_room", { venueId: venue.id, name: "New", roomType: "BREAKOUT", floor: null, notes: null, confirm: true }));
+    const stored = await snapshot(); expect(stored.audits).toHaveLength(2);
+    expect(stored.venues.find(row => row.id === venue.id)?.country).toBe("USA");
+    expect(stored.rooms.find(row => row.id === room.id)).toMatchObject({ floor: null, notes: null, accessibleEntrance: true });
+    const venueDiff = stored.audits.find(row => row.id === venue.receipt.auditId)!.diff;
+    const roomDiff = stored.audits.find(row => row.id === room.receipt.auditId)!.diff;
+    expect(venueDiff).toMatchObject({ country: { before: null, after: "USA" } }); expect(venueDiff).not.toHaveProperty("website");
+    expect(roomDiff).toMatchObject({ accessibleEntrance: { before: null, after: true } });
+    expect(roomDiff).not.toHaveProperty("floor"); expect(roomDiff).not.toHaveProperty("notes");
+    expect(venue.receipt.changed[0].fields).toContain("country");
+    expect(room.receipt.changed[0].fields).not.toContain("floor"); expect(room.receipt.changed[0].fields).not.toContain("notes");
+  });
   it.each(SEVEN_WRITERS)("%s reads exact persisted audit, authenticated actor, target, timestamp and columns", async name => {
     const f = sevenWriterFixtures(ids).find(f => f.tool === name)!;
     const value = decode(await invoke(name, f.args));

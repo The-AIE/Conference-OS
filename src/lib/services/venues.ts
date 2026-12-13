@@ -63,7 +63,7 @@ function changes(before: object | null, after: object, fields: object) {
     if (key === 'id' || (key === 'venueId' && before !== null) || next[key] === undefined) continue;
     const a = before ? previous[key] : null; const b = next[key];
     const bounded = boundedVenueJson(a) && boundedVenueJson(b);
-    if (before && (a === b || (bounded && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)))))) continue;
+    if (a === b || (bounded && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b))))) continue;
     diff[key] = ['emergencyContact', 'wifiNetwork', 'wifiPassword'].includes(key) || !bounded
       ? { changed: true } : { before: a, after: b };
   }
@@ -85,7 +85,7 @@ async function finish<T extends { id: string }>(client: Prisma.TransactionClient
 function createVenueRow(input: z.infer<typeof organizerVenueCreate>, ctx: WriteContext) {
   return transaction(ctx, async client => {
     const wouldBe = { ...venueDefaults, ...input };
-    return finish<VenueRow>(client, ctx, null, wouldBe, input,
+    return finish<VenueRow>(client, ctx, null, wouldBe, wouldBe,
       () => client.venue.create({ data: input, select: { ...VENUE_SELECT, wifiPassword: ctx.wifi === true } }));
   });
 }
@@ -110,7 +110,7 @@ function createRoomRow(input: z.infer<typeof roomCreate>, ctx: WriteContext) {
     if (!await client.venue.findUnique({ where: { id: input.venueId }, select: { id: true } })) throw new Error('Venue not found.');
     validateMergedRoom(input);
     const wouldBe = { ...roomDefaults, ...input };
-    return finish(client, ctx, null, wouldBe, input,
+    return finish(client, ctx, null, wouldBe, wouldBe,
       () => client.room.create({ data: roomData(input), select: ROOM_SELECT }));
   });
 }

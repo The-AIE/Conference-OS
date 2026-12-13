@@ -142,6 +142,9 @@ These are the complete post-commit warning codes; each appears at most once, and
 A missing receipt on other tools does not prove that no rows were saved.
 Unexpected `create_track` transaction failures return `Failed to create track` without database or provider details.
 
+Tool-handler failures use fixed public messages. Registered business errors include
+their canonical code and status in `error.data`; provider details are omitted.
+
 ## Setup (about five minutes)
 
 1. **Have a ConferenceOS instance** and its URL.
