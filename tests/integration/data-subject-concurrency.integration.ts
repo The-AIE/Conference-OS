@@ -372,10 +372,37 @@ async function finishClaim(address: string) {
     const final = await fresh.dataSubjectRequest.findMany({ where: { subjectEmail: { in: [subjectLedgerKey(first), subjectLedgerKey(second)] } } });
     assert.equal(final.length, 2); // Retired first claim plus one verified restart.
     assert.equal(final.filter(row => row.status === "FAILED").length, 1);
+    const retired = final.find(row => row.id === snapshot.id);
+    assert.equal(retired?.status, "FAILED");
+    assert.equal(retired?.notes, "ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.");
     const completed = final.filter(row => row.status === "COMPLETED");
     assert.equal(completed.length, 1);
+    assert.notEqual(completed[0].id, snapshot.id);
     assert.ok(final.every(row => row.activeErasureKey === null && row.resultUrl === null));
-    assert.equal((await fresh.registration.findUniqueOrThrow({ where: { id: registration.id } })).email, anonymizeEmail(first));
+    const erased = await fresh.registration.findUniqueOrThrow({ where: { id: registration.id } });
+    assert.deepEqual({
+      firstName: erased.firstName,
+      lastName: erased.lastName,
+      email: erased.email,
+      phone: erased.phone,
+      emailVerifyTokenHash: erased.emailVerifyTokenHash,
+      emailVerifyExpiresAt: erased.emailVerifyExpiresAt,
+      phoneVerifyCodeHash: erased.phoneVerifyCodeHash,
+      phoneVerifyExpiresAt: erased.phoneVerifyExpiresAt,
+      transferTokenHash: erased.transferTokenHash,
+      transferTokenExpiresAt: erased.transferTokenExpiresAt,
+    }, {
+      firstName: "Redacted",
+      lastName: "Redacted",
+      email: anonymizeEmail(first),
+      phone: null,
+      emailVerifyTokenHash: null,
+      emailVerifyExpiresAt: null,
+      phoneVerifyCodeHash: null,
+      phoneVerifyExpiresAt: null,
+      transferTokenHash: null,
+      transferTokenExpiresAt: null,
+    });
     assert.deepEqual(await fresh.registration.findUniqueOrThrow({ where: { id: other.id } }), other);
     assert.equal(await fresh.auditLog.count({ where: { entityId: completed[0].id, action: ERASURE_VERIFIED_ACTION } }), 1);
     assert.equal(await fresh.domainEvent.count({ where: { name: ERASURE_VERIFIED_ACTION, payload: { path: ["requestId"], equals: completed[0].id } } }), 1);
