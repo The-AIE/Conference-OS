@@ -158,7 +158,7 @@ it("a retry ending in a no-op cannot return an earlier attempt's audit outcome",
   const result = await createTrackRecord("event", { name: "New" }, { idempotent: true,
     audit: (tx, row) => tx.auditLog.create({ data: { actorType: "HUMAN", actorId: "actor", action: "CREATE_TRACK", entityType: "track", entityId: row.id } }),
   });
-  expect(result).toEqual({ business: { row: { id: "concurrent-track", eventId: "event", name: "New" }, slug: "event", created: false } });
+  expect(result).toEqual({ mutated: false, business: { row: { id: "concurrent-track", eventId: "event", name: "New" }, slug: "event", created: false } });
   expect(state.audits).toEqual([]); expect(state.auditAttempts).toBe(1); expect(state.attempts).toBe(2);
   expect(state.tracks.map(row => row.id)).toEqual(["track", "concurrent-track"]);
 });

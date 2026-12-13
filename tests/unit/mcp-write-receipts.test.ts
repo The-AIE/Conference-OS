@@ -8,7 +8,14 @@ import { Prisma } from "@prisma/client";
 import { PRIVATE_TEXT, PRIVATE_VALUES, SEVEN_WRITERS, UNAUDITED_NOOPS, sevenWriterFixtures } from "../helpers/mcp-seven-writer-fixtures";
 
 type Row = Record<string, unknown>;
-const state = vi.hoisted(() => ({ rows: {} as Record<string, Row[]>, active: false, fail: "", auditAttempts: 0, commits: 0, cache: vi.fn() }));
+const state = vi.hoisted(() => ({ rows: {} as Record<string, Row[]>, active: false, fail: "", auditAttempts: 0, commits: 0, attempts: 0, fault: "", cache: vi.fn() }));
+vi.mock("@/lib/services/audited-write", async importOriginal => {
+  const original = await importOriginal<typeof import("@/lib/services/audited-write")>();
+  return { ...original, auditedWriteResult: (...args: Parameters<typeof original.auditedWriteResult>) => {
+    if (state.fault === "receipt" || state.fault === "postCommitWarnings") Object.assign(args[0] as object, { [state.fault]: "private-format-sentinel" });
+    return original.auditedWriteResult(...args);
+  } };
+});
 vi.mock("next/cache", () => ({ revalidatePath: state.cache }));
 vi.mock("@/lib/db", () => {
   const storedData = (data: Row) => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === Prisma.DbNull ? null : value]));
@@ -24,18 +31,27 @@ vi.mock("@/lib/db", () => {
         if (model === "auditLog") { state.auditAttempts++; if (state.fail === "audit") throw new Error(PRIVATE_TEXT); }
         if (state.fail === "business" && model !== "auditLog") throw new Error("Business write failed");
         const row = { ...storedData(data), id: `stored-${model}-${rows[model].length}`, ...(model === "auditLog" ? { createdAt: new Date("2026-12-01") } : {}) };
-        rows[model].push(row); return row;
+        rows[model].push(row);
+        if (model === "auditLog") {
+          if (state.fault === "missing") return undefined;
+          if (state.fault === "invalid-date") return { ...row, createdAt: new Date(NaN) };
+          if (state.fault === "non-date") return { ...row, createdAt: "private-format-sentinel" };
+        }
+        return row;
       },
       update: async ({ where, data }: { where: Row; data: Row }) => { check(); if (state.fail === "business") throw new Error("Business write failed"); return Object.assign(find(where)!, storedData(data)); },
       delete: async ({ where }: { where: Row }) => { check(); if (state.fail === "business") throw new Error("Business write failed"); const row = find(where); rows[model] = rows[model].filter(r => r !== row); return row; },
     }];
   }));
   return { prisma: new Proxy({}, { get: (_target, key) => key === "$transaction" ? async (work: (tx: unknown) => Promise<unknown>) => {
-    const pending = structuredClone(state.rows); state.active = true;
+    state.attempts++; const pending = structuredClone(state.rows); state.active = true;
     try {
       const result = await work({ ...client(pending), $queryRaw: async () => [] });
       if (state.fail === "commit") throw new Error("Commit failed");
-      state.rows = pending; state.commits++; return result;
+      state.rows = pending; state.commits++;
+      if (state.fault === "serializer") (result as { outcome: { audit: { createdAt: Date } } }).outcome.audit.createdAt.toISOString = () => { throw new Error("private-format-sentinel"); };
+      if (state.fault === "shaping") Object.defineProperty((result as { outcome: object }).outcome, "changed", { get() { throw new Error("private-format-sentinel"); } });
+      return result;
     } finally { state.active = false; }
   } : client(state.rows, true)[key as string] }) };
 });
@@ -50,7 +66,7 @@ const invoke = (name: string, args: object, role: "cos_admin" | "speaker_admin" 
 const decode = (response: Awaited<ReturnType<typeof invoke>>) => { expect(response.error).toBeUndefined(); return JSON.parse((response.result as { content: { text: string }[] }).content[0].text); };
 beforeEach(() => {
   state.rows = { event: [{ id: ids.event, slug: "fixture" }], track: [], session: [{ id: ids.createSession, eventId: ids.event, speakerName: "Primary", speakerClerkUserId: "private-account" }, { id: ids.unlinkSession, eventId: ids.event }], sessionSpeaker: [{ id: ids.speaker, sessionId: ids.unlinkSession, name: "Existing", displayOrder: 0 }], venue: [{ id: ids.venue, name: "Venue" }], room: [{ id: ids.room, venueId: ids.venue, name: "Room", capacity: null, softCapacity: null }], auditLog: [] };
-  state.fail = ""; state.active = false; state.auditAttempts = 0; state.commits = 0; state.cache.mockReset();
+  state.fault = ""; state.attempts = 0; state.fail = ""; state.active = false; state.auditAttempts = 0; state.commits = 0; state.cache.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
@@ -111,7 +127,7 @@ it("keeps create-track business fields and one committed receipt when cache inva
 });
 
 it("pins the complete published receipt guidance", () => {
-  expect(readFileSync("docs/user/using-agents.md", "utf8")).toContain('## Write receipts\nThe seven tools `create_track`, `create_speaker`, `unlink_speaker_from_session`,\n`create_venue`, `update_venue`, `create_room`, and `update_room` return a `receipt`\nafter their business mutation and audit transaction commit. It contains the stored\naudit ID, tool name, audit timestamp, and changed business-row IDs and allowlisted\ncolumn names, never field values. Previews, refusals, failures, and unchanged or\nalready-existing results have no receipt. Other tools do not yet provide this receipt.\nA track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` committed,\nbut cache invalidation failed; do not repeat the mutation just to clear the warning.\nA track creation with `postCommitWarnings: ["RECEIPT_UNAVAILABLE"]` also committed,\nbut its receipt could not be captured; do not repeat the mutation for a receipt.\nThese are the complete post-commit warning codes; each appears at most once, and both may appear together.\nA missing receipt on other tools does not prove that no rows were saved.\nUnexpected `create_track` transaction failures return `Failed to create track` without database or provider details.\n');
+  expect(readFileSync("docs/user/using-agents.md", "utf8")).toContain('## Write receipts\nThe seven tools `create_track`, `create_speaker`, `unlink_speaker_from_session`,\n`create_venue`, `update_venue`, `create_room`, and `update_room` return a `receipt`\nafter their business mutation and audit transaction commit. It contains the stored\naudit ID, tool name, audit timestamp, and changed business-row IDs and allowlisted\ncolumn names, never field values. Previews, refusals, failures, and unchanged or\nalready-existing results have no receipt. Other tools do not yet provide this receipt.\nA track creation with `postCommitWarnings: ["CACHE_INVALIDATION_FAILED"]` committed,\nbut cache invalidation failed; do not repeat the mutation just to clear the warning.\nAny of these seven writers with `postCommitWarnings: ["RECEIPT_UNAVAILABLE"]` committed,\nbut its receipt could not be captured or formatted; do not repeat the mutation for a receipt.\nThese are the complete post-commit warning codes; each appears at most once, and both may appear together.\nA missing receipt on other tools does not prove that no rows were saved.\nUnexpected `create_track` transaction failures return `Failed to create track` without database or provider details.\n');
 });
 
 it.each(fixtures)("$tool invalid input has no business mutation or receipt", async f => {
@@ -157,11 +173,55 @@ it("shared track and speaker services return JSON business data and neutral row 
   expect(track).not.toHaveProperty("receipt"); expect(speaker).not.toHaveProperty("receipt");
   for (const [result, outcome, changed] of [[trackResult, trackOutcome, trackChanges], [speakerResult, speakerOutcome, speakerChanges]] as const) {
     expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
-    expect(JSON.parse(JSON.stringify(result))).toEqual({ business: result.business, outcome: JSON.parse(JSON.stringify(outcome)) });
+    expect(JSON.parse(JSON.stringify(result))).toEqual({ mutated: true, business: result.business, outcome: JSON.parse(JSON.stringify(outcome)) });
     const stored = state.rows.auditLog.find(row => row.id === outcome?.audit.id)!;
     expect(stored).toBeDefined();
     expect(outcome).toEqual({ audit: { id: stored.id, createdAt: stored.createdAt }, changed });
     expect(JSON.parse(JSON.stringify(outcome))).toEqual({ audit: { id: stored.id, createdAt: (stored.createdAt as Date).toISOString() }, changed });
   }
   expect(state.rows.auditLog).toHaveLength(2);
+});
+
+it.each(fixtures)("$tool rejects reserved result keys before committing any business or audit row", async f => {
+  const before = structuredClone(state.rows);
+  for (const key of ["receipt", "postCommitWarnings"]) {
+    state.fault = key;
+    const response = await invoke(f.tool, f.args);
+    expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
+    expect(state.rows).toEqual(before); expect(state.commits).toBe(0);
+    expect(JSON.stringify(response)).not.toContain("private-format-sentinel");
+  }
+  expect(state.attempts).toBe(2); expect(state.cache).not.toHaveBeenCalled();
+});
+it.each(fixtures)("$tool preserves committed success for missing, malformed and unformattable audit outcomes", async f => {
+  for (const fault of ["missing", "invalid-date", "non-date", "shaping", "serializer"]) {
+    const before = structuredClone(state.rows);
+    state.fault = fault;
+    const value = decode(await invoke(f.tool, f.args));
+    expect(value.postCommitWarnings).toEqual(["RECEIPT_UNAVAILABLE"]); expect(value).not.toHaveProperty("receipt");
+    expect(state.rows).not.toEqual(before); expect(state.rows.auditLog).toHaveLength(1);
+    expect(state.rows.auditLog[0]).toMatchObject({ action: f.action, entityId: value.id ?? ids.speaker });
+    expect(state.attempts).toBe(1); expect(state.commits).toBe(1); expect(state.auditAttempts).toBe(1);
+    if (f.tool === "unlink_speaker_from_session") expect(state.rows.sessionSpeaker.some(row => row.id === ids.speaker)).toBe(false);
+    else expect(state.rows[f.entity === "session_speaker" ? "sessionSpeaker" : f.entity].find(row => row.id === value.id)).toBeDefined();
+    expect(JSON.stringify([value, vi.mocked(console.error).mock.calls, vi.mocked(console.warn).mock.calls])).not.toContain("private-format-sentinel");
+    state.rows = before; state.attempts = 0; state.commits = 0; state.auditAttempts = 0;
+  }
+});
+it.each(UNAUDITED_NOOPS)("%s repeat after receipt and cache failures remains a warning-free no-op", async name => {
+  state.fault = "non-date"; state.cache.mockImplementation(() => { throw new Error("private-format-sentinel"); });
+  const f = fixtures.find(f => f.tool === name)!;
+  const first = decode(await invoke(name, f.args));
+  expect(first.postCommitWarnings).toEqual(name === "create_track" ? ["CACHE_INVALIDATION_FAILED", "RECEIPT_UNAVAILABLE"] : ["RECEIPT_UNAVAILABLE"]);
+  const before = structuredClone(state.rows); const invalidations = state.cache.mock.calls.length;
+  const repeated = decode(await invoke(name, f.args));
+  expect(repeated).not.toHaveProperty("receipt"); expect(repeated).not.toHaveProperty("postCommitWarnings");
+  expect(state.rows).toEqual(before); expect(state.auditAttempts).toBe(1); expect(state.cache).toHaveBeenCalledTimes(invalidations);
+});
+
+it.each(fixtures)("$tool preview never warns about missing audit outcomes", async f => {
+  state.fault = "missing"; const before = structuredClone(state.rows);
+  const preview = decode(await invoke(f.tool, { ...f.args, confirm: false, dryRun: true }));
+  expect(preview).not.toHaveProperty("receipt"); expect(preview).not.toHaveProperty("postCommitWarnings");
+  expect(state.rows).toEqual(before); expect(state.auditAttempts).toBe(0);
 });

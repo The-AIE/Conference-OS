@@ -12,7 +12,7 @@ import {
   type SpeakerSource,
 } from "../session-speaker-service";
 import { auditLogCreateData, makeDef, type ToolDescriptor } from "./_shared";
-import { receiptChanges, committedWrite } from "./receipt";
+import { presentAuditedWrite } from "./receipt";
 import { safeAuditWrite } from "../services/audited-write";
 
 /**
@@ -81,7 +81,7 @@ export async function createSpeakerTool(
         linkedinUrl: params.linkedinUrl,
         bio: params.bio,
       };
-  const { business, outcome } = await createSessionSpeaker({
+  const result = await createSessionSpeaker({
     eventId: evId,
     sessionId,
     source,
@@ -89,7 +89,7 @@ export async function createSpeakerTool(
     audit: auditWriter(ctx, "MCP_CREATE_SESSION_SPEAKER"),
   });
   // The requested speaker owns the sole audit, even when the primary lineup row was created first.
-  return outcome ? committedWrite(business, outcome.audit, receiptChanges(outcome.changed, SPEAKER_COLUMNS)) : business;
+  return presentAuditedWrite(result, SPEAKER_COLUMNS);
 }
 
 export async function unlinkSpeakerFromSessionTool(
@@ -100,13 +100,13 @@ export async function unlinkSpeakerFromSessionTool(
   const evId = scopedEventId(eventId);
   const sessionSpeakerId = requiredId(params, "sessionSpeakerId");
   const dryRun = dryRunFlag(params);
-  const { business, outcome } = await deleteSessionSpeaker({
+  const result = await deleteSessionSpeaker({
     eventId: evId,
     sessionSpeakerId,
     dryRun,
     audit: auditWriter(ctx, "MCP_DELETE_SESSION_SPEAKER"),
   });
-  return outcome ? committedWrite(business, outcome.audit, receiptChanges(outcome.changed, SPEAKER_COLUMNS)) : business;
+  return presentAuditedWrite(result, SPEAKER_COLUMNS);
 }
 
 const EVENT_ID = {

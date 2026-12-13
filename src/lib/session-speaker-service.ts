@@ -313,7 +313,7 @@ export async function createSessionSpeaker(input: {
         created: true,
         primaryCreated: primaryRow !== null,
         ...created,
-      }, audit, changed);
+      }, { audit, changed });
     });
   } catch (error) {
     wrapInternal(error);
@@ -387,7 +387,7 @@ export async function deleteSessionSpeaker(input: {
       await tx.sessionSpeaker.delete({ where: { id: row.id } });
       const changed = [{ entityType: "session_speaker", entityId: row.id, data: null }];
       const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row }, changed);
-      return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, audit, changed);
+      return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, { audit, changed });
     });
   } catch (error) {
     wrapInternal(error);

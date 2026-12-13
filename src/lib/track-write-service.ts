@@ -54,7 +54,7 @@ export async function createTrackRecord(eventId: string, input: TrackChanges & {
     const row = await tx.track.create({ data: { ...data, eventId, seedBatch: null } });
     const changed = [{ entityType: "track", entityId: row.id, data: { ...data, eventId, seedBatch: null } }];
     const audit = await options.audit?.(tx, row, data, {}, changed);
-    return auditedWriteResult({ row, slug: event.slug, created: true }, audit, changed);
+    return auditedWriteResult({ row, slug: event.slug, created: true }, { audit, changed });
   });
 }
 

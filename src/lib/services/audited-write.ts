@@ -11,9 +11,21 @@ export type PersistedAudit = { id: string; createdAt: Date };
 export type AuditedChange = { audit: PersistedAudit; changed: ChangedRow[] };
 
 /** Return this transaction-local value through the transaction promise, never through a capture callback. */
-export type AuditedWriteResult<T> = { business: T; outcome?: AuditedChange };
-export function auditedWriteResult<T>(business: T, audit?: PersistedAudit | void, changed: ChangedRow[] = []): AuditedWriteResult<T> {
-  return { business, ...(audit ? { outcome: { audit: { id: audit.id, createdAt: audit.createdAt }, changed } } : {}) };
+export type AuditedWriteResult<T> = { business: T; mutated: boolean; outcome?: AuditedChange };
+
+/** Validate before the transaction resolves; malformed business responses must roll back. */
+export function validateWriteBusiness(business: unknown): void {
+  if (business !== null && typeof business === "object" &&
+      [Object.prototype, null].includes(Object.getPrototypeOf(business)) &&
+      (Object.hasOwn(business, "receipt") || Object.hasOwn(business, "postCommitWarnings"))) {
+    throw new Error("Reserved MCP write metadata key");
+  }
+  try { JSON.stringify(business); } catch { throw new Error("Invalid write business result"); }
+}
+export function auditedWriteResult<T>(business: T, mutation?: { audit: PersistedAudit | void; changed: ChangedRow[] }): AuditedWriteResult<T> {
+  validateWriteBusiness(business);
+  const audit = mutation?.audit;
+  return { business, mutated: mutation !== undefined, ...(audit ? { outcome: { audit: { id: audit.id, createdAt: audit.createdAt }, changed: mutation!.changed } } : {}) };
 }
 /** Strip raw error text and causes before any caller can serialize or log an audit failure. */
 export async function safeAuditWrite<T>(write: () => Promise<T>): Promise<T> {

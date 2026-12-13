@@ -7,14 +7,32 @@ import type { PrismaClient } from "@prisma/client";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import { PRIVATE_VALUES, SEVEN_WRITERS, UNAUDITED_NOOPS, sevenWriterFixtures, type FixtureIds } from "../helpers/mcp-seven-writer-fixtures";
 
-const database = vi.hoisted(() => ({ client: null as PrismaClient | null, cache: vi.fn() }));
+const database = vi.hoisted(() => ({ client: null as PrismaClient | null, cache: vi.fn(), fault: "", attempts: 0 }));
 vi.mock("@/lib/db", () => ({ prisma: new Proxy({}, {
   get: (_target, key) => {
     if (!database.client) throw new Error("Disposable test database not started");
     const value = Reflect.get(database.client, key);
+    if (key === "$transaction") return async (...args: unknown[]) => {
+      database.attempts++;
+      const result = await Reflect.apply(value, database.client, args) as import("@/lib/services/audited-write").AuditedWriteResult<unknown>;
+      if (database.fault === "shaping") Object.defineProperty(result.outcome!, "changed", { get() { throw new Error("private-format-sentinel"); } });
+      if (database.fault === "serializer") result.outcome!.audit.createdAt.toISOString = () => { throw new Error("private-format-sentinel"); };
+      return result;
+    };
     return typeof value === "function" ? value.bind(database.client) : value;
   },
 }) }));
+vi.mock("@/lib/services/audited-write", async importOriginal => {
+  const original = await importOriginal<typeof import("@/lib/services/audited-write")>();
+  return { ...original, auditedWriteResult: (...args: Parameters<typeof original.auditedWriteResult>) => {
+    if (database.fault === "receipt" || database.fault === "postCommitWarnings") Object.assign(args[0] as object, { [database.fault]: "private-format-sentinel" });
+    if (args[1]) {
+      if (database.fault === "missing") args[1].audit = undefined;
+      else if (database.fault === "invalid-date" || database.fault === "non-date") args[1].audit = { id: args[1].audit!.id, createdAt: database.fault === "invalid-date" ? new Date(NaN) : "private-format-sentinel" as unknown as Date };
+    }
+    return original.auditedWriteResult(...args);
+  } };
+});
 vi.mock("next/cache", () => ({ revalidatePath: database.cache }));
 import { handleMcpRequest } from "@/lib/mcp-server";
 const invoke = (name: string, args: object, role: "cos_admin" | null = "cos_admin") => handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { keyId: "receipt-fixture-actor", principalType: "API_KEY", eventId: null, scopes: ["mcp"], role });
@@ -24,7 +42,7 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
   let ids: FixtureIds;
   beforeEach(async () => {
     const db = database.client = getDb().client;
-    database.cache.mockReset();
+    database.cache.mockReset(); database.fault = ""; database.attempts = 0;
     vi.spyOn(console, "error").mockImplementation(() => {}); vi.spyOn(console, "warn").mockImplementation(() => {});
     await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS receipt_reject_audit ON "AuditLog"');
     await db.auditLog.deleteMany(); await db.sessionSpeaker.deleteMany(); await db.session.deleteMany(); await db.track.deleteMany(); await db.event.deleteMany(); await db.room.deleteMany(); await db.venue.deleteMany();
@@ -110,6 +128,32 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
     expect(decode(await invoke(name, f.args))).not.toHaveProperty("receipt");
     expect(await snapshot()).toEqual(before);
   });
+  it.each(SEVEN_WRITERS.flatMap(name => ["receipt", "postCommitWarnings"].map(fault => [name, fault] as const)))("%s rolls back PostgreSQL on reserved %s business keys", async (name, fault) => {
+    const before = await snapshot(); database.fault = fault;
+    const f = sevenWriterFixtures(ids).find(f => f.tool === name)!;
+    const response = await invoke(name, f.args);
+    expect(response.error).toBeDefined(); expect(response.result).toBeUndefined();
+    expect(await snapshot()).toEqual(before); expect(database.attempts).toBe(1); expect(database.cache).not.toHaveBeenCalled();
+    expect(JSON.stringify(response)).not.toContain("private-format-sentinel");
+  });
+  it.each(SEVEN_WRITERS.flatMap(name => ["missing", "invalid-date", "non-date", "shaping", "serializer"].map(fault => [name, fault] as const)))("%s preserves durable PostgreSQL success on %s receipt failure", async (name, fault) => {
+    database.fault = fault;
+    const f = sevenWriterFixtures(ids).find(f => f.tool === name)!;
+    const before = await snapshot(); const value = decode(await invoke(name, f.args));
+    expect(value.postCommitWarnings).toEqual(["RECEIPT_UNAVAILABLE"]); expect(value).not.toHaveProperty("receipt");
+    const stored = await snapshot(); expect(stored).not.toEqual(before); expect(stored.audits).toHaveLength(1);
+    expect(stored.audits[0]).toMatchObject({ action: f.action, entityId: value.id ?? ids.speaker });
+    if (name === "unlink_speaker_from_session") expect(stored.speakers.some(row => row.id === ids.speaker)).toBe(false);
+    else expect([...stored.tracks, ...stored.speakers, ...stored.venues, ...stored.rooms].find(row => row.id === value.id)).toBeDefined();
+    expect(database.attempts).toBe(1);
+    expect(JSON.stringify([value, vi.mocked(console.error).mock.calls, vi.mocked(console.warn).mock.calls])).not.toContain("private-format-sentinel");
+    if ((UNAUDITED_NOOPS as readonly string[]).includes(name)) {
+      database.fault = "missing"; const invalidations = database.cache.mock.calls.length;
+      const repeat = decode(await invoke(name, f.args));
+      expect(repeat).not.toHaveProperty("receipt"); expect(repeat).not.toHaveProperty("postCommitWarnings");
+      expect(await snapshot()).toEqual(stored); expect(database.cache).toHaveBeenCalledTimes(invalidations);
+    }
+  });
   it("keeps the actual committed track and audit after cache failure", async () => {
     database.cache.mockImplementation(() => { throw new Error("private-cache-sentinel"); });
     const f = sevenWriterFixtures(ids)[0]; const value = decode(await invoke(f.tool, f.args));
@@ -118,6 +162,10 @@ describeWithPostgres("Seven published MCP writers resolve to PostgreSQL audits (
     expect((await getDb().client.track.findUniqueOrThrow({ where: { id: value.id } })).name).toBe("New track");
     expect((await getDb().client.auditLog.findUniqueOrThrow({ where: { id: value.receipt.auditId } })).entityId).toBe(value.id);
     expect(database.cache).toHaveBeenCalledTimes(1);
+    const beforeRepeat = await snapshot();
+    const repeat = decode(await invoke(f.tool, f.args));
+    expect(repeat).not.toHaveProperty("receipt"); expect(repeat).not.toHaveProperty("postCommitWarnings");
+    expect(await snapshot()).toEqual(beforeRepeat); expect(database.cache).toHaveBeenCalledTimes(1);
     expect(JSON.stringify([value, vi.mocked(console.error).mock.calls, vi.mocked(console.warn).mock.calls])).not.toContain("private-cache-sentinel");
   });
 }, { runChild: createSetsidPostgresRunner() });

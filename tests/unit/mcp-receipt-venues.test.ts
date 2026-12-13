@@ -104,7 +104,7 @@ it.each([
 it("returns the committed venue audit alongside business data without callbacks or transport carriers", async () => {
   const result = await writeVenueEntity("venue", false, { id: "venue", name: "Changed" }, false,
     (id, diff) => ({ actorType: "HUMAN", actorId: "actor", action: "UPDATE_VENUE", entityType: "venue", entityId: id, diff: diff as Prisma.InputJsonObject }));
-  expect(result).toEqual({ business: { id: "venue", name: "Changed" }, outcome: {
+  expect(result).toEqual({ mutated: true, business: { id: "venue", name: "Changed" }, outcome: {
     audit: { id: "stored-auditLog-0", createdAt: new Date("2026-12-01") },
     changed: [{ entityType: "venue", entityId: "venue", data: { name: { before: "Venue", after: "Changed" } } }],
   } });

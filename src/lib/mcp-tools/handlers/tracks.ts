@@ -6,7 +6,7 @@ import { prisma } from "../../db";
 import { TRACK_ICON_TOKENS } from "../../../components/homepage/track-icon-tokens";
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
 import { auditLogCreateData, makeDef, reqStr, type ToolDescriptor } from "../_shared";
-import { receiptChanges, committedWrite, committedWithoutReceipt, type PostCommitWarning } from "../receipt";
+import { presentAuditedWrite, type PostCommitWarning } from "../receipt";
 import { SERIALIZABLE_CONFLICT } from "../../prisma-retry";
 import { safeAuditWrite } from "../../services/audited-write";
 import { readTrackPresentation, readTrackName, readCreateTrack, CREATE_TRACK_COLUMNS, TRACK_MARKETING_DESCRIPTION_MAX } from "../../track-management";
@@ -126,7 +126,7 @@ export async function createTrack(
     const { id, name, description, icon, orderIndex, listed, marketingDescription } = existing;
     return { id, name, description, icon, orderIndex, listed, marketingDescription, created: false };
   }
-  const { business: result, outcome } = await createTrackRecord(eventId, data, {
+  const write = await createTrackRecord(eventId, data, {
     idempotent: true,
     audit: (tx, row) => safeAuditWrite(() => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) })),
   }).catch((error: unknown) => {
@@ -136,16 +136,12 @@ export async function createTrack(
       ? error.message : "Failed to create track";
     throw new Error(message);
   });
+  const result = write.business;
   const warnings: PostCommitWarning[] = [];
   if (result.created && !await revalidateTrackPages(result.slug)) warnings.push("CACHE_INVALIDATION_FAILED");
   const { id, name, description, icon, orderIndex, listed, marketingDescription } = result.row;
   const business = { id, name, description, icon, orderIndex, listed, marketingDescription, created: result.created };
-  if (!result.created) return business;
-  if (!outcome) {
-    // Never turn a committed write into a retryable error if the capture contract is violated.
-    return committedWithoutReceipt(business, warnings);
-  }
-  return committedWrite(business, outcome.audit, receiptChanges(outcome.changed, CREATE_TRACK_COLUMNS), warnings);
+  return presentAuditedWrite({ ...write, business }, CREATE_TRACK_COLUMNS, warnings);
 }
 
 export const MCP_TRACK_WRITE_TOOLS: ToolDescriptor[] = [

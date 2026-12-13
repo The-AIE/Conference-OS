@@ -80,7 +80,7 @@ async function finish<T extends { id: string }>(client: Prisma.TransactionClient
   const saved = await save();
   const writeAudit = () => client.auditLog.create({ data: auditLogCreateData(saved.id, diff) });
   const primary = await safeAuditWrite(writeAudit);
-  return auditedWriteResult(withoutPassword(saved), primary, [{ entityType: entity, entityId: saved.id, data: diff }]);
+  return auditedWriteResult(withoutPassword(saved), { audit: primary, changed: [{ entityType: entity, entityId: saved.id, data: diff }] });
 }
 function createVenueRow(input: z.infer<typeof organizerVenueCreate>, ctx: WriteContext) {
   return transaction(ctx, async client => {

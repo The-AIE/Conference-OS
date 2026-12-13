@@ -79,3 +79,25 @@ it("serializes missing receipts through the typed warning vocabulary and dedupli
   // @ts-expect-error Undeclared warning codes must not reach a carrier.
   committedWithoutReceipt({}, ["RECEIPT_UNAVAILBLE"]);
 });
+
+it.each([new Date(NaN), "private-format-sentinel", null])("preserves business success for unusable audit dates %j", createdAt => {
+  const invalidAudit = { ...audit, createdAt } as typeof audit;
+  expect(serializeWriteResult(committedWrite({ id: "saved" }, invalidAudit, [], ["RECEIPT_UNAVAILABLE"]), "fixture"))
+    .toEqual({ id: "saved", postCommitWarnings: ["RECEIPT_UNAVAILABLE"] });
+});
+it("preserves business success when a post-commit date serializer throws", () => {
+  const createdAt = new Date(); createdAt.toISOString = () => { throw new Error("private-format-sentinel"); };
+  expect(serializeWriteResult(committedWrite({ id: "saved" }, { ...audit, createdAt }, []), "fixture"))
+    .toEqual({ id: "saved", postCommitWarnings: ["RECEIPT_UNAVAILABLE"] });
+});
+it("orders exact code-unit tuples without locale, reversed fields or delimiter collisions", () => {
+  const tuples = [["A", "z"], ["a", ""], ["a", "\0b"], ["a", "!"], ["a", "A"], ["a", "a"], ["a", "aa"], ["a", "é"], ["a\0", "b"], ["aa", ""], ["é", "a"]];
+  const changed = tuples.map(([entityType, entityId]) => ({ entityType, entityId, fields: ["Z", "a", "é"] }));
+  const input = [...changed].reverse().map(row => ({ ...row, fields: ["é", "a", "Z", "a"] }));
+  input.push({ ...input[0], fields: ["Z"] });
+  expect(serializeWriteResult(committedWrite({}, audit, input), "fixture")).toEqual({ receipt: { ...receipt, changed } });
+  // These plausible mutations must produce a different observable result.
+  expect([...changed].sort((a, b) => a.entityType.localeCompare(b.entityType) || a.entityId.localeCompare(b.entityId))).not.toEqual(changed);
+  expect([...changed].sort((a, b) => a.entityId < b.entityId ? -1 : a.entityId > b.entityId ? 1 : 0)).not.toEqual(changed);
+  expect(new Set(changed.map(row => row.entityType + "\0" + row.entityId)).size).toBeLessThan(changed.length);
+});
