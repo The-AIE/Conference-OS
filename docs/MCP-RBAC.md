@@ -442,16 +442,23 @@ organizer page file—`page.js`, `page.jsx`, `page.ts`, or `page.tsx` under the
 repository's default Next.js `pageExtensions`—including a change introduced by
 merging current `main`, must update the final manifest in the same PR. Private
 folders are not routes; route groups and parallel slots do not add URL segments.
-Each route must name a registered, non-denylisted MCP tool, a permanent
-exemption, or an open-issue gap. A PR that removes, renames, or deny-lists a
-referenced tool must update the manifest too. `BY_NAME` in
+Intercepting folders use their Next.js URL target: `(.)` stays at the current
+route level, `(..)` and `(..)(..)` move up one or two route segments, and
+`(...)` starts at the organizer root. Each route must name registered,
+non-denylisted MCP tools with a concrete reviewable justification, a permanent
+exemption, or an open-issue gap. The justification states why the named tools
+cover the route's actual operations; mere registry membership is insufficient.
+A PR that removes, renames, or deny-lists a referenced tool must update the
+manifest too. `BY_NAME` in
 `src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
 `MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
 Gap numbers must also appear in the reviewed open-gap inventory,
 `REVIEWED_OPEN_GAP_ISSUES` in `tests/unit/mcp-coverage.ts`; that checked-in
-inventory keeps ordinary local gates offline and must only contain issues
-confirmed open during review. When a top-level organizer area is legitimately
-renamed or removed, contributors must update both `docs/mcp-coverage.json` and
+inventory records the issue URL, title, `OPEN` state, and verification date so
+ordinary local gates remain offline while the review evidence stays auditable.
+Closed, malformed, unlisted, and unused inventory entries fail the guard. When
+a top-level organizer area is legitimately renamed or removed, contributors
+must update both `docs/mcp-coverage.json` and
 the `REQUIRED_TOP_LEVEL_AREAS` invariant in `tests/unit/mcp-coverage.ts`.
 
 ## Organizer skills library

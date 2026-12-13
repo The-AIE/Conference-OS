@@ -1,1 +1,1 @@
-{"admin":{"tools":["crm_search_contacts"]}}
+{"admin":{"tools":["crm_search_contacts"],"justification":"This fixture proves the authoritative registry includes the event-scoped CRM contact search tool."}}

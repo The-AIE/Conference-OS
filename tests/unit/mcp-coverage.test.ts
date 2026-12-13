@@ -71,7 +71,7 @@ describe("MCP organizer-route coverage", () => {
     expect(coverage["admin/badges"]).toEqual({ gap: 736 });
     expect(coverage["admin/mcp-access"]).toEqual({
       exempt:
-        "OAuth credential revocation and connector session-lifetime administration must remain human-controlled.",
+        "Agents must not administer their own OAuth credentials or connector session lifetime; these controls remain human-only.",
     });
     expect(coverage["admin/navigation"]).toEqual({ gap: 186 });
     expect(coverage["events/[slug]/promotions"]).toEqual({ gap: 738 });
@@ -375,7 +375,11 @@ describe("MCP organizer-route coverage", () => {
       '{"admin":{"gap":736}}',
       ["admin"],
       BY_NAME,
-      { ...noRequiredAreas, reviewedOpenGapIssues } as never,
+      {
+        ...noRequiredAreas,
+        reviewedOpenGapIssues,
+        requireAllReviewedGapIssuesUsed: true,
+      } as never,
     );
 
     expect(errors).toContain("admin: gap issue #736 is not recorded OPEN in reviewed metadata");

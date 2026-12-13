@@ -18,8 +18,163 @@ export const REQUIRED_TOP_LEVEL_AREAS = [
   "venues",
 ] as const;
 
-export const REVIEWED_OPEN_GAP_ISSUES: ReadonlySet<number> = new Set([
-  139, 152, 155, 167, 168, 171, 175, 178, 182, 186, 208, 736,
+type ReviewedOpenGapIssue = {
+  state: "OPEN";
+  title: string;
+  url: string;
+  verifiedAt: string;
+};
+
+export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<
+  number,
+  ReviewedOpenGapIssue
+> = new Map([
+  [
+    139,
+    {
+      state: "OPEN",
+      title: "MCP: add a read-only list_admins tool",
+      url: "https://github.com/The-AIE/Conference-OS/issues/139",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    152,
+    {
+      state: "OPEN",
+      title: "MCP: read and manage ticket types and discount codes",
+      url: "https://github.com/The-AIE/Conference-OS/issues/152",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    155,
+    {
+      state: "OPEN",
+      title: "MCP: registrations, attendees, orders and check-in",
+      url: "https://github.com/The-AIE/Conference-OS/issues/155",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    167,
+    {
+      state: "OPEN",
+      title: "MCP: draft, preview and schedule broadcasts",
+      url: "https://github.com/The-AIE/Conference-OS/issues/167",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    168,
+    {
+      state: "OPEN",
+      title: "MCP: support desk tools beyond listing cases",
+      url: "https://github.com/The-AIE/Conference-OS/issues/168",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    171,
+    {
+      state: "OPEN",
+      title: "MCP: partner, media, vendor, volunteer and virtual-event tools",
+      url: "https://github.com/The-AIE/Conference-OS/issues/171",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    175,
+    {
+      state: "OPEN",
+      title:
+        "MCP: read-only reports, revenue, traffic, activity and CE-readiness",
+      url: "https://github.com/The-AIE/Conference-OS/issues/175",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    178,
+    {
+      state: "OPEN",
+      title: "MCP: reviews, testimonials, pull-quotes and feedback moderation",
+      url: "https://github.com/The-AIE/Conference-OS/issues/178",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    182,
+    {
+      state: "OPEN",
+      title: "MCP: projects, tasks and event-plan tools",
+      url: "https://github.com/The-AIE/Conference-OS/issues/182",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    186,
+    {
+      state: "OPEN",
+      title: "MCP: integration status and site/event navigation",
+      url: "https://github.com/The-AIE/Conference-OS/issues/186",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    208,
+    {
+      state: "OPEN",
+      title: "CRM MCP: bounded contact and organization writes",
+      url: "https://github.com/The-AIE/Conference-OS/issues/208",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    736,
+    {
+      state: "OPEN",
+      title: "MCP coverage gap: admin/badges catalog operations",
+      url: "https://github.com/The-AIE/Conference-OS/issues/736",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    738,
+    {
+      state: "OPEN",
+      title: "MCP coverage gap: paid promotions operations",
+      url: "https://github.com/The-AIE/Conference-OS/issues/738",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    739,
+    {
+      state: "OPEN",
+      title: "MCP coverage gap: organization homepage campaign phases",
+      url: "https://github.com/The-AIE/Conference-OS/issues/739",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    740,
+    {
+      state: "OPEN",
+      title:
+        "MCP coverage gap: session recap generate, edit, publish, and export",
+      url: "https://github.com/The-AIE/Conference-OS/issues/740",
+      verifiedAt: "2026-12-13",
+    },
+  ],
+  [
+    741,
+    {
+      state: "OPEN",
+      title: "MCP coverage gap: organization site-profile settings",
+      url: "https://github.com/The-AIE/Conference-OS/issues/741",
+      verifiedAt: "2026-12-13",
+    },
+  ],
 ]);
 
 const EXEMPTION_PLACEHOLDERS = new Set([
@@ -31,9 +186,18 @@ const EXEMPTION_PLACEHOLDERS = new Set([
   "future",
   "not yet",
   "not currently exposed",
+  "not applicable",
+  "to be determined",
+  "will add later",
+  "not exposed yet",
 ]);
 
-const ORGANIZER_PAGE_FILES = new Set(["page.js", "page.jsx", "page.ts", "page.tsx"]);
+const ORGANIZER_PAGE_FILES = new Set([
+  "page.js",
+  "page.jsx",
+  "page.ts",
+  "page.tsx",
+]);
 
 function isPlaceholderExemption(reason: string): boolean {
   const normalized = reason
@@ -50,7 +214,21 @@ function isPlaceholderExemption(reason: string): boolean {
   ].some((pattern) => pattern.test(normalized));
 }
 
-function urlSegments(segments: readonly string[], directoryName: string): string[] {
+function urlSegments(
+  segments: readonly string[],
+  directoryName: string,
+): string[] {
+  const intercept = ["(..)(..)", "(...)", "(..)", "(.)"].find(
+    (marker) =>
+      directoryName.startsWith(marker) && directoryName.length > marker.length,
+  );
+  if (intercept) {
+    const target = directoryName.slice(intercept.length);
+    if (intercept === "(.)") return [...segments, target];
+    if (intercept === "(..)") return [...segments.slice(0, -1), target];
+    if (intercept === "(..)(..)") return [...segments.slice(0, -2), target];
+    return [target];
+  }
   if (
     directoryName.startsWith("@") ||
     (directoryName.startsWith("(") && directoryName.endsWith(")"))
@@ -62,7 +240,8 @@ function urlSegments(segments: readonly string[], directoryName: string): string
 
 export type CoverageValidationOptions = {
   requiredTopLevelAreas?: readonly string[];
-  reviewedOpenGapIssues?: ReadonlySet<number>;
+  reviewedOpenGapIssues?: ReadonlyMap<number, ReviewedOpenGapIssue>;
+  requireAllReviewedGapIssuesUsed?: boolean;
 };
 
 type SourceValue =
@@ -165,10 +344,14 @@ export function validateMcpCoverage(
   if (!isRecord(parsed)) return ["manifest must be one top-level JSON object"];
 
   const source = parseSourceOrder(raw);
-  if (source.kind !== "object") return ["manifest must be one top-level JSON object"];
+  if (source.kind !== "object")
+    return ["manifest must be one top-level JSON object"];
 
   const manifestKeys = source.entries.map(({ key }) => key);
-  const duplicateKeys = manifestKeys.filter((key, index) => manifestKeys.indexOf(key) !== index);
+  const manifestKeySet = new Set(manifestKeys);
+  const duplicateKeys = manifestKeys.filter(
+    (key, index) => manifestKeys.indexOf(key) !== index,
+  );
   for (const key of [...new Set(duplicateKeys)].sort()) {
     errors.push(`duplicate route key: ${key}`);
   }
@@ -179,45 +362,68 @@ export function validateMcpCoverage(
   }
 
   const sortedRouteKeys = [...routeKeys].sort();
-  if (sortedRouteKeys.length === 0) errors.push("route traversal found zero organizer pages");
+  const routeKeySet = new Set(routeKeys);
+  if (sortedRouteKeys.length === 0)
+    errors.push("route traversal found zero organizer pages");
   if (new Set(sortedRouteKeys).size !== sortedRouteKeys.length) {
     errors.push("route traversal returned duplicate organizer routes");
   }
 
-  for (const area of options.requiredTopLevelAreas ?? REQUIRED_TOP_LEVEL_AREAS) {
-    if (!sortedRouteKeys.some((key) => key === area || key.startsWith(`${area}/`))) {
+  for (const area of options.requiredTopLevelAreas ??
+    REQUIRED_TOP_LEVEL_AREAS) {
+    if (
+      !sortedRouteKeys.some((key) => key === area || key.startsWith(`${area}/`))
+    ) {
       errors.push(`route traversal missed required top-level area: ${area}`);
     }
   }
 
-  for (const route of sortedRouteKeys) {
-    if (!Object.hasOwn(parsed, route)) errors.push(`missing route key: ${route}`);
+  for (const route of routeKeySet) {
+    if (!Object.hasOwn(parsed, route))
+      errors.push(`missing route key: ${route}`);
   }
-  for (const route of manifestKeys) {
-    if (!sortedRouteKeys.includes(route)) errors.push(`stale route key: ${route}`);
+  for (const route of manifestKeySet) {
+    if (!routeKeySet.has(route)) errors.push(`stale route key: ${route}`);
   }
+
+  const reviewedGapIssues =
+    options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES;
+  const usedGapIssues = new Set<number>();
 
   for (const [route, value] of Object.entries(parsed)) {
     if (!isRecord(value)) {
       errors.push(`${route}: coverage value must be an object`);
       continue;
     }
-    const sourceValue = source.entries.filter(({ key }) => key === route).at(-1)?.value;
-    const discriminators =
+    const sourceValue = source.entries
+      .filter(({ key }) => key === route)
+      .at(-1)?.value;
+    const coverageKeys =
       sourceValue?.kind === "object"
         ? sourceValue.entries.map(({ key }) => key)
         : Object.keys(value);
-    const duplicateDiscriminators = discriminators.filter(
-      (key, index) => discriminators.indexOf(key) !== index,
+    const duplicateDiscriminators = coverageKeys.filter(
+      (key, index) => coverageKeys.indexOf(key) !== index,
     );
     for (const key of [...new Set(duplicateDiscriminators)].sort()) {
       errors.push(`${route}: duplicate coverage key: ${key}`);
     }
-    if (
-      discriminators.length !== 1 ||
-      !["tools", "exempt", "gap"].includes(discriminators[0] ?? "")
-    ) {
-      errors.push(`${route}: coverage value must have exactly one of tools, exempt, or gap`);
+    const discriminators = coverageKeys.filter((key) =>
+      ["tools", "exempt", "gap"].includes(key),
+    );
+    if (discriminators.length !== 1) {
+      errors.push(
+        `${route}: coverage value must have exactly one of tools, exempt, or gap`,
+      );
+      continue;
+    }
+
+    const allowedKeys =
+      discriminators[0] === "tools"
+        ? new Set(["tools", "justification"])
+        : new Set(discriminators);
+    if (coverageKeys.some((key) => !allowedKeys.has(key))) {
+      errors.push(`${route}: coverage value has an unsupported key`);
       continue;
     }
 
@@ -226,11 +432,24 @@ export function validateMcpCoverage(
         errors.push(`${route}: tools must be a non-empty array`);
         continue;
       }
-      if (value.tools.some((name) => typeof name !== "string" || name.length === 0)) {
+      if (
+        value.tools.some(
+          (name) => typeof name !== "string" || name.length === 0,
+        )
+      ) {
         errors.push(`${route}: every tool name must be a non-empty string`);
         continue;
       }
       const tools = value.tools as string[];
+      if (
+        typeof value.justification !== "string" ||
+        value.justification.trim().length < 30 ||
+        isPlaceholderExemption(value.justification)
+      ) {
+        errors.push(
+          `${route}: tools coverage requires a concrete justification`,
+        );
+      }
       if (new Set(tools).size !== tools.length) {
         errors.push(`${route}: tool names must be unique within the route`);
       }
@@ -238,18 +457,36 @@ export function validateMcpCoverage(
         if (!toolRegistry.has(tool)) {
           errors.push(`${route}: unknown BY_NAME tool: ${tool}`);
         } else if (isDeniedMcpTool(tool)) {
-          errors.push(`${route}: BY_NAME tool is not exposed by MCP policy: ${tool}`);
+          errors.push(
+            `${route}: BY_NAME tool is not exposed by MCP policy: ${tool}`,
+          );
         }
       }
     } else if ("gap" in value) {
       if (!Number.isInteger(value.gap) || (value.gap as number) <= 0) {
         errors.push(`${route}: gap must be a positive integer issue number`);
-      } else if (
-        !(options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES).has(value.gap as number)
-      ) {
-        errors.push(
-          `${route}: gap issue #${String(value.gap)} is not in the reviewed open-gap inventory`,
-        );
+      } else {
+        const issueNumber = value.gap as number;
+        usedGapIssues.add(issueNumber);
+        const metadata = reviewedGapIssues.get(issueNumber);
+        if (!metadata) {
+          errors.push(
+            `${route}: gap issue #${String(value.gap)} is not in the reviewed open-gap inventory`,
+          );
+        } else if (metadata.state !== "OPEN") {
+          errors.push(
+            `${route}: gap issue #${issueNumber} is not recorded OPEN in reviewed metadata`,
+          );
+        } else if (
+          metadata.url !==
+            `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}` ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(metadata.verifiedAt) ||
+          metadata.title.trim().length === 0
+        ) {
+          errors.push(
+            `${route}: gap issue #${issueNumber} has invalid reviewed metadata`,
+          );
+        }
       }
     } else {
       if (typeof value.exempt !== "string") {
@@ -257,9 +494,23 @@ export function validateMcpCoverage(
         continue;
       }
       const reason = value.exempt.trim();
-      if (reason.length < 15) errors.push(`${route}: exempt reason must have at least 15 characters`);
+      if (reason.length < 15)
+        errors.push(`${route}: exempt reason must have at least 15 characters`);
       if (isPlaceholderExemption(reason)) {
         errors.push(`${route}: exempt reason must not be a placeholder`);
+      }
+    }
+  }
+
+  if (
+    options.requireAllReviewedGapIssuesUsed ??
+    options.requiredTopLevelAreas === undefined
+  ) {
+    for (const issueNumber of reviewedGapIssues.keys()) {
+      if (!usedGapIssues.has(issueNumber)) {
+        errors.push(
+          `reviewed open-gap inventory issue #${issueNumber} is unused`,
+        );
       }
     }
   }
@@ -269,16 +520,45 @@ export function validateMcpCoverage(
 
 export function enumerateOrganizerRoutes(root: string): string[] {
   const routes = new Set<string>();
+  const realRoot = realpathSync(root);
 
-  function visit(directory: string, segments: string[], ancestors: ReadonlySet<string>): void {
+  function isInsideRoot(target: string): boolean {
+    const relative = path.relative(realRoot, target);
+    return (
+      relative === "" ||
+      (!relative.startsWith("..") && !path.isAbsolute(relative))
+    );
+  }
+
+  function visit(
+    directory: string,
+    segments: string[],
+    ancestors: ReadonlySet<string>,
+  ): void {
     const realDirectory = realpathSync(directory);
+    if (!isInsideRoot(realDirectory)) return;
     if (ancestors.has(realDirectory)) return;
     const nextAncestors = new Set(ancestors).add(realDirectory);
-    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) =>
-      left.name.localeCompare(right.name),
+    const entries = readdirSync(directory, { withFileTypes: true }).sort(
+      (left, right) => left.name.localeCompare(right.name),
     );
 
-    if (entries.some((entry) => entry.isFile() && ORGANIZER_PAGE_FILES.has(entry.name))) {
+    if (
+      entries.some((entry) => {
+        if (!ORGANIZER_PAGE_FILES.has(entry.name)) return false;
+        if (entry.isFile()) return true;
+        if (!entry.isSymbolicLink()) return false;
+        try {
+          const entryPath = path.join(directory, entry.name);
+          return (
+            statSync(entryPath).isFile() &&
+            isInsideRoot(realpathSync(entryPath))
+          );
+        } catch {
+          return false;
+        }
+      })
+    ) {
       routes.add(segments.length === 0 ? "." : segments.join("/"));
     }
 
@@ -288,12 +568,15 @@ export function enumerateOrganizerRoutes(root: string): string[] {
       let isDirectory = entry.isDirectory();
       if (entry.isSymbolicLink()) {
         try {
-          isDirectory = statSync(entryPath).isDirectory();
+          isDirectory =
+            statSync(entryPath).isDirectory() &&
+            isInsideRoot(realpathSync(entryPath));
         } catch {
           isDirectory = false;
         }
       }
-      if (isDirectory) visit(entryPath, urlSegments(segments, entry.name), nextAncestors);
+      if (isDirectory)
+        visit(entryPath, urlSegments(segments, entry.name), nextAncestors);
     }
   }
 
