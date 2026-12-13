@@ -456,16 +456,16 @@ A PR that removes, renames, or deny-lists a referenced tool must update the
 manifest too. `BY_NAME` in
 `src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
 `MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
-Gap numbers must also appear in the reviewed open-gap inventory,
-`REVIEWED_OPEN_GAP_ISSUES` in `tests/unit/mcp-coverage.ts`; that checked-in
-inventory records the exact issue URL, title, `OPEN` state, bounded verification
-date, and route-operation bindings so
-ordinary local gates remain offline while the review evidence stays auditable.
-Issue verification dates are checked against the UTC date captured when the
-gate runs. Explicit injected dates make the seven-day boundary tests deterministic;
-the default gate date advances, so unchanged evidence expires. Future dates and
-dates more than seven days old fail. Exact readable issue facts and route-operation
-bindings reject closed, substituted, malformed, unlisted, and unused entries.
+Gap numbers must also appear in the route-operation contract inventory,
+`REVIEWED_OPEN_GAP_ISSUES` in `tests/unit/mcp-coverage.ts`. Independently,
+`tests/fixtures/mcp-coverage/open-gap-evidence.json` records the issue URL,
+last-reviewed `OPEN` state, and per-issue verification date. The offline gate
+cannot discover a hosted state change until that evidence is reviewed again;
+instead, it expires unchanged evidence after seven days and rejects checked-in
+closed, future-dated, stale, malformed, substituted, unlisted, and unused
+evidence. Explicit injected dates and states keep those mutation tests
+deterministic without changing hosted issues. Route-operation contracts reject
+missing, substituted, duplicated, and unused issue bindings.
 Unused reviewed tool and exemption entries fail too. When
 a top-level organizer area is legitimately renamed or removed, contributors
 must update the reviewed inventory and the `REQUIRED_TOP_LEVEL_AREAS` invariant
