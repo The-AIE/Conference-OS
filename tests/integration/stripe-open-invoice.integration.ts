@@ -303,13 +303,13 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     for (const call of [customer, create, item, api.finalizeInvoice, api.sendInvoice]) for (const args of call.mock.calls) expect(args).toEqual(call.mock.calls[0]);
     expect([...keys]).toEqual([`conference-os-invoice-${f.order.invoice!.id}`]);
   });
-  it.each(['amount_due', 'currency'])('round 6 provider %s mismatch retries without a refund or acknowledgement', async field => {
+  it.each(['amount_due', 'currency'])('round 6 provider %s mismatch acknowledges durable manual review without a refund', async field => {
     const f = await fixture(); expect(await f.send()).toHaveProperty('data'); invoice.status = 'paid'; const state = await f.snapshot();
     if (field === 'currency') invoice.currency = 'eur'; else invoice.amount_due = 3000;
-    for (let attempt = 0; attempt < 2; attempt++) expect((await f.deliver('invoice.paid')).status).toBe(500);
+    for (let attempt = 0; attempt < 2; attempt++) expect((await f.deliver('invoice.paid')).status).toBe(200);
     expect(await f.snapshot()).toEqual(state); expect(refund).not.toHaveBeenCalled();
     expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id } })).toBe(0);
-    expect(await f.db.auditLog.count({ where: { entityType: 'StripeInvoice', entityId: invoice.id } })).toBe(0);
+    expect(await f.db.auditLog.findMany({ where: { entityType: 'StripeInvoice', entityId: invoice.id } })).toEqual([expect.objectContaining({ id: `stripe-invoice-reconciliation:${invoice.id}:${intent.id}`, diff: { reason: 'invoice_amount_or_currency', disposition: 'manual_review', providerAmountDue: invoice.amount_due, providerAmountPaid: invoice.amount_paid, providerCurrency: invoice.currency, localAmountCents: 2000, localCurrency: 'usd' } })]);
   });
   it.each([null, 'in_historical'])('round 6 multiple captures against historical paid identity %s require distinct manual outcomes', async stored => {
     const f = await fixture(); expect(await f.send()).toHaveProperty('data'); invoice.status = 'paid'; expect((await f.deliver('invoice.paid')).status).toBe(200);
@@ -485,7 +485,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     expect(state.audit.filter(row => row.action === 'invoice.payment_rejected')).toEqual([expect.objectContaining({ id: `stripe-invoice-rejected:${invoice.id}`, diff: { refundStatus: 'succeeded' } })]);
     expect(await f.db.domainEvent.findFirst({ where: { eventId: f.event.id, payload: { path: ['stripePaymentId'], equals: intent.id } } })).toMatchObject({ payload: expect.objectContaining({ stripePaymentId: intent.id, refundStatus: 'succeeded' }) });
     expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id, status: { not: 'SUCCEEDED' } } })).toBe(0);
-    expect((await f.deliver('invoice.paid')).status).toBe(200); expect(refund).toHaveBeenCalledTimes(calls); expect(await f.snapshot()).toEqual(state);
+    vi.setSystemTime(new Date(now.getTime() + 2 * 86400_000)); invoice.amount_due = 3000; expect((await f.deliver('invoice.paid')).status).toBe(200); expect(refund).toHaveBeenCalledTimes(calls); expect(await f.snapshot()).toEqual(state); invoice.amount_due = 2000;
     refund.mockImplementation(async (...args: unknown[]) => {
       if ((args[1] as { idempotencyKey: string }).idempotencyKey === `conference-os-refund-ticket-invoice-${invoice.id}`) throw Object.assign(new Error('Keys for idempotent requests can only be used with the same parameters they were first used with.'), { type: 'StripeIdempotencyError' });
       return { id: 're_second', status: 'succeeded' };
@@ -517,7 +517,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     if (mode === 'unknown completeness') Reflect.deleteProperty(invoice.payments, 'has_more');
     if (mode === 'incomplete') invoice.payments.has_more = true;
     if (mode === 'amount mismatch') invoice.amount_paid = 1;
-    expect((await f.deliver('invoice.paid')).status).toBe(500);
+    expect((await f.deliver('invoice.paid')).status).toBe(mode === 'amount mismatch' ? 200 : 500);
     expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
     expect(await f.db.domainEvent.count({ where: { eventId: f.event.id } })).toBe(0);
   });
@@ -689,7 +689,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
     if (failure === 'amount') invoice.amount_paid = 1;
     if (failure === 'currency') invoice.currency = 'eur';
     if (failure === 'transport') retrieve.mockImplementationOnce(() => { throw new Error('Synthetic transport uncertainty'); });
-    expect((await f.deliver('invoice.paid', delivered)).status).toBe(['transport', 'amount', 'currency'].includes(failure) ? 500 : 200);
+    expect((await f.deliver('invoice.paid', delivered)).status).toBe(failure === 'transport' ? 500 : 200);
     expect(await f.snapshot()).toEqual(before); expect(refund).not.toHaveBeenCalled();
   });
   it.each(['before lookup', 'during retrieval'])('unbound invoice paid locally %s is not rebound by Stripe evidence', async phase => {
@@ -1004,7 +1004,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       if (kind === 'missing status') Reflect.deleteProperty(intent, 'status');
       if (kind === 'open') invoice.status = 'open';
       const before = await f.snapshot(); seam.audit.mockClear();
-      expect((await f.deliver('invoice.paid', delivered)).status).toBe(['invoice amount', 'currency', 'amount due', 'incomplete list', 'missing currency'].includes(kind) ? 500 : 200);
+      expect((await f.deliver('invoice.paid', delivered)).status).toBe(['incomplete list', 'missing currency'].includes(kind) ? 500 : 200);
       if (['partial', 'multiple', 'credit', 'out of band', 'intent amount', 'intent currency', 'unsuccessful', 'uncaptured', 'pending payment', 'missing amount', 'missing status'].includes(kind)) {
         const outcomes = await f.db.auditLog.findMany({ where: { entityType: 'StripeInvoice', entityId: invoice.id } });
         expect(outcomes).toEqual([expect.objectContaining({ action: 'invoice.payment_reconciliation', diff: { reason: 'local_evidence_ambiguous', disposition: 'manual_review' } })]);
@@ -1140,6 +1140,10 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   it.each([undefined, {}])('accepts validated invoice identity with metadata %j', async metadata => {
     const f = await fixture(); await f.send(); invoice.status = 'paid';
     expect((await f.deliver('invoice.paid', { id: invoice.id, metadata })).status).toBe(200); expect((await f.snapshot()).invoice?.status).toBe('PAID');
+  });
+  it.each(['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'])('round 9 unrelated %s ignores incomplete payment evidence', async type => {
+    const f = await fixture(); invoice.metadata = {}; invoice.payments.has_more = true; invoice.status = type === 'invoice.paid' ? 'paid' : type === 'invoice.voided' ? 'void' : 'uncollectible'; const before = await f.snapshot(); expect((await f.deliver(type)).status).toBe(200); expect(await f.snapshot()).toEqual(before);
+    expect(await f.db.auditLog.count({ where: { entityId: invoice.id } })).toBe(0); expect(retrieve).not.toHaveBeenCalled(); expect(refund).not.toHaveBeenCalled();
   });
   it('successful refund replay repairs the invoice rejection audit', async () => {
     const f = await fixture(); await f.send(); await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } }); invoice.status = 'paid';
