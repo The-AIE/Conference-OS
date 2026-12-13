@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,7 +19,7 @@ const organizerRoot = path.join(repositoryRoot, "src/app/(admin)/organizer");
 const fixtureRoot = path.join(repositoryRoot, "tests/fixtures/mcp-coverage");
 const noRequiredAreas = { requiredTopLevelAreas: [], requireAllReviewedGapIssuesUsed: false,
   requireAllReviewedRoutesUsed: false, enforceReviewedToolCoverage: false } as const;
-const REVIEWED_PAGE_EXTENSIONS = ["js", "jsx", "ts", "tsx"] as const;
+const REVIEWED_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
 const temporaryRoots = new Set<string>();
 let realOrganizerRoutes: string[];
 let realTreeWalks = 0; beforeAll(() => {
@@ -103,6 +104,13 @@ describe("MCP organizer-route coverage", () => {
   });
   it("keeps the checked-in manifest generated from the single reviewed inventory", () => {
     expect(readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8")).toBe(renderReviewedMcpCoverageManifest()); });
+  it("regenerates the checked-in manifest with the documented package command", () => {
+    const output = path.join(temporaryRoot("mcp-coverage-generate-"), "mcp-coverage.json");
+    execFileSync("npm", ["run", "gen:mcp-coverage", "--", output], { cwd: repositoryRoot, stdio: "pipe" });
+    expect(readFileSync(output, "utf8")).toBe(renderReviewedMcpCoverageManifest());
+    expect(readFileSync(path.join(repositoryRoot, "docs/MCP-RBAC.md"), "utf8"))
+      .toContain("`npm run gen:mcp-coverage`");
+  });
   it("keeps reviewed coverage and issue evidence in one canonical source", () => {
     expect(existsSync(path.join(fixtureRoot, "open-gap-evidence.json"))).toBe(false);
     expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8"))
@@ -110,7 +118,7 @@ describe("MCP organizer-route coverage", () => {
   });
   it("keeps organization homepage sections separate from site settings", () => {
     const tools = ["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], manifest = readManifest(), routes = realOrganizerRoutes;
-    expect(REVIEWED_TOOL_COVERAGE.get("organization/homepage")).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration.", operations: ["add, order, show or hide, and configure homepage sections"] }); expect(manifest["organization/homepage"]).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." });
+    expect(REVIEWED_TOOL_COVERAGE.get("organization/homepage")).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." }); expect(manifest["organization/homepage"]).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." });
     manifest["organization/homepage"] = { ...manifest["organization/homepage"], tools: [...tools, "update_organization_homepage"] }; expect(validateMcpCoverage(JSON.stringify(manifest), routes, BY_NAME)).toContain("organization/homepage: tools do not match reviewed operation coverage");
     manifest["organization/homepage"] = { tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." }; manifest.organization = { tools, justification: "These homepage section tools do not cover the separate site settings route." }; expect(validateMcpCoverage(JSON.stringify(manifest), routes, BY_NAME)).toContain("organization: coverage discriminator does not match reviewed gap coverage");
   });
@@ -951,9 +959,9 @@ describe("MCP organizer-route coverage", () => {
   it("changing the literal changes route discovery and the value imported by Next config", () => {
     expect(existsSync(path.join(repositoryRoot, "src/lib/page-extensions.json"))).toBe(true);
     const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.json"), "utf8");
-    const changedSource = source.replace('"tsx"]', '"tsx", "mdx"]');
+    const changedSource = source.replace('"js"]', '"js", "mdx"]');
     const changedExtensions = JSON.parse(changedSource) as string[];
-    expect(changedExtensions).toEqual(["js", "jsx", "ts", "tsx", "mdx"]);
+    expect(changedExtensions).toEqual(["tsx", "ts", "jsx", "js", "mdx"]);
     const root = temporaryRoot("mcp-coverage-config-extensions-");
     writePage(root, "markdown/page.mdx");
     expect(enumerateOrganizerRoutes(root, { pageExtensions: changedExtensions })).toEqual(["markdown"]);
@@ -961,7 +969,7 @@ describe("MCP organizer-route coverage", () => {
     const guardSource = readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8");
     expect(nextConfigSource).toContain('import pageExtensions from "./src/lib/page-extensions.json";');
     expect(guardSource).toContain('import pageExtensions from "../../src/lib/page-extensions.json";');
-    expect(nextConfigSource).toMatch(/const nextConfig: NextConfig = \{\s*pageExtensions,/);
+    expect(nextConfigSource).toMatch(/const nextConfig: NextConfig = \{\s*pageExtensions: \[\.\.\.pageExtensions\],/);
   });
   it("requires exact reviewed justification as well as exact reviewed tool names", () => {
     const manifest = readManifest();

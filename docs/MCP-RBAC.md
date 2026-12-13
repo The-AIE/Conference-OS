@@ -472,7 +472,9 @@ missing, substituted, duplicated, and unused issue bindings.
 Unused reviewed tool and exemption entries fail too. When
 a top-level organizer area is legitimately renamed or removed, contributors
 must update the reviewed inventory and the `REQUIRED_TOP_LEVEL_AREAS` invariant
-in `tests/unit/mcp-coverage.ts`, then regenerate `docs/mcp-coverage.json`.
+in `tests/unit/mcp-coverage.ts`, then run `npm run gen:mcp-coverage` to
+regenerate `docs/mcp-coverage.json`. The focused verification command is
+`npx vitest run tests/unit/mcp-coverage.test.ts --maxWorkers=2`.
 
 ## Organizer skills library
 

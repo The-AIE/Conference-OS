@@ -50,6 +50,7 @@
     "auth:boundary:check": "node scripts/clerk-import-boundary.mjs",
     "gen:reports": "node scripts/gen-report-registry.mjs",
     "gen:reports:check": "node scripts/gen-report-registry.mjs --check",
+    "gen:mcp-coverage": "tsx scripts/generate-mcp-coverage.ts",
     "purge:demo": "tsx scripts/purge-demo-data.ts",
     "list:seeded": "tsx scripts/list-seeded.ts",
     "purge:seeded-events": "tsx scripts/purge-seeded-events.ts",

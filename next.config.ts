@@ -84,7 +84,7 @@ function conferenceOsBuildRevision(): string {
 const conferenceOsBuildRevisionValue = conferenceOsBuildRevision();
 
 const nextConfig: NextConfig = {
-  pageExtensions,
+  pageExtensions: [...pageExtensions],
   // The dynamic legacy favicon route serves one of these exact local ICO files.
   outputFileTracingIncludes: {
     '/favicon.ico': [

@@ -10,10 +10,10 @@ export const REQUIRED_TOP_LEVEL_AREAS = ["admin", "compliance", "events", "healt
 type GapBinding = { route: string; operations: readonly string[] };
 type ReviewedOpenGapIssue = { title: string; bindings: readonly GapBinding[] };
 type ReviewedGapEvidence = { state: "OPEN" | "CLOSED"; url: string; verifiedAt: string };
-type ToolCoverage = { tools: readonly string[]; justification: string; operations: readonly string[] };
+type ToolCoverage = { tools: readonly string[]; justification: string };
 const binding = (route: string, ...operations: string[]): readonly GapBinding[] => [{ route, operations }];
 const issue = (number: number, title: string, bindings: readonly GapBinding[]) => [number, { title, bindings }] as const;
-const toolCoverage = (tools: string[], justification: string, ...operations: string[]): ToolCoverage => ({ tools, justification, operations });
+const toolCoverage = (tools: string[], justification: string): ToolCoverage => ({ tools, justification });
 const REVIEWED_COVERAGE_SOURCE = {
   evidenceVerifiedAt: "2026-12-13",
   gaps: new Map([
@@ -61,12 +61,12 @@ const REVIEWED_COVERAGE_SOURCE = {
   ]),
   ]),
   tools: new Map([
-  ["admin/announcement", toolCoverage(["get_site_announcement", "update_site_announcement"], "These system-scoped tools read and update the site announcement managed by this route.", "read and update site announcement")],
-  ["admin/updates", toolCoverage(["install_status", "promote_install"], "These system-scoped tools read installation status and perform the guarded promotion operation managed here.", "read and promote installation")],
-  ["events", toolCoverage(["list_all_events"], "This system-scoped read lists the event catalog displayed by this route.", "list events")],
-  ["events/new", toolCoverage(["create_event"], "This system-scoped write creates the event record submitted through the new-event route.", "create event")],
-  ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "These system-scoped legal tools list and update the legal documents managed by this route.", "manage legal documents")],
-  ["organization/homepage", toolCoverage(["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration.", "add, order, show or hide, and configure homepage sections")],
+  ["admin/announcement", toolCoverage(["get_site_announcement", "update_site_announcement"], "These system-scoped tools read and update the site announcement managed by this route.")],
+  ["admin/updates", toolCoverage(["install_status", "promote_install"], "These system-scoped tools read installation status and perform the guarded promotion operation managed here.")],
+  ["events", toolCoverage(["list_all_events"], "This system-scoped read lists the event catalog displayed by this route.")],
+  ["events/new", toolCoverage(["create_event"], "This system-scoped write creates the event record submitted through the new-event route.")],
+  ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "These system-scoped legal tools list and update the legal documents managed by this route.")],
+  ["organization/homepage", toolCoverage(["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration.")],
   ]),
   exemptions: new Map([
   [".", "Redirects to /organizer/events and has no independent organizer operation."],
@@ -356,7 +356,6 @@ export function validateMcpCoverage(
         const reviewed = REVIEWED_TOOL_COVERAGE.get(route);
         if (
           !reviewed ||
-          reviewed.operations.length === 0 ||
           value.justification !== reviewed.justification ||
           JSON.stringify([...tools].sort()) !== JSON.stringify([...reviewed.tools].sort())
         ) {
