@@ -142,8 +142,14 @@ These are the complete post-commit warning codes; each appears at most once, and
 A missing receipt on other tools does not prove that no rows were saved.
 Unexpected `create_track` transaction failures return `Failed to create track` without database or provider details.
 
+For the seven audited writers listed above, the error contract is:
+
 Tool-handler failures use fixed public messages. Registered business errors include
 their canonical code and status in `error.data`; provider details are omitted.
+Existing venue errors keep their message-only envelope, and speaker errors retain
+their established code names. Exposed `AppError` messages remain public; hidden
+messages use the registry default. Other tools retain their existing error behavior
+until the broader typed contract tracked in [#764](https://github.com/The-AIE/Conference-OS/issues/764).
 Unknown `create_track` fields return `Bad request` with `error.data.code: "ERR_API_001"`
 and status 422, without echoing the rejected field names.
 `create_speaker` and `unlink_speaker_from_session` preserve these classifications in

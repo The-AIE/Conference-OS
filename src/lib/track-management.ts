@@ -4,7 +4,7 @@
  */
 
 import { isTrackIconToken, TRACK_ICON_TOKENS } from "../components/homepage/track-icon-tokens";
-import { appError } from "./errors";
+import { appError, toAppError } from "./errors";
 
 export function buildEventScopedTrackWhere(eventId: string, trackId: string) {
   return { id: trackId, eventId };
@@ -98,17 +98,22 @@ const CREATE_TRACK_KEYS: ReadonlySet<string> = new Set([...CREATE_TRACK_COLUMNS,
 export function readCreateTrack(params: Record<string, unknown>) {
   const unknown = Object.keys(params).filter(key => !CREATE_TRACK_KEYS.has(key));
   if (unknown.length) throw appError("ERR_API_001", { message: `Unknown create_track field(s): ${unknown.join(", ")}`, exposeMessage: false });
-  const name = readTrackName(params.name);
-  if (params.description !== undefined && params.description !== null && typeof params.description !== "string") {
-    throw new Error("description must be a string or null");
+  try {
+    const name = readTrackName(params.name);
+    if (params.description !== undefined && params.description !== null && typeof params.description !== "string") {
+      throw new Error("description must be a string or null");
+    }
+    return {
+      name,
+      description: typeof params.description === "string" ? params.description.trim() || null : null,
+      icon: null,
+      marketingDescription: null,
+      orderIndex: 0,
+      listed: true,
+      ...readTrackPresentation(params, "codePoints"),
+    };
+  } catch (error) {
+    // This pure validator emits fixed diagnostics; unknown field names were handled above.
+    throw toAppError(error, "ERR_API_001");
   }
-  return {
-    name,
-    description: typeof params.description === "string" ? params.description.trim() || null : null,
-    icon: null,
-    marketingDescription: null,
-    orderIndex: 0,
-    listed: true,
-    ...readTrackPresentation(params, "codePoints"),
-  };
 }

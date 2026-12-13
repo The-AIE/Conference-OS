@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import 'server-only';
+import { appError } from '@/lib/errors';
 import { prisma } from '@/lib/db';
 import { Prisma, type VenueBoothLayout, type VenueBooth } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
@@ -93,7 +94,7 @@ function updateVenueRow({ id, ...patch }: z.infer<typeof organizerVenueUpdate>, 
   return transaction(ctx, async client => {
     if (!ctx.dryRun) await client.$queryRaw(Prisma.sql`SELECT "id" FROM "Venue" WHERE "id" = ${id} FOR UPDATE`);
     const current = await client.venue.findUnique({ where: { id }, select: { ...VENUE_SELECT, wifiPassword: ctx.wifi === true } });
-    if (!current) throw new Error('Venue not found.');
+    if (!current) throw appError('ERR_API_002', { message: 'Venue not found.' });
     // Organizer forms resubmit legacy values: validate only actual changes under the row lock.
     if (ctx.wifi) {
       const supplied = normalizeOrganizerVenue(patch);
@@ -107,7 +108,7 @@ function updateVenueRow({ id, ...patch }: z.infer<typeof organizerVenueUpdate>, 
 }
 function createRoomRow(input: z.infer<typeof roomCreate>, ctx: WriteContext) {
   return transaction(ctx, async client => {
-    if (!await client.venue.findUnique({ where: { id: input.venueId }, select: { id: true } })) throw new Error('Venue not found.');
+    if (!await client.venue.findUnique({ where: { id: input.venueId }, select: { id: true } })) throw appError('ERR_API_002', { message: 'Venue not found.' });
     validateMergedRoom(input);
     const wouldBe = { ...roomDefaults, ...input };
     return finish(client, ctx, null, wouldBe, wouldBe,
@@ -118,7 +119,7 @@ function updateRoomRow({ id, venueId, ...patch }: z.infer<typeof roomUpdate>, ct
   return transaction(ctx, async client => {
     if (!ctx.dryRun) await client.$queryRaw(Prisma.sql`SELECT "id" FROM "Room" WHERE "id" = ${id} FOR UPDATE`);
     const current = await client.room.findFirst({ where: { id, ...(venueId ? { venueId } : {}) }, select: ROOM_SELECT });
-    if (!current) throw new Error('Room not found.');
+    if (!current) throw appError('ERR_API_002', { message: 'Room not found.' });
     if (ctx.wifi) {
       // Organizer forms resubmit legacy text; compare against the locked row before validation.
       const unchanged = Object.fromEntries(Object.entries(patch).filter(([key, value]) =>
@@ -135,7 +136,7 @@ function updateRoomRow({ id, venueId, ...patch }: z.infer<typeof roomUpdate>, ct
 }
 /** Authorization remains at each caller; all mutations share typed validation and atomic auditing. */
 export async function writeVenueEntity(entity: 'venue' | 'room', create: boolean, input: Record<string, unknown>, dryRun: boolean, auditLogCreateData: VenueAuditData) {
-  if (!create && !input.id) throw new Error(entity === 'venue' ? 'Venue not found.' : 'Room not found.');
+  if (!create && !input.id) throw appError('ERR_API_002', { message: entity === 'venue' ? 'Venue not found.' : 'Room not found.' });
   const ctx = { dryRun, auditLogCreateData, entity };
   return entity === 'venue'
     ? (create ? createVenueRow(parseVenueInput(venueCreate, input), ctx) : updateVenueRow(parseVenueInput(venueUpdate, input), ctx))

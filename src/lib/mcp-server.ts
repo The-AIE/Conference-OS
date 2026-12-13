@@ -290,7 +290,7 @@ export async function handleMcpRequest(
       return {
         jsonrpc: "2.0",
         id,
-        error: mcpToolError(err, toolName),
+        error: tool.auditedErrors ? mcpToolError(err, toolName) : { code: -32000, message: err instanceof Error ? err.message : "Internal error" },
       };
     }
   }

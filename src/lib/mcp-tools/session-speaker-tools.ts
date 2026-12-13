@@ -119,6 +119,7 @@ export const MCP_SESSION_SPEAKER_TOOLS: ToolDescriptor[] = [
   {
     tier: "speaker",
     write: true,
+    auditedErrors: true,
     handler: createSpeakerTool,
     def: makeDef(
       "create_speaker",
@@ -150,6 +151,7 @@ export const MCP_SESSION_SPEAKER_TOOLS: ToolDescriptor[] = [
   {
     tier: "speaker",
     write: true,
+    auditedErrors: true,
     handler: unlinkSpeakerFromSessionTool,
     def: makeDef(
       "unlink_speaker_from_session",

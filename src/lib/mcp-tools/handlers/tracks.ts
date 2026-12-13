@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { appError } from "../../errors";
 import { prisma } from "../../db";
 import { TRACK_ICON_TOKENS } from "../../../components/homepage/track-icon-tokens";
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
@@ -110,31 +111,32 @@ export async function createTrack(
   ctx: McpAuthContext,
   eventId: string | null,
 ) {
-  function projectCreatedTrack(row: ReturnType<typeof readCreateTrack> & { id?: string }, created: boolean) {
+  function projectCreatedTrack(row: ReturnType<typeof readCreateTrack> & { id?: string }) {
     const { id, name, description, icon, orderIndex, listed, marketingDescription } = row;
-    return { ...(id === undefined ? {} : { id }), name, description, icon, orderIndex, listed, marketingDescription, created };
+    return { ...(id === undefined ? {} : { id }), name, description, icon, orderIndex, listed, marketingDescription };
   }
   const data = readCreateTrack(params);
   // The router's resolved target is authoritative, never a caller fallback.
-  if (!eventId?.trim()) throw new Error("eventId is required");
+  if (!eventId?.trim()) throw appError("ERR_API_001", { message: "eventId is required" });
   if (!eventInScope(ctx, eventId) ||
       (params.eventId !== undefined && params.eventId !== eventId)) {
-    throw new Error("eventId does not match this API key's event scope");
+    throw appError("ERR_AUTH_002", { message: "eventId does not match this API key's event scope" });
   }
   if (crmWriteIsDryRun(params)) {
     const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true } });
-    if (!event) throw new Error("Event not found");
+    if (!event) throw appError("ERR_API_002", { message: "Event not found" });
     const existing = await findNamedTrack(prisma, eventId, data.name);
-    return projectCreatedTrack(existing ?? data, !existing);
+    return { ...projectCreatedTrack(existing ?? data), created: !existing };
   }
   const write = await createTrackRecord(eventId, data, {
     idempotent: true,
+    project: projectCreatedTrack,
     audit: (tx, row) => safeAuditWrite(() => tx.auditLog.create({ data: auditLogCreateData(ctx, "MCP_CREATE_TRACK", "track", row.id, { eventId, ...data }) })),
   });
   const result = write.business;
   const warnings: PostCommitWarning[] = [];
   if (result.created && !await revalidateTrackPages(result.slug)) warnings.push("CACHE_INVALIDATION_FAILED");
-  const business = projectCreatedTrack(result.row, result.created);
+  const business = { ...result.row, created: result.created };
   return presentAuditedWrite({ ...write, business }, CREATE_TRACK_COLUMNS, warnings);
 }
 
@@ -168,6 +170,7 @@ export const MCP_TRACK_WRITE_TOOLS: ToolDescriptor[] = [
     tier: "event",
     write: true,
     handler: createTrack,
+    auditedErrors: true,
     def: makeDef(
       "create_track",
       "Create an event track idempotently by trimmed, case-insensitive name. Defaults to dry run. Requires Event Administrator.",

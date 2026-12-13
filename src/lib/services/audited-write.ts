@@ -45,6 +45,9 @@ export function auditedWriteResult<T>(business: T, mutation?: { audit: Persisted
   const audit = mutation?.audit;
   return { business, mutated: mutation !== undefined, ...(audit ? { outcome: { audit: { id: audit.id, createdAt: audit.createdAt }, changed: mutation!.changed } } : {}) };
 }
+export class AuditWriteError extends Error {
+  constructor() { super("Audit write failed"); }
+}
 /** Strip raw error text and causes before any caller can serialize or log an audit failure. */
 export async function safeAuditWrite<T>(write: () => Promise<T>): Promise<T> {
   try { return await write(); } catch (error) {
@@ -52,7 +55,7 @@ export async function safeAuditWrite<T>(write: () => Promise<T>): Promise<T> {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
       throw new Prisma.PrismaClientKnownRequestError("Audit write failed", { code: "P2034", clientVersion: Prisma.prismaVersion.client });
     }
-    const safe = new Error("Audit write failed");
+    const safe = new AuditWriteError();
     if (isDriverSerializationConflict(error)) Object.assign(safe, { kind: "TransactionWriteConflict" });
     throw safe;
   }

@@ -93,7 +93,6 @@ export type AuditWriter = (
   tx: Prisma.TransactionClient,
   entityId: string,
   diff: Record<string, unknown>,
-  changed: ChangedRow[],
 ) => Promise<PersistedAudit | void>;
 
 type PersonFields = Omit<CoSpeaker, "id">;
@@ -307,7 +306,7 @@ export async function createSessionSpeaker(input: {
         sessionId,
         created,
         primaryRowCreated: primaryRow,
-      }, changed);
+      });
       return auditedWriteResult({
         dryRun: false as const,
         created: true,
@@ -386,7 +385,7 @@ export async function deleteSessionSpeaker(input: {
 
       await tx.sessionSpeaker.delete({ where: { id: row.id } });
       const changed = [{ entityType: "session_speaker", entityId: row.id, data: null }];
-      const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row }, changed);
+      const audit = await input.audit(tx, row.id, { eventId, sessionId, deleted: row });
       return auditedWriteResult({ dryRun: false as const, deleted: true, sessionSpeakerId }, { audit, changed });
     });
   } catch (error) {

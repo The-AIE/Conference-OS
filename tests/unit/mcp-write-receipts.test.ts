@@ -70,6 +70,7 @@ vi.mock("@/lib/db", () => {
     } finally { state.active = false; }
   } : client(state.rows, true)[key as string] }) };
 });
+import { appError } from "@/lib/errors";
 import { handleMcpRequest } from "@/lib/mcp-server";
 import { createTrackRecord } from "@/lib/track-write-service";
 import { createSessionSpeaker } from "@/lib/session-speaker-service";
@@ -179,21 +180,21 @@ it.each([
 
 it("shared track and speaker services return JSON business data and neutral row changes", async () => {
   const trackChanges: ChangedRow[] = [];
-  const trackResult = await createTrackRecord(ids.event, { name: "Neutral track" }, { audit: async (tx, row, _patch, _previous, changed) => {
-    trackChanges.push(...changed);
+  const trackResult = await createTrackRecord(ids.event, { name: "Neutral track" }, { audit: async (tx, row) => {
     return tx.auditLog.create({ data: { actorType: "HUMAN", actorId: "actor", action: "CREATE_TRACK", entityType: "track", entityId: row.id } });
   } });
   const { business: track, outcome: trackOutcome } = trackResult;
+  trackChanges.push(...trackOutcome!.changed);
   expect(JSON.parse(JSON.stringify(track))).toEqual(track);
   expect(trackChanges).toEqual([{ entityType: "track", entityId: track.row.id, data: { name: "Neutral track", eventId: ids.event, seedBatch: null } }]);
   const speakerChanges: ChangedRow[] = [];
   const speakerResult = await createSessionSpeaker({ eventId: ids.event, sessionId: ids.createSession, source: { kind: "fields", name: "New speaker" }, dryRun: false,
-    audit: async (tx, entityId, _diff, changed) => {
-      speakerChanges.push(...changed);
+    audit: async (tx, entityId) => {
       return tx.auditLog.create({ data: { actorType: "HUMAN", actorId: "actor", action: "CREATE_SPEAKER", entityType: "session_speaker", entityId } });
     },
   });
   const { business: speaker, outcome: speakerOutcome } = speakerResult;
+  speakerChanges.push(...speakerOutcome!.changed);
   expect(JSON.parse(JSON.stringify(speaker))).toEqual(speaker);
   expect(speakerChanges.map(row => row.data)).toEqual(state.rows.sessionSpeaker.filter(row => row.sessionId === ids.createSession).map(({ id: _id, ...data }) => data));
   expect(speakerChanges).toHaveLength(2);
@@ -273,7 +274,7 @@ it.each([
   ["body: Unsubstituted template tokens: {{REFUND_DEADLINE}} private-provider-detail", "body: Unsubstituted template tokens: {{REFUND_DEADLINE}} requires a featured event refund deadline."],
   ["VALIDATION: private-provider-detail: Invalid field", "VALIDATION: Invalid field"],
 ])("pins safe public classification for %s", async (detail, message) => {
-  vi.spyOn(BY_NAME.get("update_venue")!, "handler").mockRejectedValueOnce(new Error(detail));
+  vi.spyOn(BY_NAME.get("update_venue")!, "handler").mockRejectedValueOnce(appError("ERR_API_001", { message, cause: new Error(detail) }));
   expect((await invoke("update_venue", {})).error).toEqual({ code: -32000, message });
 });
 it("pins the transport error guidance", () => {
