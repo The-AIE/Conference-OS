@@ -9,7 +9,7 @@
  * ignoring unknown keys.
  */
 
-import { buildExploreCards, MIN_EXPLORE_CARDS } from '@/lib/event-explore';
+import { buildExploreCards, MIN_EXPLORE_CARDS, type ExploreCard } from '@/lib/event-explore';
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
 import { resolveCanonicalAccent } from '@/lib/visual-templates';
 import { escapeHtml } from '@/lib/safe-html';
@@ -330,6 +330,7 @@ export function resolveEventPageConfig(
  * Pure helper so page.tsx and tests share one definition of "has data".
  */
 export function buildEventPageDataAvailability(flags: {
+  exploreCards?: ExploreCard[];
   explore?: Parameters<typeof buildExploreCards>[0];
   /** True when EventPageConfig.aboutBody is non-empty (About section data). */
   hasAboutBody?: boolean;
@@ -368,7 +369,7 @@ export function buildEventPageDataAvailability(flags: {
     reviews: Boolean(flags.hasHighlightedReviews),
     recap: Boolean(flags.isCompleted),
     travel: Boolean(flags.hasTravelInfo),
-    explore: Boolean(flags.explore && buildExploreCards(flags.explore).length >= MIN_EXPLORE_CARDS),
+    explore: (flags.exploreCards ?? (flags.explore ? buildExploreCards(flags.explore) : [])).length >= MIN_EXPLORE_CARDS,
   };
 }
 

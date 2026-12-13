@@ -72,10 +72,6 @@ function getReducedMotionSnapshot(): boolean {
   return window.matchMedia(REDUCED_MOTION_QUERY).matches;
 }
 
-function subscribeToViewport(callback: () => void) {
-  window.addEventListener('resize', callback);
-  return () => window.removeEventListener('resize', callback);
-}
 function getReducedMotionServerSnapshot(): boolean {
   return false;
 }
@@ -238,9 +234,8 @@ export function CompanyMarquee({
   const PauseIcon = explicitlyPaused ? Play : Pause;
   const reducedMotion = useReducedMotion();
   const labelId = useId();
-  const viewport = useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(new Set());
-  const onFailure = (url: string) => setFailedImages(previous => new Set([...previous, url]));
+  const onFailure = (url: string) => setFailedImages(previous => previous.has(url) ? previous : new Set([...previous, url]));
   const visibleItems = items.map(entry => entry.imageUrl && failedImages.has(entry.imageUrl) ? { ...entry, imageUrl: null } : entry)
     .filter(entry => entry.kind === 'company' || entry.imageUrl);
   const rowCount: 1 | 2 =
@@ -253,7 +248,7 @@ export function CompanyMarquee({
   const compactMarks = tile === 'compact' && visibleItems.every((entry) =>
     entry.kind === 'company' && entry.imageUrl && isVectorMark(entry.imageUrl));
   const copyClass = `w-max min-w-[100vw] shrink-0 items-center gap-10 pr-10 sm:gap-16 sm:pr-16 ${compactMarks ? 'grid justify-items-center [--marquee-slot:7rem] sm:[--marquee-slot:8rem]' : 'flex'}`;
-  // Use mobile size floors to fill short rows without stretching items or excessive repeats.
+  // Stable repetitions cover desktop strips without resize subscriptions or hydration changes.
   const minimumWidth = (entries: MarqueeEntry[]) => entries.reduce((width, entry) => width + 40 + (entry.kind === 'person' ? 40 : entry.imageUrl && isVectorMark(entry.imageUrl) ? tile === 'compact' ? 112 : 176 : 208), 0);
   const copyStyle = compactMarks ? { gridTemplateColumns: `repeat(${columns}, minmax(var(--marquee-slot), 1fr))` } : undefined;
 
@@ -316,7 +311,7 @@ export function CompanyMarquee({
             {[false, true].map((duplicate) => (
               <div key={String(duplicate)} aria-hidden={duplicate || undefined} className={copyClass} style={copyStyle}>
                 <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} onFailure={onFailure} />
-                {!compactMarks && Array.from({ length: Math.max(0, Math.ceil(viewport / minimumWidth(trackItems)) - 1) }, (_, i) => (
+                {!compactMarks && Array.from({ length: Math.max(0, Math.ceil(1920 / minimumWidth(trackItems)) - 1) }, (_, i) => (
                   <span key={i} className="contents" aria-hidden="true" data-marquee-repeat>
                     <MarqueeItems items={trackItems} variant={variant} tone={tone} tile={tile} onFailure={onFailure} />
                   </span>

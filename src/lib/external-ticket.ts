@@ -103,8 +103,8 @@ export function isEventSellableTicketsSoldOut(
   return sellable.every((ticket) => ticket.quantity - ticket.sold <= 0);
 }
 
-export function isEventCapacityExhausted(event: { totalCapacity?: number | null; _count?: { registrations: number } }): boolean {
-  return event.totalCapacity != null && (event._count?.registrations ?? 0) >= event.totalCapacity;
+export function isEventCapacityExhausted(event: { totalCapacity?: number | null; externalTicketUrl?: string | null; _count?: { registrations: number } }): boolean {
+  return !hasExternalTicketConfigured(event.externalTicketUrl) && (event.totalCapacity ?? 0) > 0 && (event._count?.registrations ?? 0) >= event.totalCapacity!;
 }
 
 /**
@@ -129,7 +129,7 @@ export function resolvePublicTicketCta(input: {
    */
   allSellableTicketsSoldOut?: boolean;
 }): PublicTicketCta {
-  if (input.alreadyRegistered || input.capacityExhausted) {
+  if (input.alreadyRegistered) {
     return { kind: 'hidden' };
   }
 
@@ -157,7 +157,7 @@ export function resolvePublicTicketCta(input: {
     return { kind: 'hidden' };
   }
 
-  if (input.allSellableTicketsSoldOut) {
+  if (input.capacityExhausted || input.allSellableTicketsSoldOut) {
     return { kind: 'hidden' };
   }
 

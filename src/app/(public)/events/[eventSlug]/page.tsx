@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { buildExploreCards, resolveLandingTicketCta } from '@/lib/event-explore';
 // Use ISR for this public, non-personalized page to reduce rendering work and meet the same
 // performance goals as src/app/(public)/page.tsx.
 export const revalidate = 60;
@@ -192,6 +193,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     notFound();
   }
 
+  // Share one registration-closed predicate across capacity copy, ticket actions, and hero sharing.
+  const registrationClosed = isEventRegistrationClosed({ status: event.status,
+    endDate: event.endDate, now,
+  });
   const capacityExhausted = isEventCapacityExhausted(event);
 
   // Resolve the common public ticket CTA before inventory loading. Hidden and external CTAs can then
@@ -199,7 +204,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const ticketCta = resolvePublicTicketCta({
     eventSlug,
     ticketSaleOpen: event.ticketSaleOpen,
-    capacityExhausted,
+    capacityExhausted, now,
     externalTicketUrl: event.externalTicketUrl,
     status: event.status,
     endDate: event.endDate,
@@ -313,7 +318,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       hasTicketTypes: (await loadPurchasableTickets()).length > 0,
       customHeroCta: false,
     });
-    const featuredEventCta = capacityExhausted ? null : resolveComposedHeroCta({
+    const featuredEventCta = capacityExhausted || registrationClosed ? null : resolveComposedHeroCta({
       showRegister,
       ticketCta,
       heroCtaLabel: event.pageConfig?.heroCtaLabel,
@@ -404,11 +409,6 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
   const cfpPresentation = resolveCfpPublicPresentation({ ...event, showCfp: typeCapabilities.showCfp, now });
   const hasPublishedVolunteerNeeds = event._count.volunteerNeeds > 0;
-  // Share one registration-closed predicate across capacity copy, ticket actions, and hero sharing.
-  const registrationClosed = isEventRegistrationClosed({
-    status: event.status,
-    endDate: event.endDate,
-  });
   // Always surface capacity copy when closed (including uncapped), so past
   // events never omit the closed state or fall through to "Registration open".
   const capacityAvailability =
@@ -452,13 +452,13 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const travelContent = parseTravelContent(event.pageConfig?.travelContent);
   const venueParkingInfo = event.venue?.parkingInfo ?? null;
   const hasTravelInfo = hasTravelSectionData(travelContent, Boolean(venueParkingInfo?.trim()));
-  const dataAvailability = buildEventPageDataAvailability({
-    explore: { eventSlug, eventType: event.eventType, scheduleIsPublished,
-      hasPublicScheduleContent: featuredSessions.length > 0, hasPublicSpeakerContent: featuredSpeakers.length > 0,
-      tracks: typePresentation.showTracksSection ? event.tracks : [], sponsorsByTier: typeCapabilities.showSponsors ? [...sponsorsByTier, ...communityPartnerRows] : [],
-      venue: event.venue,
-      hasFaq: event._count.faqItems > 0, scholarshipOpen: event.scholarshipOpen, cfpPresentation,
-      showScheduleCta: typeCapabilities.showScheduleCta, ticketSaleOpen: showTicketsBand },
+  const resolvedTicketCta = resolveLandingTicketCta({ eventSlug, registrationClosed, capacityExhausted, ticketCtaKind: ticketCta.kind,
+    ticketCtaHref: ticketCta.kind === 'hidden' ? null : ticketCta.href, hasTicketTypes: purchasableTickets.length > 0, resolved: event.pageConfig ?? undefined });
+  const exploreCards = buildExploreCards({ eventSlug, eventType: event.eventType, scheduleIsPublished, hasPublicScheduleContent: featuredSessions.length > 0, hasPublicSpeakerContent: featuredSpeakers.length > 0,
+    tracks: typePresentation.showTracksSection ? event.tracks : [], sponsorsByTier: typeCapabilities.showSponsors ? [...sponsorsByTier, ...communityPartnerRows] : [], venue: event.venue,
+    hasFaq: event._count.faqItems > 0, scholarshipOpen: event.scholarshipOpen, cfpPresentation, showScheduleCta: typeCapabilities.showScheduleCta, ticketSaleOpen: showTicketsBand, resolvedTicketCta, venueParkingInfo, sessionSignupsEnabled: event.sessionSignupsEnabled === true,
+    paidTicketSaleOpen: ticketCta.kind === 'native' && showTicketsBand && purchasableTickets.some(ticket => ticket.price > 0), registerCtaLabel: typeCapabilities.registerCtaLabel });
+  const dataAvailability = buildEventPageDataAvailability({ exploreCards,
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
     hasFeaturedSpeakers: featuredSpeakers.length > 0,
@@ -535,7 +535,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           }
           capacityAvailability={capacityAvailability}
           registrationClosed={registrationClosed}
-          capacityExhausted={capacityExhausted}
+          capacityExhausted={capacityExhausted} resolvedTicketCta={resolvedTicketCta} exploreCards={exploreCards}
           calendarExportAvailable={event.status !== 'DRAFT'}
           scheduleIsPublished={scheduleIsPublished}
           hasPublicScheduleContent={featuredSessions.length > 0}

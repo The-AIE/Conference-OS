@@ -29,17 +29,13 @@ function measure(el: HTMLElement, axis: ScrollAxis): Edges {
   return { atStart: left <= 1, atEnd: left >= max - 1, progress: Math.min(1, Math.max(0, left / max)), overflow: true };
 }
 function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 const BUTTON_TONE: Record<ShowcaseTone, string> = {
   dark: 'border-white/20 bg-white/5 text-white hover:bg-white/15 focus-visible:outline-white disabled:text-white/30',
   light: 'border-stone-300 bg-white text-stone-800 hover:bg-stone-100 focus-visible:outline-stone-700 disabled:text-stone-300',
 };
-const BAR_TONE: Record<ShowcaseTone, { rail: string; thumb: string }> = {
-  dark: { rail: 'bg-white/10', thumb: 'bg-white/70' },
-  light: { rail: 'bg-stone-200', thumb: 'bg-stone-700' },
-};
+const BAR_TONE: Record<ShowcaseTone, { rail: string; thumb: string }> = { dark: { rail: 'bg-white/10', thumb: 'bg-white/70' }, light: { rail: 'bg-stone-200', thumb: 'bg-stone-700' }, };
 export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName = 'w-44 sm:w-52 lg:w-60', }: { children?: ReactNode; label: string; tone?: ShowcaseTone; itemClassName?: string; }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -54,10 +50,7 @@ export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName
       const el = trackRef.current;
       if (!el) return;
       const next = measure(el, axis.current);
-      setEdges((prev) =>
-        prev.atStart === next.atStart && prev.atEnd === next.atEnd && prev.overflow === next.overflow &&
-        Math.abs(prev.progress - next.progress) < 0.005 ? prev : next,
-      );
+      setEdges((prev) => prev.atStart === next.atStart && prev.atEnd === next.atEnd && prev.overflow === next.overflow && Math.abs(prev.progress - next.progress) < 0.005 ? prev : next, );
     });
   }, []);
   useEffect(() => {
@@ -67,27 +60,19 @@ export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName
     scheduleSync();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleSync) : null;
     observer?.observe(el);
-    return () => {
-      observer?.disconnect();
-      if (frame.current !== null) window.cancelAnimationFrame(frame.current);
-      frame.current = null;
-    };
+    return () => { observer?.disconnect(); if (frame.current !== null) window.cancelAnimationFrame(frame.current); frame.current = null; };
   }, [scheduleSync, items.length]);
   const page = useCallback((direction: -1 | 1) => {
     const el = trackRef.current;
     if (!el) return;
-    el.scrollBy({
-      left: direction * axis.current.sign * Math.max(160, el.clientWidth * 0.85),
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    });
+    el.scrollBy({ left: direction * axis.current.sign * Math.max(160, el.clientWidth * 0.85), behavior: prefersReducedMotion() ? 'auto' : 'smooth', });
   }, []);
   if (items.length === 0) return null;
   const fadeStart = edges.overflow && !edges.atStart ? 'transparent' : 'black';
   const fadeEnd = edges.overflow && !edges.atEnd ? 'transparent' : 'black';
   const bar = BAR_TONE[tone];
   const thumbWidth = 0.28;
-  return (
-    <div data-showcase-scroller data-overflow={edges.overflow ? 'true' : 'false'}>
+  return <div data-showcase-scroller data-overflow={edges.overflow ? 'true' : 'false'}>
       <div
         ref={trackRef} role="region" aria-label={label} tabIndex={0}
         onScroll={scheduleSync}
@@ -119,17 +104,14 @@ export function ShowcaseScroller({ children, label, tone = 'dark', itemClassName
             {([-1, 1] as const).map((direction) => {
               const disabled = direction === -1 ? edges.atStart : edges.atEnd;
               const Icon = direction === -1 ? ChevronLeft : ChevronRight;
-              return (
-                <button key={direction} type="button" onClick={() => page(direction)}
+              return <button key={direction} type="button" onClick={() => page(direction)}
                   disabled={disabled} aria-label={direction === -1 ? `Previous ${label}` : `More ${label}`}
                   className={`inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed ${BUTTON_TONE[tone]}`}>
                   <Icon className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />
-                </button>
-              );
+                </button>;
             })}
           </div>
         </div>
       ) : null}
-    </div>
-  );
+    </div>;
 }

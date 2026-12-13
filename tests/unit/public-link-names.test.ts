@@ -223,12 +223,12 @@ describe('public event CTA labels (#271 / #720 / #322)', () => {
       source('src/app/(public)/public-standalone-header.tsx');
     const nav = source('src/lib/public-event-nav.ts');
 
-    expect(eventSections).toContain('resolved.heroCtaLabel || registerCtaLabel');
+    expect(eventSections).toContain('heroCta.label || registerCtaLabel');
     expect(eventSections).toContain('Subscribe to stay in the loop');
     expect(eventSections).toContain('NewsletterSignupForm');
     // #322: Submit a Talk is gated by shouldShowHeroSubmitTalkCta (cfpOpen).
     expect(eventSections).toContain('shouldShowHeroSubmitTalkCta');
-    expect(eventSections).toContain('shouldShowHeroGetTicketsCta');
+    expect(source('src/lib/event-explore.ts')).toContain('shouldShowHeroGetTicketsCta');
     expect(eventSections).toContain('Submit a Talk');
     // Socials moved out of the hero into EventPublicFooter.
     expect(eventSections).not.toMatch(

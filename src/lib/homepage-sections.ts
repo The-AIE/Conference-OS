@@ -31,7 +31,7 @@ const log = createLogger('lib-homepage-sections');
  *
  *   hero -> sponsor marquee -> sizzle reel -> past speakers -> tracks -> program days ->
  *   testimonials -> events directory -> news -> newsletter -> contact -> site directory
- * The marketing-first plan runs TRACKS, PROGRAM_DAYS and TESTIMONIALS only when available.
+ * The marketing-first plan runs TRACKS, PROGRAM_DAYS and TESTIMONIALS concurrently; empty results render nothing.
  *
  * Keep this list and that comment in step. Every zero-row tenant renders this,
  * so a wrong entry here silently changes every unadopted homepage.

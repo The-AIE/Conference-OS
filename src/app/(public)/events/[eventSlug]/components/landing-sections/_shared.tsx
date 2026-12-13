@@ -9,6 +9,8 @@ import { Calendar, MapPin, Users, Clock } from "lucide-react";
 import { CompanyMarquee, type MarqueeEntry } from "@/components/company-marquee";
 import type { TestimonialCard } from "@/lib/testimonials";
 import { type ResolvedEventPageConfig } from "@/lib/event-page-config";
+import type { ComposedHeroCta } from '@/lib/featured-event-composition';
+import type { ExploreCard } from '@/lib/event-explore';
 import type { PublicTicketCta } from "@/lib/external-ticket";
 import type { CapacityAvailabilityMessage } from "@/lib/public-availability-messaging";
 import type { EventTravelContent } from "@/lib/event-travel-content";
@@ -89,6 +91,8 @@ export type EventLandingSectionsProps = {
    */
   registrationClosed?: boolean;
   capacityExhausted?: boolean;
+  resolvedTicketCta?: ComposedHeroCta | null;
+  exploreCards?: ExploreCard[];
   /**
    * The event has a public calendar export (/calendar.ics; not DRAFT). Gates
    * the hero "Add to calendar" link. Omitted/false → link hidden.

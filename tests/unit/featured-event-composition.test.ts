@@ -116,7 +116,7 @@ describe('resolveComposedHeroCta (#1973)', () => {
         resolveComposedHeroCta({ showRegister: false, ticketCta: { kind: 'hidden' }, ...pageCta }),
       ).toBeNull();
     }
-    // A sold-out native event (gate says no) still falls through to the pre-sale CTA only if set.
+    for (const kind of ['native', 'external'] as const) expect(resolveComposedHeroCta({ showRegister: false, ticketCta: { kind, href: '/register' }, ...PRE_SALE })).toBeNull();
     expect(
       resolveComposedHeroCta({
         showRegister: false,

@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { createElement } from 'react';
+import { createElement, Profiler } from 'react';
 import { renderToString } from 'react-dom/server';
 import { hydrateRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,9 +24,7 @@ describe('marquee loop geometry and timing (#726)', () => {
     for (const track of tracks) {
       expect(track.className).not.toContain('gap-'); expect(track.children).toHaveLength(2);
       const [original, duplicate] = [...track.children] as HTMLElement[];
-      expect(duplicate.getAttribute('aria-hidden')).toBe('true'); expect(original.className).toContain('min-w-[100vw]'); expect(original.className).toContain('pr-10');
-      expect(original.className).toContain('sm:pr-16'); expect(original.style.gridTemplateColumns).toBe(`repeat(${columns}, minmax(var(--marquee-slot), 1fr))`);
-      expect(original.className).toBe(duplicate.className); expect(original.style.cssText).toBe(duplicate.style.cssText);
+      expect(duplicate.getAttribute('aria-hidden')).toBe('true'); expect(original.className).toContain('min-w-[100vw]'); expect(original.className).toContain('pr-10'); expect(original.className).toContain('sm:pr-16'); expect(original.style.gridTemplateColumns).toBe(`repeat(${columns}, minmax(var(--marquee-slot), 1fr))`); expect(original.className).toBe(duplicate.className); expect(original.style.cssText).toBe(duplicate.style.cssText);
       for (const copy of [original, duplicate]) {
         expect(copy.children).toHaveLength(columns);
         const names = [...copy.querySelectorAll('img')].map(img => img.alt);
@@ -66,17 +64,14 @@ describe('marquee loop geometry and timing (#726)', () => {
     rerender(createElement(CompanyMarquee, { items: entries(17), rows }));
     expect(durations()).toEqual(Array(rows).fill(`${220 / rows}s`));
     fireEvent.click(screen.getByRole('button', { name: 'Pause scrolling' }));
-    expect([...container.querySelectorAll('.public-ticker-track')].every((el) => el.getAttribute('data-paused') === 'true')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Resume scrolling' }).getAttribute('aria-pressed')).toBe('true');
+    expect([...container.querySelectorAll('.public-ticker-track')].every((el) => el.getAttribute('data-paused') === 'true')).toBe(true); expect(screen.getByRole('button', { name: 'Resume scrolling' }).getAttribute('aria-pressed')).toBe('true');
   });
   it('reserves non-overlapping mobile space for the two-row pause control', () => {
-    const { container } = render(createElement(CompanyMarquee, {
-      items: entries(17), rows: 2, }));
+    const { container } = render(createElement(CompanyMarquee, { items: entries(17), rows: 2, }));
     const button = screen.getByRole('button', { name: 'Pause scrolling' });
     const controls = container.querySelector<HTMLElement>('[data-marquee-controls]');
     const strip = container.querySelector<HTMLElement>('[data-marquee-strip]');
-    expect(controls).not.toBeNull(); expect(strip).not.toBeNull(); expect(controls?.contains(button)).toBe(true); expect(controls?.className).toContain('min-h-7');
-    expect(button.className).not.toContain('absolute'); expect(button.className).not.toContain('-translate-y-1/2'); expect(controls?.nextElementSibling).toBe(strip);
+    expect(controls).not.toBeNull(); expect(strip).not.toBeNull(); expect(controls?.contains(button)).toBe(true); expect(controls?.className).toContain('min-h-7'); expect(button.className).not.toContain('absolute'); expect(button.className).not.toContain('-translate-y-1/2'); expect(controls?.nextElementSibling).toBe(strip);
   });
 });
 describe('showcase paint and keyboard contracts (#726)', () => {
@@ -108,18 +103,14 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     expect(screen.getByRole('textbox', { name: 'First' })).toBe(first); expect(document.activeElement).toBe(first);
   });
   it('keeps focus and lifted cards inside padded unmasked paint space', () => {
-    const { container } = render(createElement(ShowcaseScroller, { label: 'Speakers' },
-      createElement('a', { href: '/speaker', className: 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' }, 'Ada')));
+    const { container } = render(createElement(ShowcaseScroller, { label: 'Speakers' }, createElement('a', { href: '/speaker', className: 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' }, 'Ada')));
     const region = screen.getByRole('region', { name: 'Speakers' });
-    expect(region.className).toContain('overflow-x-auto'); expect(region.className).toContain('p-4'); expect(region.className).toContain('-m-4');
-    expect(region.className).toContain('focus-visible:-outline-offset-2'); expect(region.className).toContain('focus-within:[mask-image:none]');
-    expect(region.className).not.toContain('outline-offset-4');
+    expect(region.className).toContain('overflow-x-auto'); expect(region.className).toContain('p-4'); expect(region.className).toContain('-m-4'); expect(region.className).toContain('focus-visible:-outline-offset-2'); expect(region.className).toContain('focus-within:[mask-image:none]'); expect(region.className).not.toContain('outline-offset-4');
     region.focus();
     expect(document.activeElement).toBe(region);
     screen.getByRole('link', { name: 'Ada' }).scrollIntoView = vi.fn();
     screen.getByRole('link', { name: 'Ada' }).focus();
-    expect(screen.getByRole('link', { name: 'Ada' }).scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'start', behavior: 'instant' });
-    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Ada' })); expect(container.querySelector('ul')?.className).toContain('gap-4');
+    expect(screen.getByRole('link', { name: 'Ada' }).scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'start', behavior: 'instant' }); expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Ada' })); expect(container.querySelector('ul')?.className).toContain('gap-4');
   });
   it.each(['ltr', 'negative', 'reverse', 'default'])('supports keyboard paging without stealing link keys and honors reduced motion', model => {
     const create = document.createElement.bind(document);
@@ -137,10 +128,7 @@ describe('showcase paint and keyboard contracts (#726)', () => {
     const region = screen.getByRole('region', { name: 'Speakers' });
     let position = model === 'default' ? 800 : 0;
     const sign = model === 'negative' || model === 'default' ? -1 : 1;
-    const scrollBy = vi.fn(({ left }) => {
-      position = Math.max(model === 'negative' ? -800 : 0, Math.min(model === 'negative' ? 0 : 800, position + left));
-      fireEvent.scroll(region);
-    });
+    const scrollBy = vi.fn(({ left }) => { position = Math.max(model === 'negative' ? -800 : 0, Math.min(model === 'negative' ? 0 : 800, position + left)); fireEvent.scroll(region); });
     Object.defineProperties(region, { clientWidth: { value: 400 }, scrollWidth: { value: 1200 }, scrollBy: { value: scrollBy }, scrollLeft: { get: () => position } });
     act(() => measure(0));
     for (const label of ['More Speakers', 'Previous Speakers']) {
@@ -180,8 +168,7 @@ it('reserves identical control geometry from server paint through overflow measu
   const root = hydrateRoot(host, element);
   await act(async () => {});
   act(() => measure(0));
-  expect(host.querySelector('[data-showcase-controls]')?.className).toBe(geometry); expect(host.querySelector('[data-showcase-controls]')?.getAttribute('aria-hidden')).toBe('false');
-  expect(host.querySelector('button[aria-label="More Speakers"]')?.hasAttribute('disabled')).toBe(false);
+  expect(host.querySelector('[data-showcase-controls]')?.className).toBe(geometry); expect(host.querySelector('[data-showcase-controls]')?.getAttribute('aria-hidden')).toBe('false'); expect(host.querySelector('button[aria-label="More Speakers"]')?.hasAttribute('disabled')).toBe(false);
   act(() => root.unmount());
 });
 it.each([false, true])('retains accessible organization names after every logo fails (reduced=%s)', reduced => {
@@ -201,4 +188,12 @@ it.each([false, true])('retains accessible organization names after every logo f
     expect(copies[0].innerHTML).toBe(copies[1].innerHTML); expect(copies[0].querySelector('[data-marquee-repeat]')).not.toBeNull();
     fireEvent.click(pause!); expect(screen.getByRole('button', { name: 'Resume scrolling' })).toBe(pause);
   }
+});
+it('keeps marquee hydration and resize bursts stable without rebuilding the roster', async () => {
+  const commits = vi.fn(); const element = createElement(Profiler, { id: 'marquee', onRender: commits }, createElement(CompanyMarquee, { items: entries(2) }));
+  const host = document.createElement('div'); host.innerHTML = renderToString(element); const before = host.innerHTML;
+  const errors = vi.fn(); const root = hydrateRoot(host, element, { onRecoverableError: errors }); await act(async () => {});
+  expect(host.innerHTML).toBe(before); expect(errors).not.toHaveBeenCalled(); commits.mockClear();
+  for (let width = 800; width < 1000; width++) { Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }); act(() => { window.dispatchEvent(new Event('resize')); }); }
+  expect(commits).not.toHaveBeenCalled(); act(() => root.unmount());
 });

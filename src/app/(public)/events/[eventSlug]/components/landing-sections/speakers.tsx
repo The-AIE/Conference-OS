@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { Fragment } from "react";
+import { Fragment, type ElementType } from "react";
 import { ShowcaseScroller } from "@/components/showcase-scroller";
 import Link from "next/link";
 import { PersonAvatar } from "@/components/person-avatar";
@@ -15,7 +15,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
   const { eventSlug, featuredSpeakers, visualTemplate = 'orbit' } = props;
   if (featuredSpeakers.length === 0) return null;
   const isBroadside = visualTemplate === 'broadside';
-  const List = isBroadside ? 'ul' : ShowcaseScroller;
+  const List: ElementType = isBroadside ? 'ul' : ShowcaseScroller;
   const Item = isBroadside ? 'li' : Fragment;
   return (
     <section
@@ -50,7 +50,7 @@ export function SpeakersSection(props: EventLandingSectionsProps) {
             See all speakers →
           </Link>
         </div>
-        <List label="Featured speakers" {...(isBroadside ? { className: 'grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3' } : {})}>
+        <List {...(isBroadside ? { 'aria-label': "Featured speakers", className: 'grid grid-cols-1 gap-10 sm:grid-cols-2 lg:grid-cols-3' } : { label: 'Featured speakers' })}>
           {featuredSpeakers.map((speaker) => {
             const subtitle = [speaker.title, speaker.company]
               .filter(Boolean)

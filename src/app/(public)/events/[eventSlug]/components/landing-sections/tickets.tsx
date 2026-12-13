@@ -5,16 +5,16 @@
 import { Ticket } from "lucide-react";
 import { CtaBand, type EventLandingSectionsProps } from "./_shared";
 
-import { ticketAvailabilityCopy } from '@/lib/event-explore';
+import { ticketAvailabilityCopy, resolveLandingTicketCta } from '@/lib/event-explore';
 
 export function TicketsSection(props: EventLandingSectionsProps) {
   const title = props.ticketsSectionTitle || 'Tickets';
   const detail = !props.ticketCtaExternal && ['WEBINAR', 'DINNER', 'MEETUP', 'COHORT', 'DESTINATION'].includes(props.eventType) ? props.ticketsSectionBody : null;
-  const body = [ticketAvailabilityCopy(props), detail].filter(Boolean).join(' ');
-  const label =
-    props.resolved.heroCtaLabel || props.registerCtaLabel || 'Register';
-  const href =
-    props.ticketCtaHref || `/events/${props.eventSlug}/register`;
+  const body = detail && ['COHORT', 'DESTINATION'].includes(props.eventType) ? detail : [ticketAvailabilityCopy(props), detail].filter(Boolean).join(' ');
+  const cta = resolveLandingTicketCta(props);
+  if (!cta && props.ticketCtaKind !== undefined) return null;
+  const label = cta?.label || props.registerCtaLabel || 'Register';
+  const href = cta?.href || props.ticketCtaHref || `/events/${props.eventSlug}/register`;
   return (
     <CtaBand
       id="tickets-heading"

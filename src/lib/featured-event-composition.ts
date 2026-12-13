@@ -18,13 +18,13 @@ export interface FeaturedEventCompositionInput {
 export interface ComposedHeroCta {
   readonly href: string;
   readonly external: boolean;
-  /** Present only for the owner's pre-sale CTA; registration uses the default label. */
+  /** Label resolved with the destination; omitted to use the event-type default. */
   readonly label?: string;
 }
 
 /**
  * Prefer the registration destination when the standard hero availability gate allows it, requiring
- * purchasable inventory for native checkout. Otherwise use the validated configured pre-sale CTA,
+ * purchasable inventory for native checkout. Hidden registration may use the configured pre-sale CTA,
  * never the page itself.
  */
 export function resolveComposedHeroCta(input: {
@@ -39,6 +39,7 @@ export function resolveComposedHeroCta(input: {
       external: input.ticketCta.kind === 'external',
     };
   }
+  if (input.ticketCta.kind !== 'hidden') return null;
   const label = input.heroCtaLabel?.trim();
   const href = input.heroCtaHref?.trim();
   if (label && href) {

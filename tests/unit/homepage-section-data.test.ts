@@ -342,6 +342,7 @@ describe('unadopted homepage load plan (#726)', () => {
     expect(data).toEqual({ SPEAKERS: 'loaded', TRACKS: 'loaded', PROGRAM_DAYS: 'loaded', TESTIMONIALS: 'loaded' });
   });
   it('keeps paired source comments and the organizer guide truthful about defaults', () => {
+    expect(readFileSync('docs/user/event-setup-how-to.md', 'utf8')).not.toContain('single availability probe');
     const page = readFileSync(join(process.cwd(), 'src/app/(public)/page.tsx'), 'utf8');
     const model = readFileSync(join(process.cwd(), 'src/lib/homepage-sections.ts'), 'utf8');
     const guide = readFileSync(join(process.cwd(), 'docs/user/event-setup-how-to.md'), 'utf8');

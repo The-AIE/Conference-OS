@@ -139,3 +139,23 @@ export function speakerSnapshot(fields: Partial<SpeakerDisplay>): SpeakerDisplay
     ...fields,
   };
 }
+
+let speakerCaseRules: { upper: string; lower: string; sigma: string } | undefined;
+/** Match runtime ECMAScript casing independently of database locale; collapse whitespace afterward. */
+export function speakerSqlCaseRules() {
+  if (speakerCaseRules) return speakerCaseRules;
+  let upper = '', lower = ''; const cased: number[] = [], ignorable: number[] = [];
+  for (let cp = 1; cp <= 0x10ffff; cp++) {
+    const char = String.fromCodePoint(cp), folded = char.toLowerCase(), ignore = /\p{Case_Ignorable}/u.test(char);
+    if (ignore) ignorable.push(cp); else if (/\p{Cased}/u.test(char)) cased.push(cp);
+    if (char !== folded && char !== 'İ') { upper += char; lower += folded; }
+  }
+  const ranges = (points: number[]) => points.flatMap((cp, i) => {
+    if (i && cp === points[i - 1] + 1) return [];
+    let end = i; while (points[end + 1] === points[end] + 1) end++;
+    const escape = (value: number) => String.fromCodePoint(value).replace(/[\\\]\-^]/g, '\\$&');
+    return [escape(cp) + (end === i ? '' : '-' + escape(points[end]))];
+  }).join('');
+  const c = ranges(cased), i = ranges(ignorable);
+  return speakerCaseRules = { upper, lower, sigma: `([${c}][${i}]*)Σ(?![${i}]*[${c}])` };
+}

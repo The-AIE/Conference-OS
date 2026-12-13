@@ -12,7 +12,7 @@ import { publicEventListingWhere } from '@/lib/public-event-listing';
 
 import { Prisma } from '@prisma/client';
 import { COMMUNITY_PARTNER_TIER_NAME } from '@/lib/community-partners-core';
-import { peopleOnSession, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES } from '@/lib/public-speaker-people';
+import { PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES } from '@/lib/public-speaker-people';
 import { prisma } from '@/lib/db';
 import {
   MAX_SPEAKER_WALL_LIMIT,
@@ -28,7 +28,7 @@ import {
   resolveSpeakerDisplay,
   soleLinkedAccount,
   speakerSnapshot,
-  strictSpeakerNameKey,
+  strictSpeakerNameKey, speakerSqlCaseRules,
   type LinkedSpeakerProfiles,
 } from '@/lib/speaker-display';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
@@ -37,7 +37,7 @@ import { deduplicateParticipatingOrganizations, hasOrganizationLogo } from '@/li
 export const PUBLIC_PREVIEW_BUDGETS = {
   featuredSessions: { shown: 6, fetched: 6 },
   featuredKeynotes: { shown: 6, fetched: 6 },
-  featuredSpeakers: { shown: 8, fetched: 1025 },
+  featuredSpeakers: { shown: 8, fetched: 8 },
   paidSponsors: { shown: 12, fetched: 12 },
   communityPartners: { shown: 12, fetched: 12 },
   attendeeOrganizations: { shown: 16, fetched: 17 },
@@ -613,50 +613,48 @@ export type FeaturedSpeakerRow = {
   company: string | null;
 };
 
-/** Narrow candidate rows, plus one sentinel; the public result remains eight people. */
-export const PUBLIC_SPEAKER_SOURCE_LIMIT = 1024;
-type SourceRow = Omit<FeaturedSpeakerRow, 'name'> & { name: string | null; sessionId: string; speakerName: string | null;
-  speakerPhoto: string | null; speakerTitle: string | null; speakerCompany: string | null;
-  jobTitle: string | null; organization: string | null };
-export async function loadEventFeaturedSpeakers(input: {
-  eventId: string;
-  startDate: Date;
-  endDate: Date;
-  scheduleStatus: ScheduleVisibilityState;
-}): Promise<FeaturedSpeakerRow[]> {
-  if (!isSchedulePublished(input.scheduleStatus)) return [];
-  const whitespace = ' \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'; const sourceLimit = Math.min(PUBLIC_SPEAKER_SOURCE_LIMIT, PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched - 1);
-  const rows = await prisma.$queryRaw<SourceRow[]>(Prisma.sql`
-    SELECT s.id AS "sessionId", s."speakerName", s."speakerPhoto", s."speakerTitle", s."speakerCompany",
-      p.name, p."imageUrl" AS photo, p.title, p.company, c."jobTitle", c.organization
-    FROM "Session" s LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id
-    LEFT JOIN "CfpSubmission" c ON c."sessionId" = s.id AND c."eventId" = s."eventId"
-    WHERE s."eventId" = ${input.eventId} AND s."isPublished" = true AND (btrim(coalesce(s."speakerName", ''), ${whitespace}) <> '' OR btrim(coalesce(p.name, ''), ${whitespace}) <> '')
-      AND s."sessionType"::text NOT IN (${Prisma.join([...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES])})
-      AND s."startTime" >= ${input.startDate} AND s."endTime" <= ${input.endDate} AND s."endTime" > s."startTime"
-    ORDER BY s."sessionType", s."speakerName", s."startTime", s.id, p."displayOrder", p.id
-    LIMIT ${sourceLimit + 1}
-  `);
-  // Never infer flat-field ownership from a partially fetched panel. The sentinel identifies
-  // its session, which is omitted if the source bound splits that session's speaker rows.
-  const incomplete = rows.length > sourceLimit ? rows[sourceLimit].sessionId : null;
-  const sessions = new Map<string, SourceRow[]>();
-  for (const row of rows.slice(0, sourceLimit)) {
-    if (row.sessionId === incomplete) continue;
-    const group = sessions.get(row.sessionId) ?? []; group.push(row); sessions.set(row.sessionId, group);
-  }
-  const featured = new Map<string, FeaturedSpeakerRow>();
-  for (const group of sessions.values()) {
-    const first = group[0];
-    for (const person of peopleOnSession({ ...first, cfpSubmission: first,
-      speakers: group.flatMap(row => row.name === null ? [] : [{ name: row.name, imageUrl: row.photo, title: row.title, company: row.company }]) })) {
-      const key = strictSpeakerNameKey(person.name);
-      if (key && !featured.has(key)) featured.set(key, { name: person.name, photo: person.photo, title: person.jobTitle, company: person.company });
-    }
-  }
-  return [...featured.values()].slice(0, PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.shown);
+/** The database resolves ownership and distinct identities before returning at most eight people. */
+export const PUBLIC_SPEAKER_SOURCE_LIMIT = 8;
+const speakerWhitespace = ' \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+export async function loadEventFeaturedSpeakers(input: { eventId: string; startDate: Date; endDate: Date; scheduleStatus: ScheduleVisibilityState }): Promise<FeaturedSpeakerRow[]> {
+  const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers;
+  if (!isSchedulePublished(input.scheduleStatus) || budget.fetched < budget.shown) return [];
+  const rules = speakerSqlCaseRules(); const key = (name: Prisma.Sql) => Prisma.sql`regexp_replace(translate(replace(regexp_replace(btrim(coalesce(${name}, ''), r.ws), r.sigma, '\\1ς', 'g'), 'İ', 'i̇'), r.upper, r.lower), r.spaces, ' ', 'g')`;
+  const rows = await prisma.$queryRaw<FeaturedSpeakerRow[]>(Prisma.sql`
+WITH rules AS (SELECT ${speakerWhitespace}::text ws, ${`[${speakerWhitespace}]+`}::text spaces,
+ ${rules.upper}::text upper, ${rules.lower}::text lower, ${rules.sigma}::text sigma),
+source AS (
+ SELECT s.id, s."sessionType", s."speakerName", s."startTime", p."displayOrder", p.id pid,
+ coalesce(nullif(btrim(p.name, r.ws), ''), btrim(s."speakerName", r.ws)) name,
+ ${key(Prisma.sql`coalesce(p.name, s."speakerName")`)} person_key, ${key(Prisma.sql`s."speakerName"`)} flat_key,
+ nullif(btrim(p."imageUrl", r.ws), '') photo, nullif(btrim(p.title, r.ws), '') title, nullif(btrim(p.company, r.ws), '') company,
+ nullif(btrim(s."speakerPhoto", r.ws), '') flat_photo, nullif(btrim(s."speakerTitle", r.ws), '') flat_title,
+ nullif(btrim(s."speakerCompany", r.ws), '') flat_company, nullif(btrim(c."jobTitle", r.ws), '') cfp_title, nullif(btrim(c.organization, r.ws), '') cfp_company
+ FROM "Session" s CROSS JOIN rules r
+ LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id AND btrim(p.name, r.ws) <> ''
+ LEFT JOIN "CfpSubmission" c ON c."sessionId" = s.id AND c."eventId" = s."eventId"
+ WHERE s."eventId" = ${input.eventId} AND s."isPublished" = true
+ AND (btrim(coalesce(s."speakerName", ''), r.ws) <> '' OR p.id IS NOT NULL)
+ AND s."sessionType"::text NOT IN (${Prisma.join([...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES])})
+ AND s."startTime" >= ${input.startDate} AND s."endTime" <= ${input.endDate} AND s."endTime" > s."startTime"
+), owned AS (
+ SELECT source.*, person_key = flat_key OR NOT bool_or(person_key = flat_key) OVER (PARTITION BY id) inherits FROM source
+), people AS (
+ SELECT DISTINCT ON (person_key) name,
+ coalesce(photo, CASE WHEN inherits THEN flat_photo END) photo,
+ coalesce(title, CASE WHEN inherits THEN flat_title END, CASE WHEN person_key = flat_key THEN cfp_title END) title,
+ coalesce(company, CASE WHEN inherits THEN flat_company END, CASE WHEN person_key = flat_key THEN cfp_company END) company,
+ "sessionType", "speakerName", "startTime", id, "displayOrder", pid
+ FROM owned ORDER BY person_key, "sessionType", "speakerName", "startTime", id, "displayOrder", pid
+)
+SELECT name, photo, title, company FROM people ORDER BY "sessionType", "speakerName", "startTime", id, "displayOrder", pid
+LIMIT ${Math.min(PUBLIC_SPEAKER_SOURCE_LIMIT, budget.fetched)}
+`);
+  // Defensive normalization for adapters; SQL already returns the bounded distinct roster.
+  const people = new Map<string, FeaturedSpeakerRow>();
+  for (const row of rows) { const key = strictSpeakerNameKey(row.name); if (key && !people.has(key)) people.set(key, { ...row, name: row.name.trim() }); }
+  return [...people.values()].slice(0, budget.shown);
 }
-
 export async function loadEventFeaturedKeynotes(input: {
   eventId: string;
   scheduleStatus: ScheduleVisibilityState;

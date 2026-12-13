@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { resolveComposedHeroCta } from '@/lib/featured-event-composition';
+import { shouldShowHeroGetTicketsCta } from '@/lib/event-hero-ctas';
+import { resolveComposedHeroCta, type ComposedHeroCta } from '@/lib/featured-event-composition';
 export type ExploreInput = {
   eventSlug: string; eventType: string; tracks: readonly unknown[]; sponsorsByTier: readonly unknown[];
   communityPartners?: readonly unknown[]; scheduleIsPublished?: boolean; hasPublicScheduleContent?: boolean;
@@ -11,6 +12,8 @@ export type ExploreInput = {
   hasFaq?: boolean; cfpPresentation?: { featureOff: true } | { featureOff: false; copy: { state: string } } | null;
   scholarshipOpen?: boolean; ticketSaleOpen?: boolean; paidTicketSaleOpen?: boolean; capacityExhausted?: boolean;
   ticketCtaHref?: string | null; ticketCtaExternal?: boolean; registerCtaLabel?: string;
+  ticketCtaKind?: 'hidden' | 'native' | 'external'; hasTicketTypes?: boolean; registrationClosed?: boolean;
+  resolvedTicketCta?: ComposedHeroCta | null; exploreCards?: ExploreCard[];
   resolved?: { heroCtaLabel: string | null; heroCtaHref: string | null };
 };
 export function ticketAvailabilityCopy(props: Pick<ExploreInput, 'paidTicketSaleOpen' | 'eventType' | 'ticketCtaExternal'>) {
@@ -19,7 +22,6 @@ export function ticketAvailabilityCopy(props: Pick<ExploreInput, 'paidTicketSale
     : props.eventType === 'COHORT' ? 'Enrollment is open. Save your place.'
     : 'Registration is open. Save your place.';
 }
-
 export type ExploreCard = {
   key: string; title: string; href: string;
   body: string; stat: string | null;
@@ -56,12 +58,17 @@ export function buildExploreCards(props: ExploreInput): ExploreCard[] {
     add("cfp", "Speak", "The call for proposals is open. Pitch a session.", "Open now");
   }
   if (props.scholarshipOpen) add("scholarships", "Scholarships", "Apply for a seat if cost stands between you and the room.", "Open now");
-  if (props.ticketSaleOpen && !props.capacityExhausted) {
-    const custom = Boolean(props.resolved?.heroCtaLabel?.trim() && props.resolved?.heroCtaHref?.trim());
-    const cta = resolveComposedHeroCta({ showRegister: !custom,
-      ticketCta: { kind: props.ticketCtaExternal ? 'external' : 'native', href: props.ticketCtaHref ?? `${base}/register` },
-      heroCtaLabel: props.resolved?.heroCtaLabel, heroCtaHref: props.resolved?.heroCtaHref });
-    if (cta) add("tickets", cta.label || (!props.resolved?.heroCtaHref && props.resolved?.heroCtaLabel) || props.registerCtaLabel || "Register", ticketAvailabilityCopy({ ...props, ticketCtaExternal: cta.external }), null, cta.href, cta.external);
-  }
+  const cta = props.ticketSaleOpen ? resolveLandingTicketCta(props) : null;
+  if (cta) add("tickets", cta.label || props.registerCtaLabel || "Register", ticketAvailabilityCopy({ ...props, ticketCtaExternal: cta.external }), null, cta.href, cta.external);
   return cards;
+}
+export function resolveLandingTicketCta(props: Pick<ExploreInput, 'resolvedTicketCta' | 'registrationClosed' | 'capacityExhausted' | 'ticketCtaKind' | 'ticketCtaExternal' | 'ticketCtaHref' | 'ticketSaleOpen' | 'hasTicketTypes' | 'resolved' | 'eventSlug'>): ComposedHeroCta | null {
+  if (props.resolvedTicketCta !== undefined) return props.resolvedTicketCta;
+  const kind = props.ticketCtaKind ?? (props.ticketCtaExternal ? 'external' : props.ticketSaleOpen ? 'native' : 'hidden');
+  if (props.registrationClosed || (props.capacityExhausted && kind !== 'external')) return null;
+  const custom = Boolean(props.resolved?.heroCtaLabel?.trim() && props.resolved?.heroCtaHref?.trim());
+  const showRegister = shouldShowHeroGetTicketsCta({ ticketCtaKind: kind, hasTicketTypes: props.hasTicketTypes === true, customHeroCta: false });
+  const cta = resolveComposedHeroCta({ showRegister, ticketCta: { kind, href: props.ticketCtaHref || `/events/${props.eventSlug}/register` },
+    heroCtaLabel: props.resolved?.heroCtaLabel, heroCtaHref: props.resolved?.heroCtaHref });
+  return cta && !custom && props.resolved?.heroCtaLabel?.trim() ? { ...cta, label: props.resolved.heroCtaLabel.trim() } : cta;
 }

@@ -234,3 +234,10 @@ describe('public preview render budgets (#1698)', () => {
     ).toBe('/speakers');
   });
 });
+
+it.each(['orbit', 'broadside'] as const)('names the %s speaker collection without invalid DOM attributes', visualTemplate => {
+  const { container } = render(createElement(EventLandingSections, landingProps({ visualTemplate, featuredSpeakers: [{ name: 'Ada', title: null, company: null, photo: null }], resolved: { ...RESOLVED, sections: ['speakers'] } })));
+  expect(container.querySelector('ul[label]')).toBeNull();
+  expect(screen.getByRole(visualTemplate === 'broadside' ? 'list' : 'region', { name: 'Featured speakers' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Ada/ }).getAttribute('href')).toBe('/events/devconf/speakers/ada');
+});

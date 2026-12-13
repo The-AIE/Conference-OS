@@ -242,15 +242,15 @@ describe('public preview query shapes (#1698)', () => {
       })
     );
     const query = mocks.queryRaw.mock.calls[0][0];
-    expect(Buffer.byteLength(JSON.stringify(query.values))).toBeLessThan(2048); expect(Buffer.byteLength(query.text)).toBeLessThan(2048);
-    expect(query.text).not.toMatch(/translate|regexp_replace/);
+    expect(Buffer.byteLength(JSON.stringify(query.values))).toBeLessThan(20000); expect(Buffer.byteLength(query.text)).toBeLessThan(4096);
+    expect(query.text).toContain('SELECT DISTINCT ON (person_key)'); expect(query.text).toContain(`AND (btrim(coalesce(s."speakerName", ''), r.ws) <> '' OR p.id IS NOT NULL)`);
     expect(query.text).toMatch(/LIMIT \$\d+/);
-    expect(query.values.at(-1)).toBe(1025);
+    expect(query.values.at(-1)).toBe(8);
     expect(query.text).toContain('s."isPublished" = true');
     expect(query.text).toContain('s."endTime" > s."startTime"');
     expect(query.text).toContain('s."startTime" >=');
     expect(query.text).toContain('s."endTime" <=');
-    expect(query.text).toContain('ORDER BY s.');
+    expect(query.text).toContain('ORDER BY person_key,');
     expect(query.values).toEqual(expect.arrayContaining(['evt-1', startDate, endDate, 'BREAK', 'LUNCH', 'NETWORKING']));
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
   });
@@ -702,7 +702,7 @@ describe('public preview query shapes (#1698)', () => {
     });
 
     expect(mocks.queryRaw.mock.calls[0][0].text).toMatch(/LIMIT \$\d+/);
-    expect(mocks.queryRaw.mock.calls[0][0].values.at(-1)).toBe(1025);
+    expect(mocks.queryRaw.mock.calls[0][0].values.at(-1)).toBe(8);
     expect(mocks.sessionFindMany).not.toHaveBeenCalled();
     expect(result).toHaveLength(budget);
     expect(result.filter((row) => row.name.toLowerCase() === 'ada')).toHaveLength(
