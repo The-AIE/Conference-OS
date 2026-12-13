@@ -16,6 +16,7 @@ import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notif
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import { log, revalidateEventTickets } from "./_shared";
 import { markInvoicePaidInTransaction, voidStripeInvoiceForOrder, assertInvoiceCancellationReady, StripeInvoiceCancellationError } from '@/lib/payments/ticket-invoice';
+import { invoiceDueDateHoldsEnabled, confirmedInvoiceDueAt } from '@/lib/ticketing/invoice-due-holds';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -139,6 +140,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
   try {
     await requireEventPermission('event:manage', { eventId });
     if (!process.env.STRIPE_SECRET_KEY) return { error: 'Stripe is not configured' };
+    const dueHolds = invoiceDueDateHoldsEnabled();
     const readEligibleInvoice = async (tx: Prisma.TransactionClient) => {
       const invoice = await tx.ticketInvoice.findFirst({
         where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId, paymentStatus: 'PENDING' } },
@@ -147,6 +149,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       if (!invoice) return null;
       if (!invoice.ticketOrder.registrations.length || invoice.ticketOrder.registrations.some(row => row.status !== 'PENDING' || (!invoice.ticketOrder.stripeInvoiceId && !hasActiveInventoryReservation(row)))) return 'expired';
       const rows = invoice.ticketOrder.registrations, now = new Date();
+      if (dueHolds && invoice.ticketOrder.stripeInvoiceId && rows.some(row => row.inventoryExpiresAt && row.inventoryExpiresAt <= now)) return 'expired';
       // Occupancy reads create the reverse SSI dependency when another payment wins at expiry.
       for (const row of rows) {
         const where = { ...occupyingInventoryWhere({ ticketTypeId: row.ticketTypeId }, now), id: { notIn: rows.map(r => r.id) } };
@@ -197,16 +200,27 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
       stripeInvoice = await stripe.invoices.retrieve(stripeInvoiceId);
       if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
     }
-    const binding = await runInventoryTransaction(async tx => {
+    const bind = () => runInventoryTransaction(async tx => {
       const current = await readEligibleInvoice(tx);
       if (!current || typeof current === 'string') return current ?? 'unavailable';
       if (current.ticketOrder.stripeInvoiceId && current.ticketOrder.stripeInvoiceId !== stripeInvoiceId) return 'conflict';
       if (current.amountCents !== localInvoice.amountCents || current.currency !== localInvoice.currency) return 'conflict';
-      if (!current.ticketOrder.stripeInvoiceId && stripeInvoice.status !== 'draft') return 'conflict';
-      await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId, paymentMethod: 'STRIPE' } });
-      await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { inventoryExpiresAt: STRIPE_INVOICE_OPEN_HOLD_UNTIL } });
+      if (!dueHolds && !current.ticketOrder.stripeInvoiceId && stripeInvoice.status !== 'draft') return 'conflict';
+      const expected = { stripeInvoiceId: stripeInvoiceId!, invoiceId: current.id, orderId: current.ticketOrderId, eventId };
+      if (dueHolds && (stripeInvoice.amount_due !== current.amountCents || stripeInvoice.currency !== current.currency)) return 'conflict';
+      const expiresAt = dueHolds ? confirmedInvoiceDueAt(stripeInvoice, expected) : STRIPE_INVOICE_OPEN_HOLD_UNTIL;
+      // A resend must never extend a previously issued finite hold.
+      if (dueHolds && current.ticketOrder.stripeInvoiceId && current.ticketOrder.registrations.some(row =>
+        row.inventoryExpiresAt && row.inventoryExpiresAt.getTime() !== STRIPE_INVOICE_OPEN_HOLD_UNTIL.getTime() && row.inventoryExpiresAt.getTime() !== expiresAt.getTime())) return 'conflict';
+      await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId, paymentMethod: 'STRIPE', ...(dueHolds ? { dueAt: expiresAt } : {}) } });
+      await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { inventoryExpiresAt: expiresAt } });
+      if (dueHolds) {
+        await tx.ticketInvoice.update({ where: { id: current.id }, data: { dueAt: expiresAt } });
+        confirmedInvoiceDueAt(stripeInvoice, expected);
+      }
       return 'bound';
     });
+    const binding = dueHolds ? 'bound' : await bind();
     if (binding !== 'bound') {
       // A concurrent sender may have bound this shared draft; leave it alone.
       // With auto_advance: false, the draft cannot be paid or finalize itself.
@@ -223,6 +237,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         { idempotencyKey: `conference-os-invoice-finalize-${localInvoice.id}` }
       );
     }
+    if (dueHolds) confirmedInvoiceDueAt(stripeInvoice, { stripeInvoiceId, invoiceId: localInvoice.id, orderId: localInvoice.ticketOrderId, eventId });
     if (stripeInvoice.status === 'open') {
       if (stripeInvoice.amount_due !== localInvoice.amountCents || stripeInvoice.currency !== localInvoice.currency) return { error: 'Failed to create Stripe invoice' };
       stripeInvoice = await stripe.invoices.sendInvoice(
@@ -231,6 +246,7 @@ export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) 
         { idempotencyKey: `conference-os-invoice-send-${localInvoice.id}` }
       );
     }
+    if (dueHolds && await bind() !== 'bound') return { error: 'Failed to create Stripe invoice' };
     revalidatePath(`/organizer/events/${localInvoice.ticketOrder.event.slug}/tickets`);
     return { data: { stripeInvoiceId, hostedInvoiceUrl: stripeInvoice.hosted_invoice_url } };
   } catch {

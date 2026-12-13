@@ -164,6 +164,7 @@ const CHECKS: Check[] = [
     validate: v => validateKeyPrefix(v, 'pk_', 'pk_live_') },
   { key: 'CLERK_SECRET_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys.',
     validate: v => validateKeyPrefix(v, 'sk_', 'sk_live_') },
+  { key: 'STRIPE_INVOICE_DUE_DATE_HOLDS', level: 'optional', hint: 'Dark by default. Unset, empty, false, or malformed values retain indefinite Stripe invoice holds. Owner enablement requires separate redacted Stripe test-mode evidence; see docs/user/organizer.md.' },
   { key: 'STRIPE_SECRET_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use sk_live_ in production; sk_test_ only outside production.',
     validate: validateStripeSecretKey },
   { key: 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Stripe dashboard → Developers → API keys. Use pk_live_ in production; pk_test_ only outside production.',

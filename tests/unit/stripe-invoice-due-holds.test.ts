@@ -1,0 +1,111 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Prisma } from '@prisma/client';
+const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, stripe: {} as Record<string, unknown> }));
+vi.mock('@/lib/db', () => ({ get prisma() { return seam.db; } }));
+vi.mock('@/lib/stripe', () => ({ get stripe() { return seam.stripe; }, getStripe: () => seam.stripe }));
+vi.mock('@/lib/event-permission', () => ({ requireEventPermission: vi.fn(), requireSiteAdmin: vi.fn() }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
+import { sendInvoiceWithStripe } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
+import { handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
+import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
+
+const now = new Date('2026-12-06T12:00:00Z'), due = new Date('2026-12-13T12:00:00Z');
+function fixture() {
+  const order = { id: 'order', eventId: 'event', paymentStatus: 'PENDING', paymentMethod: 'INVOICE', stripeInvoiceId: null as string | null,
+    billingEmail: 'test@example.com', billingCompany: 'Fixture', billingAddress: 'Fixture', dueAt: now,
+    event: { name: 'Fixture', slug: 'fixture', totalCapacity: 2 },
+    registrations: [0, 1].map(id => ({ id: String(id), ticketTypeId: 'ticket', status: 'PENDING', createdAt: now,
+      inventoryExpiresAt: new Date(now.getTime() + 3600_000) as Date | null, stripePaymentId: null as string | null, paidAmountCents: null as number | null, ticketType: { quantity: 2 } })),
+  };
+  const local = { id: 'invoice', ticketOrderId: order.id, amountCents: 2000, currency: 'usd', number: 'fixture', status: 'OUTSTANDING', dueAt: now, ticketOrder: order };
+  const provider = { id: 'in_fixture', status: 'draft', collection_method: 'send_invoice', due_date: due.getTime() / 1000 as unknown,
+    amount_paid: 2000, payments: { has_more: false, data: [{ status: 'paid', amount_paid: 2000, currency: 'usd', payment: { type: 'payment_intent', payment_intent: 'pi_fixture' } }] }, amount_due: 2000, currency: 'usd', lines: { data: [{ amount: 2000 }] }, metadata: { ticketInvoiceId: local.id, ticketOrderId: order.id, eventId: order.eventId } };
+  const snapshot = () => structuredClone(local);
+  const audits = new Map<string, Record<string, unknown>>(), activities = new Map<string, Record<string, unknown>>();
+  const db = {
+    ticketInvoice: { findUnique: vi.fn(async () => structuredClone(local)), findFirst: vi.fn(async () => structuredClone(local)), update: vi.fn(async ({ data }: { data: object }) => Object.assign(local, data)) },
+    ticketOrder: { updateMany: vi.fn(async ({ data }: { data: object }) => { Object.assign(order, data); return { count: 1 }; }), update: vi.fn(async ({ data }: { data: object }) => Object.assign(order, data)) },
+    registration: { count: vi.fn(async () => 0),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(order.registrations.find(row => row.id === where.id)!, data)),
+      updateMany: vi.fn(async ({ where, data }: { where: { status?: string; groupSeat?: object }; data: object }) => {
+        const rows = order.registrations.filter(row => !where.groupSeat && (!where.status || row.status === where.status));
+        rows.forEach(row => Object.assign(row, data)); return { count: rows.length };
+      }) },
+    groupOrder: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    auditLog: {
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { audits.set(String(audits.size), structuredClone(data)); return data; }),
+      upsert: vi.fn(async ({ where, create, update }: { where: { id: string }; create: Record<string, unknown>; update: object }) => {
+        const row = audits.get(where.id); if (row) Object.assign(row, update); else audits.set(where.id, structuredClone(create));
+      }),
+    },
+    domainEvent: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => activities.get(where.id) ?? null),
+      createMany: vi.fn(async ({ data }: { data: { id: string } & Record<string, unknown> }) => { activities.set(data.id, structuredClone(data)); return { count: 1 }; }),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(activities.get(where.id)!, structuredClone(data))),
+    },
+    pendingRefund: { findFirst: vi.fn(async () => null), findUnique: vi.fn(async () => null), deleteMany: vi.fn(async () => ({ count: 0 })), updateMany: vi.fn(async () => ({ count: 0 })) },
+    $transaction: async (work: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+      const before = snapshot();
+      try { return await work(db as unknown as Prisma.TransactionClient); }
+      catch (error) { Object.assign(local, before); Object.assign(order, before.ticketOrder); local.ticketOrder = order; throw error; }
+    },
+  };
+  const api = { retrieve: vi.fn(async () => structuredClone(provider)), create: vi.fn(async () => provider),
+    finalizeInvoice: vi.fn(async () => { provider.status = 'open'; return structuredClone(provider); }),
+    sendInvoice: vi.fn(async () => structuredClone(provider)) };
+  const refund = vi.fn(async () => ({ id: 're_fixture', status: 'succeeded' }));
+  seam.db = db; seam.stripe = { customers: { create: vi.fn(async () => ({ id: 'cus_fixture' })) }, invoices: api, refunds: { create: refund }, paymentIntents: { retrieve: vi.fn(async () => ({ id: 'pi_fixture', status: 'succeeded', currency: 'usd', amount: 2000, amount_received: 2000 })) } };
+  return { order, local, provider, db, api, snapshot, audits, activities, refund, send: () => sendInvoiceWithStripe(local.id, order.eventId) };
+}
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now); vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true'); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+it.each([undefined, '', 'false', 'TRUE', '1', ' true ', 'malformed'])('flag %s keeps the current sentinel without provider due evidence', async flag => {
+  const f = fixture(); vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', flag); f.provider.due_date = null;
+  expect(await f.send()).toHaveProperty('data');
+  expect(f.order.registrations.map(row => row.inventoryExpiresAt)).toEqual([STRIPE_INVOICE_OPEN_HOLD_UNTIL, STRIPE_INVOICE_OPEN_HOLD_UNTIL]);
+});
+it('enabled issuance stores the provider due instant on all seats and both billing records', async () => {
+  const f = fixture(); expect(await f.send()).toHaveProperty('data');
+  expect(f.order.registrations.map(row => row.inventoryExpiresAt)).toEqual([due, due]);
+  expect(f.local.dueAt).toEqual(due); expect(f.order.dueAt).toEqual(due);
+});
+it.each([undefined, null, '', '1797163200', NaN, Infinity, -1, 0, Number.MAX_SAFE_INTEGER, 1.5, now.getTime() / 1000])('invalid due evidence %s leaves local state untouched', async value => {
+  const f = fixture(); f.provider.due_date = value; const before = f.snapshot();
+  expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(before);
+});
+it.each(['retrieve', 'finalizeInvoice', 'sendInvoice'] as const)('uncertain %s leaves local state untouched', async method => {
+  const f = fixture(), before = f.snapshot(); f.api[method].mockRejectedValueOnce(new Error('Synthetic transport uncertainty'));
+  expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(before);
+});
+it('a due instant crossed during transaction writes rolls every local write back', async () => {
+  const f = fixture(), before = f.snapshot();
+  f.db.registration.updateMany.mockImplementationOnce(async ({ data }) => { f.order.registrations.forEach(row => Object.assign(row, data)); vi.setSystemTime(due); return { count: 2 }; });
+  expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(before);
+});
+it('resending after due cannot recreate or extend an expired invoice hold', async () => {
+  const f = fixture(); expect(await f.send()).toHaveProperty('data'); const issued = f.snapshot();
+  vi.setSystemTime(due); f.provider.due_date = due.getTime() / 1000 + 86400;
+  expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(issued);
+});
+
+it.each(['before', 'after available', 'after full'] as const)('mocked invoice payment %s preserves the real settlement and refund-once path', async mode => {
+  const f = fixture(); expect(await f.send()).toHaveProperty('data');
+  vi.setSystemTime(new Date(due.getTime() + (mode === 'before' ? -1 : 0)));
+  if (mode === 'after full') f.db.registration.count.mockResolvedValue(1);
+  f.provider.status = 'paid';
+  const deliver = (type: 'invoice.paid' | 'invoice.voided' | 'invoice.marked_uncollectible') => handleTicketInvoiceEvent({ type, data: { object: f.provider } });
+  await deliver('invoice.paid');
+  expect(f.local.status).toBe(mode === 'after full' ? 'VOID' : 'PAID');
+  expect(f.order.registrations.map(row => row.status)).toEqual(Array(2).fill(mode === 'after full' ? 'CANCELLED' : 'CONFIRMED'));
+  expect(f.order.registrations.map(row => row.inventoryExpiresAt)).toEqual([null, null]);
+  expect([...f.audits.values()].filter(row => row.action === 'invoice.paid')).toHaveLength(mode === 'after full' ? 0 : 1);
+  const settled = f.snapshot(), audits = structuredClone(f.audits), activities = structuredClone(f.activities);
+  for (const type of ['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'] as const) await deliver(type);
+  expect(f.snapshot()).toEqual(settled); expect(f.audits).toEqual(audits); expect(f.activities).toEqual(activities);
+  expect(f.refund).toHaveBeenCalledTimes(mode === 'after full' ? 1 : 0);
+  if (mode === 'after full') expect(f.refund).toHaveBeenCalledWith({ payment_intent: 'pi_fixture' }, { idempotencyKey: 'conference-os-refund-ticket-invoice-in_fixture' });
+});

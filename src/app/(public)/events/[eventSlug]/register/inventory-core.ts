@@ -11,6 +11,7 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { STRIPE_INVOICE_ORDER_WHERE, STRIPE_INVOICE_OPEN_HOLD_UNTIL, UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
 
 export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
@@ -81,7 +82,11 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    OR: [{ ticketOrder: STRIPE_INVOICE_ORDER_WHERE }, ...pendingHoldWindows(now).map(window => ({
+    OR: [{ ticketOrder: STRIPE_INVOICE_ORDER_WHERE, ...(invoiceDueDateHoldsEnabled() ? { OR: [
+      { ticketOrder: { paymentMethod: 'INVOICE' } }, // Legacy invoices never received a provider deadline.
+      { inventoryExpiresAt: null },
+      { inventoryExpiresAt: { gt: now } },
+    ] } : {}) }, ...pendingHoldWindows(now).map(window => ({
       createdAt: { gt: window.createdAfter },
       inventoryExpiresAt: window.expiresAt ?? (window.expiresAfter ? { gt: window.expiresAfter } : null),
     }))],
