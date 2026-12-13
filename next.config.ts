@@ -13,6 +13,7 @@ import {
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
+import { pageExtensions } from "./src/lib/page-extensions";
 
 /**
  * Prisma 7 emits the client as TypeScript under src/generated/prisma.
@@ -83,6 +84,7 @@ function conferenceOsBuildRevision(): string {
 const conferenceOsBuildRevisionValue = conferenceOsBuildRevision();
 
 const nextConfig: NextConfig = {
+  pageExtensions,
   // The dynamic legacy favicon route serves one of these exact local ICO files.
   outputFileTracingIncludes: {
     '/favicon.ico': [

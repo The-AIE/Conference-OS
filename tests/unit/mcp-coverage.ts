@@ -6,6 +6,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
+import { pageExtensions } from "../../src/lib/page-extensions";
 import reviewedGapEvidenceJson from "../fixtures/mcp-coverage/open-gap-evidence.json";
 export const REQUIRED_TOP_LEVEL_AREAS = ["admin", "compliance", "events", "health", "legal", "organization", "reviews", "support", "venues"] as const;
 type GapBinding = { route: string; operations: readonly string[] };
@@ -105,81 +106,33 @@ export function renderReviewedMcpCoverageManifest(): string {
   }
   return `${JSON.stringify(Object.fromEntries([...entries].sort(([left], [right]) => left.localeCompare(right))))}\n`;
 }
-export const DEFAULT_PAGE_EXTENSIONS = ["js", "jsx", "ts", "tsx"] as const;
-export function pageExtensionsFromConfig(source: string): readonly string[] {
-  const tree = ts.createSourceFile("next.config.ts", source, ts.ScriptTarget.Latest, true);
-  const unsupported = (): never => { throw new Error("next.config pageExtensions require an unambiguous exported config and a non-empty literal string array"); };
-  if (ts.transpileModule(source, { reportDiagnostics: true }).diagnostics?.length) return unsupported();
-  const declarations = new Map<string, ts.Expression>(), wrappers = new Set<string>(), configBindings = new Set<string>();
-  for (const statement of tree.statements) {
-    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const)
-      for (const declaration of statement.declarationList.declarations)
-        if (ts.isIdentifier(declaration.name) && declaration.initializer) declarations.set(declaration.name.text, declaration.initializer);
-    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
-      const bindings = statement.importClause?.namedBindings;
-      if (bindings && ts.isNamedImports(bindings)) for (const importedBinding of bindings.elements) {
-        const name = (importedBinding.propertyName ?? importedBinding.name).text;
-        if ((statement.moduleSpecifier.text === "botid/next/config" && name === "withBotId") ||
-            (statement.moduleSpecifier.text === "@sentry/nextjs/config" && name === "withSentryConfig")) wrappers.add(importedBinding.name.text);
-      }
-    }
-  }
-  function config(expression: ts.Expression, seen = new Set<string>()): ts.ObjectLiteralExpression {
-    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) return config(expression.expression, seen);
-    if (ts.isObjectLiteralExpression(expression)) return expression;
-    if (ts.isIdentifier(expression) && !seen.has(expression.text)) {
-      const initializer = declarations.get(expression.text);
-      if (initializer) { configBindings.add(expression.text); return config(initializer, new Set(seen).add(expression.text)); }
-    }
-    // Only the repository's imported wrappers preserve the underlying route config.
-    if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && wrappers.has(expression.expression.text) && expression.arguments[0])
-      return config(expression.arguments[0], seen);
-    if (ts.isConditionalExpression(expression)) {
-      const yes = config(expression.whenTrue, seen), no = config(expression.whenFalse, seen);
-      if (yes === no) return yes;
-    }
-    return unsupported();
-  }
-  const exports = tree.statements.filter(ts.isExportAssignment);
-  if (exports.length !== 1 || exports[0].isExportEquals) return unsupported();
-  const properties = config(exports[0].expression).properties;
-  if (properties.some((property) => ts.isSpreadAssignment(property) || (property.name && ts.isComputedPropertyName(property.name)))) return unsupported();
-  const matches = properties.filter((property) => property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "pageExtensions");
-  let unsupportedBinding = false, mentionsPageExtensions = false;
-  const isConfigReference = (expression: ts.Expression): boolean => {
-    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression))
-      return isConfigReference(expression.expression);
-    return (ts.isIdentifier(expression) && configBindings.has(expression.text)) ||
-      (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && wrappers.has(expression.expression.text) &&
-        Boolean(expression.arguments[0] && isConfigReference(expression.arguments[0])));
+export function pageExtensionsFromLiteralSource(source: string): readonly string[] {
+  const unsupported = (): never => {
+    throw new Error("pageExtensions source must export a non-empty literal string array");
   };
-  const inspect = (node: ts.Node): void => {
-    const named = (node as ts.Node & { name?: ts.Node }).name;
-    if (named && ((ts.isIdentifier(named) || ts.isStringLiteral(named)) && named.text === "pageExtensions")) mentionsPageExtensions = true;
-    if (ts.isPropertyAccessExpression(node) && node.name.text === "pageExtensions") unsupportedBinding = true;
-    if (ts.isElementAccessExpression(node) && isConfigReference(node.expression)) unsupportedBinding = true;
-    if (ts.isCallExpression(node)) {
-      const approvedWrapper = ts.isIdentifier(node.expression) && wrappers.has(node.expression.text) &&
-        Boolean(node.arguments[0] && isConfigReference(node.arguments[0]));
-      if (!approvedWrapper && node.arguments.some((argument) => isConfigReference(argument))) unsupportedBinding = true;
-    }
-    ts.forEachChild(node, inspect);
-  };
-  inspect(tree);
-  if (unsupportedBinding || (matches.length === 0 && mentionsPageExtensions)) return unsupported();
-  if (matches.length === 0) return DEFAULT_PAGE_EXTENSIONS;
-  const property = matches[0];
-  if (matches.length !== 1 || !ts.isPropertyAssignment(property) || !ts.isArrayLiteralExpression(property.initializer)) return unsupported();
-  const extensions = property.initializer.elements.map((element) => ts.isStringLiteral(element) ? element.text : unsupported());
-  if (!extensions.length || extensions.some((extension) => !extension) || new Set(extensions).size !== extensions.length) return unsupported();
+  const tree = ts.createSourceFile("page-extensions.ts", source, ts.ScriptTarget.Latest, true);
+  if (ts.transpileModule(source, { reportDiagnostics: true }).diagnostics?.length ||
+      tree.statements.length !== 1) return unsupported();
+  const statement = tree.statements[0];
+  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const) ||
+      !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ||
+      statement.declarationList.declarations.length !== 1) return unsupported();
+  const declaration = statement.declarationList.declarations[0];
+  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== "pageExtensions" ||
+      !declaration.initializer || !ts.isArrayLiteralExpression(declaration.initializer)) return unsupported();
+  const extensions = declaration.initializer.elements.map((element) =>
+    ts.isStringLiteral(element) ? element.text : unsupported());
+  if (!extensions.length || extensions.some((extension) => extension.length === 0) ||
+      new Set(extensions).size !== extensions.length) return unsupported();
   return extensions;
 }
-export function validatePageExtensionsConfig(source: string, extensions: readonly string[]): string[] {
+
+export function validatePageExtensionsSource(source: string): string[] {
   try {
-    return JSON.stringify(pageExtensionsFromConfig(source)) === JSON.stringify(extensions)
-      ? [] : ["configured pageExtensions do not match organizer route extensions"];
+    return JSON.stringify(pageExtensionsFromLiteralSource(source)) === JSON.stringify(pageExtensions)
+      ? [] : ["literal pageExtensions source does not match its imported value"];
   } catch (error) {
-    return [error instanceof Error ? error.message : "next.config pageExtensions are invalid"];
+    return [error instanceof Error ? error.message : "pageExtensions source is invalid"];
   }
 }
 function isPlaceholderExemption(reason: string): boolean {
@@ -462,7 +415,7 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
   type Source = { source: string; intercepted: boolean; companion: boolean; handler: boolean };
   const byKey = new Map<string, Source[]>();
   const realRoot = realpathSync(root); options.onTraversalStart?.();
-  const routeFiles = new Set((options.pageExtensions ?? DEFAULT_PAGE_EXTENSIONS)
+  const routeFiles = new Set((options.pageExtensions ?? pageExtensions)
     .flatMap((extension) => [`page.${extension}`, `route.${extension}`]));
   const organizerUrlPrefix = (options.organizerUrlPrefix ?? (options.appRoot
     ? path.relative(realpathSync(options.appRoot), realRoot).split(path.sep)

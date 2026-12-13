@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
+import { pageExtensions as configuredPageExtensions } from "../../src/lib/page-extensions";
 import { enumerateOrganizerRoutes, isInsideOrganizerRoot, REQUIRED_TOP_LEVEL_AREAS,
   REVIEWED_GAP_EVIDENCE, REVIEWED_OPEN_GAP_ISSUES, REVIEWED_TOOL_COVERAGE, validateMcpCoverage,
-  pageExtensionsFromConfig, renderReviewedMcpCoverageManifest, validatePageExtensionsConfig } from "./mcp-coverage";
+  pageExtensionsFromLiteralSource, renderReviewedMcpCoverageManifest, validatePageExtensionsSource } from "./mcp-coverage";
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const organizerRoot = path.join(repositoryRoot, "src/app/(admin)/organizer");
 const fixtureRoot = path.join(repositoryRoot, "tests/fixtures/mcp-coverage");
@@ -21,11 +22,12 @@ const REVIEWED_PAGE_EXTENSIONS = ["js", "jsx", "ts", "tsx"] as const;
 const temporaryRoots = new Set<string>();
 let realOrganizerRoutes: string[];
 let realTreeWalks = 0; beforeAll(() => {
-  const source = readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8");
-  const extensions = pageExtensionsFromConfig(source);
+  const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.ts"), "utf8");
+  const extensions = pageExtensionsFromLiteralSource(source);
   expect(extensions).toEqual(REVIEWED_PAGE_EXTENSIONS);
-  expect(validatePageExtensionsConfig(source.replace("export default exportedConfig;", "nextConfig.pageExtensions = ['mdx'];\nexport default exportedConfig;"), REVIEWED_PAGE_EXTENSIONS)).not.toEqual([]);
-  realOrganizerRoutes = enumerateOrganizerRoutes(organizerRoot, { pageExtensions: extensions, onTraversalStart: () => { realTreeWalks += 1; } });
+  expect(extensions).toEqual(configuredPageExtensions);
+  expect(validatePageExtensionsSource(source)).toEqual([]);
+  realOrganizerRoutes = enumerateOrganizerRoutes(organizerRoot, { pageExtensions: configuredPageExtensions, onTraversalStart: () => { realTreeWalks += 1; } });
 });
 afterEach(() => {
   const cleanupErrors: unknown[] = [];
@@ -166,13 +168,15 @@ describe("MCP organizer-route coverage", () => {
     expect(enumerateOrganizerRoutes(root, { pageExtensions: ["tsx", "mdx"] })).toEqual([
       "markdown", "typescript-jsx",
     ]);
-    const customConfig = "const nextConfig = { pageExtensions: ['tsx', 'mdx'] }; export default nextConfig;";
-    expect(pageExtensionsFromConfig(customConfig)).toEqual(["tsx", "mdx"]);
-    expect(validatePageExtensionsConfig(customConfig, ["tsx"])).toContain(
-      "configured pageExtensions do not match organizer route extensions",
+    const customSource = 'export const pageExtensions = ["tsx", "mdx"];';
+    expect(pageExtensionsFromLiteralSource(customSource)).toEqual(["tsx", "mdx"]);
+    expect(validatePageExtensionsSource(customSource)).toContain(
+      "literal pageExtensions source does not match its imported value",
     );
-    for (const source of ["export default { pageExtensions: ['js', 'jsx', 'ts', 'tsx', 'mdx'] };", "export default { pageExtensions: ['js', 'jsx', 'ts'] };", "const extensions = ['js', 'jsx', 'ts', 'tsx']; export default { pageExtensions: extensions };"])
-      expect(validatePageExtensionsConfig(source, REVIEWED_PAGE_EXTENSIONS)).not.toEqual([]);
+    for (const source of ['export const pageExtensions = ["js", "jsx", "ts", "tsx", "mdx"];',
+      'export const pageExtensions = ["js", "jsx", "ts"];',
+      'const extensions = ["js", "jsx", "ts", "tsx"]; export const pageExtensions = extensions;'])
+      expect(validatePageExtensionsSource(source)).not.toEqual([]);
   });
   it("uses URL route keys for private folders, route groups, parallel slots, and nested routes", () => {
     const root = temporaryRoot("mcp-coverage-segments-");
@@ -877,37 +881,44 @@ describe("MCP organizer-route coverage", () => {
     }
     expect(enumerateOrganizerRoutes(root)).toEqual(["(..)secret", "events/(.)settings", "events/settings"]);
   });
-  it("reads only exported config extensions despite comments and unrelated strings", () => {
-    const source = `// pageExtensions: ['tsx']
-      const note = "pageExtensions: ['js']";
-      const unused = { pageExtensions: ['jsx'] };
-      const nextConfig = { pageExtensions: ['tsx', /* markdown */ 'mdx'] }; export default nextConfig;`;
-    const pageExtensions = pageExtensionsFromConfig(source);
-    expect(pageExtensions).toEqual(["tsx", "mdx"]);
+  it("changing the literal changes route discovery and the value imported by Next config", () => {
+    const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.ts"), "utf8");
+    const changedSource = source.replace('"ts", "tsx"', '"ts", "tsx", "mdx"');
+    const changedExtensions = pageExtensionsFromLiteralSource(changedSource);
+    expect(changedExtensions).toEqual(["js", "jsx", "ts", "tsx", "mdx"]);
     const root = temporaryRoot("mcp-coverage-config-extensions-");
     writePage(root, "markdown/page.mdx");
-    expect(enumerateOrganizerRoutes(root, { pageExtensions })).toEqual(["markdown"]);
+    expect(enumerateOrganizerRoutes(root, { pageExtensions: changedExtensions })).toEqual(["markdown"]);
+    const nextConfigSource = readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8");
+    expect(nextConfigSource).toContain('import { pageExtensions } from "./src/lib/page-extensions";');
+    expect(nextConfigSource).toMatch(/const nextConfig: NextConfig = \{\s*pageExtensions,/);
   });
   it.each([
-    "const extensions = ['tsx', 'mdx']; export default { pageExtensions: extensions };",
-    "const pageExtensions = ['tsx', 'mdx']; export default { pageExtensions };",
-    "export default { ...otherConfig };", "export default makeConfig();", "export default { pageExtensions: [ };",
-    "export default { pageExtensions: ['tsx'], pageExtensions: ['mdx'] };",
-    "const nextConfig = {}; nextConfig.pageExtensions = ['mdx']; export default nextConfig;",
-    "import { withBotId } from 'botid/next/config'; const nextConfig = {}; const wrapped = withBotId(nextConfig); wrapped.pageExtensions = ['mdx']; export default wrapped;",
-  ])("rejects unsupported or ambiguous exported pageExtensions: %s", (source) => {
-    expect(() => pageExtensionsFromConfig(source)).toThrow(/next.config/);
+    'const extensions = ["tsx", "mdx"]; export const pageExtensions = extensions;',
+    'export const pageExtensions = makeExtensions();',
+    'export const pageExtensions = ["tsx", extension];',
+    'export const pageExtensions = [];',
+    'export const pageExtensions = ["tsx", "tsx"];',
+    'export const pageExtensions = [""];',
+    'export let pageExtensions = ["tsx"];',
+    'const pageExtensions = ["tsx"]; export { pageExtensions };',
+  ])("rejects a non-literal or ambiguous pageExtensions source: %s", (source) => {
+    expect(() => pageExtensionsFromLiteralSource(source)).toThrow(/literal string array/);
   });
-  it("rejects indirect pageExtensions mutations of the real exported config chain", () => {
-    const source = readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8"), key = "pageExtensions";
-    for (const target of ["exportedConfig", "nextConfig"]) for (const mutation of [
-      `Object.defineProperty(${target}, "${key}", { value: ['mdx'] });`,
-      `Reflect.set(${target}, "${key}", ['mdx']);`,
-      `Object.assign(${target}, { ${key}: ['mdx'] });`,
-      `${target}["page" + "Extensions"] = ['mdx'];`,
-      `const extensionKey = "${key}"; ${target}[extensionKey] = ['mdx'];`,
-    ]) expect(() => pageExtensionsFromConfig(source.replace("export default exportedConfig;", `${mutation}\nexport default exportedConfig;`)))
-      .toThrow("next.config pageExtensions require an unambiguous exported config");
+  it("rejects effectful alternatives to the literal pageExtensions source", () => {
+    for (const source of [
+      'const value = ["tsx"]; Object.defineProperty(value, "0", { value: "mdx" }); export const pageExtensions = value;',
+      'const value = ["tsx"]; Reflect.set(value, 0, "mdx"); export const pageExtensions = value;',
+      'const value = ["tsx"]; Object.assign(value, ["mdx"]); export const pageExtensions = value;',
+      'const value = ["tsx"]; value[0] = "mdx"; export const pageExtensions = value;',
+      'let value = ["tsx"]; value = ["mdx"]; export const pageExtensions = value;',
+    ]) expect(() => pageExtensionsFromLiteralSource(source))
+      .toThrow("pageExtensions source must export a non-empty literal string array");
+  });
+  it("rejects a reassigned alias before the real exported config is consumed", () => {
+    const source = 'let alias = ["tsx"]; alias = ["mdx"]; Object.defineProperty(alias, "0", { value: "js" }); export const pageExtensions = alias;';
+    expect(() => pageExtensionsFromLiteralSource(source))
+      .toThrow("pageExtensions source must export a non-empty literal string array");
   });
   it.each(["NA route is human only", "N/A route is human only", "to-do after security review", "to do after security review"])(
     "rejects separator variants in both coverage rationales: %s", (reason) => {
