@@ -110,7 +110,7 @@ export function pageExtensionsFromConfig(source: string): readonly string[] {
   const tree = ts.createSourceFile("next.config.ts", source, ts.ScriptTarget.Latest, true);
   const unsupported = (): never => { throw new Error("next.config pageExtensions require an unambiguous exported config and a non-empty literal string array"); };
   if (ts.transpileModule(source, { reportDiagnostics: true }).diagnostics?.length) return unsupported();
-  const declarations = new Map<string, ts.Expression>(), wrappers = new Set<string>();
+  const declarations = new Map<string, ts.Expression>(), wrappers = new Set<string>(), configBindings = new Set<string>();
   for (const statement of tree.statements) {
     if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const)
       for (const declaration of statement.declarationList.declarations)
@@ -129,7 +129,7 @@ export function pageExtensionsFromConfig(source: string): readonly string[] {
     if (ts.isObjectLiteralExpression(expression)) return expression;
     if (ts.isIdentifier(expression) && !seen.has(expression.text)) {
       const initializer = declarations.get(expression.text);
-      if (initializer) return config(initializer, new Set(seen).add(expression.text));
+      if (initializer) { configBindings.add(expression.text); return config(initializer, new Set(seen).add(expression.text)); }
     }
     // Only the repository's imported wrappers preserve the underlying route config.
     if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && wrappers.has(expression.expression.text) && expression.arguments[0])
@@ -146,11 +146,23 @@ export function pageExtensionsFromConfig(source: string): readonly string[] {
   if (properties.some((property) => ts.isSpreadAssignment(property) || (property.name && ts.isComputedPropertyName(property.name)))) return unsupported();
   const matches = properties.filter((property) => property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) && property.name.text === "pageExtensions");
   let unsupportedBinding = false, mentionsPageExtensions = false;
+  const isConfigReference = (expression: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression))
+      return isConfigReference(expression.expression);
+    return (ts.isIdentifier(expression) && configBindings.has(expression.text)) ||
+      (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && wrappers.has(expression.expression.text) &&
+        Boolean(expression.arguments[0] && isConfigReference(expression.arguments[0])));
+  };
   const inspect = (node: ts.Node): void => {
     const named = (node as ts.Node & { name?: ts.Node }).name;
     if (named && ((ts.isIdentifier(named) || ts.isStringLiteral(named)) && named.text === "pageExtensions")) mentionsPageExtensions = true;
     if (ts.isPropertyAccessExpression(node) && node.name.text === "pageExtensions") unsupportedBinding = true;
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === "pageExtensions") unsupportedBinding = true;
+    if (ts.isElementAccessExpression(node) && isConfigReference(node.expression)) unsupportedBinding = true;
+    if (ts.isCallExpression(node)) {
+      const approvedWrapper = ts.isIdentifier(node.expression) && wrappers.has(node.expression.text) &&
+        Boolean(node.arguments[0] && isConfigReference(node.arguments[0]));
+      if (!approvedWrapper && node.arguments.some((argument) => isConfigReference(argument))) unsupportedBinding = true;
+    }
     ts.forEachChild(node, inspect);
   };
   inspect(tree);
@@ -479,7 +491,7 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
           const key = route.segments.join("/") || ".", handler = entry.name.startsWith("route.");
           const sources = byKey.get(key) ?? [];
           sources.push({ source: path.relative(realRoot, entryPath), intercepted: route.intercepted, handler,
-            companion: !handler && !route.intercepted && segments.some((segment) => segment.startsWith("@")) });
+            companion: !handler && !route.intercepted && segments.some((segment) => segment.startsWith("@") && segment !== "@children") });
           byKey.set(key, sources);
         }
       }

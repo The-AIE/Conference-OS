@@ -898,6 +898,17 @@ describe("MCP organizer-route coverage", () => {
   ])("rejects unsupported or ambiguous exported pageExtensions: %s", (source) => {
     expect(() => pageExtensionsFromConfig(source)).toThrow(/next.config/);
   });
+  it("rejects indirect pageExtensions mutations of the real exported config chain", () => {
+    const source = readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8"), key = "pageExtensions";
+    for (const target of ["exportedConfig", "nextConfig"]) for (const mutation of [
+      `Object.defineProperty(${target}, "${key}", { value: ['mdx'] });`,
+      `Reflect.set(${target}, "${key}", ['mdx']);`,
+      `Object.assign(${target}, { ${key}: ['mdx'] });`,
+      `${target}["page" + "Extensions"] = ['mdx'];`,
+      `const extensionKey = "${key}"; ${target}[extensionKey] = ['mdx'];`,
+    ]) expect(() => pageExtensionsFromConfig(source.replace("export default exportedConfig;", `${mutation}\nexport default exportedConfig;`)))
+      .toThrow("next.config pageExtensions require an unambiguous exported config");
+  });
   it.each(["NA route is human only", "N/A route is human only", "to-do after security review", "to do after security review"])(
     "rejects separator variants in both coverage rationales: %s", (reason) => {
       expect.soft(validateMcpCoverage(JSON.stringify({ admin: { exempt: reason } }), ["admin"], BY_NAME, noRequiredAreas))
@@ -919,6 +930,14 @@ describe("MCP organizer-route coverage", () => {
     expect(enumerateOrganizerRoutes(root)).toEqual(["feed", "feed/photo", "only"]);
     writePage(root, "(ops)/feed/page.tsx");
     expect(() => enumerateOrganizerRoutes(root)).toThrow(/route collision.*feed/);
+  });
+  it("treats @children as canonical while retaining ordinary slot companions", () => {
+    const collision = temporaryRoot("mcp-coverage-children-collision-");
+    writePage(collision, "admin/page.tsx"); writePage(collision, "admin/@children/page.tsx");
+    expect(() => enumerateOrganizerRoutes(collision)).toThrow(/organizer route collision.*admin/);
+    const lone = temporaryRoot("mcp-coverage-children-lone-"); writePage(lone, "admin/@children/page.tsx");
+    expect(enumerateOrganizerRoutes(lone)).toEqual(["admin"]);
+    writePage(lone, "admin/@modal/page.tsx"); expect(enumerateOrganizerRoutes(lone)).toEqual(["admin"]);
   });
   it("does not shadow route-binding helpers while reading imported wrappers", () => {
     expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8")).not.toContain("for (const binding of bindings.elements)");
