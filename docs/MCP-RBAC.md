@@ -446,8 +446,8 @@ Intercepting folders use their Next.js URL target: `(.)` stays at the current
 route level, `(..)` and `(..)(..)` move up one or two route segments, and
 `(...)` starts at the Next.js app root; targets outside `/organizer` are not
 organizer routes. Each route must match the exact named-tool and operation
-contract in `REVIEWED_TOOL_COVERAGE`, a durable exemption (including exact
-reviewed rationales for deployment identity and event search), or every
+contract in `REVIEWED_TOOL_COVERAGE`, an exact route-specific rationale in
+`REVIEWED_EXEMPTIONS`, or every
 route-and-operation-bound open gap. Mere registry membership or prose is
 insufficient, and two source paths that resolve to one URL fail as a collision.
 A PR that removes, renames, or deny-lists a referenced tool must update the
@@ -459,11 +459,11 @@ Gap numbers must also appear in the reviewed open-gap inventory,
 inventory records the exact issue URL, title, `OPEN` state, bounded verification
 date, and route-operation bindings so
 ordinary local gates remain offline while the review evidence stays auditable.
-Snapshots expire after seven days, even without a code change: this is a
-fail-closed evidence-renewal requirement, not a live issue-state check. A
-maintainer must reconcile repository-owned reviewed evidence before renewing
-the snapshot; advancing its date alone is not verification. The 2026-12-13
-snapshot therefore fails from 2026-12-21 until reviewed evidence is renewed.
+Issue verification dates are checked against the repository-owned
+`REVIEWED_VERIFICATION_DATE`, never the wall clock, so unchanged source stays
+reproducible. Dates after the anchor fail as future and dates more than seven
+days before it fail as stale. A maintainer must reconcile reviewed evidence
+before moving the anchor; advancing only an issue date cannot renew the snapshot.
 Closed, malformed, unlisted, and unused inventory entries fail the guard. When
 a top-level organizer area is legitimately renamed or removed, contributors
 must update both `docs/mcp-coverage.json` and
