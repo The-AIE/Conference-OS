@@ -2,20 +2,28 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { privateProof, readBarrier } from '../helpers/transaction-proof';
 import { randomUUID } from 'node:crypto';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
-import { describeWithPostgres } from '../helpers/postgres-harness';
+import { createSetsidPostgresRunner, describeWithPostgres, withPostgresClient } from '../helpers/postgres-harness';
 import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistrationsWithClient, occupyingInventoryWhere, runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
-const seam = vi.hoisted(() => ({ attempts: 0, client: undefined as PrismaClient | undefined,
+const seam = vi.hoisted(() => ({ context: undefined as AsyncLocalStorage<PrismaClient> | undefined, attempts: 0, client: undefined as PrismaClient | undefined,
   barrier: undefined as ((tx: Prisma.TransactionClient) => Promise<void>) | undefined,
   refundGate: undefined as (() => Promise<void>) | undefined,
   refundStatus: 'succeeded', refundKeys: new Set<string>(), refundCalls: 0, throwRefund: false,
   retrieveSession: vi.fn(), createSession: vi.fn(), expireCalls: [] as string[],
   expireSession: undefined as (() => Promise<void>) | undefined,
   refunds: new Map<string, { id: string; status: string }>(), }));
-vi.mock('@/lib/db', () => ({ get prisma() { return seam.client; } }));
+seam.context = new AsyncLocalStorage<PrismaClient>();
+vi.mock('@/lib/db', () => ({ get prisma() { return seam.context!.getStore() ?? seam.client; } }));
+// Provider payloads and subject identifiers must not reach test output.
+vi.mock('@/lib/logger', async original => ({
+  ...await original<typeof import('@/lib/logger')>(),
+  createLogger: () => ({ debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }),
+}));
 vi.mock('@/lib/stripe', () => ({ stripe: {
   checkout: { sessions: { create: seam.createSession, retrieve: seam.retrieveSession, expire: async (id: string) => { seam.expireCalls.push(id); await seam.expireSession?.(); return { status: 'expired' }; } } },
   webhooks: { constructEvent: (body: string) => JSON.parse(body) },
@@ -33,7 +41,7 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({ notifyDiscordRegist
 vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async importOriginal => ({
   ...await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>(),
   runInventoryTransaction: async (operation: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
-    let first = true; return runInventoryTransactionWithClient(seam.client!, async tx => { seam.attempts++;
+    let first = true; return runInventoryTransactionWithClient(seam.context!.getStore() ?? seam.client!, async tx => { seam.attempts++;
       if (first && seam.barrier) { first = false; await seam.barrier(tx); }
       return operation(tx); }); }, }));
 import { expiredTicketHolds } from '@/inngest/expired-ticket-holds';
@@ -48,7 +56,7 @@ function signal() {
   return { wait, open }; }
 type Sweep = { fn: (context: { step: { run: (id: string, work: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown> };
 describeWithPostgres('late captured payment settlement (#524)', getDb => {
-  beforeEach(() => { seam.retrieveSession.mockReset().mockResolvedValue({ status: 'open' }); seam.createSession.mockReset(); seam.expireCalls = []; seam.refundKeys.clear(); seam.refundGate = undefined; seam.client = getDb().client; seam.barrier = undefined; seam.refundStatus = 'succeeded'; seam.refunds.clear(); seam.refundCalls = 0; seam.throwRefund = false; seam.expireSession = undefined; process.env.STRIPE_SECRET_KEY = 'synthetic'; process.env.STRIPE_WEBHOOK_SECRET = 'synthetic'; });
+  beforeEach(() => { seam.attempts = 0; seam.retrieveSession.mockReset().mockResolvedValue({ status: 'open' }); seam.createSession.mockReset(); seam.expireCalls = []; seam.refundKeys.clear(); seam.refundGate = undefined; seam.client = getDb().client; seam.barrier = undefined; seam.refundStatus = 'succeeded'; seam.refunds.clear(); seam.refundCalls = 0; seam.throwRefund = false; seam.expireSession = undefined; process.env.STRIPE_SECRET_KEY = 'synthetic'; process.env.STRIPE_WEBHOOK_SECRET = 'synthetic'; });
   async function fixture(capacity = 2, invoice = false, discounted = false) {
     const db = getDb().client, now = new Date();
     const event = await db.event.create({ data: { name: 'Settlement', slug: randomUUID(), startDate: now, endDate: now, totalCapacity: capacity,
@@ -84,14 +92,46 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     for (let retry = 0; retry < 3; retry++) expect((await f.webhook()).status).toBe(200);
     await assertSettlement(f, capacity === 2);
     expect(seam.refundCalls).toBe(capacity === 2 ? 0 : 1); });
-  it.each([2, 1])('serializes two simultaneous webhook deliveries with capacity %i', async capacity => {
-    const f = await fixture(capacity);     await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id });
-    let arrivals = 0;
-    const { wait: gate, open: release } = signal();
-    seam.barrier = async tx => { await tx.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } }); if (++arrivals === 2) release(); await gate; };
-    const responses = await Promise.all([f.webhook(), f.webhook()]);
+  it.each([2, 1])('serializes two simultaneous webhook deliveries with capacity %i', privateProof(async capacity => {
+    const f = await fixture(capacity);
+    await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id });
+    const gate = readBarrier();
+    let snapshots = 0;
+    seam.barrier = async tx => {
+      await tx.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } });
+      snapshots++; await gate();
+    };
+    const deliver = () => withPostgresClient(getDb(), client => seam.context!.run(client, () => f.webhook()));
+    const outcomes = await Promise.allSettled([deliver(), deliver()]);
+    const fulfilled = outcomes.filter(outcome => outcome.status === 'fulfilled');
+    expect(fulfilled).toHaveLength(2);
+    const responses = fulfilled.map(outcome => outcome.value);
+    expect(snapshots).toBe(2);
+    expect(seam.attempts).toBeGreaterThanOrEqual(3);
     expect(responses.map(response => response.status)).toEqual([200, 200]);
-    await assertSettlement(f, capacity === 2); });
+    seam.barrier = undefined;
+    await withPostgresClient(getDb(), async fresh => {
+      await assertSettlement({ ...f, db: fresh }, capacity === 2);
+      const order = await fresh.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } });
+      const seats = await fresh.registration.findMany({ where: { eventId: f.event.id }, orderBy: { id: 'asc' } });
+      expect(seats).toHaveLength(2);
+      expect(await fresh.groupSeat.count({ where: { groupOrderId: f.order.id } })).toBe(2);
+      expect(order.stripePaymentId === `pi_${f.order.id}`).toBe(true);
+      if (capacity === 2) {
+        expect(seats.every(seat => seat.stripePaymentId === order.stripePaymentId && seat.inventoryExpiresAt === null)).toBe(true);
+      }
+      // Immediately successful refunds have a DomainEvent receipt, no pending reconciliation row.
+      const refundCount = capacity === 2 ? 0 : 1;
+      expect(await fresh.pendingRefund.count({ where: { subjectId: f.order.id } })).toBe(0);
+      expect(await fresh.domainEvent.count({ where: { eventId: f.event.id } })).toBe(refundCount);
+      expect((await deliver()).status).toBe(200);
+      // A further delivery cannot rewrite paidAt, seats or durable refund/activity counts.
+      expect(JSON.stringify(await fresh.groupOrder.findUniqueOrThrow({ where: { id: f.order.id } })) === JSON.stringify(order)).toBe(true);
+      expect(JSON.stringify(await fresh.registration.findMany({ where: { eventId: f.event.id }, orderBy: { id: 'asc' } })) === JSON.stringify(seats)).toBe(true);
+      expect(await fresh.pendingRefund.count({ where: { subjectId: f.order.id } })).toBe(0);
+      expect(await fresh.domainEvent.count({ where: { eventId: f.event.id } })).toBe(refundCount);
+    });
+  }));
   it.each([2, 1])('retries the webhook snapshot when the sweep wins with capacity %i', async capacity => {
     const f = await fixture(capacity);
     const { wait: snapshot, open: observed } = signal(), { wait: cancelled, open: release } = signal();
@@ -437,4 +477,4 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     await f.db.pendingRefund.create({ data: { stripeRefundId: [...seam.refunds.values()][0].id, paymentIntentId: `pi_${f.order.id}`, subjectKind: 'GROUP_ORDER', subjectId: f.order.id, eventId: f.event.id, status: 'SUCCEEDED' } });
     release(); expect((await delivery).status).toBe(200);
     expect(await f.db.pendingRefund.findMany({ where: { subjectId: f.order.id } })).toEqual([expect.objectContaining({ status: 'SUCCEEDED' })]);
-    expect(seam.refundCalls).toBe(2); }); });
+    expect(seam.refundCalls).toBe(2); }); }, { runChild: createSetsidPostgresRunner() });

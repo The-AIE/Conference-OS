@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, beforeEach, it, vi } from "vitest";
-import { describeWithPostgres } from "../helpers/postgres-harness";
+import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import { runProof } from "./data-subject-proof-helpers";
 import { fixture, barrier, proofCase, type Call } from "./data-subject-erasure-fixture";
 import { eraseDataSubject } from "../../src/lib/data-subject-rights/erasure-orchestration";
@@ -336,6 +336,8 @@ async function finishClaim(address: string) {
   }), 60_000);
   it.each([[true, "same-address concurrent admission keeps one claim"], [false, "two verified mailboxes concurrently share one account claim"]] as const)("%s: %s", proofCase(async (sameAddress: boolean, _name: string) => {
     const first = f.email(`exclusive-${sameAddress}-a`), second = sameAddress ? first : f.email("exclusive-b");
+    const registration = await f.registration(`exclusive-row-${sameAddress}`, first);
+    const other = await f.registration(`exclusive-unrelated-${sameAddress}`);
     const verifiedAccount = "user_" + f.id("exclusive-account");
     if (!sameAddress) for (const email of [first, second]) f.verified.set(email, [verifiedAccount]);
     const read = barrier(), committed = barrier();
@@ -354,16 +356,58 @@ async function finishClaim(address: string) {
     assert.equal(arrivals, 2);
     assert.equal(results[0].status, "fulfilled"); assert.equal(results[1].status, "rejected");
     assert.equal((results[1] as PromiseRejectedResult).reason.message, ACTIVE);
-    const rows = await f.db.dataSubjectRequest.findMany({ where: { subjectEmail: { in: [subjectLedgerKey(first), subjectLedgerKey(second)] } } });
+    const fresh = f.makeClient();
+    const rows = await fresh.dataSubjectRequest.findMany({ where: { subjectEmail: { in: [subjectLedgerKey(first), subjectLedgerKey(second)] } } });
     assert.equal(rows.length, 1); assert.equal(rows[0].status, "PROCESSING"); assert.equal(rows[0].notes, "Erasure in progress");
     if (!sameAddress) {
       const expectedAccountKey = accountErasureKey(verifiedAccount);
       assert.ok(expectedAccountKey?.startsWith("dsa1."));
       assert.equal(rows[0].activeErasureKey, expectedAccountKey);
     }
+    assert.deepEqual(await fresh.registration.findUniqueOrThrow({ where: { id: registration.id } }), registration);
+    assert.equal(await fresh.auditLog.count({ where: { entityId: rows[0].id } }), 0);
     const snapshot = rows[0]; await failed(admit(second), ACTIVE);
-    assert.deepEqual(await f.db.dataSubjectRequest.findUniqueOrThrow({ where: { id: snapshot.id } }), snapshot);
+    assert.deepEqual(await fresh.dataSubjectRequest.findUniqueOrThrow({ where: { id: snapshot.id } }), snapshot);
     await finishClaim(first);
+    const final = await fresh.dataSubjectRequest.findMany({ where: { subjectEmail: { in: [subjectLedgerKey(first), subjectLedgerKey(second)] } } });
+    assert.equal(final.length, 2); // Retired first claim plus one verified restart.
+    assert.equal(final.filter(row => row.status === "FAILED").length, 1);
+    const retired = final.find(row => row.id === snapshot.id);
+    assert.equal(retired?.status, "FAILED");
+    assert.equal(retired?.notes, "ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.");
+    const completed = final.filter(row => row.status === "COMPLETED");
+    assert.equal(completed.length, 1);
+    assert.notEqual(completed[0].id, snapshot.id);
+    assert.ok(final.every(row => row.activeErasureKey === null && row.resultUrl === null));
+    const erased = await fresh.registration.findUniqueOrThrow({ where: { id: registration.id } });
+    assert.deepEqual({
+      firstName: erased.firstName,
+      lastName: erased.lastName,
+      email: erased.email,
+      phone: erased.phone,
+      emailVerifyTokenHash: erased.emailVerifyTokenHash,
+      emailVerifyExpiresAt: erased.emailVerifyExpiresAt,
+      phoneVerifyCodeHash: erased.phoneVerifyCodeHash,
+      phoneVerifyExpiresAt: erased.phoneVerifyExpiresAt,
+      transferTokenHash: erased.transferTokenHash,
+      transferTokenExpiresAt: erased.transferTokenExpiresAt,
+    }, {
+      firstName: "Redacted",
+      lastName: "Redacted",
+      email: anonymizeEmail(first),
+      phone: null,
+      emailVerifyTokenHash: null,
+      emailVerifyExpiresAt: null,
+      phoneVerifyCodeHash: null,
+      phoneVerifyExpiresAt: null,
+      transferTokenHash: null,
+      transferTokenExpiresAt: null,
+    });
+    assert.deepEqual(await fresh.registration.findUniqueOrThrow({ where: { id: other.id } }), other);
+    assert.equal(await fresh.auditLog.count({ where: { entityId: completed[0].id, action: ERASURE_VERIFIED_ACTION } }), 1);
+    assert.equal(await fresh.domainEvent.count({ where: { name: ERASURE_VERIFIED_ACTION, payload: { path: ["requestId"], equals: completed[0].id } } }), 1);
+    assert.equal(await fresh.dataSubjectRequest.count({ where: { subjectEmail: { in: [subjectLedgerKey(first), subjectLedgerKey(second)] }, type: "EXPORT" } }), 0);
+    await fresh.$disconnect();
   }), 60_000);
   it("admission serialization exhaustion maps to admission busy without a partial claim", proofCase(async () => {
     const email = f.email("admission-exhaust"), claim = await admit(email);
@@ -443,4 +487,4 @@ async function finishClaim(address: string) {
       assert.equal(stored.includes(identifier), false, "All stored process bookkeeping excludes plaintext identifiers");
     }
   }), 60_000);
-});
+}, { runChild: createSetsidPostgresRunner() });
