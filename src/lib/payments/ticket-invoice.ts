@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type Stripe from 'stripe';
-import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
@@ -52,7 +51,7 @@ export async function markInvoicePaidInTransaction(tx: Prisma.TransactionClient,
     if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
     const reservationExpired =
       registration.status === 'CANCELLED' ||
-      (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));
+      (registration.status === 'PENDING' && !hasActiveInventoryReservation({ ...registration, ticketOrder: { ...invoice.ticketOrder, invoice } }, now));
     if (reservationExpired && !stripePaymentId) {
       await assertDiscountUsable(tx, { eventId: scopedEventId, discountCodeId: registration.discountCodeId, now });
     }
@@ -171,9 +170,9 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   let local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: { include: { groupOrder: true, registrations: { orderBy: { id: 'asc' } } } } },
   });
-  if (!local && invoiceDueDateHoldsEnabled()) {
-    // Provider payment can win the enabled issuance/binding gap. Correlate all
-    // metadata, then use the same paid-evidence and serializable settlement below.
+  if (!local) {
+    // Recover historic unbound issuance even after the flag is disabled. Correlate
+    // all metadata before using the same paid-evidence and serializable settlement.
     const metadata = delivered.metadata;
     if (metadata?.ticketInvoiceId && metadata.ticketOrderId && metadata.eventId) {
       local = await prisma.ticketInvoice.findFirst({ where: {
@@ -194,12 +193,17 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       (metadata.eventId !== undefined && metadata.eventId !== local.ticketOrder.eventId))) return rejectEvidence('metadata_mismatch');
   }
   if (invoice.status !== 'paid') {
-    if (unbound) throw new Error('Stripe invoice issuance is not yet bound');
-    if (event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
+    if (!unbound && event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
+    if (invoice.status !== 'void' && !(unbound && invoice.status === 'uncollectible')) {
+      if (unbound) throw new Error('Stripe invoice issuance is not yet bound');
+      return;
+    }
     const localId = local.id, orderId = local.ticketOrderId;
-    if (invoice.status === 'void') await runInventoryTransaction(async tx => {
+    await runInventoryTransaction(async tx => {
       const order = await tx.ticketOrder.findUnique({ where: { id: orderId } });
-      if (order?.stripeInvoiceId === invoice.id && order.paymentStatus !== 'PAID') await cancelInvoiceInTransaction(tx, localId);
+      if (!order || order.paymentStatus === 'PAID' || (order.stripeInvoiceId && order.stripeInvoiceId !== invoice.id)) return;
+      if (!order.stripeInvoiceId) await tx.ticketOrder.update({ where: { id: orderId }, data: { stripeInvoiceId: invoice.id, paymentMethod: 'STRIPE' } });
+      await cancelInvoiceInTransaction(tx, localId);
     });
     return;
   }
@@ -224,10 +228,11 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       rejectEvidence('local_evidence_changed');
       // Captured payment can lose to local settlement in the send-before-bind
       // window. Reconcile using the validated original subject without rebinding.
-      return unbound ? { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' } : null;
+      return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };
     }
-    if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
-      rejectEvidence('payment_identity'); return null;
+    if (current.ticketOrder.registrations.some(row => (row.stripePaymentId && row.stripePaymentId !== intent.id) || (current.status === 'PAID' && row.stripePaymentId !== intent.id))) {
+      rejectEvidence('payment_identity');
+      return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };
     }
     if (!current.ticketOrder.stripeInvoiceId) await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId: invoice.id, paymentMethod: 'STRIPE' } });
     return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);

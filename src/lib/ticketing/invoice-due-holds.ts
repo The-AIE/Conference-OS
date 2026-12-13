@@ -11,7 +11,7 @@ export function invoiceDueDateHoldsEnabled(): boolean {
   return process.env.STRIPE_INVOICE_DUE_DATE_HOLDS === 'true';
 }
 
-/** Validate again inside the inventory transaction, including after its writes. */
+/** Confirm one immutable provider response before persisting its deadline and sending. */
 export function confirmedInvoiceDueAt(invoice: Stripe.Invoice, expected: {
   stripeInvoiceId: string; invoiceId: string; orderId: string; eventId: string;
 }, now = new Date()): Date {

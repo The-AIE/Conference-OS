@@ -11,8 +11,7 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
-import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
-import { STRIPE_INVOICE_ORDER_WHERE, STRIPE_INVOICE_OPEN_HOLD_UNTIL, UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
+import { type InventoryReservation, STRIPE_INVOICE_ORDER_WHERE, STRIPE_INVOICE_OPEN_HOLD_UNTIL, UNPAID_ORDER_HOLD_MS, effectiveInventoryExpiresAt, inventoryHoldCutoffs, pendingHoldWindows } from '@/lib/ticketing/inventory-policy';
 
 export { effectiveInventoryExpiresAt } from '@/lib/ticketing/inventory-policy';
 
@@ -66,11 +65,7 @@ export function checkoutExpiresAtFromReservation(
 }
 
 export function hasActiveInventoryReservation(
-  registration: {
-    status: string;
-    createdAt: Date;
-    inventoryExpiresAt: Date | null;
-  },
+  registration: InventoryReservation & { status: string },
   now: Date = new Date()
 ): boolean {
   return (
@@ -82,14 +77,11 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
-    OR: [{ ticketOrder: STRIPE_INVOICE_ORDER_WHERE, ...(invoiceDueDateHoldsEnabled() ? { OR: [
-      { ticketOrder: { paymentMethod: 'INVOICE' } }, // Legacy invoices never received a provider deadline.
-      { inventoryExpiresAt: null },
-      { inventoryExpiresAt: { gt: now } },
-    ] } : {}) }, ...pendingHoldWindows(now).map(window => ({
-      createdAt: { gt: window.createdAfter },
-      inventoryExpiresAt: window.expiresAt ?? (window.expiresAfter ? { gt: window.expiresAfter } : null),
-    }))],
+    OR: pendingHoldWindows(now).map(window => ({
+      ...(window.invoice ? { ticketOrder: { ...STRIPE_INVOICE_ORDER_WHERE, ...(window.paymentMethod ? { paymentMethod: window.paymentMethod as 'INVOICE' } : {}) } } : {}),
+      ...(window.createdAfter ? { createdAt: { gt: window.createdAfter } } : {}),
+      ...(window.expiry === 'any' ? {} : { inventoryExpiresAt: window.expiresAt ?? (window.expiresAfter ? { gt: window.expiresAfter } : null) }),
+    })),
   };
 }
 

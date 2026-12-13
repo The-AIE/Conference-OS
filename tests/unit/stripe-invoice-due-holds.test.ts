@@ -37,9 +37,11 @@ function fixture() {
       }) },
     groupOrder: { updateMany: vi.fn(async () => ({ count: 0 })) },
     auditLog: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => audits.get(where.id) ?? null),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => Object.assign(audits.get(where.id)!, data)),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => { audits.set(String(audits.size), structuredClone(data)); return data; }),
       upsert: vi.fn(async ({ where, create, update }: { where: { id: string }; create: Record<string, unknown>; update: object }) => {
-        const row = audits.get(where.id); if (row) Object.assign(row, update); else audits.set(where.id, structuredClone(create));
+        const row = audits.get(where.id); if (row) Object.assign(row, update); else audits.set(where.id, structuredClone(create)); return audits.get(where.id);
       }),
     },
     domainEvent: {
@@ -54,12 +56,13 @@ function fixture() {
       catch (error) { Object.assign(local, before); Object.assign(order, before.ticketOrder); local.ticketOrder = order; throw error; }
     },
   };
+  const boundSnapshot = (expiry: Date) => ({ ...snapshot(), ticketOrder: { ...snapshot().ticketOrder, stripeInvoiceId: provider.id, paymentMethod: 'STRIPE', registrations: snapshot().ticketOrder.registrations.map(row => ({ ...row, inventoryExpiresAt: expiry })) } });
   const api = { retrieve: vi.fn(async () => structuredClone(provider)), create: vi.fn(async () => provider),
     finalizeInvoice: vi.fn(async () => { provider.status = 'open'; return structuredClone(provider); }),
     sendInvoice: vi.fn(async () => structuredClone(provider)) };
   const refund = vi.fn(async () => ({ id: 're_fixture', status: 'succeeded' }));
   seam.db = db; seam.stripe = { customers: { create: vi.fn(async () => ({ id: 'cus_fixture' })) }, invoices: api, refunds: { create: refund }, paymentIntents: { retrieve: vi.fn(async () => ({ id: 'pi_fixture', status: 'succeeded', currency: 'usd', amount: 2000, amount_received: 2000 })) } };
-  return { order, local, provider, db, api, snapshot, audits, activities, refund, send: () => sendInvoiceWithStripe(local.id, order.eventId) };
+  return { order, local, provider, db, api, snapshot, boundSnapshot, audits, activities, refund, send: () => sendInvoiceWithStripe(local.id, order.eventId) };
 }
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now); vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true'); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
@@ -73,16 +76,19 @@ it('enabled issuance stores the provider due instant on all seats and both billi
   expect(f.order.registrations.map(row => row.inventoryExpiresAt)).toEqual([due, due]);
   expect(f.local.dueAt).toEqual(due); expect(f.order.dueAt).toEqual(due);
 });
-it.each([undefined, null, '', '1797163200', NaN, Infinity, -1, 0, Number.MAX_SAFE_INTEGER, 1.5, now.getTime() / 1000])('invalid due evidence %s leaves local state untouched', async value => {
-  const f = fixture(); f.provider.due_date = value; const before = f.snapshot();
+it.each([undefined, null, '', '1797163200', NaN, Infinity, -1, 0, Number.MAX_SAFE_INTEGER, 1.5, now.getTime() / 1000])('invalid due evidence %s leaves a durable conservative binding', async value => {
+  const f = fixture(); f.provider.due_date = value; const bound = f.boundSnapshot(STRIPE_INVOICE_OPEN_HOLD_UNTIL);
+  expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(bound);
+  expect(f.api.sendInvoice).not.toHaveBeenCalled();
+});
+it.each(['retrieve', 'finalizeInvoice', 'sendInvoice'] as const)('uncertain %s preserves the last durable issuance phase', async method => {
+  const f = fixture(), before = method === 'retrieve' ? f.snapshot() : f.boundSnapshot(method === 'sendInvoice' ? due : STRIPE_INVOICE_OPEN_HOLD_UNTIL);
+  if (method === 'sendInvoice') { before.dueAt = due; before.ticketOrder.dueAt = due; }
+  f.api[method].mockRejectedValueOnce(new Error('Synthetic transport uncertainty'));
   expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(before);
 });
-it.each(['retrieve', 'finalizeInvoice', 'sendInvoice'] as const)('uncertain %s leaves local state untouched', async method => {
-  const f = fixture(), before = f.snapshot(); f.api[method].mockRejectedValueOnce(new Error('Synthetic transport uncertainty'));
-  expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(before);
-});
-it('a due instant crossed during transaction writes rolls every local write back', async () => {
-  const f = fixture(), before = f.snapshot();
+it('a due instant crossed during draft binding retains identity without sending', async () => {
+  const f = fixture(), before = f.boundSnapshot(STRIPE_INVOICE_OPEN_HOLD_UNTIL);
   f.db.registration.updateMany.mockImplementationOnce(async ({ data }) => { f.order.registrations.forEach(row => Object.assign(row, data)); vi.setSystemTime(due); return { count: 2 }; });
   expect(await f.send()).toHaveProperty('error'); expect(f.snapshot()).toEqual(before);
 });
