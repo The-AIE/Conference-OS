@@ -1,0 +1,181 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { randomUUID } from "node:crypto";
+import { expect, it, vi } from "vitest";
+import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+import * as actions from "@/app/(admin)/organizer/events/[slug]/crm/actions";
+
+const state = vi.hoisted(() => ({ client: undefined as unknown, admin: vi.fn(), log: vi.fn() }));
+vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
+vi.mock("@/lib/auth", () => ({ requireAdmin: state.admin }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/logger", () => ({ createLogger: () => ({ error: state.log, warn: state.log, info: state.log }) }));
+vi.mock("@/lib/crm/enrichment", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/crm/enrichment")>(),
+  enrichCrmContactSafe: vi.fn(),
+}));
+
+const decisions = [
+  { name: "accept", action: actions.acceptCrmContactCollisionAction, status: "accepted" },
+  { name: "reject", action: actions.rejectCrmContactCollisionAction, status: "rejected" },
+  { name: "skip", action: actions.skipCrmContactCollisionAction, status: "skipped" },
+] as const;
+const stale = { success: false, error: "This collision's details changed since you loaded it — refresh and try again." };
+// Independent oracle: do not derive these fields or mutations from the production contract.
+const changes = [
+  { incomingEmail: "changed@example.test" }, { incomingFirstName: "Changed" },
+  { incomingLastName: "Changed" }, { incomingCompanyName: "" },
+  { incomingJobTitle: "" }, { incomingPhone: "" }, { incomingEventId: "changed-event" },
+  { incomingTags: ["second", "first"] }, { incomingRoleHints: ["speaker", "sponsor"] },
+  { existingFirstName: "Changed" }, { existingLastName: "Changed" },
+  { source: "historical_audit" }, { sourceLabel: "" },
+];
+
+describeWithPostgres("CRM collision snapshot production actions (#471)", getDb => {
+  async function fixture() {
+    const db = getDb().client;
+    state.client = db;
+    state.admin.mockReset().mockResolvedValue("test-organizer");
+    state.log.mockClear();
+    const org = await db.organization.findFirst() ?? await db.organization.create({ data: { name: "Collision proof" } });
+    const event = await db.event.create({ data: { name: "Collision proof", slug: randomUUID(), startDate: new Date(), endDate: new Date() } });
+    const contact = await db.crmContact.create({ data: {
+      organizationId: org.id, email: `${randomUUID()}@example.test`, firstName: "Existing", lastName: "Person",
+    } });
+    const imported = await actions.applyProspectCsvAction(event.slug,
+      `email,first name,last name\n${contact.email},Incoming,Person\n`);
+    expect(imported).toMatchObject({ success: true, collisions: 1 });
+    const collision = await db.crmContactCollision.findFirstOrThrow({ where: { contactId: contact.id } });
+    await db.crmContactCollision.update({ where: { id: collision.id }, data: {
+      incomingTags: ["first", "second"], incomingRoleHints: ["sponsor", "speaker"], sourceLabel: null,
+    } });
+    return { db, event, contact, collision };
+  }
+  async function snapshot() {
+    const db = getDb().client;
+    return {
+      collisions: await db.crmContactCollision.findMany({ orderBy: { id: "asc" } }),
+      contacts: await db.crmContact.findMany({ orderBy: { id: "asc" } }),
+      links: await db.crmContactLink.findMany({ orderBy: { id: "asc" } }),
+    };
+  }
+  async function listed(slug: string, id: string) {
+    const result = await actions.listCrmContactCollisionsAction(slug);
+    expect(result.success).toBe(true);
+    if (!result.success) throw new Error("Listing failed");
+    const row = result.rows.find(row => row.id === id);
+    expect(row).toBeDefined();
+    return row!;
+  }
+
+  for (const decision of decisions) {
+    it(`${decision.name} succeeds for an unchanged CSV snapshot returned by the real listing`, async () => {
+      const { db, event, contact, collision } = await fixture();
+      const row = await listed(event.slug, collision.id);
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toMatchObject({ success: true });
+      expect(await db.crmContactCollision.findUnique({ where: { id: row.id } })).toMatchObject({ status: decision.status, resolvedByUserId: "test-organizer" });
+      const links = await db.crmContactLink.findMany({ where: { contactId: contact.id } });
+      if (decision.name === "accept") {
+        expect(links).toEqual([expect.objectContaining({ eventId: event.id, subjectId: `${contact.id}:${event.id}`, subjectKind: "PARTNER" })]);
+        expect(await db.crmContact.findUnique({ where: { id: contact.id } })).toMatchObject({ firstName: "Existing", tags: ["first", "second"] });
+      } else {
+        expect(links).toEqual([]);
+        expect(await db.crmContact.findUnique({ where: { id: contact.id } })).toEqual(contact);
+      }
+    });
+
+    for (const change of changes) {
+      it(`${decision.name} refuses a listed snapshot after ${Object.keys(change)[0]} changes without writes`, async () => {
+        const { db, event, collision } = await fixture();
+        const row = await listed(event.slug, collision.id);
+        await db.crmContactCollision.update({ where: { id: row.id }, data: change });
+        const before = await snapshot();
+        expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual(stale);
+        expect(await snapshot()).toEqual(before);
+        expect(state.log).not.toHaveBeenCalled();
+      });
+
+      it(`${decision.name} atomically refuses a ${Object.keys(change)[0]} refresh after its decision read`, async () => {
+        const { db, event, collision } = await fixture();
+        const row = await listed(event.slug, collision.id);
+        let before: Awaited<ReturnType<typeof snapshot>> | undefined;
+        state.client = db.$extends({ query: { crmContactCollision: {
+          async findUnique({ args, query }) {
+            const read = await query(args);
+            // The decision read precedes its transaction: the competing writer uses a separate client.
+            await db.crmContactCollision.update({ where: { id: row.id }, data: change });
+            before = await snapshot();
+            return read;
+          },
+        } } });
+        expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({
+          success: false, error: "Collision was resolved or changed by someone else just now — refresh and try again.",
+        });
+        expect(before).toBeDefined();
+        expect(await snapshot()).toEqual(before);
+      });
+    }
+
+    for (const scope of ["eventless", "other-event", "dangling-event", "non-csv"] as const) {
+      it(`${decision.name} preserves main reachability for ${scope} rows`, async () => {
+        const { db, event, collision } = await fixture();
+        const other = await db.event.create({ data: { name: "Other event", slug: randomUUID(), startDate: new Date(), endDate: new Date() } });
+        await db.crmContactCollision.update({ where: { id: collision.id }, data: {
+          incomingEventId: scope === "eventless" || scope === "non-csv" ? null : scope === "other-event" ? other.id : "deleted-event",
+          source: scope === "non-csv" ? "historical_audit" : "csv_import",
+        } });
+        const row = await listed(event.slug, collision.id);
+        const before = await snapshot();
+        let linkAttempted = false;
+        state.client = db.$extends({ query: { crmContactLink: {
+          async upsert({ args, query }) { linkAttempted = true; return query(args); },
+        } } });
+        const result = await decision.action(event.slug, row.id, row.snapshotFingerprint);
+        if (scope === "dangling-event" && decision.name === "accept") {
+          // Main reaches the link write, whose event FK rolls the transaction back (#693).
+          expect(linkAttempted).toBe(true);
+          expect(result.success).toBe(false);
+          expect(await snapshot()).toEqual(before);
+        } else {
+          expect(result).toMatchObject({ success: true });
+        }
+      });
+    }
+
+    it(`${decision.name} preserves main missing-event and admin denials`, async () => {
+      const { event, collision } = await fixture();
+      const row = await listed(event.slug, collision.id);
+      const before = await snapshot();
+      expect(await decision.action("missing-event", row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Event not found" });
+      state.admin.mockRejectedValue(new Error("Forbidden"));
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Forbidden" });
+      expect(await actions.listCrmContactCollisionsAction(event.slug)).toEqual({ success: false, error: "Forbidden" });
+      expect(await snapshot()).toEqual(before);
+    });
+
+    for (const bad of [undefined, 123, ["invalid"]]) {
+      it(`${decision.name} fails closed on malformed selected event ${String(bad)}`, async () => {
+        const { db, event, collision } = await fixture();
+        const row = await listed(event.slug, collision.id);
+        const before = await snapshot();
+        state.client = db.$extends({ query: { crmContactCollision: {
+          async findUnique({ args, query }) { return { ...await query(args), incomingEventId: bad } as never; },
+        } } });
+        expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual(stale);
+        expect(await snapshot()).toEqual(before);
+        expect(state.log).not.toHaveBeenCalled();
+      });
+    }
+  }
+
+  it("listing rejects malformed selected data without exposing identifiers or provider details", async () => {
+    const { db, event } = await fixture();
+    state.client = db.$extends({ query: { crmContactCollision: {
+      async findMany({ args, query }) { return (await query(args)).map(row => ({ ...row, incomingEventId: undefined })) as never; },
+    } } });
+    expect(await actions.listCrmContactCollisionsAction(event.slug)).toEqual({ success: false, error: "Invalid collision snapshot — refresh and try again." });
+    expect(JSON.stringify(state.log.mock.calls)).not.toContain(event.id);
+  });
+}, { runChild: createSetsidPostgresRunner() });

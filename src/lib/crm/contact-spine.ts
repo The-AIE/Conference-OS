@@ -22,6 +22,7 @@ import {
   subjectKindWriteFields,
   toLegacySubjectKind,
 } from "@/lib/crm/registry";
+import { crmCollisionSnapshotWhere, type CrmCollisionSnapshot } from "@/lib/crm/collision-snapshot";
 import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
 
 const log = createLogger("crm-contact-spine");
@@ -563,30 +564,7 @@ export async function linkGroupOrderRegistrationsToCrmSafe(input: {
 /** Statuses from which any of accept/reject/skip may still transition. */
 const CRM_COLLISION_RESOLVABLE_STATUSES = ["open", "skipped"] as const;
 
-type CollisionSnapshotRow = {
-  id: string;
-  incomingEmail: string;
-  incomingFirstName: string | null;
-  incomingLastName: string | null;
-  incomingCompanyName: string | null;
-  incomingJobTitle: string | null;
-  /**
-   * Include incomingPhone in the atomic claim predicate because acceptance uses it to build the
-   * contact update afterward.
-   */
-  incomingPhone: string | null;
-  /**
-   * Compare incomingEventId in the claim because imports may refresh it outside sourceFingerprint.
-   * Acceptance uses it for link scope and partner subject derivation.
-   */
-  incomingEventId: string | null;
-  incomingTags: string[];
-  incomingRoleHints: string[];
-  existingFirstName: string | null;
-  existingLastName: string | null;
-  source: string;
-  sourceLabel: string | null;
-};
+type CollisionSnapshotRow = CrmCollisionSnapshot & { id: string };
 
 /**
  * Require the client's snapshot fingerprint to prove the fresh server read still matches the
@@ -603,14 +581,15 @@ function checkSnapshotFreshness(
       error: "Missing snapshot fingerprint — refresh and try again.",
     };
   }
-  if (crmCollisionSnapshotFingerprint(row) !== expectedSnapshotFingerprint) {
-    return {
-      ok: false,
-      error:
-        "This collision's details changed since you loaded it — refresh and try again.",
-    };
+  try {
+    if (crmCollisionSnapshotFingerprint(row) === expectedSnapshotFingerprint) return { ok: true };
+  } catch {
+    // Fail closed on malformed selected data, without logging row values or validation details.
   }
-  return { ok: true };
+  return {
+    ok: false,
+    error: "This collision's details changed since you loaded it — refresh and try again.",
+  };
 }
 
 /**
@@ -623,19 +602,7 @@ function resolvableClaimWhere(row: CollisionSnapshotRow): Prisma.CrmContactColli
   return {
     id: row.id,
     status: { in: [...CRM_COLLISION_RESOLVABLE_STATUSES] },
-    incomingEmail: row.incomingEmail,
-    incomingFirstName: row.incomingFirstName,
-    incomingLastName: row.incomingLastName,
-    incomingCompanyName: row.incomingCompanyName,
-    incomingJobTitle: row.incomingJobTitle,
-    incomingPhone: row.incomingPhone,
-    incomingEventId: row.incomingEventId,
-    incomingTags: { equals: row.incomingTags },
-    incomingRoleHints: { equals: row.incomingRoleHints },
-    existingFirstName: row.existingFirstName,
-    existingLastName: row.existingLastName,
-    source: row.source,
-    sourceLabel: row.sourceLabel,
+    ...crmCollisionSnapshotWhere(row),
   };
 }
 

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { CRM_COLLISION_SNAPSHOT_SELECT } from "@/lib/crm/collision-snapshot";
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
@@ -952,8 +953,7 @@ export type CrmCollisionReviewRow = {
   createdAt: string;
   /**
    * Return this fingerprint unchanged on same-person, different-person, or skip decisions for the
-   * server freshness check. The listing omits incomingEventId, so a stored event ID can cause a
-   * mismatch even when the displayed collision has not changed.
+   * server freshness check, including the stored incoming event used by acceptance.
    */
   snapshotFingerprint: string;
 };
@@ -989,18 +989,7 @@ export async function listCrmContactCollisionsAction(
       select: {
         id: true,
         status: true,
-        source: true,
-        sourceLabel: true,
-        incomingEmail: true,
-        incomingFirstName: true,
-        incomingLastName: true,
-        incomingCompanyName: true,
-        incomingJobTitle: true,
-        incomingPhone: true,
-        incomingTags: true,
-        incomingRoleHints: true,
-        existingFirstName: true,
-        existingLastName: true,
+        ...CRM_COLLISION_SNAPSHOT_SELECT,
         createdAt: true,
       },
     });
