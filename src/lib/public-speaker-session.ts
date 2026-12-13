@@ -53,6 +53,7 @@ const publicSpeakerSessionSelect = {
       endDate: true,
     },
   },
+  cfpSubmission: { select: { jobTitle: true, organization: true } },
   speakers: {
     select: {
       name: true,
@@ -83,7 +84,7 @@ export async function findPublicSpeakerSessionUncached(eventSlug: string, sessio
 
 export const findPublicSpeakerSession = cache(findPublicSpeakerSessionUncached);
 
-type SpeakerSnapshotRow = {
+type SpeakerSnapshotRow = PublicSpeakerSessionSource & {
   speakerTitle: string | null;
   speakerCompany: string | null;
   speakerBio: string | null;
@@ -106,10 +107,11 @@ async function resolvePublicSpeakerDisplay(
     ? ownSession.speakerClerkUserId
     : soleLinkedAccount(sessions.map((session) => session.speakerClerkUserId));
   const primary = ownSession && linkedId ? ownSession : sessions[0]!;
+  const person = peopleOnSession(primary)[0];
   const snapshot = speakerSnapshot({
-    photo: primary.speakerPhoto,
-    company: primary.speakerCompany,
-    jobTitle: primary.speakerTitle,
+    photo: person?.photo ?? null,
+    company: person?.company ?? null,
+    jobTitle: person?.jobTitle ?? null,
     bio: primary.speakerBio,
     linkedinUrl: primary.speakerLinkedin,
     xHandle: primary.speakerXHandle,

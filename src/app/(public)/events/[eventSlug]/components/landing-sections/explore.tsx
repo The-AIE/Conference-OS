@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import Link from "next/link";
+import { ticketAvailabilityCopy } from "./tickets";
 import { getReadableTextColor, isValidHex } from "@/lib/theme";
 import {
   ArrowUpRight,
@@ -72,130 +73,44 @@ export function buildExploreCards(
   const base = `/events/${props.eventSlug}`;
   const cards: ExploreCard[] = [];
 
-  if (
-    props.scheduleIsPublished &&
-    props.hasPublicScheduleContent &&
-    props.showScheduleCta !== false
-  ) {
-    cards.push({
-      key: "schedule",
-      title: "Schedule",
-      body: props.sessionSignupsEnabled
-        ? "Every session by day, room and track. Build your own agenda."
-        : "Every session by day, room and track.",
-      href: `${base}/schedule`,
-      stat: null,
-      external: false,
-      icon: CalendarDays,
-    });
-  }
+  const add = (key: string, title: string, body: string, icon: LucideIcon,
+    stat: string | null = null, href = `${base}/${key}`, external = false) =>
+    cards.push({ key, title, body, icon, stat, href, external });
 
+  if (props.scheduleIsPublished && props.hasPublicScheduleContent && props.showScheduleCta !== false) {
+    add("schedule", "Schedule", props.sessionSignupsEnabled
+      ? "Every session by day, room and track. Build your own agenda."
+      : "Every session by day, room and track.", CalendarDays);
+  }
   if (props.hasPublicSpeakerContent) {
-    cards.push({
-      key: "speakers",
-      title: "Speakers",
-      body: "Who is on stage, what they work on and when to catch them.",
-      href: `${base}/speakers`,
-      stat: null,
-      external: false,
-      icon: Mic,
-    });
+    add("speakers", "Speakers", "Who is on stage, what they work on and when to catch them.", Mic);
   }
-
   if (props.scheduleIsPublished && props.tracks.length > 0) {
-    cards.push({
-      key: "tracks",
-      title: "Tracks",
-      body: "Explore the topics that fit the work you do.",
-      href: `${base}/tracks`,
-      stat: count(props.tracks.length, "track"),
-      external: false,
-      icon: Layers,
-    });
+    add("tracks", "Tracks", "Explore the topics that fit the work you do.", Layers, count(props.tracks.length, "track"));
   }
-
-  const partnerCount =
-    props.sponsorsByTier.length + (props.communityPartners?.length ?? 0);
-  if (partnerCount > 0) {
-    cards.push({
-      key: "sponsors",
-      title: "Sponsors & partners",
-      body: "The organizations that make the event possible.",
-      href: `${base}/sponsors`,
-      // These arrays are capped previews, not organization totals.
-      stat: null,
-      external: false,
-      icon: Building2,
-    });
+  // These arrays are capped previews, not organization totals.
+  if (props.sponsorsByTier.length + (props.communityPartners?.length ?? 0) > 0) {
+    add("sponsors", "Sponsors & partners", "The organizations that make the event possible.", Building2);
   }
-
   if (props.venue) {
-    cards.push({
-      key: "venue",
-      title: "Venue & travel",
-      body: props.venueParkingInfo?.trim()
-        ? `${props.venue.name}. Address and parking information.`
-        : `${props.venue.name}. Address information.`,
-      href: `${base}/venue`,
-      stat: [props.venue.city, props.venue.state].filter(Boolean).join(", ") || null,
-      external: false,
-      icon: MapPin,
-    });
+    add("venue", "Venue & travel", props.venueParkingInfo?.trim()
+      ? `${props.venue.name}. Address and parking information.`
+      : `${props.venue.name}. Address information.`, MapPin,
+      [props.venue.city, props.venue.state].filter(Boolean).join(", ") || null);
   }
-
   if (props.hasFaq) {
-    cards.push({
-      key: "faq",
-      title: "FAQ",
-      body: "Answers to what attendees ask before they register.",
-      href: `${base}/faq`,
-      stat: null,
-      external: false,
-      icon: CircleHelp,
-    });
+    add("faq", "FAQ", "Answers to what attendees ask before they register.", CircleHelp);
   }
-
   const cfp = props.cfpPresentation;
   if (cfp && !cfp.featureOff && cfp.copy.state === "open") {
-    cards.push({
-      key: "cfp",
-      title: "Speak",
-      body: "The call for proposals is open. Pitch a session.",
-      href: `${base}/cfp`,
-      stat: "Open now",
-      external: false,
-      icon: Megaphone,
-    });
+    add("cfp", "Speak", "The call for proposals is open. Pitch a session.", Megaphone, "Open now");
   }
-
   if (props.scholarshipOpen) {
-    cards.push({
-      key: "scholarships",
-      title: "Scholarships",
-      body: "Apply for a seat if cost stands between you and the room.",
-      href: `${base}/scholarships`,
-      stat: "Open now",
-      external: false,
-      icon: GraduationCap,
-    });
+    add("scholarships", "Scholarships", "Apply for a seat if cost stands between you and the room.", GraduationCap, "Open now");
   }
-
   if (props.ticketSaleOpen) {
-    cards.push({
-      key: "tickets",
-      title: props.registerCtaLabel ?? "Register",
-      body: props.paidTicketSaleOpen
-        ? "Tickets are on sale. Claim yours."
-        : props.eventType === "DINNER" || props.eventType === "MEETUP"
-          ? "RSVP is open. Save your place."
-          : props.eventType === "COHORT"
-            ? "Enrollment is open. Save your place."
-            : "Registration is open. Save your place.",
-      href: props.ticketCtaHref ?? `${base}/register`,
-      stat: null,
-      external: Boolean(props.ticketCtaExternal),
-      icon: Ticket,
-    });
+    add("tickets", props.registerCtaLabel ?? "Register", ticketAvailabilityCopy(props), Ticket, null,
+      props.ticketCtaHref ?? `${base}/register`, Boolean(props.ticketCtaExternal));
   }
 
   return cards;

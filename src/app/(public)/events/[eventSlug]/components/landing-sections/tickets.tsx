@@ -5,11 +5,16 @@
 import { Ticket } from "lucide-react";
 import { CtaBand, type EventLandingSectionsProps } from "./_shared";
 
+export function ticketAvailabilityCopy(props: Pick<EventLandingSectionsProps, 'paidTicketSaleOpen' | 'eventType'>) {
+  return props.paidTicketSaleOpen ? 'Tickets are on sale. Claim yours.'
+    : props.eventType === 'DINNER' || props.eventType === 'MEETUP' ? 'RSVP is open. Save your place.'
+    : props.eventType === 'COHORT' ? 'Enrollment is open. Save your place.'
+    : 'Registration is open. Save your place.';
+}
+
 export function TicketsSection(props: EventLandingSectionsProps) {
   const title = props.ticketsSectionTitle || 'Tickets';
-  const body =
-    props.ticketsSectionBody ||
-    'Secure your seat — registration is open now.';
+  const body = ticketAvailabilityCopy(props);
   const label =
     props.resolved.heroCtaLabel || props.registerCtaLabel || 'Register';
   const href =

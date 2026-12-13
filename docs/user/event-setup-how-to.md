@@ -341,3 +341,5 @@ the quote and its session are published. Password-protected cards require an
 unlocked browser; an unlocked request forwards only that event's access cookie.
 
 The Orbital Summit sample uses the fictional Lanternwake Orbital Habitat and original room and deck names. Demo and Orbital Summit refreshes reuse a venue only when no other event references it directly or through room sessions or tracks, and it has no booth layouts; otherwise they attach a separate fictional fixture.
+
+Ticket bands and Explore use the same sale wording: paid offers say tickets are on sale; zero-price or unpriced external offers use RSVP, enrollment, or registration wording. Closed sales and unavailable native tickets do not show a ticket band. Speaker previews share the profile’s trimmed snapshot fields; a flat speaker’s blank title or company falls back to their own CFP submission.

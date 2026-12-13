@@ -2,13 +2,16 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 import { loadEventFeaturedSpeakers } from '@/lib/public-preview-queries';
-import { hasEventPublicSpeakerRoster } from '@/lib/public-speaker-roster';
+import { hasEventPublicSpeakerRoster, speakerNameSqlKey, speakerNameNormalization } from '@/lib/public-speaker-roster';
+import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
+import { slugify } from '@/lib/slug';
 import { strictSpeakerNameKey } from '@/lib/speaker-display';
 
 describeWithPostgres('bounded public speaker selection (#726)', getDb => {
@@ -56,6 +59,44 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     const { db, input, session } = await fixture();
     await db.session.createMany({ data: ['Ada  Lovelace', ' ADA Lovelace ', 'Ada\tLovelace', 'Ada Lovelace II'].map(speakerName => ({ ...session, speakerName })) });
     expect((await loadEventFeaturedSpeakers(input)).map(person => strictSpeakerNameKey(person.name)).sort()).toEqual(['ada lovelace', 'ada lovelace ii']);
+  });
+  it('deduplicates Unicode identities before the bound without merging distinct lowercase keys', async () => {
+    const { db, input, session } = await fixture();
+    const names = ['José', 'josé', 'JOSÉ', 'İpek', 'ipek', 'ΟΣ', 'οσ', 'Pia', 'Rae', 'Zoe'];
+    await db.session.createMany({ data: names.map(speakerName => ({ ...session, speakerName })) });
+    const read = vi.spyOn(db, '$queryRaw');
+    const result = await loadEventFeaturedSpeakers(input);
+    expect(result).toHaveLength(8);
+    expect(result.map(p => strictSpeakerNameKey(p.name)).sort()).toEqual([...new Set(names.map(strictSpeakerNameKey))].sort());
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await read.mock.results[0].value).toHaveLength(8);
+    read.mockRestore();
+  });
+  it('matches ECMAScript casing and context for every cased or case-ignorable Unicode scalar', async () => {
+    const { db } = await fixture();
+    const names = ['  José\t Lovelace\u00a0', 'İ', 'i', 'ΟΣ', 'οσ', 'AΣΣ', 'AΣ AΣ'];
+    for (let cp = 1; cp <= 0x10ffff; cp++) {
+      const char = String.fromCodePoint(cp);
+      if (/\p{Cased}|\p{Case_Ignorable}/u.test(char)) names.push(char, `A${char}Σ`, `AΣ${char}`, `AΣ${char}A`);
+    }
+    const rows = await db.$queryRaw<{ name: string; key: string }[]>(Prisma.sql`
+      WITH normalization AS (${speakerNameNormalization})
+      SELECT name, ${speakerNameSqlKey(Prisma.sql`name`)} AS key FROM unnest(${names}::text[]) name CROSS JOIN normalization n`);
+    expect(rows).toHaveLength(names.length);
+    for (const row of rows) expect(row.key, JSON.stringify(row.name)).toBe(strictSpeakerNameKey(row.name));
+  });
+  it.each(['  Host  ', '\t\u00a0'])('matches the flat profile snapshot and owned CFP fallback for title %j', async speakerTitle => {
+    const { db, input, session } = await fixture();
+    const row = await db.session.create({ data: { ...session, speakerName: 'Flat Owner', speakerPhoto: ' /owner.png ',
+      speakerTitle, speakerCompany: ' Origin ', cfpSubmission: { create: { eventId: input.eventId,
+        firstName: 'Flat', lastName: 'Owner', email: 'fixture@example.test', bio: 'Bio', talkTitle: 'Talk',
+        talkAbstract: 'Abstract', talkFormat: 'SESSION', talkLevel: 'ALL_LEVELS',
+        jobTitle: ' CFP title ', organization: ' CFP company ', photoUrl: '/cfp.png' } } }, include: { event: true } });
+    const preview = await loadEventFeaturedSpeakers(input);
+    const expected = { name: 'Flat Owner', photo: '/owner.png', title: speakerTitle.trim() || 'CFP title', company: 'Origin' };
+    expect(preview).toEqual([expected]);
+    const profile = await findPublicEventSpeaker(row.event.slug, slugify(row.speakerName!));
+    expect(profile?.display).toMatchObject({ photo: expected.photo, jobTitle: expected.title, company: expected.company });
   });
   it('never fetches a large roster for existence and pushes positive duration into SQL', async () => {
     const { db, input, session } = await fixture();

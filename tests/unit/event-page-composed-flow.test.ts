@@ -572,7 +572,7 @@ describe('real event page Explore availability (#726)', () => {
   });
   afterEach(() => { pageCoverage.enabled = false; });
 
-  function matchPublicSessionQueries(sessions: Array<typeof visible & Record<string, unknown>>) {
+  function matchPublicSessionQueries(sessions: Array<Omit<typeof visible, 'speakers'> & { speakers: readonly unknown[] } & Record<string, unknown>>) {
     sessionFindMany.mockImplementation(async (query) => {
       const where = query.where as {
       isPublished?: boolean;
@@ -588,7 +588,7 @@ describe('real event page Explore availability (#726)', () => {
       (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
       (!where.sessionType || !where.sessionType.notIn.includes(String(row.sessionType))) &&
       (!where.speakerName || row.speakerName !== null) &&
-      (!where.OR || row.speakerName !== null || (row.speakers as unknown[]).length > 0));
+      (!where.OR || row.speakerName !== null || row.speakers.length > 0));
     });
   }
 
@@ -650,21 +650,30 @@ describe('real event page Explore availability (#726)', () => {
   it.each(['CONFERENCE', 'DINNER', 'MEETUP', 'COHORT', 'WEBINAR'])('pins native/external paid, free and unavailable Explore copy for %s', async eventType => {
     matchPublicSessionQueries([]);
     const common = { eventType, venue: DURHAM_VENUE, scholarshipOpen: true,
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] } };
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: ['explore', 'tickets'].map(key => ({ key, visible: true })) } };
     const freeCopy = ['DINNER', 'MEETUP'].includes(eventType) ? 'RSVP is open. Save your place.' : eventType === 'COHORT' ? 'Enrollment is open. Save your place.' : 'Registration is open. Save your place.';
     for (const externalTicketUrl of [null, 'https://tickets.example/helios']) for (const price of [0, 49900]) {
       const offer = { ...common, ticketSaleOpen: true, externalTicketUrl,
         ticketTypes: [{ id: 'offer', price, quantity: 100, saleStartsAt: null, saleEndsAt: null }] };
       findUnique.mockResolvedValue(event(offer));
-      expect(await render()).toContain(price > 0 ? 'Tickets are on sale. Claim yours.' : freeCopy);
+      const html = await render();
+      const copy = price > 0 ? 'Tickets are on sale. Claim yours.' : freeCopy;
+      expect(html).toContain(copy);
+      expect(html.match(new RegExp(copy.replace(/\./g, '\\.'), 'g'))).toHaveLength(2);
+      if (price > 0) expect(html).not.toContain('Free to attend');
       findUnique.mockResolvedValue(event({ ...offer, ticketSaleOpen: false }));
       const closed = await render();
       expect(closed).not.toContain('Tickets are on sale. Claim yours.'); expect(closed).not.toContain(freeCopy);
+      expect(closed).not.toContain('tickets-heading');
     }
     findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true, externalTicketUrl: 'https://tickets.example/helios' }));
-    expect(await render()).toContain(freeCopy); // no price evidence: no paid-sale claim
+    const absent = await render();
+    expect(absent).toContain(freeCopy); // no price evidence: no paid-sale claim
+    expect(absent).not.toContain('Free to attend');
     findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true }));
-    expect(await render()).not.toContain(freeCopy); // no native inventory
+    const unavailable = await render();
+    expect(unavailable).not.toContain(freeCopy); // no native inventory
+    expect(unavailable).not.toContain('tickets-heading');
   });
 
   it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {
@@ -750,18 +759,7 @@ describe('real event page Explore availability (#726)', () => {
       speakers: [{ name: 'Linked Speaker', displayOrder: 0 }],
     }, true],
   ] as const)('%s controls the speaker card and three-card cutoff', async (_name, session, shown) => {
-    sessionFindMany.mockImplementation(async ({ where }: { where: {
-      isPublished?: boolean;
-      startTime?: { gte: Date };
-      endTime?: { gt?: unknown; lte: Date };
-      sessionType?: { notIn: readonly string[] };
-      OR?: Array<{ speakerName?: { not: null }; speakers?: { some: object } }>;
-    } }) => [session].filter((row) =>
-      (where.isPublished === undefined || row.isPublished === where.isPublished) &&
-      (!where.startTime || row.startTime >= where.startTime.gte) &&
-      (!where.endTime || ((!where.endTime.gt || row.endTime > row.startTime) && row.endTime <= where.endTime.lte)) &&
-      (!where.sessionType || !where.sessionType.notIn.includes(row.sessionType)) &&
-      (!where.OR || row.speakerName !== null || row.speakers.length > 0)));
+    matchPublicSessionQueries([session]);
     findUnique.mockResolvedValue(event({
       scheduleStatus: 'PUBLISHED',
       scholarshipOpen: true,

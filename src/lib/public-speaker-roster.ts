@@ -12,9 +12,26 @@ export type PublicSpeakerInput = { eventId: string; startDate: Date; endDate: Da
 export type FeaturedSpeakerRow = { name: string; photo: string | null; title: string | null; company: string | null };
 // Use ECMAScript whitespace rather than PostgreSQL's locale-dependent whitespace class.
 const whitespace = '[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+';
-const nameKey = (column: Prisma.Sql) => Prisma.sql`lower(btrim(regexp_replace(coalesce(${column}, ''), ${whitespace}, ' ', 'g')))`;
+// Derive from the SAME ECMAScript Unicode tables as strictSpeakerNameKey, never DB lower().
+// Default lowercasing has one contextual rule (Final_Sigma) and one expansion (İ).
+const unicode = { upper: '', lower: '', cased: '', ignorable: '' };
+for (let cp = 1; cp <= 0x10ffff; cp++) {
+  const char = String.fromCodePoint(cp);
+  const lower = char.toLowerCase();
+  if (char !== lower && char !== 'İ') { unicode.upper += char; unicode.lower += lower; }
+  if (/\p{Case_Ignorable}/u.test(char)) unicode.ignorable += char;
+  else if (/\p{Cased}/u.test(char)) unicode.cased += char;
+}
+const escapeClass = (value: string) => value.replace(/[\\\]\[\^\-]/g, '\\$&');
+const ignorable = `[${escapeClass(unicode.ignorable)}]*`;
+const cased = `[${escapeClass(unicode.cased)}]`;
+const finalSigma = `(${cased}${ignorable})Σ(?!${ignorable}${cased})`;
+export const speakerNameNormalization = Prisma.sql`SELECT ${unicode.upper}::text AS upper, ${unicode.lower}::text AS lower, ${finalSigma}::text AS sigma`;
+export const speakerNameSqlKey = (column: Prisma.Sql) => Prisma.sql`btrim(regexp_replace(replace(translate(
+  regexp_replace(coalesce(${optionalText(column)}, '') COLLATE "C", n.sigma, '\\1ς', 'g'),
+  n.upper, n.lower), 'İ', 'i̇'), ${whitespace}, ' ', 'g')) COLLATE "C"`;
 
-const optionalText = (column: Prisma.Sql) => Prisma.sql`nullif(regexp_replace(${column}, ${`^${whitespace}|${whitespace}$`}, '', 'g'), '')`;
+const optionalText = (column: Prisma.Sql) => Prisma.sql`nullif(regexp_replace(${column} COLLATE "C", ${`^${whitespace}|${whitespace}$`}, '', 'g'), '')`;
 
 /** One SQL policy for existence and the teaser. Deduplicate identities before LIMIT, not sessions.
  * PostgreSQL may scan eligible rows, but returns at most eight narrow cards and no relation arrays.
@@ -22,22 +39,19 @@ const optionalText = (column: Prisma.Sql) => Prisma.sql`nullif(regexp_replace(${
 export async function loadPublicSpeakerPreview(input: PublicSpeakerInput): Promise<FeaturedSpeakerRow[]> {
   if (!isSchedulePublished(input.scheduleStatus)) return [];
   const rows = await prisma.$queryRaw<FeaturedSpeakerRow[]>(Prisma.sql`
-    WITH people AS (
+    WITH normalization AS (${speakerNameNormalization}), people AS (
       SELECT s.id, s."sessionType", s."speakerName", s."startTime", p."displayOrder", p.id AS "personId",
         coalesce(p.name, s."speakerName") AS name,
-        CASE WHEN p.id IS NULL THEN s."speakerPhoto"
-          ELSE coalesce(${optionalText(Prisma.sql`p."imageUrl"`)}, CASE WHEN owner.inherits THEN ${optionalText(Prisma.sql`s."speakerPhoto"`)} END) END AS photo,
-        CASE WHEN p.id IS NULL THEN coalesce(s."speakerTitle", c."jobTitle")
-          ELSE coalesce(${optionalText(Prisma.sql`p.title`)}, CASE WHEN owner.inherits THEN coalesce(${optionalText(Prisma.sql`s."speakerTitle"`)}, c."jobTitle") END) END AS title,
-        CASE WHEN p.id IS NULL THEN coalesce(s."speakerCompany", c.organization)
-          ELSE coalesce(${optionalText(Prisma.sql`p.company`)}, CASE WHEN owner.inherits THEN coalesce(${optionalText(Prisma.sql`s."speakerCompany"`)}, c.organization) END) END AS company,
-        ${nameKey(Prisma.sql`coalesce(p.name, s."speakerName")`)} AS key
-      FROM "Session" s
-      LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id AND ${nameKey(Prisma.sql`p.name`)} <> ''
+        coalesce(${optionalText(Prisma.sql`p."imageUrl"`)}, CASE WHEN owner.inherits THEN ${optionalText(Prisma.sql`s."speakerPhoto"`)} END) AS photo,
+        coalesce(${optionalText(Prisma.sql`p.title`)}, CASE WHEN owner.inherits THEN coalesce(${optionalText(Prisma.sql`s."speakerTitle"`)}, ${optionalText(Prisma.sql`c."jobTitle"`)}) END) AS title,
+        coalesce(${optionalText(Prisma.sql`p.company`)}, CASE WHEN owner.inherits THEN coalesce(${optionalText(Prisma.sql`s."speakerCompany"`)}, ${optionalText(Prisma.sql`c.organization`)}) END) AS company,
+        ${speakerNameSqlKey(Prisma.sql`coalesce(p.name, s."speakerName")`)} AS key
+      FROM "Session" s CROSS JOIN normalization n
+      LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id AND ${speakerNameSqlKey(Prisma.sql`p.name`)} <> ''
       LEFT JOIN "CfpSubmission" c ON c."sessionId" = s.id
-      CROSS JOIN LATERAL (SELECT ${nameKey(Prisma.sql`p.name`)} = ${nameKey(Prisma.sql`s."speakerName"`)}
+      CROSS JOIN LATERAL (SELECT ${speakerNameSqlKey(Prisma.sql`p.name`)} = ${speakerNameSqlKey(Prisma.sql`s."speakerName"`)}
         OR NOT EXISTS (SELECT 1 FROM "SessionSpeaker" o WHERE o."sessionId" = s.id
-          AND ${nameKey(Prisma.sql`o.name`)} <> '' AND ${nameKey(Prisma.sql`o.name`)} = ${nameKey(Prisma.sql`s."speakerName"`)}) AS inherits) owner
+          AND ${speakerNameSqlKey(Prisma.sql`o.name`)} <> '' AND ${speakerNameSqlKey(Prisma.sql`o.name`)} = ${speakerNameSqlKey(Prisma.sql`s."speakerName"`)}) AS inherits) owner
       WHERE s."eventId" = ${input.eventId} AND s."isPublished" = true
         AND s."sessionType"::text NOT IN (${Prisma.join([...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES])})
         AND s."startTime" >= ${input.startDate} AND s."endTime" <= ${input.endDate}

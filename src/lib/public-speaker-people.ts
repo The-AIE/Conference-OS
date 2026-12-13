@@ -140,8 +140,8 @@ export function peopleOnSession(
       {
         name,
         photo: text(session.speakerPhoto),
-        company: text(session.speakerCompany),
-        jobTitle: text(session.speakerTitle),
+        company: text(session.speakerCompany) ?? text(session.cfpSubmission?.organization),
+        jobTitle: text(session.speakerTitle) ?? text(session.cfpSubmission?.jobTitle),
         bio: text(session.speakerBio),
         linkedinUrl: text(session.speakerLinkedin),
         xHandle: text(session.speakerXHandle),
