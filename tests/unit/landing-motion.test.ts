@@ -12,8 +12,7 @@ import { render, screen } from '../helpers/component-render';
 import { CompanyMarquee, type MarqueeEntry } from '@/components/company-marquee';
 import { ShowcaseScroller } from '@/components/showcase-scroller';
 const entries = (length: number): MarqueeEntry[] => Array.from({ length }, (_, i) => ({
-  name: `Org ${i}`, imageUrl: `/org-marks/org-${i}.svg`, kind: 'company',
-}));
+  name: `Org ${i}`, imageUrl: `/org-marks/org-${i}.svg`, kind: 'company', }));
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 describe('marquee loop geometry and timing (#726)', () => {
   it.each([15, 16, 17, 23])('covers a 1920px viewport in both copies of a %i-entry compact roster', (length) => {
@@ -72,9 +71,7 @@ describe('marquee loop geometry and timing (#726)', () => {
   });
   it('reserves non-overlapping mobile space for the two-row pause control', () => {
     const { container } = render(createElement(CompanyMarquee, {
-      items: entries(17),
-      rows: 2,
-    }));
+      items: entries(17), rows: 2, }));
     const button = screen.getByRole('button', { name: 'Pause scrolling' });
     const controls = container.querySelector<HTMLElement>('[data-marquee-controls]');
     const strip = container.querySelector<HTMLElement>('[data-marquee-strip]');
@@ -130,8 +127,7 @@ describe('showcase paint and keyboard contracts (#726)', () => {
       const el = create(tag, options);
       el.style.direction = model === 'ltr' ? 'ltr' : 'rtl';
       let left = model === 'default' ? 1 : 0;
-      Object.defineProperty(el, 'scrollLeft', { configurable: true, get: () => left,
-        set: value => { left = model === 'negative' ? Math.min(0, value) : value; } });
+      Object.defineProperty(el, 'scrollLeft', { configurable: true, get: () => left, set: value => { left = model === 'negative' ? Math.min(0, value) : value; } });
       return el;
     });
     let measure!: FrameRequestCallback;
@@ -145,8 +141,7 @@ describe('showcase paint and keyboard contracts (#726)', () => {
       position = Math.max(model === 'negative' ? -800 : 0, Math.min(model === 'negative' ? 0 : 800, position + left));
       fireEvent.scroll(region);
     });
-    Object.defineProperties(region, { clientWidth: { value: 400 }, scrollWidth: { value: 1200 },
-      scrollBy: { value: scrollBy }, scrollLeft: { get: () => position } });
+    Object.defineProperties(region, { clientWidth: { value: 400 }, scrollWidth: { value: 1200 }, scrollBy: { value: scrollBy }, scrollLeft: { get: () => position } });
     act(() => measure(0));
     for (const label of ['More Speakers', 'Previous Speakers']) {
       for (let i = 0; i < 3; i++) { fireEvent.click(screen.getByRole('button', { name: label })); act(() => measure(0)); }
@@ -188,4 +183,22 @@ it('reserves identical control geometry from server paint through overflow measu
   expect(host.querySelector('[data-showcase-controls]')?.className).toBe(geometry); expect(host.querySelector('[data-showcase-controls]')?.getAttribute('aria-hidden')).toBe('false');
   expect(host.querySelector('button[aria-label="More Speakers"]')?.hasAttribute('disabled')).toBe(false);
   act(() => root.unmount());
+});
+it.each([false, true])('retains accessible organization names after every logo fails (reduced=%s)', reduced => {
+  vi.stubGlobal('matchMedia', () => ({ matches: reduced, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
+  const { container } = render(createElement(CompanyMarquee, { items: entries(2) }));
+  const pause = screen.queryByRole('button'); pause?.focus();
+  for (const name of ['Org 0', 'Org 1']) {
+    fireEvent.error(container.querySelector(`img[alt="${name}"]`)!);
+    const names = [...container.querySelectorAll('span')].filter(el => el.textContent === name && !el.closest('[aria-hidden="true"]'));
+    expect(names).toHaveLength(1);
+    if (pause) expect(document.activeElement).toBe(pause);
+  }
+  expect(container.querySelector('img')).toBeNull();
+  if (!reduced) {
+    const copies = [...container.querySelectorAll('.public-ticker-track > div')];
+    expect(copies[0].innerHTML).toBe(copies[1].innerHTML); expect(copies[0].querySelector('[data-marquee-repeat]')).not.toBeNull();
+    fireEvent.click(pause!); expect(screen.getByRole('button', { name: 'Resume scrolling' })).toBe(pause);
+  }
 });

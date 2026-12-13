@@ -625,13 +625,13 @@ export async function loadEventFeaturedSpeakers(input: {
   scheduleStatus: ScheduleVisibilityState;
 }): Promise<FeaturedSpeakerRow[]> {
   if (!isSchedulePublished(input.scheduleStatus)) return [];
-  const sourceLimit = Math.min(PUBLIC_SPEAKER_SOURCE_LIMIT, PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched - 1);
+  const whitespace = ' \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'; const sourceLimit = Math.min(PUBLIC_SPEAKER_SOURCE_LIMIT, PUBLIC_PREVIEW_BUDGETS.featuredSpeakers.fetched - 1);
   const rows = await prisma.$queryRaw<SourceRow[]>(Prisma.sql`
     SELECT s.id AS "sessionId", s."speakerName", s."speakerPhoto", s."speakerTitle", s."speakerCompany",
       p.name, p."imageUrl" AS photo, p.title, p.company, c."jobTitle", c.organization
     FROM "Session" s LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id
     LEFT JOIN "CfpSubmission" c ON c."sessionId" = s.id AND c."eventId" = s."eventId"
-    WHERE s."eventId" = ${input.eventId} AND s."isPublished" = true
+    WHERE s."eventId" = ${input.eventId} AND s."isPublished" = true AND (btrim(coalesce(s."speakerName", ''), ${whitespace}) <> '' OR btrim(coalesce(p.name, ''), ${whitespace}) <> '')
       AND s."sessionType"::text NOT IN (${Prisma.join([...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES])})
       AND s."startTime" >= ${input.startDate} AND s."endTime" <= ${input.endDate} AND s."endTime" > s."startTime"
     ORDER BY s."sessionType", s."speakerName", s."startTime", s.id, p."displayOrder", p.id

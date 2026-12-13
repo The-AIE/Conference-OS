@@ -4,8 +4,6 @@
  */
 
 import 'server-only';
-import { Prisma } from '@prisma/client';
-import { prisma } from '@/lib/db';
 
 import { loadAudienceBandData } from '@/components/homepage/audience-band';
 import { loadNextUpData } from '@/components/homepage/next-up';
@@ -139,14 +137,6 @@ export async function loadHomepageSectionData(
   args: SectionDataLoaderArgs,
   loaders: SectionDataLoaders = SECTION_DATA_LOADERS,
 ): Promise<Readonly<SectionData>> {
-  // A single EXISTS probe prevents three empty default loaders; saved layouts keep their explicit reads.
-  const defaults = plan.filter(entry => entry.isDefault && ['TRACKS', 'PROGRAM_DAYS', 'TESTIMONIALS'].includes(entry.type));
-  const [available] = defaults.length ? await prisma.$queryRaw<Record<string, boolean>[]>(Prisma.sql`
-    WITH events AS NOT MATERIALIZED (SELECT id, "scheduleStatus" FROM "Event" WHERE status IN ('PUBLISHED', 'COMPLETED') AND (visibility IS NULL OR visibility = 'PUBLIC'))
-    SELECT EXISTS (SELECT 1 FROM "Track" t JOIN events e ON e.id = t."eventId" WHERE e.id = ${args.featuredEventId} AND t.listed AND e."scheduleStatus" IS DISTINCT FROM 'DRAFT') AS "TRACKS",
-      EXISTS (SELECT 1 FROM "EventDay" d JOIN events e ON e.id = d."eventId" WHERE e.id = ${args.featuredEventId} AND e."scheduleStatus" IS DISTINCT FROM 'DRAFT') AS "PROGRAM_DAYS",
-      EXISTS (SELECT 1 FROM "EventTestimonial" t JOIN events e ON e.id = t."eventId" WHERE ${Boolean(args.orgId)} AND t.status = 'APPROVED' AND t."isHighlighted" AND t."consentedAt" IS NOT NULL) AS "TESTIMONIALS"
-  `).catch(() => { log.warn('default homepage availability unavailable'); return []; }) : [];
   const seen = new Set<string>();
   const invocations: Array<{
     type: RenderableSectionType;
@@ -155,7 +145,6 @@ export async function loadHomepageSectionData(
 
   for (const entry of plan) {
     const { type } = entry;
-    if (defaults.includes(entry) && !available?.[type]) continue;
     if (seen.has(type)) continue;
     seen.add(type);
     if (!RENDERABLE_TYPES.has(type)) continue;

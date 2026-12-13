@@ -29,8 +29,7 @@ const {
   getOrganization,
   loadHomepageCampaignState,
   standardLoaderCalls,
-  pageCoverage,
-  sessionFindMany, sessionFindFirst, queryRaw, sessionStartTime,
+  pageCoverage, sessionFindMany, sessionFindFirst, queryRaw, sessionStartTime,
 } = vi.hoisted(() => ({
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
@@ -206,7 +205,6 @@ async function render(demo?: string, shell = false): Promise<string> {
   });
   return shell ? renderPublic(element) : renderToStaticMarkup(element);
 }
-
 async function renderPublic(children: ReactNode) {
   const layout = await PublicLayout({ children });
   return ['compact', 'brand'].map(presentation => renderToStaticMarkup(cloneElement(layout, { siteChrome: parseSiteChrome({ presentation }) }))).join('');
@@ -617,34 +615,27 @@ describe('real event page Explore availability (#726)', () => {
     queryRaw.mockResolvedValue([]);
     matchPublicSessionQueries([]);
     findUnique.mockResolvedValue(event({
-      scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] },
-    }));
+      scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] }, }));
     const html = await render();
-    expect(html).not.toContain(String(session.speakerName));
-    expect(html).not.toContain('href="/events/helios-2027/speakers"');
+    expect(html).not.toContain(String(session.speakerName)); expect(html).not.toContain('href="/events/helios-2027/speakers"');
     expect(html).not.toContain('See all speakers');
   });
   it('renders a reachable profile href for an in-window positive-duration named speaker', async () => {
     queryRaw.mockResolvedValue([{ name: 'Reachable Speaker', photo: null, title: null, company: null }]);
     matchPublicSessionQueries([{ ...visible, speakerName: 'Reachable Speaker', sessionType: 'TALK',
-      speakerPhoto: null, speakerTitle: null, speakerCompany: null,
-      speakerClerkUserId: null, cfpSubmission: null }]);
+      speakerPhoto: null, speakerTitle: null, speakerCompany: null, speakerClerkUserId: null, cfpSubmission: null }]);
     findUnique.mockResolvedValue(event({
-      scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] },
-    }));
+      scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] }, }));
     const html = await render();
-    expect(html).toContain('Reachable Speaker');
-    expect(html).toContain('href="/events/helios-2027/speakers/reachable-speaker"');
-    expect(html).toContain('href="/events/helios-2027/speakers"');
-    expect(html).toContain('See all speakers');
+    expect(html).toContain('Reachable Speaker'); expect(html).toContain('href="/events/helios-2027/speakers/reachable-speaker"');
+    expect(html).toContain('href="/events/helios-2027/speakers"'); expect(html).toContain('See all speakers');
   });
   it.each([0, 3, 12])('uses one bounded speaker read for %i identities and the teaser existence flag', async count => {
     queryRaw.mockResolvedValue(Array.from({ length: count }, (_, i) => ({ sessionId: `s-${i}`, name: `Person ${i}`, photo: null, title: null, company: null })));
     matchPublicSessionQueries(Array.from({ length: count }, (_, i) => ({ ...visible, speakerName: `Person ${i}`, sessionType: 'TALK' })));
     findUnique.mockResolvedValue(event({ scheduleStatus: 'PUBLISHED', pageConfig: { sections: [{ key: 'speakers', visible: true }] } }));
     const html = await render();
-    expect(queryRaw).toHaveBeenCalledTimes(1);
-    expect(sessionFindMany).toHaveBeenCalledTimes(1); // featured sessions only
+    expect(queryRaw).toHaveBeenCalledTimes(1); expect(sessionFindMany).toHaveBeenCalledTimes(1); // featured sessions only
     expect(html.includes('See all speakers')).toBe(count > 0);
     expect((html.match(/href="\/events\/helios-2027\/speakers\/person-/g) ?? [])).toHaveLength(Math.min(count, 8));
     const budget = PUBLIC_PREVIEW_BUDGETS.featuredSpeakers;
@@ -668,9 +659,8 @@ describe('real event page Explore availability (#726)', () => {
       if (!externalTicketUrl && eventType === 'WEBINAR') expect(html).toContain('Register and we&#x27;ll email you the link.');
       if (!externalTicketUrl && eventType === 'DINNER') expect(html).toContain('Reserve your seat — capacity is limited for this seated dinner.');
       const copy = externalTicketUrl ? 'Registration is open. View ticket options.' : price > 0 ? 'Tickets are on sale. Claim yours.' : freeCopy;
-      expect(html).toContain(copy);
-      expect(countLiteral(html, copy)).toBe(2);
-      if (['CONFERENCE', 'COHORT', 'DESTINATION', 'VIRTUAL'].includes(eventType)) {
+      expect(html).toContain(copy); expect(countLiteral(html, copy)).toBe(2);
+      if ((['CONFERENCE', 'VIRTUAL'].includes(eventType) || externalTicketUrl)) {
         expect(html.slice(html.indexOf('id="tickets-heading"')).match(/<p[^>]*>(.*?)<\/p>/)?.[1]).toBe(copy);
         expect(countLiteral(html, 'registration is open')).toBe(0); expect(countLiteral(html, 'enrollment is open')).toBe(0);
       }
@@ -681,13 +671,11 @@ describe('real event page Explore availability (#726)', () => {
       expect(closed).not.toContain('tickets-heading');
     }
     findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true, externalTicketUrl: 'https://tickets.example/helios',
-      ticketTypes: [{ id: 'free', price: 0, quantity: 100 },
-        { id: 'expired', price: 100, quantity: 100, saleEndsAt: new Date('2020-01-01') },
+      ticketTypes: [{ id: 'free', price: 0, quantity: 100 }, { id: 'expired', price: 100, quantity: 100, saleEndsAt: new Date('2020-01-01') },
         { id: 'sold-out', price: 100, quantity: 0 }] }));
     const absent = await render();
     expect(absent).toContain('Registration is open. View ticket options.'); // External prices are unknown.
-    expect(absent).not.toContain('Free to attend');
-    expect(absent).not.toContain('Tickets are on sale. Claim yours.');
+    expect(absent).not.toContain('Free to attend'); expect(absent).not.toContain('Tickets are on sale. Claim yours.');
     findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true }));
     const unavailable = await render();
     expect(unavailable).not.toContain(freeCopy); // no native inventory
@@ -712,20 +700,18 @@ describe('real event page Explore availability (#726)', () => {
       expect(findUnique.mock.calls.filter(([args]) => args.include).at(-1)?.[0].include._count.select.registrations).toEqual({ where: occupyingInventoryWhere({}, new Date()) });
     } finally { vi.useRealTimers(); }
   });
-  it.each([null, 'https://tickets.example/helios'])('shares the resolved %s destination across hero, band and Explore', async externalTicketUrl => {
+  it.each([null, 'https://tickets.example/helios'])('pairs the native/external %s hero and band with a separate custom Explore destination', async externalTicketUrl => {
     const heroCtaHref = 'https://legacy.example/checkout';
     findUnique.mockResolvedValue(event({ ticketSaleOpen: true, externalTicketUrl, venue: DURHAM_VENUE,
       ticketTypes: [{ id: 'remaining', price: 100, quantity: 100 }], _count: { registrations: 0, faqItems: 1 },
       pageConfig: { heroCtaLabel: 'Register', heroCtaHref, sections: ['hero', 'tickets', 'explore'].map(key => ({ key, visible: true })) } }));
     const html = await render();
-    expect(countLiteral(html, `href="${externalTicketUrl ?? '/events/helios-2027/register'}"`)).toBe(3);
-    expect(html).not.toContain(heroCtaHref);
-    expect(countLiteral(html, 'target="_blank"')).toBe(externalTicketUrl ? 3 : 0);
+    expect(countLiteral(html, `href="${externalTicketUrl ?? '/events/helios-2027/register'}"`)).toBe(2);
+    expect(countLiteral(html, `href="${heroCtaHref}"`)).toBe(1); expect(countLiteral(html, 'target="_blank"')).toBe(externalTicketUrl ? 3 : 1);
     findUnique.mockResolvedValue(event({ externalTicketUrl, venue: DURHAM_VENUE, scholarshipOpen: true, _count: { registrations: 0, faqItems: 1 }, pageConfig: { heroCtaLabel: 'Save the date', heroCtaHref, sections: ['hero', 'tickets', 'explore'].map(key => ({ key, visible: true })) } }));
     const closed = await render();
     expect(countLiteral(closed, `href="${heroCtaHref}"`)).toBe(1);
-    expect(closed).not.toContain(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`);
-    expect(closed).not.toContain('tickets-heading');
+    expect(closed).not.toContain(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`); expect(closed).not.toContain('tickets-heading');
   });
   it.each([null, 'https://tickets.example/helios'])('hides full-event shell and session registration for %s including pending holds', async externalTicketUrl => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2027-04-01'));
@@ -755,40 +741,30 @@ describe('real event page Explore availability (#726)', () => {
   it('renders truthful Explore copy for signup-off, paid-sale, and free dinner RSVP states', async () => {
     matchPublicSessionQueries([{ ...visible, speakerName: null, sessionType: 'TALK' }]);
     const common = {
-      scheduleStatus: 'PUBLISHED', scholarshipOpen: true,
-      venue: DURHAM_VENUE,
-      tracks: [{ id: 'track-1', name: 'Systems', description: null, color: null,
-        sessions: [{ id: 'visible' }] }],
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] },
-    };
+      scheduleStatus: 'PUBLISHED', scholarshipOpen: true, venue: DURHAM_VENUE,
+      tracks: [{ id: 'track-1', name: 'Systems', description: null, color: null, sessions: [{ id: 'visible' }] }],
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] }, };
     findUnique.mockResolvedValue(event(common));
     const signupOff = await render();
-    expect(signupOff).toContain('Every session by day, room and track.');
-    expect(signupOff).not.toContain('Build your own agenda.');
+    expect(signupOff).toContain('Every session by day, room and track.'); expect(signupOff).not.toContain('Build your own agenda.');
     expect(signupOff).toContain('Explore the topics that fit the work you do.');
     expect(signupOff).not.toContain('Pick the room that fits the job you do.');
-    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true,
-      ticketTypes: [{ id: 'paid', price: 2500, quantity: 100, isComped: false,
-        isScholarship: false, saleStartsAt: null, saleEndsAt: null,
-        tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
+    findUnique.mockResolvedValue(event({ ...common, ticketSaleOpen: true, ticketTypes: [{ id: 'paid', price: 2500, quantity: 100, isComped: false,
+        isScholarship: false, saleStartsAt: null, saleEndsAt: null, tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
     const paid = await render();
     expect(paid).toContain('Tickets are on sale. Claim yours.');
     findUnique.mockResolvedValue(event({ ...common, eventType: 'DINNER', ticketSaleOpen: true,
-      ticketTypes: [{ id: 'free', price: 0, quantity: 100, isComped: false,
-        isScholarship: false, saleStartsAt: null, saleEndsAt: null,
+      ticketTypes: [{ id: 'free', price: 0, quantity: 100, isComped: false, isScholarship: false, saleStartsAt: null, saleEndsAt: null,
         tierGroup: null, tierOrder: null, tierProgressionRule: null }] }));
     const dinner = await render();
-    expect(dinner).toContain('RSVP</h3>');
-    expect(dinner).toContain('RSVP is open. Save your place.');
+    expect(dinner).toContain('RSVP</h3>'); expect(dinner).toContain('RSVP is open. Save your place.');
     expect(dinner).not.toContain('Tickets are on sale.');
   });
   it.each([
     ['reports no public content when there are zero sessions', [], 'PUBLISHED', false],
     ['hides the schedule when only unpublished or out-of-window sessions exist', [
-      { ...visible, isPublished: false },
-      { ...visible, startTime: new Date('2027-04-30T23:00:00Z') },
-      { ...visible, endTime: new Date('2027-05-02T01:00:00Z') },
-    ], 'PUBLISHED', false],
+      { ...visible, isPublished: false }, { ...visible, startTime: new Date('2027-04-30T23:00:00Z') },
+      { ...visible, endTime: new Date('2027-05-02T01:00:00Z') }, ], 'PUBLISHED', false],
     ['excludes unpublished and out-of-window sessions', [{ ...visible, isPublished: false }], 'PUBLISHED', false],
     ['keeps a published session inside the event window', [visible], 'PUBLISHED', true],
     ['rejects an otherwise eligible zero-length session', [{ ...visible, endTime: visible.startTime }], 'PUBLISHED', false],
@@ -797,14 +773,12 @@ describe('real event page Explore availability (#726)', () => {
     // Fixed database results; the exact query assertion owns predicate coverage.
     matchPublicSessionQueries(shown ? [...sessions] : []);
     findUnique.mockResolvedValue(event({ scheduleStatus, scholarshipOpen: true,
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] },
-    }));
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] }, }));
     const html = await render();
     expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);
     expect(html.includes('Every session by day, room and track.')).toBe(shown);
     if (shown) {
-      expect(html).toContain('Everything at Helios Summit 2027');
-      expect(html).toContain('href="/events/helios-2027/schedule"');
+      expect(html).toContain('Everything at Helios Summit 2027'); expect(html).toContain('href="/events/helios-2027/schedule"');
     }
   });
   it.each([
@@ -818,8 +792,7 @@ describe('real event page Explore availability (#726)', () => {
     matchPublicSessionQueries(shown ? [session] : []);
     findUnique.mockResolvedValue(event({
       scheduleStatus: 'PUBLISHED', scholarshipOpen: true,
-      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] }, ...overrides,
-    }));
+      _count: { registrations: 0, volunteerNeeds: 0, faqItems: 1 }, pageConfig: { sections: [{ key: 'explore', visible: true }] }, ...overrides, }));
     const html = await render(); expect(pageCoverage.sections.includes('explore')).toBe(shown);
     expect(html.includes('href="/events/helios-2027/speakers"')).toBe(shown);
     expect(html.includes('aria-labelledby="explore-event-heading"')).toBe(shown);

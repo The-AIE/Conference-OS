@@ -82,7 +82,7 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 export const loadTracksData: SectionDataLoader = async ({
-  featuredEventId,
+  featuredEventId, defaultPreview,
 }) => {
   if (!featuredEventId) return { tracks: [] };
 
@@ -90,7 +90,7 @@ export const loadTracksData: SectionDataLoader = async ({
     // Select only listed tracks; keynotes and other session formats stay on the schedule without
     // becoming track choices.
     where: { eventId: featuredEventId, event: { AND: [publicEventListingWhere(), publishedScheduleWhere] }, listed: true },
-    take: 16,
+    take: defaultPreview ? 16 : undefined,
     orderBy: [{ orderIndex: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     select: {
       id: true,

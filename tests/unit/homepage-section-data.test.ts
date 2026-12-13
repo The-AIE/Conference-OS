@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { prisma } from '@/lib/db';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -330,8 +331,6 @@ describe('homepage section-data module boundary', () => {
     expect(rendererSource).not.toMatch(/from ['"]@\/lib\/db['"]/);
   });
 });
-
-
 describe('unadopted homepage load plan (#726)', () => {
   it('runs exactly the speakers, tracks, program days and testimonials registered loaders', async () => {
     const calls: string[] = [];
@@ -342,18 +341,25 @@ describe('unadopted homepage load plan (#726)', () => {
     expect(calls).toEqual(['SPEAKERS', 'TRACKS', 'PROGRAM_DAYS', 'TESTIMONIALS']);
     expect(data).toEqual({ SPEAKERS: 'loaded', TRACKS: 'loaded', PROGRAM_DAYS: 'loaded', TESTIMONIALS: 'loaded' });
   });
-
   it('keeps paired source comments and the organizer guide truthful about defaults', () => {
     const page = readFileSync(join(process.cwd(), 'src/app/(public)/page.tsx'), 'utf8');
     const model = readFileSync(join(process.cwd(), 'src/lib/homepage-sections.ts'), 'utf8');
     const guide = readFileSync(join(process.cwd(), 'docs/user/event-setup-how-to.md'), 'utf8');
     for (const source of [page, model]) {
-      expect(source).toContain('marketing-first');
-      expect(source).toContain('TRACKS, PROGRAM_DAYS and TESTIMONIALS');
+      expect(source).toContain('marketing-first'); expect(source).toContain('TRACKS, PROGRAM_DAYS and TESTIMONIALS');
       expect(source).not.toContain('directory-first');
     }
     expect(guide).toContain('Explore is hidden until you explicitly enable it');
     expect(guide).toContain('Hiding a source section does not hide its Explore link');
     expect(guide).toContain('hero → sponsor marquee → sizzle reel → speakers → tracks → program days → testimonials → events directory → news → newsletter → contact → site directory');
   });
+});
+it('starts every default loader without a probe and keeps data when raw probing is unavailable', async () => {
+  const raw = vi.spyOn(prisma, '$queryRaw').mockRejectedValue(new Error('probe unavailable'));
+  const gate = deferred<Partial<Record<string, unknown>>>(), calls: string[] = [];
+  const types = ['TRACKS', 'PROGRAM_DAYS', 'TESTIMONIALS', 'SPEAKERS'] as const;
+  const loading = loadHomepageSectionData(types.map(type => ({ type, isDefault: true })), ARGS,
+    Object.fromEntries(types.map(type => [type, () => { calls.push(type); return gate.promise.then(() => ({ [type]: ['present'] })); }])));
+  expect(calls).toEqual(types); gate.resolve({}); expect(await loading).toEqual(Object.fromEntries(types.map(type => [type, ['present']])));
+  expect(raw).not.toHaveBeenCalled(); raw.mockRestore();
 });

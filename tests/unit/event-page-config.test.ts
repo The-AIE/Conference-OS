@@ -43,28 +43,12 @@ const FULL_DATA = buildEventPageDataAvailability({
 // The zero-config conference page: what the event feels like first, a tour
 // of the rest of the site in the middle, the ways to take part last.
 const CONFERENCE_DEFAULT_ORDER = [
-  'hero',
-  'sizzle',
-  'about',
-  'keynotes',
-  'speakers',
-  'tracks',
-  'schedule',
-  'explore',
-  'sponsors',
-  'reviews',
-  'tickets',
-  'travel',
-  'cfp',
-  'scholarships',
-  'recap',
-];
-
+  'hero', 'sizzle', 'about', 'keynotes', 'speakers', 'tracks', 'schedule', 'explore', 'sponsors', 'reviews', 'tickets', 'travel', 'cfp',
+  'scholarships', 'recap', ];
 describe('parseSectionConfig', () => {
   it('returns the full default order when sections is null', () => {
     const entries = parseSectionConfig(null);
-    expect(entries.map((e) => e.key)).toEqual(CONFERENCE_DEFAULT_ORDER);
-    expect([...entries.map((e) => e.key)].sort()).toEqual(
+    expect(entries.map((e) => e.key)).toEqual(CONFERENCE_DEFAULT_ORDER); expect([...entries.map((e) => e.key)].sort()).toEqual(
       [...DEFAULT_SECTION_ORDER].sort()
     );
     expect(entries.every((e) => e.visible)).toBe(true);
@@ -272,7 +256,6 @@ describe('aboutBodyToSafeHtml', () => {
     expect(html).toContain('<li>one</li>');
   });
 });
-
 it.each([
   ['CONFERENCE', 'hero sizzle about keynotes speakers tracks schedule explore sponsors reviews tickets travel cfp scholarships recap'],
   ['WEBINAR', 'hero about tickets speakers schedule explore sponsors sizzle keynotes reviews recap cfp scholarships tracks travel'],

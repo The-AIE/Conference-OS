@@ -241,7 +241,8 @@ export function CompanyMarquee({
   const viewport = useSyncExternalStore(subscribeToViewport, () => window.innerWidth, () => 0);
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(new Set());
   const onFailure = (url: string) => setFailedImages(previous => new Set([...previous, url]));
-  const visibleItems = items.filter(entry => entry.kind === 'person' && !entry.imageUrl ? false : !entry.imageUrl || !failedImages.has(entry.imageUrl));
+  const visibleItems = items.map(entry => entry.imageUrl && failedImages.has(entry.imageUrl) ? { ...entry, imageUrl: null } : entry)
+    .filter(entry => entry.kind === 'company' || entry.imageUrl);
   const rowCount: 1 | 2 =
     rows ?? (items.length >= MARQUEE_TWO_ROW_THRESHOLD ? 2 : 1);
   const tracks = splitMarqueeRows(visibleItems, rowCount);

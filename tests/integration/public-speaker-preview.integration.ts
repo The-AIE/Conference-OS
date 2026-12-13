@@ -6,8 +6,9 @@ import { Prisma, type RegistrationStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createSetsidPostgresRunner, describeWithPostgres } from '../helpers/postgres-harness';
+afterEach(() => vi.restoreAllMocks());
 const state = vi.hoisted(() => ({ client: undefined as unknown, slug: '' }));
 vi.mock('@/lib/db', () => ({ get prisma() { return state.client; } }));
 vi.mock('next/navigation', async importOriginal => ({ ...await importOriginal<typeof import('next/navigation')>(), usePathname: () => `/events/${state.slug}`, useParams: () => ({ eventSlug: state.slug }), useRouter: () => ({ push: vi.fn() }) }));
@@ -25,6 +26,8 @@ import { slugify } from '@/lib/slug';
 import { directorySpeakerIdentities } from '@/lib/public-speaker-people';
 import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { STRIPE_INVOICE_OPEN_HOLD_UNTIL } from '@/lib/ticketing/inventory-policy';
+import * as publicListing from '@/lib/public-event-listing';
+import { publishedScheduleWhere } from '@/lib/schedule-visibility';
 import { loadHomepageSectionData } from '@/lib/homepage-section-data';
 import { loadTracksData } from '@/components/homepage/tracks';
 import { loadProgramDaysData } from '@/components/homepage/program-days';
@@ -43,20 +46,29 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
     await db.event.update({ where: { id: input.eventId }, data: { status: 'PUBLISHED', visibility: 'PUBLIC' } });
     const args = { orgId: 'site', featuredEventId: input.eventId };
     const plan = (['TRACKS', 'PROGRAM_DAYS', 'TESTIMONIALS'] as const).map(type => ({ type, isDefault: true }));
-    const probe = vi.spyOn(db, '$queryRaw'), tracks = vi.spyOn(db.track, 'findMany'), days = vi.spyOn(db.event, 'findUnique'), testimonials = vi.spyOn(db.eventTestimonial, 'findMany');
-    await loadHomepageSectionData(plan, args); expect(probe).toHaveBeenCalledTimes(1);
-    expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual([0, 0, 0]);
+    const probe = vi.spyOn(db, '$queryRaw').mockRejectedValue(new Error('probe unavailable')), tracks = vi.spyOn(db.track, 'findMany'), days = vi.spyOn(db.event, 'findUnique'), testimonials = vi.spyOn(db.eventTestimonial, 'findMany');
+    await loadHomepageSectionData(plan, args); expect(probe).not.toHaveBeenCalled();
+    expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual([1, 1, 1]);
     await db.track.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, name: `Track ${i}`, listed: true })) });
     await db.eventDay.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, key: `day-${i}`, title: `Day ${i}`, date: input.startDate })) });
     await db.eventTestimonial.createMany({ data: Array.from({ length: 20 }, (_, i) => ({ eventId: input.eventId, authorName: `Guest ${i}`, quote: 'Helpful sessions.', status: 'APPROVED', isHighlighted: true, consentedAt: input.startDate })) });
     for (const scheduleStatus of ['DRAFT', 'PUBLISHED'] as const) {
       await db.event.update({ where: { id: input.eventId }, data: { scheduleStatus } });
       probe.mockClear(); tracks.mockClear(); days.mockClear(); testimonials.mockClear();
-      const data = await loadHomepageSectionData(plan, args); expect(probe).toHaveBeenCalledTimes(1);
-      expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual(scheduleStatus === 'DRAFT' ? [0, 0, 1] : [1, 1, 1]); expect(data.testimonials).toHaveLength(8);
-      expect((await loadTracksData(args)).tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
-      expect((await loadProgramDaysData(args)).programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
+      const data = await loadHomepageSectionData(plan, args); expect(probe).not.toHaveBeenCalled();
+      expect([tracks.mock.calls.length, days.mock.calls.length, testimonials.mock.calls.length]).toEqual([1, 1, 1]); expect(data.testimonials).toHaveLength(8);
+      expect(data.tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16); expect(data.programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 16);
+      expect((await loadTracksData(args)).tracks).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 20);
+      expect((await loadProgramDaysData(args)).programDays?.rows ?? []).toHaveLength(scheduleStatus === 'DRAFT' ? 0 : 20);
     }
+    const publication = vi.spyOn(publicListing, 'publicEventListingWhere').mockReturnValue({ AND: [{ status: { in: [] } }] });
+    try { const data = await loadHomepageSectionData(plan, args);
+      expect(data.tracks).toEqual([]); expect(data.programDays).toBeUndefined(); expect(data.testimonials).toEqual([]);
+    } finally { publication.mockRestore(); }
+    const schedule = publishedScheduleWhere.OR; publishedScheduleWhere.OR = [{ scheduleStatus: null }];
+    try { const data = await loadHomepageSectionData(plan, args);
+      expect(data.tracks).toEqual([]); expect(data.programDays).toBeUndefined(); expect(data.testimonials).toHaveLength(8);
+    } finally { publishedScheduleWhere.OR = schedule; }
     probe.mockRestore(); tracks.mockRestore(); days.mockRestore(); testimonials.mockRestore();
   });
   it('counts every occupying status and exact pending-hold boundary identically for page and inventory', async () => {
@@ -99,6 +111,12 @@ describeWithPostgres('bounded public speaker selection (#726)', getDb => {
         }
       }
     }
+  });
+  it('does not let speakerless sessions consume the preview budget', async () => {
+    const { db, input, session } = await fixture();
+    await db.session.createMany({ data: Array.from({ length: 1100 }, () => ({ ...session, speakerName: '\t\u00a0' })) });
+    await db.session.createMany({ data: Array.from({ length: 8 }, (_, i) => ({ ...session, speakerName: `Person ${i}` })) });
+    expect(await loadEventFeaturedSpeakers(input)).toHaveLength(8);
   });
   it('returns eight unique reachable people after repeated speakers and a five-person panel, with bounded transfer', async () => {
     const { db, input, session } = await fixture();

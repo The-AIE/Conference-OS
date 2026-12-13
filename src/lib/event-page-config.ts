@@ -9,7 +9,7 @@
  * ignoring unknown keys.
  */
 
-import { buildExploreCards, MIN_EXPLORE_CARDS } from '@/app/(public)/events/[eventSlug]/components/landing-sections/explore';
+import { buildExploreCards, MIN_EXPLORE_CARDS } from '@/lib/event-explore';
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
 import { resolveCanonicalAccent } from '@/lib/visual-templates';
 import { escapeHtml } from '@/lib/safe-html';
