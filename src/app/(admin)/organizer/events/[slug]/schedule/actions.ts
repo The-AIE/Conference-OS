@@ -863,7 +863,7 @@ export async function createTrack(
   await requireEventPermission('event:manage', { eventId });
   const event = await getTrackEvent(eventId, data.roomId);
 
-  const { row } = await createTrackRecord(eventId, {
+  const { business: { row } } = await createTrackRecord(eventId, {
     name: data.name, description: data.description || null,
     color: data.color || null, roomId: data.roomId || null,
   });

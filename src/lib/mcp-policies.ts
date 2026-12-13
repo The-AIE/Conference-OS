@@ -16,6 +16,7 @@
 import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { prisma } from "./db";
+import { appError } from "./errors";
 import {
   formatEffectiveDateIso,
   LEGAL_DOC_META,
@@ -223,8 +224,7 @@ async function writeAuditInTransaction(
   const actor = mcpAuditActor(ctx);
   await tx.auditLog.create({
     data: {
-      actorType: actor.actorType,
-      actorId: actor.actorId,
+      actorType: actor.actorType, actorId: actor.actorId,
       action,
       entityType,
       entityId,
@@ -233,7 +233,7 @@ async function writeAuditInTransaction(
         principalType: ctx.principalType ?? "API_KEY",
       } as Prisma.InputJsonValue,
     },
-  });
+  }).catch(() => { throw appError("ERR_API_004"); });
 }
 
 /**
