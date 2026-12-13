@@ -6,8 +6,7 @@
 /*
  * Build homepage identity and section data through buildHomeRenderContext and the shared registry
  * plan, with missing data or unavailable tables degrading to omitted sections so fresh installs
- * still render. The marketing-first default puts the events directory eighth and runs the
- * SPEAKERS, TRACKS, PROGRAM_DAYS and TESTIMONIALS registered loaders. The public layout
+ * still render; the default directory-first plan helps visitors find an event. The public layout
  * owns the header, skip link, main#main-content, navigation, and attribution footer, so this page
  * must not duplicate those landmarks or IDs.
  */

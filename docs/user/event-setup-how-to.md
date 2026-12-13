@@ -134,8 +134,6 @@ Explore requires three destinations with public content or open participation. S
 
 Featured speakers use a horizontal showcase outside Broadside: swipe, use a trackpad, choose previous/next, or focus the row and use arrow keys. Tab brings each link into view; pointer focus keeps it stationary until the click completes. Broadside keeps its editorial layout. At 16 entries, organization marquees use two counter-moving rows; pause stops both. Reduced motion shows a static organization list and instant showcase paging.
 
-The organization homepage has separate defaults without saved rows: hero → sponsor marquee → sizzle reel → speakers → tracks → program days → testimonials → events directory → news → newsletter → contact → site directory. The canonical tracks, program days and testimonials loaders run concurrently, once each; empty results omit their sections. Tracks and days require a published schedule and fetch at most 16 rows each; default testimonials fetch at most 8. Saved layouts retain their order and visibility.
-
 ## Configure header and footer navigation
 
 Use **Operations → Navigation** when the event needs links beyond the standard

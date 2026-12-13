@@ -33,7 +33,6 @@ export interface SectionData {
 }
 
 export interface SectionDataLoaderArgs {
-  defaultPreview?: boolean;
   orgId: string | null;
   featuredEventId: string | null;
 }
@@ -63,7 +62,7 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
 );
 
 type HomepagePlan = ReadonlyArray<
-  Pick<ResolvedSection, 'type'> & Partial<Pick<ResolvedSection, 'config' | 'isDefault'>>
+  Pick<ResolvedSection, 'type'> & Partial<Pick<ResolvedSection, 'config'>>
 >;
 
 const RENDERABLE_TYPES: ReadonlySet<string> = new Set(
@@ -171,7 +170,7 @@ export async function loadHomepageSectionData(
     );
     let promise: Promise<Partial<SectionData>>;
     try {
-      promise = Promise.resolve(loader(entry.isDefault ? { ...args, defaultPreview: true } : args, configs));
+      promise = Promise.resolve(loader(args, configs));
     } catch {
       promise = Promise.reject();
     }

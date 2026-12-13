@@ -29,22 +29,18 @@ const log = createLogger('lib-homepage-sections');
  * The page as it renders today, in source order, per the section-order comment
  * at the top of `src/app/(public)/page.tsx`:
  *
- *   hero -> sponsor marquee -> sizzle reel -> past speakers -> tracks -> program days ->
- *   testimonials -> events directory -> news -> newsletter -> contact -> site directory
- * The marketing-first plan runs TRACKS, PROGRAM_DAYS and TESTIMONIALS concurrently; empty results render nothing.
+ *   hero -> events directory -> sizzle reel -> sponsor marquee ->
+ *   past speakers -> news -> newsletter -> contact -> site directory
  *
  * Keep this list and that comment in step. Every zero-row tenant renders this,
  * so a wrong entry here silently changes every unadopted homepage.
  */
 export const DEFAULT_SECTION_ORDER: readonly HomepageSectionType[] = [
   'HERO',
-  'SPONSOR_MARQUEE',
-  'SIZZLE_REEL',
-  'SPEAKERS',
-  'TRACKS',
-  'PROGRAM_DAYS',
-  'TESTIMONIALS',
   'EVENTS_DIRECTORY',
+  'SIZZLE_REEL',
+  'SPONSOR_MARQUEE',
+  'SPEAKERS',
   'NEWS',
   'NEWSLETTER',
   'CONTACT',

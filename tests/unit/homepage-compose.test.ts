@@ -38,15 +38,9 @@ function asElement(node: ReactNode): ReactElement<{ children?: ReactNode }> {
 }
 
 describe("RENDERABLE_SECTION_TYPES", () => {
-  it("cover every default section, keep registration order, and every member is a known homepage type", () => {
-    expect(DEFAULT_SECTION_ORDER).toEqual([
-      "HERO", "SPONSOR_MARQUEE", "SIZZLE_REEL", "SPEAKERS", "TRACKS", "PROGRAM_DAYS", "TESTIMONIALS", "EVENTS_DIRECTORY", "NEWS", "NEWSLETTER",
-      "CONTACT", "SITE_DIRECTORY", ]);
-    for (const type of DEFAULT_SECTION_ORDER) {
-      expect(RENDERABLE_SECTION_TYPES).toContain(type);
-    }
+  it("include the default order plus MANIFESTO and TRACKS, and every member is a known homepage type", () => {
     expect([...RENDERABLE_SECTION_TYPES]).toEqual([
-      "HERO", "EVENTS_DIRECTORY", "SIZZLE_REEL", "SPONSOR_MARQUEE", "SPEAKERS", "NEWS", "NEWSLETTER", "CONTACT", "SITE_DIRECTORY",
+      ...DEFAULT_SECTION_ORDER,
       "MANIFESTO",
       "TRACKS",
       "PROGRAM_DAYS",
