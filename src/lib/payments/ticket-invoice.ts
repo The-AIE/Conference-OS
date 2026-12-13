@@ -169,7 +169,7 @@ function rejectEvidence(reason: string) {
 export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
   const delivered = event.data.object;
   let local = await prisma.ticketInvoice.findFirst({
-    where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
+    where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: { include: { groupOrder: true, registrations: { orderBy: { id: 'asc' } } } } },
   });
   if (!local && invoiceDueDateHoldsEnabled()) {
     // Provider payment can win the enabled issuance/binding gap. Correlate all
@@ -179,7 +179,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       local = await prisma.ticketInvoice.findFirst({ where: {
         id: metadata.ticketInvoiceId, ticketOrderId: metadata.ticketOrderId,
         ticketOrder: { eventId: metadata.eventId, stripeInvoiceId: null },
-      }, include: { ticketOrder: true } });
+      }, include: { ticketOrder: { include: { groupOrder: true, registrations: { orderBy: { id: 'asc' } } } } } });
     }
   }
   if (!local) return rejectEvidence('unbound_invoice');
@@ -214,13 +214,18 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   const intent = await stripe.paymentIntents.retrieve(paymentId);
   if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
     intent.amount_received !== local.amountCents || intent.currency !== local.currency) return rejectEvidence('intent_evidence');
-  const localId = local.id, localEventId = local.ticketOrder.eventId;
+  const localId = local.id, localEventId = local.ticketOrder.eventId, capturedInvoice = local;
   const result = await runInventoryTransaction(async tx => {
     const current = await tx.ticketInvoice.findUnique({ where: { id: localId }, include: { ticketOrder: { include: { registrations: true } } } });
     if (!current || (current.ticketOrder.stripeInvoiceId !== invoice.id && !(unbound && current.ticketOrder.stripeInvoiceId === null)) ||
       (!current.ticketOrder.stripeInvoiceId && current.status === 'PAID') ||
       current.ticketOrder.eventId !== localEventId || current.amountCents !== invoice.amount_paid ||
-      current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
+      current.currency !== invoice.currency) {
+      rejectEvidence('local_evidence_changed');
+      // Captured payment can lose to local settlement in the send-before-bind
+      // window. Reconcile using the validated original subject without rebinding.
+      return unbound ? { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' } : null;
+    }
     if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
       rejectEvidence('payment_identity'); return null;
     }
@@ -232,7 +237,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     const order = result.rejected.ticketOrder;
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
     const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: invoice.amount_paid } as Stripe.Checkout.Session,
-      `ticket-invoice-${invoice.id}`, { ...subject, eventId: order.eventId, reason: 'invoice_seats_not_pending' });
+      `ticket-invoice-${invoice.id}`, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' });
     await prisma.auditLog.upsert({ where: { id: `stripe-invoice-rejected:${invoice.id}` }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
       id: `stripe-invoice-rejected:${invoice.id}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,
       diff: { refundStatus },

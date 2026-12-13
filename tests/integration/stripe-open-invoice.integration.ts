@@ -55,6 +55,7 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now);
     seam.db = getDb().client; seam.indexScans = false; keys.clear(); itemsByKey.clear(); vi.clearAllMocks();
+    refund.mockReset().mockImplementation(async () => network(() => ({ id: 're_fixture', status: 'succeeded' })));
     vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', ''); vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'synthetic');
     seam.stripe = { customers: { create: vi.fn(() => network(() => ({ id: 'cus_fixture' }))) },
       invoices: { create, retrieve, voidInvoice, del, finalizeInvoice: vi.fn(() => network(() => { invoice.status = 'open'; return invoice; })), sendInvoice: vi.fn(() => network(() => invoice)) },
@@ -210,16 +211,18 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
   it.each(['before', 'after available', 'after full'] as const)('payment during unbound issuance %s uses the late-settlement contract', async mode => {
     const f = await fixture(); enableDueHolds();
     const api = seam.stripe.invoices as Record<string, ProviderMock>;
+    let firstDeliveryStatus: number | undefined;
     api.sendInvoice.mockImplementationOnce(async () => {
       vi.setSystemTime(new Date(due.getTime() + (mode === 'before' ? -1 : 0)));
       if (mode === 'after full') await createRegistrationWithInventoryClient(f.db, { data: {
         eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED',
       } });
       invoice.status = 'paid';
-      expect((await f.deliver('invoice.paid')).status).toBe(200);
+      firstDeliveryStatus = (await f.deliver('invoice.paid')).status;
       return invoice;
     });
     expect(await f.send()).toHaveProperty('error');
+    expect(firstDeliveryStatus).toBe(200);
     const settled = await f.snapshot();
     expect(settled.order?.stripeInvoiceId).toBe(invoice.id);
     expect(settled.invoice?.status).toBe(mode === 'after full' ? 'VOID' : 'PAID');
@@ -255,7 +258,79 @@ describeWithPostgres('Stripe open invoice holds (#525)', getDb => {
       await payLocally(); return invoice;
     });
     expect((await f.deliver('invoice.paid')).status).toBe(200);
-    expect(await f.snapshot()).toEqual(paidLocally!); expect(refund).not.toHaveBeenCalled();
+    const reconciled = await f.snapshot();
+    expect({ ...reconciled, audit: paidLocally!.audit }).toEqual(paidLocally!);
+    expect(reconciled.audit).toEqual(expect.arrayContaining(paidLocally!.audit));
+    expect(reconciled.audit.filter(row => row.action === 'invoice.payment_rejected')).toEqual([expect.objectContaining({ diff: { refundStatus: 'succeeded' } })]);
+    expect(refund).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['sequential', 'concurrent', 'uncertain', 'overlap'] as const)('local settlement during send-before-bind reconciles captured payment: %s', async mode => {
+    const f = await fixture(); enableDueHolds();
+    const sent = signal(), bind = signal();
+    (seam.stripe.invoices as Record<string, ProviderMock>).sendInvoice.mockImplementationOnce(async () => {
+      sent.open(); await bind.wait; return invoice;
+    });
+    const sending = f.send();
+    try {
+      await Promise.race([sent.wait, sending.then(() => { throw new Error('Sender missed send-before-bind barrier'); })]);
+      expect((await f.snapshot()).order?.stripeInvoiceId).toBeNull();
+      expect(await markInvoicePaid(f.order.invoice!.id, f.event.id)).toHaveProperty('data');
+    } finally { bind.open(); }
+    expect(await sending).toHaveProperty('error');
+    const paidLocally = await f.snapshot();
+    expect(paidLocally.order).toMatchObject({ paymentStatus: 'PAID', stripeInvoiceId: null });
+    expect(paidLocally.invoice?.status).toBe('PAID'); expect(paidLocally.occupied).toBe(2);
+    expect(paidLocally.seats.every(seat => seat.status === 'CONFIRMED' && seat.stripePaymentId === null)).toBe(true);
+    const together = mode === 'concurrent' || mode === 'overlap', refundGate = signal();
+    const requests: unknown[][] = [], createdRefunds = new Set<string>(), insideTransaction: boolean[] = [];
+    const providerRefund = async (...args: unknown[]) => {
+      const attempt = requests.length;
+      requests.push(args); insideTransaction.push(transaction.getStore() === true);
+      if (together) { if (requests.length === 2) refundGate.open(); await refundGate.wait; }
+      if (mode === 'uncertain' || (mode === 'overlap' && attempt === 0)) throw new Error('Synthetic refund transport uncertainty');
+      createdRefunds.add((args[1] as { idempotencyKey: string }).idempotencyKey);
+      return { id: 're_fixture', status: 'succeeded' };
+    };
+    refund.mockImplementationOnce(providerRefund);
+    if (together) refund.mockImplementationOnce(providerRefund);
+    invoice.status = 'paid';
+    const responses = await Promise.all(Array.from({ length: together ? 2 : 1 }, () => f.deliver('invoice.paid')));
+    expect(responses.map(response => response.status)).toEqual(together ? [200, 200] : [200]);
+    expect(insideTransaction).toEqual(together ? [false, false] : [false]);
+    for (const request of requests) expect(request).toEqual([{ payment_intent: intent.id }, { idempotencyKey: `conference-os-refund-ticket-invoice-${invoice.id}` }]);
+    expect(createdRefunds.size).toBe(mode === 'uncertain' ? 0 : 1);
+    const first = await f.snapshot();
+    expect({ ...first, audit: paidLocally.audit }).toEqual(paidLocally);
+    expect(first.audit).toHaveLength(paidLocally.audit.length + 1);
+    expect(first.audit).toEqual(expect.arrayContaining(paidLocally.audit));
+    expect(first.audit.filter(row => row.action === 'invoice.payment_rejected')).toEqual([expect.objectContaining({
+      id: `stripe-invoice-rejected:${invoice.id}`, actorType: 'SYSTEM', actorId: 'stripe', entityType: 'TicketInvoice', entityId: f.order.invoice!.id,
+      diff: { refundStatus: mode === 'uncertain' ? 'failed' : 'succeeded' },
+    })]);
+    const activity = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
+    expect(activity).toHaveLength(1);
+    expect(activity[0].payload).toMatchObject({ reason: 'invoice_local_evidence_changed', refundStatus: mode === 'uncertain' ? 'failed' : 'succeeded' });
+    const pending = await f.db.pendingRefund.findMany({ where: { eventId: f.event.id } });
+    if (mode === 'uncertain') {
+      expect(pending).toEqual([expect.objectContaining({ status: 'FAILED', stripeRefundId: `uncreated:ticket-invoice-${invoice.id}`,
+        lastError: 'Refund creation could not be confirmed. Retry the original payment webhook with the same refund idempotency key; manual reconciliation is required until resolved.' })]);
+      refund.mockImplementationOnce(async (...args: unknown[]) => {
+        requests.push(args); createdRefunds.add((args[1] as { idempotencyKey: string }).idempotencyKey);
+        return { id: 're_fixture', status: 'succeeded' };
+      });
+      expect((await f.deliver('invoice.paid')).status).toBe(200);
+      expect(createdRefunds.size).toBe(1);
+    } else expect(pending.every(row => row.status === 'SUCCEEDED')).toBe(true);
+    const settled = await f.snapshot(), calls = refund.mock.calls.length;
+    expect({ ...settled, audit: paidLocally.audit }).toEqual(paidLocally);
+    expect(settled.audit.filter(row => row.action === 'invoice.payment_rejected')).toEqual([expect.objectContaining({ diff: { refundStatus: 'succeeded' } })]);
+    const reconciledActivity = await f.db.domainEvent.findMany({ where: { eventId: f.event.id } });
+    expect(reconciledActivity).toHaveLength(1); expect(reconciledActivity[0].payload).toMatchObject({ refundStatus: 'succeeded' });
+    for (const type of ['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible']) expect((await f.deliver(type)).status).toBe(200);
+    expect(await f.snapshot()).toEqual(settled); expect(refund).toHaveBeenCalledTimes(calls);
+    expect(await f.db.domainEvent.findMany({ where: { eventId: f.event.id } })).toEqual(reconciledActivity);
+    expect(await f.db.pendingRefund.count({ where: { eventId: f.event.id, status: { not: 'SUCCEEDED' } } })).toBe(0);
   });
 
   it('late invoice settlement and a competing buyer serialize without stealing seats', async () => {
