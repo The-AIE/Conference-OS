@@ -444,6 +444,9 @@ organizer page or route-handler file (`page.*` or `route.*` under
 the configured extensions), including a change introduced by merging current
 `main`, must update the final manifest in the same PR. Private
 folders are not routes; route groups and parallel slots do not add URL segments.
+[`src/lib/page-extensions.json`](../src/lib/page-extensions.json) is the literal
+extension source imported directly by both `next.config.ts` and the coverage
+guard; JSON syntax rejects aliases, reassignment, and effectful configuration.
 Intercepting folders use their Next.js URL target: `(.)` stays at the current
 route level, `(..)` and `(..)(..)` move up one or two route segments, and
 `(...)` starts at the Next.js app root; targets outside `/organizer` are not
@@ -456,15 +459,15 @@ A PR that removes, renames, or deny-lists a referenced tool must update the
 manifest too. `BY_NAME` in
 `src/lib/mcp-tools/registry.ts` is authoritative for declared tool names, and
 `MCP_TOOL_DENYLIST` in `src/lib/mcp-acl.ts` is authoritative for exposure.
-Gap numbers must also appear in the route-operation contract inventory,
-`REVIEWED_OPEN_GAP_ISSUES` in `tests/unit/mcp-coverage.ts`. Independently,
-`tests/fixtures/mcp-coverage/open-gap-evidence.json` records the issue URL,
-last-reviewed `OPEN` state, and per-issue verification date. The offline gate
-cannot discover a hosted state change until that evidence is reviewed again;
-instead, it expires unchanged evidence after seven days and rejects checked-in
-closed, future-dated, stale, malformed, substituted, unlisted, and unused
-evidence. Explicit injected dates and states keep those mutation tests
-deterministic without changing hosted issues. Route-operation contracts reject
+Gap numbers must also appear in the route-operation contract inventory derived
+from `REVIEWED_COVERAGE_SOURCE` in `tests/unit/mcp-coverage.ts`. That same source
+derives the reviewed issue URL, `OPEN` state, verification date, tool contracts,
+exemptions, and checked-in manifest; there is no parallel evidence or manifest
+authority. The offline gate cannot discover a hosted state change until that
+source is reviewed again. It rejects checked-in closed, malformed, substituted,
+unlisted, and unused evidence. Explicitly injected reference dates additionally
+exercise future and seven-day-staleness checks without making the required gate
+depend on the wall clock. Route-operation contracts reject
 missing, substituted, duplicated, and unused issue bindings.
 Unused reviewed tool and exemption entries fail too. When
 a top-level organizer area is legitimately renamed or removed, contributors

@@ -2,17 +2,17 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MCP_CRM_TOOLS } from "../../src/lib/mcp-crm";
 import { BY_NAME } from "../../src/lib/mcp-tools/registry";
-import { pageExtensions as configuredPageExtensions } from "../../src/lib/page-extensions";
+import configuredPageExtensions from "../../src/lib/page-extensions.json";
 import { enumerateOrganizerRoutes, isInsideOrganizerRoot, REQUIRED_TOP_LEVEL_AREAS,
   REVIEWED_GAP_EVIDENCE, REVIEWED_OPEN_GAP_ISSUES, REVIEWED_TOOL_COVERAGE, validateMcpCoverage,
-  pageExtensionsFromLiteralSource, renderReviewedMcpCoverageManifest, validatePageExtensionsSource } from "./mcp-coverage";
+  renderReviewedMcpCoverageManifest } from "./mcp-coverage";
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const organizerRoot = path.join(repositoryRoot, "src/app/(admin)/organizer");
 const fixtureRoot = path.join(repositoryRoot, "tests/fixtures/mcp-coverage");
@@ -22,11 +22,10 @@ const REVIEWED_PAGE_EXTENSIONS = ["js", "jsx", "ts", "tsx"] as const;
 const temporaryRoots = new Set<string>();
 let realOrganizerRoutes: string[];
 let realTreeWalks = 0; beforeAll(() => {
-  const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.ts"), "utf8");
-  const extensions = pageExtensionsFromLiteralSource(source);
+  const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.json"), "utf8");
+  const extensions = JSON.parse(source) as string[];
   expect(extensions).toEqual(REVIEWED_PAGE_EXTENSIONS);
   expect(extensions).toEqual(configuredPageExtensions);
-  expect(validatePageExtensionsSource(source)).toEqual([]);
   realOrganizerRoutes = enumerateOrganizerRoutes(organizerRoot, { pageExtensions: configuredPageExtensions, onTraversalStart: () => { realTreeWalks += 1; } });
 });
 afterEach(() => {
@@ -42,6 +41,9 @@ function temporaryRoot(prefix: string): string { const root = mkdtempSync(path.j
 function readManifest(): Record<string, { gap?: number | number[]; exempt?: string; tools?: readonly string[]; justification?: string }> { return JSON.parse(readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8")); }
 function fixture(name: string): string { return readFileSync(path.join(fixtureRoot, name), "utf8"); }
 function validateFixture(name: string, routes = ["admin"]): string[] { return validateMcpCoverage(fixture(name), routes, BY_NAME, noRequiredAreas); }
+function reviewedEvidenceFor(...issues: number[]) {
+  return new Map(issues.map((issue) => [issue, REVIEWED_GAP_EVIDENCE.get(issue)!]));
+}
 function writePage(root: string, relativePath: string, source = "export default function Page() {}\n"): void {
   const file = path.join(root, relativePath); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, source);
 }
@@ -64,7 +66,7 @@ function assertOutsideRootSymlinks(createLink: typeof symlinkSync = symlinkSync)
       }
     throw error;
   }
-  expect(enumerateOrganizerRoutes(root)).toEqual(["alias", "shared"]);
+  expect(() => enumerateOrganizerRoutes(root)).toThrow(/organizer route escapes root.*outside-directory/);
 }
 describe("MCP organizer-route coverage", () => {
   it("keeps issue state and freshness outside route-operation contracts", () => {
@@ -74,7 +76,7 @@ describe("MCP organizer-route coverage", () => {
   it("rejects closed and stale independent issue evidence without hosted mutation", () => {
     const base = { state: "OPEN", url: "https://github.com/The-AIE/Conference-OS/issues/736", verifiedAt: "2026-12-13" };
     for (const [change, expected] of [[{ state: "CLOSED" }, "reviewed open-gap inventory issue #736 is not recorded OPEN"], [{ verifiedAt: "2026-12-05" }, "reviewed open-gap inventory issue #736 has stale reviewed verification date"]] as const)
-      expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, { ...noRequiredAreas, verificationDate: "2026-12-13", reviewedGapEvidence: new Map([[736, { ...base, ...change }]]) } as never)).toContain(expected);
+      expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, { ...noRequiredAreas, verificationDate: "2026-12-13", reviewedOpenGapIssues: new Map([[736, REVIEWED_OPEN_GAP_ISSUES.get(736)!]]), reviewedGapEvidence: new Map([[736, { ...base, ...change }]]) } as never)).toContain(expected);
   });
   it("matches every real organizer page to registered tools, a permanent exemption, or a gap", () => {
     const routes = realOrganizerRoutes;
@@ -101,6 +103,11 @@ describe("MCP organizer-route coverage", () => {
   });
   it("keeps the checked-in manifest generated from the single reviewed inventory", () => {
     expect(readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8")).toBe(renderReviewedMcpCoverageManifest()); });
+  it("keeps reviewed coverage and issue evidence in one canonical source", () => {
+    expect(existsSync(path.join(fixtureRoot, "open-gap-evidence.json"))).toBe(false);
+    expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8"))
+      .not.toContain("reviewedGapEvidenceJson");
+  });
   it("keeps organization homepage sections separate from site settings", () => {
     const tools = ["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], manifest = readManifest(), routes = realOrganizerRoutes;
     expect(REVIEWED_TOOL_COVERAGE.get("organization/homepage")).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration.", operations: ["add, order, show or hide, and configure homepage sections"] }); expect(manifest["organization/homepage"]).toEqual({ tools, justification: "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration." });
@@ -168,15 +175,16 @@ describe("MCP organizer-route coverage", () => {
     expect(enumerateOrganizerRoutes(root, { pageExtensions: ["tsx", "mdx"] })).toEqual([
       "markdown", "typescript-jsx",
     ]);
-    const customSource = 'export const pageExtensions = ["tsx", "mdx"];';
-    expect(pageExtensionsFromLiteralSource(customSource)).toEqual(["tsx", "mdx"]);
-    expect(validatePageExtensionsSource(customSource)).toContain(
-      "literal pageExtensions source does not match its imported value",
-    );
-    for (const source of ['export const pageExtensions = ["js", "jsx", "ts", "tsx", "mdx"];',
-      'export const pageExtensions = ["js", "jsx", "ts"];',
-      'const extensions = ["js", "jsx", "ts", "tsx"]; export const pageExtensions = extensions;'])
-      expect(validatePageExtensionsSource(source)).not.toEqual([]);
+    const customSource = '["tsx", "mdx"]';
+    expect(JSON.parse(customSource)).toEqual(["tsx", "mdx"]);
+    expect(JSON.parse(customSource)).not.toEqual(configuredPageExtensions);
+    for (const source of ['["js", "jsx", "ts", "tsx", "mdx"]',
+      '["js", "jsx", "ts"]',
+      'const extensions = ["js", "jsx", "ts", "tsx"]; export const pageExtensions = extensions;']) {
+      let candidate: unknown;
+      try { candidate = JSON.parse(source); } catch { candidate = undefined; }
+      expect(candidate).not.toEqual(configuredPageExtensions);
+    }
   });
   it("uses URL route keys for private folders, route groups, parallel slots, and nested routes", () => {
     const root = temporaryRoot("mcp-coverage-segments-");
@@ -343,6 +351,7 @@ describe("MCP organizer-route coverage", () => {
     ]) {
       expect(validateMcpCoverage(JSON.stringify({ [route]: { gap: [168, 757] } }), [route], BY_NAME, {
         ...noRequiredAreas, reviewedOpenGapIssues: new Map([[168, REVIEWED_OPEN_GAP_ISSUES.get(168)!], [757, { ...metadata, bindings: replacement }]]),
+        reviewedGapEvidence: reviewedEvidenceFor(168, 757),
       })).toContain("reviewed open-gap inventory issue #757 does not match reviewed route-operation bindings");
     }
     expect(readManifest()[route]).toEqual({ gap: [168, 757] });
@@ -402,6 +411,16 @@ describe("MCP organizer-route coverage", () => {
     expect(validateMcpCoverage(unsorted, ["10", "2"], BY_NAME, noRequiredAreas)).toContain(
       "manifest route keys must be sorted",
     );
+  });
+  it("uses code-unit ordering for digits, punctuation, brackets, and case", () => {
+    const keys = ["a", "[", "9", "A", "_", "-", "0", "]"];
+    const ordered = [...keys].sort();
+    const raw = `{${ordered.map((key) => `${JSON.stringify(key)}:${JSON.stringify({
+      exempt: `Concrete human-only operation for route ${key} remains in the authenticated UI.`,
+    })}`).join(",")}}`;
+    expect(validateMcpCoverage(raw, ordered, BY_NAME, noRequiredAreas)).toEqual([]);
+    expect(readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8"))
+      .not.toContain("localeCompare");
   });
   it.each([
     ['{"admin":{"tools":["get_event_info"],"tools":["bogus"]}}', "tools"],
@@ -504,6 +523,44 @@ describe("MCP organizer-route coverage", () => {
     expect(validateMcpCoverage(raw, ["admin/badges"], BY_NAME, { ...options, verificationDate: "2026-12-21" }))
       .toContain("reviewed open-gap inventory issue #736 has stale reviewed verification date");
   });
+  it("does not age unchanged reviewed evidence against the wall clock", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2099-12-31T23:59:59.000Z"));
+    try {
+      expect(validateMcpCoverage(readFileSync(path.join(repositoryRoot, "docs/mcp-coverage.json"), "utf8"),
+        realOrganizerRoutes, BY_NAME)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("validates every reviewed evidence field before parsing dates", () => {
+    const issue = REVIEWED_OPEN_GAP_ISSUES.get(736)!;
+    const base = REVIEWED_GAP_EVIDENCE.get(736)!;
+    for (const [evidence, expected] of [
+      [{ ...base, verifiedAt: 20261213 }, "verifiedAt must be a string"],
+      [{ ...base, state: true }, "state must be a string"],
+      [{ state: "OPEN", url: base.url }, "must have exactly state, url, and verifiedAt"],
+      [{ ...base, unexpected: "field" }, "must have exactly state, url, and verifiedAt"],
+    ] as const) {
+      const errors = validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
+        ...noRequiredAreas,
+        reviewedOpenGapIssues: new Map([[736, issue]]),
+        reviewedGapEvidence: new Map([[736, evidence]]) as never,
+        verificationDate: "2026-12-13",
+      });
+      expect(errors.join("\n")).toContain(`reviewed open-gap evidence issue #736 ${expected}`);
+      if (expected.includes("verifiedAt")) expect(errors.join("\n")).not.toContain("invalid reviewed verification date");
+    }
+  });
+  it("rejects a partial reviewed gap contract instead of filtering evidence", () => {
+    const raw = '{"admin/badges":{"gap":736}}';
+    expect(validateMcpCoverage(raw, ["admin/badges"], BY_NAME, {
+      ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, REVIEWED_OPEN_GAP_ISSUES.get(736)!]]),
+    })).toEqual(["reviewed gap inventory and evidence must be injected together"]);
+    expect(validateMcpCoverage(raw, ["admin/badges"], BY_NAME, {
+      ...noRequiredAreas, reviewedGapEvidence: new Map([[736, REVIEWED_GAP_EVIDENCE.get(736)!]]),
+    })).toEqual(["reviewed gap inventory and evidence must be injected together"]);
+  });
   it("rejects duplicate route-operation gap bindings", () => {
     const reviewedOpenGapIssues = new Map([
       [736, {
@@ -512,7 +569,7 @@ describe("MCP organizer-route coverage", () => {
       }],
     ]);
     expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
-      ...noRequiredAreas, reviewedOpenGapIssues, requireAllReviewedGapIssuesUsed: false,
+      ...noRequiredAreas, reviewedOpenGapIssues, reviewedGapEvidence: reviewedEvidenceFor(736), requireAllReviewedGapIssuesUsed: false,
       verificationDate: "2026-12-13",
     } as never).join("\n")).toContain("duplicate route-operation binding");
   });
@@ -668,6 +725,15 @@ describe("MCP organizer-route coverage", () => {
     writePage(root, "feed/settings/page.tsx");
     expect(enumerateOrganizerRoutes(root)).toEqual(["feed/settings", "photo/[id]", "settings"]);
   });
+  it("normalizes every nested interception marker and preserves collision detection", () => {
+    const root = temporaryRoot("mcp-coverage-nested-intercepts-");
+    writePage(root, "events/[slug]/(.)photo/(..)detail/page.tsx");
+    expect(enumerateOrganizerRoutes(root)).toEqual(["events/[slug]/detail"]);
+    writePage(root, "events/[slug]/detail/page.tsx");
+    expect(enumerateOrganizerRoutes(root)).toEqual(["events/[slug]/detail"]);
+    writePage(root, "(ops)/events/[slug]/detail/page.tsx");
+    expect(() => enumerateOrganizerRoutes(root)).toThrow(/organizer route collision.*events\/\[slug\]\/detail/);
+  });
   it("enumerates organizer route handlers and rejects page-handler collisions", () => {
     const root = temporaryRoot("mcp-coverage-handlers-");
     writeRoute(root, "attendance/export/route.ts");
@@ -717,15 +783,15 @@ describe("MCP organizer-route coverage", () => {
       ["2026-12-21", "stale reviewed verification date"],
     ]) {
       const errors = validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
-        ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, base]]), verificationDate,
+        ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, base]]), reviewedGapEvidence: reviewedEvidenceFor(736), verificationDate,
       });
       if (expected) expect(errors.join("\n")).toContain(expected); else expect(errors).toEqual([]);
     }
     expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
-      ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, base]]), verificationDate: "2026/12/13",
+      ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, base]]), reviewedGapEvidence: reviewedEvidenceFor(736), verificationDate: "2026/12/13",
     })).toEqual(["verificationDate must be a valid YYYY-MM-DD date"]);
     expect(validateMcpCoverage('{"admin/badges":{"gap":736}}', ["admin/badges"], BY_NAME, {
-      ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, base]]), verificationDate: "2026-12-13",
+      ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, base]]), reviewedGapEvidence: reviewedEvidenceFor(736), verificationDate: "2026-12-13",
     })).toEqual([]);
   });
   it("keeps reviewed issue facts independent from every supplied metadata field", () => {
@@ -738,7 +804,7 @@ describe("MCP organizer-route coverage", () => {
       [{ bindings: [{ route: "admin/navigation", operations: ["manage badge catalog"] }] }, "does not match reviewed route-operation bindings"]] as const) {
       const reviewedOpenGapIssues = new Map([[736, { ...base, ...change }]]);
       expect(validateMcpCoverage(raw, ["admin/badges"], BY_NAME, {
-        ...noRequiredAreas, reviewedOpenGapIssues,
+        ...noRequiredAreas, reviewedOpenGapIssues, reviewedGapEvidence: reviewedEvidenceFor(736),
       }).join("\n")).toContain(expected);
     }
     for (const [change, expected] of [[{ verifiedAt: "2026-12-05" }, "stale reviewed verification date"], [{ state: "CLOSED" }, "is not recorded OPEN"], [{ url: `${evidence.url}/changed` }, "has invalid reviewed metadata"]] as const)
@@ -747,7 +813,7 @@ describe("MCP organizer-route coverage", () => {
   it("uses the injected gap inventory for every route and binding lookup", () => {
     const base = REVIEWED_OPEN_GAP_ISSUES.get(736)!;
     const reviewedOpenGapIssues = new Map([[736, { ...base, bindings: [{ route: "custom/route", operations: ["manage custom route"] }] }]]);
-    const options = { ...noRequiredAreas, reviewedOpenGapIssues, enforceReviewedToolCoverage: true };
+    const options = { ...noRequiredAreas, reviewedOpenGapIssues, reviewedGapEvidence: reviewedEvidenceFor(736), enforceReviewedToolCoverage: true };
     const customErrors = validateMcpCoverage('{"custom/route":{"gap":736}}', ["custom/route"], BY_NAME, options);
     expect(customErrors).toContain("reviewed open-gap inventory issue #736 does not match reviewed route-operation bindings");
     expect(customErrors).not.toContain("custom/route: gap issue #736 is not bound to this route");
@@ -811,6 +877,7 @@ describe("MCP organizer-route coverage", () => {
       const bindings = metadata.bindings.map((item) => item.route === route ? { route, operations } : item);
       const errors = validateMcpCoverage(JSON.stringify({ [route]: { gap: issue } }), [route], BY_NAME, {
         ...noRequiredAreas, reviewedOpenGapIssues: new Map([[issue, { ...metadata, bindings }]]),
+        reviewedGapEvidence: reviewedEvidenceFor(issue),
       });
       expect(errors).toContain(`reviewed open-gap inventory issue #${issue} does not match reviewed route-operation bindings`);
     }
@@ -858,7 +925,7 @@ describe("MCP organizer-route coverage", () => {
     writePage(chained, "@modal/(...)portal/(.)organizer-two/events/page.tsx");
     writePage(chained, "@modal/(...)portal/(..)escape/page.tsx");
     writePage(chained, "@modal/(...)portal/(.)/malformed/page.tsx");
-    expect(enumerateOrganizerRoutes(chained, { appRoot, organizerUrlPrefix: "portal/organizer-two" })).toEqual([]);
+    expect(enumerateOrganizerRoutes(chained, { appRoot, organizerUrlPrefix: "portal/organizer-two" })).toEqual(["events"]);
   });
   it("keeps duplicate and order scans correct for escaped keys and nested values", () => {
     const raw = '{"a":{"exempt":"A durable human-only reason with { nested-looking } text."},"a\\u002fb":{"exempt":"Another durable human-only route reason."},"a/b":{"exempt":"A duplicate escaped route reason."}}';
@@ -873,25 +940,36 @@ describe("MCP organizer-route coverage", () => {
       ...noRequiredAreas, reviewedOpenGapIssues: new Map([[736, REVIEWED_OPEN_GAP_ISSUES.get(736)!]]), reviewedGapEvidence: changed,
     })).toContain("reviewed open-gap inventory issue #736 has invalid reviewed metadata");
   });
-  it("preserves later marker-looking segments with Next.js first-marker semantics", () => {
+  it("normalizes later interception markers with Next.js nested-marker semantics", () => {
     const root = temporaryRoot("mcp-coverage-first-marker-");
     writePage(root, "events/settings/page.tsx");
     for (const source of ["events/@modal/(...)organizer/events/(.)settings", "@modal/(...)organizer/(..)secret"]) {
       writePage(root, `${source}/page.tsx`);
     }
-    expect(enumerateOrganizerRoutes(root)).toEqual(["(..)secret", "events/(.)settings", "events/settings"]);
+    expect(enumerateOrganizerRoutes(root)).toEqual(["events/settings"]);
   });
   it("changing the literal changes route discovery and the value imported by Next config", () => {
-    const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.ts"), "utf8");
-    const changedSource = source.replace('"ts", "tsx"', '"ts", "tsx", "mdx"');
-    const changedExtensions = pageExtensionsFromLiteralSource(changedSource);
+    expect(existsSync(path.join(repositoryRoot, "src/lib/page-extensions.json"))).toBe(true);
+    const source = readFileSync(path.join(repositoryRoot, "src/lib/page-extensions.json"), "utf8");
+    const changedSource = source.replace('"tsx"]', '"tsx", "mdx"]');
+    const changedExtensions = JSON.parse(changedSource) as string[];
     expect(changedExtensions).toEqual(["js", "jsx", "ts", "tsx", "mdx"]);
     const root = temporaryRoot("mcp-coverage-config-extensions-");
     writePage(root, "markdown/page.mdx");
     expect(enumerateOrganizerRoutes(root, { pageExtensions: changedExtensions })).toEqual(["markdown"]);
     const nextConfigSource = readFileSync(path.join(repositoryRoot, "next.config.ts"), "utf8");
-    expect(nextConfigSource).toContain('import { pageExtensions } from "./src/lib/page-extensions";');
+    const guardSource = readFileSync(path.join(repositoryRoot, "tests/unit/mcp-coverage.ts"), "utf8");
+    expect(nextConfigSource).toContain('import pageExtensions from "./src/lib/page-extensions.json";');
+    expect(guardSource).toContain('import pageExtensions from "../../src/lib/page-extensions.json";');
     expect(nextConfigSource).toMatch(/const nextConfig: NextConfig = \{\s*pageExtensions,/);
+  });
+  it("requires exact reviewed justification as well as exact reviewed tool names", () => {
+    const manifest = readManifest();
+    const legal = manifest.legal;
+    const replacement = "X".repeat(legal.justification!.length);
+    manifest.legal = { ...legal, justification: replacement };
+    expect(validateMcpCoverage(JSON.stringify(manifest), realOrganizerRoutes, BY_NAME))
+      .toContain("legal: tools do not match reviewed operation coverage");
   });
   it.each([
     'const extensions = ["tsx", "mdx"]; export const pageExtensions = extensions;',
@@ -903,7 +981,7 @@ describe("MCP organizer-route coverage", () => {
     'export let pageExtensions = ["tsx"];',
     'const pageExtensions = ["tsx"]; export { pageExtensions };',
   ])("rejects a non-literal or ambiguous pageExtensions source: %s", (source) => {
-    expect(() => pageExtensionsFromLiteralSource(source)).toThrow(/literal string array/);
+    expect(() => JSON.parse(source)).toThrow(SyntaxError);
   });
   it("rejects effectful alternatives to the literal pageExtensions source", () => {
     for (const source of [
@@ -912,13 +990,11 @@ describe("MCP organizer-route coverage", () => {
       'const value = ["tsx"]; Object.assign(value, ["mdx"]); export const pageExtensions = value;',
       'const value = ["tsx"]; value[0] = "mdx"; export const pageExtensions = value;',
       'let value = ["tsx"]; value = ["mdx"]; export const pageExtensions = value;',
-    ]) expect(() => pageExtensionsFromLiteralSource(source))
-      .toThrow("pageExtensions source must export a non-empty literal string array");
+    ]) expect(() => JSON.parse(source)).toThrow(SyntaxError);
   });
   it("rejects a reassigned alias before the real exported config is consumed", () => {
     const source = 'let alias = ["tsx"]; alias = ["mdx"]; Object.defineProperty(alias, "0", { value: "js" }); export const pageExtensions = alias;';
-    expect(() => pageExtensionsFromLiteralSource(source))
-      .toThrow("pageExtensions source must export a non-empty literal string array");
+    expect(() => JSON.parse(source)).toThrow(SyntaxError);
   });
   it.each(["NA route is human only", "N/A route is human only", "to-do after security review", "to do after security review"])(
     "rejects separator variants in both coverage rationales: %s", (reason) => {

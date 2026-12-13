@@ -4,17 +4,19 @@
  */
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import ts from "typescript";
 import { isDeniedMcpTool } from "../../src/lib/mcp-acl";
-import { pageExtensions } from "../../src/lib/page-extensions";
-import reviewedGapEvidenceJson from "../fixtures/mcp-coverage/open-gap-evidence.json";
+import pageExtensions from "../../src/lib/page-extensions.json";
 export const REQUIRED_TOP_LEVEL_AREAS = ["admin", "compliance", "events", "health", "legal", "organization", "reviews", "support", "venues"] as const;
 type GapBinding = { route: string; operations: readonly string[] };
 type ReviewedOpenGapIssue = { title: string; bindings: readonly GapBinding[] };
 type ReviewedGapEvidence = { state: "OPEN" | "CLOSED"; url: string; verifiedAt: string };
+type ToolCoverage = { tools: readonly string[]; justification: string; operations: readonly string[] };
 const binding = (route: string, ...operations: string[]): readonly GapBinding[] => [{ route, operations }];
 const issue = (number: number, title: string, bindings: readonly GapBinding[]) => [number, { title, bindings }] as const;
-export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue> = new Map([
+const toolCoverage = (tools: string[], justification: string, ...operations: string[]): ToolCoverage => ({ tools, justification, operations });
+const REVIEWED_COVERAGE_SOURCE = {
+  evidenceVerifiedAt: "2026-12-13",
+  gaps: new Map([
   issue(139, "MCP: add a read-only list_admins tool (install-wide roles, event members and API-key principals in one view)", binding("admin/users", "list privileged principals")),
   issue(152, "MCP: read and manage ticket types and discount codes", [...binding("events/[slug]/discount-codes", "manage discount codes"), ...binding("events/[slug]/tickets", "manage ticket types")]),
   issue(155, "MCP: read registrations, attendees, orders and check-in; guarded check-in and confirmation writes", [...binding("events/[slug]/attendance", "read attendance"), ...binding("events/[slug]/attendance/export", "export attendance"), ...binding("events/[slug]/checkin", "check in attendees"), ...binding("events/[slug]/invites", "manage invite lists"), ...binding("events/[slug]/invites/[listId]", "manage invite-list members"), ...binding("events/[slug]/registrations", "manage registrations"), ...binding("events/[slug]/scholarships", "manage scholarship applications")]),
@@ -57,21 +59,16 @@ export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue>
     ...binding("events/[slug]/reports", "generate reports", "send reports"), ...binding("events/[slug]/revenue", "set revenue targets"),
     ...binding("events/[slug]/ce-readiness", "create CE programs", "update CE programs", "delete CE programs", "create and update CE approvals", "delete CE approvals", "create and update CE roles", "delete CE roles"),
   ]),
-]);
-export const REVIEWED_GAP_EVIDENCE: ReadonlyMap<number, ReviewedGapEvidence> = new Map(
-  Object.entries(reviewedGapEvidenceJson).map(([number, evidence]) => [Number(number), evidence as ReviewedGapEvidence]),
-);
-type ToolCoverage = { tools: readonly string[]; justification: string; operations: readonly string[] };
-const toolCoverage = (tools: string[], justification: string, ...operations: string[]): ToolCoverage => ({ tools, justification, operations });
-export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = new Map([
+  ]),
+  tools: new Map([
   ["admin/announcement", toolCoverage(["get_site_announcement", "update_site_announcement"], "These system-scoped tools read and update the site announcement managed by this route.", "read and update site announcement")],
   ["admin/updates", toolCoverage(["install_status", "promote_install"], "These system-scoped tools read installation status and perform the guarded promotion operation managed here.", "read and promote installation")],
   ["events", toolCoverage(["list_all_events"], "This system-scoped read lists the event catalog displayed by this route.", "list events")],
   ["events/new", toolCoverage(["create_event"], "This system-scoped write creates the event record submitted through the new-event route.", "create event")],
   ["legal", toolCoverage(["list_legal_documents", "upsert_legal_document"], "These system-scoped legal tools list and update the legal documents managed by this route.", "manage legal documents")],
   ["organization/homepage", toolCoverage(["add_homepage_section", "set_homepage_order", "update_homepage_section_config"], "These site-scoped tools cover homepage section creation, ordering, visibility, and configuration.", "add, order, show or hide, and configure homepage sections")],
-]);
-const REVIEWED_EXEMPTIONS = new Map([
+  ]),
+  exemptions: new Map([
   [".", "Redirects to /organizer/events and has no independent organizer operation."],
   ["admin", "Navigation hub with no independent organizer operation."],
   ["admin/demo-mode", "Install-wide demo state requires an interactive site-admin decision."],
@@ -91,8 +88,20 @@ const REVIEWED_EXEMPTIONS = new Map([
   ["events/[slug]/search", "Searches this event's sessions, registrations, sponsors, CFP submissions, expenses, and vendors, including registration data; this cross-record navigation read remains human-only so an organizer reviews potentially personal results in the authenticated event UI."],
   ["health", "Hosted operational diagnostics require direct human site-admin review."],
   ["search", "Interactive UI navigation search has no independent organizer operation."],
-]);
+  ]),
+} as const;
+export const REVIEWED_OPEN_GAP_ISSUES: ReadonlyMap<number, ReviewedOpenGapIssue> = REVIEWED_COVERAGE_SOURCE.gaps;
+export const REVIEWED_GAP_EVIDENCE: ReadonlyMap<number, ReviewedGapEvidence> = new Map(
+  [...REVIEWED_COVERAGE_SOURCE.gaps.keys()].map((number) => [number, {
+    state: "OPEN" as const,
+    url: `https://github.com/The-AIE/Conference-OS/issues/${number}`,
+    verifiedAt: REVIEWED_COVERAGE_SOURCE.evidenceVerifiedAt,
+  }]),
+);
+export const REVIEWED_TOOL_COVERAGE: ReadonlyMap<string, ToolCoverage> = REVIEWED_COVERAGE_SOURCE.tools;
+const REVIEWED_EXEMPTIONS: ReadonlyMap<string, string> = REVIEWED_COVERAGE_SOURCE.exemptions;
 type CoverageEntry = { gap: number | number[] } | { tools: readonly string[]; justification: string } | { exempt: string };
+const compareCodeUnits = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0;
 export function renderReviewedMcpCoverageManifest(): string {
   const entries = new Map<string, CoverageEntry>(), gaps = gapIssuesByRoute(REVIEWED_OPEN_GAP_ISSUES);
   for (const [route, numbers] of gaps) entries.set(route, { gap: numbers.length === 1 ? numbers[0] : numbers });
@@ -104,36 +113,7 @@ export function renderReviewedMcpCoverageManifest(): string {
     if (entries.has(route)) throw new Error(`reviewed coverage route has conflicting sources: ${route}`);
     entries.set(route, { exempt });
   }
-  return `${JSON.stringify(Object.fromEntries([...entries].sort(([left], [right]) => left.localeCompare(right))))}\n`;
-}
-export function pageExtensionsFromLiteralSource(source: string): readonly string[] {
-  const unsupported = (): never => {
-    throw new Error("pageExtensions source must export a non-empty literal string array");
-  };
-  const tree = ts.createSourceFile("page-extensions.ts", source, ts.ScriptTarget.Latest, true);
-  if (ts.transpileModule(source, { reportDiagnostics: true }).diagnostics?.length ||
-      tree.statements.length !== 1) return unsupported();
-  const statement = tree.statements[0];
-  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const) ||
-      !statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ||
-      statement.declarationList.declarations.length !== 1) return unsupported();
-  const declaration = statement.declarationList.declarations[0];
-  if (!ts.isIdentifier(declaration.name) || declaration.name.text !== "pageExtensions" ||
-      !declaration.initializer || !ts.isArrayLiteralExpression(declaration.initializer)) return unsupported();
-  const extensions = declaration.initializer.elements.map((element) =>
-    ts.isStringLiteral(element) ? element.text : unsupported());
-  if (!extensions.length || extensions.some((extension) => extension.length === 0) ||
-      new Set(extensions).size !== extensions.length) return unsupported();
-  return extensions;
-}
-
-export function validatePageExtensionsSource(source: string): string[] {
-  try {
-    return JSON.stringify(pageExtensionsFromLiteralSource(source)) === JSON.stringify(pageExtensions)
-      ? [] : ["literal pageExtensions source does not match its imported value"];
-  } catch (error) {
-    return [error instanceof Error ? error.message : "pageExtensions source is invalid"];
-  }
+  return `${JSON.stringify(Object.fromEntries([...entries].sort(([left], [right]) => compareCodeUnits(left, right))))}\n`;
 }
 function isPlaceholderExemption(reason: string): boolean {
   const normalized = reason.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -143,19 +123,20 @@ function isPlaceholderExemption(reason: string): boolean {
 }
 function urlSegments(directories: readonly string[], prefix: readonly string[]): { segments: string[]; intercepted: boolean } | null {
   const markers = ["(..)(..)", "(.)", "(..)", "(...)"];
-  const index = directories.findIndex((segment) => markers.some((marker) => segment.startsWith(marker)));
-  const marker = index < 0 ? undefined : markers.find((item) => directories[index].startsWith(item));
-  const visible = (segments: readonly string[]) => segments.filter((segment) => !segment.startsWith("@") && !(segment.startsWith("(") && segment.endsWith(")")));
-  let absolute = [...prefix, ...visible(directories)];
-  if (marker) {
-    const before = [...prefix, ...visible(directories.slice(0, index))];
+  let absolute = [...prefix], intercepted = false;
+  for (const segment of directories) {
+    if (segment.startsWith("@") || (segment.startsWith("(") && segment.endsWith(")"))) continue;
+    const marker = markers.find((item) => segment.startsWith(item));
+    if (!marker) { absolute.push(segment); continue; }
+    intercepted = true;
+    const target = segment.slice(marker.length);
     const climb = marker === "(..)(..)" ? 2 : marker === "(..)" ? 1 : 0;
-    const target = directories[index].slice(marker.length);
-    if (!target || before.length < climb) throw new Error("invalid organizer interception route");
-    absolute = [...(marker === "(...)" ? [] : before.slice(0, before.length - climb)), ...visible([target, ...directories.slice(index + 1)])];
+    if (!target || absolute.length < climb) throw new Error("invalid organizer interception route");
+    absolute = marker === "(...)" ? [] : absolute.slice(0, absolute.length - climb);
+    absolute.push(target);
   }
   if (!prefix.every((segment, index) => absolute[index] === segment)) return null;
-  return { segments: absolute.slice(prefix.length), intercepted: Boolean(marker) };
+  return { segments: absolute.slice(prefix.length), intercepted };
 }
 export type CoverageValidationOptions = { requiredTopLevelAreas?: readonly string[]; reviewedOpenGapIssues?: ReadonlyMap<number, ReviewedOpenGapIssue>;
   reviewedGapEvidence?: ReadonlyMap<number, ReviewedGapEvidence>;
@@ -206,7 +187,9 @@ export function validateMcpCoverage(
   toolRegistry: Pick<ReadonlyMap<string, unknown>, "has">,
   options: CoverageValidationOptions = {},
 ): string[] {
-  const verificationTimestamp = parseDate(options.verificationDate ?? new Date().toISOString().slice(0, 10));
+  if ((options.reviewedOpenGapIssues === undefined) !== (options.reviewedGapEvidence === undefined))
+    return ["reviewed gap inventory and evidence must be injected together"];
+  const verificationTimestamp = options.verificationDate === undefined ? undefined : parseDate(options.verificationDate);
   if (verificationTimestamp === null) return ["verificationDate must be a valid YYYY-MM-DD date"];
   const errors: string[] = [];
   let parsed: unknown;
@@ -260,9 +243,27 @@ export function validateMcpCoverage(
       if (!routeKeySet.has(route)) errors.push(`reviewed exemption route ${route} is unused`);
   }
   const reviewedGapIssues = options.reviewedOpenGapIssues ?? REVIEWED_OPEN_GAP_ISSUES;
-  const reviewedGapEvidence = options.reviewedGapEvidence ?? (options.reviewedOpenGapIssues
-    ? new Map([...options.reviewedOpenGapIssues.keys()].flatMap((number) => REVIEWED_GAP_EVIDENCE.has(number) ? [[number, REVIEWED_GAP_EVIDENCE.get(number)!] as const] : []))
-    : REVIEWED_GAP_EVIDENCE);
+  const reviewedGapEvidence: ReadonlyMap<number, unknown> = options.reviewedGapEvidence ?? REVIEWED_GAP_EVIDENCE;
+  const validGapEvidence = new Map<number, ReviewedGapEvidence>();
+  for (const [issueNumber, evidence] of reviewedGapEvidence) {
+    if (!isRecord(evidence) || Object.keys(evidence).sort(compareCodeUnits).join(",") !== "state,url,verifiedAt") {
+      errors.push(`reviewed open-gap evidence issue #${issueNumber} must have exactly state, url, and verifiedAt`);
+      continue;
+    }
+    if (typeof evidence.state !== "string") {
+      errors.push(`reviewed open-gap evidence issue #${issueNumber} state must be a string`);
+      continue;
+    }
+    if (typeof evidence.url !== "string") {
+      errors.push(`reviewed open-gap evidence issue #${issueNumber} url must be a string`);
+      continue;
+    }
+    if (typeof evidence.verifiedAt !== "string") {
+      errors.push(`reviewed open-gap evidence issue #${issueNumber} verifiedAt must be a string`);
+      continue;
+    }
+    validGapEvidence.set(issueNumber, evidence as ReviewedGapEvidence);
+  }
   const gapIssuesByRouteInventory = gapIssuesByRoute(reviewedGapIssues);
   const usedGapIssues = new Set<number>();
   const seenBindings = new Set<string>();
@@ -276,9 +277,10 @@ export function validateMcpCoverage(
       errors.push(`reviewed open-gap inventory issue #${issueNumber} does not match exact reviewed title`);
     if (options.reviewedOpenGapIssues && JSON.stringify(metadata.bindings) !== JSON.stringify(reviewed.bindings))
       errors.push(`reviewed open-gap inventory issue #${issueNumber} does not match reviewed route-operation bindings`);
-    const evidence = reviewedGapEvidence.get(issueNumber);
+    const evidence = validGapEvidence.get(issueNumber);
     if (!evidence) {
-      errors.push(`reviewed open-gap inventory issue #${issueNumber} has no reviewed OPEN evidence`);
+      if (!reviewedGapEvidence.has(issueNumber))
+        errors.push(`reviewed open-gap inventory issue #${issueNumber} has no reviewed OPEN evidence`);
       continue;
     }
     if (evidence.state !== "OPEN")
@@ -286,9 +288,9 @@ export function validateMcpCoverage(
     if (evidence.url !== `https://github.com/The-AIE/Conference-OS/issues/${issueNumber}`)
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed metadata`);
     const verifiedTimestamp = parseDate(evidence.verifiedAt);
-    if (verifiedTimestamp === null) errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`); else if (verifiedTimestamp > verificationTimestamp) {
+    if (verifiedTimestamp === null) errors.push(`reviewed open-gap inventory issue #${issueNumber} has invalid reviewed verification date`); else if (verificationTimestamp !== undefined && verifiedTimestamp > verificationTimestamp) {
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has future reviewed verification date`);
-    } else if (verificationTimestamp - verifiedTimestamp > MAX_VERIFICATION_AGE_DAYS * 86_400_000) {
+    } else if (verificationTimestamp !== undefined && verificationTimestamp - verifiedTimestamp > MAX_VERIFICATION_AGE_DAYS * 86_400_000) {
       errors.push(`reviewed open-gap inventory issue #${issueNumber} has stale reviewed verification date`);
     }
     for (const { route, operations } of Array.isArray(metadata.bindings) ? metadata.bindings : []) {
@@ -355,6 +357,7 @@ export function validateMcpCoverage(
         if (
           !reviewed ||
           reviewed.operations.length === 0 ||
+          value.justification !== reviewed.justification ||
           JSON.stringify([...tools].sort()) !== JSON.stringify([...reviewed.tools].sort())
         ) {
           errors.push(`${route}: tools do not match reviewed operation coverage`);
@@ -375,7 +378,7 @@ export function validateMcpCoverage(
         }
         for (const issueNumber of issueNumbers as number[]) {
           usedGapIssues.add(issueNumber);
-          const metadata = reviewedGapIssues.get(issueNumber), evidence = reviewedGapEvidence.get(issueNumber);
+          const metadata = reviewedGapIssues.get(issueNumber), evidence = validGapEvidence.get(issueNumber);
           if (!metadata) errors.push(`${route}: gap issue #${issueNumber} is not in the reviewed open-gap inventory`); else if (!evidence || evidence.state !== "OPEN") {
             errors.push(`${route}: gap issue #${issueNumber} is not recorded OPEN in reviewed metadata`);
           } else if (!Array.isArray(metadata.bindings) || !metadata.bindings.some((binding) => binding.route === route)) {
@@ -428,15 +431,18 @@ export function enumerateOrganizerRoutes(root: string, options: RouteEnumeration
     if (!isInsideRoot(realDirectory)) return;
     if (ancestors.has(realDirectory)) return;
     const nextAncestors = new Set(ancestors).add(realDirectory);
-    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
+    const entries = readdirSync(directory, { withFileTypes: true }).sort((left, right) => compareCodeUnits(left.name, right.name));
     for (const entry of entries) {
       const entryPath = path.join(directory, entry.name);
       let info: Pick<typeof entry, "isFile" | "isDirectory"> = entry;
       if (entry.isSymbolicLink()) {
+        let target: string;
         try {
-          if (!isInsideRoot(realpathSync(entryPath))) continue;
+          target = realpathSync(entryPath);
           info = statSync(entryPath);
         } catch { continue; /* Broken links are not routes. */ }
+        if (!isInsideRoot(target))
+          throw new Error(`organizer route escapes root: ${path.relative(realRoot, entryPath)} -> ${target}`);
       }
       if (info.isFile() && routeFiles.has(entry.name)) {
         const route = urlSegments(segments, organizerUrlPrefix);

@@ -13,7 +13,7 @@ import {
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
 } from "./src/lib/security-headers";
-import { pageExtensions } from "./src/lib/page-extensions";
+import pageExtensions from "./src/lib/page-extensions.json";
 
 /**
  * Prisma 7 emits the client as TypeScript under src/generated/prisma.
