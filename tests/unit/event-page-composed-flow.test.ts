@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cloneElement, createElement, type ReactNode } from 'react';
 import * as exploreModule from '@/lib/event-explore';
+import { resolveComposedHeroCta } from '@/lib/featured-event-composition';
 import { parseSiteChrome } from '@/lib/site-chrome-config';
 import type * as LandingSectionsModule from '@/app/(public)/events/[eventSlug]/components/event-landing-sections';
 import type * as PreviewQueriesModule from '@/lib/public-preview-queries';
@@ -694,7 +695,14 @@ describe('real event page Explore availability (#726)', () => {
     expect(countLiteral(html, `href="${externalTicketUrl ?? '/events/helios-2027/register'}"`)).toBe(3); expect(countLiteral(html, `href="${heroCtaHref}"`)).toBe(0); expect(html).not.toContain('Join the waitlist'); expect(countLiteral(html, 'target="_blank"')).toBe(externalTicketUrl ? 3 : 0);
     findUnique.mockResolvedValue(event({ externalTicketUrl, venue: DURHAM_VENUE, scholarshipOpen: true, _count: { registrations: 0, faqItems: 1 }, pageConfig: { heroCtaLabel: 'Save the date', heroCtaHref, sections: ['hero', 'tickets', 'explore'].map(key => ({ key, visible: true })) } }));
     const closed = await render();
-    expect(countLiteral(closed, `href="${heroCtaHref}"`)).toBe(1); expect(closed).not.toContain(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`); expect(closed).not.toContain('tickets-heading');
+    expect(countLiteral(closed, `href="${heroCtaHref}"`)).toBe(externalTicketUrl ? 0 : 1); if (externalTicketUrl) expect(closed).not.toContain('Save the date'); expect(closed).not.toContain(`href="${externalTicketUrl ?? '/events/helios-2027/register'}"`); expect(closed).not.toContain('tickets-heading');
+  });
+  it('hides a custom CTA when a configured external destination is corrupt', async () => {
+    const custom = { heroCtaLabel: 'Join the waitlist', heroCtaHref: '/events/helios-2027/register' }, corrupt = event({ ticketSaleOpen: true, externalTicketUrl: 'http://insecure.example/tickets', pageConfig: { ...custom, sections: [{ key: 'hero', visible: true }] } });
+    for (const adopted of [false, true]) {
+      loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted })); findUnique.mockResolvedValue(corrupt); const html = await render(); expect(html).not.toContain(custom.heroCtaLabel); expect(html).not.toContain(`href="${custom.heroCtaHref}"`); if (adopted) expect(buildHomeRenderContext.mock.lastCall?.[1].featuredEventCta).toBeNull();
+    }
+    expect(exploreModule.resolveLandingTicketCta({ eventSlug: corrupt.slug, ticketSaleOpen: true, ticketCtaKind: 'hidden', externalTicketConfigured: true, resolved: custom })).toBeNull(); expect(resolveComposedHeroCta({ showRegister: false, ticketCta: { kind: 'hidden' }, allowCustomFallback: false, ...custom })).toBeNull();
   });
   it.each([null, 'https://tickets.example/helios'])('hides full-event shell and session registration for %s including pending holds', async externalTicketUrl => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2027-04-01'));

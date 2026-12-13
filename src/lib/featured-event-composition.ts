@@ -23,13 +23,14 @@ export interface ComposedHeroCta {
 }
 
 /**
- * Prefer the registration destination when the standard hero availability gate allows it, requiring
- * purchasable inventory for native checkout. Hidden registration may use the configured pre-sale CTA,
- * never the page itself.
+ * Prefer the registration destination when the standard hero availability gate allows it. A hidden
+ * registration action may use the configured pre-sale CTA only when its caller proves that fallback is
+ * safe (sales closed, registration open, and no configured external-ticket field).
  */
 export function resolveComposedHeroCta(input: {
   readonly showRegister: boolean;
   readonly ticketCta: { readonly kind: 'hidden' } | { readonly kind: 'native' | 'external'; readonly href: string };
+  readonly allowCustomFallback: boolean;
   readonly heroCtaLabel: string | null | undefined;
   readonly heroCtaHref: string | null | undefined;
 }): ComposedHeroCta | null {
@@ -39,7 +40,7 @@ export function resolveComposedHeroCta(input: {
       external: input.ticketCta.kind === 'external',
     };
   }
-  if (input.ticketCta.kind !== 'hidden') return null;
+  if (input.ticketCta.kind !== 'hidden' || !input.allowCustomFallback) return null;
   const label = input.heroCtaLabel?.trim();
   const href = input.heroCtaHref?.trim();
   if (label && href) {

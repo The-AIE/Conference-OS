@@ -62,6 +62,7 @@ describe('shouldRenderComposedFeaturedEvent (#1973)', () => {
 
 describe('resolveComposedHeroCta (#1973)', () => {
   const PRE_SALE = {
+    allowCustomFallback: true,
     heroCtaLabel: 'Get the announcements',
     heroCtaHref: '/events/example-conf-2027/save-the-date',
   };
@@ -98,6 +99,7 @@ describe('resolveComposedHeroCta (#1973)', () => {
     expect(
       resolveComposedHeroCta({
         showRegister: false,
+        allowCustomFallback: true,
         ticketCta: { kind: 'hidden' },
         heroCtaLabel: 'Join the list',
         heroCtaHref: 'https://list.example/example-conf',
@@ -113,13 +115,14 @@ describe('resolveComposedHeroCta (#1973)', () => {
       { heroCtaLabel: undefined, heroCtaHref: undefined },
     ]) {
       expect(
-        resolveComposedHeroCta({ showRegister: false, ticketCta: { kind: 'hidden' }, ...pageCta }),
+        resolveComposedHeroCta({ showRegister: false, allowCustomFallback: true, ticketCta: { kind: 'hidden' }, ...pageCta }),
       ).toBeNull();
     }
     for (const kind of ['native', 'external'] as const) expect(resolveComposedHeroCta({ showRegister: false, ticketCta: { kind, href: '/register' }, ...PRE_SALE })).toBeNull();
     expect(
       resolveComposedHeroCta({
         showRegister: false,
+        allowCustomFallback: true,
         ticketCta: { kind: 'native', href: '/events/example-conf-2027/register' },
         heroCtaLabel: null,
         heroCtaHref: null,

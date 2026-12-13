@@ -51,6 +51,7 @@ import { captureReferralClickFromRequest } from '@/lib/referral-click-server';
 import { resolveCfpPublicPresentation } from '@/lib/cfp-public-copy';
 import { buildEventMetadata } from '@/lib/event-metadata';
 import {
+  hasExternalTicketConfigured,
   isEventRegistrationClosed,
   isEventCapacityExhausted,
   resolvePublicTicketCta,
@@ -194,9 +195,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   }
 
   // Share one registration-closed predicate across capacity copy, ticket actions, and hero sharing.
-  const registrationClosed = isEventRegistrationClosed({ status: event.status,
-    endDate: event.endDate, now,
-  });
+  const registrationClosed = isEventRegistrationClosed({ status: event.status, endDate: event.endDate, now });
   const capacityExhausted = isEventCapacityExhausted(event);
 
   // Resolve the common public ticket CTA before inventory loading. Hidden and external CTAs can then
@@ -320,6 +319,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     });
     const featuredEventCta = capacityExhausted || registrationClosed ? null : resolveComposedHeroCta({
       showRegister,
+      allowCustomFallback: !event.ticketSaleOpen && !hasExternalTicketConfigured(event.externalTicketUrl),
       ticketCta,
       heroCtaLabel: event.pageConfig?.heroCtaLabel,
       heroCtaHref: event.pageConfig?.heroCtaHref,
@@ -453,7 +453,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const venueParkingInfo = event.venue?.parkingInfo ?? null;
   const hasTravelInfo = hasTravelSectionData(travelContent, Boolean(venueParkingInfo?.trim()));
   const resolvedTicketCta = resolveLandingTicketCta({ eventSlug, registrationClosed, capacityExhausted, ticketCtaKind: ticketCta.kind,
-    ticketCtaHref: ticketCta.kind === 'hidden' ? null : ticketCta.href, hasTicketTypes: purchasableTickets.length > 0, resolved: event.pageConfig ?? undefined });
+    ticketCtaHref: ticketCta.kind === 'hidden' ? null : ticketCta.href, ticketSaleOpen: event.ticketSaleOpen, externalTicketConfigured: hasExternalTicketConfigured(event.externalTicketUrl), hasTicketTypes: purchasableTickets.length > 0, resolved: event.pageConfig ?? undefined });
   const exploreCards = buildExploreCards({ eventSlug, eventType: event.eventType, scheduleIsPublished, hasPublicScheduleContent: featuredSessions.length > 0, hasPublicSpeakerContent: featuredSpeakers.length > 0,
     tracks: typePresentation.showTracksSection ? event.tracks : [], sponsorsByTier: typeCapabilities.showSponsors ? [...sponsorsByTier, ...communityPartnerRows] : [], venue: event.venue,
     hasFaq: event._count.faqItems > 0, scholarshipOpen: event.scholarshipOpen, cfpPresentation, showScheduleCta: typeCapabilities.showScheduleCta, ticketSaleOpen: showTicketsBand, resolvedTicketCta, venueParkingInfo, sessionSignupsEnabled: event.sessionSignupsEnabled === true,
