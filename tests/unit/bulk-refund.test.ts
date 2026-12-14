@@ -710,3 +710,12 @@ it('multi-capture bulk refunds identify the invoice but refuse invented seat att
   expect(result).toEqual({ data: { results: [{ registrationId: 'reg-capture', ok: false, error: 'This invoice has multiple captures. Refund its captures in Stripe; a per-seat refund cannot be safely attributed.' }] } });
   expect(mocks.refundsCreate).not.toHaveBeenCalled(); expect(registrationTable[0].status).toBe('CONFIRMED'); expect(auditTable).toEqual([]);
 });
+
+it('round4 bulk capture reads are cached per request and invoice within the batch cap', async () => {
+  registrationTable.push(...Array.from({ length: 201 }, (_, i) => ({ id: `reg-${i}`, eventId: 'evt-1', status: 'CONFIRMED', stripePaymentId: null, paidAmountCents: 1000, groupSeat: null, ticketOrder: { stripeInvoiceId: i === 200 ? 'in_second' : 'in_bulk', paymentStatus: 'PAID' } })));
+  mocks.auditLogFindMany.mockImplementation(async ({ where }) => ['pi_first', 'pi_second'].map(id => ({ id: `stripe-invoice-reconciliation:${where.entityId}:${id}`, diff: { amountCents: 1000 } })));
+  const ids = [...Array.from({ length: 19 }, (_, i) => `reg-${i}`), 'reg-200'];
+  for (let n = 1; n <= 2; n++) { const result = await bulkRefundRegistrations({ eventId: 'evt-1', registrationIds: ids, reason: 'Requested' });
+    expect(result).toEqual({ data: { results: ids.map(registrationId => ({ registrationId, ok: false, error: 'This invoice has multiple captures. Refund its captures in Stripe; a per-seat refund cannot be safely attributed.' })) } }); expect(mocks.auditLogFindMany).toHaveBeenCalledTimes(2 * n); }
+  expect(mocks.refundsCreate).not.toHaveBeenCalled(); expect(registrationTable.every(row => row.status === 'CONFIRMED')).toBe(true); expect(auditTable).toEqual([]);
+});

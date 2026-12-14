@@ -20,7 +20,7 @@ import {
 } from '@/lib/activity-write';
 import { applyInvoiceCaptureRefund, invoiceRefundBlocksRestoration } from '@/lib/payments/invoice-capture-refund';
 import { disputeTransition } from '@/lib/payments/dispute-state';
-import { resolveRefundActivity, findDisputedInvoiceRegistrations } from '@/lib/payments/invoice-lifecycle';
+import { resolveRefundActivity, findCaptureRegistrations } from '@/lib/payments/invoice-lifecycle';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
@@ -133,7 +133,6 @@ export type PaymentAuditRecord = {
 
 export type PaymentStateStore = {
   applyInvoiceRefund?: typeof applyInvoiceCaptureRefund;
-  findByDisputedPaymentIntent?(paymentIntentId: string): Promise<LiveRegistration[]>;
   findByPaymentIntent(paymentIntentId: string): Promise<LiveRegistration[]>;
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
   createAudit(entry: PaymentAuditRecord): Promise<void>;
@@ -440,9 +439,8 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
     async resolvePendingRefund({ stripeRefundId, status, lastError }) {
       return resolveRefundActivity({ stripeRefundId, status, lastError }, buildPendingRefundTerminalActivity);
     },
-    findByDisputedPaymentIntent: findDisputedInvoiceRegistrations,
     applyInvoiceRefund: applyInvoiceCaptureRefund,
-    findByPaymentIntent: findDisputedInvoiceRegistrations,
+    findByPaymentIntent: findCaptureRegistrations,
     async updateStatus(id, status) {
       await prisma.registration.update({
         where: { id },
@@ -466,7 +464,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
           status = next; audit.diff.status = next; audit.diff.previousStatus = current.status;
         }
         const restoring = audit.action === 'registration.refund_failed' ||
-          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won' && status !== 'DISPUTED');
+          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won' && status !== 'DISPUTED' && status !== 'CANCELLED');
         let restore: Record<string, unknown> | undefined;
         if (restoring) {
           if (await invoiceRefundBlocksRestoration(tx, current.ticketOrderId)) return null;
@@ -960,7 +958,7 @@ async function applyDisputeState(
     return;
   }
 
-  const registrations = await (ctx.store.findByDisputedPaymentIntent ?? ctx.store.findByPaymentIntent)(paymentIntentId);
+  const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {
     log.warn('No registrations for disputed payment intent', {
       code: 'PAY_DISPUTE',

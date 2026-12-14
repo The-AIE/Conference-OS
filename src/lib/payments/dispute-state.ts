@@ -18,9 +18,9 @@ export function disputeTransition(status: RegistrationStatus, audit: PaymentAudi
     audit.diff.disputeRestoreId = blocker?.diff.disputeRestoreId ?? blocker?.diff.stripeDisputeId ?? id;
     return 'DISPUTED';
   }
-  if (audit.diff.outcome !== 'won') return 'CANCELLED';
   if (status !== 'DISPUTED' || !own) return null;
   if (opened.some(row => row.diff.stripeDisputeId !== id && !closed.has(row.diff.stripeDisputeId))) return 'DISPUTED';
+  if (audit.diff.outcome !== 'won' || history.some(row => row.action === 'registration.dispute_closed' && row.diff.outcome !== 'won')) return 'CANCELLED';
   const root = opened.find(row => row.diff.stripeDisputeId === (own.diff.disputeRestoreId ?? id)) ?? own;
   audit.diff.restoresAuditId = root.id;
   return (['CONFIRMED', 'CHECKED_IN', 'GROUP_RESERVED'].includes(String(root.diff.previousStatus)) ? root.diff.previousStatus : 'CONFIRMED') as RegistrationStatus;

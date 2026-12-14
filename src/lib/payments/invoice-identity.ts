@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 const providerId = z.string().regex(/^in_[A-Za-z0-9_]+$/).max(255);
-const identity = z.object({ id: providerId, metadata: z.record(z.string(), z.string()).optional() });
+const identity = z.object({ id: providerId, metadata: z.preprocess(value => value === null ? undefined : value, z.record(z.string(), z.string()).optional()) });
 export function deliveredInvoiceIdentity(value: unknown) {
   return identity.safeParse(value);
 }
@@ -17,7 +17,7 @@ export function validateInvoiceIdentity(
   local: { id: string; ticketOrderId: string; ticketOrder: { eventId: string; stripeInvoiceId: string | null } },
 ): 'provider_identity' | 'collection_method' | 'metadata_mismatch' | 'wrong_environment' | null {
   const incoming = identity.safeParse(delivered);
-  const current = identity.extend({ metadata: z.preprocess(value => value === null ? undefined : value, identity.shape.metadata), collection_method: z.string(), livemode: z.boolean().optional() }).safeParse(provider);
+  const current = identity.extend({ collection_method: z.string(), livemode: z.boolean().optional() }).safeParse(provider);
   if (!incoming.success || !current.success) return 'provider_identity';
   if (current.data.id !== incoming.data.id) return 'provider_identity';
   if (current.data.collection_method !== 'send_invoice') return 'collection_method';

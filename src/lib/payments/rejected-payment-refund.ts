@@ -5,7 +5,7 @@
 import type Stripe from 'stripe';
 import { z } from 'zod';
 import { INVOICE_REFUND_DELAYS, invoiceRefundReason, validInvoiceCaptureTime } from '@/lib/payments/invoice-lifecycle';
-import type { Prisma } from '@prisma/client';
+import type { DomainEvent, Prisma } from '@prisma/client';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES, activityRowId, capturedPaymentRejectedSummary } from '@/lib/activity-write';
@@ -425,10 +425,18 @@ export async function retryDueInvoiceRefunds() {
   if (!process.env.STRIPE_SECRET_KEY) return { attempted: 0 };
   let attempted = 0, cursor: string | undefined;
   for (;;) {
-    const rows = await prisma.domainEvent.findMany({ where: { name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
-      OR: [{ AND: [{ payload: { path: ['retryAt'], lte: Date.now() } }, { payload: { path: ['refundStatus'], equals: 'failed' } }] },
-        { payload: { path: ['refundStatus'], equals: 'pending' } }],
-    }, orderBy: { id: 'asc' }, take: 100, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const rows = await prisma.$queryRaw<DomainEvent[]>`
+      SELECT * FROM "DomainEvent" WHERE name = ${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected} AND "eventId" IS NOT NULL AND id > ${cursor ?? ''}
+      AND COALESCE(payload->>'disposition', '') NOT IN ('manual_review', 'recovered') AND (NOT payload ? 'disposition' OR jsonb_typeof(payload->'disposition') = 'string')
+      AND payload->>'refundStatus' IN ('failed', 'pending') AND payload->>'sessionId' ~ '^in_[A-Za-z0-9_]+$'
+      AND payload->>'stripePaymentId' ~ '^pi_[A-Za-z0-9_]+$' AND payload->>'refundIdempotencyScope' LIKE 'ticket-invoice-%'
+      AND payload->>'subjectKind' IN ('registration', 'group_order') AND jsonb_typeof(payload->'subjectId') = 'string' AND length(payload->>'subjectId') > 0
+      AND (NOT payload ? 'capturedAt' OR jsonb_typeof(payload->'capturedAt') = 'number')
+      AND (NOT payload ? 'captureAmountCents' OR (jsonb_typeof(payload->'captureAmountCents') = 'number' AND (payload->>'captureAmountCents') ~ '^[1-9][0-9]*$' AND payload->'captureAmountCents' <= '9007199254740991'::jsonb))
+      AND (NOT payload ? 'stripeRefundId' OR jsonb_typeof(payload->'stripeRefundId') IN ('string', 'null'))
+      AND ((jsonb_typeof(payload->'retryAt') = 'number' AND payload->'retryAt' <= to_jsonb(${Date.now()}::bigint))
+        OR (payload->>'refundStatus' = 'pending' AND (NOT payload ? 'retryAt' OR payload->'retryAt' = 'null'::jsonb)))
+      ORDER BY id ASC LIMIT 100`;
     for (const row of rows) {
       const parsed = retryState.safeParse(row.payload);
       if (!parsed.success || !row.eventId || parsed.data.disposition === 'manual_review') continue;
@@ -443,16 +451,23 @@ export async function retryDueInvoiceRefunds() {
         if (state.capturedAt === undefined || state.captureAmountCents === undefined) {
           // Older activity payloads need canonical invoice evidence to recover capture time and amount.
           const { handleTicketInvoiceEvent } = await import('@/lib/payments/ticket-invoice');
-          await handleTicketInvoiceEvent({ type: 'invoice.paid', data: { object: { id: state.sessionId } } });
+          await handleTicketInvoiceEvent({ type: 'invoice.paid', data: { object: { id: state.sessionId } } }, { ...state, eventId: row.eventId });
+          const key = `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${state.subjectKind === 'group_order' ? 'group:' : ''}${state.subjectId}:${state.stripePaymentId}`;
+          const ownerId = activityRowId(row.eventId, row.name, key), owner = await prisma.domainEvent.findUnique({ where: { id: ownerId } });
+          const recovered = retryState.extend({ refundStatus: z.enum(['failed', 'pending', 'succeeded']) }).safeParse(owner?.payload);
+          const linked = recovered.success && owner?.eventId === row.eventId && recovered.data.sessionId === state.sessionId && recovered.data.stripePaymentId === state.stripePaymentId && recovered.data.subjectId === state.subjectId && recovered.data.subjectKind === state.subjectKind && recovered.data.capturedAt !== undefined && recovered.data.captureAmountCents !== undefined;
+          await prisma.domainEvent.updateMany({ where: { id: row.id, payload: { equals: row.payload as Prisma.InputJsonObject } }, data: { payload: { ...row.payload as object,
+            ...(linked ? { disposition: 'recovered', recoveredActivityId: ownerId } : { disposition: 'manual_review', retryReason: 'invoice_refund_sweep_retry' }) } } });
           continue;
         }
         await refundInvoiceCapture({ id: state.sessionId, payment_intent: state.stripePaymentId, amount_total: state.captureAmountCents } as Stripe.Checkout.Session,
           { kind: state.subjectKind === 'group_order' ? 'GROUP_ORDER' : 'REGISTRATION', id: state.subjectId, eventId: row.eventId, reason: state.reason }, state.capturedAt);
       } catch {
-        // Keep the committed deadline for another sweep; never emit provider text or identities.
+        // Bound transient sweep failures without emitting provider text or identities.
         try {
+          const prior = row.payload as Prisma.JsonObject, sweepAttempt = (typeof prior.sweepAttempt === 'number' ? prior.sweepAttempt : 0) + 1;
           await prisma.domainEvent.updateMany({ where: { id: row.id, payload: { equals: row.payload as Prisma.InputJsonObject } },
-            data: { payload: { ...row.payload as object, retryReason: 'invoice_refund_sweep_retry' } } });
+            data: { payload: { ...row.payload as object, retryReason: 'invoice_refund_sweep_retry', retryAt: Date.now() + 5 * 60_000, sweepAttempt, ...(sweepAttempt >= 4 ? { disposition: 'manual_review' } : {}) } } });
         } catch { /* A database outage leaves the existing durable claim/deadline for recovery. */ }
         log.warn('Invoice refund sweep row requires retry or manual review', { code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' });
       }

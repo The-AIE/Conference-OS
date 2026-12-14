@@ -202,7 +202,7 @@ async function invoiceReceipts(invoice: Stripe.Invoice, eventId: string) {
     (row.id === rejectedIds.get(id) && (row.diff as Prisma.JsonObject | null)?.refundStatus === 'succeeded'))));
   return { rejectedIds, reconciled };
 }
-export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: unknown } }) {
+export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: unknown } }, recovery?: { stripePaymentId: string; subjectId: string; subjectKind: string; eventId: string }) {
   const parsed = deliveredInvoiceIdentity(event.data.object);
   if (!parsed.success) return rejectEvidence('malformed_identity');
   const delivered = parsed.data;
@@ -220,6 +220,10 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     }
   }
   if (!local) return rejectEvidence('unbound_invoice');
+  if (recovery) {
+    const owner = await prisma.ticketOrder.findUnique({ where: { id: local.ticketOrderId }, include: { groupOrder: true, registrations: { orderBy: { id: 'asc' }, take: 1 } } });
+    if (!owner || owner.eventId !== recovery.eventId || (owner.groupOrder ? recovery.subjectKind !== 'group_order' || owner.groupOrder.id !== recovery.subjectId : recovery.subjectKind !== 'registration' || owner.registrations[0]?.id !== recovery.subjectId)) return rejectEvidence('unbound_invoice');
+  }
   const invoice = await stripe.invoices.retrieve(delivered.id, { expand: ['payments'] });
   const unbound = !local.ticketOrder.stripeInvoiceId;
   const identityFailure = validateInvoiceIdentity(delivered, invoice, local);
@@ -227,7 +231,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   if (invoice.status !== 'paid') {
     if (event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
     if (invoice.status !== 'void') {
-      if (unbound && invoice.status !== 'uncollectible') throw new Error('Stripe invoice issuance is not yet bound');
+      if (unbound && invoice.status !== 'uncollectible') return rejectEvidence('unbound_invoice');
       return;
     }
     // Metadata alone never authorizes releasing a local reservation.
@@ -275,7 +279,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
   // Apply an exact covering capture first; serializable seat ownership identifies surplus on replay.
   captures.sort((a, b) => Number(b.amount_received === local.amountCents) - Number(a.amount_received === local.amountCents) || a.id.localeCompare(b.id));
   for (const intent of captures) {
-    if (reconciled.has(intent.id)) continue;
+    if (reconciled.has(intent.id) || (recovery && recovery.stripePaymentId !== intent.id)) continue;
     const localId = local.id, localEventId = local.ticketOrder.eventId, capturedInvoice = local;
     const result = await runInventoryTransaction(async tx => {
       const current = await tx.ticketInvoice.findUnique({ where: { id: localId }, include: { ticketOrder: { include: { registrations: true } } } });
@@ -306,15 +310,24 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
       }
       // Settlement reads the pre-bind reservation; binding first would resurrect expired discount holds.
       if (!partial && current.status !== 'VOID' && intent.amount_received !== current.amountCents) return { reconciliation: true };
+      if (partial) for (const capture of captures) {
+        const id = `stripe-invoice-capture:${capture.id}`;
+        const owner = await tx.auditLog.findUnique({ where: { id } });
+        if (owner && (owner.entityId !== invoice.id || owner.action !== 'invoice.capture_identity' || owner.entityType !== 'StripeInvoice')) { await reconcileInvoiceEvidence(invoice, intent.id, tx); return; }
+      }
       const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
       if (partial && !('rejected' in settled) && !('error' in settled)) {
         // A seat may span captures: keep its amount, but never attribute the entire total to one intent.
         await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { stripePaymentId: null } });
-        for (const capture of captures) await tx.auditLog.create({ data: { id: `stripe-invoice-reconciliation:${invoice.id}:${capture.id}`,
+        for (const capture of captures) {
+          const id = `stripe-invoice-capture:${capture.id}`;
+          await tx.auditLog.upsert({ where: { id }, update: {}, create: { id, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.capture_identity', entityType: 'StripeInvoice', entityId: invoice.id } });
+          await tx.auditLog.create({ data: { id: `stripe-invoice-reconciliation:${invoice.id}:${capture.id}`,
           actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_applied', entityType: 'StripeInvoice', entityId: invoice.id,
           diff: { amountCents: capture.amount_received, currency: capture.currency } } });
+        }
       }
-      if (!current.ticketOrder.stripeInvoiceId) await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId: invoice.id, paymentMethod: 'STRIPE' } });
+      if (!('rejected' in settled) && !('error' in settled) && !current.ticketOrder.stripeInvoiceId) await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId: invoice.id, paymentMethod: 'STRIPE' } });
       return settled;
     });
     if (!result) continue;

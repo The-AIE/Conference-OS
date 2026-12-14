@@ -45,7 +45,7 @@ const routeMocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     registration: {},
-    auditLog: {},
+    auditLog: { findUnique: vi.fn().mockResolvedValue(null),},
     // #1584: every applyRefundState call checks for a matching PendingRefund
     // row first. Defaulting to "none found" here means every EXISTING test
     // in this file (none of which are about #1584) falls straight through
@@ -902,7 +902,7 @@ describe('I7 — audit trail carries the Stripe event id', () => {
         findMany: ReturnType<typeof vi.fn>;
         update: ReturnType<typeof vi.fn>;
       };
-      auditLog: {
+      auditLog: { findUnique: ReturnType<typeof vi.fn>;
         create: ReturnType<typeof vi.fn>;
         findMany: ReturnType<typeof vi.fn>;
       };
@@ -926,6 +926,7 @@ describe('I7 — audit trail carries the Stripe event id', () => {
         throw new Error('audit write failed');
       })
     );
+    db.auditLog.findUnique = vi.fn().mockResolvedValue(null);
     db.auditLog.findMany = vi.fn(async () => table.audits.map((row) => ({ ...row })));
     db.$transaction = vi.fn(async (operation: (tx: unknown) => Promise<unknown>) => {
       const snapshot = {
@@ -939,7 +940,7 @@ describe('I7 — audit trail carries the Stripe event id', () => {
             update: db.registration.update,
           },
           groupSeat: { findUnique: async () => null },
-          auditLog: { create: db.auditLog.create },
+          auditLog: { findUnique: vi.fn().mockResolvedValue(null), create: db.auditLog.create },
         });
       } catch (error) {
         table.registrations = snapshot.registrations;

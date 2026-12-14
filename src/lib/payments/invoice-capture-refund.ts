@@ -18,15 +18,19 @@ export async function invoiceCaptureReceipts(invoiceId: string, db: Pick<Prisma.
   });
 }
 
+/** A primary-key capture owner must also name an exact applied receipt. */
+export async function invoiceCaptureReceipt(paymentIntent: string, db: Pick<Prisma.TransactionClient, 'auditLog'> = prisma) {
+  const owner = await db.auditLog.findUnique({ where: { id: `stripe-invoice-capture:${paymentIntent}` } });
+  if (!owner || owner.action !== 'invoice.capture_identity' || owner.entityType !== 'StripeInvoice') return null;
+  const receipt = await db.auditLog.findUnique({ where: { id: `stripe-invoice-reconciliation:${owner.entityId}:${paymentIntent}` } });
+  return receipt?.action === 'invoice.payment_applied' && receipt.entityType === 'StripeInvoice' && receipt.entityId === owner.entityId ? receipt : null;
+}
 /** Whole-capture refunds revoke the funded order; partial captures require manual allocation. */
 export async function applyInvoiceCaptureRefund(paymentIntent: string, refund: CanonicalRefund | null, charge: CanonicalCharge | null, event: StripeEventLike) {
   return runInventoryTransactionWithClient(prisma, async tx => {
     const transitions: PaymentLifecycleResult['transitions'] = [];
-    const receipts = await tx.auditLog.findMany({ where: { action: 'invoice.payment_applied', entityType: 'StripeInvoice', id: { endsWith: `:${paymentIntent}` } } });
-    const receipt = receipts.filter(row => row.id === `stripe-invoice-reconciliation:${row.entityId}:${paymentIntent}`);
+    const receipt = [await invoiceCaptureReceipt(paymentIntent, tx)].filter(row => row !== null);
     if (!receipt.length) return null;
-    // Ambiguous ownership is not authority to change seats.
-    if (receipt.length !== 1) return transitions;
     const invoiceId = receipt[0].entityId;
     const orders = await tx.ticketOrder.findMany({ where: { stripeInvoiceId: invoiceId, paymentStatus: 'PAID' }, include: { registrations: true } });
     if (orders.length !== 1) return transitions;
@@ -43,11 +47,15 @@ export async function applyInvoiceCaptureRefund(paymentIntent: string, refund: C
     }
     const id = `invoice-capture-refund:${invoiceId}:${paymentIntent}`, status = failed ? 'failed' : 'succeeded';
     const previous = await tx.auditLog.findUnique({ where: { id } });
-    if (failed && !charge && (previous?.diff as Prisma.JsonObject | null)?.stripeRefundId !== refund?.id) return transitions;
     const previousState = previous?.diff as Prisma.JsonObject | null;
-    if ((previousState?.refundStatus === status && (!refund || previousState.stripeRefundId === refund.id)) || (failed && !previous)) return transitions;
+    if (refund && typeof previousState?.stripeRefundId === 'string' && previousState.stripeRefundId !== refund.id && !(previousState.refundStatus === 'failed' && refund.status === 'succeeded' && refund.amount === capture.amount)) return transitions;
+    if (failed && refund?.amount !== capture.amount) return transitions;
+    if (!refund && previousState?.refundStatus === 'failed') return transitions;
+    const stripeRefundId = refund?.status === 'succeeded' || failed ? refund!.id : previousState?.stripeRefundId ?? null;
+    if ((previousState?.refundStatus === status && previousState.stripeRefundId === stripeRefundId) || (failed && !previous)) return transitions;
+    const diff = { refundStatus: status, stripePaymentId: paymentIntent, stripeRefundId };
     await tx.auditLog.upsert({ where: { id }, create: { id, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.capture_refund', entityType: 'StripeInvoice', entityId: invoiceId,
-      diff: { refundStatus: status, stripePaymentId: paymentIntent, stripeRefundId: refund?.id ?? null } }, update: { diff: { refundStatus: status, stripePaymentId: paymentIntent, stripeRefundId: refund?.id ?? null } } });
+      diff }, update: { diff } });
     const blockers = await tx.auditLog.count({ where: { action: 'invoice.capture_refund', entityType: 'StripeInvoice', entityId: invoiceId, diff: { path: ['refundStatus'], equals: 'succeeded' } } });
     for (const seat of orders[0].registrations) {
       let restore: Prisma.JsonObject | undefined, next: RegistrationStatus = 'CANCELLED';

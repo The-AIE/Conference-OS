@@ -11,7 +11,7 @@ const delivered = { id: 'in_fixture', metadata };
 const provider = { ...delivered, collection_method: 'send_invoice', livemode: false };
 afterEach(() => vi.unstubAllEnvs());
 
-it.each([null, {}, { id: '' }, { id: 'in_private@example.com' }, { id: 'in_ok', metadata: null }, { id: 'in_ok', metadata: { eventId: 1 } }])('malformed identity fails before lookup: %j', value => {
+it.each([null, {}, { id: '' }, { id: 'in_private@example.com' }, { id: 'in_ok', metadata: { eventId: 1 } }])('malformed identity fails before lookup: %j', value => {
   expect(deliveredInvoiceIdentity(value).success).toBe(false);
 });
 
@@ -45,3 +45,5 @@ it('requires exact provider identity, invoice collection and current environment
   expect(validateInvoiceIdentity(delivered, { ...provider, livemode: true }, local)).toBe('wrong_environment');
   expect(validateInvoiceIdentity(delivered, provider, local)).toBeNull();
 });
+
+it.each([null, undefined, metadata])('delivered nullable metadata follows bound identity: %j', value => { expect(deliveredInvoiceIdentity({ id: delivered.id, metadata: value }).success).toBe(true); expect(validateInvoiceIdentity({ id: delivered.id, metadata: value }, provider, local)).toBeNull(); });

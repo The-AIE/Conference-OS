@@ -406,6 +406,7 @@ export async function bulkRefundRegistrations(input: {
     }
 
     const results: BulkRefundItemResult[] = [];
+    const receipts = new Map<string, Awaited<ReturnType<typeof invoiceCaptureReceipts>>>();
 
     for (const registrationId of registrationIds) {
       const registration = byId.get(registrationId);
@@ -430,7 +431,8 @@ export async function bulkRefundRegistrations(input: {
       }
       if (!registration.stripePaymentId) {
         const invoiceId = registration.ticketOrder?.paymentStatus === 'PAID' ? registration.ticketOrder.stripeInvoiceId : null;
-        const captures = invoiceId ? await invoiceCaptureReceipts(invoiceId) : [];
+        if (invoiceId && !receipts.has(invoiceId)) receipts.set(invoiceId, await invoiceCaptureReceipts(invoiceId));
+        const captures = invoiceId ? receipts.get(invoiceId)! : [];
         results.push({
           registrationId,
           ok: false,
