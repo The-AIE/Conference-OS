@@ -947,3 +947,32 @@ test("the exact #224 invalidator change rejects false success, lost failure, pat
     assert.equal(evaluateSources(base, mutated).status, "mismatch", before);
   }
 });
+
+test("the exact #726 legacy CTA context allowance rejects untrusted context, scope, concurrency and neighboring drift", () => {
+  const name = "src/lib/mcp-tools/handlers/page-config.ts";
+  const declaration = source => {
+    const tree = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+    const node = tree.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "updateEventPageConfigTool");
+    assert.ok(node);
+    return declarationSourceText(tree, node).trim();
+  };
+  const before = declaration(gitRunner(["show", `origin/main:${name}`]).stdout)
+    .replace("normalizeEventPageConfigFields(merged, existing?.heroCtaHref)", "normalizeEventPageConfigFields(merged)");
+  const after = declaration(loadWorkspaceFiles(root).find(file => file.name === name).source);
+  const evaluate = (oldText, newText) => evaluateSources(oldText, [{ name, source: newText }]).status;
+  assert.equal(evaluate(before, after), "ok");
+  for (const [from, to] of [
+    ["merged, existing?.heroCtaHref", "merged, params.heroCtaHref"],
+    ["where: { id: evId }", "where: { id: ctx.eventId }"],
+    ["    expectedUpdatedAt,", "    expectedUpdatedAt: null,"],
+    ["await audit(", "void audit("],
+    ["export async function", "async function"],
+    ["updateEventPageConfigTool", "updateEventPageConfigToolExtra"],
+  ]) {
+    const changed = after.replace(from, to);
+    assert.notEqual(changed, after, from);
+    assert.equal(evaluate(before, changed), "mismatch", from);
+  }
+  assert.equal(evaluate(before.replace("const merged", "const staleMerged"), after), "mismatch");
+  assert.equal(evaluate(before, `${after}\nconst unapproved = true;`), "mismatch");
+});

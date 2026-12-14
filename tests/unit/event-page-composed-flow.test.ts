@@ -20,6 +20,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
+  exploreLoader,
+  mainBarrier,
   attendeeOrganizationsLoader,
   buildHomeRenderContext,
   findUnique,
@@ -27,6 +29,8 @@ const {
   loadHomepageCampaignState,
   standardLoaderCalls,
 } = vi.hoisted(() => ({
+  exploreLoader: vi.fn<(input: unknown) => Promise<Array<{ key: string; title: string; body: string; href: string }>>>(async () => []),
+  mainBarrier: vi.fn<() => Promise<void>>(async () => undefined),
   attendeeOrganizationsLoader: vi.fn(),
   buildHomeRenderContext: vi.fn(),
   findUnique: vi.fn(),
@@ -36,6 +40,7 @@ const {
 }));
 
 vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique } } }));
+vi.mock('@/lib/event-explore', async (original) => ({ ...await original<object>(), loadEventExplore: exploreLoader }));
 vi.mock('@/lib/organization', () => ({ getOrganization }));
 vi.mock('@/lib/homepage-campaign-server', () => ({ loadHomepageCampaignState }));
 vi.mock('@/lib/homepage-render-context', () => ({ buildHomeRenderContext }));
@@ -57,8 +62,8 @@ vi.mock('@/app/(public)/events/[eventSlug]/event-wrapper', () => ({
     createElement('div', { 'data-mock': 'EventWrapper' }, children),
 }));
 vi.mock('@/app/(public)/events/[eventSlug]/components/event-landing-sections', () => ({
-  EventLandingSections: () =>
-    createElement('div', { 'data-mock': 'EventLandingSections' }),
+  EventLandingSections: (props: { resolved: { sections: string[] } }) =>
+    createElement('div', { 'data-mock': 'EventLandingSections', 'data-explore': props.resolved.sections.includes('explore') }),
 }));
 vi.mock('@/components/testimonials-section', () => ({
   TestimonialsSection: () =>
@@ -75,6 +80,7 @@ vi.mock('@/lib/testimonials', () => ({
   },
   loadEventApprovedTestimonials: async () => {
     standardLoaderCalls.push('approvedTestimonials');
+    await mainBarrier();
     return [];
   },
 }));
@@ -201,6 +207,7 @@ const DURHAM_VENUE = {
 
 describe('featured event page composition (#1973)', () => {
   beforeEach(() => {
+    exploreLoader.mockClear();
     findUnique.mockReset();
     getOrganization.mockReset();
     loadHomepageCampaignState.mockReset();
@@ -211,6 +218,25 @@ describe('featured event page composition (#1973)', () => {
     attendeeOrganizationsLoader.mockReset();
     attendeeOrganizationsLoader.mockResolvedValue({ items: [], nextCursor: null });
     findUnique.mockResolvedValue(event());
+  });
+
+  it("starts Explore alongside the main batch using the loaded event identity", async () => {
+    loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    mainBarrier.mockReturnValueOnce(pending);
+    const rendering = EventPage({ params: Promise.resolve({ eventSlug: "helios-2027" }) });
+    try {
+      await vi.waitFor(() => expect(exploreLoader).toHaveBeenCalled());
+      expect(exploreLoader.mock.calls.at(-1)?.[0]).toMatchObject({ event: { id: EVENT_ID, slug: "helios-2027" } });
+      expect(findUnique).toHaveBeenCalledTimes(1);
+    } finally { release(); await rendering; }
+  });
+
+  it("uses loader-approved destinations without a second minimum", async () => {
+    loadHomepageCampaignState.mockResolvedValue(campaignState({ adopted: false }));
+    exploreLoader.mockResolvedValueOnce(["schedule", "venue"].map((key) => ({ key, title: key, body: key, href: `/events/helios-2027/${key}` })));
+    expect(await render()).toContain('data-explore="true"');
   });
 
   it('renders the event plan, never the root home- rows (#1983)', async () => {
