@@ -222,6 +222,7 @@ describe('event speakers page (#2001)', () => {
     mocks.eventFindUnique.mockResolvedValue({
       slug: 'example-conf-2026',
       name: 'Example Conf 2026',
+      status: 'PUBLISHED',
       scheduleStatus: 'PUBLISHED',
       startDate: new Date('2026-03-23T00:00:00Z'),
       endDate: new Date('2026-03-25T00:00:00Z'),
@@ -238,7 +239,7 @@ describe('event speakers page (#2001)', () => {
       row('s1', 'Alex Rivera', 'user_ada', { organization: 'Imported Co', jobTitle: 'Imported Title' }),
       row('s2', 'Jordan Chen', null, { organization: 'Acme Corp', jobTitle: 'Engineer' }),
     ]);
-    expect(markup).toContain(`data-card="Alex Rivera|${OWN_PHOTO}|Own Title|Own Company"`);
+    expect(markup).toContain('data-card="Alex Rivera|https://cdn.example.com/s1.jpg|Imported Title|Imported Co"');
     expect(markup).toContain('data-card="Jordan Chen|https://cdn.example.com/s2.jpg|Engineer|Acme Corp"');
     expect(mocks.userProfileFindMany).toHaveBeenCalledTimes(1);
   });
@@ -255,6 +256,7 @@ describe('event speakers page (#2001)', () => {
 describe('speaker profile page lookup (#2001)', () => {
   const event = {
     name: 'Example Conf 2026',
+    status: 'PUBLISHED',
     slug: 'example-conf-2026',
     hashtag: null,
     xHandle: null,
@@ -300,11 +302,6 @@ describe('speaker profile page lookup (#2001)', () => {
     const profile = await findPublicEventSpeaker('example-conf-2026', 'alex-rivera');
     expect(profile?.display).toEqual({
       ...imported,
-      photo: OWN_PHOTO,
-      company: 'Own Company',
-      jobTitle: 'Own Title',
-      bio: 'Own bio',
-      xHandle: 'ada_own',
     });
   });
 
@@ -366,6 +363,7 @@ describe('homepage speaker loaders (#2001)', () => {
 describe('two different "Alex Smith" accounts never borrow each other\'s profile (#2001 round 1)', () => {
   const event = {
     name: 'Example Conf 2026',
+    status: 'PUBLISHED',
     slug: 'example-conf-2026',
     hashtag: null,
     xHandle: null,
@@ -485,9 +483,9 @@ describe('two different "Alex Smith" accounts never borrow each other\'s profile
       mocks.sessionFindMany.mockResolvedValue([a1, b1]);
       const profile = await findPublicEventSpeaker('example-conf-2026', 'b1');
       expect(profile?.display).toMatchObject({
-        bio: 'Alex B bio',
-        company: 'Alex B Co',
-        photo: alexBProfile.avatarUrl,
+        bio: 'Imported bio b1',
+        company: 'Imported b1',
+        photo: 'https://cdn.example.com/b1.jpg',
       });
       expect(JSON.stringify(profile?.display)).not.toContain('Alex A');
     });
@@ -682,7 +680,7 @@ describe('event speakers page CFP invitation keeps linked cards (#2079)', () => 
   it('shows the invitation beside a linked speaker card on both templates', async () => {
     for (const broadside of [false, true]) {
       const markup = await renderInvitation({ cfpOpen: true, broadside });
-      expect(markup).toContain(`data-card="Ada Lovelace|${OWN_PHOTO}|Own Title|Own Company"`);
+      expect(markup).toContain('data-card="Ada Lovelace|https://cdn.example.com/ada.jpg|Imported Title|Imported Co"');
       expect(markup).toContain('Call for proposals is open');
       expect(markup).toContain('href="/events/ata-2026/cfp"');
       expect(markup).toContain('href="/profile"');
@@ -690,9 +688,9 @@ describe('event speakers page CFP invitation keeps linked cards (#2079)', () => 
     }
   });
 
-  it('keeps the linked card and drops both CTAs when the event is cancelled', async () => {
+  it('hides the linked card and both CTAs when the event is cancelled', async () => {
     const markup = await renderInvitation({ cfpOpen: true, status: 'CANCELLED' });
-    expect(markup).toContain(`data-card="Ada Lovelace|${OWN_PHOTO}|Own Title|Own Company"`);
+    expect(markup).not.toContain('data-card="Ada Lovelace|https://cdn.example.com/ada.jpg|Imported Title|Imported Co"');
     expect(markup).not.toContain('Call for proposals is open');
     expect(markup).not.toContain('href="/events/ata-2026/cfp"');
     expect(markup).not.toContain('href="/profile"');

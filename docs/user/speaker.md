@@ -83,3 +83,25 @@ ConferenceOS.
 Treat reviewer feedback and unpublished decisions as private. Confirm the
 event's recording, distribution, code-of-conduct, and intellectual-property
 terms with the organizer before participating.
+
+### Public event speaker previews
+
+An event landing page previews up to eight distinct speakers from that event's
+published, non-break sessions within its scheduled dates. Sessions must have a
+positive duration. Empty names and names that cannot supply an ASCII letter or
+digit for a profile URL are omitted. The preview selects the earliest eligible
+appearance, with session and speaker-row IDs breaking ties. Missing snapshot
+fields use the earliest populated field across eligible appearances. Explore uses the
+same preview to decide whether to offer the speakers destination.
+
+Public event cards and profiles prefer the owned session snapshot, then an owned
+CFP submission or linked account for missing fields. Whitespace-only fields count
+as missing. A different person's or event's fields are not a fallback. Identity
+keys collapse whitespace and fold ASCII and Latin-1 uppercase letters; other
+Unicode characters and accents remain distinct. Private, draft, and cancelled
+events do not contribute to public speaker previews or profiles.
+
+For a private event, unlock the event before opening a session's speaker share
+kit or downloading its card. The unlock applies only to that event. Cards and
+share kits require a published session on a published schedule within the event
+dates; sharing their URLs does not unlock the event for another visitor.

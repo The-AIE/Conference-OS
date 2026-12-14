@@ -7,7 +7,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
-import { findPublicSpeakerSessionUncached } from '@/lib/public-speaker-session';
+import { findAccessibleSpeakerSessionUncached } from '@/lib/public-speaker-session';
+import { eventAccessCookieName } from '@/lib/event-access/cookie';
 import { isPublicShareIdentifier } from '@/lib/speaker-share';
 
 const sessionCardQuerySchema = z.object({
@@ -21,8 +22,8 @@ const sessionCardQuerySchema = z.object({
  * Lightweight public endpoint used by the edge OG image route
  * (/api/og/speaker-card) which cannot import Prisma directly.
  *
- * Returns minimal speaker + session data — no PII beyond what's
- * already shown on the public schedule page.
+ * Returns minimal speaker + session data available to this event's authorized
+ * viewer. Private-event unlocks remain scoped to the requested event.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -43,7 +44,9 @@ export async function GET(req: NextRequest) {
     const access = await requirePublicEventAccess(req, eventSlug);
     if (!access.ok) return access.response;
 
-    const session = await findPublicSpeakerSessionUncached(eventSlug, sessionId);
+    const session = await findAccessibleSpeakerSessionUncached(
+      eventSlug, sessionId, req.cookies.get(eventAccessCookieName(eventSlug))?.value, req,
+    );
 
     if (!session) {
       return errorResponse('ERR_API_002', { message: 'Session not found' });
@@ -56,7 +59,7 @@ export async function GET(req: NextRequest) {
         speakerName: session.speakerName,
         speakerTitle: session.speakerTitle,
         speakerCompany: session.speakerCompany,
-        // Expose the already-public speaker photo for same-origin OG portrait compositing; the image
+        // Expose the authorized session's speaker photo for same-origin OG portrait compositing; the image
         // renderer rejects untrusted hosts.
         speakerPhoto: session.speakerPhoto,
         startTime: session.startTime?.toISOString() ?? null,
@@ -66,7 +69,7 @@ export async function GET(req: NextRequest) {
       },
       {
         headers: {
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'private, no-store',
         },
       },
     );
