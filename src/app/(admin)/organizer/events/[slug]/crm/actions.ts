@@ -9,10 +9,12 @@ import { CRM_COLLISION_UNUSABLE } from "@/lib/crm/collision-snapshot";
 import { readCrmCollisionQueue, CRM_COLLISION_QUEUE_CEILING } from "@/lib/crm/collision-storage";
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
+import { unstable_rethrow } from 'next/navigation';
 import type { CrmSubjectKind } from '@prisma/client';
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
+  crmCollisionSourceFingerprint,
   isValidCrmNoteBody,
   isValidCrmTagName,
   isValidCrmTaskTitle,
@@ -42,9 +44,6 @@ import {
   rejectCrmContactCollision,
   skipCrmContactCollision,
 } from '@/lib/crm/contact-spine';
-import {
-  crmCollisionSourceFingerprint,
-} from '@/lib/crm/local-core';
 import {
   planProspectCsvImport,
   type ProspectCsvColumnMapping,
@@ -809,6 +808,7 @@ export async function applyProspectCsvAction(
 }
 
 function collisionDecisionFailure(error: unknown, failure = 'Collision decision failed'): ActionResult {
+  unstable_rethrow(error);
   // Database decoder errors can include corrupt row contents. Never forward them.
   log.error('Collision decision failed', { code: 'CRM_COLLISION_DECISION_FAILED' });
   const denial = error instanceof Error && ['Forbidden', 'Unauthorized'].includes(error.message);
