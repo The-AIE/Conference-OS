@@ -21,7 +21,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
-    "lines": 1093
+    "lines": 1091
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/expenses/expenses-manager.tsx",
@@ -209,7 +209,7 @@
   },
   {
     "path": "src/lib/crm/contact-spine.ts",
-    "lines": 642
+    "lines": 647
   },
   {
     "path": "src/lib/crm/enrichment.ts",

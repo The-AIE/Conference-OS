@@ -608,6 +608,43 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('reject validates tokens at the service boundary before any collision access', () => invalidServiceTokens(rejectCrmContactCollision));
   it('skip validates tokens at the service boundary before any collision access', () => invalidServiceTokens(skipCrmContactCollision));
 
+  async function unusableServiceRow(decide: typeof rejectCrmContactCollision) {
+    const { collisionId, fingerprint } = await seedOpenCollision();
+    const valid = { ...store.collisions[0], id: "valid-collision" };
+    store.collisions.push(valid);
+    Object.assign(store.collisions[0], { incomingEventId: { private: "private-subject" } });
+    const before = structuredClone({ contacts: store.contacts, links: store.links, collisions: store.collisions });
+    const { prisma } = await import('@/lib/db');
+    vi.clearAllMocks();
+    expect(await decide({ organizationId: 'org-1', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toEqual({
+      ok: false, error: "Stored collision details are unusable. Reload the queue; if this persists, contact an organizer.",
+    });
+    expect({ contacts: store.contacts, links: store.links, collisions: store.collisions }).toEqual(before);
+    expect(prisma.crmContactCollision.updateMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(await decide({ organizationId: 'org-1', collisionId: valid.id, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toMatchObject({ ok: true });
+  }
+  it('accept isolates unusable rows and still accepts valid rows', () => unusableServiceRow(acceptCrmContactCollision));
+  it('reject isolates unusable rows and still rejects valid rows', () => unusableServiceRow(rejectCrmContactCollision));
+  it('skip isolates unusable rows and still skips valid rows', () => unusableServiceRow(skipCrmContactCollision));
+
+  async function serviceOrganization(decide: typeof rejectCrmContactCollision) {
+    const { collisionId, fingerprint } = await seedOpenCollision();
+    const before = structuredClone({ contacts: store.contacts, links: store.links, collisions: store.collisions });
+    const { prisma } = await import('@/lib/db');
+    vi.clearAllMocks();
+    expect(await decide({ organizationId: '', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toEqual({ ok: false, error: 'Collision not found' });
+    expect(prisma.crmContactCollision.findUnique).not.toHaveBeenCalled();
+    expect(await decide({ organizationId: 'foreign-org', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toEqual({ ok: false, error: 'Collision not found' });
+    expect({ contacts: store.contacts, links: store.links, collisions: store.collisions }).toEqual(before);
+    expect(prisma.crmContactCollision.updateMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(await decide({ organizationId: 'org-1', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toMatchObject({ ok: true });
+  }
+  it('accept requires an explicit matching organization', () => serviceOrganization(acceptCrmContactCollision));
+  it('reject requires an explicit matching organization', () => serviceOrganization(rejectCrmContactCollision));
+  it('skip requires an explicit matching organization', () => serviceOrganization(skipCrmContactCollision));
+
   it('never merges or links on skip — only stamps who deferred and when', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();
     const result = await skipCrmContactCollision({
@@ -716,9 +753,10 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
-      expectedSnapshotFingerprint: 'not-the-real-fingerprint',
+      expectedSnapshotFingerprint: `v2:${'0'.repeat(64)}`,
     });
     expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: false, error: "This collision's details changed since you loaded it — refresh and try again." });
     // Nothing happened — no link, no status change, on a stale-snapshot accept.
     expect(store.links).toHaveLength(0);
     expect(store.collisions[0].status).toBe('open');

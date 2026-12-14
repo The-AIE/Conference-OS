@@ -21,7 +21,7 @@ import {
   subjectKindWriteFields,
   toLegacySubjectKind,
 } from "@/lib/crm/registry";
-import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken, type CrmCollisionSnapshot } from "@/lib/crm/collision-snapshot";
+import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken, type CrmCollisionSnapshot, type CrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
 import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
 
 const log = createLogger("crm-contact-spine");
@@ -592,7 +592,7 @@ class CrmCollisionAbort extends Error {
 type CollisionDecisionInput = {
   collisionId: string;
   /** Server-resolved authorized site organization, never supplied by the browser. */
-  organizationId: string | null;
+  organizationId: string;
   resolvedByUserId: string;
   expectedSnapshotFingerprint: unknown;
 };
@@ -600,6 +600,12 @@ type CollisionDecisionInput = {
 async function loadCollisionDecision(input: CollisionDecisionInput) {
   const token = validateCrmCollisionReviewToken(input.expectedSnapshotFingerprint);
   if (!token.ok) return token;
+  return loadValidatedCollisionDecision({ ...input, expectedSnapshotFingerprint: token.fingerprint });
+}
+
+async function loadValidatedCollisionDecision(input: Omit<CollisionDecisionInput, "expectedSnapshotFingerprint"> & {
+  expectedSnapshotFingerprint: CrmCollisionReviewToken;
+}) {
   if (!input.organizationId) return { ok: false, error: "Collision not found" } as const;
   const row = await prisma.crmContactCollision.findUnique({
     where: { id: input.collisionId, organizationId: input.organizationId },
@@ -609,7 +615,7 @@ async function loadCollisionDecision(input: CollisionDecisionInput) {
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` } as const;
   }
-  const freshness = checkCrmCollisionSnapshotFreshness(row, token.fingerprint);
+  const freshness = checkCrmCollisionSnapshotFreshness(row, input.expectedSnapshotFingerprint);
   if (!freshness.ok) return freshness;
   return { ok: true, row, snapshot: freshness.snapshot, organizationId: input.organizationId } as const;
 }

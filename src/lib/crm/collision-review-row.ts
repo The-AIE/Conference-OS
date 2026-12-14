@@ -32,7 +32,14 @@ export type CrmCollisionReviewRow = {
 /** Explicit browser allowlist: never spread a database row or the private snapshot here. */
 export function crmCollisionReviewRow(
   row: CrmCollisionSnapshot & { id: string; status: string; createdAt: Date },
-): CrmCollisionReviewRow {
+): CrmCollisionReviewRow | null {
+  let snapshotFingerprint: string;
+  try {
+    snapshotFingerprint = crmCollisionSnapshotFingerprint(row);
+  } catch {
+    // A malformed stored snapshot must not hide valid rows or reach the browser.
+    return null;
+  }
   return {
     id: row.id,
     status: row.status,
@@ -49,6 +56,6 @@ export function crmCollisionReviewRow(
     existingFirstName: row.existingFirstName,
     existingLastName: row.existingLastName,
     createdAt: row.createdAt.toISOString(),
-    snapshotFingerprint: crmCollisionSnapshotFingerprint(row),
+    snapshotFingerprint,
   };
 }

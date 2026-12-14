@@ -57,6 +57,7 @@ export default async function CrmCollisionsPage({ params }: Props) {
 
         {result.success ? (
           <>
+            {result.warning ? <p role="alert" className="mb-4 text-sm text-amber-200">{result.warning}</p> : null}
             {result.truncated ? (
               <div
                 role="alert"

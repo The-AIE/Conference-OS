@@ -31,7 +31,7 @@ it("keeps snapshot selection and predicates compiler checked without dictionary 
 
 const helpers = new Set([
   "CRM_COLLISION_SNAPSHOT_SELECT", "crmCollisionSnapshotFingerprint", "crmCollisionSnapshotWhere",
-  "checkCrmCollisionSnapshotFreshness", "validateCrmCollisionReviewToken", "CrmCollisionSnapshot", "CrmCollisionReviewToken", "SNAPSHOT_VERSION",
+  "checkCrmCollisionSnapshotFreshness", "validateCrmCollisionReviewToken", "CrmCollisionSnapshot", "CrmCollisionReviewToken", "SNAPSHOT_VERSION", "CRM_COLLISION_UNUSABLE",
 ]);
 function scanAuthorities(sources: Map<string, string>) {
   const options: ts.CompilerOptions = {
@@ -54,6 +54,24 @@ function scanAuthorities(sources: Map<string, string>) {
   const canonical = (symbol: ts.Symbol | undefined) => symbol?.declarations?.some(
     declaration => resolve(declaration.getSourceFile().fileName) === resolve(path),
   ) ?? false;
+  function unwrap(expression: ts.Expression): ts.Expression {
+    while (true) {
+      if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) ||
+          ts.isTypeAssertionExpression(expression) || ts.isSatisfiesExpression(expression) || ts.isNonNullExpression(expression)) {
+        expression = expression.expression;
+      } else if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+        expression = expression.right;
+      } else return expression;
+    }
+  }
+  function expressionSymbol(expression: ts.Expression): ts.Symbol | undefined {
+    const node = unwrap(expression);
+    if (ts.isElementAccessExpression(node)) {
+      const key = checker.getTypeAtLocation(node.argumentExpression);
+      if (key.isStringLiteral()) return checker.getPropertyOfType(checker.getTypeAtLocation(node.expression), key.value);
+    }
+    return checker.getSymbolAtLocation(node);
+  }
   function helper(symbol: ts.Symbol | undefined, seen = new Set<ts.Symbol>()): boolean {
     if (!symbol || seen.has(symbol)) return false;
     seen.add(symbol);
@@ -74,7 +92,7 @@ function scanAuthorities(sources: Map<string, string>) {
     if (symbol.flags & ts.SymbolFlags.Alias) return helper(checker.getAliasedSymbol(symbol), seen);
     return symbol.declarations?.some(declaration =>
       ts.isVariableDeclaration(declaration) && !!declaration.initializer &&
-      helper(checker.getSymbolAtLocation(declaration.initializer), seen),
+      helper(expressionSymbol(declaration.initializer), seen),
     ) ?? false;
   }
   for (const file of program.getSourceFiles()) {
@@ -103,14 +121,20 @@ function scanAuthorities(sources: Map<string, string>) {
         if (node.moduleSpecifier && canonical(checker.getSymbolAtLocation(node.moduleSpecifier))) problems.push("re-export");
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        const moduleSymbol = node.arguments[0] && checker.getSymbolAtLocation(node.arguments[0]);
+        const specifier = node.arguments[0] && unwrap(node.arguments[0]);
+        // TS does not bind a wrapped import argument as a module specifier.
+        const resolved = specifier && ts.isStringLiteralLike(specifier)
+          ? ts.resolveModuleName(specifier.text, file.fileName, options, host).resolvedModule : undefined;
+        const importedFile = resolved && program.getSourceFile(resolved.resolvedFileName);
+        const moduleSymbol = specifier && (checker.getSymbolAtLocation(specifier) ||
+          (importedFile && checker.getSymbolAtLocation(importedFile)));
         if (moduleSymbol && (canonical(moduleSymbol) || checker.getExportsOfModule(moduleSymbol).some(symbol => helper(symbol)))) problems.push("dynamic helper import");
       }
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
         const type = ts.isElementAccessExpression(node) ? checker.getTypeAtLocation(key) : undefined;
         const name = ts.isPropertyAccessExpression(node) ? node.name.text : type?.isStringLiteral() ? type.value : undefined;
-        if ((name && helpers.has(name)) || helper(checker.getSymbolAtLocation(node))) problems.push("non-explicit helper access");
+        if ((name && helpers.has(name)) || helper(expressionSymbol(node))) problems.push("non-explicit helper access");
       }
       ts.forEachChild(node, visit);
     }
@@ -154,7 +178,7 @@ const guidanceRequirements = [
   /stored incoming event ID is kept on the server/i,
   /before the freshness-token update[^.]*reload the queue before accepting, rejecting, or skipping/i,
   /older review tokens are refused even when the collision details have not changed/i,
-  /v2[^.]*exact scalar values[^.]*null[^.]*empty strings[^.]*list order[^.]*duplicate list values/i,
+  /v2 prefix versions the review token on the wire; it does not change the existing JSON digest's preservation of exact scalar values[^.]*null[^.]*empty strings[^.]*list order[^.]*duplicate list values/i,
 ];
 function missingGuidance(text: string) {
   const normalized = text.replace(/\s+/g, " ");
@@ -198,8 +222,8 @@ const fixture: CrmCollisionSnapshot = {
   }
   for (const mutated of [
     selection(original, "id: true"), selection(original, "incomingEmail: undefined"),
-    original.replace("return snapshotSchema.parse(snapshot) satisfies", "return { ...snapshotSchema.parse(snapshot), id: 'extra' } satisfies"),
-    original.replace("return snapshotSchema.parse(snapshot) satisfies", "return { ...snapshotSchema.parse(snapshot), incomingEmail: undefined } satisfies"),
+    original.replace("...snapshot,", "...snapshot, id: 'extra',"),
+    original.replace("...snapshot,", "...snapshot, incomingEmail: undefined,"),
     original.replace("incomingEmail: z.string(),", "incomingEmail: z.string(), id: z.string(),"),
     original.replace("incomingEmail: z.string(),", ""),
     original.replace("incomingTags: exactList,", "incomingTags: z.string(),"),
@@ -248,4 +272,46 @@ it("declares each snapshot field once for validation selection fingerprint and p
   }
   visit(file);
   expect(declarations).toBe(1);
+});
+
+
+it("rejects wrapped helper initializers and their two-file consumers", () => {
+  for (const expression of ["token as typeof token", "token satisfies Function", "token!", "(token)", "(0, token)", "((token as typeof token)!)"]) {
+    const wrapper = 'import { crmCollisionSnapshotFingerprint as token } from "@/lib/crm/collision-snapshot"; export const published = ' + expression + ';';
+    const name = "src/lib/crm/nested/wrapper.ts";
+    expect(authorityProblems(name, wrapper), expression).not.toEqual([]);
+    expect(authorityProblems("src/lib/crm/nested/consumer.ts", 'import { published } from "./wrapper"; published(row);', { [name]: wrapper }), expression).not.toEqual([]);
+  }
+});
+it("resolves renamed namespace element access and wrapped dynamic import specifiers", () => {
+  const fixtures = {
+    "src/lib/crm/nested/bridge.ts": 'export { crmCollisionSnapshotFingerprint as hidden } from "@/lib/crm/collision-snapshot";',
+  };
+  for (const source of [
+    'import * as bridge from "./bridge"; bridge["hidden"](row);',
+    'import * as bridge from "./bridge"; const key = "hidden"; bridge[key](row);',
+    'await import(("./bridge"));',
+  ]) expect(authorityProblems("src/lib/crm/nested/consumer.ts", source, fixtures), source).not.toEqual([]);
+});
+
+it("parses the snapshot schema once without codec round trips", () => {
+  function schemaCalls(source: string) {
+    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+    const calls: string[] = [];
+    function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const receiver = node.expression.expression.getText(file);
+        if (receiver === "snapshotSchema" || (receiver === "z" && ["encode", "decode", "codec"].includes(node.expression.name.text))) {
+          if (node.expression.name.text !== "keyof") calls.push(node.expression.getText(file));
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(file);
+    return calls;
+  }
+  const source = readFileSync(path, "utf8");
+  expect(schemaCalls(source)).toEqual(["snapshotSchema.safeParse"]);
+  expect(schemaCalls(source + "snapshotSchema.parse(snapshot);")).not.toEqual(["snapshotSchema.safeParse"]);
+  expect(schemaCalls(source + "z.encode(snapshotSchema, snapshot);")).not.toEqual(["snapshotSchema.safeParse"]);
 });

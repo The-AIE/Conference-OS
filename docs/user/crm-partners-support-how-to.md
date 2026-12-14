@@ -87,9 +87,15 @@ before deciding again. The review screen sends an opaque freshness fingerprint;
 the stored incoming event ID is kept on the server.
 If a collision review was loaded before the freshness-token update, reload the
 queue before accepting, rejecting, or skipping. Older review tokens are refused
-even when the collision details have not changed. The v2 fingerprint preserves
-exact scalar values, distinguishes null from empty strings, and preserves list
-order and duplicate list values.
+even when the collision details have not changed. The v2 prefix versions the
+review token on the wire; it does not change the existing JSON digest's
+preservation of exact scalar values, null versus empty strings, list order, and
+duplicate list values. Deployment intentionally invalidates in-flight reviews
+using old or unversioned tokens.
+
+Unusable stored snapshots are omitted from the queue with a fixed warning;
+other collisions remain reviewable. A decision on an unusable snapshot makes
+no changes. Reload the queue; if the warning persists, contact an organizer.
 
 Collision decisions are limited to the site organization shown in the queue.
 A missing collision and a collision belonging to another organization both

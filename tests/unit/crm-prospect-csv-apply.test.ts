@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   getSiteOrganizationId: vi.fn(async () => 'org-1'),
   eventFindUnique: vi.fn(),
   crmContactFindMany: vi.fn(),
+  collisionFindUnique: vi.fn(),
+  collisionUpdateMany: vi.fn(),
+  transaction: vi.fn(),
   ensureCrmContact: vi.fn(),
   ensureCrmContactLink: vi.fn(),
   recordCrmContactCollision: vi.fn(),
@@ -51,6 +54,8 @@ vi.mock('@/lib/db', () => ({
     event: {
       findUnique: (...args: unknown[]) => mocks.eventFindUnique(...args),
     },
+    crmContactCollision: { findUnique: mocks.collisionFindUnique, updateMany: mocks.collisionUpdateMany },
+    $transaction: mocks.transaction,
     crmContact: {
       findMany: (...args: unknown[]) => mocks.crmContactFindMany(...args),
     },
@@ -169,8 +174,14 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
   });
 
   it('refuses to call through when no snapshot fingerprint is supplied (#1598 review round 3)', async () => {
+    // Exercise the real service boundary; mocking it successful would bypass token validation.
+    const service = await vi.importActual<typeof import('@/lib/crm/contact-spine')>('@/lib/crm/contact-spine');
+    mocks.acceptCrmContactCollision.mockImplementationOnce(service.acceptCrmContactCollision);
     const result = await acceptCrmContactCollisionAction('example-conf', 'col-1');
     expect(result.success).toBe(false);
-    expect(mocks.acceptCrmContactCollision).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: false, error: 'Missing snapshot fingerprint — refresh and try again.' });
+    expect(mocks.collisionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.collisionUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });

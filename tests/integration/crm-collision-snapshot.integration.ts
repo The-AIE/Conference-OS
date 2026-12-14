@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 import * as actions from "@/app/(admin)/organizer/events/[slug]/crm/actions";
 import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
+import * as snapshotModule from "@/lib/crm/collision-snapshot";
 import { revalidatePath } from "next/cache";
 
 const state = vi.hoisted(() => ({ client: undefined as unknown, admin: vi.fn(), log: vi.fn() }));
@@ -25,6 +26,7 @@ const decisions = [
   { name: "skip", action: actions.skipCrmContactCollisionAction, status: "skipped" },
 ] as const;
 const legacyRefresh = { success: false, error: "This review token is old — reload the collision queue and try again." };
+const unusable = "Stored collision details are unusable. Reload the queue; if this persists, contact an organizer.";
 const stale = { success: false, error: "This collision's details changed since you loaded it — refresh and try again." };
 // Independent oracle: do not derive these fields or mutations from the production contract.
 const changes = [
@@ -168,6 +170,23 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
   it("reject binds the authorized site organization without exposing other collisions", () => organizationBoundary(decisions[1]));
   it("skip binds the authorized site organization without exposing other collisions", () => organizationBoundary(decisions[2]));
 
+  async function missingOrganization(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const before = await snapshot();
+    let collisionReads = 0;
+    state.client = db.$extends({ query: {
+      organization: { async findFirst() { return null; } },
+      crmContactCollision: { async findUnique({ args, query }) { collisionReads++; return query(args); } },
+    } });
+    expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Collision not found" });
+    expect(collisionReads).toBe(0);
+    expect(await snapshot()).toEqual(before);
+  }
+  it("accept refuses a missing authorized organization", () => missingOrganization(decisions[0]));
+  it("reject refuses a missing authorized organization", () => missingOrganization(decisions[1]));
+  it("skip refuses a missing authorized organization", () => missingOrganization(decisions[2]));
+
   async function organizationRace(decision: typeof decisions[number]) {
     const { db, event, collision } = await fixture();
     const row = await listed(event.slug, collision.id);
@@ -208,7 +227,11 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
         });
       },
     } } });
-    expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toMatchObject({ success: true });
+    const validate = vi.spyOn(snapshotModule, "validateCrmCollisionReviewToken");
+    try {
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toMatchObject({ success: true });
+      expect(validate).toHaveBeenCalledTimes(1);
+    } finally { validate.mockRestore(); }
     expect(reads).toBe(1);
     expect(await db.crmContactCollision.findUnique({ where: { id: row.id } }))
       .toMatchObject({ status: decision.status, resolvedByUserId: "test-organizer" });
@@ -377,29 +400,40 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
       it(`${decision.name} fails closed on malformed selected event ${String(bad)}`, async () => {
         const { db, event, collision } = await fixture();
         const row = await listed(event.slug, collision.id);
+        const valid = await fixture();
+        const validRow = await listed(event.slug, valid.collision.id);
         const before = await snapshot();
         state.client = db.$extends({ query: { crmContactCollision: {
-          async findUnique({ args, query }) { return { ...await query(args), incomingEventId: bad } as never; },
+          async findUnique({ args, query }) { const selected = await query(args); return selected?.id === row.id ? { ...selected, incomingEventId: bad } as never : selected; },
         } } });
         vi.mocked(enrichCrmContactSafe).mockClear();
         vi.mocked(revalidatePath).mockClear();
-        expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual(stale);
+        expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: unusable });
         expect(await snapshot()).toEqual(before);
         expect(state.log.mock.calls).toEqual([["Invalid collision snapshot", {
           collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID",
         }]]);
         expect(enrichCrmContactSafe).not.toHaveBeenCalled();
         expect(revalidatePath).not.toHaveBeenCalled();
+        expect(await decision.action(event.slug, validRow.id, validRow.snapshotFingerprint)).toMatchObject({ success: true });
       });
     }
   }
 
   it("listing rejects malformed selected data without exposing identifiers or provider details", async () => {
-    const { db, event } = await fixture();
+    const { db, event, collision } = await fixture();
+    const valid = await fixture();
+    const before = await snapshot();
     state.client = db.$extends({ query: { crmContactCollision: {
-      async findMany({ args, query }) { return (await query(args)).map(row => ({ ...row, incomingEventId: undefined })) as never; },
+      async findMany({ args, query }) { return (await query(args)).map(row => row.id === collision.id ? { ...row, incomingEventId: undefined } : row) as never; },
     } } });
-    expect(await actions.listCrmContactCollisionsAction(event.slug)).toEqual({ success: false, error: "Invalid collision snapshot — refresh and try again." });
+    const result = await actions.listCrmContactCollisionsAction(event.slug);
+    expect(result).toMatchObject({ success: true, warning: unusable });
+    if (!result.success) throw new Error("Listing failed");
+    expect(result.rows.some(row => row.id === collision.id)).toBe(false);
+    expect(result.rows.some(row => row.id === valid.collision.id)).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(collision.incomingEmail);
+    expect(await snapshot()).toEqual(before);
     expect(JSON.stringify(state.log.mock.calls)).not.toContain(event.id);
   });
 

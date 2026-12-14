@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotFingerprint, CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
 
+import { crmCollisionReviewRow } from "@/lib/crm/collision-review-row";
+
 const snapshot = {
   incomingEmail: "person@example.test", incomingFirstName: "First", incomingLastName: "Last",
   incomingCompanyName: null, incomingJobTitle: null, incomingPhone: null, incomingEventId: "event",
@@ -36,6 +38,7 @@ it("rejects every omitted or malformed snapshot field with a fixed privacy-safe 
 });
 
 it("pins the full listing and atomic projection independently of the production field declaration", () => {
+  expect(() => crmCollisionSnapshotFingerprint(snapshot)).not.toThrow();
   expect(CRM_COLLISION_SNAPSHOT_SELECT).toEqual({
     incomingEmail: true, incomingFirstName: true, incomingLastName: true,
     incomingCompanyName: true, incomingJobTitle: true, incomingPhone: true, incomingEventId: true,
@@ -98,7 +101,7 @@ it("emits exactly one bounded production log for malformed data and keeps the cl
       warn.mockClear();
       const row = { ...snapshot, id: "collision-fixture", [field]: { private: "provider-private-payload" } };
       expect(checkCrmCollisionSnapshotFreshness(row, token)).toEqual({
-        ok: false, error: "This collision's details changed since you loaded it — refresh and try again.",
+        ok: false, error: "Stored collision details are unusable. Reload the queue; if this persists, contact an organizer.",
       });
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]).toHaveLength(1);
@@ -180,4 +183,13 @@ it("classifies review token syntax with canonical unpadded versions", () => {
     [`v3:${digest}`, "This review token version is unsupported — reload the collision queue and try again."],
   ]) expect(validateCrmCollisionReviewToken(input)).toEqual({ ok: false, error });
   expect(validateCrmCollisionReviewToken(`v2:${digest}`)).toEqual({ ok: true, fingerprint: `v2:${digest}` });
+});
+
+it("isolates an unusable review row without discarding valid rows or exposing subjects", () => {
+  const valid = { ...snapshot, id: "valid", status: "open", createdAt: new Date(0) };
+  const invalid = { ...valid, id: "invalid", incomingEventId: undefined };
+  // Stored legacy rows may violate the generated Prisma type.
+  expect(crmCollisionReviewRow(invalid as never)).toBeNull();
+  expect(crmCollisionReviewRow(valid)).toMatchObject({ id: "valid", snapshotFingerprint: crmCollisionSnapshotFingerprint(snapshot) });
+  expect(crmCollisionReviewRow(valid)).not.toHaveProperty("incomingEventId");
 });

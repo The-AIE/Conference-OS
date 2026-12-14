@@ -5,7 +5,7 @@
  */
 
 import { crmCollisionReviewRow, type CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
-import { CRM_COLLISION_SNAPSHOT_SELECT, validateCrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
+import { CRM_COLLISION_SNAPSHOT_SELECT, CRM_COLLISION_UNUSABLE } from "@/lib/crm/collision-snapshot";
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
@@ -807,6 +807,13 @@ export async function applyProspectCsvAction(
   }
 }
 
+/** Resolve the authorized organization once per action and keep it non-null downstream. */
+async function collisionDecisionContext() {
+  const organizationId = await getSiteOrganizationId();
+  if (!organizationId) throw new Error("Collision not found");
+  return { organizationId };
+}
+
 /**
  * Accept a stored collision by recording its accepted status before updating the contact and
  * creating the link in one transaction; all three changes commit or roll back together. This
@@ -824,12 +831,9 @@ export async function acceptCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
-    if (!token.ok) return { success: false, error: token.error };
     const result = await acceptCrmContactCollision({
-      collisionId, organizationId: await getSiteOrganizationId(),
-      resolvedByUserId: userId,
-      expectedSnapshotFingerprint: token.fingerprint,
+      ...await collisionDecisionContext(),
+      collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -866,12 +870,9 @@ export async function rejectCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
-    if (!token.ok) return { success: false, error: token.error };
     const result = await rejectCrmContactCollision({
-      collisionId, organizationId: await getSiteOrganizationId(),
-      resolvedByUserId: userId,
-      expectedSnapshotFingerprint: token.fingerprint,
+      ...await collisionDecisionContext(),
+      collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -901,12 +902,9 @@ export async function skipCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
-    if (!token.ok) return { success: false, error: token.error };
     const result = await skipCrmContactCollision({
-      collisionId, organizationId: await getSiteOrganizationId(),
-      resolvedByUserId: userId,
-      expectedSnapshotFingerprint: token.fingerprint,
+      ...await collisionDecisionContext(),
+      collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -932,7 +930,7 @@ const CRM_COLLISION_QUEUE_CEILING = 5_000;
 export async function listCrmContactCollisionsAction(
   slug: string,
 ): Promise<
-  | { success: true; rows: CrmCollisionReviewRow[]; truncated: boolean }
+  | { success: true; rows: CrmCollisionReviewRow[]; truncated: boolean; warning?: string }
   | { success: false; error: string }
 > {
   try {
@@ -966,10 +964,12 @@ export async function listCrmContactCollisionsAction(
           `page are not shown.`,
       );
     }
+    const reviewed = rows.map(crmCollisionReviewRow);
     return {
       success: true,
       truncated,
-      rows: rows.map(crmCollisionReviewRow),
+      ...(reviewed.includes(null) ? { warning: CRM_COLLISION_UNUSABLE } : {}),
+      rows: reviewed.filter(row => row !== null),
     };
   } catch (error) {
     log.error('listCrmContactCollisionsAction failed:', error);

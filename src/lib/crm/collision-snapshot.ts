@@ -10,11 +10,8 @@ import { createLogger } from "@/lib/logger";
 
 const log = createLogger("crm-collision-snapshot");
 
-// Each field declares its exact storage-to-predicate codec once. Scalars are identity
-// codecs; ordered lists become Prisma equals predicates without normalization.
-const exactList = z.codec(z.array(z.string()), z.object({ equals: z.array(z.string()) }), {
-  decode: equals => ({ equals }), encode: predicate => predicate.equals,
-});
+// One field authority: parsing preserves schema order and exact stored values.
+const exactList = z.array(z.string());
 type SnapshotField = z.ZodString | z.ZodNullable<z.ZodString> | typeof exactList;
 
 const snapshotSchema = z.object({
@@ -32,7 +29,7 @@ const snapshotSchema = z.object({
   source: z.string(),
   sourceLabel: z.string().nullable(),
 } satisfies Record<string, SnapshotField>);
-export type CrmCollisionSnapshot = z.input<typeof snapshotSchema>;
+export type CrmCollisionSnapshot = z.infer<typeof snapshotSchema>;
 
 // The enum record validates all generated keys and values at runtime, and its inferred
 // exhaustive type is checked against Prisma. No assertion can conceal a missing field.
@@ -43,23 +40,26 @@ export const CRM_COLLISION_SNAPSHOT_SELECT = z.record(snapshotSchema.keyof(), z.
 function parseSnapshot(input: unknown): CrmCollisionSnapshot {
   const parsed = snapshotSchema.safeParse(input);
   if (!parsed.success) throw new Error("Invalid collision snapshot — refresh and try again.");
-  return z.encode(snapshotSchema, parsed.data);
+  return parsed.data;
 }
 
+// v2 versions the wire token, not the JSON preimage. Deployment intentionally
+// invalidates unversioned/v1 in-flight reviews, including unchanged exact-JSON digests.
 const SNAPSHOT_VERSION = "v2";
+export const CRM_COLLISION_UNUSABLE = "Stored collision details are unusable. Reload the queue; if this persists, contact an organizer.";
 const reviewTokenSchema = z.string().brand<"CrmCollisionReviewToken">();
 
 export type CrmCollisionReviewToken = z.infer<typeof reviewTokenSchema>;
 
-/** Canonical validation at every public decision boundary, before collision access. */
+/** Canonical validation at the production service boundary, before collision access. */
 export function validateCrmCollisionReviewToken(input: unknown):
-  | { ok: true; fingerprint: z.infer<typeof reviewTokenSchema> }
+  | { ok: true; fingerprint: CrmCollisionReviewToken }
   | { ok: false; error: string } {
   if (input == null || (typeof input === "string" && !input.trim())) {
     return { ok: false, error: "Missing snapshot fingerprint — refresh and try again." };
   }
   const match = typeof input === "string" ? /^(?:v([1-9][0-9]*):)?[a-f0-9]{64}$/.exec(input) : null;
-  if (!match || match[0] !== input) return { ok: false, error: "Invalid snapshot fingerprint — refresh and try again." };
+  if (!match) return { ok: false, error: "Invalid snapshot fingerprint — refresh and try again." };
   // Unversioned tokens and v1 belong to the old review protocol. No compatibility path.
   const version = match[1] ? `v${match[1]}` : undefined;
   if (!version || version === "v1") {
@@ -81,7 +81,12 @@ export function crmCollisionSnapshotFingerprint(input: unknown): CrmCollisionRev
 }
 
 export function crmCollisionSnapshotWhere(snapshot: CrmCollisionSnapshot) {
-  return snapshotSchema.parse(snapshot) satisfies z.output<typeof snapshotSchema> satisfies Prisma.CrmContactCollisionWhereInput;
+  return {
+    ...snapshot,
+    incomingTags: { equals: snapshot.incomingTags },
+    incomingRoleHints: { equals: snapshot.incomingRoleHints },
+  } satisfies { [Field in keyof CrmCollisionSnapshot]: CrmCollisionSnapshot[Field] extends string[]
+    ? { equals: string[] } : CrmCollisionSnapshot[Field] } satisfies Prisma.CrmContactCollisionWhereInput;
 }
 
 /** Validate once; carry the same typed snapshot into the atomic compare-and-claim. */
@@ -96,7 +101,7 @@ export function checkCrmCollisionSnapshotFreshness(
   } catch {
     // No exception, validation detail, snapshot, or token may enter this bounded signal.
     log.warn("Invalid collision snapshot", { collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
-    return stale;
+    return { ok: false, error: CRM_COLLISION_UNUSABLE };
   }
   if (snapshotToken(snapshot) !== expectedSnapshotFingerprint) return stale;
   return { ok: true, snapshot };
