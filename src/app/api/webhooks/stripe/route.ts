@@ -580,21 +580,21 @@ export async function POST(request: NextRequest) {
     if (['invoice.paid', 'invoice.voided', 'invoice.marked_uncollectible'].includes(event.type)) {
       const delivered = parseValue(deliveredInvoiceSchema, event.data.object);
       if (delivered instanceof Response) return delivered;
-      await handleTicketInvoiceEvent({ type: event.type, data: { object: delivered } });
+      await handleTicketInvoiceEvent({ id: event.id, type: event.type, data: { object: delivered } });
       return NextResponse.json({ received: true });
     }
 
     if (isPaymentLifecycleEventType(event.type)) {
       try {
         const lifecycle = await handlePaymentLifecycleEvent({ event });
-        if (lifecycle.transitions.length > 0) {
+        if (!lifecycle.replayed && lifecycle.transitions.length > 0) {
           invalidatePublicTicketRemainingCounts();
         }
-      } catch (error) {
-        log.error('Failed to apply Stripe payment lifecycle event', error, {
-          code: 'ERR_API_004',
+      } catch {
+        log.error('Failed to apply Stripe payment lifecycle event', undefined, {
+          code: 'ERR_API_004', classification: 'application_failed',
           eventType: event.type,
-          eventId: event.id,
+          eventId: /^evt_[a-zA-Z0-9_]{1,200}$/.test(event.id) ? event.id : undefined,
         });
         return errorResponse('ERR_API_004', {
           message: 'Failed to apply payment lifecycle event',

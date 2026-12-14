@@ -78,6 +78,15 @@ test("checked-in baseline is sorted, minimal, path-safe, and exact", () => {
   assert.ok(entries.length > 0, "baseline must exercise the grandfathered path");
 });
 
+test("#665 rejects the stale payment lifecycle baseline after removing aggregate refund authority", () => {
+  const file = "src/lib/registration-payment-state.ts";
+  const current = entries.find(entry => entry.path === file);
+  assert.equal(current.lines, 976);
+  const stale = entries.map(entry => entry.path === file ? { ...entry, lines: 1034 } : entry);
+  const audit = auditSourceLineBaseline({ root: repoRoot, entries: stale, inventory: auditCurrentBaseline().inventory });
+  assert.ok(audit.problems.some(problem => problem.includes(file) && problem.includes("1034")), audit.problems.join("\n"));
+});
+
 test("checked-in baseline never adds a path or raises a count from origin/main", () => {
   const priorEntries = loadOriginMainBaseline({
     root: repoRoot,

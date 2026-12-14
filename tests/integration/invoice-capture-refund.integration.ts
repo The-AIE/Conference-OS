@@ -1,0 +1,333 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import type * as LoggerModule from "@/lib/logger";
+import type * as RetryModule from "@/lib/prisma-retry";
+import { NextRequest } from "next/server";
+import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
+
+const seam = vi.hoisted(() => ({
+  db: undefined as PrismaClient | undefined,
+  transaction: undefined as AsyncLocalStorage<boolean> | undefined,
+  invoice: vi.fn(), intent: vi.fn(), charge: vi.fn(), refund: vi.fn(), list: vi.fn(),
+  create: vi.fn(), invoicePayments: vi.fn(), log: vi.fn(), invalidate: vi.fn(), transactions: 0, failAudit: false,
+}));
+seam.transaction = new AsyncLocalStorage<boolean>();
+vi.mock("@/lib/db", () => ({ get prisma() {
+  if (seam.transaction!.getStore()) throw new Error("Root database client in transaction");
+  return seam.db;
+} }));
+vi.mock("@/lib/logger", async original => ({
+  ...await original<typeof LoggerModule>(),
+  createLogger: () => ({ debug: seam.log, info: seam.log, warn: seam.log, error: seam.log }),
+}));
+vi.mock("@/lib/stripe", () => ({ stripe: {
+  invoices: { retrieve: seam.invoice }, paymentIntents: { retrieve: seam.intent },
+  charges: { retrieve: seam.charge }, refunds: { retrieve: seam.refund, list: seam.list, create: seam.create },
+  invoicePayments: { list: seam.invoicePayments },
+  webhooks: { constructEvent: (body: string) => JSON.parse(body) },
+} }));
+vi.mock("@/lib/public-ticket-remaining-cache", () => ({ invalidatePublicTicketRemainingCounts: seam.invalidate }));
+vi.mock("@/lib/integrations/slack-notifications", () => ({ notifySlackRegistrationConfirmed: vi.fn() }));
+vi.mock("@/lib/integrations/discord-notifications", () => ({ notifyDiscordRegistrationConfirmed: vi.fn() }));
+vi.mock("@/lib/prisma-retry", async original => {
+  const actual = await original<typeof RetryModule>();
+  return { ...actual, withSerializableRetry: <T>(work: (tx: Prisma.TransactionClient) => Promise<T>, options?: Parameters<typeof actual.withSerializableRetry>[1]) =>
+    actual.withSerializableRetry(tx => seam.transaction!.run(true, () => work(tx)), options) };
+});
+import { POST } from "@/app/api/webhooks/stripe/route";
+
+describeWithPostgres("invoice capture exact refund authority (#665)", getDb => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    seam.transactions = 0;
+    seam.failAudit = false;
+    seam.db = new Proxy(getDb().client, { get(target, key, receiver) {
+      if (key !== "$transaction") return Reflect.get(target, key, receiver);
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => target.$transaction(async tx => {
+        seam.transactions++;
+        const counts = () => [seam.invoice, seam.intent, seam.charge, seam.refund, seam.list, seam.create].map(fn => fn.mock.calls.length);
+        const before = counts();
+        const guarded = new Proxy(tx, { get(client, property, context) {
+          if (property !== "auditLog" || !seam.failAudit) return Reflect.get(client, property, context);
+          return new Proxy(client.auditLog, { get(audit, method, auditContext) {
+            if (method !== "create") return Reflect.get(audit, method, auditContext);
+            return (args: Prisma.AuditLogCreateArgs) => {
+              if (args.data.action === "registration.external_refund") throw new Error("TransactionErrorSentinel");
+              return audit.create(args);
+            };
+          } });
+        } });
+        const result = await seam.transaction!.run(true, () => work(guarded));
+        expect(counts()).toEqual(before);
+        return result;
+      }, options);
+    } });
+    vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true");
+    vi.stubEnv("STRIPE_SECRET_KEY", "synthetic");
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "synthetic");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const provider = <T>(value: T) => {
+    expect(seam.transaction!.getStore()).not.toBe(true);
+    return structuredClone(value);
+  };
+  async function fixture(group = false) {
+    const db = getDb().client, now = new Date(), suffix = randomUUID().replaceAll("-", "");
+    const paymentId = `pi_${suffix}`, chargeId = `ch_${suffix}`, refundId = `re_${suffix}`, invoiceId = `in_${suffix}`;
+    const event = await db.event.create({ data: { name: "Capture", slug: suffix, startDate: now, endDate: now,
+      ticketTypes: { create: { name: "General", price: 1000, quantity: 10 } } }, include: { ticketTypes: true } });
+    const order = await db.ticketOrder.create({ data: {
+      requestKey: suffix, eventId: event.id, stripeInvoiceId: invoiceId,
+      purchaserFirstName: "PrivateSentinel", purchaserLastName: "Buyer", purchaserEmail: "private-sentinel@example.com",
+      billingCompany: "PrivateSentinel", billingContactName: "Buyer", billingEmail: "private-sentinel@example.com", billingAddress: "PrivateSentinel",
+      amountCents: 2000, dueAt: now,
+      invoice: { create: { number: suffix, amountCents: 2000, dueAt: now } },
+      registrations: { create: [0, 1].map(() => ({ eventId: event.id, ticketTypeId: event.ticketTypes[0].id,
+        firstName: "PrivateSentinel", lastName: "Seat", email: "private-sentinel@example.com", status: "PENDING" as const,
+        inventoryExpiresAt: new Date(now.getTime() + 3600_000) })) },
+    }, include: { invoice: true, registrations: true } });
+    if (group) {
+      const g = await db.groupOrder.create({ data: { requestKey: suffix, eventId: event.id, ticketOrderId: order.id,
+        ticketTypeId: event.ticketTypes[0].id, purchaserFirstName: "Test", purchaserLastName: "Buyer", purchaserEmail: "test@example.com",
+        quantity: 2, unitPriceCents: 1000, amountCents: 2000, paymentMethod: "INVOICE", claimExpiresAt: new Date(now.getTime() + 3600_000) } });
+      for (const seat of order.registrations) await db.groupSeat.create({ data: { groupOrderId: g.id, registrationId: seat.id } });
+    }
+    const invoice = { id: invoiceId, status: "paid", amount_paid: 2000, amount_due: 2000, currency: "usd",
+      metadata: { ticketInvoiceId: order.invoice!.id, ticketOrderId: order.id, eventId: event.id },
+      status_transitions: { paid_at: Math.floor(now.getTime() / 1000) },
+      payments: { has_more: false, data: [{ status: "paid", amount_paid: 2000, currency: "usd",
+        payment: { type: "payment_intent", payment_intent: paymentId } }] } };
+    const intent = { id: paymentId, status: "succeeded", amount: 2000, amount_received: 2000, currency: "usd", latest_charge: chargeId };
+    const charge = { id: chargeId, amount: 2000, amount_refunded: 2000, refunded: true, currency: "usd", payment_intent: paymentId, disputed: false };
+    const refund = { id: refundId, amount: 2000, currency: "usd", payment_intent: paymentId, charge: chargeId, status: "pending", metadata: {} };
+    seam.invoice.mockImplementation(() => provider(invoice)); seam.intent.mockImplementation(() => provider(intent));
+    seam.charge.mockImplementation(() => provider(charge)); seam.refund.mockImplementation(() => provider(refund));
+    seam.list.mockImplementation(() => provider({ data: [refund], has_more: false }));
+    let delivery = 0;
+    const deliver = (type = "refund.updated", object: unknown = refund, id = `evt_${suffix}${delivery++}`) => POST(new NextRequest("http://localhost/api/webhooks/stripe", {
+      method: "POST", headers: { "stripe-signature": "synthetic" }, body: JSON.stringify({ id, type, data: { object } }),
+    }));
+    const settle = () => deliver("invoice.paid", invoice);
+    const seats = () => db.registration.findMany({ where: { ticketOrderId: order.id }, orderBy: { id: "asc" } });
+    const review = () => db.auditLog.findUnique({ where: { id: `invoice-capture-review:${paymentId}` } });
+    const transitions = () => db.auditLog.findMany({ where: { entityId: { in: order.registrations.map(r => r.id) }, action: { in: ["registration.external_refund", "registration.refund_failed"] } } });
+    return { db, order, paymentId, invoice, intent, charge, refund, settle, deliver, seats, review, transitions };
+  }
+
+  it.each([false, true])("only exact success cancels and exact failed/canceled restores with replay, group=%s", async group => {
+    const f = await fixture(group);
+    expect((await f.settle()).status).toBe(200);
+    const live = group ? "GROUP_RESERVED" : "CONFIRMED";
+    for (const terminal of ["failed", "canceled"]) {
+      f.refund.id += "x"; f.refund.status = "pending";
+      seam.invalidate.mockClear();
+      expect((await f.deliver("charge.refunded", f.charge)).status).toBe(200);
+      expect((await f.seats()).map(r => r.status)).toEqual([live, live]);
+      expect(seam.invalidate).not.toHaveBeenCalled();
+      f.refund.status = "succeeded";
+      for (let replay = 0; replay < 3; replay++) expect((await f.deliver()).status).toBe(200);
+      expect((await f.seats()).map(r => r.status)).toEqual(["CANCELLED", "CANCELLED"]);
+      expect(seam.invalidate).toHaveBeenCalledTimes(1);
+      f.refund.status = terminal;
+      for (let replay = 0; replay < 3; replay++) expect((await f.deliver()).status).toBe(200);
+      expect((await f.seats()).map(r => r.status)).toEqual([live, live]);
+      expect(seam.invalidate).toHaveBeenCalledTimes(2);
+      if (group) {
+        expect(await f.db.groupSeat.count({ where: { registrationId: { in: f.order.registrations.map(r => r.id) }, revokedAt: { not: null } } })).toBe(0);
+        expect((await f.db.groupOrder.findUniqueOrThrow({ where: { ticketOrderId: f.order.id } })).status).toBe("ACTIVE");
+      }
+    }
+    expect(await f.transitions()).toHaveLength(8);
+    expect(seam.transactions).toBeGreaterThan(0);
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "null", "pending", "unknown", "ambiguous"])("charge totals cannot authorize success with %s exact evidence", async outcome => {
+    const f = await fixture(); await f.settle(); seam.invalidate.mockClear();
+    if (outcome === "missing") seam.list.mockImplementation(() => provider({ data: [], has_more: false }));
+    if (outcome === "null") {
+      f.refund.status = "succeeded";
+      seam.refund.mockImplementation(() => provider(null));
+    }
+    if (outcome === "unknown") f.refund.status = "unknown";
+    if (outcome === "ambiguous") seam.list.mockImplementation(() => provider({ data: [f.refund, { ...f.refund, id: "re_other" }], has_more: false }));
+    expect((await f.deliver("charge.refunded", f.charge)).status).toBe(200);
+    expect((await f.seats()).map(r => r.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+    expect(await f.transitions()).toHaveLength(0);
+    expect(seam.invalidate).not.toHaveBeenCalled();
+    expect(seam.list).toHaveBeenCalledTimes(1);
+    expect(seam.list).toHaveBeenCalledWith({ charge: f.charge.id, limit: 2 });
+    expect(seam.refund.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it.each(["pending", "succeeded"])("uses exact %s status despite contradictory list status and charge totals", async status => {
+    const f = await fixture(); await f.settle(); seam.invalidate.mockClear();
+    f.refund.status = status;
+    f.charge.amount_refunded = status === "succeeded" ? 0 : 2000;
+    f.charge.refunded = status !== "succeeded";
+    seam.list.mockImplementation(() => provider({ data: [{ ...f.refund, status: status === "succeeded" ? "pending" : "succeeded" }], has_more: false }));
+    expect((await f.deliver("charge.refunded", f.charge)).status).toBe(200);
+    expect((await f.seats()).map(row => row.status)).toEqual(status === "succeeded" ? ["CANCELLED", "CANCELLED"] : ["CONFIRMED", "CONFIRMED"]);
+    expect(seam.refund).toHaveBeenCalledExactlyOnceWith(f.refund.id);
+    expect(seam.invalidate).toHaveBeenCalledTimes(status === "succeeded" ? 1 : 0);
+  });
+
+  it("does not create a half-owned capture on flag-on legacy redelivery", async () => {
+    const f = await fixture(); vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "false"); await f.settle();
+    vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true"); await f.settle();
+    expect(await f.db.auditLog.findUnique({ where: { id: `stripe-invoice-capture:${f.paymentId}` } })).toBeNull();
+    f.refund.status = "succeeded";
+    expect((await f.deliver()).status).toBe(200);
+    expect((await f.seats()).map(r => r.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect(await f.review()).toBeNull();
+  });
+
+  it("returns safely for unrelated payment intents without invoice or refund provider calls", async () => {
+    const f = await fixture();
+    const unrelated = { ...f.refund, payment_intent: "pi_unrelated" };
+    expect((await f.deliver("refund.updated", unrelated)).status).toBe(200);
+    expect(seam.invoice).not.toHaveBeenCalled(); expect(seam.invoicePayments).not.toHaveBeenCalled();
+    expect(seam.refund).not.toHaveBeenCalled(); expect(seam.list).not.toHaveBeenCalled(); expect(seam.charge).not.toHaveBeenCalled();
+  });
+
+  it("refreshes review reasons and resolves them without refunding drift", async () => {
+    const f = await fixture(); await f.settle();
+    f.refund.currency = "eur"; await f.deliver();
+    expect((await f.review())?.diff).toMatchObject({ disposition: "manual_review", reason: "provider_mismatch" });
+    f.refund.currency = "usd"; f.refund.amount = 1000; await f.deliver();
+    expect((await f.review())?.diff).toMatchObject({ disposition: "manual_review", reason: "refund_requires_allocation" });
+    f.refund.amount = 2000; f.refund.status = "succeeded"; await f.deliver();
+    expect((await f.review())?.diff).toMatchObject({ disposition: "resolved" });
+    expect((await f.seats()).every(r => r.status === "CANCELLED")).toBe(true);
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges unknown provider outcome without retry and keeps diagnostic sentinels private", async () => {
+    const f = await fixture(); await f.settle();
+    seam.refund.mockRejectedValue(new Error("ProviderErrorSentinel private-sentinel@example.com"));
+    const eventId = "evt_privacy";
+    expect((await f.deliver("refund.updated", f.refund, eventId)).status).toBe(200);
+    expect((await f.deliver("refund.updated", f.refund, eventId)).status).toBe(200);
+    expect(seam.refund).toHaveBeenCalledTimes(1);
+    expect((await f.seats()).every(r => r.status === "CONFIRMED")).toBe(true);
+    const logs = JSON.stringify(seam.log.mock.calls);
+    for (const sentinel of ["PrivateSentinel", "ProviderErrorSentinel", "private-sentinel@example.com"]) expect(logs).not.toContain(sentinel);
+    expect(logs).toContain("PAY_INVOICE_CAPTURE"); expect(logs).toContain(eventId); expect(logs).toContain(f.paymentId); expect(logs).toContain(f.refund.id);
+    expect(logs).toContain("provider_unavailable");
+  });
+
+  it.each(["amount", "currency"])("holds %s capture drift until clean invoice replay applies the exact refund and invalidates once", async field => {
+    const f = await fixture(); await f.settle();
+    if (field === "amount") f.invoice.amount_paid = 1999; else f.invoice.currency = "eur";
+    await f.settle();
+    f.refund.status = "succeeded";
+    await f.deliver();
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+    expect((await f.review())?.diff).toMatchObject({ disposition: "manual_review", reason: "capture_drift" });
+    f.invoice.amount_paid = 2000; f.invoice.currency = "usd";
+    seam.invalidate.mockClear();
+    for (let replay = 0; replay < 3; replay++) await f.settle();
+    expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+    expect((await f.review())?.diff).toMatchObject({ disposition: "resolved" });
+    expect(seam.invalidate).toHaveBeenCalledTimes(1);
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it("does not lose the capture drift block when a later refund review reason changes", async () => {
+    const f = await fixture(); await f.settle();
+    f.invoice.currency = "eur"; await f.settle();
+    f.refund.amount = 1000; await f.deliver();
+    f.refund.amount = 2000; f.refund.status = "succeeded"; await f.deliver();
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+    expect((await f.review())?.diff).toMatchObject({ disposition: "manual_review" });
+    expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["CHECKED_IN", "DISPUTED", "CANCELLED"] as const)("preserves protected %s seats and restores only its own cancellation", async status => {
+    const f = await fixture(); await f.settle();
+    await f.db.registration.update({ where: { id: f.order.registrations[0].id }, data: { status } });
+    f.refund.status = "succeeded"; await f.deliver();
+    expect((await f.db.registration.findUniqueOrThrow({ where: { id: f.order.registrations[0].id } })).status).toBe(status);
+    f.refund.status = "failed"; await f.deliver();
+    expect((await f.db.registration.findUniqueOrThrow({ where: { id: f.order.registrations[0].id } })).status).toBe(status);
+    expect((await f.db.registration.findUniqueOrThrow({ where: { id: f.order.registrations[1].id } })).status).toBe("CONFIRMED");
+    expect(await f.transitions()).toHaveLength(2);
+  });
+
+  it("resolves tracked refunds through the existing organizer activity without cancelling live seats", async () => {
+    const f = await fixture(); await f.settle();
+    await f.db.pendingRefund.create({ data: { stripeRefundId: f.refund.id, paymentIntentId: f.paymentId,
+      subjectKind: "REGISTRATION", subjectId: f.order.registrations[0].id, eventId: f.order.eventId } });
+    f.refund.status = "succeeded";
+    for (let replay = 0; replay < 2; replay++) await f.deliver();
+    expect((await f.db.pendingRefund.findUniqueOrThrow({ where: { stripeRefundId: f.refund.id } })).status).toBe("SUCCEEDED");
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+    const activities = await f.db.domainEvent.findMany({ where: { eventId: f.order.eventId } });
+    expect(activities).toHaveLength(1);
+    expect(activities[0].payload).toMatchObject({ refundStatus: "succeeded" });
+    expect(await f.transitions()).toHaveLength(0);
+  });
+
+  it("does not invalidate again on identical-event replay", async () => {
+    const f = await fixture(); await f.settle(); seam.invalidate.mockClear();
+    f.refund.status = "succeeded";
+    for (let replay = 0; replay < 3; replay++) expect((await f.deliver("refund.updated", f.refund, "evt_identical")).status).toBe(200);
+    expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+    expect(await f.transitions()).toHaveLength(2);
+    expect(seam.invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rolls back all seats and state on audit failure and logs classification without error serialization", async () => {
+    const f = await fixture(true); await f.settle(); seam.invalidate.mockClear();
+    f.refund.status = "succeeded"; seam.failAudit = true;
+    expect((await f.deliver()).status).toBe(500);
+    expect((await f.seats()).every(row => row.status === "GROUP_RESERVED")).toBe(true);
+    expect(await f.transitions()).toHaveLength(0);
+    expect(await f.db.auditLog.findUnique({ where: { id: `invoice-capture-refund:${f.refund.id}` } })).toBeNull();
+    expect(seam.invalidate).not.toHaveBeenCalled();
+    expect(JSON.stringify(seam.log.mock.calls)).not.toContain("TransactionErrorSentinel");
+    expect(JSON.stringify(seam.log.mock.calls)).toContain("application_failed");
+    seam.failAudit = false;
+    expect((await f.deliver()).status).toBe(200);
+    expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+  });
+
+  it.each(["owner", "order", "payment", "charge"])("fails closed on mismatched %s ownership", async kind => {
+    const f = await fixture(); await f.settle();
+    if (kind === "owner") await f.db.auditLog.update({ where: { id: `stripe-invoice-capture:${f.paymentId}` }, data: { entityId: "pi_other" } });
+    if (kind === "order") await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { amountCents: 1999 } });
+    if (kind === "payment") seam.refund.mockImplementation(() => provider({ ...f.refund, payment_intent: "pi_other" }));
+    if (kind === "charge") f.refund.charge = "ch_other";
+    f.refund.status = "succeeded"; await f.deliver();
+    expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
+    expect((await f.review())?.diff).toMatchObject({ disposition: "manual_review" });
+    expect(await f.transitions()).toHaveLength(0);
+  });
+
+  it("handles expanded Stripe IDs and concurrent redelivery without duplicate transitions", async () => {
+    const f = await fixture();
+    Reflect.set(f.invoice.payments.data[0].payment, "payment_intent", { id: f.paymentId });
+    Reflect.set(f.intent, "latest_charge", { id: f.charge.id });
+    await f.settle();
+    Reflect.set(f.refund, "payment_intent", { id: f.paymentId }); Reflect.set(f.refund, "charge", { id: f.charge.id });
+    f.refund.status = "succeeded"; seam.invalidate.mockClear();
+    let release!: () => void, reads = 0;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    seam.refund.mockImplementation(async () => {
+      const exact = provider(f.refund);
+      if (++reads === 2) release();
+      await gate;
+      return exact;
+    });
+    const responses = await Promise.all([f.deliver(), f.deliver()]);
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    expect((await f.seats()).every(row => row.status === "CANCELLED")).toBe(true);
+    expect(await f.transitions()).toHaveLength(2); expect(seam.invalidate).toHaveBeenCalledTimes(1);
+  });
+}, { runChild: createSetsidPostgresRunner() });

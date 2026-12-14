@@ -1,0 +1,16 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
+
+afterEach(() => vi.unstubAllEnvs());
+it.each([undefined, "", "false", "1", "TRUE", "true"])("requires exact opt-in for capture ownership: %s", value => {
+  vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", value);
+  expect(invoiceDueDateHoldsEnabled()).toBe(value === "true");
+});
+it("pins the complete organizer capture/refund contract", () => {
+  expect(readFileSync("docs/user/organizer.md", "utf8")).toContain("Invoice capture ownership remains disabled by default and requires the exact opt-in `STRIPE_INVOICE_DUE_DATE_HOLDS=true`. Newly settled captures record their invoice, order, payment, charge, amount, currency, and capture time together. Already-paid invoices without capture ownership keep the historical refund path after opt-in. Charge refund totals never establish refund success: only the exact current refund can do so. A full succeeded refund cancels eligible capture-owned seats once; an exact failed or canceled status restores only seats still owned by that cancellation, once. Checked-in, disputed, and independently cancelled seats remain protected. Pending, unknown, partial, or mismatched evidence cannot cancel capture-owned seats. Amount or currency drift requires manual review and never requests an automatic refund. Review reasons refresh as conditions change and resolve when corrected. Clean invoice redelivery rechecks the exact refund after clearing capture drift; applied cancellations and restorations invalidate public remaining-ticket counts without repeating that effect on replay. Unknown provider outcomes are acknowledged for manual review, not automatically retried. Dispute-history and refund-sweep improvements are deferred.");
+});

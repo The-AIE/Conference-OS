@@ -8,6 +8,12 @@ import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
 import { refundCapturedPayment } from './rejected-payment-refund';
+import { stripeObjectId } from '@/lib/registration-payment-state';
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
+import { captureReview, readCapture, recordCapture } from './invoice-capture-evidence';
+import { handleInvoiceCaptureRefund } from './invoice-capture-refund';
+import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
+import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
 import { runInventoryTransaction, hasActiveInventoryReservation, occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory';
@@ -166,7 +172,7 @@ function rejectEvidence(reason: string) {
   log.warn('Ticket invoice evidence rejected', { reason });
 }
 
-export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
+export async function handleTicketInvoiceEvent(event: { id?: string; type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
   const delivered = event.data.object;
   const local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
@@ -187,27 +193,51 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     });
     return;
   }
+  const paymentId = stripeObjectId(invoice.payments?.data[0]?.payment.payment_intent);
+  const reviewDrift = async (reason: string) => {
+    if (invoiceDueDateHoldsEnabled() && paymentId) await captureReview(prisma, paymentId, 'capture_drift');
+    return rejectEvidence(reason);
+  };
   if (invoice.currency !== local.currency || invoice.amount_paid !== local.amountCents ||
-    invoice.amount_paid !== invoice.amount_due) return rejectEvidence('invoice_amount_or_currency');
+    invoice.amount_paid !== invoice.amount_due) return reviewDrift('invoice_amount_or_currency');
   const payments = invoice.payments;
   if (!payments || payments.has_more !== false || payments.data.length !== 1) return rejectEvidence('payment_count');
   const payment = payments.data[0];
   if (payment.status !== 'paid' || payment.amount_paid !== local.amountCents || payment.currency !== local.currency ||
     payment.payment.type !== 'payment_intent' || !payment.payment.payment_intent) return rejectEvidence('payment_evidence');
-  const paymentId = typeof payment.payment.payment_intent === 'string' ? payment.payment.payment_intent : payment.payment.payment_intent.id;
+  if (!paymentId) return rejectEvidence('payment_evidence');
   const intent = await stripe.paymentIntents.retrieve(paymentId);
   if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
-    intent.amount_received !== local.amountCents || intent.currency !== local.currency) return rejectEvidence('intent_evidence');
-  const result = await runInventoryTransaction(async tx => {
+    intent.amount_received !== local.amountCents || intent.currency !== local.currency) return reviewDrift('intent_evidence');
+  const enabled = invoiceDueDateHoldsEnabled();
+  const chargeId = stripeObjectId(intent.latest_charge);
+  const capturedAt = invoice.status_transitions?.paid_at;
+  if (enabled && local.status !== 'PAID' && (!chargeId || !Number.isSafeInteger(capturedAt) || !capturedAt || capturedAt <= 0 || capturedAt * 1000 > Date.now() + 60_000)) return reviewDrift('capture_evidence');
+  const result = await runInventoryTransactionWithClient(prisma, async tx => {
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
     if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
       current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
     if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
       rejectEvidence('payment_identity'); return null;
     }
-    return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+    const prior = enabled ? await readCapture(tx, intent.id) : null;
+    if (prior && prior.kind !== 'absent' && (prior.kind !== 'valid' || prior.data.orderId !== current.ticketOrderId || prior.data.chargeId !== chargeId)) {
+      await captureReview(tx, intent.id, 'capture_drift'); return null;
+    }
+    const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+    if (enabled && !settled.alreadyPaid && !('rejected' in settled) && !('error' in settled)) {
+      await recordCapture(tx, { invoiceId: invoice.id, ticketInvoiceId: current.id, orderId: current.ticketOrderId,
+        eventId: current.ticketOrder.eventId, paymentId: intent.id, chargeId: chargeId!, amountCents: invoice.amount_paid,
+        currency: invoice.currency, capturedAt: capturedAt! });
+    } else if (prior?.kind === 'valid') await captureReview(tx, intent.id, null, true);
+    return settled;
   });
   if (!result) return;
+  if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
+  if (enabled && result.alreadyPaid && chargeId) {
+    const refund = await handleInvoiceCaptureRefund({ id: event.id ?? '', type: 'charge.refunded', data: { object: { id: chargeId, payment_intent: intent.id } } });
+    if (refund?.transitions.length) invalidatePublicTicketRemainingCounts();
+  }
   if ('rejected' in result && result.rejected) {
     const order = result.rejected.ticketOrder;
     const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };

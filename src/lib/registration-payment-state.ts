@@ -23,10 +23,9 @@ import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
+import { handleInvoiceCaptureRefund } from '@/lib/payments/invoice-capture-refund';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
-import { createLogger } from '@/lib/logger';
-
-const log = createLogger('stripe-payment-lifecycle');
+import { captureDiagnostic } from '@/lib/payments/invoice-capture-evidence';
 
 export const STRIPE_WEBHOOK_IDEMPOTENCY_SCOPE = 'stripe.webhook.event';
 
@@ -108,12 +107,6 @@ export type StripeEventLike = {
   data: { object: unknown };
 };
 
-function eventObjectId(object: unknown): string | null {
-  if (!object || typeof object !== 'object') return null;
-  if (!('id' in object)) return null;
-  return typeof object.id === 'string' ? object.id : null;
-}
-
 export type LiveRegistration = {
   id: string;
   eventId: string;
@@ -185,6 +178,7 @@ export type PendingRefundActivityRecord = {
 
 export type StripeCanonicalReader = {
   retrieveCharge(id: string): Promise<CanonicalCharge>;
+  findRefundId?(chargeId: string): Promise<string | null>;
   retrieveRefund(id: string): Promise<CanonicalRefund>;
   retrieveDispute(id: string): Promise<CanonicalDispute>;
 };
@@ -211,11 +205,11 @@ export function isKnownStripeWebhookEventType(type: string): boolean {
 }
 
 export function stripeObjectId(
-  value: string | { id: string } | null | undefined
+  value: unknown
 ): string | null {
   if (!value) return null;
   if (typeof value === 'string') return value;
-  return value.id ?? null;
+  return typeof value === 'object' && 'id' in value && typeof value.id === 'string' ? value.id : null;
 }
 
 export function chargeIsFullyRefunded(charge: CanonicalCharge): boolean {
@@ -234,11 +228,6 @@ export function disputeIsOpen(status: string): boolean {
 
 export function disputeWasWon(status: string): boolean {
   return WON_DISPUTE_STATUSES.has(status);
-}
-
-function newestRefund(charge: CanonicalCharge): CanonicalRefund | null {
-  const first = charge.refunds?.data?.[0];
-  return first ?? null;
 }
 
 function refundIsFailed(refund: CanonicalRefund): boolean {
@@ -583,6 +572,10 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
 
 export function createStripeCanonicalReader(): StripeCanonicalReader {
   return {
+    async findRefundId(chargeId) {
+      const list = await stripe.refunds.list({ charge: chargeId, limit: 2 });
+      return !list.has_more && list.data.length === 1 ? stripeObjectId(list.data[0]) : null;
+    },
     async retrieveCharge(id) {
       const charge = await stripe.charges.retrieve(id);
       return {
@@ -718,10 +711,8 @@ function mapPartialRefundTarget(
 
 async function restoreIfThisRefundCancelled(
   ctx: ApplyContext,
-  refund: CanonicalRefund,
-  charge: CanonicalCharge | null
+  refund: CanonicalRefund
 ): Promise<void> {
-  if (charge && chargeIsFullyRefunded(charge)) return;
   const applied = await ctx.store.findAudits({ stripeRefundId: refund.id });
   const cancelledByThis = applied.filter(
     (entry) => entry.diff.status === 'CANCELLED'
@@ -771,14 +762,7 @@ async function resolvePendingRefundIfNeeded(
       status: 'SUCCEEDED',
     });
     if (!resolved) return true;
-    log.info('Pending refund resolved: succeeded', {
-      code: 'PAY_PENDING_REFUND_RESOLVED',
-      stripeEventId: ctx.event.id,
-      stripeRefundId: refund.id,
-      subjectKind: pending.subjectKind,
-      subjectId: pending.subjectId,
-      eventId: pending.eventId,
-    });
+    captureDiagnostic('succeeded', { eventId: ctx.event.id, refundId: refund.id, paymentId: stripeObjectId(refund.payment_intent) }, 'PAY_PENDING_REFUND_RESOLVED');
     return true;
   }
   if (refundIsFailed(refund)) {
@@ -788,19 +772,7 @@ async function resolvePendingRefundIfNeeded(
       lastError: refund.failure_reason ?? null,
     });
     if (!resolved) return true;
-    log.error(
-      'Pending refund resolved: FAILED — manual reconciliation required',
-      undefined,
-      {
-        code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
-        stripeEventId: ctx.event.id,
-        stripeRefundId: refund.id,
-        subjectKind: pending.subjectKind,
-        subjectId: pending.subjectId,
-        eventId: pending.eventId,
-        failureReason: refund.failure_reason ?? undefined,
-      }
-    );
+    captureDiagnostic('failed', { eventId: ctx.event.id, refundId: refund.id, paymentId: stripeObjectId(refund.payment_intent) }, 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED');
     return true;
   }
   // Still pending/requires_action -- nothing to resolve yet; wait for the
@@ -819,34 +791,28 @@ async function applyRefundState(
     stripeObjectId(charge?.payment_intent) ??
     stripeObjectId(refund?.payment_intent);
   if (!paymentIntentId) {
-    log.warn('Refund/charge event missing payment_intent', {
-      stripeEventId: ctx.event.id,
-      chargeId: charge?.id,
-      refundId: refund?.id,
-    });
+    captureDiagnostic('payment_identity_missing', { eventId: ctx.event.id, refundId: refund?.id }, 'PAY_EXTERNAL_REFUND');
     return;
   }
 
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {
-    log.warn('No registrations for Stripe payment intent', {
-      code: 'PAY_EXTERNAL_REFUND',
-      stripeEventId: ctx.event.id,
-      paymentIntentId,
-    });
+    captureDiagnostic('unrelated_payment', { eventId: ctx.event.id, paymentId: paymentIntentId }, 'PAY_EXTERNAL_REFUND');
     return;
   }
 
   if (refund && refundIsFailed(refund)) {
-    await restoreIfThisRefundCancelled(ctx, refund, charge);
+    await restoreIfThisRefundCancelled(ctx, refund);
     return;
   }
 
   const live = registrations.filter((row) => LIVE_PAID.has(row.status));
   if (live.length === 0) return;
 
-  if (refund && (await ctx.store.findAudits({ stripeRefundId: refund.id })).length > 0) {
-    if (charge && chargeIsFullyRefunded(charge)) {
+  if (!refund || !refundIsSucceeded(refund)) return;
+  const full = charge && refund.amount >= charge.amount && charge.amount > 0;
+  if ((await ctx.store.findAudits({ stripeRefundId: refund.id })).length > 0) {
+    if (full && charge) {
       for (const row of live) {
         if (row.status === 'DISPUTED') continue;
         await transition(ctx, row, 'CANCELLED', 'registration.external_refund', {
@@ -860,7 +826,7 @@ async function applyRefundState(
     return;
   }
 
-  if (charge && chargeIsFullyRefunded(charge)) {
+  if (full && charge) {
     for (const row of live) {
       if (row.status === 'DISPUTED') {
         await writeAudit(ctx, {
@@ -884,10 +850,6 @@ async function applyRefundState(
         amountRefundedOnCharge: charge.amount_refunded,
       });
     }
-    return;
-  }
-
-  if (!refund || !refundIsSucceeded(refund)) {
     return;
   }
 
@@ -921,19 +883,7 @@ async function applyRefundState(
 
   const mapped = mapPartialRefundTarget(live, refund);
   if (mapped.kind === 'unmapped') {
-    log.error(
-      'External partial refund could not be mapped to a seat — no status change',
-      undefined,
-      {
-        code: 'PAY_REFUND_UNMAPPED',
-        stripeEventId: ctx.event.id,
-        paymentIntentId,
-        refundId: refund.id,
-        amountCents: refund.amount,
-        reason: mapped.reason,
-        liveRegistrationIds: live.map((row) => row.id),
-      }
-    );
+    captureDiagnostic('refund_unmapped', { eventId: ctx.event.id, refundId: refund.id, paymentId: paymentIntentId }, 'PAY_REFUND_UNMAPPED');
     await writeAudit(ctx, {
       action: 'registration.refund_unmapped',
       registration: live[0],
@@ -985,35 +935,20 @@ async function applyDisputeState(
     stripeObjectId(dispute.payment_intent) ??
     stripeObjectId(charge?.payment_intent);
   if (!paymentIntentId) {
-    log.warn('Dispute event missing payment_intent', {
-      stripeEventId: ctx.event.id,
-      disputeId: dispute.id,
-    });
+    captureDiagnostic('payment_identity_missing', { eventId: ctx.event.id, paymentId: paymentIntentId }, 'PAY_DISPUTE');
     return;
   }
 
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {
-    log.warn('No registrations for disputed payment intent', {
-      code: 'PAY_DISPUTE',
-      stripeEventId: ctx.event.id,
-      paymentIntentId,
-      disputeId: dispute.id,
-    });
+    captureDiagnostic('unrelated_payment', { eventId: ctx.event.id, paymentId: paymentIntentId }, 'PAY_DISPUTE');
     return;
   }
 
   const moneyHeld = !charge || !chargeIsFullyRefunded(charge);
 
   if (disputeIsOpen(dispute.status)) {
-    log.error('Stripe dispute opened — registration frozen, not cancelled', undefined, {
-      code: 'PAY_DISPUTE',
-      stripeEventId: ctx.event.id,
-      paymentIntentId,
-      disputeId: dispute.id,
-      disputeStatus: dispute.status,
-      registrationIds: registrations.map((row) => row.id),
-    });
+    captureDiagnostic('dispute_opened', { eventId: ctx.event.id, paymentId: paymentIntentId }, 'PAY_DISPUTE');
     for (const row of registrations) {
       if (!LIVE_PAID.has(row.status) || row.status === 'DISPUTED') continue;
       await transition(ctx, row, 'DISPUTED', 'registration.dispute_opened', {
@@ -1081,28 +1016,27 @@ export async function handlePaymentLifecycleEvent(input: {
   const store = input.store ?? createPrismaPaymentStateStore();
   const reader = input.stripe ?? createStripeCanonicalReader();
 
-  return withIdempotency(
+  let executed = false;
+  const result = await withIdempotency(
     {
       scope: STRIPE_WEBHOOK_IDEMPOTENCY_SCOPE,
       key: input.event.id,
       payload: {
         type: input.event.type,
-        objectId: eventObjectId(input.event.data.object),
+        objectId: stripeObjectId(input.event.data.object),
       },
       ...(input.idempotencyStore ? { store: input.idempotencyStore } : {}),
     },
     async () => {
+      executed = true;
       const ctx: ApplyContext = {
         event: input.event,
         store,
         transitions: [],
       };
-      const objectId = eventObjectId(input.event.data.object);
+      const objectId = stripeObjectId(input.event.data.object);
       if (!objectId) {
-        log.warn('Lifecycle event missing object id', {
-          stripeEventId: input.event.id,
-          type: input.event.type,
-        });
+        captureDiagnostic('object_identity_missing', { eventId: input.event.id }, 'PAY_LIFECYCLE');
         return {
           handled: true,
           replayed: false,
@@ -1111,9 +1045,12 @@ export async function handlePaymentLifecycleEvent(input: {
         };
       }
 
+      const capture = !input.store && !input.stripe ? await handleInvoiceCaptureRefund(input.event) : null;
+      if (capture) return capture;
       if (input.event.type === 'charge.refunded') {
         const charge = await reader.retrieveCharge(objectId);
-        await applyRefundState(ctx, charge, newestRefund(charge));
+        const refundId = reader.findRefundId ? await reader.findRefundId(charge.id) : stripeObjectId(charge.refunds?.data[0]);
+        await applyRefundState(ctx, charge, refundId ? await reader.retrieveRefund(refundId) : null);
       } else if (
         input.event.type === 'refund.created' ||
         input.event.type === 'refund.updated' ||
@@ -1140,4 +1077,5 @@ export async function handlePaymentLifecycleEvent(input: {
       };
     }
   );
+  return { ...result, replayed: !executed };
 }

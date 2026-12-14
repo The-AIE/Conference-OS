@@ -25,6 +25,7 @@ import {
   handlePaymentLifecycleEvent,
   isKnownStripeWebhookEventType,
   isPaymentLifecycleEventType,
+  stripeObjectId,
   type CanonicalCharge,
   type CanonicalDispute,
   type CanonicalRefund,
@@ -205,7 +206,7 @@ function reader(objects: {
       return found;
     },
     async retrieveRefund(id) {
-      const found = objects.refunds?.[id];
+      const found = objects.refunds?.[id] ?? Object.values(objects.charges ?? {}).flatMap(charge => charge.refunds?.data ?? []).find(refund => refund.id === id);
       if (!found) throw new Error(`missing refund ${id}`);
       return found;
     },
@@ -235,6 +236,11 @@ async function apply(
 }
 
 describe('oracle classification', () => {
+  it('shares object-ID parsing for strings, expanded objects, and missing or malformed IDs', () => {
+    expect(stripeObjectId('pi_shared')).toBe('pi_shared');
+    expect(stripeObjectId({ id: 'pi_shared' })).toBe('pi_shared');
+    for (const value of [null, undefined, {}, { id: 12 }, 12]) expect(stripeObjectId(value)).toBeNull();
+  });
   it('treats refund and dispute types as lifecycle events', () => {
     expect(isPaymentLifecycleEventType('charge.refunded')).toBe(true);
     expect(isPaymentLifecycleEventType('refund.updated')).toBe(true);
@@ -247,6 +253,16 @@ describe('oracle classification', () => {
 });
 
 describe('I1 — no valid ticket without held money', () => {
+  it.each(['pending', 'unknown', 'missing'])('full charge totals cannot replace an exact %s refund outcome', async status => {
+    const refund = refundFixture({ status });
+    const charge = chargeFixture({ amount_refunded: 12000, refunded: true,
+      refunds: status === 'missing' ? undefined : { data: [refund] } });
+    const { store, result } = await apply(eventFixture('charge.refunded', { id: charge.id }), [soloReg()],
+      reader({ charges: { [charge.id]: charge }, refunds: { [refund.id]: refund } }));
+    expect(store.registrations[0].status).toBe('CONFIRMED');
+    expect(result.transitions).toEqual([]);
+    expect(store.audits).toEqual([]);
+  });
   it('violates I1 if a full charge.refunded leaves the registration CONFIRMED', async () => {
     const full = chargeFixture({
       amount_refunded: 12000,
