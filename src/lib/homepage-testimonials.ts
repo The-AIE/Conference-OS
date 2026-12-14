@@ -72,7 +72,10 @@ function databaseErrorCode(error: unknown): string | null {
  * consent, moderation status, and the explicit homepage/social-proof feature
  * flag and public event visibility constrain every returned row.
  */
-export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
+export const loadTestimonialsData: SectionDataLoader = async ({
+  orgId,
+  isDefault = false,
+}) => {
   const empty = Object.freeze([]) as readonly HomepageTestimonial[];
   if (!boundedOrganizationId(orgId)) {
     return { testimonials: empty } satisfies Partial<SectionData>;
@@ -87,7 +90,7 @@ export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],
-      take: MAX_HOMEPAGE_TESTIMONIALS,
+      take: isDefault ? 6 : MAX_HOMEPAGE_TESTIMONIALS,
       select: TESTIMONIAL_SELECT,
     });
 

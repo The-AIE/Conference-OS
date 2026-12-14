@@ -35,6 +35,8 @@ export interface SectionData {
 export interface SectionDataLoaderArgs {
   orgId: string | null;
   featuredEventId: string | null;
+  /** Synthetic defaults use small previews; saved rows keep the larger section budget. */
+  isDefault?: boolean;
 }
 
 export type SectionDataLoader = (
@@ -62,7 +64,7 @@ export const SECTION_DATA_LOADERS: SectionDataLoaders = Object.freeze(
 );
 
 type HomepagePlan = ReadonlyArray<
-  Pick<ResolvedSection, 'type'> & Partial<Pick<ResolvedSection, 'config'>>
+  Pick<ResolvedSection, 'type'> & Partial<Pick<ResolvedSection, 'config' | 'isDefault'>>
 >;
 
 const RENDERABLE_TYPES: ReadonlySet<string> = new Set(
@@ -170,7 +172,12 @@ export async function loadHomepageSectionData(
     );
     let promise: Promise<Partial<SectionData>>;
     try {
-      promise = Promise.resolve(loader(args, configs));
+      const loaderArgs = plan
+        .filter((planned) => planned.type === type)
+        .every((planned) => planned.isDefault === true)
+        ? { ...args, isDefault: true }
+        : args;
+      promise = Promise.resolve(loader(loaderArgs, configs));
     } catch {
       promise = Promise.reject();
     }
