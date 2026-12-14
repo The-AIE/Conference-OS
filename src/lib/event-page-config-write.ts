@@ -11,7 +11,7 @@
 import { prisma } from './db';
 import type { Prisma } from '@prisma/client';
 import { normalizeOptionalHttpUrl } from './url-validation';
-import { normalizePublicCtaHref } from './external-ticket';
+import { normalizePublicCtaHref, readPublicCtaHref } from './external-ticket';
 import {
   sanitizeTravelContent,
   type EventTravelContent,
@@ -165,14 +165,18 @@ function emptyToNull(value: string | null | undefined): string | null {
  * Event sizzle fields. Throws on the first invalid value; never writes.
  */
 export function normalizeEventPageConfigFields(
-  data: EventPageConfigContentInput
+  data: EventPageConfigContentInput,
+  existingHref?: string | null
 ): { configFields: EventPageConfigFieldData; eventFields: EventSizzleFieldData } {
   const accentColor = data.accentColor?.trim() || null;
   if (accentColor && !HEX_COLOR_RE.test(accentColor)) {
     throw new Error('Accent color must be a hex value like #ef8b39');
   }
 
-  const heroCtaHref = normalizePublicCtaHref(data.heroCtaHref);
+  const requestedHref = data.heroCtaHref === undefined ? existingHref : data.heroCtaHref;
+  const heroCtaHref = requestedHref?.trim() === existingHref?.trim() && readPublicCtaHref(existingHref)
+    ? existingHref!.trim()
+    : normalizePublicCtaHref(requestedHref);
 
   const logoUrl = normalizeOptionalHttpUrl(emptyToNull(data.logoUrl), {
     label: 'Public page logo URL',

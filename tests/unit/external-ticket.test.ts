@@ -53,7 +53,9 @@ describe('normalizeExternalTicketUrl', () => {
 
 describe('primary CTA public read contract', () => {
   it.each([
-    ['http', 'http://tickets.example.org/event', null],
+    ['legacy backslash', 'http://partner.example/\\signup', null],
+    ['legacy private host', 'http://localhost/signup', null],
+    ['http', 'http://tickets.example.org/event', 'http://tickets.example.org/event'],
     ['https', 'https://tickets.example.org/event', 'https://tickets.example.org/event'],
     ['site-relative', '/events/demo/register', '/events/demo/register'],
     ['malformed', 'not a URL', null],
@@ -326,4 +328,9 @@ describe('native paid checkout gate', () => {
     expect(readExternalTicketUrl('http://bad.example')).toBeNull();
     expect(nativePaidCheckoutBlockedReason('http://bad.example')).not.toBeNull();
   });
+});
+
+it("allows an unchanged legacy CTA in the editor but rejects changed insecure values", () => {
+  expect(publicCtaHrefError("http://partner.example/signup", "http://partner.example/signup")).toBeUndefined();
+  expect(publicCtaHrefError("http://other.example/signup", "http://partner.example/signup")).toMatch(/HTTPS/);
 });

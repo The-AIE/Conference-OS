@@ -4,10 +4,10 @@
  */
 import "server-only";
 import { prisma } from "@/lib/db";
-import { publicEventListingWhere } from "@/lib/public-event-listing";
+import { MIN_EXPLORE_CARDS } from "@/lib/event-page-config";
+import { getEventTypeCapabilities } from "@/lib/event-type";
 import { publicEventSponsorWhere } from "@/lib/public-sponsors";
-import { publicEventNav, isNavGroup } from "@/lib/public-event-nav";
-import { isSchedulePublished } from "@/lib/schedule-visibility";
+import { isSchedulePublished, type ScheduleVisibilityState } from "@/lib/schedule-visibility";
 import {
   EXTERNAL_TICKET_REGISTRATION_COPY,
   type PublicTicketCta,
@@ -19,50 +19,28 @@ export type ExploreCard = {
   body: string;
   href: string;
 };
-export const MIN_EXPLORE_CARDS = 3;
+type ExploreEvent = {
+  id: string; slug: string; status: string; visibility: string | null;
+  eventType: string; scheduleStatus: ScheduleVisibilityState; startDate: Date; endDate: Date;
+  venue: { name: string; address: string } | null;
+};
 
-/** Only existence previews: one row per destination, no roster or per-card reads. */
+/** Only existence previews: one bounded row per destination, never a roster. */
 export async function loadEventExplore(input: {
-  eventId: string;
+  event: ExploreEvent;
   ticketCta: PublicTicketCta;
-  showTickets: boolean;
+  showTickets: boolean | Promise<boolean>;
 }): Promise<ExploreCard[]> {
-  const event = await prisma.event.findUnique({
-    where: { id: input.eventId, AND: [publicEventListingWhere()] },
-    select: {
-      slug: true,
-      scheduleStatus: true,
-      startDate: true,
-      endDate: true,
-      venue: { select: { name: true, address: true } },
-      faqItems: {
+  const { event } = input;
+  // Direct event pages may be unlisted; discovery eligibility is not page access.
+  if (!["PUBLISHED", "COMPLETED"].includes(event.status) ||
+      (event.visibility != null && !["PUBLIC", "UNLISTED"].includes(event.visibility))) return [];
+  const typeCapabilities = getEventTypeCapabilities(event.eventType);
+  const [sessions, speakers, speakerRows, faqItems, sponsors, showTickets] = await Promise.all([
+    isSchedulePublished(event.scheduleStatus)
+      ? prisma.session.findMany({
         where: {
-          isPublished: true,
-          question: { not: "" },
-          answer: { not: "" },
-        },
-        orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
-        take: 1,
-        select: { question: true, answer: true },
-      },
-      sponsors: {
-        where: {
-          AND: [
-            publicEventSponsorWhere(),
-            { sponsor: { companyName: { not: "" } } },
-          ],
-        },
-        orderBy: { id: "asc" },
-        take: 1,
-        select: { sponsor: { select: { companyName: true } } },
-      },
-    },
-  });
-  if (!event) return [];
-  const sessions = isSchedulePublished(event.scheduleStatus)
-    ? await prisma.session.findMany({
-        where: {
-          eventId: input.eventId,
+          eventId: event.id,
           isPublished: true,
           title: { not: "" },
           startTime: { gte: event.startDate },
@@ -72,13 +50,13 @@ export async function loadEventExplore(input: {
         take: 1,
         select: { title: true },
       })
-    : [];
-  // A destination check needs no bios, profiles, or CFP data. In particular it cannot
-  // substitute another person's profile for an owned speaker snapshot or transfer a speaker roster.
-  const speakers = isSchedulePublished(event.scheduleStatus)
-    ? await prisma.session.findMany({
+      : [],
+    // A destination check needs no bios, profiles, or CFP data. In particular it cannot
+    // substitute another person's profile for an owned speaker snapshot or transfer a speaker roster.
+    isSchedulePublished(event.scheduleStatus)
+      ? prisma.session.findMany({
         where: {
-          eventId: input.eventId,
+          eventId: event.id,
           isPublished: true,
           startTime: { gte: event.startDate },
           endTime: { lte: event.endDate },
@@ -89,13 +67,13 @@ export async function loadEventExplore(input: {
         take: 1,
         select: { speakerName: true },
       })
-    : [];
-  const speakerRows = isSchedulePublished(event.scheduleStatus)
-    ? await prisma.sessionSpeaker.findMany({
+      : [],
+    isSchedulePublished(event.scheduleStatus)
+      ? prisma.sessionSpeaker.findMany({
         where: {
           name: { not: "" },
           session: {
-            eventId: input.eventId,
+            eventId: event.id,
             isPublished: true,
             startTime: { gte: event.startDate },
             endTime: { lte: event.endDate },
@@ -106,21 +84,27 @@ export async function loadEventExplore(input: {
         take: 1,
         select: { name: true },
       })
-    : [];
-  const links = publicEventNav(event.slug).flatMap((entry) =>
-    isNavGroup(entry) ? entry.children : [entry],
-  );
+      : [],
+    prisma.faqItem.findMany({
+      where: { eventId: event.id, isPublished: true, question: { not: "" }, answer: { not: "" } },
+      orderBy: [{ displayOrder: "asc" }, { id: "asc" }], take: 1,
+      select: { question: true, answer: true },
+    }),
+    typeCapabilities.showSponsors ? prisma.eventSponsor.findMany({
+      where: { eventId: event.id, AND: [publicEventSponsorWhere(), { sponsor: { companyName: { not: "" } } }] },
+      orderBy: { id: "asc" }, take: 1, select: { sponsor: { select: { companyName: true } } },
+    }) : [],
+    input.showTickets,
+  ]);
   const cards: ExploreCard[] = [];
-  function add(key: string, title: string, body: string, navLabel: string) {
-    const href = links.find((link) => link.label === navLabel)?.href;
-    if (href) cards.push({ key, title, body, href });
+  function add(key: string, title: string, body: string) {
+    cards.push({ key, title, body, href: `/events/${encodeURIComponent(event.slug)}/${key}` });
   }
   if (sessions[0]?.title.trim())
     add(
       "schedule",
       "Explore the schedule",
       "Browse the published event program.",
-      "Schedule",
     );
   if (
     speakers.some((session) => session.speakerName?.trim()) ||
@@ -130,35 +114,31 @@ export async function loadEventExplore(input: {
       "speakers",
       "Meet the speakers",
       "Discover the people presenting at this event.",
-      "Speakers",
     );
   }
-  if (event.sponsors.some((row) => row.sponsor.companyName.trim()))
+  if (sponsors.some((row) => row.sponsor.companyName.trim()))
     add(
       "sponsors",
       "Meet the sponsors",
       "Discover the organizations supporting this event.",
-      "Sponsors",
     );
   if (event.venue?.name.trim() && event.venue.address.trim())
     add(
       "venue",
       "Plan your visit",
       "Find venue details and travel information.",
-      "Venue & Travel",
     );
-  if (event.faqItems.some((item) => item.question.trim() && item.answer.trim()))
+  if (faqItems.some((item) => item.question.trim() && item.answer.trim()))
     add(
       "faq",
       "Read the event FAQ",
       "Find answers to common event questions.",
-      "FAQ",
     );
-  if (input.showTickets && input.ticketCta.kind !== "hidden")
+  if (showTickets && input.ticketCta.kind !== "hidden")
     cards.push({
       key: "tickets",
       title: "View ticket options",
-      body: EXTERNAL_TICKET_REGISTRATION_COPY,
+      body: input.ticketCta.kind === "external" ? EXTERNAL_TICKET_REGISTRATION_COPY : "Browse available tickets and register for this event.",
       href: input.ticketCta.href,
     });
   return cards.length >= MIN_EXPLORE_CARDS ? cards : [];

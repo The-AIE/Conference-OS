@@ -150,7 +150,7 @@ export async function updateEventPageConfigTool(
     throw new Error("expectedUpdatedAt must be an ISO timestamp or null.");
   }
 
-  const { configFields, eventFields } = normalizeEventPageConfigFields(merged);
+  const { configFields, eventFields } = normalizeEventPageConfigFields(merged, existing?.heroCtaHref);
   const { config, sections } = await writeEventPageSectionsAtomically({
     eventId: evId,
     orderedSections,

@@ -9,13 +9,12 @@ import { CtaBand, type EventLandingSectionsProps } from "./_shared";
 export function TicketsSection(props: EventLandingSectionsProps) {
   const title = props.ticketsSectionTitle || 'Tickets';
   const body =
-    props.ticketCtaExternal
+    props.ticketsSectionBody || (props.ticketCtaExternal
       ? EXTERNAL_TICKET_REGISTRATION_COPY
-      : props.ticketsSectionBody ||
-    'Secure your seat — registration is open now.';
+      : 'Secure your seat — registration is open now.');
   const label =
     props.ticketCtaExternal
-      ? 'Register'
+      ? props.registerCtaLabel || 'Register'
       : props.resolved.heroCtaLabel || props.registerCtaLabel || 'Register';
   const href =
     props.ticketCtaHref || `/events/${props.eventSlug}/register`;

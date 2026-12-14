@@ -15,6 +15,8 @@ import { resolveCanonicalAccent } from '@/lib/visual-templates';
 import { escapeHtml } from '@/lib/safe-html';
 import { getDefaultSectionEntriesForEventType } from '@/lib/event-type';
 
+export const MIN_EXPLORE_CARDS = 3;
+
 /** Default section order when EventPageConfig.sections is null (conference). */
 export const DEFAULT_SECTION_ORDER = [
   'hero',

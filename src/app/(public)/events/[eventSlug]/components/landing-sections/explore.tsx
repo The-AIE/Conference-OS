@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import Link from "next/link";
+import { MIN_EXPLORE_CARDS } from "@/lib/event-page-config";
 import type { ExploreCard } from "@/lib/event-explore";
 
 export function ExploreSection({
@@ -10,7 +11,7 @@ export function ExploreSection({
 }: {
   cards?: readonly ExploreCard[];
 }) {
-  if (cards.length < 3) return null;
+  if (cards.length < MIN_EXPLORE_CARDS) return null;
   return (
     <section aria-labelledby="explore-heading" className="bg-white py-16">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

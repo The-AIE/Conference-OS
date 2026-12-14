@@ -20,6 +20,7 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
 };
 import { EVENT_PAGE_SECTION_KEYS } from "@/lib/event-page-config";
 import {
+  updateEventPageConfig,
   reorderEventPageSections,
   setEventPageSectionVisibility,
 } from "@/app/(admin)/organizer/events/[slug]/settings/actions/event-page";
@@ -167,7 +168,7 @@ describeWithPostgres(
         expect(html).not.toContain("Explore the event");
         expect(
           await loadEventExplore({
-            eventId: event.id,
+            event: await db.event.findUniqueOrThrow({ where: { id: event.id }, include: { venue: true } }),
             ticketCta: { kind: "hidden" },
             showTickets: false,
           }),
@@ -285,24 +286,17 @@ describeWithPostgres(
         await ticket(event.id, 1, price);
         await db.event.update({
           where: { id: event.id },
-          data: {
-            externalTicketUrl: "https://tickets.example.org/options",
-            totalCapacity: 1,
-          },
+          data: { externalTicketUrl: "https://tickets.example.org/options", totalCapacity: 1 },
         });
         const html = await render();
         const card = tour(html)!
           .querySelector('a[href="https://tickets.example.org/options"]')!
           .closest("li")!;
-        expect(card.textContent).toBe(
-          "View ticket optionsRegistration open. View ticket options.",
-        );
+        expect(card.textContent).toBe("View ticket optionsRegistration open. View ticket options.");
         const band = new JSDOM(html).window.document.querySelector(
           'section[aria-labelledby="tickets-heading"]',
         )!;
-        expect(band.textContent).toContain(
-          "Registration open. View ticket options.",
-        );
+        expect(band.textContent).toContain("Secure your seat — registration is open now.");
         expect(html).not.toContain('href="/events/explore-gathering/register"');
         expect(html).not.toMatch(
           /Only 1 spot|Free registration|Paid registration/,
@@ -314,17 +308,10 @@ describeWithPostgres(
       await ticket(event.id, 0, 5000);
       await db.event.update({
         where: { id: event.id },
-        data: {
-          externalTicketUrl: "https://tickets.example.org/options",
-          totalCapacity: 1,
-        },
+        data: { externalTicketUrl: "https://tickets.example.org/options", totalCapacity: 1 },
       });
       await db.eventPageConfig.create({
-        data: {
-          eventId: event.id,
-          heroCtaLabel: "Free admission",
-          heroCtaHref: "/events/explore-gathering/register",
-        },
+        data: { eventId: event.id, heroCtaLabel: "Free admission", heroCtaHref: "/events/explore-gathering/register" },
       });
       let html = await render();
       expect(html).not.toContain('href="/events/explore-gathering/register"');
@@ -364,11 +351,7 @@ describeWithPostgres(
           },
         });
         await db.eventPageConfig.create({
-          data: {
-            eventId: event.id,
-            heroCtaLabel: "Saved registration",
-            heroCtaHref: "/events/explore-gathering/register",
-          },
+          data: { eventId: event.id, heroCtaLabel: "Saved registration", heroCtaHref: "/events/explore-gathering/register" },
         });
         expect(await render()).not.toContain(
           'href="/events/explore-gathering/register"',
@@ -393,11 +376,7 @@ describeWithPostgres(
     it("never restores a legacy native ticket alias when adopted homepage sales are paused", async () => {
       const { db, event } = await fixture();
       await db.eventPageConfig.create({
-        data: {
-          eventId: event.id,
-          heroCtaLabel: "Saved registration",
-          heroCtaHref: "/events/explore-gathering/tickets",
-        },
+        data: { eventId: event.id, heroCtaLabel: "Saved registration", heroCtaHref: "/events/explore-gathering/tickets" },
       });
       const org = await db.organization.create({
         data: { name: "Test organization", featuredEventId: event.id },
@@ -414,22 +393,22 @@ describeWithPostgres(
       const html = await render();
       expect(html).not.toContain('href="/events/explore-gathering/tickets"');
       expect(html).not.toContain('href="/events/explore-gathering/register"');
+      for (const href of ["/events/explore-gathering//register", "/events/explore-gathering/tickets/"]) {
+        await db.eventPageConfig.update({ where: { eventId: event.id }, data: { heroCtaHref: href } });
+        expect(await render()).not.toContain(`href="${href}"`);
+      }
     });
     it.each([
       "javascript:alert(1)",
       "//evil.example/path",
       "/\\evil.example/path",
       "https://localhost/path",
-      "http://tickets.example.org/path",
+      "http://localhost/path",
     ])("rejects unsafe saved fallback %s", async (href) => {
       const { db, event } = await fixture();
       await ticket(event.id);
       await db.eventPageConfig.create({
-        data: {
-          eventId: event.id,
-          heroCtaLabel: "Saved unsafe action",
-          heroCtaHref: href,
-        },
+        data: { eventId: event.id, heroCtaLabel: "Saved unsafe action", heroCtaHref: href },
       });
       let doc = new JSDOM(await render()).window.document;
       expect(
@@ -519,11 +498,7 @@ describeWithPostgres(
         },
       });
       const sponsor = await db.sponsor.create({
-        data: {
-          companyName: "Public supporter",
-          contactName: "Test contact",
-          contactEmail: "contact@example.invalid",
-        },
+        data: { companyName: "Public supporter", contactName: "Test contact", contactEmail: "contact@example.invalid" },
       });
       await db.eventSponsor.create({
         data: {
@@ -551,10 +526,11 @@ describeWithPostgres(
           isPublished: true,
         })),
       });
+      const current = await db.event.findUniqueOrThrow({ where: { id: event.id }, include: { venue: true } });
       calls.length = 0;
       sql.length = 0;
       const cards = await loadEventExplore({
-        eventId: event.id,
+        event: current,
         ticketCta: {
           kind: "native",
           href: "/events/explore-gathering/register",
@@ -596,17 +572,14 @@ describeWithPostgres(
         {
           key: "tickets",
           title: "View ticket options",
-          body: "Registration open. View ticket options.",
+          body: "Browse available tickets and register for this event.",
           href: "/events/explore-gathering/register",
         },
       ]);
-      expect(calls).toHaveLength(4);
+      expect(calls).toHaveLength(5);
       expect(calls.every((call) => call.rows <= 1)).toBe(true);
-      const eventRead = calls.find((call) => call.model === "Event")!;
-      expect(eventRead.args).toMatchObject({
-        where: { id: event.id, AND: expect.any(Array) },
-        select: { faqItems: { take: 1 }, sponsors: { take: 1 } },
-      });
+      expect(calls.some((call) => call.model === "Event")).toBe(false);
+      for (const model of ["FaqItem", "EventSponsor"]) expect(calls.find((call) => call.model === model)!.args).toMatchObject({ where: { eventId: event.id }, take: 1 });
       expect(
         calls
           .filter((call) => call.model === "Session")
@@ -650,22 +623,19 @@ describeWithPostgres(
         ).toBe(true);
       }
       const loaderSQL = sql.length;
+      const loaderOperations = calls.length;
       calls.length = 0;
       sql.length = 0;
       const publicHtml = await render();
       await mkdir(".audit", { recursive: true });
       await writeFile(".audit/explore-page.html", publicHtml);
       const section = tour(publicHtml)!;
-      expect(section.querySelector("h2")!.textContent).toBe(
-        "Explore the event",
-      );
-      expect(
-        [...section.querySelectorAll("li")].map((item) => item.textContent),
-      ).toEqual(cards.map((card) => card.title + card.body));
+      expect(section.querySelector("h2")!.textContent).toBe("Explore the event");
+      expect([...section.querySelectorAll("li")].map((item) => item.textContent)).toEqual(cards.map((card) => card.title + card.body));
       expect(calls.length).toBeLessThanOrEqual(30);
       expect(sql.length).toBeLessThanOrEqual(45);
       await writeFile(".audit/explore-query-evidence.json", JSON.stringify({
-        loaderOperations: 4, loaderSQL, fullPageOperations: calls.length, fullPageSQL: sql.length,
+        loaderOperations, loaderSQL, fullPageOperations: calls.length, fullPageSQL: sql.length,
       }, null, 2));
       await db.eventSponsor.updateMany({
         data: { paid: false, pipelineStage: "PROSPECT" },
@@ -727,7 +697,7 @@ describeWithPostgres(
     it("hydrates the PostgreSQL-backed tour without mismatches and preserves unique link names", async () => {
       const { event } = await fixture();
       const cards = await loadEventExplore({
-        eventId: event.id,
+        event: await getDb().client.event.findUniqueOrThrow({ where: { id: event.id }, include: { venue: true } }),
         ticketCta: { kind: "hidden" },
         showTickets: false,
       });
@@ -766,12 +736,8 @@ describeWithPostgres(
         expect(consoleError).not.toHaveBeenCalled();
         expect(container.innerHTML).toBe(html);
         const links = [...container.querySelectorAll("a")];
-        expect(new Set(links.map((link) => link.textContent)).size).toBe(
-          cards.length,
-        );
-        expect(links.map((link) => link.getAttribute("href"))).toEqual(
-          cards.map((card) => card.href),
-        );
+        expect(new Set(links.map((link) => link.textContent)).size).toBe(cards.length);
+        expect(links.map((link) => link.getAttribute("href"))).toEqual(cards.map((card) => card.href));
         expect(
           links.every((link) =>
             link.className.includes("focus-visible:outline"),
@@ -809,9 +775,7 @@ describeWithPostgres(
           status: "CANCELLED",
         },
       });
-      expect(await render()).toContain(
-        'href="/events/explore-gathering/register"',
-      );
+      expect(await render()).toContain('href="/events/explore-gathering/register"');
     });
     it("keeps validated pre-sale waitlist fallbacks and normalizes public HTTPS destinations", async () => {
       const { db, event } = await fixture();
@@ -828,11 +792,7 @@ describeWithPostgres(
         },
       });
       await db.eventPageConfig.create({
-        data: {
-          eventId: event.id,
-          heroCtaLabel: "Join waitlist",
-          heroCtaHref: "/waitlist",
-        },
+        data: { eventId: event.id, heroCtaLabel: "Join waitlist", heroCtaHref: "/waitlist" },
       });
       expect(await render()).toContain('href="/waitlist"');
       await db.eventPageConfig.update({
@@ -869,11 +829,46 @@ describeWithPostgres(
       });
       expect(tour(await render())).toBeNull();
     });
+    it.each([
+      ["PUBLIC", "PUBLISHED", true],
+      ["PRIVATE", "PUBLISHED", false], ["PUBLIC", "DRAFT", false],
+    ] as const)("binds Explore to the current %s/%s page", async (visibility, status, visible) => {
+      const { db, event } = await fixture();
+      const current = await db.event.update({ where: { id: event.id }, data: { visibility, status }, include: { venue: true } });
+      const cards = await loadEventExplore({ event: current, ticketCta: { kind: "hidden" }, showTickets: false });
+      expect(cards.length > 0).toBe(visible);
+      expect(Boolean(tour(await render()))).toBe(visible);
+    });
+    it("supports an UNLISTED page projection over bounded PostgreSQL content", async () => {
+      const { db, event } = await fixture();
+      const current = await db.event.findUniqueOrThrow({ where: { id: event.id }, include: { venue: true } });
+      expect(await loadEventExplore({ event: { ...current, visibility: "UNLISTED" }, ticketCta: { kind: "hidden" }, showTickets: false })).toHaveLength(4);
+    });
+    it("preserves a legacy HTTP CTA through public reads and an unrelated organizer save", async () => {
+      const { db, event } = await fixture();
+      await ticket(event.id);
+      const config = await db.eventPageConfig.create({ data: { eventId: event.id, heroCtaHref: "http://partner.example/signup", heroCtaLabel: "Join us" } });
+      expect(await render()).toContain('href="http://partner.example/signup"');
+      await updateEventPageConfig(event.id, { ...config, sections: [], heroHeadline: "Updated headline", expectedUpdatedAt: config.updatedAt.toISOString() });
+      expect((await db.eventPageConfig.findUniqueOrThrow({ where: { eventId: event.id } })).heroCtaHref).toBe("http://partner.example/signup");
+      expect(await render()).toContain('href="http://partner.example/signup"');
+    });
+    it("does not query registration occupancy or ticket inventory for a recording-only page", async () => {
+      const { db, event } = await fixture();
+      await db.event.update({ where: { id: event.id }, data: { status: "COMPLETED", totalCapacity: 1 } });
+      const session = await db.session.findFirstOrThrow({ where: { eventId: event.id } });
+      await db.virtualSession.create({ data: { sessionId: session.id, provider: "YOUTUBE_LIVE", youtubeVideoId: "dQw4w9WgXcQ" } });
+      calls.length = 0;
+      const html = await render();
+      expect(html).toContain("dQw4w9WgXcQ");
+      expect(calls.filter((call) => call.model === "Registration")).toEqual([]);
+      expect(tour(html)).toBeNull();
+    });
     it("renders a fresh empty install safely", async () => {
       const db = getDb().client;
       expect(
         await loadEventExplore({
-          eventId: "absent",
+          event: { id: "absent", slug: "absent", status: "DRAFT", visibility: "PRIVATE", eventType: "CONFERENCE", scheduleStatus: "DRAFT", startDate: date, endDate: date, venue: null },
           ticketCta: { kind: "hidden" },
           showTickets: false,
         }),

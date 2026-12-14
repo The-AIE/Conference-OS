@@ -183,7 +183,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
 
   const now = new Date();
 
-  const { ticketCta, registrationClosed, capacityAvailability, loadHasPurchasableTicketTypes } =
+  const { ticketCta, registrationClosed, loadCapacityAvailability, loadHasPurchasableTicketTypes } =
     await loadEventTicketPresentation(event, eventSlug, now);
 
   const scheduleIsPublished = isSchedulePublished(event.scheduleStatus);
@@ -319,6 +319,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     );
   }
 
+  const exploreEnabled = resolveSectionEntries(
+    event.pageSections, event.pageConfig?.sections, event.eventType
+  ).some((entry) => entry.key === 'explore' && entry.visible);
+  const purchasableTickets = loadHasPurchasableTicketTypes();
   const [
     localTestimonials,
     crossEventTestimonials,
@@ -331,11 +335,13 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     communityPartnerRows,
     attendeeOrgsPage,
     demoPublishedSessionCount,
+    capacityAvailability,
+    exploreCards,
   ] = await Promise.all([
     loadEventApprovedTestimonials(event.id),
     loadCrossEventHighlightedTestimonials({ excludeEventId: event.id }),
     loadPublicEventReviewSocialProof(event.id),
-    loadHasPurchasableTicketTypes(),
+    purchasableTickets,
     loadEventFeaturedSessions({
       eventId: event.id,
       startDate: event.startDate,
@@ -356,6 +362,10 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     validDemoRole
       ? countEventPublishedSessions(event.id)
       : Promise.resolve(0),
+    loadCapacityAvailability(),
+    exploreEnabled ? loadEventExplore({ event, ticketCta, showTickets: purchasableTickets.then(
+      (hasTicketTypes) => shouldShowHeroGetTicketsCta({ ticketCtaKind: ticketCta.kind, hasTicketTypes, customHeroCta: false })
+    ) }) : Promise.resolve([]),
   ]);
   // TODO: connect an attendee-organization load-more control to attendeeOrgsPage.nextCursor.
 
@@ -398,17 +408,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
   const travelContent = parseTravelContent(event.pageConfig?.travelContent);
   const venueParkingInfo = event.venue?.parkingInfo ?? null;
   const hasTravelInfo = hasTravelSectionData(travelContent, Boolean(venueParkingInfo?.trim()));
-  const exploreEnabled = resolveSectionEntries(
-    event.pageSections, event.pageConfig?.sections, event.eventType
-  ).some((entry) => entry.key === 'explore' && entry.visible);
-  const exploreCards = exploreEnabled
-    ? await loadEventExplore({
-        eventId: event.id, ticketCta, showTickets: showTicketsBand,
-      })
-    : [];
 
   const dataAvailability = buildEventPageDataAvailability({
-    hasExploreDestinations: exploreCards.length >= 3,
+    hasExploreDestinations: exploreCards.length > 0,
     hasAboutBody: Boolean(event.pageConfig?.aboutBody?.trim()),
     hasFeaturedSessions: scheduleIsPublished && featuredSessions.length > 0,
     hasFeaturedSpeakers: featuredSpeakers.length > 0,

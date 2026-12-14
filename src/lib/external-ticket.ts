@@ -186,9 +186,10 @@ export function nativePaidCheckoutBlockedReason(
   return 'Ticket sales for this event are handled on an external page. Native checkout is disabled.';
 }
 
-/** Read saved action destinations using the same public HTTPS policy as external tickets. */
+/** Read safe stored actions, including legacy public HTTP links; new writes require HTTPS. */
 export function readPublicCtaHref(value: string | null | undefined): string | null {
   try {
+    if (/^\s*http:\/\//i.test(value ?? '') && isValidUrlOrPath(value?.trim() ?? '')) return normalizeOptionalHttpUrl(value, { label: 'Hero CTA URL' });
     return normalizePublicCtaHref(value);
   } catch {
     return null;
@@ -196,7 +197,8 @@ export function readPublicCtaHref(value: string | null | undefined): string | nu
 }
 
 /** Browser-safe validation for the organizer's public primary action field. */
-export function publicCtaHrefError(value: string): string | undefined {
+export function publicCtaHrefError(value: string, existingHref?: string | null): string | undefined {
+  if (value.trim() === existingHref?.trim() && readPublicCtaHref(value)) return undefined;
   const error = urlFieldError(value, {
     label: 'Primary CTA link',
     allowSiteRelativePath: true,
@@ -208,7 +210,7 @@ export function publicCtaHrefError(value: string): string | undefined {
   return undefined;
 }
 
-/** Normalize saved public actions to the same HTTPS-or-site-relative contract used at read time. */
+/** Require HTTPS or a site path for newly supplied or changed public actions. */
 export function normalizePublicCtaHref(value: unknown): string | null {
   if (value == null) return null;
   if (typeof value !== 'string') {

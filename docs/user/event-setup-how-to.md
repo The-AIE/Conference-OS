@@ -129,8 +129,11 @@ at least three destinations have content. Default conference pages place it afte
 the speaker section. Existing saved layouts keep Explore hidden until you enable
 it in **Public page**; use the same visibility and reorder controls as other
 sections. An adopted organization homepage plan keeps its own sections.
-External ticket links use “Registration open. View ticket options.” without
-inferring prices or availability from native ticket types.
+External Explore ticket cards say “Registration open. View ticket options.” without
+inferring native prices or availability; native cards say “Browse available tickets
+and register for this event.” Ticket bands retain their supplied body and event-type label.
+New or changed primary CTA links require HTTPS or a site path. Existing safe HTTP
+links remain readable and can be kept during unrelated edits.
 
 ## Configure header and footer navigation
 

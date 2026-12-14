@@ -25,3 +25,13 @@ describe('primary CTA server write validation', () => {
     ).toBe(expected);
   });
 });
+
+const legacy = "http://partner.example/signup";
+it.each([
+  [undefined, legacy], [legacy, legacy], ["https://partner.example/new", "https://partner.example/new"], [null, null], ["", null],
+])("preserves or explicitly replaces a legacy CTA: %s", (heroCtaHref, expected) => {
+  expect(normalizeEventPageConfigFields({ heroHeadline: "Edited", heroCtaHref }, legacy).configFields).toMatchObject({ heroHeadline: "Edited", heroCtaHref: expected });
+});
+it("rejects changed insecure destinations even when the old value used HTTP", () => {
+  expect(() => normalizeEventPageConfigFields({ heroCtaHref: "http://different.example/signup" }, legacy)).toThrow(/HTTPS/);
+});

@@ -110,6 +110,20 @@ describe('resolveComposedHeroCta (#1973)', () => {
   });
 
   it.each([
+    ["/events/example-conf-2027//register", "/events/example-conf-2027//register", null],
+    ["/events//example-conf-2027/register", "/events//example-conf-2027/register", null],
+    ["/events/example-conf-2027/tickets/", "/events/example-conf-2027/tickets/", null],
+    ["/events/example-conf-2027/ticket/", "/events/example-conf-2027/ticket/", null],
+    ["/tickets/", "/tickets/", null],
+    ["/ticket/", "/ticket/", null],
+    ["https://events.example.org/events/example-conf-2027//register", "https://events.example.org/events/example-conf-2027//register", null],
+    ["https://events.example.org:8443/events//example-conf-2027/tickets/", "https://events.example.org:8443/events//example-conf-2027/tickets/", null],
+    ["https://tickets.example.org/events/example-conf-2027//register", "https://tickets.example.org/events/example-conf-2027//register", "https://tickets.example.org/events/example-conf-2027//register"],
+    ["/waitlist", "/waitlist", "/waitlist"],
+    ["/events/other/register", "/events/other/register", "/events/other/register"],
+    ["/events/other/tickets/", "/events/other/tickets/", "/events/other/tickets/"],
+    ["https://events.example.org/events/other/register", "https://events.example.org/events/other/register", "https://events.example.org/events/other/register"],
+    ["https://custom.example.org/events/other/tickets/", "https://custom.example.org/events/other/tickets/", "https://custom.example.org/events/other/tickets/"],
     ['canonical native event route', '/events/example-conf-2027/register', null],
     ['canonical native event subpath', '/events/example-conf-2027/register/confirm', null],
     ['legacy native tickets route', '/events/example-conf-2027/tickets', null],
@@ -170,7 +184,7 @@ describe('resolveComposedHeroCta (#1973)', () => {
       heroCtaLabel: 'Saved action',
       heroCtaHref,
       eventSlug: 'example-conf-2027',
-      nativeOrigins: ['https://events.example.org/'],
+      nativeOrigins: ['https://events.example.org/', 'https://custom.example.org/'],
     });
     expect(result?.href ?? null).toBe(expectedHref);
     if (expectedHref) expect(result?.label).toBe('Saved action');

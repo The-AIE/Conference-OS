@@ -71,7 +71,7 @@ export async function updateEventPageConfig(
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true, slug: true, eventType: true },
+    select: { id: true, slug: true, eventType: true, pageConfig: { select: { heroCtaHref: true } } },
   });
   if (!event) {
     throw new Error('Event not found');
@@ -85,7 +85,7 @@ export async function updateEventPageConfig(
   );
 
   // Normalize through the same validation module used by MCP tools.
-  const { configFields, eventFields } = normalizeEventPageConfigFields(data);
+  const { configFields, eventFields } = normalizeEventPageConfigFields(data, event.pageConfig?.heroCtaHref);
 
   const { config } = await writeEventPageSectionsAtomically({
     eventId: event.id,

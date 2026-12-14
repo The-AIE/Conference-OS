@@ -58,30 +58,32 @@ export async function loadEventTicketPresentation(
   });
   // Always surface capacity copy when closed (including uncapped), so past
   // events never omit the closed state or fall through to "Registration open".
-  const capacityOccupied =
-    !hasExternalTicketConfigured(event.externalTicketUrl) &&
-    !registrationClosed &&
-    (event.totalCapacity ?? 0) > 0
-      ? await prisma.registration.count({
-          where: occupyingInventoryWhere({ eventId: event.id }, now),
-        })
-      : event._count.registrations;
-  const capacityAvailability =
-    (!hasExternalTicketConfigured(event.externalTicketUrl) &&
-      event.totalCapacity) ||
-    registrationClosed
-      ? getCapacityAvailabilityMessage({
-          capacity: event.totalCapacity,
-          occupied: capacityOccupied,
-          registrationClosed,
-        })
-      : null;
+  let capacity: Promise<ReturnType<typeof getCapacityAvailabilityMessage> | null> | undefined;
+  const loadCapacityAvailability = () => capacity ??= (async () => {
+    const capacityOccupied =
+      !hasExternalTicketConfigured(event.externalTicketUrl) &&
+      !registrationClosed &&
+      (event.totalCapacity ?? 0) > 0
+        ? await prisma.registration.count({
+            where: occupyingInventoryWhere({ eventId: event.id }, now),
+          })
+        : event._count.registrations;
+    return (!hasExternalTicketConfigured(event.externalTicketUrl) &&
+        event.totalCapacity) ||
+      registrationClosed
+        ? getCapacityAvailabilityMessage({
+            capacity: event.totalCapacity,
+            occupied: capacityOccupied,
+            registrationClosed,
+          })
+        : null;
+  })();
   // Share /register's purchasable-inventory gate across both render paths so sold-out or
   // out-of-window tickets never expose a purchase action.
   const loadHasPurchasableTicketTypes = async (): Promise<boolean> => {
     if (
       ticketCta.kind !== "native" ||
-      capacityAvailability?.state === "sold-out"
+      (await loadCapacityAvailability())?.state === "sold-out"
     ) {
       return false;
     }
@@ -108,7 +110,7 @@ export async function loadEventTicketPresentation(
   return {
     ticketCta,
     registrationClosed,
-    capacityAvailability,
+    loadCapacityAvailability,
     loadHasPurchasableTicketTypes,
   };
 }

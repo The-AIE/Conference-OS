@@ -418,7 +418,7 @@ export default function PublicPageSection({
       return;
     }
     // CTA accepts site-relative paths (`/events/…/register`) as well as https.
-    const ctaError = publicCtaHrefError(heroCtaHref);
+    const ctaError = publicCtaHrefError(heroCtaHref, pageConfig?.heroCtaHref);
     if (ctaError) {
       toast.error(ctaError);
       return;

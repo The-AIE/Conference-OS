@@ -65,7 +65,7 @@ export function resolveComposedHeroCta(input: {
     if (targetsNativeHost) {
       let decodedPath: string;
       try {
-        decodedPath = decodeURIComponent(parsed.pathname);
+        decodedPath = decodeURIComponent(parsed.pathname).replace(/\/+/g, '/').replace(/\/$/, '');
       } catch {
         return null;
       }
