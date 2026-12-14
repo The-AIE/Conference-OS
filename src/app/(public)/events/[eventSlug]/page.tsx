@@ -323,6 +323,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     event.pageSections, event.pageConfig?.sections, event.eventType
   ).some((entry) => entry.key === 'explore' && entry.visible);
   const purchasableTickets = loadHasPurchasableTicketTypes();
+  const speakerPreview = loadEventFeaturedSpeakers({ eventId: event.id, scheduleStatus: event.scheduleStatus });
   const [
     localTestimonials,
     crossEventTestimonials,
@@ -348,10 +349,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       endDate: event.endDate,
       scheduleStatus: event.scheduleStatus,
     }),
-    loadEventFeaturedSpeakers({
-      eventId: event.id,
-      scheduleStatus: event.scheduleStatus,
-    }),
+    speakerPreview,
     loadEventFeaturedKeynotes({
       eventId: event.id,
       scheduleStatus: event.scheduleStatus,
@@ -363,7 +361,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
       ? countEventPublishedSessions(event.id)
       : Promise.resolve(0),
     loadCapacityAvailability(),
-    exploreEnabled ? loadEventExplore({ event, ticketCta, showTickets: purchasableTickets.then(
+    exploreEnabled ? loadEventExplore({ event, ticketCta, speakers: speakerPreview, showTickets: purchasableTickets.then(
       (hasTicketTypes) => shouldShowHeroGetTicketsCta({ ticketCtaKind: ticketCta.kind, hasTicketTypes, customHeroCta: false })
     ) }) : Promise.resolve([]),
   ]);

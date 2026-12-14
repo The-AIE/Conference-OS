@@ -253,7 +253,7 @@ describe('speaker people (#2258)', () => {
     ).toHaveLength(1);
   });
 
-  it('keeps CFP title and organization on a flat directory card', () => {
+  it('keeps owned snapshot title and organization before CFP on a flat directory card', () => {
     expect(
       directorySpeakerIdentities({
         speakerName: 'Grace Hopper',
@@ -266,8 +266,8 @@ describe('speaker people (#2258)', () => {
       {
         name: 'Grace Hopper',
         photo: 'https://cdn.example.com/grace.jpg',
-        jobTitle: 'CFP Title',
-        organization: 'Navy',
+        jobTitle: 'Rear Admiral',
+        organization: 'US Navy',
         clerkUserId: null,
       },
     ]);
@@ -420,9 +420,9 @@ describe('public speaker resolution (#2258)', () => {
     const linked = await findPublicEventSpeaker('linked-event', 'ada-lovelace');
     expect(linked?.display).toMatchObject({
       photo: adaProfile.avatarUrl,
-      company: 'Own Company',
-      jobTitle: 'Own Title',
-      bio: 'Own bio',
+      company: 'Row Co',
+      jobTitle: 'Row Title',
+      bio: 'Row bio',
       xHandle: 'ada_own',
     });
 
@@ -582,6 +582,7 @@ describe('event speaker directory (#2258)', () => {
     mocks.eventFindUnique.mockResolvedValue({
       slug,
       name: 'Example Conf 2026',
+      status: 'PUBLISHED',
       scheduleStatus: 'PUBLISHED',
       startDate: EVENT_START,
       endDate: EVENT_END,
@@ -598,7 +599,7 @@ describe('event speaker directory (#2258)', () => {
   const cards = (markup: string) =>
     [...markup.matchAll(/data-card="([^"]*)"/g)].map((match) => match[1]);
 
-  it('shows one card for a flat-name session and keeps the CFP title', async () => {
+  it('shows one card for a flat-name session and keeps the owned title', async () => {
     const markup = await renderDirectory('flat-dir', [
       {
         id: 'sess-grace',
@@ -617,7 +618,7 @@ describe('event speaker directory (#2258)', () => {
       },
     ]);
     expect(cards(markup)).toEqual([
-      'Grace Hopper|https://cdn.example.com/grace.jpg|CFP Title|Navy',
+      'Grace Hopper|https://cdn.example.com/grace.jpg|Rear Admiral|US Navy',
     ]);
     expect(markup).toContain('data-talks="Compilers"');
     expect(mocks.eventFindUnique).toHaveBeenCalledWith(
@@ -720,7 +721,7 @@ describe('event speaker directory (#2258)', () => {
       },
     ]);
     expect(cards(linked)).toEqual([
-      `Ada Lovelace|${adaProfile.avatarUrl}|Own Title|Own Company`,
+      'Ada Lovelace|https://cdn.example.com/ada.jpg|Row Title|Row Co',
     ]);
 
     const conflict = await renderDirectory('conflict-dir', [
@@ -938,10 +939,10 @@ describe('speakers page CFP invitation (#2079)', () => {
       expect(markup).not.toContain('Get notified when the CFP opens');
       expect(markup).not.toContain('opens soon');
       expect(markup).not.toContain('announced after selections');
-      if (_name === 'past endDate') {
+      if (_name === 'past endDate' || _name === 'CANCELLED') {
         expect(markup).not.toContain('data-card=');
         expect(markup).toContain('No speakers are listed for this event.');
-      } else if (_name === 'COMPLETED' || _name === 'CANCELLED') {
+      } else if (_name === 'COMPLETED') {
         expect(markup).toContain('data-card="Ada Lovelace');
         expect(markup).not.toContain('No speakers are listed for this event.');
       } else {
@@ -1087,9 +1088,14 @@ describe('speakers page CFP invitation (#2079)', () => {
             sessions: [reason === 'event-ended' ? pastTalk : talk],
           });
           expect(withSessions).toContain(broadside ? 'portrait-editorial' : 'flip-dense');
-          expect(withSessions).toContain('data-card="Ada Lovelace');
+          if (reason === 'event-cancelled') {
+            expect(withSessions).not.toContain('data-card="Ada Lovelace');
+            expect(withSessions).toContain('No speakers are listed for this event.');
+          } else {
+            expect(withSessions).toContain('data-card="Ada Lovelace');
+            expect(withSessions).not.toContain('No speakers are listed for this event.');
+          }
           expect(withSessions).not.toContain('announced after selections');
-          expect(withSessions).not.toContain('No speakers are listed for this event.');
 
           const empty = await renderSpeakers({ ...overrides, broadside, sessions: [] });
           expect(empty).not.toContain('announced after selections');

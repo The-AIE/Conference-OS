@@ -576,7 +576,7 @@ describeWithPostgres(
           href: "/events/explore-gathering/register",
         },
       ]);
-      expect(calls).toHaveLength(5);
+      expect(calls).toHaveLength(3);
       expect(calls.every((call) => call.rows <= 1)).toBe(true);
       expect(calls.some((call) => call.model === "Event")).toBe(false);
       for (const model of ["FaqItem", "EventSponsor"]) expect(calls.find((call) => call.model === model)!.args).toMatchObject({ where: { eventId: event.id }, take: 1 });
@@ -592,26 +592,18 @@ describeWithPostgres(
             isPublished: true,
           }),
         }),
-        expect.objectContaining({
-          take: 1,
-          where: expect.objectContaining({
-            eventId: event.id,
-            isPublished: true,
-          }),
-        }),
       ]);
-      expect(
-        calls.find((call) => call.model === "SessionSpeaker")!.args,
-      ).toMatchObject({
-        take: 1,
-        where: { session: { eventId: event.id, isPublished: true } },
-      });
+      const rosterSQL = sql.filter((query) => query.includes('DISTINCT ON (person_key)'));
+      expect(rosterSQL).toHaveLength(1);
+      expect(rosterSQL[0]).toMatch(/LIMIT \$\d+/);
+      expect(rosterSQL[0]).toContain('s."eventId" =');
+      expect(rosterSQL[0]).toContain('s."isPublished" = true');
+      expect(rosterSQL[0]).toContain('LEFT JOIN "SessionSpeaker"');
       expect(sql.length).toBeLessThanOrEqual(8);
       for (const table of [
         "Session",
         "FaqItem",
         "EventSponsor",
-        "SessionSpeaker",
       ]) {
         const reads = sql.filter((query) =>
           query.startsWith(`SELECT "public"."${table}".`),

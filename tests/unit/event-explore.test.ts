@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 const mocks = vi.hoisted(() => ({ event: vi.fn(), sessions: vi.fn(), speakers: vi.fn(), faq: vi.fn(), sponsors: vi.fn() }));
-vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.event }, session: { findMany: mocks.sessions }, sessionSpeaker: { findMany: mocks.speakers }, faqItem: { findMany: mocks.faq }, eventSponsor: { findMany: mocks.sponsors } } }));
+vi.mock("@/lib/db", () => ({ prisma: { $queryRaw: mocks.speakers, event: { findUnique: mocks.event }, session: { findMany: mocks.sessions }, sessionSpeaker: { findMany: mocks.speakers }, faqItem: { findMany: mocks.faq }, eventSponsor: { findMany: mocks.sponsors } } }));
 vi.mock("@/lib/public-event-nav", async (original) => {
   const actual = await original<typeof import("@/lib/public-event-nav")>();
   return { ...actual, publicEventNav: (slug: string) => actual.publicEventNav(slug).map((entry) => ({ ...entry, label: "Renamed", ...(actual.isNavGroup(entry) ? { children: entry.children.map((child) => ({ ...child, label: "Renamed" })) } : {}) })) };
@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.event.mockResolvedValue({ ...event, sponsors: [], faqItems: [{ question: "Q", answer: "A" }] });
   mocks.sessions.mockResolvedValue([{ title: "Talk", speakerName: "Speaker" }]);
-  mocks.speakers.mockResolvedValue([]);
+  mocks.speakers.mockResolvedValue([{ name: "Speaker", photo: null, title: null, company: null, profile: null }]);
   mocks.faq.mockResolvedValue([{ question: "Q", answer: "A" }]);
   mocks.sponsors.mockResolvedValue([]);
 });
@@ -42,10 +42,12 @@ it("starts independent bounded content reads before waiting for any result or ti
   const loaded = loadEventExplore({ ...input, showTickets: pending.then(() => false) });
   try {
     expect(mocks.event).not.toHaveBeenCalled();
-    expect(mocks.sessions).toHaveBeenCalledTimes(2);
+    expect(mocks.sessions).toHaveBeenCalledTimes(1);
     for (const mock of [mocks.speakers, mocks.faq, mocks.sponsors]) expect(mock).toHaveBeenCalledTimes(1);
     for (const mock of [mocks.sessions, mocks.faq, mocks.sponsors]) for (const [args] of mock.mock.calls) expect(args).toMatchObject({ where: { eventId: event.id }, take: 1 });
-    expect(mocks.speakers.mock.calls[0][0]).toMatchObject({ where: { session: { eventId: event.id } }, take: 1 });
+    expect(mocks.speakers.mock.calls[0][0].values.slice(-2)).toEqual([event.id, 8]);
+    expect(mocks.speakers.mock.calls[0][0].text).toContain('s."eventId" =');
+    expect(mocks.speakers.mock.calls[0][0].text).toMatch(/LIMIT \$\d+/);
   } finally { release([]); await loaded; }
 });
 it.each([["CONFERENCE", true], ["DINNER", false]])("honors the %s sponsor capability", async (eventType, visible) => {

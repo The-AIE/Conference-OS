@@ -57,8 +57,10 @@ let operations: string[];
  */
 function matches(row: Row, where: Where = {}): boolean {
   return Object.entries(where).every(([key, condition]) => {
+    if (key === 'OR' && Array.isArray(condition)) return condition.some((clause) => matches(row, clause as Where));
     if (condition !== null && typeof condition === 'object') {
-      const operator = condition as { in?: unknown[]; not?: unknown };
+      const operator = condition as { in?: unknown[]; notIn?: unknown[]; not?: unknown };
+      if (Array.isArray(operator.notIn)) return !operator.notIn.includes(row[key]);
       if (Array.isArray(operator.in)) return operator.in.includes(row[key]);
       if ('not' in operator) return row[key] !== operator.not;
       const related = row[key];
@@ -749,7 +751,7 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
     for (const leaked of ADA_PROFILE_VALUES) expect(text).not.toContain(leaked);
   });
 
-  it("a letter-case or spacing edit keeps the link, and Casey's profile still shows", async () => {
+  it("a letter-case or spacing edit keeps the link and Casey's owned snapshot", async () => {
     await linkSpeakerRecordsForCurrentUser();
     operations = [];
     await updateSession('evt_2026', 'sess_ada', {
@@ -761,7 +763,7 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
     expect(owners('sessionSpeaker')).toEqual(['user_ada']);
 
     const speaker = await findPublicEventSpeaker('example-conf-2026', 'sess_ada');
-    expect(speaker?.display).toMatchObject({ photo: ADA_PHOTO, bio: 'Casey own bio' });
+    expect(speaker?.display).toMatchObject({ photo: 'https://cdn.example.com/casey.jpg', bio: 'Edited imported bio' });
   });
 
   it('a save that does not write the speaker name takes no lock and keeps the link', async () => {

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import "server-only";
+import { loadEventFeaturedSpeakers, type FeaturedSpeakerRow } from "@/lib/public-preview-queries";
 import { prisma } from "@/lib/db";
 import { MIN_EXPLORE_CARDS } from "@/lib/event-page-config";
 import { getEventTypeCapabilities } from "@/lib/event-type";
@@ -25,9 +26,10 @@ type ExploreEvent = {
   venue: { name: string; address: string } | null;
 };
 
-/** Only existence previews: one bounded row per destination, never a roster. */
+/** Speaker availability consumes the same bounded preview used by the landing page. */
 export async function loadEventExplore(input: {
   event: ExploreEvent;
+  speakers?: Promise<FeaturedSpeakerRow[]>;
   ticketCta: PublicTicketCta;
   showTickets: boolean | Promise<boolean>;
 }): Promise<ExploreCard[]> {
@@ -36,7 +38,7 @@ export async function loadEventExplore(input: {
   if (!["PUBLISHED", "COMPLETED"].includes(event.status) ||
       (event.visibility != null && !["PUBLIC", "UNLISTED"].includes(event.visibility))) return [];
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
-  const [sessions, speakers, speakerRows, faqItems, sponsors, showTickets] = await Promise.all([
+  const [sessions, speakers, faqItems, sponsors, showTickets] = await Promise.all([
     isSchedulePublished(event.scheduleStatus)
       ? prisma.session.findMany({
         where: {
@@ -51,40 +53,7 @@ export async function loadEventExplore(input: {
         select: { title: true },
       })
       : [],
-    // A destination check needs no bios, profiles, or CFP data. In particular it cannot
-    // substitute another person's profile for an owned speaker snapshot or transfer a speaker roster.
-    isSchedulePublished(event.scheduleStatus)
-      ? prisma.session.findMany({
-        where: {
-          eventId: event.id,
-          isPublished: true,
-          startTime: { gte: event.startDate },
-          endTime: { lte: event.endDate },
-          sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
-          speakerName: { not: "" },
-        },
-        orderBy: [{ startTime: "asc" }, { id: "asc" }],
-        take: 1,
-        select: { speakerName: true },
-      })
-      : [],
-    isSchedulePublished(event.scheduleStatus)
-      ? prisma.sessionSpeaker.findMany({
-        where: {
-          name: { not: "" },
-          session: {
-            eventId: event.id,
-            isPublished: true,
-            startTime: { gte: event.startDate },
-            endTime: { lte: event.endDate },
-            sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
-          },
-        },
-        orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
-        take: 1,
-        select: { name: true },
-      })
-      : [],
+    input.speakers ?? loadEventFeaturedSpeakers({ eventId: event.id, scheduleStatus: event.scheduleStatus }),
     prisma.faqItem.findMany({
       where: { eventId: event.id, isPublished: true, question: { not: "" }, answer: { not: "" } },
       orderBy: [{ displayOrder: "asc" }, { id: "asc" }], take: 1,
@@ -106,10 +75,7 @@ export async function loadEventExplore(input: {
       "Explore the schedule",
       "Browse the published event program.",
     );
-  if (
-    speakers.some((session) => session.speakerName?.trim()) ||
-    speakerRows.some((speaker) => speaker.name.trim())
-  ) {
+  if (speakers.length > 0) {
     add(
       "speakers",
       "Meet the speakers",
