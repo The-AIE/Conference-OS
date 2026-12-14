@@ -131,12 +131,15 @@ method call, alias used to mutate the array, or other executable statement in
 the authority fails. The guard never imports the module.
 
 The required authority is immutable both in its inferred TypeScript type and
-at runtime. The exact mutable copy is made only at the Next config boundary, so
+at runtime. Its four literals and their order are exactly `tsx`, `ts`, `jsx`,
+`js`, matching Next 16.5.0's effective unset default; the former reversed
+`js`, `jsx`, `ts`, `tsx` order is unsupported. The exact mutable copy is made
+only at the Next config boundary, so
 it is type-correct under the repository's `strict: true` configuration and
 Next 16.5.0's mutable `NextConfig.pageExtensions?: string[]`:
 
 ```ts
-export const PAGE_EXTENSIONS = Object.freeze(["js", "jsx", "ts", "tsx"]);
+export const PAGE_EXTENSIONS = Object.freeze(["tsx", "ts", "jsx", "js"]);
 ```
 
 `next.config.ts` must contain exactly this one named import for the symbol:
@@ -314,6 +317,8 @@ implementation must add
     }
   ],
   "cases": {
+    "pageExtensionDefaultOrder": ["tsx", "ts", "jsx", "js"],
+    "pageExtensionPrecedence": "same-basename resolution under the configured order has the same winner as the unset Next default",
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
@@ -330,6 +335,8 @@ and contains exactly these IDs and package paths:
 | `dynamic-routes` | `dist/docs/app/api-reference/file-conventions/dynamic-routes.md` | bracket, catch-all, and optional-catch-all spelling |
 | `interception-doc` | `dist/docs/app/api-reference/file-conventions/intercepting-routes.md` | meanings of `(.)`, `(..)`, `(..)(..)`, and `(...)` |
 | `interception-parser` | `dist/shared/lib/router/utils/interception-routes.js` | marker order, segment `startsWith` selection, and `path.split(marker, 2)` |
+| `page-extension-default` | `dist/server/config-shared.js` | the effective default order `tsx`, `ts`, `jsx`, `js` |
+| `page-extension-precedence` | `dist/build/sort-by-page-exts.js` | same-basename sorting uses the configured extension order and reverses comparison so the preferred entry is last and overrides prior entries |
 | `page-extensions` | `dist/docs/app/api-reference/config/next-config-js/pageExtensions.md` | configured page extension behavior |
 | `parallel-routes` | `dist/docs/app/api-reference/file-conventions/parallel-routes.md` | named slot and implicit `children` behavior |
 | `route-discovery` | `dist/build/route-discovery.js` | raw private-directory pruning behavior |
@@ -422,8 +429,22 @@ lookup-reachable value must already be immutable: the attachment is frozen;
 the attachment retains the canonical frozen descriptor reference; every
 descriptor-derived object or array field, including `requiredScopes`, is the
 corresponding canonical frozen value rather than a copy; and `def`, its input
-schema, and every other nested array or object are
-recursively frozen. Functions are the only supported non-data leaves. A
+schema, and every other nested array or object are recursively frozen.
+
+Recursive immutability has a closed static proof grammar. A data leaf is a
+primitive literal or a function. A non-leaf object or array is proven only
+when an inline, unshadowed `Object.freeze` wraps a direct object/array literal
+and every property value or array element is already proven by this same
+grammar, or when the expression is exact identifier/property identity with
+the corresponding field of the already proven-frozen canonical descriptor.
+The proof follows no imported or local call and grants no special meaning to
+a callee's name. In particular, `makeDef(...)`, `aclForTool(...)`,
+`deepFreeze(...)`, `Object.freeze(makeDef(...))`, and an outer-frozen
+attachment containing any such result are unproven and fail `unreadable MCP
+registry consumer authority`. A type annotation, readonly type, assertion,
+shallow freeze, copied object/array, or runtime helper cannot substitute for
+the recursive construction proof. Functions are the only supported non-data
+leaves. A
 shallow-frozen attachment, shallow copy, copied mutable scope array, copied
 descriptor object, or nested mutable `def` is unsupported consumer authority,
 even when its current scalar values equal the descriptor. In particular,
@@ -570,6 +591,21 @@ of the identical predicate above. Merely retaining an unused correct
 `toProtocolTools(toolsForRole(ctx.role))`, and any other list source fail
 `unreadable MCP server consumer authority` because they can advertise tools
 that the call path rejects.
+
+The proof continues through the resolved `toProtocolTools` declaration rather
+than stopping at that call expression. On this call path its parameter binding
+is the sole origin of list elements. The returned array must be derived only by
+filtering that parameter with the bound denylist predicate and mapping each
+surviving element's `name`, `description`, and `inputSchema`; every result
+object corresponds to exactly one surviving argument element. A discarded or
+shadowed parameter, a return of `MCP_TOOLS` or `toolsForRole(...)`, a fallback
+or second registry read, concatenation/spread/union with another collection,
+or any call/alias/unresolved flow that can introduce an element not taken from
+the parameter fails `unreadable MCP server consumer authority`. The function's
+default parameter does not authorize its use in the verified call path and
+cannot be referenced as a hidden body source. Thus preserving the outer
+`toProtocolTools(toolsForPrincipal(ctx))` spelling while changing the resolved
+function body cannot satisfy list authority.
 
 The intended principal is one event-scoped API key with role `event_admin`, an
 `eventId`, principal type `API_KEY`, and scopes exactly equal to parsed
@@ -991,6 +1027,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | Set each closed input exactly at its byte/entry/depth cap with a valid bounded fixture, then exceed each dimension by one; separately truncate every input | Boundary fixtures proceed to semantics; each oversized or truncated package, source, manifest, binding, issue, framework, Unicode table, or integrity input fails only its authority-specific `actual`/`kind`/`limit`/`path` diagnostic before partial parsing |
 | Exact repository chain has the frozen literal `PAGE_EXTENSIONS` authority, one base object literal with `pageExtensions: [...PAGE_EXTENSIONS]`, imported Sentry receives base conditionally, imported BotID receives the Sentry result, and the final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution; the effective mutable array is derived only by the exact boundary copy |
 | Compile the accepted authority and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and the installed `withBotId` input type | The frozen inferred readonly array cannot be assigned directly, while `[...PAGE_EXTENSIONS]` assigns without a cast to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId` |
+| Put same-basename `page.tsx` and `page.js` in one fake route directory and resolve them once with Next 16.5.0's unset default and once with the configured frozen authority; then substitute the former reversed `js`, `jsx`, `ts`, `tsx` authority | The pinned `tsx`, `ts`, `jsx`, `js` configuration and unset framework default select the same winner; the reversed list selects the other file and fails the precedence fixture |
 | Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, annotation, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; only the exact frozen literal shape is accepted authority |
 | Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
 | Exact top-level `poison(nextConfig)` precedes the valid wrapper chain; separately, exact `headers() { poison(nextConfig); return []; }` is nested in the base object | Each fails `unreadable Next config authority`; nesting outside the export dataflow cannot hide a protected-binding call |
@@ -998,7 +1035,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | Positive real-shaped base config places `pageExtensions: [...PAGE_EXTENSIONS]` before `webpack` calling `applyPrismaClientAlias(config, isServer)` and later `env`, `images`, `redirects`, and `headers` properties, with `headers` calling `buildSecurityHeaders()` and values containing nested conditional/array spreads | Static config binding passes because no unrelated expression references the base config identifier or `PAGE_EXTENSIONS`; position and safe nesting do not fail |
 | Move the same single `pageExtensions: [...PAGE_EXTENSIONS]` property after `webpack` and between other ordinary named properties without changing any expression | Both current ordering and reordered equivalent pass; property order is not authority |
 | Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, a call argument/method receiver/alias references either protected binding outside the exact allowed chain, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a named property and its nested expressions proven not to reference either protected binding pass |
-| An imported consumer attempts `PAGE_EXTENSIONS.push("mdx")` or indexed assignment; a separate consumer only reads with iteration/`includes`; then config uses the exact boundary copy | The mutation fixture fails TypeScript and a forced runtime mutation throws because the source is frozen; the read-only consumer compiles, and the effective copied inventory remains exactly `js`, `jsx`, `ts`, `tsx` |
+| An imported consumer attempts `PAGE_EXTENSIONS.push("mdx")` or indexed assignment; a separate consumer only reads with iteration/`includes`; then config uses the exact boundary copy | The mutation fixture fails TypeScript and a forced runtime mutation throws because the source is frozen; the read-only consumer compiles, and the effective copied inventory remains exactly `tsx`, `ts`, `jsx`, `js` |
 | Root-package dependency, root-lock dependency, resolved-lock package, and framework-evidence versions all match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails the version diagnostic naming those four sources unambiguously |
 | Resolved `packages["node_modules/next"].integrity` and evidence `packageIntegrity` match; then only evidence integrity changes to a different artifact with the same `16.5.0` version | First passes; second fails `unsupported Next package integrity` independently of version equality |
 | Root dependency version, resolved package version, lock integrity, or fixture version/integrity changes; a fixture adds `excerptSha256`/`sourceSha256`, exceeds the 64 KiB per-excerpt or 256 KiB total-fixture cap, or claims an upgrade with only locally edited text or installed/network docs | Version/integrity drift fails offline and unknown hash fields or cap violations fail closed; locally recomputing a hash cannot bless altered text because no adjacent self-hash is policy, and the artifact byte-comparison checkpoint remains mandatory |
@@ -1040,13 +1077,16 @@ not merely a helper or call-site string. All route paths below are relative to
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
 | Add a tool to the registry without an authority entry; change a valid event descriptor's tier to `system`, add required scope `expenses:write`, or set `noEventTarget: true`; import a new descriptor module or spread it into the registry; remove an authority descriptor while its attachment remains | Each mutation deterministically fails the registry consumer proof or the pinned event-admin coverage policy before route binding; no unlisted descriptor contributor is accepted |
 | Add `import "./extra-tools"` to the server; separately export mutable `BY_NAME = new Map(...)` from the registry while importing a handler module | The first fails `unreadable MCP server consumer authority`; the second fails `unreadable MCP registry consumer authority`; uninspected modules cannot gain a side-effect or mutable-export descriptor admission path |
-| Build a shallow-frozen attachment with copied `requiredScopes`, a shallow-copied descriptor, or mutable nested `def`/input-schema data | Each fails `unreadable MCP registry consumer authority`; every lookup-reachable data value must be canonical and frozen recursively before insertion |
-| A synthetic allowlisted handler executes `BY_NAME.get(otherName).requiredScopes.length = 0` or mutates nested `def`, then a principal lacking the original scope calls `otherName` | The write throws (or is otherwise ineffectual), and the subsequent call remains denied by the unchanged canonical scope; handler execution cannot mutate later authorization |
+| Build a shallow-frozen attachment with copied `requiredScopes`, a shallow-copied descriptor, mutable nested `def`/input-schema data, `def: makeDef(...)`, `def: deepFreeze(makeDef(...))`, or an outer `Object.freeze` around an attachment containing one of those unresolved calls | Each fails `unreadable MCP registry consumer authority`; every lookup-reachable data value must be canonical or proven recursively frozen by the closed inline grammar before insertion |
+| Build `def` and every nested schema object/array with the accepted inline recursive `Object.freeze` grammar; a synthetic allowlisted handler executes `BY_NAME.get(otherName).def.inputSchema.properties.eventId.type = "object"`, then `tools/list` runs again | The attempted write throws, the later protocol output retains the original schema and the same canonical `inputSchema` identity, and the fully frozen construction passes consumer proof |
+| A synthetic allowlisted handler executes `BY_NAME.get(otherName).requiredScopes.length = 0`, then a principal lacking the original scope calls `otherName` | The write throws, and the subsequent call remains denied by the unchanged canonical scope; handler execution cannot mutate later authorization |
 | Run the unmodified `tools/call` body with its exact `asSiteContent`, conditional tier, and conditional `noEventTarget`, and the unmodified `toolsForPrincipal` body with `!denied && (roleCanReach || canUseSiteContentTool)` | Both consumer proofs pass while denylist, event targeting, required scopes, content-only restrictions, and site-content authorization remain enforced |
 | Replace the call tier conditional independently with unconditional `"event"`, `"read"`, or `tool.tier`; replace `noEventTarget` independently with `true` or only `tool.noEventTarget`; replace the list combination with `roleCanReach && canUseSiteContentTool` or append `|| true` | Every call mutation fails `unreadable MCP server consumer authority`; every list mutation fails `unreadable MCP registry consumer authority` |
 | Keep the unmodified legal site-content call path: exact `asSiteContent`, conditional tier, and `noEventTarget: asSiteContent || tool.noEventTarget === true` | Passes without requiring raw descriptor arguments; denylist, scope, event-target, content-only, and site-content gates remain mandatory |
 | Change `isContentOnlyPrincipal` to `return false`, invert it, delete its server condition, or move that condition after `authorizeToolCall`; keep all other gates exact | The ACL-body mutation fails `unreadable ACL authority`; deletion, inversion at the call site, or movement fails `unreadable MCP server consumer authority`; the unmodified position between `asSiteContent` and authorization passes |
 | In `tools/list`, replace current `toProtocolTools(toolsForPrincipal(ctx))` with `toProtocolTools(MCP_TOOLS)` or `toProtocolTools(toolsForRole(ctx.role))` while leaving `toolsForPrincipal` exact but unused | Each fails `unreadable MCP server consumer authority`; the current exact nested call passes and cannot bypass the pinned denylist/role/site-content list predicate |
+| Leave `toProtocolTools(toolsForPrincipal(ctx))` unchanged but change the resolved `toProtocolTools` body to discard its parameter and return/map `MCP_TOOLS`, or concatenate/spread `MCP_TOOLS`, `toolsForRole(...)`, or another hidden source into the result | Each fails only `unreadable MCP server consumer authority`; preserving the outer call cannot hide a second list source |
+| Keep the outer list call and use a `toProtocolTools` body whose result is derived only by denylist-filtering its parameter and mapping each survivor's protocol fields | The list consumer proof passes; every advertised object comes only from the already principal-filtered argument |
 | Remove or shadow any required ACL helper at list or call, attach a copied/restated descriptor instead of the shared object, remove either consumer attachment, or leave an authority descriptor unattached | Exact raw consumer mutation fails the affected consumer authority; no unrelated MCP input is read |
 | Manifest route is missing/extra/duplicated, binding key is missing/extra/duplicated, or two inventory sources normalize to a forbidden collision | Deterministic exact-key join fails before policy validation; manifest contains no duplicated discriminator/value state |
 | Gap issue key/number/state/revision/coverage changes independently | Missing, closed, substituted, unused, and revision mismatch each fail offline |
