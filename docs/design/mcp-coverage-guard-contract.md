@@ -5,11 +5,12 @@
 not implement or prove MCP coverage, and it does not close the issue.
 
 This design-only replacement was authorized after
-[#735](https://github.com/The-AIE/Conference-OS/pull/735) was closed. It is
-corrected on `origin/main` at `74c85a2672357daf8ab0b8dc5b7e404dbb923cfe`
-and pinned Next.js 16.5.0 conventions. The failed rounds in
-`review-735a.grok.md` through `review-735j.grok.md` are historical evidence,
-not implementation copy.
+[#735](https://github.com/The-AIE/Conference-OS/pull/735) was closed. That PR is
+historical context, not evidence needed to implement or review this contract.
+The self-contained rules and acceptance matrix below are authoritative. An
+independent reviewer can verify their framework basis in the checked-in
+`package.json`, `package-lock.json`, the pinned Next.js 16.5.0 documentation
+under `node_modules/next/dist/docs/`, and the repository paths named here.
 
 ## Boundary and exact contract
 
@@ -18,65 +19,59 @@ no others:
 
 | Input | Exact contract | Owner |
 |---|---|---|
-| Next configuration | The object returned by normal `loadConfig(PHASE_PRODUCTION_BUILD, repositoryRoot)`, with no `rawConfig` option, and that object's own `configOrigin` and `pageExtensions` values | `next.config.ts` owners |
-| Extension authority | The syntax and runtime value of one readonly literal string array named `PAGE_EXTENSIONS`, exported by future `src/lib/page-extensions.ts`; the guard imports it and proves with TypeScript AST symbol resolution that production `next.config.ts` consumes that exact named export | routing/configuration owners |
-| Route tree | `src/app/(admin)/organizer/`, interpreted relative to `src/app/`; filesystem access is through an injected adapter whose directory reads explicitly report either a complete listing or an incomplete/error result | organizer route owners |
+| Framework compatibility | Raw bytes of root `package.json` and `package-lock.json`; both must pin the same exact supported Next version | dependency owners |
+| Extension authority | Raw bytes of future `src/lib/page-extensions.ts`: one readonly literal string array named `PAGE_EXTENSIONS`; and raw bytes of root `next.config.ts`, whose final exported object must override `pageExtensions` with that exact imported symbol | routing/configuration owners |
+| Route tree | Repository-root traversal of `src/app/`; filesystem access is through an injected adapter whose directory reads explicitly report either a complete listing or an incomplete/error result | App Router route owners |
 | Coverage manifest | Raw bytes of future `docs/mcp-coverage.json`: one JSON object whose keys are normalized route keys and whose values have exactly one of the `tools`, `exempt`, `redirect`, or `gap` shapes defined below | route owners |
 | Reviewed bindings | Future `docs/mcp-coverage-bindings.json`, an independently written literal policy record keyed by route, plus independent issue-evidence records | MCP/route reviewers |
-| Tool authority | `BY_NAME` tool descriptors from `src/lib/mcp-tools/registry.ts` and exposure policy from `src/lib/mcp-acl.ts` | MCP registry/ACL owners |
+| Tool authority | `BY_NAME` descriptors from `src/lib/mcp-tools/registry.ts`; deny, tier/role, scope, and principal-callability policy from `src/lib/mcp-acl.ts` | MCP registry/ACL owners |
 
-Normal `loadConfig` returns the finalized configuration object itself; it does
-not return `{ config }`, a namespace wrapper, or the imported module. The guard
-must consume that returned object, `config.configOrigin`, and
-`config.pageExtensions`. It must not scan raw config text, parse comments,
-infer a config value from an assignment, or inspect `.default` on a wrapper.
-The sole source-level config check is the TypeScript AST symbol proof specified
-below; runtime truth still comes from the normally loaded object. Next's
-`rawConfig` branch can return a module-shaped value, so the guard must not use
-it. This follows `node_modules/next/dist/server/config.js` and avoids the
-comment, alias, wrapper, and late-assignment failures found in reviews
-735f–735i.
+The future guard is deterministic, offline, and side-effect-free: it reads
+bytes and filesystem metadata only. It must not import or call
+`next/dist/server/config`, `loadConfig`, `next.config.ts`, either wrapper in that
+file, any route module, or `src/lib/page-extensions.ts`. It must not run Git,
+consult environment variables (including
+`__NEXT_PRIVATE_STANDALONE_CONFIG`), load plugins, call the network, or evaluate
+JavaScript or TypeScript. It parses the two TypeScript sources with the public
+compiler API already used by the repository. A parse/read/symbol-resolution
+failure produces the stable diagnostic `unreadable extension authority:
+<repository-relative-path>: <reason>` and a nonzero command exit; defaults are
+never substituted.
 
-Before loading configuration, the guard must reject a present
-`__NEXT_PRIVATE_STANDALONE_CONFIG`, including the empty string. It must require
-the repository-root `next.config.ts` file to exist and require the loaded
-object's own `configOrigin` to equal `next.config.ts`; `configOrigin: "default"`
-or any other origin fails. A missing file therefore cannot be accepted merely
-because `loadConfig` returns Next's finalized defaults.
+`src/lib/page-extensions.ts` is the single literal authority for the effective
+`pageExtensions` contract. Its only accepted declaration is an exported `const`
+named `PAGE_EXTENSIONS` whose initializer is an `as const` assertion directly
+around an array literal of string-literal elements. The AST-derived values must
+be nonempty, unique, and contain no leading dot. Parenthesized or otherwise
+wrapped expressions, spreads, identifiers, `Object.freeze`, conditionals,
+environment reads, `||`, `??`, and defaulting expressions fail. Nothing imports
+the module to obtain a runtime value.
 
-The shared array is the single source of truth for production and the guard.
-Its only accepted declaration is an exported `const` named `PAGE_EXTENSIONS`
-whose initializer is an `as const` assertion directly around an array literal
-of string-literal elements. The syntax check operates on the TypeScript AST;
-parenthesized or otherwise wrapped expressions, spreads, identifiers,
-`Object.freeze`, conditionals, environment reads, `||`, `??`, and defaulting
-expressions fail even when their runtime value equals the accepted array or
-Next's defaults. Type annotations and alternate assertions are not substitutes
-for the direct readonly literal. Comments and the copyright header do not
-affect this syntax check.
+The guard proves that Next receives that authority without evaluating config.
+`next.config.ts` must have exactly one named `PAGE_EXTENSIONS` import whose
+resolved declaration is the authority above. Its default export must resolve
+through local `const` identifiers to one final object literal. That literal may
+spread a base or wrapped config first, but its last property that could affect
+`pageExtensions` must be the explicit shorthand or property assignment
+`pageExtensions: PAGE_EXTENSIONS` bound to the imported symbol. A later spread
+or property, computed property, assignment outside that final literal,
+alternative export branch, unresolved flow, or separately written equal array
+fails. Thus wrappers may construct the spread value during a real Next build,
+but cannot replace the final literal override, and the guard never executes
+them. Comments, aliases, plugin output, and environment-sensitive values are
+not extension authorities.
 
-`next.config.ts` must set `pageExtensions` from that export. Using the TypeScript
-AST and checker, the guard requires exactly one named `PAGE_EXTENSIONS` import
-whose resolved declaration is the export in `src/lib/page-extensions.ts`; the
-initializer of the production config object's sole `pageExtensions` property
-must resolve to that imported symbol. The object may reach the default export
-through local identifiers, conditionals, and wrapper calls only when every
-config-valued branch carries that same property-bearing object; another
-`pageExtensions` property, assignment, spread that can supply the property, or
-an unresolved or ambiguous flow fails. This proof inspects binding identity,
-not spelling: a separately written array literal fails even when its strings
-equal `PAGE_EXTENSIONS` exactly.
-
-The guard then validates the shared declaration's literal syntax and imported
-runtime value, validates the normally loaded configuration's own value, and
-requires both arrays to be nonempty with unique extension tokens that have no
-leading dot and to match in exact order and value. Equality with Next's default
-extensions, an independent equal-valued literal, an environment fallback, or a
-defaulting expression is not proof of the shared export dependency. An
-unreadable or missing config or extension module, a load or validation error,
-an absent or malformed own property, an unacceptable origin or syntax, an
-unproved config binding, or any mismatch fails. There is no fallback to Next's
-defaults after any attempted read.
+Compatibility is explicit and upgrade-aware. The first implementation supports
+exactly Next `16.5.0`; `package.json`'s dependency,
+`package-lock.json`'s `packages[""].dependencies.next`, and its
+`packages["node_modules/next"].version` must all be exact `16.5.0`. Missing,
+ranged, different, or later values fail with `unsupported Next pageExtensions
+contract: <manifest-version>/<root-lock-version>/<resolved-lock-version>`.
+Supporting an upgrade requires a reviewed contract/test change against the new
+checked-in Next App Router documentation before adding that exact version to
+the guard. This check uses no private Next import. A missing/unreadable config
+or authority, malformed literal, absent final override, unsupported version,
+or ambiguous binding fails with no fallback to Next defaults.
 
 The pure result is `{ inventory, diagnostics }`. `inventory` is the
 code-unit-sorted list of normalized route keys with source provenance;
@@ -133,24 +128,48 @@ Therefore an exemption cannot replace a reviewed tool or gap contract, a gap
 cannot be substituted between routes, and a tool set cannot be changed without
 changing reviewed policy.
 
-Placeholder rejection is deterministic. Normalize the rationale with Unicode
-NFKC, apply full Unicode default case folding, remove every Unicode format
-character (`General_Category=Format`), replace each maximal run of Unicode
-punctuation or whitespace with one ASCII space, and trim leading and trailing
-spaces, in that order. Apply the same normalization to the deny phrases `n/a`,
-`na`, `todo`, `tbd`, `later`, `future`, `pending`, `none`, `coming soon`,
-`not yet`, and `not currently exposed`. Reject when the normalized rationale
-equals a normalized deny phrase or begins with that complete phrase followed by
-an ASCII space. Do not use raw substring matching: a deny phrase inside a
-larger token does not match. This check is in addition to exact-rationale
-matching.
+Placeholder rejection is deterministic and normalization happens before any
+acceptance decision. Apply Unicode 16.0.0 `NFKC_Casefold` (the closed operation
+defined by that version's `DerivedNormalizationProps.txt`, not one NFKC pass
+followed by case folding), remove every Unicode format character
+(`General_Category=Format`), replace each maximal run of Unicode punctuation or
+whitespace with one ASCII space, and trim leading and trailing spaces, in that
+order. Apply that complete pipeline to both rationale and deny entries; a
+one-pass `normalize("NFKC").casefold()` substitute is not conforming.
 
-`tools` is truthful only when every reviewed operation on the route is assigned
-to a tool present in `BY_NAME` and not excluded by MCP exposure policy. A tool
-descriptor with `write: false` can never satisfy a write operation. Tool names
-are not inferred from source imports, descriptions, or similarly named
-fragments. A route with any uncovered operation uses its reviewed gap until the
-gap is fully resolved.
+Reject first when the normalized rationale is empty. This includes raw empty or
+whitespace-only text, punctuation-only values such as `—` or `...`, a lone
+zero-width character such as `\u200b`, and compatibility-only punctuation such
+as `﹣` (U+FE63 SMALL HYPHEN-MINUS) that normalizes away, even when the reviewed
+binding contains the exact same raw placeholder. Then reject only an exact
+full-string match in this closed deny
+set: `n/a`, `na`, `todo`, `tbd`, `later`, `future`, `pending`, `none`,
+`coming soon`, `not yet`, `not currently exposed`, `n/a add later`, and
+`not currently exposed waiting`. There is no prefix or substring rejection.
+Consequently reviewed explanations such as `None of this page's controls mutate
+state; it renders a static help panel`, `Future-dated events only display a
+read-only countdown`, `Pending invoices are displayed read-only`, `Later
+sessions remain visible in the draft schedule`, `Not yet finalized sessions are
+visibly labelled draft`, and `Navigation is handled by the event index` pass
+placeholder screening. Exact raw-rationale binding and every other exemption
+rule still apply.
+
+The intended principal for organizer-route coverage is one event-scoped API
+key with `role: "event_admin"`, the event being organized as `eventId`, and
+exactly `DEFAULT_SCOPES_FOR_ROLE.event_admin`. This pins the ordinary organizer
+authority instead of assuming a system-wide, Clerk-only, or specially minted
+principal. `tools` is truthful only when every reviewed operation is assigned
+to a `BY_NAME` descriptor that all MCP list/call gates expose to that principal:
+the name is not denied; `roleCanReach("event_admin", tool.tier)` is true; the
+descriptor ACL's `minRole` agrees with its tier and is no higher than
+`event_admin`; `requiredPermission` is `mcp`; every `requiredScopes` entry is in
+the pinned principal's scope set; and event targeting/options do not require a
+system-wide or content-only principal. A `system`/`cos_admin` tool, a tool with
+an extra scope such as `expenses:write`, or a `noEventTarget` system-wide tool
+cannot cover an ordinary organizer route. A descriptor with `write: false`
+cannot satisfy a write operation. Tool names are not inferred from imports,
+descriptions, or similar fragments. Any operation without a callable compatible
+tool remains a reviewed gap until fully resolved.
 
 The two current redirect-only pages are pinned to their real canonical
 destinations: `.` redirects to `events`, and `events/[slug]` redirects to
@@ -166,56 +185,70 @@ parsing route source.
 
 ## Next.js 16 route normalization
 
-The walker inventories every `page.<extension>` and `route.<extension>` for
-every configured extension. The filename is matched exactly; an extension such
-as `mdx` admits `page.mdx` and `route.mdx`. Ordinary directories add literal
-segments. `[id]`, `[...slug]`, and `[[...slug]]` remain literal, case-preserved
-segments in the key. POSIX `/` separates keys and the organizer root key is
-`.`.
+Starting at repository root, the walker traverses all of `src/app/`, not a
+physical `(admin)/organizer` subtree. It inventories every
+`page.<extension>` and `route.<extension>` for every configured extension. The
+filename is matched exactly; an extension such as `mdx` admits `page.mdx` and
+`route.mdx`. For each candidate it derives the App Router URL from the complete
+path relative to `src/app` using the rules below, then keeps every URL whose
+first URL segment is exactly `organizer`. It strips that segment to form the
+manifest key; `/organizer` is `.`. Thus `(ops)/organizer/payouts/page.tsx` and
+`@modal/(...)organizer/x/page.tsx` are in scope even though neither is below
+`(admin)/organizer`. Ordinary URL directories add literal segments. `[id]`,
+`[...slug]`, and `[[...slug]]` remain literal, case-preserved segments. POSIX
+`/` separates keys.
 
 Normalization follows the pinned App Router rules:
 
 1. Prune any filesystem directory whose name starts with `_` and its entire
-   subtree before any decoding. For every retained segment, replace each exact
-   uppercase three-character sequence `%5F` with `_` in the inventory key; do not decode
-   lowercase `%5f`. Because manifest keys are already normalized route keys,
-   any manifest key containing `%5F` is noncanonical and fails rather than
-   being decoded. Remove route-group segments such as `(admin)` and named
+   subtree before any decoding. For every retained segment, replace `%5F` and
+   `%5f` with `_`; percent escapes are case-insensitive. Because manifest keys
+   are already decoded normalized route keys, a key containing either spelling
+   (matched case-insensitively) is noncanonical and fails rather than being
+   decoded. Remove route-group segments such as `(admin)` and named
    parallel-slot segments such as `@modal` from the URL; neither consumes an
    interception level.
-2. Preserve source provenance, including route-group and slot lineage. Pages in
-   different named slots may share a URL and become one manifest key without a
-   false collision. The implicit children slot and `@children` are the same
-   slot, so two sources there conflict. Distinct ordinary sources in the same
-   slot that normalize to one URL also conflict.
+2. Preserve repository-relative source provenance, including route-group and
+   slot lineage, before filtering for `/organizer`. Pages in different named
+   slots may share a URL and become one manifest key without a false collision.
+   The implicit children slot and `@children` are the same slot, so two sources
+   there conflict. Distinct canonical sources such as `(admin)/organizer/x` and
+   `(ops)/organizer/x`, escape aliases such as `%5Fprivate` and `%5fprivate`, or
+   distinct ordinary sources in one slot that derive one URL conflict and fail
+   with all source paths. A physical `_private` directory remains pruned before
+   decoding; the literal normalized key `_private` from either escape is not.
 3. On the group/slot-normalized app path, recognize interception markers in
    Next's order: `(..)(..)`, `(.)`, `(..)`, `(...)`. Apply only the first marker.
    Later different marker-looking text stays literal. If that same marker text
    occurs again, or the first marker over-climbs, has no target, or otherwise
    cannot be modeled, fail with an invalid-interception diagnostic.
-4. `(.)` starts from the intercepting route, `(..)` climbs one route segment,
-   `(..)(..)` climbs two, and `(...)` starts at the `src/app` root. After
-   resolution, include the route only when its target is under `/organizer` and
-   strip that prefix for the inventory key. A conclusively outside target is
-   outside this guard's URL boundary; an ambiguous construct fails rather than
-   disappearing.
+4. `(.)` starts from the intercepting route, `(..)` climbs one URL segment,
+   `(..)(..)` climbs two, and `(...)` starts at the `src/app` URL root. Route
+   groups and slots never consume a climb. Resolve the full target URL first;
+   then apply the exact first-segment `/organizer` filter. A conclusively
+   outside target is outside this guard's URL boundary; an ambiguous construct
+   fails rather than disappearing.
 5. A canonical page and its valid intercepting or named-slot companion may
    share the key. Two canonical sources, two sources in the same slot, a page
    and handler conflict, or any other unmodeled alias is a path collision and
    fails.
 
-These rules reflect the pinned docs at
-`node_modules/next/dist/docs/app/getting-started/project-structure.md` and
-`app/api-reference/file-conventions/{route-groups,parallel-routes,intercepting-routes,dynamic-routes}.md`.
-They also reflect the first-marker behavior in
+The extension and route rules are reviewable in the pinned files
+`node_modules/next/dist/docs/app/api-reference/config/next-config-js/pageExtensions.md`,
+`node_modules/next/dist/docs/app/getting-started/project-structure.md`,
+`node_modules/next/dist/docs/app/api-reference/file-conventions/route-groups.md`,
+`node_modules/next/dist/docs/app/api-reference/file-conventions/parallel-routes.md`,
+`node_modules/next/dist/docs/app/api-reference/file-conventions/intercepting-routes.md`,
+and `node_modules/next/dist/docs/app/api-reference/file-conventions/dynamic-routes.md`.
+The first-marker rule is independently pinned to
 `node_modules/next/dist/shared/lib/router/utils/interception-routes.js` without
 importing a private Next module into repository code.
 
 ### Filesystem containment
 
-Resolve the organizer root once, then inspect each entry with `lstat` and each
-symlink hop with `readlink`. Follow a file or directory link only when every
-hop remains beneath the resolved organizer root. A hop outside the root fails
+Resolve the `src/app` traversal root once, then inspect each entry with `lstat`
+and each symlink hop with `readlink`. Follow a file or directory link only when
+every hop remains beneath the resolved `src/app` root. A hop outside the root fails
 even if a later hop returns inside; a final outside target, broken link,
 permission error, unsupported special file, or unreadable directory also
 fails. Nothing outside the root is traversed.
@@ -242,12 +275,12 @@ bounds are guard constants covered by tests, not configurable escape hatches.
 
 | Condition | Required result |
 |---|---|
-| Standalone-config environment is present; config file or shared module is missing; `configOrigin` is `default` or not `next.config.ts`; shared export is not a direct readonly literal; production config's exact binding to that export is unproved; config cannot load/validate; or configured and shared extensions differ | Fail; equality with defaults or an independent literal is not proof and defaults are never substituted |
+| Package/lock Next versions are absent, ranged, mismatched, or unsupported; config or authority is missing/unreadable; shared export is not a direct readonly literal; or final config override does not bind exactly to it | Fail without executing config; equality with Next defaults or an independent literal is not proof, and defaults are never substituted |
 | Manifest or reviewed policy cannot be read/parsed | Fail; report the input, not partial coverage |
 | Traversal is empty, explicitly incomplete, unreadable, cyclic, over budget, or encounters an unsupported entry | Fail; never accept a vacuous inventory or entries from an incomplete read |
 | Route or manifest keys are duplicate, missing, stale, noncanonical, or collide | Fail with all deterministic key diagnostics |
-| Tool is unknown, denied, unregistered, wrong for the reviewed binding, or read-only for a write | Fail that route and operation |
-| Exemption is free text, padded, placeholder-like, not the exact reviewed route rationale, or a redirect record has operations or a changed/noncanonical destination | Fail; exemptions never erase reviewed tools/gaps and redirects never claim operations |
+| Tool is unknown, denied, unregistered, wrong for the reviewed binding, above `event_admin`, requires a scope absent from the pinned principal, requires a system-wide/content-only principal, or is read-only for a write | Fail that route and operation; registration alone is never callability proof |
+| Exemption is free text, padded, empty after normalization, an exact closed-set placeholder, not the exact reviewed route rationale, or a redirect record has operations or a changed/noncanonical destination | Fail; exemptions never erase reviewed tools/gaps and redirects never claim operations |
 | Gap issue/evidence is missing, non-open, substituted, unbound, unused, or revision-stale | Fail offline; live open-state confirmation remains a review checkpoint |
 | Symlink escapes on any hop, breaks, cannot be inspected, or cycles | Fail before visiting the target |
 | Route construct cannot be normalized exactly under the contract | Fail; do not guess, drop, or map it to a nearby route |
@@ -256,19 +289,18 @@ bounds are guard constants covered by tests, not configurable escape hatches.
 
 The implementation should keep I/O at the edge:
 
-- `loadCoverageConfig` rejects standalone input, proves the config origin,
-  shared-export syntax, and exact AST symbol binding from the production config,
-  loads normal Next config, and validates it against the shared extension
-  export.
-- `walkOrganizer(fs, roots, extensions)` uses an injected filesystem interface
+- `readExtensionAuthority(rawPackage, rawLock, rawConfig, rawAuthority)` parses
+  bytes only, checks the supported exact Next version, and proves the literal
+  plus final config override by AST symbol identity without importing any input.
+- `walkAppRoutes(fs, appRoot, extensions)` uses an injected filesystem interface
   with closed complete/incomplete directory-read results and returns
   provenance-rich candidates or typed traversal errors.
 - `normalizeRoute(candidate, appRoot, organizerPrefix)` is pure and implements
   the rules above.
 - `parseCoverage(rawManifest, rawBindings)` is pure, duplicate-aware, and
   returns typed data only after complete schema validation.
-- `validateCoverage(inventory, manifest, bindings, byName, isDenied)` is pure
-  and returns every deterministic policy diagnostic.
+- `validateCoverage(inventory, manifest, bindings, byName, acl, principal)` is
+  pure and returns every deterministic policy and callability diagnostic.
 - the command only composes these seams and sets the exit code.
 
 Tests are written red before each seam. Mutation cases must change the real
@@ -276,18 +308,22 @@ consumer or input, not merely test a helper or search for a call-site string.
 
 | Red-first acceptance or mutation | Required proof |
 |---|---|
-| `__NEXT_PRIVATE_STANDALONE_CONFIG` is present as an empty string or matching JSON | Rejected before `loadConfig`; standalone input is never configuration proof |
-| `next.config.ts` is missing, or load returns `configOrigin: "default"` with default `pageExtensions` | Both fail; a returned default object is not proof that repository configuration exists |
-| Shared `PAGE_EXTENSIONS` is `[...] as const` with only string-literal elements | Syntax and runtime validation pass when the loaded config has the same own value and `configOrigin: "next.config.ts"` |
-| Shared export uses any syntax other than the direct readonly literal, including an alias, spread, wrapper, `Object.freeze`, environment fallback, conditional, `\|\|`, `??`, or another defaulting expression whose value equals the literal or Next defaults | Syntax validation fails; runtime equality is insufficient |
-| Config source contains misleading `pageExtensions` comments; config reaches its value through an alias/wrapper | Normal loaded object wins only after origin, shared-literal, and exact symbol-binding proof; matching shared value passes, mismatch or load error fails with no default fallback |
-| Production config replaces its imported `PAGE_EXTENSIONS` initializer with a separately written array literal containing the exact same strings | AST symbol-binding proof fails before value comparison; equal values cannot substitute for dependency on the shared export |
-| Shared literal changes | Both loaded production config and guard expectation change; an independently changed config fails |
+| Guard runs with different environment values, a Git executable that would fail, and wrapper modules that throw when imported | Same inventory and diagnostics in every run because config, wrappers, Git, and environment are never executed or consulted |
+| `next.config.ts` or authority is missing/unreadable, or only Next's default extensions remain | Stable `unreadable extension authority: <path>: <reason>` or binding diagnostic; defaults never make the guard pass |
+| Manifest dependency, root lock dependency, and resolved lock package all pin `16.5.0`; one changes independently, becomes a range, or upgrades without a contract change | Exact triple passes compatibility; every mismatch or unsupported version fails with the pinned compatibility diagnostic |
+| Shared `PAGE_EXTENSIONS` is `[...] as const` with only string-literal elements and the final default-export object ends in `pageExtensions: PAGE_EXTENSIONS` | Static syntax, value, and symbol-binding validation pass without importing either file |
+| Shared export uses any syntax other than the direct readonly literal, including an alias, spread, wrapper, `Object.freeze`, environment fallback, conditional, `\|\|`, `??`, or another defaulting expression whose value equals the literal or Next defaults | Static validation fails; equality and defaults are insufficient |
+| Final config object spreads wrapped config before its explicit authority override; then a spread/property is moved after the override or an alternative export branch is added | First form passes; each later or ambiguous source fails without executing the wrapper |
+| Production config replaces imported `PAGE_EXTENSIONS` with a separately written array containing the exact same strings | AST symbol-binding proof fails; equal values cannot substitute for the authority |
+| Shared literal changes without changing any guard constant | Discovered extensions change from the parsed authority; there is no duplicated runtime/default array to update |
 | Configured `jsx`, `tsx`, and `mdx` | `page.*` and `route.*` for all three enter inventory; omitting each manifest key fails |
 | `_private/page.tsx` and `_private/child/page.tsx` | The directory and subtree are pruned; neither produces an inventory key |
-| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx` | Exact keys are `_private` and `%5fprivate`, respectively; neither filesystem directory is pruned |
-| `events/%5Fagenda/page.tsx`, plus manifest keys `events/_agenda` and `events/%5Fagenda` in separate cases | Exact inventory key is `events/_agenda`; the first manifest key is canonical and the second fails as noncanonical |
+| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx`, each alone | Both spellings produce exact literal key `_private`; neither filesystem directory is pruned, and manifest key `_private` covers either case |
+| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx` together | Fail closed as two canonical sources colliding on literal `_private`, with both source paths in the diagnostic |
+| `events/%5Fagenda/page.tsx`, plus manifest keys `events/_agenda`, `events/%5Fagenda`, and `events/%5fagenda` in separate cases | Exact inventory key is `events/_agenda`; the literal underscore key is canonical and both escape spellings fail as noncanonical |
 | Route groups, `[id]`, `[...slug]`, and `[[...slug]]` | Groups disappear and dynamic spelling is preserved exactly |
+| `(ops)/organizer/payouts/page.tsx` outside `(admin)` | Repository-root traversal derives `/organizer/payouts`, inventories `payouts`, and a manifest without it fails |
+| `@modal/(...)organizer/x/page.tsx` outside every physical organizer subtree | Root interception derives `/organizer/x`, inventories `x` with slot/interceptor provenance, and a manifest without it fails |
 | Canonical page plus named-slot siblings | One URL key, no false collision; two sources in one slot and ordinary group aliases fail |
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; a manifest without it fails `missing route key: (..)secret` |
 | `events/@modal/(...)organizer/events/(.)settings/page.tsx` | Exact key `events/(.)settings`; classifying only `events/settings` still fails missing key |
@@ -296,21 +332,31 @@ consumer or input, not merely test a helper or search for a call-site string.
 | In-root link, outside link, outside bounce back in, broken link, and cycle | In-root target is followed; every other case fails before escape or omission |
 | Host cannot create native symlinks | Always-run fake-filesystem cases prove all link behavior; a native integration may record the classified platform limitation but cannot turn an unexecuted assertion into a pass |
 | Duplicate/stale/missing route keys and malformed discriminator shapes | Each mutation fails through the public command seam |
+| Event-tier read tool with no extra scopes covers a reviewed read for the pinned event-admin principal | Passes registration, deny, role/minimum-role, scope, targeting, and mode checks |
+| Event-tier write tool whose required scopes are all in `DEFAULT_SCOPES_FOR_ROLE.event_admin` covers a reviewed write | Passes only when the descriptor is writable and all callability checks agree |
 | Unknown/denied tool, misspelled name, or read tool substituted for a write | Exact route/operation diagnostic |
+| System-tier/minimum-`cos_admin` tool is assigned to an event-admin route operation | Fails role/minimum-role compatibility even when registered and not denied |
+| Event-tier tool requiring `expenses:write` or another scope absent from the pinned principal | Fails required-scope compatibility even when role, registration, and mode match |
+| Tool requires a system-wide `noEventTarget` or content-only principal | Fails targeting/principal compatibility for the event-scoped API-key principal |
 | Tool, gap, ordinary-exemption, and redirect discriminators substituted between reviewed routes | All substitutions fail even when the substituted tool, issue, rationale, or destination is otherwise valid |
 | Gap issue number/URL/title/state/revision or route binding changed independently | Missing, closed, substituted, and stale evidence each fail without time or network |
 | Redirect record gains a read/write operation; `.` destination changes from `events`; `events/[slug]` destination changes from `events/[slug]/analytics`; redirect rationale is placed in a tool or gap record | Every case fails through the public command seam |
-| Placeholder inputs `todo\u200b`, `NA`, `n/a - add later`, and `not currently exposed: waiting` | All fail after deterministic normalization and whole-phrase boundary matching |
-| Unrelated rationale `navigation is handled by the event index` | Passes placeholder screening because the `na` characters are inside a larger token, not a whole-token or prefix boundary |
+| Empty, whitespace, `—`, `...`, `\u200b`, and `﹣` (compatibility punctuation), with identical raw reviewed bindings | All normalize first to empty and fail; exact binding cannot bless an empty rationale |
+| Placeholder inputs `todo\u200b`, `NA`, `n/a - add later`, and `not currently exposed: waiting` | All become exact members of the closed normalized deny set and fail |
+| Compatibility spelling `ᴺ/ₐ` (modifier capital N, slash, subscript a) | Unicode 16.0.0 `NFKC_Casefold` yields `n/a`, so the disguised placeholder fails |
+| U+01F0 LATIN SMALL LETTER J WITH CARON in a normalization fixture | Closed normalization is stable (`ǰ`), rather than leaving the one-pass decomposed `j` + combining caron result |
+| Rationales beginning `None of this page's controls...`, `Future-dated events...`, `Pending invoices...`, `Later sessions...`, and `Not yet finalized sessions...` | All pass placeholder screening because only exact full-string deny entries fail |
+| Unrelated rationale `Navigation is handled by the event index` | Passes placeholder screening; there is no prefix or substring denial |
 | Padded exemption or redirect rationale/destination substitution | Exact reviewed exemption failure |
 | Walker returns zero | Empty traversal failure; no manifest can make it green |
 | Adapter reports `{ status: "incomplete", entries, error }`, including after accumulating some directory entries or encountering an underlying listing error | Typed path-specific traversal failure; no accumulated entries or manifest can make it green |
 | Adapter returns an apparently complete listing that does not mention a directory | The listing alone cannot prove the directory existed; this is an adapter-contract violation, not a detectable walker omission, and no test may claim otherwise |
 
-The four nested-interception rows are the final blocker from
-`review-735j.grok.md`. Reviews 735a–735i additionally motivate the symlink-hop,
-parallel-slot, loaded-config, exact-binding, redirect, issue-evidence, and
-read-versus-write mutations above.
+The acceptance table is self-contained review evidence. Framework behavior is
+anchored to the repository-pinned version and the Next documentation paths at
+lines above; ACL behavior is anchored to `src/lib/mcp-acl.ts` and
+`src/lib/mcp-tools/registry.ts`. The later implementation must put these cases
+in focused tests and make them pass through the public command seam.
 
 ## One later implementation PR
 
@@ -339,9 +385,10 @@ evidence, the issue is missing or closed, or the binding and evidence revisions
 differ. Only that later review can approve the created extension, config
 binding, manifest, bindings, and issue evidence.
 
-Non-goals are MCP tools or handlers, runtime route behavior, RBAC/tiers/scopes,
-schema or migrations, workflows, dependencies, secrets or configuration
-variables, hosted issue lookups, deployment/repository settings, UI changes,
+Non-goals are adding or changing MCP tools, handlers, ACL tiers, roles, or
+scopes; runtime route behavior; schema or migrations; workflows, dependencies,
+secrets or configuration variables, hosted issue lookups, deployment/repository
+settings, UI changes,
 whole-source semantic inference, and automatic approval of coverage claims.
 The later PR must still say `Refs #190`: a green structural guard proves only
 that the reviewed contract is internally complete, not that every organizer
