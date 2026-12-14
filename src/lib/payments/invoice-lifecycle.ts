@@ -62,5 +62,6 @@ export async function resolveRefundActivity(
 /** A multi-capture receipt plus its still-bound order identifies every seat funded by that capture. */
 export async function findCaptureRegistrations(paymentIntentId: string) {
   const receipt = await invoiceCaptureReceipt(paymentIntentId);
-  return prisma.registration.findMany({ where: receipt ? { OR: [{ stripePaymentId: paymentIntentId }, { ticketOrder: { stripeInvoiceId: receipt.entityId, paymentStatus: 'PAID' } }] } : { stripePaymentId: paymentIntentId }, select: { id: true, eventId: true, status: true, stripePaymentId: true, paidAmountCents: true } });
+  const rows = await prisma.registration.findMany({ where: receipt ? { OR: [{ stripePaymentId: paymentIntentId }, { ticketOrder: { stripeInvoiceId: receipt.entityId, paymentStatus: 'PAID' } }] } : { stripePaymentId: paymentIntentId }, select: { id: true, eventId: true, status: true, stripePaymentId: true, paidAmountCents: true, ticketOrder: { select: { stripeInvoiceId: true, paymentStatus: true } } } });
+  return rows.map(({ ticketOrder, ...row }) => ({ ...row, invoiceFunded: !!receipt || (!!ticketOrder?.stripeInvoiceId && ticketOrder.paymentStatus === 'PAID') }));
 }

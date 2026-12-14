@@ -19,7 +19,7 @@ import {
   capturedPaymentRejectedSummary,
 } from '@/lib/activity-write';
 import { applyInvoiceCaptureRefund, invoiceRefundBlocksRestoration } from '@/lib/payments/invoice-capture-refund';
-import { disputeTransition } from '@/lib/payments/dispute-state';
+import { disputeTransition, disputeBlocksRestoration } from '@/lib/payments/dispute-state';
 import { resolveRefundActivity, findCaptureRegistrations } from '@/lib/payments/invoice-lifecycle';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
@@ -121,7 +121,7 @@ export type LiveRegistration = {
   eventId: string;
   status: RegistrationStatus;
   stripePaymentId: string | null;
-  paidAmountCents: number | null;
+  paidAmountCents: number | null; invoiceFunded?: boolean;
 };
 
 export type PaymentAuditRecord = {
@@ -457,14 +457,14 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
         const current = await tx.registration.findUniqueOrThrow({ where: { id } });
         const dispute = audit.action.startsWith('registration.dispute_');
         if (dispute) {
-          if (!LIVE_PAID.has(current.status)) return null;
-          const history = await tx.auditLog.findMany({ where: { entityType: 'Registration', entityId: id } });
-          const next = disputeTransition(current.status, audit, history.map(row => ({ ...row, diff: row.diff as Record<string, unknown> })));
+          if (!LIVE_PAID.has(current.status) && !(audit.diff.invoiceFunded && current.status === 'CANCELLED')) return null;
+          const history = await tx.auditLog.findMany({ where: { entityType: 'Registration', entityId: id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+          const next = disputeTransition(current.status, audit, history.map(row => ({ ...row, diff: (row.diff ?? {}) as Record<string, unknown> })));
           if (!next) return null;
-          status = next; audit.diff.status = next; audit.diff.previousStatus = current.status;
+          status = next; if (audit.diff.invoiceFunded && !['CANCELLED', 'DISPUTED'].includes(next) && await invoiceRefundBlocksRestoration(tx, current.ticketOrderId)) status = current.status;
+          audit.diff.status = status; audit.diff.previousStatus = current.status;
         }
-        const restoring = audit.action === 'registration.refund_failed' ||
-          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won' && status !== 'DISPUTED' && status !== 'CANCELLED');
+        const restoring = audit.action === 'registration.refund_failed' || (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won' && status !== 'DISPUTED' && status !== 'CANCELLED');
         let restore: Record<string, unknown> | undefined;
         if (restoring) {
           if (await invoiceRefundBlocksRestoration(tx, current.ticketOrderId)) return null;
@@ -479,10 +479,10 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
             return typeof diff?.status === 'string' &&
               (diff.previousStatus !== diff.status || entry.action === 'registration.cancel');
           });
-          if (!latest || latest.id !== audit.diff.restoresAuditId ||
+          if ((audit.action === 'registration.refund_failed' && disputeBlocksRestoration(history.map(row => ({ ...row, diff: (row.diff ?? {}) as Record<string, unknown> })))) || !latest || latest.id !== audit.diff.restoresAuditId ||
               current.status !== audit.diff.previousStatus) return null;
           restore = latest.diff as Record<string, unknown>;
-        } else if (!LIVE_PAID.has(current.status) || (!dispute && current.status === status)) {
+        } else if (!dispute && (!LIVE_PAID.has(current.status) || current.status === status)) {
           return null;
         }
         if (current.status !== status) await tx.registration.update({ where: { id }, data: { status } });
@@ -631,7 +631,7 @@ async function transition(
   if (registration.status === to && !action.startsWith('registration.dispute_')) {
     return;
   }
-  const audit = auditRecord(ctx, { action, registration, to, extra });
+  const audit = auditRecord(ctx, { action, registration, to, extra: { ...extra, ...(registration.invoiceFunded ? { invoiceFunded: true } : {}) } });
   const from = await ctx.store.applyTransition({ id: registration.id, status: to, audit });
   if (from === null) return;
   to = audit.diff.status as RegistrationStatus;
@@ -981,7 +981,7 @@ async function applyDisputeState(
       registrationIds: registrations.map((row) => row.id),
     });
     for (const row of registrations) {
-      if (!LIVE_PAID.has(row.status)) continue;
+      if (!LIVE_PAID.has(row.status) && !(row.invoiceFunded && row.status === 'CANCELLED')) continue;
       await transition(ctx, row, 'DISPUTED', 'registration.dispute_opened', {
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,
@@ -994,9 +994,9 @@ async function applyDisputeState(
 
   const restore = disputeWasWon(dispute.status) && moneyHeld;
   for (const row of registrations) {
-    if (row.status === 'CANCELLED') continue;
+    if (row.status === 'CANCELLED' && !row.invoiceFunded) continue;
     if (restore) {
-      if (row.status !== 'DISPUTED') continue;
+      if (row.status !== 'DISPUTED' && !row.invoiceFunded) continue;
       await transition(ctx, row, 'CONFIRMED', 'registration.dispute_closed', {
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,
@@ -1006,7 +1006,7 @@ async function applyDisputeState(
       });
       continue;
     }
-    if (row.status === 'DISPUTED' || LIVE_PAID.has(row.status)) {
+    if (row.invoiceFunded || row.status === 'DISPUTED' || LIVE_PAID.has(row.status)) {
       await transition(ctx, row, 'CANCELLED', 'registration.dispute_closed', {
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,

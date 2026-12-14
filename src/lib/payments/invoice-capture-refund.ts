@@ -6,6 +6,7 @@ import type { Prisma, RegistrationStatus } from '@prisma/client';
 import type { CanonicalCharge, CanonicalRefund, StripeEventLike, PaymentLifecycleResult } from '@/lib/registration-payment-state';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { disputeBlocksRestoration, paymentRestorationAudit } from './dispute-state';
 import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 
 /** Receipts identify order funding, never a fictional per-seat PaymentIntent allocation. */
@@ -60,12 +61,14 @@ export async function applyInvoiceCaptureRefund(paymentIntent: string, refund: C
     for (const seat of orders[0].registrations) {
       let restore: Prisma.JsonObject | undefined, next: RegistrationStatus = 'CANCELLED';
       if (failed) {
-        if (blockers || seat.status !== 'CANCELLED') continue;
+        if (blockers || !['CANCELLED', 'DISPUTED'].includes(seat.status)) continue;
         const history = await tx.auditLog.findMany({ where: { entityType: 'Registration', entityId: seat.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
-        const latest = history.find(row => { const diff = row.diff as Prisma.JsonObject | null; return diff?.status !== diff?.previousStatus || row.action === 'registration.cancel'; });
+        const records = history.map(row => ({ ...row, diff: (row.diff ?? {}) as Record<string, unknown> }));
+        if (disputeBlocksRestoration(records)) continue;
+        const latest = paymentRestorationAudit(records);
         restore = latest?.diff as Prisma.JsonObject | undefined;
-        if (latest?.action !== 'registration.external_refund' || restore?.invoiceId !== invoiceId || !['CONFIRMED', 'CHECKED_IN', 'GROUP_RESERVED'].includes(String(restore.previousStatus))) continue;
-        next = restore.previousStatus as RegistrationStatus;
+        if (!latest || restore?.status !== seat.status || (latest.action === 'registration.external_refund' && restore?.invoiceId !== invoiceId)) continue;
+        next = restore!.previousStatus as RegistrationStatus;
       } else if (!['CONFIRMED', 'CHECKED_IN', 'GROUP_RESERVED'].includes(seat.status)) continue;
       await tx.registration.update({ where: { id: seat.id }, data: { status: next } });
       transitions.push({ registrationId: seat.id, from: seat.status, to: next });

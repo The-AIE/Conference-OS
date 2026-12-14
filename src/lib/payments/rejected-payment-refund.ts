@@ -329,6 +329,8 @@ async function refundInvoiceCapture(session: Stripe.Checkout.Session, subject: R
     const state = object((await tx.domainEvent.findUnique({ where: { id }, select: { payload: true } }))?.payload);
     const success = await tx.pendingRefund.findFirst({ where: { eventId: subject.eventId, subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' } });
     if (state.refundStatus === 'succeeded' || success) { await tx.pendingRefund.deleteMany({ where: uncertainMarkers }); await write(tx, { ...state, refundStatus: 'succeeded' }); return { stop: 'succeeded' as RefundOutcome }; }
+    const decision = await tx.auditLog.findUnique({ where: { id: `stripe-invoice-rejected:${session.id}:${paymentIntent}` } });
+    if ((decision?.diff as Prisma.JsonObject | null)?.disposition === 'manual_review') { await write(tx, { ...state, refundStatus: 'failed', disposition: 'manual_review' }); return { stop: 'failed' as RefundOutcome }; }
     if (state.disposition === 'manual_review') return { stop: 'failed' as RefundOutcome };
     let attempt = typeof state.refundAttempt === 'number' ? state.refundAttempt : 0;
     if (state.refundStatus === 'failed' && state.stripeRefundId && !expired() && attempt < retryLimit) {
