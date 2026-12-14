@@ -73,7 +73,7 @@ const FIXTURES = join(repoRoot, "tests/fixtures/neon-rehearsal-trust");
 
 // Three-clause strengthening (#1536): schema-true AND same-repo AND not
 // Dependabot. A lockfile or action bump must not provision a live Neon COW
-// branch. REFUSE_FORK_IF and DELETE_IF are unchanged.
+// branch. Cleanup shares that exclusion and requires an attempted rehearsal.
 export const REHEARSAL_IF =
   "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'";
 
@@ -81,7 +81,7 @@ export const REFUSE_FORK_IF =
   "needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name != github.repository";
 
 export const DELETE_IF =
-  "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository";
+  "always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && needs.detect-prisma-paths.result == 'success' && needs.neon-schema-rehearsal.result != 'skipped'";
 
 // GitHub workflow syntax: ./ and $/ use the caller commit, without @ref.
 // Only owner/repository names are case-insensitive; paths remain exact.
@@ -441,6 +441,7 @@ export function assertCallerTrustBoundary(doc) {
   );
 
   const rehearsal = jobs?.["neon-schema-rehearsal"];
+  assert.equal(rehearsal.needs, "detect-prisma-paths");
   assert.equal(
     /** @type {{ if?: unknown }} */ (rehearsal).if,
     REHEARSAL_IF,
@@ -454,6 +455,7 @@ export function assertCallerTrustBoundary(doc) {
   );
 
   const del = jobs?.["neon-cow-delete"];
+  assert.deepEqual(del.needs, ["detect-prisma-paths", "neon-schema-rehearsal"]);
   assert.equal(
     /** @type {{ if?: unknown }} */ (del).if,
     DELETE_IF,

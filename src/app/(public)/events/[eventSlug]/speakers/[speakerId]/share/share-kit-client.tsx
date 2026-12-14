@@ -71,7 +71,7 @@ export default function ShareKitClient({
           href={canonicalSessionUrl}
           className="mt-3 inline-flex text-sm font-semibold text-nebula-700 hover:underline"
         >
-          View your public session →
+          View your session →
         </a>
       </div>
 
