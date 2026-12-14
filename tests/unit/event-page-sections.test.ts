@@ -307,6 +307,7 @@ const FULL_ORDERED_KEYS = [
   'reviews',
   'recap',
   'travel',
+  'explore',
 ] as const;
 
 const DEFAULT_ROWS = DEFAULT_SECTION_ORDER.map((key, position) => ({

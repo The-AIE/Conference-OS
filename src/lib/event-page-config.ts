@@ -9,10 +9,13 @@
  * ignoring unknown keys.
  */
 
+import { readPublicCtaHref } from '@/lib/external-ticket';
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
 import { resolveCanonicalAccent } from '@/lib/visual-templates';
 import { escapeHtml } from '@/lib/safe-html';
 import { getDefaultSectionEntriesForEventType } from '@/lib/event-type';
+
+export const MIN_EXPLORE_CARDS = 3;
 
 /** Default section order when EventPageConfig.sections is null (conference). */
 export const DEFAULT_SECTION_ORDER = [
@@ -20,6 +23,7 @@ export const DEFAULT_SECTION_ORDER = [
   'about',
   'schedule',
   'speakers',
+  'explore',
   'sponsors',
   'tickets',
   'cfp',
@@ -42,6 +46,7 @@ export const EVENT_PAGE_SECTION_LABELS: Record<EventPageSectionKey, string> = {
   about: 'About',
   schedule: 'Schedule / featured sessions',
   speakers: 'Featured speakers',
+  explore: 'Explore the event',
   sponsors: 'Sponsors',
   tickets: 'Tickets / registration',
   cfp: 'Call for proposals',
@@ -195,7 +200,7 @@ export function parseSectionConfig(
     if (!seen.has(key)) {
       ordered.push({
         key,
-        visible: defaultVisibility.get(key) !== false,
+        visible: key !== 'explore' && defaultVisibility.get(key) !== false,
       });
     }
   }
@@ -281,7 +286,7 @@ export function resolveEventPageConfig(
     nonEmpty(config?.heroSubhead) ?? nonEmpty(fallback.description);
 
   const heroCtaLabel = nonEmpty(config?.heroCtaLabel);
-  const heroCtaHref = nonEmpty(config?.heroCtaHref);
+  const heroCtaHref = readPublicCtaHref(config?.heroCtaHref);
 
   const aboutBody = nonEmpty(config?.aboutBody);
 
@@ -329,6 +334,7 @@ export function resolveEventPageConfig(
 export function buildEventPageDataAvailability(flags: {
   /** True when EventPageConfig.aboutBody is non-empty (About section data). */
   hasAboutBody?: boolean;
+  hasExploreDestinations?: boolean;
   hasFeaturedSessions?: boolean;
   hasFeaturedSpeakers?: boolean;
   hasSponsors?: boolean;
@@ -351,6 +357,7 @@ export function buildEventPageDataAvailability(flags: {
 }): EventPageDataAvailability {
   return {
     hero: true,
+    explore: Boolean(flags.hasExploreDestinations),
     about: Boolean(flags.hasAboutBody),
     schedule: Boolean(flags.hasFeaturedSessions),
     speakers: Boolean(flags.hasFeaturedSpeakers),

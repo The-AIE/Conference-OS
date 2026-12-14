@@ -81,7 +81,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/settings/sections/public-page.tsx",
-    "lines": 893
+    "lines": 891
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/sponsorship/actions.ts",
@@ -122,10 +122,6 @@
   {
     "path": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",
     "lines": 604
-  },
-  {
-    "path": "src/app/(public)/events/[eventSlug]/page.tsx",
-    "lines": 603
   },
   {
     "path": "src/app/(public)/events/[eventSlug]/register/actions.ts",
