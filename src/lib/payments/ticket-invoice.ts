@@ -233,10 +233,15 @@ export async function handleTicketInvoiceEvent(event: { id?: string; type: Strip
     return settled;
   });
   if (!result) return;
-  if (!result.alreadyPaid) invalidatePublicTicketRemainingCounts();
-  if (enabled && result.alreadyPaid && chargeId) {
-    const refund = await handleInvoiceCaptureRefund({ id: event.id ?? '', type: 'charge.refunded', data: { object: { id: chargeId, payment_intent: intent.id } } });
-    if (refund?.transitions.length) invalidatePublicTicketRemainingCounts();
+  let invalidate = !result.alreadyPaid;
+  try {
+    // Ownership must commit before rechecking refunds: earlier webhooks may already be consumed.
+    if (enabled && !('rejected' in result) && !('error' in result) && chargeId) {
+      const refund = await handleInvoiceCaptureRefund({ id: event.id ?? '', type: 'charge.refunded', data: { object: { id: chargeId, payment_intent: intent.id } } });
+      invalidate ||= Boolean(refund?.transitions.length);
+    }
+  } finally {
+    if (invalidate) invalidatePublicTicketRemainingCounts();
   }
   if ('rejected' in result && result.rejected) {
     const order = result.rejected.ticketOrder;

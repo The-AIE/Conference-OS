@@ -353,6 +353,8 @@ Invoice capture ownership remains disabled by default and requires the exact opt
 
 Capture drift stays in manual review through concurrent refund reviews until a later clean invoice review clears it. For the same refund, a committed failed or canceled status cannot be replaced by a delayed success or pending observation, and a succeeded status cannot regress to pending. Exact failure and cancellation remain recorded during capture drift without changing seats; after a clean invoice review, a matching terminal observation can finish a deferred restoration once.
 
+After first recording capture ownership, invoice settlement rechecks the exact refund outside the settlement transaction. A refund webhook received before ownership exists does not establish that settlement is safe. A full succeeded refund cancels eligible owned seats once, and settlement with refund cancellation refreshes public remaining-ticket counts once. Replaying those refund webhooks or the paid invoice does not repeat seat transitions or count refreshes.
+
 If a sponsorship change or organizer session-signup change reports “Request conflicts with current resource state”, refresh the page and try again.
 
 Rooms and venue booth templates are shared across events. Updating or deleting a
