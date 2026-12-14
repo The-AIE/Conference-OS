@@ -65,24 +65,25 @@ rewrites no manifest, calls no network, and grants no MCP access.
 
 ## Extension authority and wrapper-safe config composition
 
-`src/lib/page-extensions.ts` is the single literal authority for effective
+`src/lib/page-extensions.ts` is the single literal source for effective
 `pageExtensions`. Its only executable declaration is an exported `const` named
-`PAGE_EXTENSIONS` whose initializer is directly an array literal of
-string-literal elements. The declaration may have no type annotation or the
-exact type annotation `string[]`; `as const`, `satisfies`, other annotations,
-and assertions fail. The array and its values must be nonempty, the values must
-be unique, and no value may have a leading dot. Parentheses or other wrappers,
-spreads, identifiers, `Object.freeze`, calls, conditionals, environment reads,
-`||`, `??`, and other defaulting expressions fail. Any reassignment, indexed
-write, mutating method call, alias used to mutate the array, or other executable
-statement fails. The guard never imports the module.
+`PAGE_EXTENSIONS`, initialized by exactly `Object.freeze([<string literals>])`
+with no type assertion or annotation. `Object` and `freeze` must be the
+unshadowed globals and the call must have exactly that one direct array-literal
+argument. The array and values are nonempty, values are unique, and no value
+has a leading dot. Parentheses around the call or array, spreads, identifiers,
+other calls or properties, conditionals, environment reads, `||`, `??`, and
+other defaulting expressions fail. Any reassignment, indexed write, mutating
+method call, alias used to mutate the array, or other executable statement in
+the authority fails. The guard never imports the module.
 
-The required form is type-correct with this repository's `strict: true`
-configuration and Next 16.5.0's mutable
-`NextConfig.pageExtensions?: string[]`:
+The required authority is immutable both in its inferred TypeScript type and
+at runtime. The exact mutable copy is made only at the Next config boundary, so
+it is type-correct under the repository's `strict: true` configuration and
+Next 16.5.0's mutable `NextConfig.pageExtensions?: string[]`:
 
 ```ts
-export const PAGE_EXTENSIONS: string[] = ["js", "jsx", "ts", "tsx"];
+export const PAGE_EXTENSIONS = Object.freeze(["js", "jsx", "ts", "tsx"]);
 ```
 
 `next.config.ts` must contain exactly this one named import for the symbol:
@@ -93,7 +94,9 @@ import { PAGE_EXTENSIONS } from "./src/lib/page-extensions";
 
 Exactly one `pageExtensions` assignment is permitted. The base `NextConfig`
 object literal must have the direct property
-`pageExtensions: PAGE_EXTENSIONS`, bound to that import. There may be no alias,
+`pageExtensions: [...PAGE_EXTENSIONS]`, using the bound import and an otherwise
+empty array literal. That spread is the one exact mutable boundary copy. There
+may be no alias,
 shorthand, second property, mutation, computed property, spread-supplied value,
 post-wrapper override, or separately written equal array. The guard rejects a
 same-named import from any other module and any local shadow of the import.
@@ -102,7 +105,7 @@ Wrapper composition is closed to the repository's exact export chain. The file
 must import unaliased `withSentryConfig` from `@sentry/nextjs/config` and
 unaliased `withBotId` from `botid/next/config`. Exactly one local `const`
 identifier is initialized by the base `NextConfig` object literal containing
-`pageExtensions: PAGE_EXTENSIONS`. A second local `const` is initialized by
+`pageExtensions: [...PAGE_EXTENSIONS]`. A second local `const` is initialized by
 the repository's Sentry-first conditional: the true branch is
 `withSentryConfig(baseIdentifier, optionsObject)` and the false branch is that
 same base identifier. A third local `const` is initialized by
@@ -129,9 +132,9 @@ initializer/reference that is or contains the base config identifier or
 `PAGE_EXTENSIONS` fails `unreadable Next config authority`, except the one exact
 `withSentryConfig(baseIdentifier, optionsObject)` call and the one exact
 `withBotId(sentryIdentifier)` call required above. The required direct
-`pageExtensions: PAGE_EXTENSIONS` property and the false conditional branch's
-direct base identifier are not aliases or calls and remain the only other
-accepted protected-binding references. Therefore both top-level
+`pageExtensions: [...PAGE_EXTENSIONS]` property and the false conditional
+branch's direct base identifier are not aliases or calls and remain the only
+other accepted protected-binding references. Therefore both top-level
 `poison(nextConfig)` and the same call nested inside `headers()` fail before the
 export chain can be accepted. Calls such as `buildSecurityHeaders()` and
 `applyPrismaClientAlias(config, isServer)` pass because their arguments and
@@ -166,7 +169,7 @@ This nested protected-binding call also fails:
 
 ```ts
 const nextConfig: NextConfig = {
-  pageExtensions: PAGE_EXTENSIONS,
+  pageExtensions: [...PAGE_EXTENSIONS],
   async headers() {
     poison(nextConfig);
     return [];
@@ -185,7 +188,7 @@ passes either protected binding to a call:
 
 ```ts
 const nextConfig: NextConfig = {
-  pageExtensions: PAGE_EXTENSIONS,
+  pageExtensions: [...PAGE_EXTENSIONS],
   webpack: (config, { isServer }) => {
     applyPrismaClientAlias(config, isServer);
     return config;
@@ -236,7 +239,6 @@ implementation must add
     {
       "id": "<closed ID listed below>",
       "sourcePath": "<path inside the Next package>",
-      "excerptSha256": "<lowercase SHA-256 of excerpt UTF-8 bytes>",
       "excerpt": "<exact pinned text>"
     }
   ],
@@ -263,18 +265,31 @@ and contains exactly these IDs and package paths:
 | `route-groups` | `dist/docs/app/api-reference/file-conventions/route-groups.md` | route groups omitted from URL paths |
 | `underscore-normalizer` | `dist/server/normalizers/underscore-normalizer.js` | exact uppercase `%5F` decoding |
 
+Each excerpt is at most 64 KiB of UTF-8 and the complete framework fixture is
+at most 256 KiB; size is checked before JSON parsing or text comparison. These
+constants are not configurable.
+
 The fixture is review evidence and a test oracle, not executable code. The
 implementation test suite must pin its literal `cases` values and exercise each
 excerpt-backed behavior through the public command. The guard validates the
-closed schema, exact version/integrity binding, IDs, package paths, recomputed
-`excerptSha256` values, and literal cases; it does not read package files at
-runtime. Full-source provenance is an independent upgrade-review checkpoint,
-not a fixture field or a claim made by the offline guard.
+closed schema, exact version/integrity binding, IDs, package paths, literal
+excerpts, literal cases, and the existing per-excerpt and total fixture byte
+caps; it does not read package files at runtime. No hash derived from the
+adjacent editable excerpt is stored: such a self-hash would add no independent
+authority and could be recomputed after changing the text.
+
+Package integrity is the independent upstream binding. The mandatory
+dependency-review checkpoint obtains the package artifact whose exact integrity
+is recorded in `package-lock.json` and `packageIntegrity`, extracts each
+`sourcePath`, and byte-compares the checked-in excerpt with the reviewed source
+range before approving the fixture. The offline guard proves that the reviewed
+package/version/integrity tuple has not drifted; it does not claim to reproduce
+that artifact comparison without package bytes.
 
 To support a Next upgrade, dependency owners must obtain the exact reviewed
 package artifact identified by the new lock integrity, copy only the required
-excerpts into a new version-named fixture, record excerpt hashes, independently
-compare every excerpt with that exact artifact, preserve upstream license
+bounded excerpts into a new version-named fixture, independently byte-compare
+every excerpt with that exact artifact, preserve upstream license
 notices and add/update `NOTICE` as required,
 then update this contract and red-first cases in the same reviewed change.
 Reviewers compare the new checked-in excerpts to that exact artifact and
@@ -284,16 +299,29 @@ or linking to online documentation is not upgrade evidence.
 
 ## Descriptor and repository ACL authority
 
-`src/lib/mcp-tools/coverage-descriptors.ts` is the sole descriptor authority
-for tool name, declared denied status, tier, write mode, minimum role, required
-permission and scopes, and event-targeting/principal restrictions. Its only
-executable declaration is exported readonly literal data; it may export types,
-but has no imports, calls, spreads, computed values, or environment reads. The
-guard AST-parses raw bytes. Runtime registry and list/call gates import the same
-descriptor objects and attach handlers separately; they do not restate or
-override covered fields. A focused static binding check proves attachment
-without loading a consumer. Unknown, duplicated, or runtime-only tools and
-descriptor/consumer drift fail.
+`src/lib/mcp-tools/coverage-descriptors.ts` is the sole, closed descriptor
+authority for tool name, declared denied status, tier, write mode, minimum
+role, required permission and scopes, and event-targeting/principal
+restrictions. Its one executable declaration is the exported readonly object
+literal `MCP_COVERAGE_DESCRIPTORS`, keyed by exact tool name. Each direct value
+is a closed descriptor object literal; the module may export types but has no
+imports, calls, spreads, computed values, environment reads, or second data
+declaration. The guard AST-parses these raw bytes and derives the complete
+descriptor-name set and every covered field from this object alone.
+
+The registry may continue importing handlers from existing modules, but its
+descriptor input is closed: it must have exactly one bound descriptor import,
+`MCP_COVERAGE_DESCRIPTORS` from that authority, and attach each of its entries
+exactly once to one handler. Any descriptor-valued import, spread, local
+descriptor literal, descriptor factory result, or registry entry not bound to
+that authority is an unlisted contributor and fails `unreadable MCP registry
+consumer authority`. Conversely every authority descriptor must be attached
+once. The server's list and call maps must consume the registry attachments and
+may not add another descriptor source. Thus added tools, removed descriptors,
+and changes to tier, scopes, `noEventTarget`, principal restriction, or other
+covered fields are visible from the closed input set without loading a handler.
+No runtime MCP tool must be rewritten in this design-only PR; these are
+requirements for the later implementation.
 
 Callability is also bound to repository authority in `src/lib/mcp-acl.ts`. The
 guard reads its raw bytes and accepts only these current AST shapes:
@@ -304,8 +332,10 @@ guard reads its raw bytes and accepts only these current AST shapes:
 - `CAP_RANK`: closed `read`/`speaker`/`event`/`system` numeric-literal object;
 - `ROLE_RANK`: closed `speaker_admin`/`event_admin`/`cos_admin` object whose
   values directly reference `CAP_RANK` properties;
-- `roleRank`, `roleCanReach`, and `minRoleForTier`: exact current function-body
-  AST matches, including these named calls and element accesses:
+- `roleRank`, `roleCanReach`, `minRoleForTier`, `isDeniedMcpTool`,
+  `authorizeToolCall`, `principalHasScopes`, and `canUseSiteContentTool`: exact
+  current function-body AST matches, including the named calls and element
+  accesses below and the fail-closed controls described after it:
 
 ```ts
 function roleRank(role: McpRole | null): number {
@@ -324,7 +354,7 @@ function minRoleForTier(tier: McpToolTier): McpMinRole {
 }
 ```
 
-The parser matches only those named data declarations and three function
+The parser matches only those named data declarations and seven function
 bodies, then interprets their literals, `CAP_RANK`/`ROLE_RANK` references,
 `ROLE_RANK[role]` and `CAP_RANK[tier]` element accesses, and the named
 `roleRank(role)` call without executing the module. Alias, call, spread, or
@@ -332,7 +362,16 @@ computed-property bans apply to deviations in those selected declarations and
 bodies; the two specified element accesses and one specified call are required,
 not deviations. Duplicate keys, missing/extra members, an equivalent rewritten
 `if`, changed reachability control flow, or any other unsupported selected
-syntax fails `unreadable ACL authority`. Imports and unrelated declarations,
+syntax fails `unreadable ACL authority`. For the four enforcement functions it
+also requires: denylist membership is returned by `isDeniedMcpTool`;
+`authorizeToolCall` calls `roleCanReach`, rejects event-scoped principals for
+`noEventTarget`, rejects cross-event targets, and requires a target for an
+ordinary system-wide speaker/event principal; `principalHasScopes` treats a
+missing principal scope list as empty and requires every declared scope; and
+`canUseSiteContentTool` requires a nonempty declared scope, a system-wide
+principal, event-tier reachability, and `principalHasScopes`. Replacing any of
+those decisions with an unconditional success or dropping a target comparison
+is unsupported selected syntax, even if call sites remain unchanged. Imports and unrelated declarations,
 including the unrelated `SITE_ADMIN_ROLE` import, are ignored rather than
 evaluated.
 
@@ -344,12 +383,19 @@ Effective denial is descriptor `denied: true` OR exact name membership in raw
 `MCP_TOOL_DENYLIST`. Descriptor `denied: false` cannot override the denylist.
 The static consumer proof AST-parses only the raw bytes of
 `src/lib/mcp-server.ts` and `src/lib/mcp-tools/registry.ts` named in the closed
-input table. It establishes that `tools/list` and `tools/call` still consult the
-`isDeniedMcpTool` symbol imported from `src/lib/mcp-acl.ts`, enforce the parsed
-tier/scope/targeting policy, and attach the exact shared descriptor objects by
-bound import identity. A copied descriptor literal, locally shadowed denial
-helper, missing list or call check, or registry-only attachment fails with the
-affected consumer's authority-specific diagnostic. The proof does not inspect
+input table. It establishes that `tools/list` filters with the bound
+`isDeniedMcpTool`, `roleCanReach`, and `canUseSiteContentTool` imports, using the
+principal and exact descriptor tier/site-content scope. It separately proves
+that `tools/call` rejects the bound `isDeniedMcpTool` result, uses
+`canUseSiteContentTool` only for the declared site-content exception, passes the
+descriptor's exact tier, `noEventTarget`, principal, and requested event target
+to `authorizeToolCall`, rejects a failed authorization before dispatch, and
+passes exact required scopes to `principalHasScopes` and rejects false. Both
+paths consume registry entries attached to the exact shared descriptors by
+bound import identity. A copied descriptor literal, locally shadowed helper,
+missing list or call check, discarded result, changed argument, or
+registry-only attachment fails with the affected consumer's authority-specific diagnostic.
+The proof does not inspect
 any handler file or unrelated MCP module and does not import the server,
 registry, handler, ACL, database, or environment-reading module.
 
@@ -395,10 +441,11 @@ closed record:
   `read`/`write` mode, and exact tool assignments;
 - `gap`: a discriminator, nonempty operations with stable operation ID and
   mode, plus exact positive `issue` and positive `evidenceRevision`;
-- `exempt`: a discriminator, zero operations, and exact non-placeholder
-  rationale;
-- `redirect`: a discriminator, zero operations, exact non-placeholder
-  rationale, and a different canonical inventory `destination`.
+- `exempt`: a discriminator, zero operations, and an exact rationale object
+  `{ "route": <same canonical binding key>, "text": <reviewed text> }`;
+- `redirect`: a discriminator, zero operations, an exact non-placeholder
+  rationale object of that same shape, and a different canonical inventory
+  `destination`.
 
 Redirect fields in another discriminator, or operation/tool/issue/revision
 fields in a redirect, are unknown and fail. The deterministic join is by exact
@@ -473,6 +520,28 @@ still verifies that route source performs the pinned redirect.
 
 ## Rationale normalization and placeholder rejection
 
+The binding file is the one policy source for rationale text; there is no
+second rationale fixture, hash, or implied comparison with reviewer memory.
+"Raw rationale" means the JSON-decoded Unicode scalar sequence in the exact
+`rationale.text` value, before the Unicode pipeline below. It is accepted only
+when it contains no unpaired surrogate, CR, LF, or tab; equals its ECMAScript
+`trim()` result; is nonempty; and its embedded `rationale.route` is a canonical
+key byte-for-byte equal to the containing binding key. Normalization is used
+only for the empty/placeholder tests below and never replaces stored text or
+creates a second serialized form.
+
+Failures are deterministic:
+
+- non-object, missing/extra field, or non-string member: `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: malformed rationale <key>`;
+- empty raw or normalized text: `invalid exemption rationale <key>: empty`;
+- surrounding padding: `invalid exemption rationale <key>: padded`;
+- deny-set or bounded-family match: `invalid exemption rationale <key>: placeholder`;
+- unequal embedded key: `invalid exemption rationale <key>: route mismatch: <route>/<key>`.
+
+The redirect discriminator substitutes `redirect` for `exemption` in these
+four semantic diagnostics. These structural rules make a rationale copied to
+a different route fail without inventing an independent policy authority.
+
 Normalization precedes every acceptance decision. The implementation reads
 only the four checked-in Unicode 16.0.0 evidence files named in the input table.
 It vendors `NFKC_CF` mappings from `DerivedNormalizationProps.txt`, plus
@@ -494,8 +563,9 @@ Reject first when the normalized result is empty. This includes raw empty or
 whitespace, punctuation-only `—` and `...`, lone `\u200b`, compatibility
 punctuation `﹣`, symbol-only `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and mixed
 punctuation/symbol `-->`; every listed value normalizes exactly to `""` and
-belongs to the empty-output rejection class. Exact raw binding cannot bless an
-empty result. Unicode 16.0.0 `NFKC_CF` instead maps compatibility symbols
+belongs to the empty-output rejection class. Raw non-placeholder text cannot
+bless an empty normalized result. Unicode 16.0.0 `NFKC_CF` instead maps
+compatibility symbols
 U+2122 TRADE MARK SIGN `™` to `tm` and U+2120 SERVICE MARK `℠` to `sm` before
 the symbol-removal step; those letter images survive the complete pipeline.
 
@@ -533,8 +603,8 @@ draft schedule`, `Not yet finalized sessions visibly labelled draft`, and
 `Navigation is handled by event index` pass placeholder screening. So does
 `TODO label is shown because provider status is unavailable`: after
 normalization it contains tokens outside the bounded filler set and is a
-substantive rationale, not a placeholder-family match. Exact raw binding and
-every other exemption rule still apply.
+substantive rationale, not a placeholder-family match. Every structural
+exemption rule still applies.
 
 ## Next.js 16 route normalization
 
@@ -596,10 +666,21 @@ including group and slot lineage on both sides, before the organizer filter.
    target, repeated/overlapping marker, ambiguous boundary, or another unmodeled
    construct produces an invalid-interception diagnostic.
 5. A canonical page and valid intercepting or named-slot companion may share a
-   key. Two canonical sources, two sources in the same slot, a page/handler
-   conflict, implicit `children` plus `@children`, or another unmodeled alias
-   is a collision and fails with all source paths. Distinct named slots may
-   share one key without a false collision.
+key. Two canonical sources, two sources in the same slot, a page/handler
+conflict, implicit `children` plus `@children`, or another unmodeled alias
+is a collision and fails with all source paths. Distinct named slots may
+share one key without a false collision.
+
+Collision comparison uses a second, derived URL-shape key without changing the
+exact inventory key. For each segment, `[name]` canonicalizes to `[]`,
+`[...name]` to `[...]`, and `[[...name]]` to `[[...]]`; parameter names must be
+nonempty and otherwise satisfy the pinned Next grammar. Static segments remain
+literal. The three dynamic kinds remain distinct, but names within the same
+kind do not: `events/[slug]` and `events/[id]`, equivalent catch-all names, and
+equivalent optional-catch-all names have the same URL shape. Collision policy
+is applied to shape keys plus slot/interception provenance, so parallel sources
+for one URL pattern cannot evade collision by receiving separate exact
+inventory keys. Diagnostics include both exact keys and every source path.
 
 This ordering ensures `_private` and escaped-underscore cases exercise actual
 traversal instead of being discarded by the organizer filter. It also ensures
@@ -621,10 +702,24 @@ even with accumulated entries. An apparently complete listing cannot prove an
 unreported directory existed; tests must not claim detection of an adapter
 that violates this contract.
 
-Retain lexical source paths while resolving targets. Bound traversal with a
-visited `(device,inode)` or canonical-path set, 40 symlink hops per path, and
-10,000 visited entries. A cycle, exhausted bound, empty inventory, or I/O error
-is a diagnostic, never a skipped subtree. Bounds are constants, not flags.
+Retain each logical source path while resolving targets. Each queued traversal
+state carries its own ancestry set of target identities (`device,inode`, with
+resolved canonical path as the deterministic fake-filesystem equivalent). A
+target identity already in that state's ancestry is an actual cycle and fails;
+an identity reached under a different non-ancestor logical path is an alias and
+is traversed under that logical path. A bounded global set of `(logical path,
+target identity)` states prevents duplicate work without collapsing aliases.
+Consequently an in-root link such as `organizer/legacy -> organizer/events`
+inventories the target pages under both `events/...` and `legacy/...`, subject
+to ordinary URL collision rules, while a self-link or multi-node ancestral loop
+fails.
+
+The fixed bounds are 40 symlink hops per resolved entry, 10,000 unique
+`(logical path, target identity)` states, 10,000 directory entries read after
+alias expansion, and a maximum logical path length of 1,024 bytes. Enqueueing a
+state or reading an expanded entry that would exceed a bound fails immediately
+with the logical path and bound; it is never skipped. A cycle, exhausted bound,
+empty inventory, or I/O error is a diagnostic.
 
 ## Fail-closed summary
 
@@ -636,7 +731,7 @@ is a diagnostic, never a skipped subtree. Bounds are constants, not flags.
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
 | Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
 | Tool is unknown, effectively denied, unattached, above event-admin, wrong minimum role, missing a parsed default scope, wrong principal/target, or read-only for a write | Fail that route and operation |
-| Exemption is padded, empty after normalization, an exact or bounded-family placeholder, or differs from reviewed rationale; redirect has operations, changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail; exemptions and redirects never erase tools/gaps |
+| Exemption rationale is malformed, padded, empty after normalization, an exact or bounded-family placeholder, or bound to a different route; redirect has those defects, operations, a changed/noncanonical/missing destination, or a cyclic/nonterminal chain | Fail from the sole binding policy source; exemptions and redirects never erase tools/gaps |
 | Gap evidence is missing, non-open, substituted, unbound, unused, or revision-mismatched | Fail offline; history/title/live-state confirmation remains a checkpoint |
 | Symlink escapes on any hop, breaks, cannot be inspected, or cycles | Fail before visiting target |
 | Route construct cannot be normalized exactly | Fail; do not guess, drop, or map to nearby route |
@@ -664,17 +759,17 @@ not merely a helper or call-site string. All route paths below are relative to
 |---|---|
 | Public command runs with `DATABASE_URL` unset and production-shaped, a failing Git executable, and throwing wrapper/server modules | Byte-identical inventory/diagnostics; no forbidden code executes |
 | Unreadable bytes and syntax errors are introduced separately in root `package.json`, root `package-lock.json`, extension, config, descriptor, ACL, both exact MCP consumers, manifest, bindings, issue evidence, framework evidence, and checked-in Unicode evidence | Each fails with only its authority-specific stable prefix; package/lock failures never fall through to the page-extension compatibility diagnostic, and descriptor failure never says extension |
-| Exact repository chain has a direct literal `PAGE_EXTENSIONS` declaration, one base object literal with `pageExtensions: PAGE_EXTENSIONS`, imported Sentry receives base conditionally, imported BotID receives Sentry result, and final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution |
-| Compile the accepted declaration and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and installed `withBotId` input type | `PAGE_EXTENSIONS: string[]` and the unannotated literal form assign directly to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId`; the test fails if the required form does not typecheck |
-| Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; no inferred or asserted readonly tuple is accepted authority |
+| Exact repository chain has the frozen literal `PAGE_EXTENSIONS` authority, one base object literal with `pageExtensions: [...PAGE_EXTENSIONS]`, imported Sentry receives base conditionally, imported BotID receives the Sentry result, and the final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution; the effective mutable array is derived only by the exact boundary copy |
+| Compile the accepted authority and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and the installed `withBotId` input type | The frozen inferred readonly array cannot be assigned directly, while `[...PAGE_EXTENSIONS]` assigns without a cast to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId` |
+| Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, annotation, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; only the exact frozen literal shape is accepted authority |
 | Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
 | Exact top-level `poison(nextConfig)` precedes the valid wrapper chain; separately, exact `headers() { poison(nextConfig); return []; }` is nested in the base object | Each fails `unreadable Next config authority`; nesting outside the export dataflow cannot hide a protected-binding call |
-| Positive real-shaped base config places `pageExtensions: PAGE_EXTENSIONS` before `webpack` calling `applyPrismaClientAlias(config, isServer)` and later `env`, `images`, `redirects`, and `headers` properties, with `headers` calling `buildSecurityHeaders()` and values containing nested conditional/array spreads | Static config binding passes because no unrelated expression references the base config identifier or `PAGE_EXTENSIONS`; position and safe nesting do not fail |
+| Positive real-shaped base config places `pageExtensions: [...PAGE_EXTENSIONS]` before `webpack` calling `applyPrismaClientAlias(config, isServer)` and later `env`, `images`, `redirects`, and `headers` properties, with `headers` calling `buildSecurityHeaders()` and values containing nested conditional/array spreads | Static config binding passes because no unrelated expression references the base config identifier or `PAGE_EXTENSIONS`; position and safe nesting do not fail |
 | Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, a call argument/method receiver/alias references either protected binding outside the exact allowed chain, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a named property and its nested expressions proven not to reference either protected binding pass |
-| Run the static authority checks against readonly `as const`, empty, nonliteral, duplicate, leading-dot, aliased, computed, dynamically mutated, untrusted-spread, and wrong-import fixtures; separately compile the readonly direct-assignment fixture | Every fixture is rejected by the static checks; TypeScript also rejects the readonly direct assignment, so it is not an accepted workaround |
+| An imported consumer attempts `PAGE_EXTENSIONS.push("mdx")` or indexed assignment; a separate consumer only reads with iteration/`includes`; then config uses the exact boundary copy | The mutation fixture fails TypeScript and a forced runtime mutation throws because the source is frozen; the read-only consumer compiles, and the effective copied inventory remains exactly `js`, `jsx`, `ts`, `tsx` |
 | Root-package dependency, root-lock dependency, resolved-lock package, and framework-evidence versions all match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails the version diagnostic naming those four sources unambiguously |
 | Resolved `packages["node_modules/next"].integrity` and evidence `packageIntegrity` match; then only evidence integrity changes to a different artifact with the same `16.5.0` version | First passes; second fails `unsupported Next package integrity` independently of version equality |
-| Framework fixture omits/duplicates an excerpt ID, changes a literal case or excerpt/`excerptSha256`, adds the removed `sourceSha256` field, or claims upgrade with only installed/network docs | Closed evidence or recomputed excerpt-hash check fails; a fixture with no full-source hash passes because full-source comparison is an independent review checkpoint |
+| Root dependency version, resolved package version, lock integrity, or fixture version/integrity changes; a fixture adds `excerptSha256`/`sourceSha256`, exceeds an excerpt/source cap, or claims an upgrade with only locally edited text or installed/network docs | Version/integrity drift fails offline and unknown hash fields or cap violations fail closed; locally recomputing a hash cannot bless altered text because no adjacent self-hash is policy, and the artifact byte-comparison checkpoint remains mandatory |
 | Configured `jsx`, `tsx`, and `mdx` with `organizer/a/page.*` and `organizer/b/route.*` | Exact keys enter inventory for each extension; omission fails |
 | `(admin)/organizer/_private/page.tsx` and child | Raw directory subtree is traversed to the organizer branch then pruned; no keys |
 | `(admin)/organizer/%5Fprivate/page.tsx` and `%5fprivate/page.tsx`, alone and together | Exact keys `_private` and `%5fprivate`; coexist without collision |
@@ -685,6 +780,8 @@ not merely a helper or call-site string. All route paths below are relative to
 | `@modal/(...)(admin)/organizer/x/page.tsx` | Entire resolved target is app-path-normalized; `(admin)` is removed and exact organizer key `x` is inventoried, while an ambiguous target boundary fails closed |
 | `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Discriminating target-side normalization inventories exact key `x`, never the physical-path artifact `organizer/x` |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
+| `organizer/events/[slug]/edit/page.tsx`, `organizer/events/[id]/view/page.tsx`, and same-position `[id]`, `[...id]`, `[[...id]]` routes | Different static tails and incompatible dynamic kinds have distinct URL-shape keys and pass when otherwise unique |
+| `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[id]/page.tsx`; repeat with `[...slug]`/`[...id]` and `[[...slug]]`/`[[...id]]` | Each pair resolves to one URL pattern and fails collision comparison with both exact keys/provenance; separate manifest keys cannot make it pass |
 | Canonical page plus distinct named-slot companions; then two sources in one slot and implicit/explicit children | First shares one key; latter cases collide and fail |
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; later text is literal because it lacks selected `(...)` substring |
 | `(admin)/organizer/events/@modal/(...)organizer/events/(.)settings/page.tsx` | Exact key `events/(.)settings`; classifying only `events/settings` fails |
@@ -693,23 +790,31 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/a/(.)b/(.)c/page.tsx` | Repeated selected substring fails invalid interception; never yields `a/b/c` |
 | `(admin)/organizer/x/(..)y/(..)(..)z/page.tsx` | Overlapping later text contains selected `(..)` substring and fails invalid interception; no truncated or invented key |
 | `(admin)/organizer/a/b/(..)(..)c/page.tsx` with a valid target | Single two-level marker is positive and resolves exact key `c` |
-| In-root link, outside link, outside-bounce-back, broken link, and cycle | Only in-root target follows; all others fail before omission/escape |
+| In-root `organizer/legacy -> organizer/events` containing a page | Both `events/...` and alias key `legacy/...` are inventoried without a false cycle |
+| A self-cycle, a two-directory `a -> b -> a` cycle, an outside-root link, an outside-bounce-back link, and a broken link | Each fails at the offending logical path before omission or escape; ancestry, not global target identity, identifies cycles |
+| A fake filesystem expands in-root aliases until the 10,001st state/entry or beyond 40 hops/1,024 path bytes | Fails the exact deterministic bound before further traversal; alias expansion cannot evade budgets |
 | Host cannot create native symlinks | Always-run fake-filesystem cases prove behavior; native limitation cannot turn unexecuted assertion into pass |
 | Adapter returns incomplete with entries/error, then apparently complete omission | First fails path-specifically; second is identified only as adapter-contract violation |
 | Descriptor is event-tier read, `denied:false`, no extra scopes, matching min role, event target | Valid event-tier read passes every parsed ACL/descriptor/list/call check |
 | Same descriptor name is `exec_command`, still `denied:false` | Fails because raw `MCP_TOOL_DENYLIST` wins |
 | Remove `checkin:write` from raw `DEFAULT_SCOPES_FOR_ROLE.event_admin` while assigned tool requires it | Fails required-scope compatibility without a guard constant update |
 | Parse unmodified ACL, then rewrite `roleCanReach` as an equivalent `if`, alter reachability, or change `CAP_RANK`, `ROLE_RANK`, or `minRoleForTier`; also assign a system/cos-admin tool | Unmodified authority derives event-admin at/above `event` and below `system` plus `checkin:write`; every body/data drift or tier/min-role mismatch fails closed |
+| Change `isDeniedMcpTool` to return false or remove its bound result from list/call; change `principalHasScopes` to return true or remove its call-gate result | Each ACL-body or consumer mutation fails its exact authority diagnostic; denylist and every-scope enforcement cannot be bypassed independently |
+| Remove `authorizeToolCall`'s cross-event comparison or omit/pass a different requested `eventId` at the call gate | ACL or server consumer authority fails before coverage validation; an event-scoped principal remains bound to its event |
+| Change `canUseSiteContentTool` to return true, drop its system-wide/event-tier/scope condition, or bypass its result in list/call | ACL or affected consumer authority fails; site-content authorization cannot widen system tools |
 | Event-tier write with only parsed default scopes; then mark read-only or add `expenses:write` | First passes; each mutation fails mode/scope compatibility |
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
-| Remove or shadow `isDeniedMcpTool` at list or call, attach a copied/restated descriptor instead of the shared object, or remove either consumer attachment | Exact raw consumer mutation fails the affected consumer authority; no unrelated MCP input is read |
+| Add a tool to the registry without an authority entry; change a valid event descriptor's tier to `system`, add required scope `expenses:write`, or set `noEventTarget: true`; import a new descriptor module or spread it into the registry; remove an authority descriptor while its attachment remains | Each mutation deterministically fails the registry consumer proof or the pinned event-admin coverage policy before route binding; no unlisted descriptor contributor is accepted |
+| Remove or shadow any required ACL helper at list or call, attach a copied/restated descriptor instead of the shared object, remove either consumer attachment, or leave an authority descriptor unattached | Exact raw consumer mutation fails the affected consumer authority; no unrelated MCP input is read |
 | Manifest route is missing/extra/duplicated, binding key is missing/extra/duplicated, or two inventory sources normalize to a forbidden collision | Deterministic exact-key join fails before policy validation; manifest contains no duplicated discriminator/value state |
 | Gap issue key/number/state/revision/coverage changes independently | Missing, closed, substituted, unused, and revision mismatch each fail offline |
 | Add `title` or `url` to issue evidence; derive canonical URL for issue 190 | Unknown fields fail; derivation is exactly `https://github.com/The-AIE/Conference-OS/issues/190` |
 | Lower/reuse revision while changing binding to same value | Offline positive/equality check is transparent; mandatory independent history checkpoint rejects it |
 | Redirect gains operation, has a missing target or self-link, forms A -> B -> A or A -> B -> C -> A, or the walk otherwise exhausts without a non-redirect terminal | Each fails through the public command with the traversed path |
 | Redirect A -> B -> C where C is a valid tools, reviewed exemption, or open-gap terminal; then `.` destination changes from `events` or `events/[slug]` changes from `events/[slug]/analytics` | The finite chain passes normal terminal validation; either pinned-destination mutation fails |
+| For exemption key `reports`, mutate rationale to a scalar/missing field, `""`, `" reviewed "`, `"TBD - later"`, or `{ "route": "events", "text": "Reviewed read-only report" }` | Exact diagnostics are respectively `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: malformed rationale reports`, `invalid exemption rationale reports: empty`, `invalid exemption rationale reports: padded`, `invalid exemption rationale reports: placeholder`, and `invalid exemption rationale reports: route mismatch: events/reports` |
+| Keep `{ "route": "reports", "text": "Reviewed read-only report" }` only in its `reports` binding and change no second rationale source | Passes the structural rationale rules; no nonexistent second-source comparison is claimed |
 | Checked-in Unicode 16 evidence normalizes `™`, `℠`, and `☃` | Exact full-pipeline outputs are `tm`, `sm`, and `""`; `tm` and `sm` are exact deny members, while `☃` is rejected by the empty-output rule |
 | `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
 | `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are `n a`, `n a add later`, `not currently exposed waiting`, `n a`; each is an exact deny member |
