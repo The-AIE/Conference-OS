@@ -7,6 +7,7 @@ import type Stripe from 'stripe';
 import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
+import { deliveredInvoiceIdentity, validateInvoiceIdentity } from './invoice-identity';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
@@ -166,56 +167,168 @@ function rejectEvidence(reason: string) {
   log.warn('Ticket invoice evidence rejected', { reason });
 }
 
-export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
-  const delivered = event.data.object;
-  const local = await prisma.ticketInvoice.findFirst({
+// Ambiguous evidence is a durable manual-review outcome, never authority to refund.
+function reconciliationCaptureIds(invoice: Stripe.Invoice, capture?: string) {
+  const captures = capture ? [capture] : invoice.payments?.data.flatMap(row => {
+    const value = row.payment?.payment_intent, id = typeof value === 'string' ? value : value?.id;
+    return row.status === 'paid' && row.payment?.type === 'payment_intent' && typeof id === 'string' && /^pi_[A-Za-z0-9_]{1,240}$/.test(id) ? [id] : [];
+  }) ?? [];
+  return [...new Set(captures.length ? captures : ['unknown'])];
+}
+async function reconcileInvoiceEvidence(invoice: Stripe.Invoice, capture?: string, db: Pick<Prisma.TransactionClient, 'auditLog'> = prisma) {
+  for (const paymentId of reconciliationCaptureIds(invoice, capture)) {
+    const id = `stripe-invoice-reconciliation:${invoice.id}:${paymentId}`;
+    await db.auditLog.upsert({ where: { id }, update: {}, create: {
+      id, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_reconciliation', entityType: 'StripeInvoice', entityId: invoice.id,
+      diff: { reason: 'local_evidence_ambiguous', disposition: 'manual_review' },
+    } });
+  }
+}
+
+/** Resolve the historical invoice-only audit once, including payloads predating refundIdempotencyScope. */
+async function invoiceReceipts(invoice: Stripe.Invoice, eventId: string) {
+  const ids = reconciliationCaptureIds(invoice), legacyId = `stripe-invoice-rejected:${invoice.id}`;
+  const audits = await prisma.auditLog.findMany({ where: { id: { in: [legacyId, ...ids.flatMap(id => [
+    `stripe-invoice-reconciliation:${invoice.id}:${id}`, `${legacyId}:${id}`,
+  ])] } } });
+  const activities = await prisma.domainEvent.findMany({ where: { eventId, name: 'registration.captured_payment_rejected', payload: { path: ['sessionId'], equals: invoice.id } }, select: { payload: true } });
+  const owners = activities.flatMap(row => {
+    const payload = row.payload as Prisma.JsonObject;
+    return typeof payload.stripePaymentId === 'string' && (!payload.refundIdempotencyScope || payload.refundIdempotencyScope === `ticket-invoice-${invoice.id}`) ? [payload.stripePaymentId] : [];
+  });
+  const rejectedIds = new Map(ids.map(id => [id, audits.some(row => row.id === legacyId) && owners.length === 1 && owners[0] === id ? legacyId : `${legacyId}:${id}`]));
+  const reconciled = new Set(ids.filter(id => audits.some(row => row.id === `stripe-invoice-reconciliation:${invoice.id}:${id}` ||
+    (row.id === rejectedIds.get(id) && (row.diff as Prisma.JsonObject | null)?.refundStatus === 'succeeded'))));
+  return { rejectedIds, reconciled };
+}
+export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: unknown } }) {
+  const parsed = deliveredInvoiceIdentity(event.data.object);
+  if (!parsed.success) return rejectEvidence('malformed_identity');
+  const delivered = parsed.data;
+  let local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
   });
+  if (!local) {
+    // Recover historical issuance across rebinding/flag rollback only with matching metadata.
+    const metadata = delivered.metadata;
+    if (metadata?.ticketInvoiceId && metadata.ticketOrderId && metadata.eventId) {
+      local = await prisma.ticketInvoice.findFirst({ where: {
+        id: metadata.ticketInvoiceId, ticketOrderId: metadata.ticketOrderId,
+        ticketOrder: { eventId: metadata.eventId },
+      }, include: { ticketOrder: true } });
+    }
+  }
   if (!local) return rejectEvidence('unbound_invoice');
   const invoice = await stripe.invoices.retrieve(delivered.id, { expand: ['payments'] });
-  if (invoice.id !== delivered.id) return rejectEvidence('provider_identity');
-  for (const metadata of [delivered.metadata, invoice.metadata]) {
-    if (metadata && ((metadata.ticketInvoiceId !== undefined && metadata.ticketInvoiceId !== local.id) ||
-      (metadata.ticketOrderId !== undefined && metadata.ticketOrderId !== local.ticketOrderId) ||
-      (metadata.eventId !== undefined && metadata.eventId !== local.ticketOrder.eventId))) return rejectEvidence('metadata_mismatch');
-  }
+  const unbound = !local.ticketOrder.stripeInvoiceId;
+  const identityFailure = validateInvoiceIdentity(delivered, invoice, local);
+  if (identityFailure) { rejectEvidence(identityFailure); return; }
   if (invoice.status !== 'paid') {
     if (event.type === 'invoice.paid') return rejectEvidence('invoice_not_paid');
-    if (invoice.status === 'void') await runInventoryTransaction(async tx => {
-      const order = await tx.ticketOrder.findUnique({ where: { id: local.ticketOrderId } });
-      if (order?.stripeInvoiceId === invoice.id && order.paymentStatus !== 'PAID') await cancelInvoiceInTransaction(tx, local.id);
+    if (invoice.status !== 'void' && invoice.status !== 'uncollectible') {
+      if (unbound) throw new Error('Stripe invoice issuance is not yet bound');
+      return;
+    }
+    // Metadata alone never authorizes releasing a local reservation.
+    if (local.ticketOrder.stripeInvoiceId !== invoice.id) return rejectEvidence('unbound_invoice');
+    const localId = local.id, orderId = local.ticketOrderId;
+    await runInventoryTransaction(async tx => {
+      const order = await tx.ticketOrder.findUnique({ where: { id: orderId } });
+      if (!order || order.paymentStatus === 'PAID' || order.stripeInvoiceId !== invoice.id) return;
+      await cancelInvoiceInTransaction(tx, localId);
     });
     return;
   }
-  if (invoice.currency !== local.currency || invoice.amount_paid !== local.amountCents ||
-    invoice.amount_paid !== invoice.amount_due) return rejectEvidence('invoice_amount_or_currency');
-  const payments = invoice.payments;
-  if (!payments || payments.has_more !== false || payments.data.length !== 1) return rejectEvidence('payment_count');
-  const payment = payments.data[0];
-  if (payment.status !== 'paid' || payment.amount_paid !== local.amountCents || payment.currency !== local.currency ||
-    payment.payment.type !== 'payment_intent' || !payment.payment.payment_intent) return rejectEvidence('payment_evidence');
-  const paymentId = typeof payment.payment.payment_intent === 'string' ? payment.payment.payment_intent : payment.payment.payment_intent.id;
-  const intent = await stripe.paymentIntents.retrieve(paymentId);
-  if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
-    intent.amount_received !== local.amountCents || intent.currency !== local.currency) return rejectEvidence('intent_evidence');
-  const result = await runInventoryTransaction(async tx => {
-    const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
-    if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
-      current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
-    if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
-      rejectEvidence('payment_identity'); return null;
-    }
-    return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
-  });
-  if (!result) return;
-  if ('rejected' in result && result.rejected) {
-    const order = result.rejected.ticketOrder;
-    const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
-    const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: invoice.amount_paid } as Stripe.Checkout.Session,
-      `ticket-invoice-${invoice.id}`, { ...subject, eventId: order.eventId, reason: 'invoice_seats_not_pending' });
-    await prisma.auditLog.upsert({ where: { id: `stripe-invoice-rejected:${invoice.id}` }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
-      id: `stripe-invoice-rejected:${invoice.id}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,
-      diff: { refundStatus },
-    } });
-  } else if ('error' in result) throw new Error(result.error);
+  const retryEvidence = (reason: string): never => {
+    rejectEvidence(reason);
+    throw new Error('Stripe invoice payment evidence requires reconciliation');
+  };
+  const payments = invoice.payments && { ...invoice.payments, data: invoice.payments.data.filter(payment => !['open', 'canceled'].includes(payment.status)) };
+  if (!payments || payments.has_more !== false || typeof invoice.currency !== 'string' || !Number.isSafeInteger(invoice.amount_due) || !Number.isSafeInteger(invoice.amount_paid)) return retryEvidence('payment_count');
+  const reconcile = (reason: string) => { rejectEvidence(reason); return reconcileInvoiceEvidence(invoice); };
+  if (!payments.data.length) return reconcile('payment_count');
+  const { reconciled, rejectedIds } = await invoiceReceipts(invoice, local.ticketOrder.eventId);
+  if (reconciliationCaptureIds(invoice).every(id => reconciled.has(id))) return;
+  if (local.ticketOrder.currency !== local.currency || local.ticketOrder.amountCents !== local.amountCents || invoice.currency !== local.currency || invoice.amount_due !== local.amountCents ||
+    (invoice.amount_paid !== local.amountCents && invoice.amount_paid !== payments.data.reduce((sum, row) => sum + (row.amount_paid ?? 0), 0))) return reconcile('invoice_amount_or_currency');
+  const captures: Stripe.PaymentIntent[] = [];
+  for (const payment of payments.data) {
+    if (payment.status !== 'paid' || !Number.isSafeInteger(payment.amount_paid) || (payment.amount_paid == null || payment.amount_paid <= 0) || payment.currency !== local.currency ||
+      (payment.invoice && (typeof payment.invoice === 'string' ? payment.invoice : payment.invoice.id) !== invoice.id) || payment.payment?.type !== 'payment_intent' || !payment.payment.payment_intent) return reconcile('payment_evidence');
+    const paymentId = typeof payment.payment.payment_intent === 'string' ? payment.payment.payment_intent : payment.payment.payment_intent.id;
+    if (typeof paymentId !== 'string' || !/^pi_[A-Za-z0-9_]{1,240}$/.test(paymentId) || captures.some(capture => capture.id === paymentId)) return reconcile('payment_identity');
+    const intent = await Promise.resolve(stripe.paymentIntents.retrieve(paymentId)).catch((error: unknown) => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'resource_missing') return null;
+      throw error;
+    });
+    if (!intent || intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== payment.amount_paid ||
+      intent.amount_received !== payment.amount_paid || intent.currency !== local.currency ||
+      (payments.data.length === 1 && intent.amount_received !== local.amountCents)) return reconcile('intent_evidence');
+    captures.push(intent);
+  }
+  const partial = captures.length > 1 && captures.every(capture => capture.amount_received < local.amountCents);
+  if (partial && (reconciled.size > 0 || captures.reduce((sum, capture) => sum + capture.amount_received, 0) !== local.amountCents)) return reconcile('capture_aggregate');
+  if (!partial && !captures.some(capture => capture.amount_received === local.amountCents)) return reconcile('capture_aggregate');
+  // Apply an exact covering capture first; serializable seat ownership identifies surplus on replay.
+  captures.sort((a, b) => Number(b.amount_received === local.amountCents) - Number(a.amount_received === local.amountCents) || a.id.localeCompare(b.id));
+  for (const intent of captures) {
+    if (reconciled.has(intent.id)) continue;
+    const localId = local.id, localEventId = local.ticketOrder.eventId, capturedInvoice = local;
+    const result = await runInventoryTransaction(async tx => {
+      const current = await tx.ticketInvoice.findUnique({ where: { id: localId }, include: { ticketOrder: { include: { registrations: true } } } });
+      const outcomeId = `stripe-invoice-reconciliation:${invoice.id}:${intent.id}`;
+      if (await tx.auditLog.findUnique({ where: { id: outcomeId } })) return;
+      if (!current || current.ticketOrder.eventId !== localEventId || current.currency !== invoice.currency || current.amountCents !== local.amountCents ||
+        current.ticketOrder.amountCents !== local.ticketOrder.amountCents || current.ticketOrder.currency !== local.ticketOrder.currency) {
+        await reconcileInvoiceEvidence(invoice, intent.id, tx);
+        return;
+      }
+      if ((current.ticketOrder.stripeInvoiceId !== invoice.id && !(unbound && current.ticketOrder.stripeInvoiceId === null)) ||
+        (!current.ticketOrder.stripeInvoiceId && current.status === 'PAID')) {
+        rejectEvidence('local_evidence_changed');
+        // Reconcile a lost send-before-bind race using the original subject, without rebinding.
+        return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };
+      }
+      if (current.status === 'PAID' && await tx.auditLog.findFirst({ where: { entityType: 'StripeInvoice', entityId: invoice.id, action: 'invoice.payment_applied' } })) return { rejected: current, rejectionReason: 'invoice_local_evidence_changed' };
+      if (partial && current.status === 'PAID') return { reconciliation: true };
+      if (current.status === 'PAID' && captures.length > 1 && !current.ticketOrder.registrations.some(row => row.stripePaymentId?.startsWith('pi_'))) return { reconciliation: true };
+      if (current.ticketOrder.registrations.some(row => row.stripePaymentId?.startsWith('pi_') && row.stripePaymentId !== intent.id)) {
+        rejectEvidence('payment_identity');
+        return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };
+      }
+      // Settlement reads the pre-bind reservation; binding first would resurrect expired discount holds.
+      if (!partial && current.status !== 'VOID' && intent.amount_received !== current.amountCents) return { reconciliation: true };
+      const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+      if (partial && !('rejected' in settled) && !('error' in settled)) {
+        // A seat may span captures: keep its amount, but never attribute the entire total to one intent.
+        await tx.registration.updateMany({ where: { ticketOrderId: current.ticketOrderId }, data: { stripePaymentId: null } });
+        for (const capture of captures) await tx.auditLog.create({ data: { id: `stripe-invoice-reconciliation:${invoice.id}:${capture.id}`,
+          actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_applied', entityType: 'StripeInvoice', entityId: invoice.id,
+          diff: { amountCents: capture.amount_received, currency: capture.currency } } });
+      }
+      if (!current.ticketOrder.stripeInvoiceId) await tx.ticketOrder.update({ where: { id: current.ticketOrderId }, data: { stripeInvoiceId: invoice.id, paymentMethod: 'STRIPE' } });
+      return settled;
+    });
+    if (!result) continue;
+    if ('reconciliation' in result) { await reconcileInvoiceEvidence(invoice, intent.id); continue; }
+    if ('rejected' in result && result.rejected) {
+      // Only rejected captures need a refund subject: fetch one seat or the group identity.
+      const order = await prisma.ticketOrder.findUniqueOrThrow({ where: { id: result.rejected.ticketOrderId }, select: {
+        eventId: true, groupOrder: { select: { id: true } }, registrations: { orderBy: { id: 'asc' }, take: 1, select: { id: true } },
+      } }).catch((error: unknown) => {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return null;
+        throw error;
+      });
+      if (!order || order.eventId !== local.ticketOrder.eventId || (!order.groupOrder && !order.registrations.length)) { await reconcileInvoiceEvidence(invoice, intent.id); continue; }
+      const subject = order.groupOrder ? { kind: 'GROUP_ORDER' as const, id: order.groupOrder.id } : { kind: 'REGISTRATION' as const, id: order.registrations[0].id };
+      const refundScope = `ticket-invoice-${invoice.id}-${intent.id}`;
+      const refundStatus = await refundCapturedPayment({ id: invoice.id, payment_intent: intent.id, amount_total: intent.amount_received } as Stripe.Checkout.Session,
+        refundScope, { ...subject, eventId: order.eventId, reason: 'rejectionReason' in result ? result.rejectionReason : 'invoice_seats_not_pending' }, { capturedAt: intent.created });
+      const auditId = rejectedIds.get(intent.id)!;
+      await prisma.auditLog.upsert({ where: { id: auditId }, update: refundStatus === 'succeeded' ? { diff: { refundStatus } } : {}, create: {
+        id: auditId, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.payment_rejected', entityType: 'TicketInvoice', entityId: result.rejected.id,
+        diff: { refundStatus },
+      } });
+    } else if ('error' in result) throw new Error(result.error);
+  }
 }

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type Stripe from 'stripe';
+import type { Prisma } from '@prisma/client';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES, activityRowId, capturedPaymentRejectedSummary } from '@/lib/activity-write';
@@ -160,8 +161,10 @@ async function closeOutIfAlreadyResolved(
 export async function refundCapturedPayment(
   session: Stripe.Checkout.Session,
   idempotencyScope: string,
-  subject: RefundReconciliationSubject
+  subject: RefundReconciliationSubject,
+  capture?: { capturedAt: number },
 ): Promise<RefundOutcome> {
+  if (capture) return refundInvoiceCapture(session, subject, capture.capturedAt);
   const paymentIntent = paymentIntentId(session);
   if (!paymentIntent) {
     // No PaymentIntent means nothing was captured to refund (treat as settled).
@@ -289,4 +292,106 @@ export async function refundCapturedPayment(
     });
     return reconcileOutcome('failed');
   }
+}
+
+
+/** Invoice refunds own a durable capture/attempt key before calling the provider. */
+async function refundInvoiceCapture(session: Stripe.Checkout.Session, subject: RefundReconciliationSubject, capturedAt: number): Promise<RefundOutcome> {
+  const paymentIntent = paymentIntentId(session);
+  if (!paymentIntent) throw new Error('Invoice capture identity is required');
+  const scope = `ticket-invoice-${session.id}-${paymentIntent}`;
+  const activityKey = rejectedActivityKey(`${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${subject.kind === 'GROUP_ORDER' ? 'group:' : ''}${subject.id}`, false, paymentIntent);
+  const id = activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey);
+  const delays = [3600_000, 6 * 3600_000, 24 * 3600_000];
+  const retryLimit = 3;
+  const uncertainMarkers = { eventId: subject.eventId, subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, stripeRefundId: { startsWith: 'uncreated:' } };
+  const object = (value: Prisma.JsonValue | undefined) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  // No provider response or metadata enters operational evidence. The subject identity is the
+  // existing private activity contract; fixed disposition and reason carry the operational state.
+  const write = async (tx: Prisma.TransactionClient, state: Prisma.JsonObject) => {
+    await reconcileActivityRow({ id, eventId: subject.eventId, name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+      actorType: 'SYSTEM', dispatchedAt: new Date(), payload: {
+        idempotencyKey: activityKey, eventId: subject.eventId, sessionId: session.id, stripePaymentId: paymentIntent,
+        subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
+        ...(subject.kind === 'REGISTRATION' ? { registrationId: subject.id, paidAmountCents: session.amount_total } : { groupOrderId: subject.id }),
+        reason: 'invoice_capture_rejected', ...state,
+        code: state.refundStatus === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+        summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', state.refundStatus as RefundOutcome),
+      },
+    }, tx);
+  };
+  const claim = await runInventoryTransactionWithClient(prisma, async tx => {
+    // Row locks also serialize the first insert. Hash collisions only serialize unrelated captures.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
+    const state = object((await tx.domainEvent.findUnique({ where: { id }, select: { payload: true } }))?.payload);
+    const success = await tx.pendingRefund.findFirst({ where: { eventId: subject.eventId, subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' } });
+    if (state.refundStatus === 'succeeded' || success) { await tx.pendingRefund.deleteMany({ where: uncertainMarkers }); await write(tx, { ...state, refundStatus: 'succeeded' }); return { stop: 'succeeded' as RefundOutcome }; }
+    if (state.disposition === 'manual_review') return { stop: 'failed' as RefundOutcome };
+    let attempt = typeof state.refundAttempt === 'number' ? state.refundAttempt : 0;
+    const expired = !Number.isSafeInteger(capturedAt) || capturedAt <= 0 || Date.now() >= (capturedAt + 7 * 86400) * 1000 || capturedAt * 1000 > Date.now();
+    if (expired || (state.refundStatus === 'failed' && state.stripeRefundId && attempt >= retryLimit)) {
+      await write(tx, { ...state, refundAttempt: attempt, refundStatus: 'failed', disposition: 'manual_review' });
+      return { stop: 'failed' as RefundOutcome };
+    }
+    if (state.refundStatus === 'failed' && state.stripeRefundId) {
+      if (typeof state.retryAt !== 'number' || Date.now() < state.retryAt) return { stop: 'failed' as RefundOutcome };
+      attempt++;
+    }
+    const next: Prisma.JsonObject = { ...state, refundAttempt: attempt, refundStatus: 'pending', refundIdempotencyScope: `${scope}-attempt-${attempt}`,
+      ...(attempt !== state.refundAttempt ? { stripeRefundId: null, retryAt: null } : {}) };
+    await write(tx, next);
+    return { attempt, scope: next.refundIdempotencyScope, state: next };
+  });
+  if ('stop' in claim) return claim.stop!;
+  const finish = async (outcome: RefundOutcome, refund?: Stripe.Refund, manual = false): Promise<RefundOutcome> => runInventoryTransactionWithClient(prisma, async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${id}))`;
+    const state = object((await tx.domainEvent.findUnique({ where: { id }, select: { payload: true } }))?.payload);
+    if (state.refundStatus === 'succeeded') return 'succeeded';
+    // A late response from an older failed attempt cannot replace a newer attempt's outcome.
+    if (state.refundAttempt !== claim.attempt) return state.refundStatus as RefundOutcome;
+    const known = await tx.pendingRefund.findFirst({ where: { eventId: subject.eventId, subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' } });
+    const resolved = refund ? await tx.pendingRefund.findUnique({ where: { stripeRefundId: refund.id } }) : null;
+    if (!refund && !manual && state.stripeRefundId) outcome = state.refundStatus === 'failed' ? 'failed' : 'pending';
+    if (known) outcome = 'succeeded';
+    else if (resolved?.status === 'FAILED' && outcome === 'pending') outcome = 'failed';
+    const failed = outcome === 'failed' && !!refund;
+    await write(tx, { ...state, refundStatus: outcome,
+      ...(refund ? { stripeRefundId: refund.id } : {}),
+      ...(failed ? { retryAt: typeof state.retryAt === 'number' ? state.retryAt : Date.now() + (delays[claim.attempt!] ?? 0) } : {}),
+      ...(manual || (failed && claim.attempt! >= retryLimit) ? { disposition: 'manual_review' } : {}),
+    });
+    if (refund && outcome !== 'succeeded') await tx.pendingRefund.upsert({ where: { stripeRefundId: refund.id }, update: {}, create: {
+      stripeRefundId: refund.id, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId,
+      status: outcome === 'pending' ? 'PENDING' : 'FAILED', lastError: outcome === 'failed' ? 'Invoice refund failed; bounded retry or manual review is required.' : null,
+    } });
+    if (refund && outcome === 'failed') await tx.pendingRefund.updateMany({ where: { stripeRefundId: refund.id, status: 'PENDING' }, data: { status: 'FAILED', lastError: 'Invoice refund failed; bounded retry or manual review is required.' } });
+    const marker = `uncreated:${claim.scope}`;
+    if (refund || outcome === 'succeeded') await tx.pendingRefund.deleteMany({ where: uncertainMarkers });
+    else if (!manual && !state.stripeRefundId) await tx.pendingRefund.upsert({ where: { stripeRefundId: marker }, update: {}, create: {
+      stripeRefundId: marker, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId, status: 'FAILED',
+      lastError: 'Invoice refund creation is unconfirmed; replay the captured-payment event.',
+    } });
+    if (outcome === 'succeeded' && refund) {
+      await tx.pendingRefund.updateMany({ where: { eventId: subject.eventId, paymentIntentId: paymentIntent, stripeRefundId: refund?.id }, data: { status: 'SUCCEEDED', lastError: null, resolvedAt: new Date() } });
+    }
+    return outcome;
+  });
+  let refund: Stripe.Refund;
+  try {
+    // Recover even a historical response lost before any local write. Never probe an
+    // invoice-scoped idempotency key: a different capture may own it.
+    const previous = await stripe.refunds.list({ payment_intent: paymentIntent, limit: 100 });
+    if (previous.has_more || previous.data.some(row => paymentIntentId({ payment_intent: row.payment_intent } as Stripe.Checkout.Session) !== paymentIntent || row.amount !== session.amount_total)) return finish('failed', undefined, true);
+    const successful = previous.data.find(row => row.status === 'succeeded');
+    const pending = previous.data.find(row => row.status === 'pending' || row.status === 'requires_action');
+    const historicalFailed = claim.attempt === 0 && !claim.state?.stripeRefundId ? previous.data.find(row => row.status === 'failed' || row.status === 'canceled') : undefined;
+    const known = typeof claim.state?.stripeRefundId === 'string' ? previous.data.find(row => row.id === claim.state.stripeRefundId) : undefined;
+    if (!successful && !pending && !known && !historicalFailed && Date.now() >= (capturedAt + 7 * 86400) * 1000) return finish('failed', undefined, true);
+    refund = successful ?? pending ?? known ?? historicalFailed ?? await stripe.refunds.create({ payment_intent: paymentIntent }, { idempotencyKey: `conference-os-refund-${claim.scope}` });
+    if (paymentIntentId({ payment_intent: refund.payment_intent } as Stripe.Checkout.Session) !== paymentIntent || refund.amount !== session.amount_total) return finish('failed', undefined, true);
+  } catch {
+    // Unknown transport outcomes keep the claimed attempt and key; provider text is private.
+    return finish('failed');
+  }
+  return finish(refund.status === 'succeeded' ? 'succeeded' : refund.status === 'failed' || refund.status === 'canceled' ? 'failed' : 'pending', refund);
 }

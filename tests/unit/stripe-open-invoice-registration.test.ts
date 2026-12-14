@@ -11,6 +11,7 @@ import { expect, it, vi } from "vitest";
 import type * as PostgresHarnessModule from "../helpers/postgres-harness";
 import type {
   BinaryLookup,
+  ChildProcessRunner,
   DescribeWithPostgresOptions,
   PostgresSuiteRegistrar,
   ThrowawayPostgres,
@@ -19,6 +20,7 @@ import type {
 const BIN_DIR = "/usr/lib/postgresql/16/bin";
 
 const seam = vi.hoisted(() => ({
+  runner: undefined as ChildProcessRunner | undefined,
   commands: [] as Array<{ command: string; args: string[]; timeout?: number }>,
   registrations: [] as Array<{
     name: string;
@@ -30,6 +32,10 @@ vi.mock("../helpers/postgres-harness", async (importOriginal) => {
   const original = await importOriginal<typeof PostgresHarnessModule>();
   return {
     ...original,
+    createSetsidPostgresRunner: () => ((request) => {
+      if (!seam.runner) throw new Error('Recorded PostgreSQL runner is missing');
+      return seam.runner(request);
+    }) satisfies ChildProcessRunner,
     describeWithPostgres: (
       name: string,
       _suite: (getDb: () => ThrowawayPostgres) => void,
@@ -70,7 +76,7 @@ it("registers the Stripe invoice suite with portable owned PostgreSQL startup an
   expect(seam.registrations).toEqual([
     {
       name: "Stripe open invoice holds (#525)",
-      options: undefined,
+      options: { runChild: expect.any(Function) },
     },
   ]);
 
@@ -88,6 +94,7 @@ it("registers the Stripe invoice suite with portable owned PostgreSQL startup an
     callback: (error: Error | null, stdout: string, stderr: string) => void,
   ) => {
     if (command === "setsid") {
+      seam.commands.push({ command, args, timeout: childOptions.timeout });
       callback(
         Object.assign(new Error("spawn setsid ENOENT"), { code: "ENOENT" }),
         "",
@@ -99,6 +106,7 @@ it("registers the Stripe invoice suite with portable owned PostgreSQL startup an
     }
     return undefined;
   }) as unknown as typeof ExecFile;
+  seam.runner = harness.createSetsidPostgresRunner(exec);
   harness.describeWithPostgres("captured Stripe invoice registration", () => undefined, {
     ...options,
     env: { COS_REQUIRE_POSTGRES: "1" },
@@ -116,7 +124,7 @@ it("registers the Stripe invoice suite with portable owned PostgreSQL startup an
   try {
     expect(ownedDirectory).toBeTypeOf("string");
     expect(existsSync(ownedDirectory!)).toBe(true);
-    expect(seam.commands.some(({ command }) => command === "setsid")).toBe(false);
+    expect(seam.commands).toContainEqual(expect.objectContaining({ command: 'setsid', args: expect.arrayContaining([join(BIN_DIR, 'pg_ctl'), 'start']) }));
     expect(seam.commands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ command: join(BIN_DIR, "initdb"), timeout: 60_000 }),
