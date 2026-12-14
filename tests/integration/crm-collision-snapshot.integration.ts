@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { Prisma } from "@prisma/client";
 import { createHash, randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
@@ -401,6 +402,9 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
       const row = await listed(event.slug, collision.id);
       const before = await snapshot();
       expect(await decision.action("missing-event", row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Event not found" });
+      for (const id of ["", null, 123]) {
+        expect(await decision.action(event.slug, id as never, row.snapshotFingerprint)).toEqual({ success: false, error: "Collision id required" });
+      }
       state.admin.mockRejectedValue(new Error("Forbidden"));
       expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Forbidden" });
       expect(await actions.listCrmContactCollisionsAction(event.slug)).toEqual({ success: false, error: "Forbidden" });
@@ -453,7 +457,9 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     const row = await listed(event.slug, collision.id);
     const before = await snapshot();
     let queries = 0;
-    state.client = db.$extends({ query: { $allModels: {
+    state.client = db.$extends({ query: {
+      async $queryRaw() { queries++; throw new Error("Unexpected raw database access"); },
+      $allModels: {
       async $allOperations() { queries++; throw new Error("Unexpected database access"); },
     } } });
     state.admin.mockRejectedValue(new Error("Forbidden"));
@@ -465,5 +471,102 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     }
     expect(queries).toBe(0);
     expect(await snapshot()).toEqual(before);
+  });
+  it("keeps unexpected decision failures private for all three actions", async () => {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const before = await snapshot();
+    state.client = db.$extends({ query: { crmContactCollision: {
+      async findUnique() { throw new Error("sentinel-private-decoder-details"); },
+    } } });
+    for (const [index, decision] of decisions.entries()) {
+      state.log.mockClear();
+      vi.mocked(revalidatePath).mockClear();
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({
+        success: false, error: ["Accept failed", "Reject failed", "Skip failed"][index],
+      });
+      expect(JSON.stringify(state.log.mock.calls)).not.toContain("sentinel-private-decoder-details");
+      expect(revalidatePath).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+    }
+    state.admin.mockRejectedValue(new Error("sentinel-private-auth-details"));
+    for (const decision of decisions) {
+      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Collision decision failed" });
+      expect(JSON.stringify(state.log.mock.calls)).not.toContain("sentinel-private-auth-details");
+      expect(await snapshot()).toEqual(before);
+    }
+  });
+
+  it("excludes malformed storage before the active ceiling and counts repair rows separately", async () => {
+    const { db, event, collision } = await fixture();
+    const prefix = randomUUID();
+    // All corrupt rows sort ahead of the valid fixture; no schema changes are needed.
+    await db.$executeRaw`
+      INSERT INTO "CrmContactCollision" ("id", "organizationId", "contactId", "source", "sourceFingerprint",
+        "incomingEmail", "incomingSubjectKind", "incomingSubjectId", "incomingTags", "incomingRoleHints", "status", "createdAt")
+      SELECT ${prefix} || n, "organizationId", "contactId", "source", ${prefix} || n,
+        "incomingEmail", "incomingSubjectKind", "incomingSubjectId", NULL, ARRAY['sentinel-tag'],
+        CASE WHEN n <= 5001 THEN 'open' ELSE 'skipped' END, "createdAt" + interval '1 day'
+      FROM "CrmContactCollision", generate_series(1, 5002) n WHERE "id" = ${collision.id}`;
+    const queries: Prisma.Sql[] = [];
+    const sizes: number[] = [];
+    state.client = db.$extends({ query: {
+      async $queryRaw({ args, query }) { queries.push(args as Prisma.Sql); return query(args); },
+      crmContactCollision: { async findMany({ args, query }) { const rows = await query(args); sizes.push(rows.length); return rows; } },
+    } });
+    try {
+      const result = await actions.listCrmContactCollisionsAction(event.slug);
+      expect(result).toMatchObject({ success: true, truncated: false, needsRepair: 5002 });
+      if (!result.success) throw new Error("Listing failed");
+      expect(result.rows.some(row => row.id === collision.id)).toBe(true);
+      expect(result.rows.some(row => row.id.startsWith(prefix))).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("sentinel-tag");
+      expect(sizes.every(size => size <= 5001)).toBe(true);
+      const bounded = queries.find(query => /LIMIT/.test(query.sql));
+      expect(bounded?.values).toContain(5001);
+      expect(bounded?.sql).toMatch(/WHERE[\s\S]+incomingTags[\s\S]+LIMIT/);
+      expect(await db.crmContactCollision.count({ where: { id: { startsWith: prefix }, status: { in: ["open", "skipped"] } } })).toBe(5002);
+      await db.crmContactCollision.updateMany({ where: { id: { startsWith: prefix } }, data: { incomingTags: [] } });
+      const full = await actions.listCrmContactCollisionsAction(event.slug);
+      expect(full).toMatchObject({ success: true, truncated: true, needsRepair: 0 });
+      expect(full.success && full.rows.length).toBe(5000);
+      expect(sizes.at(-1)).toBe(5001);
+    } finally {
+      await db.crmContactCollision.deleteMany({ where: { id: { startsWith: prefix } } });
+    }
+  });
+
+  it("classifies every PostgreSQL array corruption without issuing tokens or allowing decisions", async () => {
+    const { db, event, collision } = await fixture();
+    await db.crmContactCollision.update({ where: { id: collision.id }, data: { incomingTags: [], incomingRoleHints: [] } });
+    const row = await listed(event.slug, collision.id);
+    const baseline = await actions.listCrmContactCollisionsAction(event.slug);
+    expect(baseline).toMatchObject({ success: true, needsRepair: 0 });
+    const other = await db.organization.create({ data: { name: "Repair scope" } });
+    const originalOrg = collision.organizationId;
+    await db.$executeRaw`UPDATE "CrmContactCollision" SET "incomingTags" = NULL WHERE "id" = ${row.id}`;
+    for (const change of [{ status: "accepted" }, { status: "rejected" }, { status: "open", organizationId: other.id }]) {
+      await db.crmContactCollision.update({ where: { id: row.id }, data: change });
+      expect(await actions.listCrmContactCollisionsAction(event.slug)).toMatchObject({ success: true, needsRepair: 0 });
+    }
+    await db.crmContactCollision.update({ where: { id: row.id }, data: { status: "open", organizationId: originalOrg, incomingTags: [] } });
+    for (const field of ["incomingTags", "incomingRoleHints"]) {
+      for (const bad of ["NULL", "ARRAY[NULL]::text[]", "ARRAY[['nested']]::text[]", "'[0:0]={shifted}'::text[]"]) {
+        await db.$executeRaw(Prisma.sql`UPDATE "CrmContactCollision" SET ${Prisma.raw('"' + field + '"')} = ${Prisma.raw(bad)} WHERE "id" = ${row.id}`);
+        const result = await actions.listCrmContactCollisionsAction(event.slug);
+        expect(result).toMatchObject({ success: true, needsRepair: 1 });
+        expect(result.success && result.rows.some(candidate => candidate.id === row.id)).toBe(false);
+        for (const decision of decisions) {
+          state.log.mockClear();
+          vi.mocked(revalidatePath).mockClear();
+          expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: unusable });
+          expect(await db.$queryRaw`SELECT "status", "resolvedAt" FROM "CrmContactCollision" WHERE "id" = ${row.id}`)
+            .toEqual([{ status: "open", resolvedAt: null }]);
+          expect(state.log.mock.calls).toEqual([["Invalid collision snapshot", { collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID" }]]);
+          expect(revalidatePath).not.toHaveBeenCalled();
+        }
+        await db.$executeRaw(Prisma.sql`UPDATE "CrmContactCollision" SET ${Prisma.raw('"' + field + '"')} = ARRAY[]::text[] WHERE "id" = ${row.id}`);
+      }
+    }
   });
 }, { runChild: createSetsidPostgresRunner() });

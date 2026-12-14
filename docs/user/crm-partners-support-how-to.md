@@ -93,9 +93,13 @@ preservation of exact scalar values, null versus empty strings, list order, and
 duplicate list values. Deployment intentionally invalidates in-flight reviews
 using old or unversioned tokens.
 
-Unusable stored snapshots are omitted from the queue with a fixed warning;
-other collisions remain reviewable. A decision on an unusable snapshot makes
-no changes. Reload the queue; if the warning persists, contact an organizer.
+Malformed stored snapshots are excluded in the database before the active
+queue's 5,000-row limit. A separate read-only **Needs repair** count includes
+malformed open and skipped rows in the site organization. These rows have no
+decision token and cannot be accepted, rejected, or skipped; their status is
+unchanged. Repair requires correcting the stored data outside this review
+screen. Other collisions remain reviewable. An unexpected malformed result
+from the data reader is also withheld, with a reload warning.
 
 Collision decisions are limited to the site organization shown in the queue.
 A missing collision and a collision belonging to another organization both

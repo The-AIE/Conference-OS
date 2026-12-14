@@ -77,6 +77,7 @@ vi.mock('@/lib/crm/enrichment', () => ({
 
 vi.mock('@/lib/db', () => {
   const prismaMock = {
+      $queryRaw: vi.fn(async () => [{ usable: true }]),
       organization: {
         findFirst: vi.fn(async () => ({ id: store.orgId })),
       },
@@ -599,6 +600,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       expect(await decide({ organizationId: 'org-1', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint })).toEqual({ ok: false, error });
       expect({ contacts: store.contacts, links: store.links, collisions: store.collisions }).toEqual(before);
     }
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
     expect(prisma.crmContactCollision.findUnique).not.toHaveBeenCalled();
     expect(prisma.crmContactCollision.updateMany).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
@@ -633,7 +635,9 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
     const before = structuredClone({ contacts: store.contacts, links: store.links, collisions: store.collisions });
     const { prisma } = await import('@/lib/db');
     vi.clearAllMocks();
+    expect(await decide({ organizationId: null, collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toEqual({ ok: false, error: 'Collision not found' });
     expect(await decide({ organizationId: '', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toEqual({ ok: false, error: 'Collision not found' });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
     expect(prisma.crmContactCollision.findUnique).not.toHaveBeenCalled();
     expect(await decide({ organizationId: 'foreign-org', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint: fingerprint })).toEqual({ ok: false, error: 'Collision not found' });
     expect({ contacts: store.contacts, links: store.links, collisions: store.collisions }).toEqual(before);

@@ -193,3 +193,24 @@ it("isolates an unusable review row without discarding valid rows or exposing su
   expect(crmCollisionReviewRow(valid)).toMatchObject({ id: "valid", snapshotFingerprint: crmCollisionSnapshotFingerprint(snapshot) });
   expect(crmCollisionReviewRow(valid)).not.toHaveProperty("incomingEventId");
 });
+
+
+it("logs each rejected review row by collision ID without sentinel contents", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    for (const field of Object.keys(snapshot)) {
+      warn.mockClear();
+      const row = { ...snapshot, id: "repair-collision", status: "open", createdAt: new Date(0),
+        incomingEmail: "sentinel@example.test", incomingTags: ["sentinel-tag"],
+        [field]: { private: "sentinel-payload" } };
+      expect(crmCollisionReviewRow(row as never)).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0][0]);
+      expect(JSON.parse(line).context).toEqual({ collisionId: "repair-collision" });
+      for (const sentinel of ["sentinel@example.test", "sentinel-tag", "sentinel-payload", "incomingEmail", "incomingTags"]) {
+        expect(line).not.toContain(sentinel);
+      }
+    }
+  } finally { vi.unstubAllEnvs(); warn.mockRestore(); }
+});

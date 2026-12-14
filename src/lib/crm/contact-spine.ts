@@ -21,7 +21,8 @@ import {
   subjectKindWriteFields,
   toLegacySubjectKind,
 } from "@/lib/crm/registry";
-import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken, type CrmCollisionSnapshot, type CrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
+import { collisionStorageValidity } from "./collision-storage";
+import { CRM_COLLISION_UNUSABLE, checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken, type CrmCollisionSnapshot } from "@/lib/crm/collision-snapshot";
 import { enrichCrmContactSafe } from "@/lib/crm/enrichment";
 
 const log = createLogger("crm-contact-spine");
@@ -592,21 +593,21 @@ class CrmCollisionAbort extends Error {
 type CollisionDecisionInput = {
   collisionId: string;
   /** Server-resolved authorized site organization, never supplied by the browser. */
-  organizationId: string;
+  organizationId: string | null;
   resolvedByUserId: string;
   expectedSnapshotFingerprint: unknown;
 };
 
 async function loadCollisionDecision(input: CollisionDecisionInput) {
+  if (!input.organizationId) return { ok: false, error: "Collision not found" } as const;
   const token = validateCrmCollisionReviewToken(input.expectedSnapshotFingerprint);
   if (!token.ok) return token;
-  return loadValidatedCollisionDecision({ ...input, expectedSnapshotFingerprint: token.fingerprint });
-}
-
-async function loadValidatedCollisionDecision(input: Omit<CollisionDecisionInput, "expectedSnapshotFingerprint"> & {
-  expectedSnapshotFingerprint: CrmCollisionReviewToken;
-}) {
-  if (!input.organizationId) return { ok: false, error: "Collision not found" } as const;
+  const usable = await collisionStorageValidity(prisma, input.collisionId, input.organizationId);
+  if (usable === undefined) return { ok: false, error: "Collision not found" } as const;
+  if (!usable) {
+    log.warn("Invalid collision snapshot", { collisionId: input.collisionId, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
+    return { ok: false, error: CRM_COLLISION_UNUSABLE } as const;
+  }
   const row = await prisma.crmContactCollision.findUnique({
     where: { id: input.collisionId, organizationId: input.organizationId },
   });
@@ -615,7 +616,7 @@ async function loadValidatedCollisionDecision(input: Omit<CollisionDecisionInput
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` } as const;
   }
-  const freshness = checkCrmCollisionSnapshotFreshness(row, input.expectedSnapshotFingerprint);
+  const freshness = checkCrmCollisionSnapshotFreshness(row, token.fingerprint);
   if (!freshness.ok) return freshness;
   return { ok: true, row, snapshot: freshness.snapshot, organizationId: input.organizationId } as const;
 }
@@ -709,10 +710,9 @@ export async function acceptCrmContactCollision(input: CollisionDecisionInput): 
 export async function rejectCrmContactCollision(input: CollisionDecisionInput): Promise<{ ok: true } | { ok: false; error: string }> {
   const decision = await loadCollisionDecision(input);
   if (!decision.ok) return decision;
-  const { row } = decision;
 
   const claimed = await prisma.crmContactCollision.updateMany({
-    where: resolvableClaimWhere(row.id, decision.organizationId, decision.snapshot),
+    where: resolvableClaimWhere(decision.row.id, decision.organizationId, decision.snapshot),
     data: {
       status: "rejected",
       resolvedByUserId: input.resolvedByUserId,
@@ -733,10 +733,9 @@ export async function rejectCrmContactCollision(input: CollisionDecisionInput): 
 export async function skipCrmContactCollision(input: CollisionDecisionInput): Promise<{ ok: true } | { ok: false; error: string }> {
   const decision = await loadCollisionDecision(input);
   if (!decision.ok) return decision;
-  const { row } = decision;
 
   const claimed = await prisma.crmContactCollision.updateMany({
-    where: resolvableClaimWhere(row.id, decision.organizationId, decision.snapshot),
+    where: resolvableClaimWhere(decision.row.id, decision.organizationId, decision.snapshot),
     data: {
       status: "skipped",
       resolvedByUserId: input.resolvedByUserId,
