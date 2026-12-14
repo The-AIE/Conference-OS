@@ -16,7 +16,7 @@ these inputs and no others:
 
 | Input | Exact repository authority | Owner |
 |---|---|---|
-| Framework/compiler compatibility | Raw bytes of root `package.json`, `package-lock.json`, and future checked-in `docs/design/fixtures/mcp-coverage/next-16.5.0.json`; the Next inputs identify the same supported exact Next version, and the package/lock/compiler checks below identify the exact TypeScript parser | dependency owners |
+| Framework/compiler compatibility | Raw bytes of root `package.json`, `package-lock.json`, and future checked-in `docs/design/fixtures/mcp-coverage/next-16.5.1.json`; the Next inputs identify the same supported exact package/root-lock/resolved tuple and artifact integrity, and the package/lock/compiler checks below identify the exact TypeScript parser | dependency owners |
 | Unicode normalization evidence | Raw bytes of future checked-in Unicode 16.0.0 files under `docs/design/fixtures/mcp-coverage/unicode-16.0.0/`: `DerivedNormalizationProps.txt`, `UnicodeData.txt`, `CompositionExclusions.txt`, and `PropList.txt`, plus the independent future digest authority `docs/design/mcp-coverage-unicode-integrity.json` | normalization reviewers |
 | Extension/config authority | Raw bytes of future `src/lib/page-extensions.ts` and root `next.config.ts` | routing/configuration owners |
 | Route tree | Complete repository-root traversal of `src/app/` through the closed filesystem adapter below | App Router route owners |
@@ -51,7 +51,7 @@ stable authority-specific prefix and exit nonzero:
 - `unreadable coverage manifest: docs/mcp-coverage.json: <reason>`;
 - `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: <reason>`;
 - `unreadable issue evidence: docs/mcp-coverage-issue-evidence.json: <reason>`;
-- `unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.0.json: <reason>`;
+- `unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.1.json: <reason>`;
 - `unreadable Unicode evidence: docs/design/fixtures/mcp-coverage/unicode-16.0.0: <reason>`.
 
 The parser authority is TypeScript `5.9.3`, the exact version resolved at
@@ -113,15 +113,15 @@ order; every other string array is deduplicated and code-unit sorted.
 | Unmodeled route or interception | `invalid organizer route:` | `{"kind":<closed-kind>,"sourcePath":<string>}` where `kind` is `ambiguous-interception`, `invalid-dynamic-segment`, `invalid-interception`, `missing-interception-target`, `over-climb`, or `repeated-interception-marker` |
 | Exact-key multiplicity | `organizer route exact-key collision:` | `{"exactKey":<string>,"sources":[<source>...]}` |
 | URL-shape or optional-zero collision | `organizer route URL-shape collision:` | `{"shape":<string>,"sources":[<source>...]}` |
-| Next-invalid dynamic siblings | `invalid organizer dynamic siblings:` | `{"kind":<required-optional-catch-all|slug-name-conflict>,"parent":<string>,"sources":[<source>...]}` |
-| Traversal read, type, cycle, or containment | `organizer route traversal failure:` | `{"kind":<broken-link|cycle|incomplete-read|io|outside-root|special-file>,"logicalPath":<string>,"target":<string-or-null>}` |
-| Traversal resource bound | `organizer route traversal bound:` | `{"actual":<integer>,"kind":<directory-entries|logical-path-bytes|states|symlink-hops>,"limit":<integer>,"logicalPath":<string>}` |
+| Next-invalid dynamic siblings | `invalid organizer dynamic siblings:` | `{"kind":<required-optional-catch-all\|slug-name-conflict>,"parent":<string>,"sources":[<source>...]}` |
+| Traversal read, type, cycle, or containment | `organizer route traversal failure:` | `{"kind":<broken-link\|cycle\|incomplete-read\|io\|outside-root\|special-file>,"logicalPath":<string>,"target":<string-or-null>}` |
+| Traversal resource bound | `organizer route traversal bound:` | `{"actual":<integer>,"kind":<directory-entries\|logical-path-bytes\|states\|symlink-hops>,"limit":<integer>,"logicalPath":<string>}` |
 | Empty traversal | `organizer route inventory empty:` | `{"root":"src/app"}` |
-| Manifest/inventory join | `coverage manifest mismatch:` | `{"kind":<duplicate|extra|missing|noncanonical|stale>,"route":<string>,"sourcePaths":[<string>...]}` |
-| Binding join | `coverage binding mismatch:` | `{"kind":<duplicate|extra|missing|noncanonical>,"route":<string>}` |
-| Redirect policy/graph | `invalid coverage redirect:` | `{"destination":<string-or-null>,"kind":<changed-pinned-destination|cycle|malformed-rationale|missing-target|nonterminal|operations|self-link>,"path":[<string>...],"route":<string>}` |
-| Gap evidence | `invalid coverage gap evidence:` | `{"issue":<positive-integer-or-null>,"kind":<closed|coverage-mismatch|missing|revision-mismatch|substituted|unused>,"operation":<string-or-null>,"route":<string-or-null>}` |
-| Route/operation tool assignment | `incompatible coverage tool:` | `{"kind":<denied|event-target|minimum-role|mode|principal|permission|required-scope|tier|unattached|unknown>,"operation":<string>,"route":<string>,"tool":<string>}` |
+| Manifest/inventory join | `coverage manifest mismatch:` | `{"kind":<duplicate\|extra\|missing\|noncanonical\|stale>,"route":<string>,"sourcePaths":[<string>...]}` |
+| Binding join | `coverage binding mismatch:` | `{"kind":<duplicate\|extra\|missing\|noncanonical>,"route":<string>}` |
+| Redirect policy/graph | `invalid coverage redirect:` | `{"destination":<string-or-null>,"kind":<changed-pinned-destination\|cycle\|missing-target\|nonterminal\|operations\|self-link>,"path":[<string>...],"route":<string>}` |
+| Gap evidence | `invalid coverage gap evidence:` | `{"issue":<positive-integer-or-null>,"kind":<closed\|coverage-mismatch\|missing\|revision-mismatch\|substituted\|unused>,"operation":<string-or-null>,"route":<string-or-null>}` |
+| Route/operation tool assignment | `incompatible coverage tool:` | `{"kind":<denied\|event-target\|minimum-role\|mode\|principal\|permission\|required-scope\|tier\|unattached\|unknown>,"operation":<string>,"route":<string>,"tool":<string>}` |
 
 Closed kinds are selected by the first applicable check in this document's
 stated validation order. Multiple independent failures are all emitted, then
@@ -160,7 +160,9 @@ entry is a property or array element and depth is container depth.
 Exactly-at-limit inputs continue to schema and semantic validation. One byte,
 entry, node, or level over emits only the input's authority-specific prefix
 with canonical fields `actual`, `kind`, `limit`, and `path`, where `kind` is
-`bytes`, `entries`, `nodes`, or `depth`. An early EOF, incomplete read, or a
+`bytes`, `entries`, `nodes`, or `depth`. The sole additional bound field is
+`excerptId` for decoded framework-excerpt byte overflow, as specified below;
+it does not replace the fixture filesystem `path`. An early EOF, incomplete read, or a
 decoder/parser requesting bytes beyond the complete buffer emits the same
 prefix with `kind: "truncated"`; no partial value is accepted. Filesystem
 traversal has its separate bounds below.
@@ -181,11 +183,11 @@ the authority fails. The guard never imports the module.
 
 The required authority is immutable both in its inferred TypeScript type and
 at runtime. Its four literals and their order are exactly `tsx`, `ts`, `jsx`,
-`js`, matching Next 16.5.0's effective unset default; the former reversed
+`js`, matching Next 16.5.1's effective unset default; the former reversed
 `js`, `jsx`, `ts`, `tsx` order is unsupported. The exact mutable copy is made
 only at the Next config boundary, so
 it is type-correct under the repository's `strict: true` configuration and
-Next 16.5.0's mutable `NextConfig.pageExtensions?: string[]`:
+Next 16.5.1's mutable `NextConfig.pageExtensions?: string[]`:
 
 ```ts
 export const PAGE_EXTENSIONS = Object.freeze(["tsx", "ts", "jsx", "js"]);
@@ -306,8 +308,9 @@ export default exportedConfig;
 ```
 
 The positive real-shaped fixture includes the repository's safe nested call
-forms, conditional and array spreads, and all four later named properties; none
-passes either protected binding to a call:
+forms, conditional and array spreads, and all five later named properties:
+`webpack`, `env`, `images`, `redirects`, and `headers`. None passes either
+protected binding to a call, and the safe nested webpack call is mandatory:
 
 ```ts
 const nextConfig: NextConfig = {
@@ -333,30 +336,36 @@ const exportedConfig = withBotId(sentryWrappedConfig);
 export default exportedConfig;
 ```
 
-The first implementation supports exactly Next `16.5.0`. The root-package
+The first implementation supports exactly Next `16.5.1`. The root-package
 dependency version in `package.json`, `package-lock.json`'s
 `packages[""].dependencies.next`, the
 `packages["node_modules/next"].version`, and framework evidence `nextVersion`
-must all equal `16.5.0`. Missing, ranged, different, or later values fail:
+must all equal `16.5.1`. The resolved package URL must be exactly
+`https://registry.npmjs.org/next/-/next-16.5.1.tgz`. Missing, ranged,
+different, earlier, or later values fail before any framework excerpt is
+decoded or parsed:
 
 `unsupported Next pageExtensions contract: {"evidenceVersion":<json-string>,"lockDependencyVersion":<json-string>,"resolvedPackageVersion":<json-string>,"rootDependencyVersion":<json-string>}`
 
-Framework evidence `packageIntegrity` must equal the exact nonempty string at
-`package-lock.json`'s `packages["node_modules/next"].integrity`, the resolved
-Next package entry, independent of version equality. A missing or different
-value fails
-`unsupported Next package integrity: {"evidenceIntegrity":<json-string>,"resolvedPackageIntegrity":<json-string>}`.
+Framework evidence `packageIntegrity` and the resolved package entry must both
+equal
+`sha512-xGxfPz9+YECp/Cc9ayKaIYvAJ9QvsHIcI3EI2dffX0f4XRN6JJTOGuys7zZVvQPfYCC5turaww9qfpUjrhGCHw==`.
+This exact integrity and the exact resolved URL are checked independently of
+version equality. A missing or different value fails
+`unsupported Next package integrity: {"evidenceIntegrity":<json-string>,"resolvedPackageIntegrity":<json-string>,"resolvedPackageUrl":<json-string>}`
+before any excerpt is decoded or parsed. Relabelling bytes from another
+artifact as 16.5.1 therefore cannot reach route interpretation.
 
 ## Checked-in Next framework evidence
 
 Framework behavior is reproducible without `node_modules`. The later
 implementation must add
-`docs/design/fixtures/mcp-coverage/next-16.5.0.json` with this closed schema:
+`docs/design/fixtures/mcp-coverage/next-16.5.1.json` with this closed schema:
 
 ```json
 {
   "schemaVersion": 1,
-  "nextVersion": "16.5.0",
+  "nextVersion": "16.5.1",
   "packageIntegrity": "<exact package-lock integrity>",
   "excerpts": [
     {
@@ -395,6 +404,15 @@ and contains exactly these IDs and package paths:
 | `route-sorter` | `dist/shared/lib/router/utils/sorted-routes.js` | optional catch-all zero-segment same-specificity rejection and required/optional catch-all sibling rejection in either insertion order |
 | `underscore-normalizer` | `dist/server/normalizers/underscore-normalizer.js` | exact uppercase `%5F` decoding |
 
+These are the exact paths verified in the Next 16.5.1 package artifact; the
+five documentation entries above exist with unnumbered `dist/docs/app/...`
+directories and `.md` extensions. Artifact review starts from the exact
+`next-16.5.1.tgz` resolved URL and pinned integrity, extracts each literal
+`package/<sourcePath>` member with exact case, and accepts no glob, basename
+search, numbered-directory fallback, `.mdx` substitution, `pages/` alternative,
+installed-tree fallback, or online documentation. A missing literal member is a
+failed dependency-review checkpoint and cannot be silently sourced elsewhere.
+
 The complete raw framework-fixture document is at most 256 KiB; that raw-byte
 cap is checked before decoding or JSON parsing. The duplicate-aware bounded
 JSON decoder then processes the already bounded buffer in source order. While
@@ -407,17 +425,20 @@ continues to schema validation. The total raw-document and decoded-excerpt
 caps are independent, nonconfigurable checks in that order.
 
 A raw fixture over 256 KiB emits only
-`unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.0.json: {"actual":<raw-bytes>,"kind":"bytes","limit":262144,"path":"docs/design/fixtures/mcp-coverage/next-16.5.0.json"}`.
+`unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.1.json: {"actual":<raw-bytes>,"kind":"bytes","limit":262144,"path":"docs/design/fixtures/mcp-coverage/next-16.5.1.json"}`.
 Within a raw document at or below that limit, an excerpt whose decoded UTF-8 is
 65,537 bytes emits only
-`unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.0.json: {"actual":65537,"kind":"decoded-excerpt-bytes","limit":65536,"path":<excerpt-id>}`.
+`unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.1.json: {"actual":65537,"excerptId":<excerpt-id>,"kind":"bytes","limit":65536,"path":"docs/design/fixtures/mcp-coverage/next-16.5.1.json"}`.
+This decoded-value case uses the closed `bytes` kind, retains the filesystem
+input in `path`, and adds the mandatory `excerptId`; its exact canonical field
+order is `actual`, `excerptId`, `kind`, `limit`, `path`.
 The mandatory escaped fixture contains exactly 10,922 JSON escapes spelling
 `\u0061` followed by four literal `a` characters: its source string payload is
 65,536 bytes but its decoded value is 10,926 UTF-8 bytes and therefore does not
 hit the per-excerpt cap (the complete document must still meet 256 KiB). A
 second fixture encodes 65,537 ASCII `a` scalars using any deterministic mixture
 of literal `a` and `\u0061`; it always produces the same
-`decoded-excerpt-bytes` diagnostic above. An implementation that counts raw
+decoded-excerpt `bytes` diagnostic above. An implementation that counts raw
 escape spelling instead of decoded UTF-8 fails these fixtures.
 
 The fixture is review evidence and a test oracle, not executable code. The
@@ -430,12 +451,12 @@ adjacent editable excerpt is stored: such a self-hash would add no independent
 authority and could be recomputed after changing the text.
 
 Package integrity is the independent upstream binding. The mandatory
-dependency-review checkpoint obtains the package artifact whose exact integrity
-is recorded in `package-lock.json` and `packageIntegrity`, extracts each
-`sourcePath`, and byte-compares the checked-in excerpt with the reviewed source
-range before approving the fixture. The offline guard proves that the reviewed
-package/version/integrity tuple has not drifted; it does not claim to reproduce
-that artifact comparison without package bytes.
+dependency-review checkpoint obtains the exact package artifact whose version,
+resolved URL, and integrity are recorded above, extracts each literal
+`package/<sourcePath>`, and byte-compares the checked-in excerpt with the
+reviewed source range before approving the fixture. The offline guard proves
+that the reviewed package/version/URL/integrity tuple has not drifted; it does
+not claim to reproduce that artifact comparison without package bytes.
 
 To support a Next upgrade, dependency owners must obtain the exact reviewed
 package artifact identified by the new lock integrity, copy only the required
@@ -465,15 +486,46 @@ so an imported handler cannot mutate authority before attachment. The guard
 AST-parses these raw bytes and derives the complete descriptor-name set and
 every covered field from this object alone.
 
-The registry may continue importing handlers from existing modules, but its
-descriptor input is closed: it must have exactly one bound descriptor import,
-`MCP_COVERAGE_DESCRIPTORS` from that authority, and attach each of its entries
-exactly once to one handler. Any descriptor-valued import, spread, local
-descriptor literal, descriptor factory result, or registry entry not bound to
-that authority is an unlisted contributor and fails `unreadable MCP registry
-consumer authority`. Conversely every authority descriptor must be attached
-once. The server's list and call lookups must consume the registry attachments
-and may not add another descriptor source.
+The reviewed current registry is the migration input, not an AST shape that the
+future guard may falsely claim already conforms. At this head it has exactly
+ten imported registry spreads, 28 direct `makeDef(...)` calls,
+`export const BY_NAME = new Map(REGISTRY.map(...))`, and
+`export const MCP_TOOLS: readonly McpToolDefinition[] = REGISTRY.map(...)`.
+The later implementation is expressly authorized to refactor that construction
+into the closed attachment form below, remove the mutable exports, remove the
+server's `toProtocolTools` default, and add only direct handler-export plumbing
+needed to replace the ten array imports. It may not change a handler body, tool
+name, tool order, description, input schema, behavior summary, tier, write
+mode, ACL field, or runtime dispatch result. This bounded structural migration
+is the only exception to the later non-goal against changing MCP runtime files.
+
+Before that refactor, a mandatory real-current-shape fixture imports the current
+registry in an isolated test and captures, in order, every protocol definition,
+every attachment's handler identity, and all ACL/descriptor fields. It must
+assert the stated census of ten spreads, 28 `makeDef` calls, the `new Map`
+export, and the mapped `MCP_TOOLS` export. The post-refactor positive runs the
+same observations and requires byte-identical definitions, the same order and
+handler identities, and identical list/call results for the pinned principals.
+This is a migration-equivalence fixture; the pre-refactor source is not a
+positive for the final consumer-authority AST. Omitting or duplicating one
+current entry, retaining one imported definition spread or `makeDef` result,
+reintroducing either mutable export, or changing one definition/handler/ACL
+field is a mandatory negative.
+
+In the final form the registry may import handler functions from existing
+modules, but its descriptor input is closed: it has exactly one bound descriptor
+import, `MCP_COVERAGE_DESCRIPTORS` from that authority, and one private
+recursively frozen direct-literal attachment array. Each attachment selects one
+literal descriptor key, retains that canonical descriptor and its canonical
+frozen nested fields by identity, provides one directly imported handler
+function, and builds any non-descriptor definition data only with the closed
+inline recursive-freeze grammar below. Each descriptor entry is attached
+exactly once. Any descriptor-valued import, imported array/definition spread,
+local descriptor literal, descriptor factory result, second registry, or entry
+not bound to that authority is an unlisted contributor and fails `unreadable
+MCP registry consumer authority`. Conversely every authority descriptor must
+be attached once. The server's list and call lookups must consume these exact
+attachments and may not add another descriptor source.
 
 For each attachment, let `K` be the literal object key selected from
 `MCP_COVERAGE_DESCRIPTORS`. Static binding resolution must prove all four
@@ -564,8 +616,9 @@ facade cannot shorten its `requiredScopes`, replace or mutate nested `def`
 data, or change any later authorization decision; attempted writes throw in
 the pinned runtime fixture and the subsequent missing-scope call remains
 denied.
-No runtime MCP tool must be rewritten in this design-only PR; these are
-requirements for the later implementation.
+No runtime MCP file is changed in this design-only PR. The later implementation
+must perform the bounded registry/server structural refactor just specified;
+that requirement does not authorize semantic tool or handler changes.
 
 Callability is also bound to repository authority in `src/lib/mcp-acl.ts`. The
 guard reads its raw bytes and accepts only these current AST shapes:
@@ -716,14 +769,32 @@ Effective denial is descriptor `denied: true` OR exact name membership in raw
 `MCP_TOOL_DENYLIST`. Descriptor `denied: false` cannot override the denylist.
 The static consumer proof AST-parses only the raw bytes of
 `src/lib/mcp-server.ts` and `src/lib/mcp-tools/registry.ts` named in the closed
-input table. It requires `toolsForPrincipal` to use this exact bound predicate,
-including grouping and short-circuit operators:
+input table. It requires `toolsForPrincipal` to have this sole accepted
+declaration and body, including the exact bound predicate, grouping,
+short-circuit operators, source array, mapping, and canonical definition
+identity:
 
 ```ts
-!isDeniedMcpTool(t.def.name) &&
-  (roleCanReach(ctx.role, t.tier) ||
-    canUseSiteContentTool(ctx, t.siteContentScope))
+export function toolsForPrincipal(ctx: McpAuthContext): McpToolDefinition[] {
+  return REGISTRY.filter(
+    (t) =>
+      !isDeniedMcpTool(t.def.name) &&
+      (roleCanReach(ctx.role, t.tier) ||
+        canUseSiteContentTool(ctx, t.siteContentScope))
+  ).map((t) => t.def);
+}
 ```
+
+After trivia removal, this single `return` is the function's only statement.
+`REGISTRY` resolves to the one verified private frozen attachment array and
+each `t.def` is the attachment's canonical recursively frozen definition. No
+default, local survivor array, alias, second return, later statement, concat,
+spread, union, second registry, `MCP_TOOLS`, or other expression may contribute
+one list element. A mandatory positive enumerates the predicate survivors and
+requires returned object identities and names to be exactly those survivors in
+registry order and no others. A negative keeps the exact predicate but appends
+one definition from another registry; it fails only `unreadable MCP registry
+consumer authority`.
 
 The call proof requires the repository's exact site-content exception and
 authorization arguments:
@@ -755,8 +826,28 @@ or raw `noEventTarget` arguments that would reject authorized site content.
 
 The proof also requires `tools/call` to reject the bound
 `isDeniedMcpTool` result, reject a failed `authorizeToolCall` result before
-dispatch, pass the exact requested event target, and pass exact required scopes
-to `principalHasScopes` and reject false. An unconditional tier of `"event"`,
+dispatch, and use exactly these expressions in the shown control flow:
+
+```ts
+const targetEventId = str(toolParams.eventId) ?? null;
+const authz = authorizeToolCall(
+  asSiteContent ? "event" : tool.tier,
+  ctx,
+  targetEventId,
+  { noEventTarget: asSiteContent || tool.noEventTarget === true }
+);
+if (!principalHasScopes(ctx, tool.requiredScopes)) {
+  // existing denial object
+}
+```
+
+The `targetEventId` binding has no other write and is passed unchanged as the
+third authorization argument. `tool.requiredScopes` is the canonical frozen
+attachment field and is passed directly as the second scope argument. `[]`,
+`undefined`, or a copied scope array is rejected as a scope substitution;
+`ctx.eventId`, `null`, `undefined`, any other constant, a second `str(...)`, or
+any other expression is rejected as a target substitution. Each fails
+`unreadable MCP server consumer authority`. An unconditional tier of `"event"`,
 `"read"`, or `tool.tier`; unconditional `noEventTarget: true`; or
 `noEventTarget: tool.noEventTarget` without the site-content exception fails
 `unreadable MCP server consumer authority`. Replacing the list predicate's
@@ -776,8 +867,10 @@ above, not on an assertion about uninspected module behavior.
 The `tools/list` method must consume the exact bounded call
 `toProtocolTools(toolsForPrincipal(ctx))`, with all three bindings resolving to
 the inspected local declaration, inspected registry import, and current
-request's `ctx` parameter respectively, or an explicitly supported inline copy
-of the identical predicate above. Merely retaining an unused correct
+request's `ctx` parameter respectively. There is no supported inline copy.
+An inline filter over `REGISTRY`, `MCP_TOOLS`, or another source fails even if
+its predicate text is identical, because only the bound `toolsForPrincipal`
+result is list authority. Merely retaining an unused correct
 `toolsForPrincipal` function is insufficient. `toProtocolTools(MCP_TOOLS)`,
 `toProtocolTools(toolsForRole(ctx.role))`, and any other list source fail
 `unreadable MCP server consumer authority` because they can advertise tools
@@ -788,7 +881,7 @@ rather than stopping at that call expression. The sole accepted
 declaration/body is:
 
 ```ts
-function toProtocolTools(
+export function toProtocolTools(
   tools: readonly McpToolDefinition[]
 ): Array<{ name: string; description: string; inputSchema: McpInputSchema }> {
   return tools
@@ -801,7 +894,9 @@ function toProtocolTools(
 }
 ```
 
-The parameter has no initializer, default, rest form, alias, or shadow. Binding
+The later implementation must retain the current `export` but remove the
+current `= MCP_TOOLS` initializer. The accepted parameter has no initializer,
+default, rest form, alias, or shadow. Binding
 identity proves that this `tools` parameter receives exactly the result of the
 bound `toolsForPrincipal` call for the current `ctx`; it is the sole origin of
 every list element. The body may only denylist-filter that parameter and map
@@ -812,7 +907,10 @@ concatenate, spread, union, or otherwise reference `MCP_TOOLS`, `BY_NAME`,
 `toolsForPrincipal` call. A discarded or shadowed parameter, default parameter,
 fallback, additional call/alias, or unresolved flow fails `unreadable MCP
 server consumer authority`. Thus preserving the outer call spelling while
-changing the resolved body cannot satisfy list authority.
+changing the resolved body cannot satisfy list authority. The unmodified
+current declaration is therefore a mandatory red migration input because of
+its default; the post-refactor exported no-default declaration above is the
+sole positive. No acceptance row calls both shapes conforming.
 
 The intended principal is one event-scoped API key with role `event_admin`, an
 `eventId`, principal type `API_KEY`, and scopes exactly equal to parsed
@@ -952,10 +1050,18 @@ key byte-for-byte equal to the containing binding key. Normalization is used
 only for the empty/placeholder tests below and never replaces stored text or
 creates a second serialized form.
 
-Failures are deterministic canonical-JSON lines:
+The diagnostic route is exhaustive and does not depend on discriminator for a
+structural defect. After whole-file bounds/JSON and the binding record's
+discriminator are known, a missing or non-object rationale, missing or extra
+`route` or `text`, or non-string member emits only
+`unreadable reviewed bindings: docs/mcp-coverage-bindings.json: {"key":<key>,"kind":"malformed-rationale","path":"docs/mcp-coverage-bindings.json"}`.
+The canonical kind spelling is always `malformed-rationale`. This route applies
+equally to `exempt` and `redirect`, so missing or scalar `text` can never also
+emit a semantic rationale diagnostic.
 
-- non-object, missing/extra field, or non-string member:
-  `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: {"key":<key>,"kind":"malformed-rationale","path":"docs/mcp-coverage-bindings.json"}`;
+Only a structurally valid rationale enters the semantic checks. Their
+deterministic canonical-JSON lines for `exempt` are:
+
 - empty raw or normalized text:
   `invalid exemption rationale: {"key":<key>,"reason":"empty"}`;
 - unpaired surrogate:
@@ -969,9 +1075,14 @@ Failures are deterministic canonical-JSON lines:
 - unequal embedded key:
   `invalid exemption rationale: {"key":<key>,"reason":"route mismatch","route":<route>}`.
 
-The redirect discriminator substitutes `redirect` for `exemption` in every
-semantic diagnostic above. These structural rules make a rationale copied to
-a different route fail without inventing an independent policy authority.
+The `redirect` discriminator substitutes the literal prefix
+`invalid redirect rationale:` for `invalid exemption rationale:` in every
+semantic diagnostic above; it does not change fields or reasons. Precedence is
+whole-input bound/read/JSON failure, closed binding-record shape, rationale
+structure (`malformed-rationale`), then the ordered semantic checks below.
+Exactly one route applies to each rationale defect. These structural rules make
+a rationale copied to a different route fail without inventing an independent
+policy authority.
 
 Raw stored-text validation always precedes normalization. After the structural
 shape check, perform these checks in order: require the embedded route to equal
@@ -1174,15 +1285,23 @@ exact key for every source (including equal spellings), and every source path;
 different parameter names therefore report both distinct exact keys.
 
 Optional catch-all comparison also expands `[[...name]]` to its zero-segment
-match. The guard inserts all exact organizer keys into the pinned Next
-`route-sorter` model before ordinary shape grouping. A canonical key `P` and
+match. The guard applies the pinned Next `route-sorter` sibling rules only to
+sources that share the same physical route-directory parent before route-group
+and named-slot erasure. It never feeds slot-erased keys from different physical
+parents into the sorter as if they were same-parent siblings. Those sources
+continue to the independent exact-key and URL-shape checks. A canonical key `P` and
 `P/[[...name]]` have the same specificity and fail as `organizer route
 URL-shape collision` with shape `P`; this is true even though their nonempty
 segment spellings differ. At one parent, `[...name]` and `[[...other]]` are
 invalid required/optional catch-all siblings in either insertion order and fail
 `invalid organizer dynamic siblings` with kind
 `required-optional-catch-all`. Same-kind siblings with different parameter
-names also follow pinned Next slug-name constraints before shape comparison.
+names under one physical directory parent fail before shape comparison as
+`invalid organizer dynamic siblings` with kind `slug-name-conflict`. The same
+different names under `@modal` and `@drawer` do not enter that sibling check;
+they fail the later parameter-name-erased URL-shape check instead. Matching
+names across those slots retain one exact key and may pass under the exact-key
+source rules.
 The contract never treats `[...id]` and `[[...id]]` as a passing distinct-kind
 pair merely because their nonempty shapes differ.
 
@@ -1262,13 +1381,14 @@ not merely a helper or call-site string. All route paths below are relative to
 
 | Red-first acceptance or mutation | Required proof |
 |---|---|
+| Parse every table row with the repository's GFM documentation parser, including fixture cells containing rendered `\|`, `\|\|`, and `(roleCanReach \|\| canUseSiteContentTool)` | Every acceptance row has exactly the header's two cells, every catalog row has exactly three, and the rendered fixture cells retain the intended literal pipe text. Any unescaped code-span pipe, shifted cell, or truncated required-proof cell fails the docs-table structure check. |
 | Public command runs with `DATABASE_URL` unset and production-shaped, a failing Git executable, and throwing wrapper/server modules | Byte-identical inventory/diagnostics; no forbidden code executes |
 | Unreadable bytes and syntax errors are introduced separately in root `package.json`, root `package-lock.json`, extension, config, descriptor, ACL, both exact MCP consumers, manifest, bindings, issue evidence, framework evidence, Unicode integrity authority, and checked-in Unicode evidence | Each fails with only its authority-specific stable prefix; package/lock failures never fall through to the page-extension compatibility diagnostic, and descriptor failure never says extension |
 | Give two diagnostics field values containing `/`, `=`, `[`, `]`, and `:`, then change only one named field while preserving all others | Each output is canonical JSON with named escaped fields; distinct tuples have distinct bytes and cannot be confused by delimiters |
 | Set each closed input exactly at its byte/entry/depth cap with a valid bounded fixture, then exceed each dimension by one; separately truncate every input | Boundary fixtures proceed to semantics; each oversized or truncated package, source, manifest, binding, issue, framework, Unicode table, or integrity input fails only its authority-specific `actual`/`kind`/`limit`/`path` diagnostic before partial parsing |
 | Exact repository chain has the frozen literal `PAGE_EXTENSIONS` authority, one base object literal with `pageExtensions: [...PAGE_EXTENSIONS]`, imported Sentry receives base conditionally, imported BotID receives the Sentry result, and the final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution; the effective mutable array is derived only by the exact boundary copy |
-| Compile the accepted authority and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and the installed `withBotId` input type | The frozen inferred readonly array cannot be assigned directly, while `[...PAGE_EXTENSIONS]` assigns without a cast to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId` |
-| Put same-basename `page.tsx` and `page.js` in one fake route directory and resolve them once with Next 16.5.0's unset default and once with the configured frozen authority; then substitute the former reversed `js`, `jsx`, `ts`, `tsx` authority | The pinned `tsx`, `ts`, `jsx`, `js` configuration and unset framework default select the same winner; the reversed list selects the other file and fails the precedence fixture |
+| Compile the accepted authority and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.1 `NextConfig`, and the installed `withBotId` input type | The frozen inferred readonly array cannot be assigned directly, while `[...PAGE_EXTENSIONS]` assigns without a cast to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId` |
+| Put same-basename `page.tsx` and `page.js` in one fake route directory and resolve them once with Next 16.5.1's unset default and once with the configured frozen authority; then substitute the former reversed `js`, `jsx`, `ts`, `tsx` authority | The pinned `tsx`, `ts`, `jsx`, `js` configuration and unset framework default select the same winner; the reversed list selects the other file and fails the precedence fixture |
 | Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, annotation, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; only the exact frozen literal shape is accepted authority |
 | Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
 | Exact top-level `poison(nextConfig)` precedes the valid wrapper chain; separately, exact `headers() { poison(nextConfig); return []; }` is nested in the base object | Each fails `unreadable Next config authority`; nesting outside the export dataflow cannot hide a protected-binding call |
@@ -1277,8 +1397,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | Move the same single `pageExtensions: [...PAGE_EXTENSIONS]` property after `webpack` and between other ordinary named properties without changing any expression | Both current ordering and reordered equivalent pass; property order is not authority |
 | Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, a call argument/method receiver/alias references either protected binding outside the exact allowed chain, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a named property and its nested expressions proven not to reference either protected binding pass |
 | An imported consumer attempts `PAGE_EXTENSIONS.push("mdx")` or indexed assignment; a separate consumer only reads with iteration/`includes`; then config uses the exact boundary copy | The mutation fixture fails TypeScript and a forced runtime mutation throws because the source is frozen; the read-only consumer compiles, and the effective copied inventory remains exactly `tsx`, `ts`, `jsx`, `js` |
-| Root-package dependency, root-lock dependency, resolved-lock package, and framework-evidence versions all match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails the version diagnostic naming those four sources unambiguously |
-| Resolved `packages["node_modules/next"].integrity` and evidence `packageIntegrity` match; then only evidence integrity changes to a different artifact with the same `16.5.0` version | First passes; second fails `unsupported Next package integrity` independently of version equality |
+| Root-package dependency, root-lock dependency, resolved-lock package, and framework-evidence versions all match `16.5.1`; each changes independently | The current exact tuple passes. Every one-component mutation fails the version diagnostic before any excerpt is decoded or parsed. |
+| Resolved URL is exactly `https://registry.npmjs.org/next/-/next-16.5.1.tgz`, resolved and evidence integrity are exactly `sha512-xGxfPz9+YECp/Cc9ayKaIYvAJ9QvsHIcI3EI2dffX0f4XRN6JJTOGuys7zZVvQPfYCC5turaww9qfpUjrhGCHw==`; then mutate each independently or relabel different bytes as 16.5.1 | The exact current tuple passes. Every URL/integrity/relabel mutation fails `unsupported Next package integrity` with `evidenceIntegrity`, `resolvedPackageIntegrity`, and `resolvedPackageUrl` before any excerpt is decoded or parsed. |
+| Use fixture `docs/design/fixtures/mcp-coverage/next-16.5.1.json` with every exact table path, including `dist/docs/app/api-reference/file-conventions/dynamic-routes.md` and `dist/docs/app/api-reference/config/next-config-js/pageExtensions.md`; then remove a member, change case, use `.mdx`, a numbered directory, or a `pages/` alternative | Exact existing `package/<sourcePath>` members from the pinned artifact pass the review checkpoint. Every missing or wrong literal path fails that checkpoint; no glob, fallback, installed tree, network source, or differently named fixture is accepted. |
 | Root dependency version, resolved package version, lock integrity, or fixture version/integrity changes; a fixture adds `excerptSha256`/`sourceSha256`, exceeds the 64 KiB per-excerpt or 256 KiB total-fixture cap, or claims an upgrade with only locally edited text or installed/network docs | Version/integrity drift fails offline and unknown hash fields or cap violations fail closed; locally recomputing a hash cannot bless altered text because no adjacent self-hash is policy, and the artifact byte-comparison checkpoint remains mandatory |
 | Configured `jsx`, `tsx`, and `mdx` with `organizer/a/page.*` and `organizer/b/route.*` | Exact keys enter inventory for each extension; omission fails |
 | `(admin)/organizer/_private/page.tsx` and child | Raw directory subtree is traversed to the organizer branch then pruned; no keys |
@@ -1291,7 +1412,8 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Discriminating target-side normalization inventories exact key `x`, never the physical-path artifact `organizer/x` |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | `organizer/events/[slug]/edit/page.tsx` and `organizer/events/[id]/view/page.tsx`; separately pair same-position `[id]` with `[...rest]`, then `[id]` with `[[...rest]]` | Different static tails pass; each ordinary-dynamic/catch-all pair follows pinned Next and passes when otherwise unique. This row does not combine required and optional catch-all siblings. |
-| `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[id]/page.tsx`; repeat with `[...slug]`/`[...id]` and `[[...slug]]`/`[[...id]]` | Each pair has two exact keys but one parameter-name-erased shape and fails shape comparison with both exact keys and paths; slot provenance cannot make it pass |
+| `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[id]/page.tsx`; repeat with `[...slug]`/`[...id]` and `[[...slug]]`/`[[...id]]` | The ordinary pair emits exactly `organizer route URL-shape collision: {"shape":"events/[]","sources":[{"exactKey":"events/[id]","kind":"slot","slot":"drawer","sourcePath":"organizer/events/@drawer/[id]/page.tsx"},{"exactKey":"events/[slug]","kind":"slot","slot":"modal","sourcePath":"organizer/events/@modal/[slug]/page.tsx"}]}`; catch-all pairs use their canonical shapes and the same field/source order. None emits `slug-name-conflict`. |
+| Same-directory `organizer/events/[slug]/page.tsx` beside `organizer/events/[id]/page.tsx` | Emits exactly `invalid organizer dynamic siblings: {"kind":"slug-name-conflict","parent":"events","sources":[{"exactKey":"events/[id]","kind":"canonical","slot":null,"sourcePath":"organizer/events/[id]/page.tsx"},{"exactKey":"events/[slug]","kind":"canonical","slot":null,"sourcePath":"organizer/events/[slug]/page.tsx"}]}` before URL-shape comparison. |
 | `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[slug]/page.tsx`; then place the same two sources in one slot | Distinct named slots share one exact key and pass both checks; duplicate sources in one slot fail exact-key source validation with both equal exact-key spellings and paths |
 | Canonical `organizer/events/[slug]/page.tsx` plus its one valid intercepting companion; then two canonical pages, a page/handler pair, and implicit `children` plus `@children` | The canonical/intercepting pair shares one exact key and passes; every latter pair fails exact-key source validation with all exact keys and paths |
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; later text is literal because it lacks selected `(...)` substring |
@@ -1311,21 +1433,27 @@ not merely a helper or call-site string. All route paths below are relative to
 | Remove `checkin:write` from raw `DEFAULT_SCOPES_FOR_ROLE.event_admin` while assigned tool requires it | Fails required-scope compatibility without a guard constant update |
 | Parse unmodified ACL, then rewrite `roleCanReach` as an equivalent `if`, alter reachability, or change `CAP_RANK`, `ROLE_RANK`, or `minRoleForTier`; also assign a system/cos-admin tool | Unmodified authority derives event-admin at/above `event` and below `system` plus `checkin:write`; every body/data drift or tier/min-role mismatch fails closed |
 | Change `isDeniedMcpTool` to return false or remove its bound result from list/call; change `principalHasScopes` to return true or remove its call-gate result | Each ACL-body or consumer mutation fails its exact authority diagnostic; denylist and every-scope enforcement cannot be bypassed independently |
-| Remove `authorizeToolCall`'s cross-event comparison or omit/pass a different requested `eventId` at the call gate | ACL or server consumer authority fails before coverage validation; an event-scoped principal remains bound to its event |
+| Keep current-shape `const targetEventId = str(toolParams.eventId) ?? null` and pass that binding unchanged as the third `authorizeToolCall` argument | The server consumer use-site proof passes and the requested target—not principal context or a constant—reaches the pinned ACL body. |
+| Independently replace the target initializer or authorization argument with `ctx.eventId`, `null`, `undefined`, another constant, a second `str(...)`, or any other expression; separately remove `authorizeToolCall`'s cross-event comparison | Each target substitution fails only `unreadable MCP server consumer authority`; the ACL-body mutation fails only `unreadable ACL authority`. |
+| Keep current-shape `principalHasScopes(ctx, tool.requiredScopes)` and its false-result denial | The server consumer use-site proof passes with the canonical frozen required-scope array. |
+| Independently replace `tool.requiredScopes` with `[]`, `undefined`, a copied array, or another property while every other gate remains exact | Each scope substitution fails only `unreadable MCP server consumer authority`. |
 | Change `canUseSiteContentTool` to return true, drop its system-wide/event-tier/scope condition, or bypass its result in list/call | ACL or affected consumer authority fails; site-content authorization cannot widen system tools |
 | Event-tier write with only parsed default scopes; then mark read-only or add `expenses:write` | First passes; each mutation fails mode/scope compatibility |
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
 | Add a tool to the registry without an authority entry; change a valid event descriptor's tier to `system`, add required scope `expenses:write`, or set `noEventTarget: true`; import a new descriptor module or spread it into the registry; remove an authority descriptor while its attachment remains | Each mutation deterministically fails the registry consumer proof or the pinned event-admin coverage policy before route binding; no unlisted descriptor contributor is accepted |
+| Capture the real current registry with exactly ten imported spreads, 28 `makeDef(...)` calls, exported `new Map(...)` `BY_NAME`, and mapped `MCP_TOOLS`; then perform only the bounded attachment/facade refactor | The baseline census is exact; post-refactor definitions, order, handler identities, ACL fields, and list/call results are byte-identical and the closed final AST passes. Omitting/duplicating one item or retaining one spread, factory result, mutable map, mapped export, or second registry fails `unreadable MCP registry consumer authority`. |
 | Add `import "./extra-tools"` to the server; separately export mutable `BY_NAME = new Map(...)` from the registry while importing a handler module | The first fails `unreadable MCP server consumer authority`; the second fails `unreadable MCP registry consumer authority`; uninspected modules cannot gain a side-effect or mutable-export descriptor admission path |
 | Build a shallow-frozen attachment with copied `requiredScopes`, a shallow-copied descriptor, mutable nested `def`/input-schema data, `def: makeDef(...)`, `def: deepFreeze(makeDef(...))`, or an outer `Object.freeze` around an attachment containing one of those unresolved calls | Each fails `unreadable MCP registry consumer authority`; every lookup-reachable data value must be canonical or proven recursively frozen by the closed inline grammar before insertion |
 | Build `def` and every nested schema object/array with the accepted inline recursive `Object.freeze` grammar; a synthetic allowlisted handler executes `BY_NAME.get(otherName).def.inputSchema.properties.eventId.type = "object"`, then `tools/list` runs again | The attempted write throws, the later protocol output retains the original schema and the same canonical `inputSchema` identity, and the fully frozen construction passes consumer proof |
 | A synthetic allowlisted handler executes `BY_NAME.get(otherName).requiredScopes.length = 0`, then a principal lacking the original scope calls `otherName` | The write throws, and the subsequent call remains denied by the unchanged canonical scope; handler execution cannot mutate later authorization |
-| Run the unmodified `tools/call` body with its exact `asSiteContent`, conditional tier, and conditional `noEventTarget`, and the unmodified `toolsForPrincipal` body with `!denied && (roleCanReach || canUseSiteContentTool)` | Both consumer proofs pass while denylist, event targeting, required scopes, content-only restrictions, and site-content authorization remain enforced |
-| Replace the call tier conditional independently with unconditional `"event"`, `"read"`, or `tool.tier`; replace `noEventTarget` independently with `true` or only `tool.noEventTarget`; replace the list combination with `roleCanReach && canUseSiteContentTool` or append `|| true` | Every call mutation fails `unreadable MCP server consumer authority`; every list mutation fails `unreadable MCP registry consumer authority` |
-| Keep the unmodified legal site-content call path: exact `asSiteContent`, conditional tier, and `noEventTarget: asSiteContent || tool.noEventTarget === true` | Passes without requiring raw descriptor arguments; denylist, scope, event-target, content-only, and site-content gates remain mandatory |
+| Run the current-shape `tools/call` body with its exact `asSiteContent`, conditional tier, target and scope expressions, and conditional `noEventTarget`, and the exact sole-body `toolsForPrincipal` declaration with `!denied && (roleCanReach \|\| canUseSiteContentTool)` | Both use-site/function-shape proofs pass while denylist, event targeting, required scopes, content-only restrictions, and site-content authorization remain enforced. Final registry immutability and the no-default protocol mapper remain independently required. |
+| Replace the call tier conditional independently with unconditional `"event"`, `"read"`, or `tool.tier`; replace `noEventTarget` independently with `true` or only `tool.noEventTarget`; replace the list combination with `roleCanReach && canUseSiteContentTool` or append `\|\| true` | Every call mutation fails `unreadable MCP server consumer authority`; every list mutation fails `unreadable MCP registry consumer authority` |
+| Keep the legal site-content call path: exact `asSiteContent`, conditional tier, and `noEventTarget: asSiteContent \|\| tool.noEventTarget === true` | Passes without requiring raw descriptor arguments; denylist, scope, event-target, content-only, and site-content gates remain mandatory |
 | Change `isContentOnlyPrincipal` to `return false`, invert it, delete its server condition, or move that condition after `authorizeToolCall`; keep all other gates exact | The ACL-body mutation fails `unreadable ACL authority`; deletion, inversion at the call site, or movement fails `unreadable MCP server consumer authority`; the unmodified position between `asSiteContent` and authorization passes |
-| In `tools/list`, replace current `toProtocolTools(toolsForPrincipal(ctx))` with `toProtocolTools(MCP_TOOLS)` or `toProtocolTools(toolsForRole(ctx.role))` while leaving `toolsForPrincipal` exact but unused | Each fails `unreadable MCP server consumer authority`; the current exact nested call passes and cannot bypass the pinned denylist/role/site-content list predicate |
+| In `tools/list`, use post-refactor `toProtocolTools(toolsForPrincipal(ctx))`; then replace it with `toProtocolTools(MCP_TOOLS)`, `toProtocolTools(toolsForRole(ctx.role))`, or an inline filter over any source while leaving `toolsForPrincipal` exact but unused | Only the bound nested call with the exported no-default mapper passes. Each replacement fails `unreadable MCP server consumer authority`; an identical inline predicate has no escape hatch. |
+| Enumerate the exact predicate survivors from the verified frozen `REGISTRY` and invoke `toolsForPrincipal(ctx)` | Returned object identities and names equal exactly those canonical survivors in registry order, with no extra entry. |
+| Preserve the exact `toolsForPrincipal` predicate but append/spread a definition from another registry, `MCP_TOOLS`, or a later statement | Fails only `unreadable MCP registry consumer authority`; preserving the predicate cannot widen list authority. |
 | Leave `toProtocolTools(toolsForPrincipal(ctx))` unchanged but change the resolved `toProtocolTools` body to discard its parameter and return/map `MCP_TOOLS`, or concatenate/spread `MCP_TOOLS`, `toolsForRole(...)`, or another hidden source into the result | Each fails only `unreadable MCP server consumer authority`; preserving the outer call cannot hide a second list source |
 | Keep the outer list call and use a `toProtocolTools` body whose result is derived only by denylist-filtering its parameter and mapping each survivor's protocol fields | The list consumer proof passes; every advertised object comes only from the already principal-filtered argument |
 | Remove or shadow any required ACL helper at list or call, attach a copied/restated descriptor instead of the shared object, remove either consumer attachment, or leave an authority descriptor unattached | Exact raw consumer mutation fails the affected consumer authority; no unrelated MCP input is read |
@@ -1335,14 +1463,15 @@ not merely a helper or call-site string. All route paths below are relative to
 | Lower/reuse revision while changing binding to same value | Offline positive/equality check is transparent; mandatory independent history checkpoint rejects it |
 | Redirect gains operation, has a missing target or self-link, forms A -> B -> A or A -> B -> C -> A, or the walk otherwise exhausts without a non-redirect terminal | Each fails through the public command with the traversed path |
 | Redirect A -> B -> C where C is a valid tools, reviewed exemption, or open-gap terminal; then `.` destination changes from `events` or `events/[slug]` changes from `events/[slug]/analytics` | The finite chain passes normal terminal validation; either pinned-destination mutation fails |
-| For exemption key `reports`, mutate rationale to a scalar/missing field, `""`, `" reviewed "`, `"TBD - later"`, or `{ "route": "events", "text": "Reviewed read-only report" }` | Exact prefixes/reason fields are respectively `unreadable reviewed bindings`/`malformed rationale`, then `invalid exemption rationale` with reasons `empty`, `padded`, `placeholder`, and `route mismatch`; every suffix is canonical JSON with named `key` and, for mismatch, `route` |
+| For both exemption and redirect key `reports`, separately omit rationale, make it non-object, omit `route`, omit `text`, add one field, make `route` non-string, and make `text` non-string | Every structural fixture emits only `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: {"key":"reports","kind":"malformed-rationale","path":"docs/mcp-coverage-bindings.json"}`. None emits an exemption, redirect, or catalog redirect-policy diagnostic. |
+| For exemption key `reports`, separately use structurally valid `""`, `" reviewed "`, `"TBD - later"`, an unpaired surrogate, a forbidden scalar, normalized-empty punctuation, and `{ "route": "events", "text": "Reviewed read-only report" }`; repeat every case as redirect | Each semantic fixture takes exactly its ordered route: `empty`, `padded`, `placeholder`, `unpaired surrogate`, `forbidden raw code point`, `empty`, or `route mismatch`. Exemption uses `invalid exemption rationale:` and redirect uses `invalid redirect rationale:` with the same exact canonical fields; none uses `malformed-rationale`. |
 | For exemption key `reports`, use separate JSON strings `"a\u0001b"`, `"a\u0009b"`, `"a\u000ab"`, and `"a\u000db"`, then strings containing an unpaired surrogate, private-use U+E000, unassigned U+0378, noncharacter U+FDD0, or U+10FFFF; repeat as redirect rationales | No C0/C1 control is exempt: tab U+0009, LF U+000A, and CR U+000D are rejected exactly like U+0001. The four exemption fixtures emit respectively `invalid exemption rationale: {"codePoint":"U+0001","key":"reports","reason":"forbidden raw code point"}`, then the same bytes with `U+0009`, `U+000A`, and `U+000D`; redirect fixtures substitute the literal prefix `invalid redirect rationale:`. The surrogate uses reason `unpaired surrogate`; every other forbidden scalar uses its uppercase code point before normalization. |
 | Use substantive assigned Unicode text `Crème brûlée — 東京` in a route-matched, unpadded rationale | Raw-character validation passes; later normalization and placeholder rules decide it without an ASCII-only restriction |
 | Keep `{ "route": "reports", "text": "Reviewed read-only report" }` only in its `reports` binding and change no second rationale source; separately run a normalization-first implementation against the padded/control cases | The substantive rationale passes structural and placeholder rules; the normalization-first implementation fails this matrix because it would erase padding or controls before their pinned diagnostics |
 | Checked-in Unicode 16 evidence normalizes `™`, `℠`, and `☃` | Exact full-pipeline outputs are `tm`, `sm`, and `""`; `tm` and `sm` are exact deny members, while `☃` is rejected by the empty-output rule |
 | Alter one line of any Unicode table without changing integrity authority; then alter the authority digest/byte count to match; separately truncate a table or change either Unicode version | Each fails `unreadable Unicode evidence`: table drift fails its reviewed file digest, authority tampering fails the separately pinned authority digest, and truncation/version drift fail before table use; no local copy is claimed as upstream proof |
 | Trace `Å` and `A◌̊`, `a◌́◌̣` and `a◌̣◌́`, and Hangul `각` and Jamo `각` through instrumented normalization | Each pair has the pinned NFD intermediate (including canonical mark order or algorithmic Jamo decomposition), per-code-point `NFKC_CF` mapping only after NFD, and one whole-string NFC result; a raw-first, per-code-point-normalizing, non-reordering, or non-Hangul implementation fails even if an incidental final sample matches |
-| `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
+| `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `\|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
 | `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are `n a`, `n a add later`, `not currently exposed waiting`, `n a`; each is an exact deny member |
 | U+00DF, U+0130, U+01F0 | Exact full-pipeline outputs are `ss`, U+0069 U+0307, U+01F0; NFKC+lowercase counterexample is pinned |
 | `TBD - later`, `TODO: wire up`, and `n/a for now`; then longer `None...`, `Future-dated...`, `Pending invoices...`, `Later sessions...`, `Not yet finalized...`, navigation, and substantive `TODO label...` rationales | The three bounded placeholder variants fail; substantive cases pass because they match neither the exact set nor closed bounded grammar |
@@ -1352,10 +1481,10 @@ not merely a helper or call-site string. All route paths below are relative to
 | Canonical `organizer/events/[slug]/page.tsx` plus `organizer/@modal/(.)events/[slug]/page.tsx`; then add `organizer/@drawer/(.)events/[slug]/page.tsx` | The named-slot interceptor is classified only as `interceptor` with slot provenance. Exact canonical-plus-one passes; adding the second produces `organizer route exact-key collision` with all three source objects. |
 | Parse all eight reproduced ACL bodies; then change only one returned `message` string, add a second `.includes` call, or remove the cross-event comparison | Baseline and message-only mutation have identical projected authorization AST and pass. Additional call and removed comparison fail only `unreadable ACL authority`; the complete listed calls are accepted, so unmodified authority never fails the former contradictory one-call rule. |
 | Trigger one route, manifest, traversal, redirect, gap, collision, and tool-compatibility failure twice, including `/`, `=`, `[`, `]`, and `:` in field values | Every pair is byte-identical and matches the catalog's literal prefix, exact field set, null policy, canonical field order, source sort, and path order; changing one named field changes bytes. |
-| Framework raw document is exactly 262,144 bytes, then 262,145; decoded excerpt is exactly 65,536 UTF-8 bytes, then 65,537; run the 10,922 `\u0061` plus four-literal-`a` fixture | Exact boundaries proceed. Raw overflow emits `kind:"bytes"`; decoded overflow emits `kind:"decoded-excerpt-bytes"`; escaped fixture decodes to 10,926 bytes and does not spuriously hit the excerpt cap. |
+| Framework raw document is exactly 262,144 bytes, then 262,145; decoded `dynamic-routes` excerpt is exactly 65,536 UTF-8 bytes, then 65,537; run the 10,922 `\u0061` plus four-literal-`a` fixture | Exact boundaries proceed. Raw overflow emits the four-field `kind:"bytes"` fixture-path diagnostic. Decoded overflow emits exactly `unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.1.json: {"actual":65537,"excerptId":"dynamic-routes","kind":"bytes","limit":65536,"path":"docs/design/fixtures/mcp-coverage/next-16.5.1.json"}`; escaped fixture decodes to 10,926 bytes and does not spuriously hit the excerpt cap. |
 | Use the four exact rationale JSON values `"a\u0001b"`, `"a\u0009b"`, `"a\u000ab"`, `"a\u000db"` | All four fail before normalization with exact canonical JSON diagnostics for U+0001, U+0009, U+000A, U+000D respectively; tab, LF, and CR have no exception. |
 | Export recursively frozen `MCP_TOOLS` and frozen `BY_NAME` facade, then attempt `push`, `splice`, nested schema assignment, and lookup mutation before list/call; separately add `export * from "./extra-tools"` to either consumer | Every mutation throws and later list/call definitions and authorization remain byte-identical. The star re-export fails the affected consumer authority; the exact allowlisted server re-exports alone pass. |
-| Resolve the exact no-default `toProtocolTools` body and call it with `toolsForPrincipal(ctx)`; then independently add a default `MCP_TOOLS`, return it, append/spread it, call `toolsForRole`, or call a second registry source | Positive maps only denylist survivors from the supplied current-principal result. Every negative fails only `unreadable MCP server consumer authority`, even while the outer call spelling remains unchanged. |
+| Resolve the exact exported no-default `toProtocolTools` body and call it with `toolsForPrincipal(ctx)`; then independently restore the current default `= MCP_TOOLS`, return it, append/spread it, call `toolsForRole`, or call a second registry source | Only the post-refactor no-default declaration is positive and maps denylist survivors from the supplied current-principal result. The current default and every other negative fail only `unreadable MCP server consumer authority`, even while the outer call spelling remains unchanged. |
 | Walker returns zero | Empty traversal fails; no manifest can make it green |
 
 ## One later implementation PR
@@ -1370,7 +1499,11 @@ After that checkpoint, one focused implementation PR may add the literal
 extension module and wrapper-safe config binding, descriptor authority and
 consumer proof, checked-in Next/Unicode evidence and required notices, manifest,
 reviewed bindings, issue evidence, guard plus thin command, focused tests,
-package gate, and short contributor rule. Sequence it as red tests, pure seams,
+package gate, short contributor rule, and the bounded registry/server migration
+specified above. That migration may change registry construction,
+`toProtocolTools`' declaration, and direct-handler export plumbing only; its
+real-current-shape equivalence fixture must be green before any coverage claim.
+Sequence it as red tests, pure seams,
 composition, then checked-in reviewed inventory. Keep one canonical
 normalization/comparison implementation; do not add a generator or second
 policy parser. The red composition unit includes both exact `poison(nextConfig)`
@@ -1390,12 +1523,15 @@ redirects represented as another discriminator, gaps lacking route/operation
 evidence, stale/reused evidence revisions, closed/misnamed live issues, or any
 coverage assertion not callable by the pinned event-scoped principal.
 
-Non-goals are adding/changing MCP tools, handlers, ACL tiers, roles, scopes,
+Non-goals are adding/removing or semantically changing MCP tools, handler
+bodies, protocol definitions, ACL tiers, roles, scopes,
 runtime route behavior, schema/migrations, workflows, dependencies, secrets,
 environment variables, hosted issue lookups, deployment/repository settings,
 review gates, UI, inspection of handler modules, whole-source semantic
-inference, or automatic approval. The bounded import/export proof above is in
-scope and is what closes uninspected handler contribution paths. The
+inference, or automatic approval. The explicitly bounded registry/server and
+handler-export-plumbing refactor is in scope; no other runtime refactor is.
+The bounded import/export proof above is what closes uninspected handler
+contribution paths. The
 later PR still says `Refs #190`: a green structural guard proves internal
 completeness, not that every organizer capability is agent-operable or that
 #190 is finished.
