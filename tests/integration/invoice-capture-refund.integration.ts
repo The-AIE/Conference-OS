@@ -41,6 +41,7 @@ vi.mock("@/lib/prisma-retry", async original => {
     actual.withSerializableRetry(tx => seam.transaction!.run(true, () => work(tx)), options) };
 });
 import { POST } from "@/app/api/webhooks/stripe/route";
+import { captureReview, captureReviewInTransaction } from "@/lib/payments/invoice-capture-evidence";
 
 describeWithPostgres("invoice capture exact refund authority (#665)", getDb => {
   beforeEach(() => {
@@ -247,6 +248,189 @@ describeWithPostgres("invoice capture exact refund authority (#665)", getDb => {
     expect((await f.seats()).every(row => row.status === "CONFIRMED")).toBe(true);
     expect((await f.review())?.diff).toMatchObject({ disposition: "manual_review" });
     expect(seam.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["root", "transaction", "root-resolve", "transaction-resolve"])("keeps committed drift sticky across a stale %s review until a clean invoice review", async mode => {
+    const f = await fixture(); await f.settle();
+    await captureReview(seam.db!, f.paymentId, "provider_mismatch");
+    let ready!: () => void, release!: () => void;
+    const reached = new Promise<void>(resolve => { ready = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let paused = false;
+    let attempts = 0;
+    const pauseOnce = async () => { if (!paused) { paused = true; ready(); await gate; } };
+    // Old code pauses after reading the non-drift value; atomic SQL pauses before its write.
+    const delayed = (client: Prisma.TransactionClient): Prisma.TransactionClient => new Proxy(client, { get(target, key, receiver) {
+      if (key === "$executeRaw") return async (query: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => {
+        // Establish an old snapshot to force a real serialization conflict on the root path.
+        await target.auditLog.findUnique({ where: { id: `invoice-capture-review:${f.paymentId}` } });
+        await pauseOnce(); return target.$executeRaw(query, ...values);
+      };
+      if (key !== "auditLog") return Reflect.get(target, key, receiver);
+      return new Proxy(target.auditLog, { get(audit, method, context) {
+        if (method !== "findUnique") return Reflect.get(audit, method, context);
+        return async (args: Prisma.AuditLogFindUniqueArgs) => {
+          const result = await audit.findUnique(args);
+          if (args.where.id === `invoice-capture-review:${f.paymentId}`) await pauseOnce();
+          return result;
+        };
+      } });
+    } });
+    const root = new Proxy(f.db, { get(target, key, receiver) {
+      if (key !== "$transaction") return Reflect.get(target, key, receiver);
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => target.$transaction(tx => {
+        attempts++;
+        expect(options).toMatchObject({ isolationLevel: "Serializable" });
+        return seam.transaction!.run(true, () => work(delayed(tx)));
+      }, options);
+    } });
+    const reason = mode.endsWith("resolve") ? null : "refund_requires_allocation";
+    const stale = mode.startsWith("root") ? captureReview(root, f.paymentId, reason) :
+      f.db.$transaction(tx => seam.transaction!.run(true, () => captureReviewInTransaction(delayed(tx), f.paymentId, reason)));
+    try {
+      await reached;
+      f.invoice.currency = "eur";
+      expect((await f.settle()).status).toBe(200);
+      expect((await f.review())?.diff).toMatchObject({ captureDrift: true });
+    } finally { release(); }
+    await stale;
+    expect(attempts).toBe(mode.startsWith("root") ? 2 : 0);
+    expect((await f.review())?.diff).toMatchObject({ captureDrift: true, disposition: "manual_review" });
+    f.refund.status = "succeeded";
+    expect((await f.deliver()).status).toBe(200);
+    expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+    expect(await f.transitions()).toHaveLength(0);
+    f.invoice.currency = "usd";
+    expect((await f.settle()).status).toBe(200);
+    expect((await f.review())?.diff).toEqual({ disposition: "resolved", captureDrift: false });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect(await f.transitions()).toHaveLength(2);
+  });
+
+  it.each(["failed", "canceled"])("retains newer exact %s when delayed succeeded arrives and on replay", async terminal => {
+    const f = await fixture(); await f.settle(); seam.invalidate.mockClear();
+    let ready!: () => void, release!: () => void;
+    const reached = new Promise<void>(resolve => { ready = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    f.refund.status = "succeeded";
+    seam.refund.mockImplementationOnce(async () => {
+      const observed = provider(f.refund);
+      ready(); await gate; return observed;
+    });
+    const stale = f.deliver();
+    let newer: unknown;
+    try {
+      await reached;
+      f.refund.status = terminal;
+      expect((await f.deliver()).status).toBe(200);
+      newer = (await f.db.auditLog.findUniqueOrThrow({ where: { id: `invoice-capture-refund:${f.refund.id}` } })).diff;
+      expect(newer).toMatchObject({ status: terminal, applied: false });
+    } finally { release(); }
+    expect((await stale).status).toBe(200);
+    // Fresh event IDs also cannot revive the same failed/canceled refund.
+    for (const status of ["succeeded", "pending", terminal]) {
+      f.refund.status = status;
+      expect((await f.deliver()).status).toBe(200);
+      expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+      expect((await f.db.auditLog.findUniqueOrThrow({ where: { id: `invoice-capture-refund:${f.refund.id}` } })).diff).toEqual(newer);
+    }
+    expect(await f.transitions()).toHaveLength(0);
+    expect(seam.invalidate).not.toHaveBeenCalled();
+  });
+
+  it("persists ordered pending to succeeded once and refuses later pending regression", async () => {
+    const f = await fixture(); await f.settle(); seam.invalidate.mockClear();
+    expect((await f.deliver()).status).toBe(200);
+    const marker = () => f.db.auditLog.findUniqueOrThrow({ where: { id: `invoice-capture-refund:${f.refund.id}` } });
+    expect((await marker()).diff).toMatchObject({ status: "pending", applied: false });
+    for (const status of ["succeeded", "succeeded", "pending", "requires_action"]) {
+      f.refund.status = status;
+      expect((await f.deliver()).status).toBe(200);
+      expect((await marker()).diff).toMatchObject({ status: "succeeded", applied: true });
+      expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    }
+    expect(await f.transitions()).toHaveLength(2);
+    expect(seam.invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["failed", "canceled"])("retains exact %s observed during drift across later clean invoice review", async terminal => {
+    const f = await fixture(); await f.settle();
+    f.invoice.currency = "eur"; await f.settle();
+    f.refund.status = terminal;
+    expect((await f.deliver()).status).toBe(200);
+    const marker = () => f.db.auditLog.findUnique({ where: { id: `invoice-capture-refund:${f.refund.id}` } });
+    expect((await marker())?.diff).toMatchObject({ status: terminal, applied: false });
+    expect((await f.review())?.diff).toMatchObject({ captureDrift: true });
+    f.invoice.currency = "usd"; f.refund.status = "succeeded";
+    expect((await f.settle()).status).toBe(200);
+    expect((await marker())?.diff).toMatchObject({ status: terminal, applied: false });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CONFIRMED", "CONFIRMED"]);
+    expect(await f.transitions()).toHaveLength(0);
+  });
+
+  it.each([1, 4])("bounds root review retries after %s real PostgreSQL serialization conflicts", async conflicts => {
+    const f = await fixture(); await f.settle();
+    let attempts = 0;
+    const db = new Proxy(f.db, { get(target, key, receiver) {
+      if (key !== "$transaction") return Reflect.get(target, key, receiver);
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => target.$transaction(async tx => {
+        expect(options).toMatchObject({ isolationLevel: "Serializable" });
+        attempts++;
+        const injected = new Proxy(tx, { get(client, property, context) {
+          if (property === "$executeRaw" && attempts <= conflicts) return () =>
+            client.$executeRaw`DO $$ BEGIN RAISE EXCEPTION 'review conflict' USING ERRCODE = '40001'; END $$`;
+          return Reflect.get(client, property, context);
+        } });
+        return seam.transaction!.run(true, () => work(injected));
+      }, options);
+    } });
+    const result = captureReview(db, f.paymentId, "capture_drift");
+    if (conflicts === 4) {
+      await expect(result).rejects.toThrow();
+      expect(await f.review()).toBeNull();
+    } else {
+      await result;
+      expect((await f.review())?.diff).toEqual({ disposition: "manual_review", reason: "capture_drift", captureDrift: true });
+    }
+    expect(attempts).toBe(conflicts === 4 ? 4 : 2);
+  });
+
+  it("does not retry non-serialization review errors or write partial review state", async () => {
+    const f = await fixture(); await f.settle();
+    let attempts = 0;
+    const db = new Proxy(f.db, { get(target, key, receiver) {
+      if (key !== "$transaction") return Reflect.get(target, key, receiver);
+      return (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options: object) => target.$transaction(tx => {
+        attempts++;
+        const injected = new Proxy(tx, { get(client, property, context) {
+          if (property === "$executeRaw") return () =>
+            client.$executeRaw`DO $$ BEGIN RAISE EXCEPTION 'review constraint' USING ERRCODE = '23514'; END $$`;
+          return Reflect.get(client, property, context);
+        } });
+        return seam.transaction!.run(true, () => work(injected));
+      }, options);
+    } });
+    await expect(captureReview(db, f.paymentId, "capture_drift")).rejects.toMatchObject({ code: "P2010" });
+    expect(attempts).toBe(1);
+    expect(await f.review()).toBeNull();
+  });
+
+  it.each(["failed", "canceled"])("finishes deferred %s restoration once after a later clean invoice review", async terminal => {
+    const f = await fixture(true); await f.settle();
+    f.refund.status = "succeeded"; await f.deliver();
+    f.invoice.currency = "eur"; await f.settle();
+    f.refund.status = terminal;
+    expect((await f.deliver()).status).toBe(200);
+    const marker = () => f.db.auditLog.findUniqueOrThrow({ where: { id: `invoice-capture-refund:${f.refund.id}` } });
+    expect((await marker()).diff).toMatchObject({ status: terminal, applied: true });
+    expect((await f.seats()).map(row => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
+    expect((await f.review())?.diff).toMatchObject({ captureDrift: true });
+    f.invoice.currency = "usd"; seam.invalidate.mockClear();
+    for (let replay = 0; replay < 3; replay++) expect((await f.settle()).status).toBe(200);
+    expect((await marker()).diff).toMatchObject({ status: terminal, applied: false });
+    expect((await f.seats()).map(row => row.status)).toEqual(["GROUP_RESERVED", "GROUP_RESERVED"]);
+    expect(await f.transitions()).toHaveLength(4);
+    expect(seam.invalidate).toHaveBeenCalledTimes(1);
   });
 
   it.each(["CHECKED_IN", "DISPUTED", "CANCELLED"] as const)("preserves protected %s seats and restores only its own cancellation", async status => {

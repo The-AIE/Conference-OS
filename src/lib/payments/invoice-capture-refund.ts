@@ -10,7 +10,7 @@ import { createPrismaPaymentStateStore, stripeObjectId, type StripeEventLike, ty
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
-import { captureDiagnostic, captureReview, readCapture, type InvoiceCapture } from "./invoice-capture-evidence";
+import { captureDiagnostic, captureReview, captureReviewInTransaction, readCapture, type InvoiceCapture } from "./invoice-capture-evidence";
 
 const exactRefundSchema = z.object({
   id: z.string().min(1), amount: z.number().int().positive().safe(), currency: z.string().length(3),
@@ -85,7 +85,7 @@ export async function handleInvoiceCaptureRefund(event: StripeEventLike): Promis
 /** One reversible transaction owns the refund state, all seats, group state, and transition audits. */
 async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceCapture, refund: ExactRefund, eventId: string): Promise<Transitions> {
   const current = await readCapture(tx, expected.paymentId);
-  const review = async (reason: string) => { await captureReview(tx, expected.paymentId, reason); return []; };
+  const review = async (reason: string) => { await captureReviewInTransaction(tx, expected.paymentId, reason); return []; };
   if (current.kind !== "valid" || JSON.stringify(current.data) !== JSON.stringify(expected)) return review("capture_changed");
   const order = await tx.ticketOrder.findFirst({ where: {
     id: expected.orderId, eventId: expected.eventId, stripeInvoiceId: expected.invoiceId, paymentStatus: "PAID",
@@ -97,17 +97,25 @@ async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceC
   if (refund.amount !== expected.amountCents) return review("refund_requires_allocation");
   const marker = await tx.auditLog.findUnique({ where: { id: `invoice-capture-review:${expected.paymentId}` } });
   const markerDiff = marker?.diff as Prisma.JsonObject | null;
-  if (markerDiff?.captureDrift === true) return [];
+  const captureDrift = markerDiff?.captureDrift === true;
 
   const id = `invoice-capture-refund:${refund.id}`;
   const prior = await tx.auditLog.findUnique({ where: { id } });
   const previous = prior?.diff as Prisma.JsonObject | null;
   if (prior && (prior.action !== "invoice.capture_refund" || prior.entityId !== expected.paymentId ||
     previous?.paymentId !== expected.paymentId || previous.amountCents !== refund.amount)) return review("refund_state_invalid");
+  // Exact failed/canceled observations are final for this refund ID. A delayed provider read
+  // cannot revive it. Success may be reversed by failure/cancellation, never by pending.
+  // This marker and seat writes share the serializable transaction and its bounded retry.
+  if ((["failed", "canceled"].includes(String(previous?.status)) && previous?.status !== refund.status) ||
+    (previous?.status === "succeeded" && ["pending", "requires_action"].includes(refund.status))) return [];
   let applied = previous?.applied === true;
   const transitions: Transitions = [];
   const restoring = refund.status === "failed" || refund.status === "canceled";
-  if ((refund.status === "succeeded" && !applied) || (restoring && applied)) {
+  // Remember a final failure even while drift blocks seat writes, so clearing drift cannot
+  // authorize an older success. A matching terminal replay can finish deferred restoration.
+  if (captureDrift && !restoring) return [];
+  if (!captureDrift && ((refund.status === "succeeded" && !applied) || (restoring && applied))) {
     for (const row of order.registrations) {
       let restore: Prisma.JsonObject | undefined;
       if (restoring) {
@@ -139,6 +147,6 @@ async function applyExactRefund(tx: Prisma.TransactionClient, expected: InvoiceC
   await tx.auditLog.upsert({ where: { id }, update: { diff }, create: {
     id, actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture_refund", entityType: "StripeCapture", entityId: expected.paymentId, diff,
   } });
-  await captureReview(tx, expected.paymentId, refund.status === "succeeded" && order.registrations.some(row => ["CHECKED_IN", "DISPUTED"].includes(row.status)) ? "protected_seats" : null);
+  if (!captureDrift) await captureReviewInTransaction(tx, expected.paymentId, refund.status === "succeeded" && order.registrations.some(row => ["CHECKED_IN", "DISPUTED"].includes(row.status)) ? "protected_seats" : null);
   return transitions;
 }

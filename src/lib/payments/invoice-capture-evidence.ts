@@ -3,12 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { createLogger } from "@/lib/logger";
 import { stripeObjectId } from "@/lib/registration-payment-state";
+import { isInventorySerializationFailure, runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 
 const log = createLogger("invoice-capture");
 type Db = Pick<Prisma.TransactionClient, "auditLog">;
+type ReviewDb = Db & Pick<Prisma.TransactionClient, "$executeRaw">;
 export const captureId = (paymentId: string) => `stripe-invoice-capture:${paymentId}`;
 const captureSchema = z.object({
   invoiceId: z.string().min(1), ticketInvoiceId: z.string().min(1),
@@ -30,18 +32,34 @@ export function captureDiagnostic(classification: string, ids: { eventId?: unkno
   log.info("Payment lifecycle", { code, classification, ...safe });
 }
 
-export async function captureReview(db: Db, paymentId: string, reason: string | null, clearDrift = false) {
+export async function captureReview(db: Pick<PrismaClient, "$transaction">, paymentId: string, reason: string | null, clearDrift = false): Promise<void> {
+  await runInventoryTransactionWithClient(db, tx => captureReviewInTransaction(tx, paymentId, reason, clearDrift));
+}
+
+export async function captureReviewInTransaction(db: ReviewDb, paymentId: string, reason: string | null, clearDrift = false): Promise<void> {
   const id = `invoice-capture-review:${paymentId}`;
-  const prior = await db.auditLog.findUnique({ where: { id } });
-  if (!reason && !prior) return;
-  const previous = prior?.diff as Prisma.JsonObject | null;
-  const captureDrift = !clearDrift && (reason === "capture_drift" || previous?.captureDrift === true);
-  const activeReason = reason ?? (captureDrift ? "capture_drift" : null);
-  const diff = activeReason ? { disposition: "manual_review", reason: activeReason, captureDrift } : { disposition: "resolved", captureDrift: false };
-  await db.auditLog.upsert({ where: { id }, update: { diff }, create: {
-    id, actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture_review",
-    entityType: "StripeCapture", entityId: paymentId, diff,
-  } });
+  const diff = JSON.stringify(reason ? { disposition: "manual_review", reason, captureDrift: !clearDrift && reason === "capture_drift" } : { disposition: "resolved", captureDrift: false });
+  // ON CONFLICT reads the locked row, never an earlier application snapshot. This also protects
+  // transaction clients at Read Committed; Serializable callers retry the entire transaction.
+  try {
+    await db.$executeRaw`
+    INSERT INTO "AuditLog" ("id", "actorType", "actorId", "action", "entityType", "entityId", "diff")
+    SELECT ${id}, 'SYSTEM', 'stripe', 'invoice.capture_review', 'StripeCapture', ${paymentId}, ${diff}::jsonb
+    WHERE ${reason}::text IS NOT NULL OR EXISTS (SELECT 1 FROM "AuditLog" WHERE "id" = ${id})
+    ON CONFLICT ("id") DO UPDATE SET "diff" = CASE
+      WHEN NOT ${clearDrift} AND "AuditLog"."diff"->'captureDrift' = 'true'::jsonb
+      THEN jsonb_build_object('disposition', 'manual_review', 'reason', COALESCE(${reason}::text, 'capture_drift'), 'captureDrift', true)
+      ELSE EXCLUDED."diff" END
+    `;
+  } catch (error) {
+    // Raw SQL reports conflicts in P2010 metadata; normalize only transaction conflicts
+    // to the existing retry contract. Other database errors must fail without retry.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2010" &&
+      (isInventorySerializationFailure(error.meta) || isInventorySerializationFailure(error.meta?.driverAdapterError))) {
+      throw new Prisma.PrismaClientKnownRequestError("Invoice capture review transaction conflict", { code: "P2034", clientVersion: error.clientVersion });
+    }
+    throw error;
+  }
 }
 
 export async function readCapture(db: Db, paymentId: string) {
@@ -54,11 +72,11 @@ export async function readCapture(db: Db, paymentId: string) {
 }
 
 /** Called only in the transaction that first settles the invoice. Never claims legacy PAID orders. */
-export async function recordCapture(tx: Db, data: InvoiceCapture) {
+export async function recordCapture(tx: ReviewDb, data: InvoiceCapture) {
   const diff = captureSchema.parse(data);
   await tx.auditLog.create({ data: {
     id: captureId(data.paymentId), actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture",
     entityType: "StripeCapture", entityId: data.paymentId, diff,
   } });
-  await captureReview(tx, data.paymentId, null, true);
+  await captureReviewInTransaction(tx, data.paymentId, null, true);
 }

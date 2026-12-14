@@ -10,7 +10,7 @@ import { stripe, getStripe } from '@/lib/stripe';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import { stripeObjectId } from '@/lib/registration-payment-state';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
-import { captureReview, readCapture, recordCapture } from './invoice-capture-evidence';
+import { captureReview, captureReviewInTransaction, readCapture, recordCapture } from './invoice-capture-evidence';
 import { handleInvoiceCaptureRefund } from './invoice-capture-refund';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
@@ -222,14 +222,14 @@ export async function handleTicketInvoiceEvent(event: { id?: string; type: Strip
     }
     const prior = enabled ? await readCapture(tx, intent.id) : null;
     if (prior && prior.kind !== 'absent' && (prior.kind !== 'valid' || prior.data.orderId !== current.ticketOrderId || prior.data.chargeId !== chargeId)) {
-      await captureReview(tx, intent.id, 'capture_drift'); return null;
+      await captureReviewInTransaction(tx, intent.id, 'capture_drift'); return null;
     }
     const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
     if (enabled && !settled.alreadyPaid && !('rejected' in settled) && !('error' in settled)) {
       await recordCapture(tx, { invoiceId: invoice.id, ticketInvoiceId: current.id, orderId: current.ticketOrderId,
         eventId: current.ticketOrder.eventId, paymentId: intent.id, chargeId: chargeId!, amountCents: invoice.amount_paid,
         currency: invoice.currency, capturedAt: capturedAt! });
-    } else if (prior?.kind === 'valid') await captureReview(tx, intent.id, null, true);
+    } else if (prior?.kind === 'valid') await captureReviewInTransaction(tx, intent.id, null, true);
     return settled;
   });
   if (!result) return;
