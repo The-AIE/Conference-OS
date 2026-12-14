@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type { ExploreCard } from "@/lib/event-explore";
 import type { CfpPublicPresentation } from "@/lib/cfp-public-copy";
 import type { CSSProperties, ReactNode } from "react";
 import Link from "next/link";
@@ -74,6 +75,7 @@ export type LandingVenue = {
 } | null;
 
 export type EventLandingSectionsProps = {
+  exploreCards?: readonly ExploreCard[];
   eventSlug: string;
   eventId: string;
   eventName: string;
