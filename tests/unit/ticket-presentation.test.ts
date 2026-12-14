@@ -49,11 +49,7 @@ describe('loadEventTicketPresentation', () => {
   ])('uses one instant %s the event end for CTA, closed copy, and capacity', async (_label, now) => {
     mocks.count.mockResolvedValue(0);
 
-    const presentation = await loadEventTicketPresentation(
-      event(),
-      'example-conf',
-      now,
-    );
+    const presentation = await loadEventTicketPresentation(event(), 'example-conf', now);
 
     expect(presentation.ticketCta).toEqual({
       kind: 'native',
@@ -80,11 +76,7 @@ describe('loadEventTicketPresentation', () => {
   ])('ignores a cancelled/non-occupying row for live native capacity when %s', async (_label, ticketSaleOpen, ctaKind) => {
     mocks.count.mockResolvedValue(0);
 
-    const presentation = await loadEventTicketPresentation(
-      event({ ticketSaleOpen }),
-      'example-conf',
-      new Date(EVENT_END.getTime() - 1),
-    );
+    const presentation = await loadEventTicketPresentation(event({ ticketSaleOpen }), 'example-conf', new Date(EVENT_END.getTime() - 1));
 
     expect(presentation.ticketCta.kind).toBe(ctaKind);
     expect((await presentation.loadCapacityAvailability())).toEqual({
@@ -100,11 +92,7 @@ describe('loadEventTicketPresentation', () => {
   it('reports sold out when occupying inventory reaches capacity', async () => {
     mocks.count.mockResolvedValue(1);
 
-    const presentation = await loadEventTicketPresentation(
-      event(),
-      'example-conf',
-      new Date(EVENT_END.getTime() - 1),
-    );
+    const presentation = await loadEventTicketPresentation(event(), 'example-conf', new Date(EVENT_END.getTime() - 1));
 
     expect((await presentation.loadCapacityAvailability())).toEqual({
       state: 'sold-out',
@@ -114,6 +102,21 @@ describe('loadEventTicketPresentation', () => {
       showScarcity: false,
     });
     expect(mocks.count).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not claim registration is open while native ticket sales are paused', async () => {
+    mocks.count.mockResolvedValue(0);
+
+    const presentation = await loadEventTicketPresentation({
+      ...event({ ticketSaleOpen: false }), totalCapacity: 100, _count: { registrations: 0 },
+    }, 'example-conf', new Date(EVENT_END.getTime() - 1));
+
+    expect(presentation.ticketCta.kind).toBe('hidden');
+    expect(presentation.registrationClosed).toBe(false);
+    expect(await presentation.loadCapacityAvailability()).not.toMatchObject({
+      state: 'open',
+      message: 'Registration open',
+    });
   });
 });
 

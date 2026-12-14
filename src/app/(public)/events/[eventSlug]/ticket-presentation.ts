@@ -6,28 +6,12 @@ import "server-only";
 import type { Event } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getCapacityAvailabilityMessage } from "@/lib/public-availability-messaging";
-import {
-  hasExternalTicketConfigured,
-  isEventRegistrationClosed,
-  resolvePublicTicketCta,
-} from "@/lib/external-ticket";
-import {
-  annotatePublicTicketsWithLadders,
-  type PublicPurchasableTicketFields,
-} from "@/lib/public-tickets";
-import {
-  getTicketInventoryCounts,
-  occupyingInventoryWhere,
-} from "./register/inventory";
+import { hasExternalTicketConfigured, isEventRegistrationClosed, resolvePublicTicketCta } from "@/lib/external-ticket";
+import { annotatePublicTicketsWithLadders, type PublicPurchasableTicketFields } from "@/lib/public-tickets";
+import { getTicketInventoryCounts, occupyingInventoryWhere } from "./register/inventory";
 
-type TicketEvent = Pick<
-  Event,
-  | "id"
-  | "ticketSaleOpen"
-  | "externalTicketUrl"
-  | "status"
-  | "endDate"
-  | "totalCapacity"
+type TicketEvent = Pick<Event,
+  "id" | "ticketSaleOpen" | "externalTicketUrl" | "status" | "endDate" | "totalCapacity"
 > & {
   ticketTypes: PublicPurchasableTicketFields[];
   _count: { registrations: number };
@@ -68,7 +52,7 @@ export async function loadEventTicketPresentation(
             where: occupyingInventoryWhere({ eventId: event.id }, now),
           })
         : event._count.registrations;
-    return (!hasExternalTicketConfigured(event.externalTicketUrl) &&
+    const capacityAvailability = (!hasExternalTicketConfigured(event.externalTicketUrl) &&
         event.totalCapacity) ||
       registrationClosed
         ? getCapacityAvailabilityMessage({
@@ -77,6 +61,9 @@ export async function loadEventTicketPresentation(
             registrationClosed,
           })
         : null;
+    return !event.ticketSaleOpen && capacityAvailability?.state === "open"
+      ? null
+      : capacityAvailability;
   })();
   // Share /register's purchasable-inventory gate across both render paths so sold-out or
   // out-of-window tickets never expose a purchase action.
