@@ -21,7 +21,7 @@
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/crm/actions.ts",
-    "lines": 1105
+    "lines": 1093
   },
   {
     "path": "src/app/(admin)/organizer/events/[slug]/expenses/expenses-manager.tsx",

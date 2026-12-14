@@ -157,12 +157,13 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
   it('accept creates the link rather than only flipping status', async () => {
     // #1598 review round 3: the Server Action now requires a snapshot
     // fingerprint at this boundary (the review modal always has one).
-    const result = await acceptCrmContactCollisionAction('example-conf', 'col-1', 'fp-1');
+    const fingerprint = `v2:${'a'.repeat(64)}`;
+    const result = await acceptCrmContactCollisionAction('example-conf', 'col-1', fingerprint);
     expect(result.success).toBe(true);
     expect(mocks.acceptCrmContactCollision).toHaveBeenCalledWith({
       collisionId: 'col-1',
       resolvedByUserId: 'user-1',
-      expectedSnapshotFingerprint: 'fp-1',
+      expectedSnapshotFingerprint: fingerprint,
     });
     expect(result.message).toMatch(/contact linked/i);
   });

@@ -87,7 +87,9 @@ before deciding again. The review screen sends an opaque freshness fingerprint;
 the stored incoming event ID is kept on the server.
 If a collision review was loaded before the freshness-token update, reload the
 queue before accepting, rejecting, or skipping. Older review tokens are refused
-even when the collision details have not changed.
+even when the collision details have not changed. The v2 fingerprint preserves
+exact scalar values, distinguishes null from empty strings, and preserves list
+order and duplicate list values.
 
 ## Add notes, tasks, and tags
 

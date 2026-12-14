@@ -171,7 +171,6 @@ export function crmCollisionSourceFingerprint(input: {
   return `${input.source}:${input.subjectKind}:${input.subjectId}`;
 }
 
-
 /**
  * PARTNER self-link identity. Encodes eventId so the same prospect can
  * exist on two events without collapsing under

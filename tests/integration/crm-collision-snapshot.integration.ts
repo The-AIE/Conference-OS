@@ -24,6 +24,7 @@ const decisions = [
   { name: "reject", action: actions.rejectCrmContactCollisionAction, status: "rejected" },
   { name: "skip", action: actions.skipCrmContactCollisionAction, status: "skipped" },
 ] as const;
+const legacyRefresh = { success: false, error: "This review token is old — reload the collision queue and try again." };
 const stale = { success: false, error: "This collision's details changed since you loaded it — refresh and try again." };
 // Independent oracle: do not derive these fields or mutations from the production contract.
 const changes = [
@@ -117,76 +118,116 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     });
   }
 
-  for (const decision of decisions) {
-    it(`${decision.name} refuses every unversioned token even for an unchanged row`, async () => {
-      const { db, event, collision } = await fixture();
-      const row = await listed(event.slug, collision.id);
-      const stored = await db.crmContactCollision.findUniqueOrThrow({ where: { id: row.id } });
-      // Independent deployed sorted/joined legacy preimage, with its lossy null/list encoding.
-      const legacy = createHash("sha256").update([
-        stored.incomingEmail, stored.incomingFirstName ?? "", stored.incomingLastName ?? "",
-        stored.incomingCompanyName ?? "", stored.incomingJobTitle ?? "", stored.incomingPhone ?? "",
-        stored.incomingEventId ?? "", [...stored.incomingTags].sort().join(","),
-        [...stored.incomingRoleHints].sort().join(","), stored.existingFirstName ?? "",
-        stored.existingLastName ?? "", stored.source, stored.sourceLabel ?? "",
-      ].join("\u241f")).digest("hex");
-      const before = await snapshot();
-      vi.mocked(enrichCrmContactSafe).mockClear();
-      vi.mocked(revalidatePath).mockClear();
-      // Also reject the unprefixed exact-JSON token deployed by #766.
-      for (const token of [legacy, row.snapshotFingerprint.replace(/^v2:/, "")]) {
-        expect(await decision.action(event.slug, row.id, token)).toEqual(stale);
-        expect(await snapshot()).toEqual(before);
-      }
-      expect(state.log).not.toHaveBeenCalled();
-      expect(enrichCrmContactSafe).not.toHaveBeenCalled();
-      expect(revalidatePath).not.toHaveBeenCalled();
-    });
-
-    it(`${decision.name} validates the selected snapshot once before its atomic claim`, async () => {
-      const { db, event, collision } = await fixture();
-      const row = await listed(event.slug, collision.id);
-      let reads = 0;
-      state.client = db.$extends({ query: { crmContactCollision: {
-        async findUnique({ args, query }) {
-          const selected = await query(args);
-          return Object.defineProperty({ ...selected }, "sourceLabel", {
-            enumerable: true, get() { reads++; return selected!.sourceLabel; },
-          });
-        },
-      } } });
-      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toMatchObject({ success: true });
-      expect(reads).toBe(1);
-      expect(await db.crmContactCollision.findUnique({ where: { id: row.id } }))
-        .toMatchObject({ status: decision.status, resolvedByUserId: "test-organizer" });
-    });
-
-    it(`${decision.name} refuses a concurrent terminal claim without side effects`, async () => {
-      const { db, event, collision } = await fixture();
-      const row = await listed(event.slug, collision.id);
-      vi.mocked(enrichCrmContactSafe).mockClear();
-      vi.mocked(revalidatePath).mockClear();
-      let before: Awaited<ReturnType<typeof snapshot>> | undefined;
-      state.client = db.$extends({ query: { crmContactCollision: {
-        async findUnique({ args, query }) {
-          const selected = await query(args);
-          await db.crmContactCollision.update({ where: { id: row.id }, data: {
-            status: "rejected", resolvedByUserId: "competing-organizer", resolvedAt: new Date(),
-          } });
-          before = await snapshot();
-          return selected;
-        },
-      } } });
-      expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({
-        success: false, error: "Collision was resolved or changed by someone else just now — refresh and try again.",
-      });
-      expect(before).toBeDefined();
+  async function legacyToken(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const stored = await db.crmContactCollision.findUniqueOrThrow({ where: { id: row.id } });
+    // Independent deployed sorted/joined legacy preimage, with its lossy null/list encoding.
+    const legacy = createHash("sha256").update([
+      stored.incomingEmail, stored.incomingFirstName ?? "", stored.incomingLastName ?? "",
+      stored.incomingCompanyName ?? "", stored.incomingJobTitle ?? "", stored.incomingPhone ?? "",
+      stored.incomingEventId ?? "", [...stored.incomingTags].sort().join(","),
+      [...stored.incomingRoleHints].sort().join(","), stored.existingFirstName ?? "",
+      stored.existingLastName ?? "", stored.source, stored.sourceLabel ?? "",
+    ].join("\u241f")).digest("hex");
+    const before = await snapshot();
+    vi.mocked(enrichCrmContactSafe).mockClear();
+    vi.mocked(revalidatePath).mockClear();
+    // Also reject the unprefixed exact-JSON token deployed by #766.
+    for (const token of [legacy, row.snapshotFingerprint.replace(/^v2:/, "")]) {
+      expect(await decision.action(event.slug, row.id, token)).toEqual(legacyRefresh);
       expect(await snapshot()).toEqual(before);
-      expect(state.log).not.toHaveBeenCalled();
-      expect(enrichCrmContactSafe).not.toHaveBeenCalled();
-      expect(revalidatePath).not.toHaveBeenCalled();
-    });
+    }
+    expect(state.log).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  }
+  it("accept refuses every unversioned token even for an unchanged row", () => legacyToken(decisions[0]));
+  it("reject refuses every unversioned token even for an unchanged row", () => legacyToken(decisions[1]));
+  it("skip refuses every unversioned token even for an unchanged row", () => legacyToken(decisions[2]));
 
+  async function singleValidation(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    let reads = 0;
+    state.client = db.$extends({ query: { crmContactCollision: {
+      async findUnique({ args, query }) {
+        const selected = await query(args);
+        return Object.defineProperty({ ...selected }, "sourceLabel", {
+          enumerable: true, get() { reads++; return selected!.sourceLabel; },
+        });
+      },
+    } } });
+    expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toMatchObject({ success: true });
+    expect(reads).toBe(1);
+    expect(await db.crmContactCollision.findUnique({ where: { id: row.id } }))
+      .toMatchObject({ status: decision.status, resolvedByUserId: "test-organizer" });
+  }
+  it("accept validates the selected snapshot once before its atomic claim", () => singleValidation(decisions[0]));
+  it("reject validates the selected snapshot once before its atomic claim", () => singleValidation(decisions[1]));
+  it("skip validates the selected snapshot once before its atomic claim", () => singleValidation(decisions[2]));
+
+  async function terminalRace(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    vi.mocked(enrichCrmContactSafe).mockClear();
+    vi.mocked(revalidatePath).mockClear();
+    let before: Awaited<ReturnType<typeof snapshot>> | undefined;
+    state.client = db.$extends({ query: { crmContactCollision: {
+      async findUnique({ args, query }) {
+        const selected = await query(args);
+        await db.crmContactCollision.update({ where: { id: row.id }, data: {
+          status: "rejected", resolvedByUserId: "competing-organizer", resolvedAt: new Date(),
+        } });
+        before = await snapshot();
+        return selected;
+      },
+    } } });
+    expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({
+      success: false, error: "Collision was resolved or changed by someone else just now — refresh and try again.",
+    });
+    expect(before).toBeDefined();
+    expect(await snapshot()).toEqual(before);
+    expect(state.log).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  }
+  it("accept refuses a concurrent terminal claim without side effects", () => terminalRace(decisions[0]));
+  it("reject refuses a concurrent terminal claim without side effects", () => terminalRace(decisions[1]));
+  it("skip refuses a concurrent terminal claim without side effects", () => terminalRace(decisions[2]));
+
+  async function invalidClientToken(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const before = await snapshot();
+    let collisionReads = 0;
+    state.client = db.$extends({ query: { crmContactCollision: {
+      async findUnique({ args, query }) { collisionReads++; return query(args); },
+    } } });
+    vi.mocked(enrichCrmContactSafe).mockClear();
+    vi.mocked(revalidatePath).mockClear();
+    for (const token of [undefined, null, "", " ", 123, {}, [], "v2:malformed", `v3:${row.snapshotFingerprint.slice(3)}`, row.snapshotFingerprint.slice(3)]) {
+      const error = token == null || token === "" || token === " "
+        ? "Missing snapshot fingerprint — refresh and try again."
+        : token === row.snapshotFingerprint.slice(3)
+          ? legacyRefresh.error
+          : typeof token === "string" && token.startsWith("v3:")
+            ? "This review token version is unsupported — reload the collision queue and try again."
+            : "Invalid snapshot fingerprint — refresh and try again.";
+      expect(await decision.action(event.slug, row.id, token)).toEqual({ success: false, error });
+      expect(await snapshot()).toEqual(before);
+    }
+    expect(collisionReads).toBe(0);
+    expect(state.log).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  }
+  it("accept rejects invalid client token payloads before collision reads and effects", () => invalidClientToken(decisions[0]));
+  it("reject rejects invalid client token payloads before collision reads and effects", () => invalidClientToken(decisions[1]));
+  it("skip rejects invalid client token payloads before collision reads and effects", () => invalidClientToken(decisions[2]));
+
+
+  for (const decision of decisions) {
     it(`${decision.name} succeeds for an unchanged CSV snapshot returned by the real listing`, async () => {
       const { db, event, contact, collision } = await fixture();
       const row = await listed(event.slug, collision.id);

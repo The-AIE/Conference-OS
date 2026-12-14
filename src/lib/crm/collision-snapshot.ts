@@ -10,7 +10,8 @@ import { createLogger } from "@/lib/logger";
 
 const log = createLogger("crm-collision-snapshot");
 
-// One private field contract drives the database select, fingerprint, and atomic claim.
+// The schema is the field authority: its inferred keys exhaustively constrain both projections.
+// Check exact keys separately from Prisma so extra Prisma fields cannot escape fingerprinting.
 // The browser projection is a separate explicit allowlist in collision-review-row.ts.
 // Required nullable fields must never become Prisma's undefined (unconstrained) predicates.
 const snapshotSchema = z.object({
@@ -44,7 +45,7 @@ export const CRM_COLLISION_SNAPSHOT_SELECT = {
   existingLastName: true,
   source: true,
   sourceLabel: true,
-} satisfies { [Field in keyof CrmCollisionSnapshot]: true } & Prisma.CrmContactCollisionSelect;
+} satisfies { [Field in keyof CrmCollisionSnapshot]: true } satisfies Prisma.CrmContactCollisionSelect;
 
 function parseSnapshot(input: unknown): CrmCollisionSnapshot {
   const parsed = snapshotSchema.safeParse(input);
@@ -52,9 +53,32 @@ function parseSnapshot(input: unknown): CrmCollisionSnapshot {
   return parsed.data;
 }
 
+const SNAPSHOT_VERSION = "v2";
+const reviewTokenSchema = z.string().regex(/^(?:v[0-9]+:)?[a-f0-9]{64}$/).brand<"CrmCollisionReviewToken">();
+
+/** The action boundary owns token validation, after authorization and before collision reads. */
+export function validateCrmCollisionReviewToken(input: unknown):
+  | { ok: true; fingerprint: z.infer<typeof reviewTokenSchema> }
+  | { ok: false; error: string } {
+  if (input == null || (typeof input === "string" && !input.trim())) {
+    return { ok: false, error: "Missing snapshot fingerprint — refresh and try again." };
+  }
+  const parsed = reviewTokenSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid snapshot fingerprint — refresh and try again." };
+  // Unversioned tokens and v1 belong to the old review protocol. No compatibility path.
+  const version = /^(v[0-9]+):/.exec(parsed.data)?.[1];
+  if (!version || version === "v1") {
+    return { ok: false, error: "This review token is old — reload the collision queue and try again." };
+  }
+  if (version !== SNAPSHOT_VERSION) {
+    return { ok: false, error: "This review token version is unsupported — reload the collision queue and try again." };
+  }
+  return { ok: true, fingerprint: parsed.data };
+}
+
 function snapshotToken(snapshot: CrmCollisionSnapshot): string {
   // Schema order canonicalizes keys; JSON preserves null and ordered list multiplicity.
-  return `v2:${createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")}`;
+  return `${SNAPSHOT_VERSION}:${createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")}`;
 }
 
 export function crmCollisionSnapshotFingerprint(input: unknown): string {
@@ -84,7 +108,7 @@ export function crmCollisionSnapshotWhere(snapshot: CrmCollisionSnapshot) {
     existingLastName: snapshot.existingLastName,
     source: snapshot.source,
     sourceLabel: snapshot.sourceLabel,
-  } satisfies ExactSnapshotWhere & Prisma.CrmContactCollisionWhereInput;
+  } satisfies ExactSnapshotWhere satisfies Prisma.CrmContactCollisionWhereInput;
 }
 
 /** Validate once; carry the same typed snapshot into the atomic compare-and-claim. */
@@ -92,9 +116,6 @@ export function checkCrmCollisionSnapshotFreshness(
   row: CrmCollisionSnapshot & { id: string },
   expectedSnapshotFingerprint: string,
 ): { ok: true; snapshot: CrmCollisionSnapshot } | { ok: false; error: string } {
-  if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-    return { ok: false, error: "Missing snapshot fingerprint — refresh and try again." };
-  }
   const stale = { ok: false, error: "This collision's details changed since you loaded it — refresh and try again." } satisfies { ok: false; error: string };
   let snapshot: CrmCollisionSnapshot;
   try {
@@ -104,8 +125,6 @@ export function checkCrmCollisionSnapshotFreshness(
     log.warn("Invalid collision snapshot", { collisionId: row.id, code: "CRM_COLLISION_SNAPSHOT_INVALID" });
     return stale;
   }
-  // All unversioned tokens are legacy, including the deployed lossy sorted/joined encoding.
-  // There is deliberately no compatibility path: a fresh listing must issue a v2 token.
-  if (!expectedSnapshotFingerprint.startsWith("v2:") || snapshotToken(snapshot) !== expectedSnapshotFingerprint) return stale;
+  if (snapshotToken(snapshot) !== expectedSnapshotFingerprint) return stale;
   return { ok: true, snapshot };
 }

@@ -5,7 +5,7 @@
  */
 
 import { crmCollisionReviewRow, type CrmCollisionReviewRow } from "@/lib/crm/collision-review-row";
-import { CRM_COLLISION_SNAPSHOT_SELECT } from "@/lib/crm/collision-snapshot";
+import { CRM_COLLISION_SNAPSHOT_SELECT, validateCrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
@@ -815,7 +815,7 @@ export async function applyProspectCsvAction(
 export async function acceptCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string | null,
+  expectedSnapshotFingerprint?: unknown,
 ): Promise<ActionResult> {
   try {
     const userId = await requireEventPermission('event:manage', { eventSlug: slug });
@@ -824,18 +824,12 @@ export async function acceptCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    // Require the snapshot fingerprint at the action boundary so an omitted value cannot authorize a
-    // decision on unseen server state.
-    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-      return {
-        success: false,
-        error: 'Missing snapshot fingerprint — refresh and try again.',
-      };
-    }
+    const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
+    if (!token.ok) return { success: false, error: token.error };
     const result = await acceptCrmContactCollision({
       collisionId,
       resolvedByUserId: userId,
-      expectedSnapshotFingerprint,
+      expectedSnapshotFingerprint: token.fingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -863,7 +857,7 @@ export async function acceptCrmContactCollisionAction(
 export async function rejectCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string | null,
+  expectedSnapshotFingerprint?: unknown,
 ): Promise<ActionResult> {
   try {
     const userId = await requireEventPermission('event:manage', { eventSlug: slug });
@@ -872,16 +866,12 @@ export async function rejectCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-      return {
-        success: false,
-        error: 'Missing snapshot fingerprint — refresh and try again.',
-      };
-    }
+    const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
+    if (!token.ok) return { success: false, error: token.error };
     const result = await rejectCrmContactCollision({
       collisionId,
       resolvedByUserId: userId,
-      expectedSnapshotFingerprint,
+      expectedSnapshotFingerprint: token.fingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -902,7 +892,7 @@ export async function rejectCrmContactCollisionAction(
 export async function skipCrmContactCollisionAction(
   slug: string,
   collisionId: string,
-  expectedSnapshotFingerprint?: string | null,
+  expectedSnapshotFingerprint?: unknown,
 ): Promise<ActionResult> {
   try {
     const userId = await requireEventPermission('event:manage', { eventSlug: slug });
@@ -911,16 +901,12 @@ export async function skipCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
-      return {
-        success: false,
-        error: 'Missing snapshot fingerprint — refresh and try again.',
-      };
-    }
+    const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
+    if (!token.ok) return { success: false, error: token.error };
     const result = await skipCrmContactCollision({
       collisionId,
       resolvedByUserId: userId,
-      expectedSnapshotFingerprint,
+      expectedSnapshotFingerprint: token.fingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);

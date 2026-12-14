@@ -4,9 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotFingerprint } from "@/lib/crm/collision-snapshot";
-
-import { CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotWhere } from "@/lib/crm/collision-snapshot";
+import { checkCrmCollisionSnapshotFreshness, crmCollisionSnapshotFingerprint, CRM_COLLISION_SNAPSHOT_SELECT, crmCollisionSnapshotWhere, validateCrmCollisionReviewToken } from "@/lib/crm/collision-snapshot";
 
 const snapshot = {
   incomingEmail: "person@example.test", incomingFirstName: "First", incomingLastName: "Last",
@@ -129,8 +127,41 @@ it("refuses every legacy token and compares unchanged v2 snapshots exactly", () 
   const token = crmCollisionSnapshotFingerprint(snapshot);
   expect(checkCrmCollisionSnapshotFreshness(row, token)).toEqual({ ok: true, snapshot });
   for (const legacy of [token.slice(3), "legacy", `v1:${token.slice(3)}`]) {
-    expect(checkCrmCollisionSnapshotFreshness(row, legacy)).toEqual({
-      ok: false, error: "This collision's details changed since you loaded it — refresh and try again.",
+    expect(validateCrmCollisionReviewToken(legacy)).toEqual({
+      ok: false, error: legacy === "legacy" ? "Invalid snapshot fingerprint — refresh and try again." : "This review token is old — reload the collision queue and try again.",
     });
   }
+});
+
+it("unversioned review tokens require a reload", () => {
+  expect(validateCrmCollisionReviewToken(crmCollisionSnapshotFingerprint(snapshot).slice(3))).toEqual({
+    ok: false, error: "This review token is old — reload the collision queue and try again.",
+  });
+});
+it("v2 unchanged review tokens pass boundary validation and freshness", () => {
+  const token = crmCollisionSnapshotFingerprint(snapshot);
+  expect(validateCrmCollisionReviewToken(token)).toEqual({ ok: true, fingerprint: token });
+  expect(checkCrmCollisionSnapshotFreshness({ ...snapshot, id: "fixture" }, token)).toEqual({ ok: true, snapshot });
+});
+function changed(change: Partial<import("@/lib/crm/collision-snapshot").CrmCollisionSnapshot>) {
+  expect(checkCrmCollisionSnapshotFreshness({ ...snapshot, ...change, id: "fixture" }, crmCollisionSnapshotFingerprint(snapshot))).toEqual({
+    ok: false, error: "This collision's details changed since you loaded it — refresh and try again.",
+  });
+}
+it("v2 scalar changes require refreshed details", () => changed({ source: "changed" }));
+it("v2 null versus empty values require refreshed details", () => changed({ incomingCompanyName: "" }));
+it("v2 list order changes require refreshed details", () => changed({ incomingTags: ["two", "one"] }));
+it("v2 duplicate list values require refreshed details", () => changed({ incomingTags: ["one", "two", "two"] }));
+it("malformed client token data fails with fixed privacy-safe results", () => {
+  for (const token of [undefined, null, "", " "]) {
+    expect(validateCrmCollisionReviewToken(token)).toEqual({ ok: false, error: "Missing snapshot fingerprint — refresh and try again." });
+  }
+  for (const token of [123, {}, [], "legacy", "v2:bad", `v2:${"g".repeat(64)}`, `v2:${"a".repeat(63)}`]) {
+    expect(validateCrmCollisionReviewToken(token)).toEqual({ ok: false, error: "Invalid snapshot fingerprint — refresh and try again." });
+  }
+});
+it("unsupported future review token versions require a reload", () => {
+  expect(validateCrmCollisionReviewToken(`v3:${"a".repeat(64)}`)).toEqual({
+    ok: false, error: "This review token version is unsupported — reload the collision queue and try again.",
+  });
 });
