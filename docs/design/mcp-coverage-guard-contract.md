@@ -302,12 +302,17 @@ or linking to online documentation is not upgrade evidence.
 `src/lib/mcp-tools/coverage-descriptors.ts` is the sole, closed descriptor
 authority for tool name, declared denied status, tier, write mode, minimum
 role, required permission and scopes, and event-targeting/principal
-restrictions. Its one executable declaration is the exported readonly object
-literal `MCP_COVERAGE_DESCRIPTORS`, keyed by exact tool name. Each direct value
-is a closed descriptor object literal; the module may export types but has no
-imports, calls, spreads, computed values, environment reads, or second data
-declaration. The guard AST-parses these raw bytes and derives the complete
-descriptor-name set and every covered field from this object alone.
+restrictions. Its one executable declaration is the exported readonly
+`MCP_COVERAGE_DESCRIPTORS`, initialized by exact unshadowed
+`Object.freeze({ ... })` around an object keyed by exact tool name. Each direct
+value is itself an exact `Object.freeze({ ... })` closed descriptor object;
+each array field is an exact frozen direct literal, and no other nested value
+is permitted. The module may export types but has no imports, other calls,
+spreads, computed values, environment reads, or second data declaration. This
+deep bounded shape is immutable at runtime as well as readonly in TypeScript,
+so an imported handler cannot mutate authority before attachment. The guard
+AST-parses these raw bytes and derives the complete descriptor-name set and
+every covered field from this object alone.
 
 The registry may continue importing handlers from existing modules, but its
 descriptor input is closed: it must have exactly one bound descriptor import,
@@ -316,10 +321,39 @@ exactly once to one handler. Any descriptor-valued import, spread, local
 descriptor literal, descriptor factory result, or registry entry not bound to
 that authority is an unlisted contributor and fails `unreadable MCP registry
 consumer authority`. Conversely every authority descriptor must be attached
-once. The server's list and call maps must consume the registry attachments and
-may not add another descriptor source. Thus added tools, removed descriptors,
-and changes to tier, scopes, `noEventTarget`, principal restriction, or other
-covered fields are visible from the closed input set without loading a handler.
+once. The server's list and call lookups must consume the registry attachments
+and may not add another descriptor source.
+
+Import and export closure is part of that proof. In `src/lib/mcp-server.ts`,
+static named imports are allowed only from `./mcp-acl`,
+`./mcp-tools/_shared`, `./mcp-tools/registry`, `./mcp-tools/receipt`, and
+`./mcp-tools/errors`. In `src/lib/mcp-tools/registry.ts`, static named imports
+are allowed only from `../mcp-acl`, the sole descriptor authority
+`./coverage-descriptors`, `./_shared`, and these current handler-bearing module
+specifiers: `../mcp-crm`, `../mcp-expenses`, `../mcp-policies`, `../mcp-karma`,
+`../mcp-design`, `../mcp-install-updates`, `./site-footer`, `./venues`,
+`./site-announcement`, `./handlers`, `./upload-event-image`,
+`./session-speaker-tools`, `./read-registry`, and `./projects`. Adding a module
+specifier requires changing this reviewed contract. A side-effect, default,
+namespace, dynamic `import()`, or `require()` import in either consumer fails
+that file's consumer-authority diagnostic. Every non-type registry import is
+bound and used only in the statically inspected attachment construction,
+descriptor-independent definition construction, or a handler position; an
+imported binding cannot be spread or used as a descriptor or attachment.
+
+No mutable descriptor, attachment collection, registry array, object, or map
+may be exported. The `BY_NAME.get(toolName)` spelling used by the server may be
+preserved only through a frozen exported lookup facade with no `set`, `delete`,
+`clear`, mutable iterator, or exposed backing collection. Its private backing
+lookup is initialized exactly once from the verified attachments, never
+referenced after initialization by mutation syntax, and each returned
+attachment is frozen before insertion. In particular, `export const BY_NAME =
+new Map(...)` is unsupported. These restrictions mean an allowlisted handler
+module can supply a handler function but cannot register, replace, or mutate a
+descriptor through an import cycle. Thus added tools, removed descriptors, and
+changes to tier, scopes, `noEventTarget`, principal restriction, or other
+covered fields are visible from the bounded closed inputs without loading a
+handler.
 No runtime MCP tool must be rewritten in this design-only PR; these are
 requirements for the later implementation.
 
@@ -383,21 +417,48 @@ Effective denial is descriptor `denied: true` OR exact name membership in raw
 `MCP_TOOL_DENYLIST`. Descriptor `denied: false` cannot override the denylist.
 The static consumer proof AST-parses only the raw bytes of
 `src/lib/mcp-server.ts` and `src/lib/mcp-tools/registry.ts` named in the closed
-input table. It establishes that `tools/list` filters with the bound
-`isDeniedMcpTool`, `roleCanReach`, and `canUseSiteContentTool` imports, using the
-principal and exact descriptor tier/site-content scope. It separately proves
-that `tools/call` rejects the bound `isDeniedMcpTool` result, uses
-`canUseSiteContentTool` only for the declared site-content exception, passes the
-descriptor's exact tier, `noEventTarget`, principal, and requested event target
-to `authorizeToolCall`, rejects a failed authorization before dispatch, and
-passes exact required scopes to `principalHasScopes` and rejects false. Both
+input table. It requires `toolsForPrincipal` to use this exact bound predicate,
+including grouping and short-circuit operators:
+
+```ts
+!isDeniedMcpTool(t.def.name) &&
+  (roleCanReach(ctx.role, t.tier) ||
+    canUseSiteContentTool(ctx, t.siteContentScope))
+```
+
+The call proof requires the repository's exact site-content exception and
+authorization arguments:
+
+```ts
+const asSiteContent =
+  tool.tier === "system" && canUseSiteContentTool(ctx, tool.siteContentScope);
+const authz = authorizeToolCall(
+  asSiteContent ? "event" : tool.tier,
+  ctx,
+  targetEventId,
+  { noEventTarget: asSiteContent || tool.noEventTarget === true }
+);
+```
+
+The proof also requires `tools/call` to reject the bound
+`isDeniedMcpTool` result, reject a failed `authorizeToolCall` result before
+dispatch, pass the exact requested event target, and pass exact required scopes
+to `principalHasScopes` and reject false. An unconditional tier of `"event"`,
+`"read"`, or `tool.tier`; unconditional `noEventTarget: true`; or
+`noEventTarget: tool.noEventTarget` without the site-content exception fails
+`unreadable MCP server consumer authority`. Replacing the list predicate's
+legal `roleCanReach(...) || canUseSiteContentTool(...)` combination with `&&`,
+`|| true`, a reordered widening, or another expression fails `unreadable MCP
+registry consumer authority`. Denylist, scope, event-target, content-only, and
+site-content checks remain independently mandatory. Both
 paths consume registry entries attached to the exact shared descriptors by
 bound import identity. A copied descriptor literal, locally shadowed helper,
 missing list or call check, discarded result, changed argument, or
 registry-only attachment fails with the affected consumer's authority-specific diagnostic.
-The proof does not inspect
-any handler file or unrelated MCP module and does not import the server,
-registry, handler, ACL, database, or environment-reading module.
+The proof does not inspect any handler file or unrelated MCP module and does
+not import the server, registry, handler, ACL, database, or environment-reading
+module. Its closed-world conclusion depends on the import/export restrictions
+above, not on an assertion about uninspected module behavior.
 
 The intended principal is one event-scoped API key with role `event_admin`, an
 `eventId`, principal type `API_KEY`, and scopes exactly equal to parsed
@@ -522,7 +583,7 @@ still verifies that route source performs the pinned redirect.
 
 The binding file is the one policy source for rationale text; there is no
 second rationale fixture, hash, or implied comparison with reviewer memory.
-"Raw rationale" means the JSON-decoded Unicode scalar sequence in the exact
+"Raw rationale" means the JSON-decoded code-unit sequence in the exact
 `rationale.text` value, before the Unicode pipeline below. It is accepted only
 when it contains no unpaired surrogate, CR, LF, or tab; equals its ECMAScript
 `trim()` result; is nonempty; and its embedded `rationale.route` is a canonical
@@ -534,15 +595,23 @@ Failures are deterministic:
 
 - non-object, missing/extra field, or non-string member: `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: malformed rationale <key>`;
 - empty raw or normalized text: `invalid exemption rationale <key>: empty`;
+- CR, LF, tab, or unpaired surrogate: `invalid exemption rationale <key>: control or unpaired surrogate`;
 - surrounding padding: `invalid exemption rationale <key>: padded`;
 - deny-set or bounded-family match: `invalid exemption rationale <key>: placeholder`;
 - unequal embedded key: `invalid exemption rationale <key>: route mismatch: <route>/<key>`.
 
-The redirect discriminator substitutes `redirect` for `exemption` in these
-four semantic diagnostics. These structural rules make a rationale copied to
+The redirect discriminator substitutes `redirect` for `exemption` in every
+semantic diagnostic above. These structural rules make a rationale copied to
 a different route fail without inventing an independent policy authority.
 
-Normalization precedes every acceptance decision. The implementation reads
+Raw stored-text validation always precedes normalization. After the structural
+shape check, perform these checks in order: require the embedded route to equal
+the containing canonical key; reject an unpaired surrogate, CR, LF, or tab with
+the stable control diagnostic; require `text === text.trim()`; and require raw
+text to be nonempty. A normalizer is never called before all those checks pass.
+Only then may normalization decide empty output and placeholder membership.
+
+The implementation reads
 only the four checked-in Unicode 16.0.0 evidence files named in the input table.
 It vendors `NFKC_CF` mappings from `DerivedNormalizationProps.txt`, plus
 `UnicodeData.txt`, `CompositionExclusions.txt`, and `PropList.txt` data needed
@@ -559,8 +628,10 @@ or whose Unicode 16.0.0 `White_Space` property is true, with one ASCII space.
 Finally trim leading/trailing ASCII spaces. Apply the complete pipeline to
 rationales and deny entries.
 
-Reject first when the normalized result is empty. This includes raw empty or
-whitespace, punctuation-only `—` and `...`, lone `\u200b`, compatibility
+After raw validation, reject first when the normalized result is empty. Raw
+empty text has already failed `empty`, and raw surrounding whitespace has
+already failed `padded`; this normalized class includes punctuation-only `—`
+and `...`, lone `\u200b`, compatibility
 punctuation `﹣`, symbol-only `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and mixed
 punctuation/symbol `-->`; every listed value normalizes exactly to `""` and
 belongs to the empty-output rejection class. Raw non-placeholder text cannot
@@ -665,22 +736,31 @@ including group and slot lineage on both sides, before the organizer filter.
    segment and fails rather than silently becoming `feed/photo`. Over-climb, absent
    target, repeated/overlapping marker, ambiguous boundary, or another unmodeled
    construct produces an invalid-interception diagnostic.
-5. A canonical page and valid intercepting or named-slot companion may share a
-key. Two canonical sources, two sources in the same slot, a page/handler
-conflict, implicit `children` plus `@children`, or another unmodeled alias
-is a collision and fails with all source paths. Distinct named slots may
-share one key without a false collision.
+5. Preserve the exact normalized key and provenance for every source, then run
+   two separate checks. First group by exact key. One canonical source may
+   coexist with sources from distinct named slots, and distinct named slots may
+   coexist, but at most one source may occupy any slot. A canonical source may
+   instead coexist with one valid intercepting companion for that exact key.
+   Duplicate sources in one slot, two canonical pages, more than one
+   intercepting companion, a page/handler pair, implicit `children` plus
+   `@children`, or another unmodeled source combination fails. Second run the
+   URL-shape check below over the surviving exact-key groups. The permissions
+   of the exact-key check never suppress a shape collision.
 
-Collision comparison uses a second, derived URL-shape key without changing the
+URL-shape comparison uses a second, derived key without changing the
 exact inventory key. For each segment, `[name]` canonicalizes to `[]`,
 `[...name]` to `[...]`, and `[[...name]]` to `[[...]]`; parameter names must be
 nonempty and otherwise satisfy the pinned Next grammar. Static segments remain
 literal. The three dynamic kinds remain distinct, but names within the same
 kind do not: `events/[slug]` and `events/[id]`, equivalent catch-all names, and
-equivalent optional-catch-all names have the same URL shape. Collision policy
-is applied to shape keys plus slot/interception provenance, so parallel sources
-for one URL pattern cannot evade collision by receiving separate exact
-inventory keys. Diagnostics include both exact keys and every source path.
+equivalent optional-catch-all names have the same URL shape. Slot and
+interception provenance are ignored for this comparison. If one shape group
+contains more than one distinct exact key, it fails even when those keys came
+from different named slots or interception paths. If all sources in the shape
+group have one exact key, only the exact-key source rules in step 5 decide
+whether they may coexist. Every collision diagnostic reports the shape, the
+exact key for every source (including equal spellings), and every source path;
+different parameter names therefore report both distinct exact keys.
 
 This ordering ensures `_private` and escaped-underscore cases exercise actual
 traversal instead of being discarded by the organizer filter. It also ensures
@@ -726,7 +806,7 @@ empty inventory, or I/O error is a diagnostic.
 | Condition | Required result |
 |---|---|
 | Package/lock/evidence versions or resolved-package integrity are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous; a call, method call, or alias exposes the base config or `PAGE_EXTENSIONS` outside the exact allowed chain | Fail with the stable authority or compatibility diagnostic, without executing config or using defaults |
-| Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, or not statically shared/enforced by list and call consumers | Fail without importing a consumer, handler, ACL, database, or environment-reading module |
+| Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, imported outside the closed allowlist, exposed through a mutable export, or not statically shared/enforced by list and call consumers | Fail with the affected authority-specific diagnostic without importing a consumer, handler, ACL, database, or environment-reading module |
 | Manifest, bindings, or issue evidence cannot be read or parsed under its closed schema | Fail with its authority-specific diagnostic, never partial coverage |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
 | Inventory/manifest/binding keys are duplicate, missing, extra, stale, noncanonical, or colliding | Fail the exact-key join with deterministic diagnostics and all provenance |
@@ -781,8 +861,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Discriminating target-side normalization inventories exact key `x`, never the physical-path artifact `organizer/x` |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | `organizer/events/[slug]/edit/page.tsx`, `organizer/events/[id]/view/page.tsx`, and same-position `[id]`, `[...id]`, `[[...id]]` routes | Different static tails and incompatible dynamic kinds have distinct URL-shape keys and pass when otherwise unique |
-| `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[id]/page.tsx`; repeat with `[...slug]`/`[...id]` and `[[...slug]]`/`[[...id]]` | Each pair resolves to one URL pattern and fails collision comparison with both exact keys/provenance; separate manifest keys cannot make it pass |
-| Canonical page plus distinct named-slot companions; then two sources in one slot and implicit/explicit children | First shares one key; latter cases collide and fail |
+| `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[id]/page.tsx`; repeat with `[...slug]`/`[...id]` and `[[...slug]]`/`[[...id]]` | Each pair has two exact keys but one parameter-name-erased shape and fails shape comparison with both exact keys and paths; slot provenance cannot make it pass |
+| `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[slug]/page.tsx`; then place the same two sources in one slot | Distinct named slots share one exact key and pass both checks; duplicate sources in one slot fail exact-key source validation with both equal exact-key spellings and paths |
+| Canonical `organizer/events/[slug]/page.tsx` plus its one valid intercepting companion; then two canonical pages, a page/handler pair, and implicit `children` plus `@children` | The canonical/intercepting pair shares one exact key and passes; every latter pair fails exact-key source validation with all exact keys and paths |
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; later text is literal because it lacks selected `(...)` substring |
 | `(admin)/organizer/events/@modal/(...)organizer/events/(.)settings/page.tsx` | Exact key `events/(.)settings`; classifying only `events/settings` fails |
 | `(admin)/organizer/events/[slug]/(.)photo/(..)detail/page.tsx` beside `(admin)/organizer/events/[slug]/detail/page.tsx` | Positive first-marker case yields distinct exact key `events/[slug]/photo/(..)detail` |
@@ -806,6 +887,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
 | Add a tool to the registry without an authority entry; change a valid event descriptor's tier to `system`, add required scope `expenses:write`, or set `noEventTarget: true`; import a new descriptor module or spread it into the registry; remove an authority descriptor while its attachment remains | Each mutation deterministically fails the registry consumer proof or the pinned event-admin coverage policy before route binding; no unlisted descriptor contributor is accepted |
+| Add `import "./extra-tools"` to the server; separately export mutable `BY_NAME = new Map(...)` from the registry while importing a handler module | The first fails `unreadable MCP server consumer authority`; the second fails `unreadable MCP registry consumer authority`; uninspected modules cannot gain a side-effect or mutable-export descriptor admission path |
+| Run the unmodified `tools/call` body with its exact `asSiteContent`, conditional tier, and conditional `noEventTarget`, and the unmodified `toolsForPrincipal` body with `!denied && (roleCanReach || canUseSiteContentTool)` | Both consumer proofs pass while denylist, event targeting, required scopes, content-only restrictions, and site-content authorization remain enforced |
+| Replace the call tier conditional independently with unconditional `"event"`, `"read"`, or `tool.tier`; replace `noEventTarget` independently with `true` or only `tool.noEventTarget`; replace the list combination with `roleCanReach && canUseSiteContentTool` or append `|| true` | Every call mutation fails `unreadable MCP server consumer authority`; every list mutation fails `unreadable MCP registry consumer authority` |
 | Remove or shadow any required ACL helper at list or call, attach a copied/restated descriptor instead of the shared object, remove either consumer attachment, or leave an authority descriptor unattached | Exact raw consumer mutation fails the affected consumer authority; no unrelated MCP input is read |
 | Manifest route is missing/extra/duplicated, binding key is missing/extra/duplicated, or two inventory sources normalize to a forbidden collision | Deterministic exact-key join fails before policy validation; manifest contains no duplicated discriminator/value state |
 | Gap issue key/number/state/revision/coverage changes independently | Missing, closed, substituted, unused, and revision mismatch each fail offline |
@@ -814,7 +898,8 @@ not merely a helper or call-site string. All route paths below are relative to
 | Redirect gains operation, has a missing target or self-link, forms A -> B -> A or A -> B -> C -> A, or the walk otherwise exhausts without a non-redirect terminal | Each fails through the public command with the traversed path |
 | Redirect A -> B -> C where C is a valid tools, reviewed exemption, or open-gap terminal; then `.` destination changes from `events` or `events/[slug]` changes from `events/[slug]/analytics` | The finite chain passes normal terminal validation; either pinned-destination mutation fails |
 | For exemption key `reports`, mutate rationale to a scalar/missing field, `""`, `" reviewed "`, `"TBD - later"`, or `{ "route": "events", "text": "Reviewed read-only report" }` | Exact diagnostics are respectively `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: malformed rationale reports`, `invalid exemption rationale reports: empty`, `invalid exemption rationale reports: padded`, `invalid exemption rationale reports: placeholder`, and `invalid exemption rationale reports: route mismatch: events/reports` |
-| Keep `{ "route": "reports", "text": "Reviewed read-only report" }` only in its `reports` binding and change no second rationale source | Passes the structural rationale rules; no nonexistent second-source comparison is claimed |
+| For exemption key `reports`, use `"Reviewed\treport"`, `"Reviewed\nreport"`, `"Reviewed\rreport"`, or a string containing an unpaired surrogate; repeat all four as redirect rationales | Each exemption fails `invalid exemption rationale reports: control or unpaired surrogate`; each redirect fails `invalid redirect rationale reports: control or unpaired surrogate` before normalization |
+| Keep `{ "route": "reports", "text": "Reviewed read-only report" }` only in its `reports` binding and change no second rationale source; separately run a normalization-first implementation against the padded/control cases | The substantive rationale passes structural and placeholder rules; the normalization-first implementation fails this matrix because it would erase padding or controls before their pinned diagnostics |
 | Checked-in Unicode 16 evidence normalizes `™`, `℠`, and `☃` | Exact full-pipeline outputs are `tm`, `sm`, and `""`; `tm` and `sm` are exact deny members, while `☃` is rejected by the empty-output rule |
 | `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
 | `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are `n a`, `n a add later`, `not currently exposed waiting`, `n a`; each is an exact deny member |
@@ -852,7 +937,9 @@ coverage assertion not callable by the pinned event-scoped principal.
 Non-goals are adding/changing MCP tools, handlers, ACL tiers, roles, scopes,
 runtime route behavior, schema/migrations, workflows, dependencies, secrets,
 environment variables, hosted issue lookups, deployment/repository settings,
-review gates, UI, whole-source semantic inference, or automatic approval. The
+review gates, UI, inspection of handler modules, whole-source semantic
+inference, or automatic approval. The bounded import/export proof above is in
+scope and is what closes uninspected handler contribution paths. The
 later PR still says `Refs #190`: a green structural guard proves internal
 completeness, not that every organizer capability is agent-operable or that
 #190 is finished.
