@@ -432,7 +432,7 @@ test("5 parser finds both live pins in neon-schema-rehearsal.yml (real file + co
   const realSource = readFileSync(callerPath, "utf8");
   const jobBlock = realSource
     .split("\n")
-    .slice(180, 201)
+    .slice(realSource.split("\n").findIndex(line => line === "  neon-schema-rehearsal:"))
     .join("\n");
   assert.match(
     jobBlock,
