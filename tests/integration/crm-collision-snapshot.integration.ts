@@ -238,8 +238,9 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     const row = await listed(event.slug, collision.id);
     let reads = 0;
     state.client = observeDecisionRead(db, async selected => {
+        if (!selected) return null;
         return Object.defineProperty({ ...selected }, "sourceLabel", {
-          enumerable: true, get() { reads++; return selected!.sourceLabel; },
+          enumerable: true, get() { reads++; return selected.sourceLabel; },
         });
     });
     const validate = vi.spyOn(snapshotModule, "validateCrmCollisionReviewToken");
