@@ -30,7 +30,7 @@ import {
   updateSession,
 } from '../../src/app/(admin)/organizer/events/[slug]/schedule/actions';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
-import { publicSpeakerNameKey } from '@/lib/speaker-display';
+import { publicSpeakerPeerFake } from '../helpers/public-speaker-peer-fake';
 import {
   selectUserIdsWithVerifiedEmail,
   type ClerkUserLike,
@@ -111,6 +111,11 @@ function delegate(name: string) {
       tables[name]!.push({ ...args.data });
       return { ...args.data };
     }),
+    deleteMany: vi.fn(async (args: { where: Where }) => {
+      const before = tables[name]!.length;
+      tables[name] = tables[name]!.filter((row) => !matches(row, args.where));
+      return { count: before - tables[name]!.length };
+    }),
     updateMany: vi.fn(async (args: { where: Where; data: Row }) => {
       operations.push(`update:${name}`);
       const hits = tables[name]!.filter((row) => matches(row, args.where));
@@ -132,9 +137,7 @@ const EMAIL_SOURCES: Array<[string, string, string]> = [
  */
 async function queryRaw(query: { sql: string; values: unknown[] }) {
   if (query.sql.includes('SELECT s.id FROM "Session" s')) {
-    return tables.session!.filter((row) => row.eventId === query.values[0] &&
-      typeof row.speakerName === 'string' && publicSpeakerNameKey(row.speakerName) === query.values[5])
-      .map(({ id }) => ({ id }));
+    return publicSpeakerPeerFake(query, tables.session!, tables.event!, tables.sessionSpeaker!);
   }
   if (query.sql.includes('FROM "Session"')) {
     expect(query.sql).toMatch(/FOR UPDATE$/);
@@ -650,7 +653,8 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
       email: 'casey.nguyen@example.com',
       verifiedEmails: ['casey.nguyen@example.com'],
     });
-    tables.event.push({ id: 'evt_2026', slug: 'example-conf-2026' });
+    tables.event.push({ id: 'evt_2026', slug: 'example-conf-2026', status: 'PUBLISHED', visibility: 'PUBLIC',
+      scheduleStatus: 'PUBLISHED', startDate: new Date('2026-03-23T00:00:00Z'), endDate: new Date('2026-03-24T00:00:00Z') });
     tables.session.push({
       id: 'sess_ada',
       eventId: 'evt_2026',
@@ -741,6 +745,10 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
     expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
     expect(owners('sessionSpeaker')).toEqual([null]);
 
+    // Omitting coSpeakers leaves the lineup alone. Complete the organizer's
+    // replacement with its explicit empty lineup before reading the flat profile.
+    await updateSession('evt_2026', 'sess_ada', { coSpeakers: [] });
+    expect(tables.sessionSpeaker).toEqual([]);
     const speaker = await findPublicEventSpeaker('example-conf-2026', 'sess_ada');
     expect(speaker?.speakerName).toBe('Jordan Chen');
     expect(speaker?.display).toEqual({

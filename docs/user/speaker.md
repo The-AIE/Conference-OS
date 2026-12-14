@@ -113,3 +113,9 @@ For a private event, unlock the event before opening a session's speaker share
 kit or downloading its card. The unlock applies only to that event. Cards and
 share kits require a published session on a published schedule within the event
 dates; sharing their URLs does not unlock the event for another visitor.
+
+Profiles opened through an eligible session ID or the speaker slug use the same
+trimmed display name from the earliest eligible appearance. Session IDs break
+equal-time ties in byte order. The requested session still owns its snapshot
+fields. A combined flat label such as “Ada & Grace” remains distinct from the
+individual named rows “Ada” and “Grace”.

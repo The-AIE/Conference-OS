@@ -8,7 +8,7 @@ import type {
   SessionPullQuote,
   SessionReview,
 } from "@prisma/client";
-import { publicSpeakerNameKey } from "@/lib/speaker-display";
+import { publicSpeakerPeerFake } from "../helpers/public-speaker-peer-fake";
 export const feedbackDate = new Date("2026-09-01T12:00:00.000Z");
 export const feedbackStrings = [
   "<b>review</b>",
@@ -261,12 +261,7 @@ export function createFeedbackHarness() {
     db.$queryRaw = vi.fn(async (query: { sql: string; values: unknown[] }) => {
       if (h.inTransaction && !transaction) throw new Error("Root query inside transaction");
       if (!query.sql.includes('SELECT s.id FROM "Session" s')) throw new Error("Unexpected fixture raw query");
-      const cursor = query.values.length === 8 ? query.values[6] : undefined;
-      return h.state.session.filter((row) => row.eventId === query.values[0] && row.isPublished === true &&
-        typeof row.speakerName === "string" && publicSpeakerNameKey(row.speakerName) === query.values[5] &&
-        (cursor === undefined || (typeof cursor === "string" && typeof row.id === "string" && row.id > cursor)))
-        .sort((a, b) => String(a.id).localeCompare(String(b.id)))
-        .slice(0, Number(query.values.at(-1))).map(({ id }) => ({ id }));
+      return publicSpeakerPeerFake(query, h.state.session, h.state.event);
     });
     for (const model of [
       "event",

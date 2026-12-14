@@ -12,6 +12,7 @@ import { loadEventFeaturedSpeakers } from "@/lib/public-preview-queries";
 import { publicSpeakerNameKey, SPEAKER_KEY_UPPER, SPEAKER_KEY_LOWER, SPEAKER_WHITESPACE } from "@/lib/speaker-display";
 import { directorySpeakerIdentities } from "@/lib/public-speaker-people";
 import { loadEventExplore } from "@/lib/event-explore";
+import ProfilePage, { generateMetadata } from "@/app/(public)/events/[eventSlug]/speakers/[speakerId]/page";
 import SpeakersPage from "@/app/(public)/events/[eventSlug]/speakers/page";
 import { findPublicEventSpeaker } from "@/lib/public-speaker-session";
 import { SpeakersSection } from "@/app/(public)/events/[eventSlug]/components/landing-sections/speakers";
@@ -19,7 +20,14 @@ import type { EventLandingSectionsProps } from "@/app/(public)/events/[eventSlug
 
 const state = vi.hoisted(() => ({ client: undefined as unknown }));
 vi.mock("@/lib/db", () => ({ get prisma() { return state.client; } }));
+vi.mock("@/lib/public-speaker-people", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/public-speaker-people")>();
+  return { ...actual, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES: [...actual.PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, "KEYNOTE"] };
+});
 const sql: string[] = [];
+let peerReadLimit = Infinity;
+let peerReadCount = 0;
+const peerArguments: unknown[][] = [];
 const argumentsSize: Array<{ count: number; bytes: number; limit: unknown }> = [];
 const reads: Array<{ operation: string; rows: number }> = [];
 const start = new Date("2099-06-01T10:00:00Z");
@@ -31,11 +39,13 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     await getDb().client.userProfile.deleteMany();
     state.client = getDb().client.$extends({ query: {
       async $allOperations({ operation, args, query }) {
+        if (operation === "$queryRaw" && ++peerReadCount > peerReadLimit) throw new Error("Peer pagination did not terminate");
         const result = await query(args);
         reads.push({ operation, rows: Array.isArray(result) ? result.length : Number(Boolean(result)) });
         return result;
       },
     } });
+    peerReadCount = 0; peerReadLimit = Infinity; peerArguments.length = 0;
     reads.length = 0;
     sql.length = 0;
     argumentsSize.length = 0;
@@ -337,6 +347,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
       const profile = await findPublicEventSpeaker(event.slug, key);
       expect(profile?.sessions.map((row) => row.id)).toEqual([flat.id, mixed.id]);
       expect(profile?.display.jobTitle).toBe(title);
+      expect(profile).toMatchObject({ speakerName: "Ada Lovelace", speakerSlug: "ada-lovelace" });
       if (key === flat.id) {
         // SQL must include the matching row and exclude both stale labels before hydration.
         expect(reads).toEqual([
@@ -356,6 +367,7 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     await db.session.createMany({ data: Array.from({ length: 200 }, (_, i) => session(event.id, "Someone Else", { id: `other-${i}` })) });
     for (const id of [ids[0], ids[104]]) {
       reads.length = 0; sql.length = 0; argumentsSize.length = 0;
+      peerReadCount = 0; peerReadLimit = 2; peerArguments.length = 0;
       const profile = await findPublicEventSpeaker(event.slug, id);
       expect(profile?.sessions.map((row) => row.id)).toEqual([...ids].reverse());
       expect(reads).toEqual([
@@ -366,9 +378,14 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
       const peerQueries = sql.map((query, index) => ({ query, args: argumentsSize[index] }))
         .filter(({ query }) => query.includes('SELECT s.id FROM "Session" s'));
       expect(peerQueries).toHaveLength(2);
+      expect(peerArguments[0]).toHaveLength(7);
+      expect(peerArguments[1]).toHaveLength(8);
+      expect(peerArguments[1].at(-2)).toBe(ids[99]);
+      expect(new Set(profile?.sessions.map((row) => row.id)).size).toBe(105);
       for (const { query, args } of peerQueries) {
         expect(query).toMatch(/LIMIT \$\d+/);
-        expect(query).toContain('NOT EXISTS (SELECT 1 FROM "SessionSpeaker"');
+        expect(query).toContain('LEFT JOIN "SessionSpeaker"');
+        expect(query.match(/"SessionSpeaker"/g)).toHaveLength(1);
         expect(Buffer.byteLength(query)).toBeLessThan(2000);
         expect(args.limit).toBe(100);
         expect(args.bytes).toBeLessThan(600);
@@ -378,11 +395,69 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     }
   });
 
+  it("uses a changed excluded-session authority before either SQL consumer transfers rows", async () => {
+    const { db, event, input } = await fixture();
+    await db.session.createMany({ data: [session(event.id, "Ada Lovelace", { id: "policy-talk" }),
+      session(event.id, "Ada Lovelace", { id: "policy-keynote", sessionType: "KEYNOTE" }),
+      session(event.id, "Keynote Only", { id: "policy-only", sessionType: "KEYNOTE" })] });
+    expect((await preview(input)).map((row) => row.name)).toEqual(["Ada Lovelace"]);
+    reads.length = 0;
+    const profile = await findPublicEventSpeaker(event.slug, "policy-talk");
+    expect(profile?.sessions.map((row) => row.id)).toEqual(["policy-talk"]);
+    expect(reads).toEqual([{ operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 1 }, { operation: "findMany", rows: 1 }]);
+  });
+
+  it("renders one canonical display for equivalent IDs and slug while keeping owned snapshots", async () => {
+    const { db, event } = await fixture();
+    await db.session.createMany({ data: [session(event.id, " Ada Lovelace ", { id: "display-A", speakerTitle: "First title" }),
+      session(event.id, " ada\t LOVELACE ", { id: "display-a", speakerTitle: "Second title" })] });
+    await db.sessionPullQuote.create({ data: { eventId: event.id, sessionId: "display-A", quoteText: "Fixture quote", status: "PUBLISHED", source: "MANUAL" } });
+    for (const [key, title] of [["display-A", "First title"], ["display-a", "Second title"], ["ada-lovelace", "First title"]]) {
+      const profile = await findPublicEventSpeaker(event.slug, key);
+      expect(profile).toMatchObject({ speakerName: "Ada Lovelace", speakerSlug: "ada-lovelace", display: { jobTitle: title } });
+      expect(profile?.sessions.map((row) => row.id)).toEqual(["display-A", "display-a"]);
+      const props = { params: Promise.resolve({ eventSlug: event.slug, speakerId: key }) };
+      expect(await generateMetadata(props)).toEqual({ title: "Ada Lovelace — Roster gathering",
+        description: "Speaker profile for Ada Lovelace at Roster gathering" });
+      const html = renderToStaticMarkup(await ProfilePage(props));
+      expect(html).toMatch(/<h1[^>]*>Ada Lovelace<\/h1>/);
+      expect(html).toContain('id="ada-lovelace"');
+      expect(html).toContain('alt="Pull quote from Ada Lovelace"');
+      for (const id of ["display-A", "display-a"]) expect(html).toContain(`/schedule/${id}`);
+    }
+  });
+
+  it("keeps combined flat labels distinct from individual named rows", async () => {
+    const { db, event } = await fixture();
+    const flat = await db.session.create({ data: session(event.id, "Ada & Grace", { id: "combined-flat" }) });
+    const panel = await db.session.create({ data: { ...session(event.id, "Ada & Grace", { id: "combined-panel" }),
+      speakers: { create: [{ name: "Ada", displayOrder: 0 }, { name: "Grace", displayOrder: 1 }] } } });
+    for (const key of [flat.id, "ada-grace"]) {
+      expect((await findPublicEventSpeaker(event.slug, key))?.sessions.map((row) => row.id)).toEqual([flat.id]);
+    }
+    for (const key of [panel.id, "ada", "grace"]) {
+      expect((await findPublicEventSpeaker(event.slug, key))?.sessions.map((row) => row.id)).toEqual([panel.id]);
+    }
+  });
+
+  it("keeps completed public events with a legacy null schedule eligible", async () => {
+    const { db, event, input } = await fixture();
+    await db.session.create({ data: session(event.id, "Ada Lovelace", { id: "completed-peer" }) });
+    await db.event.update({ where: { id: event.id }, data: { status: "COMPLETED", scheduleStatus: null } });
+    expect((await preview(input)).map((row) => row.name)).toEqual(["Ada Lovelace"]);
+    for (const key of ["completed-peer", "ada-lovelace"]) {
+      const profile = await findPublicEventSpeaker(event.slug, key);
+      expect(profile?.speakerName).toBe("Ada Lovelace");
+      expect(profile?.sessions.map((row) => row.id)).toEqual(["completed-peer"]);
+    }
+  });
+
 }, { runChild: createSetsidPostgresRunner(), createClient: (databaseUrl) => {
   const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }), log: [{ emit: "event", level: "query" }] });
   client.$on("query", (event) => {
     sql.push(event.query);
     const args: unknown[] = JSON.parse(event.params);
+    if (event.query.includes('SELECT s.id FROM "Session" s')) peerArguments.push(args);
     argumentsSize.push({ count: args.length, bytes: Buffer.byteLength(event.params), limit: args.at(-1) });
   });
   return client;

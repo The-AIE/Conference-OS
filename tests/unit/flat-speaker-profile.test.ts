@@ -3,21 +3,29 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ProfilePage, { generateMetadata } from '@/app/(public)/events/[eventSlug]/speakers/[speakerId]/page';
+import { loadPublicSpeakerRoster } from '@/lib/public-speaker-roster';
 import type { Prisma } from '@prisma/client';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 
-const mocks = vi.hoisted(() => ({ first: vi.fn(), many: vi.fn(), raw: vi.fn(), profile: vi.fn(), event: vi.fn() }));
+const mocks = vi.hoisted(() => ({ first: vi.fn(), many: vi.fn(), raw: vi.fn(), profile: vi.fn(), event: vi.fn(), quotes: vi.fn() }));
 vi.mock('@/lib/db', () => ({ prisma: {
   session: { findFirst: mocks.first, findMany: mocks.many },
   $queryRaw: mocks.raw, userProfile: { findMany: mocks.profile },
-  event: { findUnique: mocks.event },
+  event: { findUnique: mocks.event }, sessionPullQuote: { findMany: mocks.quotes },
 } }));
+vi.mock('@/lib/public-speaker-people', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/public-speaker-people')>();
+  return { ...actual, PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES: [...actual.PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES, 'KEYNOTE'] };
+});
 const start = new Date('2099-06-01T10:00:00Z');
 const end = new Date('2099-06-01T11:00:00Z');
-const event = { slug: 'flat-speakers', status: 'PUBLISHED', visibility: 'PUBLIC',
+const event = { name: 'Roster gathering', timezone: 'UTC', slug: 'flat-speakers', status: 'PUBLISHED', visibility: 'PUBLIC',
   scheduleStatus: 'PUBLISHED', startDate: start, endDate: end };
 const session = (id: string, speakerName = 'Ada Lovelace') => ({
-  id, eventId: 'event-flat', event, speakerName, speakerTitle: `Owned ${id}`, speakerClerkUserId: null,
+  id, title: `Appearance ${id}`, sessionType: 'TALK', eventId: 'event-flat', event, speakerName, speakerTitle: `Owned ${id}`, speakerClerkUserId: null,
   startTime: start, endTime: end, speakers: [],
 });
 
@@ -33,12 +41,12 @@ it('uses one canonical key for either flat entry while preserving each owned sna
     expect(result?.sessions.map(({ id }) => id)).toEqual(['first', 'second']);
     expect(result?.display.jobTitle).toBe(own.speakerTitle);
     const query: Prisma.Sql = mocks.raw.mock.lastCall![0];
-    expect(query.values[0]).toBe('event-flat');
+    expect(query.values[4]).toBe('event-flat');
     expect(query.values[5]).toBe('ada lovelace');
     expect(query.values.at(-1)).toBe(100);
     expect(mocks.many).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { eventId: 'event-flat', id: { in: ['first', 'second'] }, isPublished: true,
-        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING'] } }, take: 100,
+        sessionType: { notIn: ['BREAK', 'LUNCH', 'NETWORKING', 'KEYNOTE'] } }, take: 100,
     }));
   }
   expect(mocks.profile).not.toHaveBeenCalled();
@@ -87,4 +95,82 @@ it('keeps matching named rows through both session IDs and the slug while reject
     expect(result?.display.jobTitle).toBe(title);
   }
   expect(mocks.profile).not.toHaveBeenCalled();
+});
+
+it('consumes one SQL authority for canonical keys, usable names and public eligibility in both consumers', () => {
+  for (const file of ['public-speaker-roster', 'public-speaker-session']) {
+    const source = readFileSync(`src/lib/${file}.ts`, 'utf8');
+    expect(source).toContain("from '@/lib/public-speaker-sql'");
+    for (const authority of ['speakerSqlRules', 'speakerNameKeySql', 'publicSpeakerEligibilitySql', 'usableSpeakerNameSql']) {
+      expect(source).toContain(`${authority}(`);
+    }
+    expect(source).not.toContain('translate(regexp_replace');
+    expect(source).not.toContain("e.status IN ('PUBLISHED', 'COMPLETED')");
+    expect(source).not.toContain("'[A-Za-z0-9]'");
+  }
+});
+it('binds the shared excluded types in both SQL consumers and hydration', async () => {
+  const own = session('first');
+  mocks.first.mockResolvedValue(own);
+  mocks.many.mockResolvedValue([own]);
+  mocks.raw.mockResolvedValue([{ id: own.id }]);
+  await findPublicEventSpeaker(event.slug, own.id);
+  const excluded = ['BREAK', 'LUNCH', 'NETWORKING', 'KEYNOTE'];
+  expect(mocks.raw.mock.lastCall![0].values).toContainEqual(excluded);
+  expect(mocks.many.mock.lastCall![0].where.sessionType.notIn).toEqual(excluded);
+  mocks.raw.mockResolvedValue([]);
+  await loadPublicSpeakerRoster('event-flat');
+  expect(mocks.raw.mock.lastCall![0].values).toContainEqual(excluded);
+});
+it('uses the same clean canonical heading, slug, metadata and pull-quote alt for both IDs and the slug', async () => {
+  const peers = [session('first', ' Ada Lovelace '), session('second', ' ada\t LOVELACE ')];
+  mocks.raw.mockResolvedValue(peers.map(({ id }) => ({ id })));
+  mocks.many.mockResolvedValue(peers);
+  mocks.event.mockResolvedValue(event);
+  mocks.quotes.mockResolvedValue([{ id: 'quote-fixture', session: { title: 'Appearance first' } }]);
+  for (const own of [...peers, null]) {
+    mocks.first.mockResolvedValue(own);
+    const key = own?.id ?? 'ada-lovelace';
+    const result = await findPublicEventSpeaker(event.slug, key);
+    expect(result).toMatchObject({ speakerName: 'Ada Lovelace', speakerSlug: 'ada-lovelace' });
+    expect(result?.sessions.map(({ id }) => id)).toEqual(['first', 'second']);
+    expect(result?.display.jobTitle).toBe(own?.speakerTitle ?? peers[0].speakerTitle);
+    const props = { params: Promise.resolve({ eventSlug: event.slug, speakerId: key }) };
+    expect(await generateMetadata(props)).toEqual({ title: 'Ada Lovelace — Roster gathering',
+      description: 'Speaker profile for Ada Lovelace at Roster gathering' });
+    const html = renderToStaticMarkup(await ProfilePage(props));
+    expect(html).toContain('id="ada-lovelace"');
+    expect(html).toMatch(/<h1[^>]*>Ada Lovelace<\/h1>/);
+    expect(html).toContain('alt="Pull quote from Ada Lovelace"');
+    for (const peer of peers) expect(html).toContain(`Appearance ${peer.id}`);
+  }
+});
+it('advances the cursor after a full page and stops after the partial page', async () => {
+  const peers = Array.from({ length: 105 }, (_, i) => session(`peer-${String(i).padStart(3, '0')}`));
+  mocks.first.mockResolvedValue(peers[0]);
+  mocks.raw.mockImplementation(async (query: Prisma.Sql) => {
+    expect(mocks.raw.mock.calls.length).toBeLessThanOrEqual(2);
+    const cursor = query.values.length === 8 ? query.values.at(-2) as string : undefined;
+    return peers.filter(({ id }) => !cursor || id > cursor).slice(0, Number(query.values.at(-1))).map(({ id }) => ({ id }));
+  });
+  mocks.many.mockImplementation(async ({ where }) => peers.filter(({ id }) => where.id.in.includes(id)));
+  const result = await findPublicEventSpeaker(event.slug, peers[0].id);
+  expect(result?.sessions.map(({ id }) => id)).toEqual(peers.map(({ id }) => id));
+  expect(mocks.raw).toHaveBeenCalledTimes(2);
+  expect(mocks.raw.mock.calls[1][0].values.at(-2)).toBe(peers[99].id);
+});
+
+it('orders all entrypoints by time and C byte order before choosing the canonical appearance', async () => {
+  const flat = session('a', ' ada LOVELACE ');
+  const first = { ...session('B', ' Ada Lovelace '), speakers: [{ name: ' Ada Lovelace ', title: 'Row title' }] };
+  const peers = [session('𐀀'), session('\ue000'), flat, first];
+  mocks.raw.mockResolvedValue(peers.map(({ id }) => ({ id })));
+  mocks.many.mockResolvedValue(peers);
+  mocks.event.mockResolvedValue(event);
+  for (const own of [flat, first, null]) {
+    mocks.first.mockResolvedValue(own);
+    const result = await findPublicEventSpeaker(event.slug, own?.id ?? 'ada-lovelace');
+    expect(result?.sessions.map(({ id }) => id)).toEqual(['B', 'a', '\ue000', '𐀀']);
+    expect(result).toMatchObject({ speakerName: 'Ada Lovelace', speakerSlug: 'ada-lovelace' });
+  }
 });

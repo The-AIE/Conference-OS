@@ -26,11 +26,9 @@ import {
   soleLinkedAccount,
   speakerSnapshot,
   publicSpeakerNameKey,
-  SPEAKER_KEY_UPPER,
-  SPEAKER_KEY_LOWER,
-  SPEAKER_WHITESPACE,
   type SpeakerDisplay,
 } from '@/lib/speaker-display';
+import { speakerSqlRules, speakerNameKeySql, usableSpeakerNameSql, publicSpeakerEligibilitySql } from '@/lib/public-speaker-sql';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 
 const publicSpeakerSessionSelect = {
@@ -229,6 +227,11 @@ async function resolvePersonDisplay(
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
 }
 
+/** Match PostgreSQL COLLATE "C" even for non-ASCII IDs, independent of database default collation. */
+function compareSpeakerSessions(a: { startTime: Date; id: string }, b: { startTime: Date; id: string }) {
+  return a.startTime.getTime() - b.startTime.getTime() || Buffer.compare(Buffer.from(a.id), Buffer.from(b.id));
+}
+
 /** Match a flat entry's identity against named rows or the flat fallback; hydrate at most 100 peers per read. */
 async function findFlatSpeakerPeers(eventId: string, name: string | null) {
   const batchSize = 100;
@@ -237,17 +240,13 @@ async function findFlatSpeakerPeers(eventId: string, name: string | null) {
   let cursor: string | undefined;
   for (;;) {
     const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-SELECT s.id FROM "Session" s JOIN "Event" e ON e.id = s."eventId"
-WHERE s."eventId" = ${eventId} AND s."isPublished" = true
- AND e.status IN ('PUBLISHED', 'COMPLETED') AND (e.visibility IS NULL OR e.visibility = 'PUBLIC')
- AND (e."scheduleStatus" IS NULL OR e."scheduleStatus" = 'PUBLISHED')
- AND s."sessionType" NOT IN ('BREAK', 'LUNCH', 'NETWORKING')
- AND s."startTime" >= e."startDate" AND s."endTime" <= e."endDate" AND s."endTime" > s."startTime"
- AND EXISTS (SELECT 1 FROM (
-   SELECT p.name FROM "SessionSpeaker" p WHERE p."sessionId" = s.id AND p.name COLLATE "C" ~ '[A-Za-z0-9]'
-   UNION ALL SELECT s."speakerName" WHERE NOT EXISTS (SELECT 1 FROM "SessionSpeaker" p WHERE p."sessionId" = s.id AND p.name COLLATE "C" ~ '[A-Za-z0-9]')
- ) person WHERE translate(regexp_replace(btrim(coalesce(person.name, ''), ${SPEAKER_WHITESPACE}),
-   ${`[${SPEAKER_WHITESPACE}]+`}, ' ', 'g'), ${SPEAKER_KEY_UPPER}, ${SPEAKER_KEY_LOWER}) COLLATE "C" = ${nameKey})
+WITH rules AS (${speakerSqlRules()})
+SELECT s.id FROM "Session" s JOIN "Event" e ON e.id = s."eventId" CROSS JOIN rules
+WHERE ${publicSpeakerEligibilitySql(eventId)}
+ AND EXISTS (SELECT 1 FROM (SELECT 1) seed
+   LEFT JOIN "SessionSpeaker" p ON p."sessionId" = s.id AND ${usableSpeakerNameSql(Prisma.sql`p.name`)}
+   WHERE ${usableSpeakerNameSql(Prisma.sql`coalesce(p.name, s."speakerName")`)}
+   AND ${speakerNameKeySql(Prisma.sql`coalesce(p.name, s."speakerName")`)} = ${nameKey})
  ${cursor === undefined ? Prisma.empty : Prisma.sql`AND s.id COLLATE "C" > ${cursor}`}
 ORDER BY s.id COLLATE "C" LIMIT ${batchSize}`);
     if (!ids.length) break;
@@ -264,8 +263,7 @@ ORDER BY s.id COLLATE "C" LIMIT ${batchSize}`);
     if (ids.length < batchSize) break;
     cursor = ids[ids.length - 1]!.id;
   }
-  return sessions.sort((a, b) => a.startTime.getTime() - b.startTime.getTime() ||
-    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return sessions.sort(compareSpeakerSessions);
 }
 
 /**
@@ -288,10 +286,11 @@ async function findPublicEventSpeakerUncached(
   if (bySession) {
     if (!sessionHasSpeakerRows(bySession)) {
       const published = await findFlatSpeakerPeers(bySession.eventId, bySession.speakerName);
+      const name = personOnSession(published[0] ?? bySession, publicSpeakerNameKey(bySession.speakerName))!.name;
       return published.length > 0
         ? {
-            speakerName: bySession.speakerName!,
-            speakerSlug: slugify(bySession.speakerName!),
+            speakerName: name,
+            speakerSlug: slugify(name),
             sessions: published,
             event: bySession.event,
             display: await resolvePublicSpeakerDisplay(published, bySession),
@@ -317,11 +316,11 @@ async function findPublicEventSpeakerUncached(
         publicSpeakerEvent(session.event) &&
         sessionInEventWindow(session, bySession.event) &&
         personOnSession(session, strictKey),
-    );
+    ).sort(compareSpeakerSessions);
     if (published.length === 0) return null;
     return {
-      speakerName: anchor.name,
-      speakerSlug: slugify(anchor.name),
+      speakerName: personOnSession(published[0]!, strictKey)!.name,
+      speakerSlug: slugify(personOnSession(published[0]!, strictKey)!.name),
       sessions: published,
       event: bySession.event,
       display: await resolvePersonDisplay(published, strictKey, bySession.id),
@@ -360,7 +359,7 @@ async function findPublicEventSpeakerUncached(
     (session) =>
       publicSpeakerEvent(session.event) &&
       sessionInEventWindow(session, event),
-  );
+  ).sort(compareSpeakerSessions);
   const slugHit = visible.find((session) =>
     peopleOnSession(session).some((person) => slugify(person.name) === speakerKey),
   );
@@ -375,7 +374,7 @@ async function findPublicEventSpeakerUncached(
 
   if (matched.every((session) => !sessionHasSpeakerRows(session))) {
     return {
-      speakerName: matched[0]!.speakerName!,
+      speakerName: personOnSession(matched[0]!, strictKey)!.name,
       speakerSlug: speakerKey,
       sessions: matched,
       event,
