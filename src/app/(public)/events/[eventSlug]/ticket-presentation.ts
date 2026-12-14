@@ -61,7 +61,7 @@ export async function loadEventTicketPresentation(
             registrationClosed,
           })
         : null;
-    return !event.ticketSaleOpen && capacityAvailability?.state === "open"
+    return !event.ticketSaleOpen && capacityAvailability?.message === "Registration open"
       ? null
       : capacityAvailability;
   })();

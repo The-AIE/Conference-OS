@@ -104,19 +104,16 @@ describe('loadEventTicketPresentation', () => {
     expect(mocks.count).toHaveBeenCalledTimes(1);
   });
 
-  it('does not claim registration is open while native ticket sales are paused', async () => {
+  it.each([-1, 0])('does not claim registration is open while native ticket sales are paused', async (totalCapacity) => {
     mocks.count.mockResolvedValue(0);
 
     const presentation = await loadEventTicketPresentation({
-      ...event({ ticketSaleOpen: false }), totalCapacity: 100, _count: { registrations: 0 },
+      ...event({ ticketSaleOpen: false }), totalCapacity, _count: { registrations: 0 },
     }, 'example-conf', new Date(EVENT_END.getTime() - 1));
 
     expect(presentation.ticketCta.kind).toBe('hidden');
     expect(presentation.registrationClosed).toBe(false);
-    expect(await presentation.loadCapacityAvailability()).not.toMatchObject({
-      state: 'open',
-      message: 'Registration open',
-    });
+    expect(await presentation.loadCapacityAvailability()).toBeNull();
   });
 });
 
