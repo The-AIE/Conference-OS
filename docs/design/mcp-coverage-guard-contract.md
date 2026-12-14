@@ -109,12 +109,13 @@ same base identifier. A third local `const` is initialized by
 `withBotId(sentryIdentifier)`, and the default export is exactly that third
 identifier.
 
-Authority tracing is limited to syntax capable of supplying, overriding, or
-mutating `pageExtensions`. In the base object, the one direct authority property
-may be followed by ordinary named properties such as the repository's `env`,
-`images`, `redirects`, and `headers`. Calls, conditionals, and spreads nested
-inside those unrelated property values are ignored consistently because they
-cannot write the base object's `pageExtensions` property. A direct
+Authority tracing covers syntax capable of supplying, overriding, or mutating
+`pageExtensions` and every use of the two protected bindings: the base config
+identifier and `PAGE_EXTENSIONS`. In the base object, the one direct authority
+property may be followed by ordinary named properties, including the
+repository's `env`, `images`, `redirects`, and `headers`. Nested calls,
+conditionals, and spreads remain accepted when they reference neither protected
+binding. A direct
 `pageExtensions` method/getter/setter, computed property whose name is not
 statically disjoint, or base-object spread whose source is not a directly
 inspectable object literal proven to contain no `pageExtensions` authority is
@@ -123,16 +124,88 @@ spread with `pageExtensions`, any later assignment or mutating alias write to
 that property, `Object.assign` into the base or a wrapper result, clone or
 reconstruction of a traced chain value, and a spread of a wrapper result fail.
 
+After binding resolution, any call argument, method-call receiver, or alias
+initializer/reference that is or contains the base config identifier or
+`PAGE_EXTENSIONS` fails `unreadable Next config authority`, except the one exact
+`withSentryConfig(baseIdentifier, optionsObject)` call and the one exact
+`withBotId(sentryIdentifier)` call required above. The required direct
+`pageExtensions: PAGE_EXTENSIONS` property and the false conditional branch's
+direct base identifier are not aliases or calls and remain the only other
+accepted protected-binding references. Therefore both top-level
+`poison(nextConfig)` and the same call nested inside `headers()` fail before the
+export chain can be accepted. Calls such as `buildSecurityHeaders()` and
+`applyPrismaClientAlias(config, isServer)` pass because their arguments and
+receivers do not resolve to either protected binding.
+
 Only the three values on the export dataflow are traced as composition. On that
 dataflow, any other callee, reversed or repeated wrapper, skipped prior
 identifier, Promise input, `await`, alternate export, or unresolved flow fails
-`unreadable Next config authority`. Unrelated declarations and calls are not
-part of that flow. In particular, a local helper such as
-`drop(baseIdentifier)` is not a wrapper authority. The guard proves only the
+`unreadable Next config authority`. Unrelated declarations and calls remain
+outside that flow only when they do not reference either protected binding. In
+particular, a local helper such as `drop(baseIdentifier)` is both forbidden
+protected-binding use and not wrapper authority. The guard proves only the
 exact AST chain and bound import identities without calling either wrapper; it
 makes no general claim that arbitrary calls or either wrapper preserve object,
 function, or Promise inputs. Comments, plugin output, and environment-sensitive
 settings are not extension authorities and are never executed.
+
+The focused static-config fixtures pin these distinctions. Both negative
+fixtures retain the otherwise valid exact Sentry-then-BotID chain. This
+top-level protected-binding call fails:
+
+```ts
+poison(nextConfig);
+const sentryWrappedConfig = sentryDsn
+  ? withSentryConfig(nextConfig, options)
+  : nextConfig;
+const exportedConfig = withBotId(sentryWrappedConfig);
+export default exportedConfig;
+```
+
+This nested protected-binding call also fails:
+
+```ts
+const nextConfig: NextConfig = {
+  pageExtensions: PAGE_EXTENSIONS,
+  async headers() {
+    poison(nextConfig);
+    return [];
+  },
+};
+const sentryWrappedConfig = sentryDsn
+  ? withSentryConfig(nextConfig, options)
+  : nextConfig;
+const exportedConfig = withBotId(sentryWrappedConfig);
+export default exportedConfig;
+```
+
+The positive real-shaped fixture includes the repository's safe nested call
+forms, conditional and array spreads, and all four later named properties; none
+passes either protected binding to a call:
+
+```ts
+const nextConfig: NextConfig = {
+  pageExtensions: PAGE_EXTENSIONS,
+  webpack: (config, { isServer }) => {
+    applyPrismaClientAlias(config, isServer);
+    return config;
+  },
+  env: { ...(sentryDsn ? { NEXT_PUBLIC_SENTRY_DSN: sentryDsn } : {}) },
+  images: { remotePatterns: [...defaults, ...(assetHost ? [assetHost] : [])] },
+  async redirects() {
+    return [...legacyRedirects];
+  },
+  async headers() {
+    const security = buildSecurityHeaders();
+    return [{ source: "/:path*", headers: [...security, ...stagingRobots] }];
+  },
+};
+const sentryWrappedConfig = sentryDsn
+  ? withSentryConfig(nextConfig, options)
+  : nextConfig;
+const exportedConfig = withBotId(sentryWrappedConfig);
+export default exportedConfig;
+```
 
 The first implementation supports exactly Next `16.5.0`. The root-package
 dependency version in `package.json`, `package-lock.json`'s
@@ -492,11 +565,13 @@ must occur exactly once in the complete path. A repeat, including one embedded
 in overlapping later marker text, fails closed. Later marker-looking text may
 remain literal only when it does not contain the selected marker substring and
 the result is otherwise modeled.
-3. A raw route-group candidate starts with `(` and ends with `)`. It is a
-removable route group only when it does not start with any interception-marker
-prefix. A raw segment that is both a route-group candidate and starts with a
-marker, including bare `(.)`, `(..)`, `(..)(..)`, or `(...)`, fails
-`invalid-interception`; it is never silently stripped as a group. For an
+3. A raw segment fails `invalid-interception` as a bare marker only when its
+entire text is exactly `(.)`, `(..)`, `(..)(..)`, or `(...)`; it is never
+silently stripped as a route group. A longer segment beginning with the
+selected marker, including `(...)(admin)`, is the interception segment, not a
+route-group candidate: split on the marker as required by step 2 and
+app-path-normalize the entire resolved target. Any other raw route-group
+candidate starts with `(` and ends with `)` and is removable. For an
 interception path, preserve raw split boundaries, remove route groups and named
 parallel slots from the intercepting base before counting climbs, resolve the
 target, and then normalize the entire resolved target as Next's app-path
@@ -512,7 +587,12 @@ including group and slot lineage on both sides, before the organizer filter.
    and slots consume no climb. Resolve and app-path-normalize the full target
    before filtering for `/organizer`. Thus
    `@modal/(...)(admin)/organizer/x/page.tsx` inventories `/organizer/x`, key
-   `x`, because `(admin)` is a group on the resolved target. Over-climb, absent
+   `x`, because `(admin)` is a group on the resolved target. The discriminating
+   `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` also inventories
+   key `x`, never `organizer/x`; normalizing only the physical path would produce
+   the forbidden latter key. Conversely,
+   `(admin)/organizer/feed/(.)/photo/page.tsx` contains an entire bare-marker
+   segment and fails rather than silently becoming `feed/photo`. Over-climb, absent
    target, repeated/overlapping marker, ambiguous boundary, or another unmodeled
    construct produces an invalid-interception diagnostic.
 5. A canonical page and valid intercepting or named-slot companion may share a
@@ -550,7 +630,7 @@ is a diagnostic, never a skipped subtree. Bounds are constants, not flags.
 
 | Condition | Required result |
 |---|---|
-| Package/lock/evidence versions or resolved-package integrity are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous | Fail with the stable authority or compatibility diagnostic, without executing config or using defaults |
+| Package/lock/evidence versions or resolved-package integrity are absent, ranged, mismatched, or unsupported; config/authority/evidence is unreadable; wrapper flow or literal binding is ambiguous; a call, method call, or alias exposes the base config or `PAGE_EXTENSIONS` outside the exact allowed chain | Fail with the stable authority or compatibility diagnostic, without executing config or using defaults |
 | Descriptor, selected ACL, or exact consumer authority is missing, unreadable, unsupported, nonliteral, or not statically shared/enforced by list and call consumers | Fail without importing a consumer, handler, ACL, database, or environment-reading module |
 | Manifest, bindings, or issue evidence cannot be read or parsed under its closed schema | Fail with its authority-specific diagnostic, never partial coverage |
 | Traversal is empty, incomplete, unreadable, cyclic, over budget, or encounters unsupported entry | Fail; never accept a vacuous or partial inventory |
@@ -588,8 +668,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | Compile the accepted declaration and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and installed `withBotId` input type | `PAGE_EXTENSIONS: string[]` and the unannotated literal form assign directly to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId`; the test fails if the required form does not typecheck |
 | Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; no inferred or asserted readonly tuple is accepted authority |
 | Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
-| Real-shaped base config places `pageExtensions: PAGE_EXTENSIONS` before later `env`, `images`, `redirects`, and `headers` properties whose values contain the repository's nested conditional/array spreads | Static config binding passes; proven unrelated properties and their nested expressions are ignored regardless of position |
-| Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a later proven-unrelated named property does not |
+| Exact top-level `poison(nextConfig)` precedes the valid wrapper chain; separately, exact `headers() { poison(nextConfig); return []; }` is nested in the base object | Each fails `unreadable Next config authority`; nesting outside the export dataflow cannot hide a protected-binding call |
+| Positive real-shaped base config places `pageExtensions: PAGE_EXTENSIONS` before `webpack` calling `applyPrismaClientAlias(config, isServer)` and later `env`, `images`, `redirects`, and `headers` properties, with `headers` calling `buildSecurityHeaders()` and values containing nested conditional/array spreads | Static config binding passes because no unrelated expression references the base config identifier or `PAGE_EXTENSIONS`; position and safe nesting do not fail |
+| Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, a call argument/method receiver/alias references either protected binding outside the exact allowed chain, or a direct/computed/spread/assignment/`Object.assign` flow can supply, override, or mutate `pageExtensions` | Static config binding fails, while a named property and its nested expressions proven not to reference either protected binding pass |
 | Run the static authority checks against readonly `as const`, empty, nonliteral, duplicate, leading-dot, aliased, computed, dynamically mutated, untrusted-spread, and wrong-import fixtures; separately compile the readonly direct-assignment fixture | Every fixture is rejected by the static checks; TypeScript also rejects the readonly direct assignment, so it is not an accepted workaround |
 | Root-package dependency, root-lock dependency, resolved-lock package, and framework-evidence versions all match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails the version diagnostic naming those four sources unambiguously |
 | Resolved `packages["node_modules/next"].integrity` and evidence `packageIntegrity` match; then only evidence integrity changes to a different artifact with the same `16.5.0` version | First passes; second fails `unsupported Next package integrity` independently of version equality |
@@ -602,6 +683,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(ops)/organizer/payouts/page.tsx` outside physical admin subtree | Root traversal yields exact key `payouts`; omission fails |
 | `@modal/(...)organizer/x/page.tsx` outside physical organizer subtree | Root interception yields exact key `x` with slot/interceptor provenance |
 | `@modal/(...)(admin)/organizer/x/page.tsx` | Entire resolved target is app-path-normalized; `(admin)` is removed and exact organizer key `x` is inventoried, while an ambiguous target boundary fails closed |
+| `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Discriminating target-side normalization inventories exact key `x`, never the physical-path artifact `organizer/x` |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | Canonical page plus distinct named-slot companions; then two sources in one slot and implicit/explicit children | First shares one key; latter cases collide and fail |
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; later text is literal because it lacks selected `(...)` substring |
@@ -650,7 +732,11 @@ reviewed bindings, issue evidence, guard plus thin command, focused tests,
 package gate, and short contributor rule. Sequence it as red tests, pure seams,
 composition, then checked-in reviewed inventory. Keep one canonical
 normalization/comparison implementation; do not add a generator or second
-policy parser.
+policy parser. The red composition unit includes both exact `poison(nextConfig)`
+locations and the positive real-shaped config before implementing the
+protected-binding scan. The route-normalization unit includes the retained root
+fixture, the discriminating in-organizer `(...)(admin)` fixture, and the bare
+`(.)` negative before implementing the exact-bare-marker rule.
 
 The implementation review compares actual artifacts with current route source,
 registered/exposed tools, repository ACL authority, and live issues. It rejects
