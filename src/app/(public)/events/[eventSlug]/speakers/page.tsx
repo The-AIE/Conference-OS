@@ -82,7 +82,7 @@ type GroupedSpeaker = {
   linkedAccounts: Array<string | null>;
 };
 
-/** Prefer each available field from the linked speaker profile over its stored snapshot. */
+/** Use the linked speaker profile only for missing owned snapshot fields. */
 function withLinkedProfile(
   speaker: GroupedSpeaker,
   profiles: LinkedSpeakerProfiles,

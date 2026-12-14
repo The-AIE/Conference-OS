@@ -37,16 +37,23 @@ WITH rules AS (SELECT ${SPEAKER_WHITESPACE}::text w, ${`[${SPEAKER_WHITESPACE}]+
  AND coalesce(p.name, s."speakerName") COLLATE "C" ~ '[A-Za-z0-9]'
 ), owned AS (
  SELECT *, person_key = flat_key OR flat_key = '' OR (flat_key ~ '[&,]' AND NOT bool_or(person_key = flat_key) OVER (PARTITION BY id)) inherits FROM source
+), resolved AS (
+ SELECT *, row_number() OVER (PARTITION BY id, person_key ORDER BY "displayOrder", pid COLLATE "C") appearance,
+ coalesce(photo, CASE WHEN inherits THEN flat_photo END) resolved_photo,
+ coalesce(title, CASE WHEN inherits THEN flat_title END,
+   CASE WHEN person_key = cfp_key THEN cfp_title END) resolved_title,
+ coalesce(company, CASE WHEN inherits THEN flat_company END,
+   CASE WHEN person_key = cfp_key THEN cfp_company END) resolved_company FROM owned
 ), people AS (
  SELECT DISTINCT ON (person_key) name,
- coalesce(photo, CASE WHEN inherits THEN flat_photo END) photo,
- coalesce(title, CASE WHEN inherits THEN flat_title END,
-   CASE WHEN person_key = cfp_key THEN cfp_title END) title,
- coalesce(company, CASE WHEN inherits THEN flat_company END,
-   CASE WHEN person_key = cfp_key THEN cfp_company END) company,
+ (array_agg(resolved_photo) FILTER (WHERE resolved_photo IS NOT NULL) OVER names)[1] photo,
+ (array_agg(resolved_title) FILTER (WHERE resolved_title IS NOT NULL) OVER names)[1] title,
+ (array_agg(resolved_company) FILTER (WHERE resolved_company IS NOT NULL) OVER names)[1] company,
  CASE WHEN min(account) OVER names = max(account) OVER names THEN min(account) OVER names END COLLATE "C" account,
  "startTime", id, "displayOrder", pid
- FROM owned WINDOW names AS (PARTITION BY person_key)
+ FROM resolved WHERE appearance = 1
+ WINDOW names AS (PARTITION BY person_key ORDER BY "startTime", id COLLATE "C", "displayOrder", pid COLLATE "C"
+ ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
  ORDER BY person_key, "startTime", id COLLATE "C", "displayOrder", pid COLLATE "C"
 ), chosen AS (
  SELECT * FROM people ORDER BY "startTime", id COLLATE "C", "displayOrder", pid COLLATE "C" LIMIT ${8}

@@ -107,6 +107,17 @@ export function resolvePublicSpeakerDisplay(snapshot: SpeakerDisplay, profile: L
   ])) as SpeakerDisplay;
 }
 
+/** Earliest nonblank owned snapshot field across the person's ordered appearances. */
+export function firstPublicSpeakerSnapshot(snapshots: readonly SpeakerDisplay[]): SpeakerDisplay {
+  const result = speakerSnapshot({});
+  for (const snapshot of snapshots) {
+    for (const field of Object.keys(result) as Array<keyof SpeakerDisplay>) {
+      result[field] ??= text(snapshot[field]);
+    }
+  }
+  return result;
+}
+
 /** The profile behind a linked speaker, or null when unlinked or absent. */
 export function linkedSpeakerProfile(
   profiles: LinkedSpeakerProfiles | undefined,

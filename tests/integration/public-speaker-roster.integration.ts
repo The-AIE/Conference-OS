@@ -161,6 +161,40 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     expect((await preview(input))[0]).toMatchObject({ title: null, company: null });
   });
 
+  it("keeps repeated-appearance fields consistent", async () => {
+    const { db, event, input } = await fixture();
+    await db.session.createMany({ data: [
+      session(event.id, "Ada Lovelace", { id: "first" }),
+      session(event.id, "Ada Lovelace", { id: "later", speakerTitle: "Later snapshot title", speakerCompany: "Later company" }),
+    ] });
+    const people = await preview(input);
+    expect(people).toEqual([{ name: "Ada Lovelace", title: "Later snapshot title", company: "Later company", photo: null }]);
+    expect(reads).toEqual([{ operation: "$queryRaw", rows: 1 }]);
+    expect((await findPublicEventSpeaker(event.slug, "ada-lovelace"))?.display).toMatchObject({ jobTitle: people[0].title, company: people[0].company });
+    const html = renderToStaticMarkup(await SpeakersPage({ params: Promise.resolve({ eventSlug: event.slug }) }));
+    expect(html).toContain("Later snapshot title");
+    expect(html).toContain("Later company");
+    expect((await findPublicEventSpeaker(event.slug, "later"))?.display.jobTitle).toBe("Later snapshot title");
+  });
+
+  it("preserves distinct non-ASCII pairs and ignores duplicate panel links after the first owned row", async () => {
+    const { db, event, input } = await fixture();
+    await db.userProfile.create({ data: { clerkUserId: "panel-owner", jobTitle: "Owned fallback" } });
+    await db.session.create({ data: { ...session(event.id, null), speakers: { create: [
+      { name: "Łukasz", displayOrder: 0, clerkUserId: "panel-owner" },
+      { name: "Łukasz", displayOrder: 1, clerkUserId: "duplicate-link" },
+      { name: "Renéè", displayOrder: 2 },
+    ] } } });
+    expect(publicSpeakerNameKey("Łukasz")).not.toBe(publicSpeakerNameKey("Renéè"));
+    const people = await preview(input);
+    expect(people).toEqual([
+      { name: "Łukasz", title: "Owned fallback", company: null, photo: null },
+      { name: "Renéè", title: null, company: null, photo: null },
+    ]);
+    expect(reads).toEqual([{ operation: "$queryRaw", rows: 2 }]);
+    expect((await findPublicEventSpeaker(event.slug, "ukasz"))?.display.jobTitle).toBe("Owned fallback");
+  });
+
   it("matches every shared case pair and whitespace character through the production database bound", async () => {
     const { db, event, input } = await fixture();
     for (let offset = 0; offset < SPEAKER_KEY_UPPER.length; offset += 4) {

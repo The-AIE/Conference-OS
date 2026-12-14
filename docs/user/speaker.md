@@ -90,7 +90,8 @@ An event landing page previews up to eight distinct speakers from that event's
 published, non-break sessions within its scheduled dates. Sessions must have a
 positive duration. Empty names and names that cannot supply an ASCII letter or
 digit for a profile URL are omitted. The preview selects the earliest eligible
-appearance, with session and speaker-row IDs breaking ties. Explore uses the
+appearance, with session and speaker-row IDs breaking ties. Missing snapshot
+fields use the earliest populated field across eligible appearances. Explore uses the
 same preview to decide whether to offer the speakers destination.
 
 Public event cards and profiles prefer the owned session snapshot, then an owned

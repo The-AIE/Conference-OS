@@ -19,6 +19,7 @@ import {
 } from '@/lib/public-speaker-people';
 import {
   linkedSpeakerProfile,
+  firstPublicSpeakerSnapshot,
   resolvePublicSpeakerDisplay as resolveSpeakerDisplay,
   soleLinkedAccount,
   speakerSnapshot,
@@ -113,16 +114,15 @@ async function resolvePublicSpeakerDisplay(
   const linkedId = ownSession
     ? ownSession.speakerClerkUserId
     : soleLinkedAccount(sessions.map((session) => session.speakerClerkUserId));
-  const primary = ownSession && linkedId ? ownSession : sessions[0]!;
-  const person = peopleOnSession(primary)[0];
-  const snapshot = speakerSnapshot({
-    photo: person?.photo ?? null,
-    company: person?.company ?? null,
-    jobTitle: person?.jobTitle ?? null,
-    bio: primary.speakerBio,
-    linkedinUrl: primary.speakerLinkedin,
-    xHandle: primary.speakerXHandle,
-  });
+  const primary = ownSession ?? sessions[0]!;
+  const snapshot = firstPublicSpeakerSnapshot((ownSession ? [primary] : sessions).map((session) => {
+    const person = peopleOnSession(session)[0];
+    return speakerSnapshot({
+      photo: person?.photo ?? null, company: person?.company ?? null,
+      jobTitle: person?.jobTitle ?? null, bio: person?.bio ?? null,
+      linkedinUrl: person?.linkedinUrl ?? null, xHandle: person?.xHandle ?? null,
+    });
+  }));
   if (!linkedId) return snapshot;
   const profiles = await loadLinkedSpeakerProfiles([linkedId]);
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
@@ -187,17 +187,13 @@ async function resolvePersonDisplay(
     : soleLinkedAccount(appearances.map((person) => person.clerkUserId));
   // For a session lookup, use the requested session as the snapshot source when it remains among the
   // visible peers; otherwise fall back to the earliest visible appearance. Only the requested
-  // session’s own link may enable a profile override, so a missing or excluded appearance never
+  // session’s own link may enable a profile fallback, so a missing or excluded appearance never
   // borrows another appearance’s account.
   const primary = own ?? appearances[0];
-  const snapshot = speakerSnapshot({
-    photo: primary?.photo ?? null,
-    company: primary?.company ?? null,
-    jobTitle: primary?.jobTitle ?? null,
-    bio: primary?.bio ?? null,
-    linkedinUrl: primary?.linkedinUrl ?? null,
-    xHandle: primary?.xHandle ?? null,
-  });
+  const snapshot = firstPublicSpeakerSnapshot((ownSessionId ? (primary ? [primary] : []) : appearances).map((person) => speakerSnapshot({
+    photo: person.photo, company: person.company, jobTitle: person.jobTitle,
+    bio: person.bio, linkedinUrl: person.linkedinUrl, xHandle: person.xHandle,
+  })));
   if (!linkedId || !primary) return snapshot;
   const profiles = await loadLinkedSpeakerProfiles([linkedId]);
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
