@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as ContactSpine from '@/lib/crm/contact-spine';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(async () => 'user-1'),
@@ -175,7 +176,7 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
 
   it('refuses to call through when no snapshot fingerprint is supplied (#1598 review round 3)', async () => {
     // Exercise the real service boundary; mocking it successful would bypass token validation.
-    const service = await vi.importActual<typeof import('@/lib/crm/contact-spine')>('@/lib/crm/contact-spine');
+    const service = await vi.importActual<typeof ContactSpine>('@/lib/crm/contact-spine');
     mocks.acceptCrmContactCollision.mockImplementationOnce(service.acceptCrmContactCollision);
     const result = await acceptCrmContactCollisionAction('example-conf', 'col-1');
     expect(result.success).toBe(false);
