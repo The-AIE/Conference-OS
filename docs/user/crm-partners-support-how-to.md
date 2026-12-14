@@ -91,6 +91,11 @@ even when the collision details have not changed. The v2 fingerprint preserves
 exact scalar values, distinguishes null from empty strings, and preserves list
 order and duplicate list values.
 
+Collision decisions are limited to the site organization shown in the queue.
+A missing collision and a collision belonging to another organization both
+return “Collision not found.” Malformed review tokens must be replaced by
+reloading the queue.
+
 ## Add notes, tasks, and tags
 
 1. Open the correct CRM subject detail.

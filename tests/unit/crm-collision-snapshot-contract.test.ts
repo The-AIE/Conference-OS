@@ -31,60 +31,98 @@ it("keeps snapshot selection and predicates compiler checked without dictionary 
 
 const helpers = new Set([
   "CRM_COLLISION_SNAPSHOT_SELECT", "crmCollisionSnapshotFingerprint", "crmCollisionSnapshotWhere",
-  "checkCrmCollisionSnapshotFreshness", "validateCrmCollisionReviewToken", "CrmCollisionSnapshot",
+  "checkCrmCollisionSnapshotFreshness", "validateCrmCollisionReviewToken", "CrmCollisionSnapshot", "CrmCollisionReviewToken", "SNAPSHOT_VERSION",
 ]);
-function authorityProblems(name: string, source: string): string[] {
-  if (resolve(name) === resolve(path)) return [];
-  const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
-  const problems: string[] = [];
-  const aliases = new Set(helpers);
-  const imports = new Map<string, string>();
-  const canonical = (specifier: string) =>
-    (specifier === "@/lib/crm/collision-snapshot" || specifier === "./collision-snapshot") &&
-    resolve(specifier.startsWith("@/") ? "src/" + specifier.slice(2) : dirname(name) + "/" + specifier) === resolve(path.slice(0, -3));
-  for (const node of file.statements) {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const specifier = node.moduleSpecifier.text;
-      const bindings = node.importClause?.namedBindings;
-      if (bindings && ts.isNamedImports(bindings)) {
-        for (const field of bindings.elements) {
-          imports.set(field.name.text, specifier);
-          if (helpers.has((field.propertyName ?? field.name).text)) {
-            aliases.add(field.name.text);
-            if (!canonical(specifier)) problems.push("alternate import");
+function scanAuthorities(sources: Map<string, string>) {
+  const options: ts.CompilerOptions = {
+    noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    baseUrl: ".", paths: { "@/*": ["src/*"] },
+  };
+  const files = new Map([...sources].map(([name, source]) => [resolve(name), source]));
+  const directories = new Set<string>();
+  for (const name of files.keys()) {
+    for (let directory = dirname(name); !directories.has(directory); directory = dirname(directory)) directories.add(directory);
+  }
+  const host = ts.createCompilerHost(options);
+  host.fileExists = name => files.has(resolve(name));
+  host.directoryExists = name => directories.has(resolve(name));
+  host.readFile = name => files.get(resolve(name));
+  const program = ts.createProgram([...files.keys()], options, host);
+  const checker = program.getTypeChecker();
+  const result = new Map<string, string[]>();
+  const canonical = (symbol: ts.Symbol | undefined) => symbol?.declarations?.some(
+    declaration => resolve(declaration.getSourceFile().fileName) === resolve(path),
+  ) ?? false;
+  function helper(symbol: ts.Symbol | undefined, seen = new Set<ts.Symbol>()): boolean {
+    if (!symbol || seen.has(symbol)) return false;
+    seen.add(symbol);
+    if (helpers.has(symbol.name)) return true;
+    for (const declaration of symbol.declarations ?? []) {
+      if (ts.isImportSpecifier(declaration) || ts.isExportSpecifier(declaration)) {
+        const imported = (declaration.propertyName ?? declaration.name).text;
+        if (helpers.has(declaration.name.text) || helpers.has(imported)) return true;
+        const parent = declaration.parent.parent;
+        const moduleSpecifier = ts.isExportDeclaration(parent) ? parent.moduleSpecifier :
+          ts.isImportClause(parent) && ts.isImportDeclaration(parent.parent) ? parent.parent.moduleSpecifier : undefined;
+        if (moduleSpecifier) {
+          const moduleSymbol = checker.getSymbolAtLocation(moduleSpecifier);
+          if (moduleSymbol && helper(checker.getExportsOfModule(moduleSymbol).find(exported => exported.name === imported), seen)) return true;
+        } else if (ts.isExportSpecifier(declaration) && helper(checker.getExportSpecifierLocalTargetSymbol(declaration), seen)) return true;
+      }
+    }
+    if (symbol.flags & ts.SymbolFlags.Alias) return helper(checker.getAliasedSymbol(symbol), seen);
+    return symbol.declarations?.some(declaration =>
+      ts.isVariableDeclaration(declaration) && !!declaration.initializer &&
+      helper(checker.getSymbolAtLocation(declaration.initializer), seen),
+    ) ?? false;
+  }
+  for (const file of program.getSourceFiles()) {
+    const problems: string[] = [];
+    result.set(resolve(file.fileName), problems);
+    if (resolve(file.fileName) === resolve(path)) continue;
+    const moduleSymbol = checker.getSymbolAtLocation(file);
+    // Resolve exported bindings, including star exports and aliases, through the checker.
+    if (moduleSymbol && checker.getExportsOfModule(moduleSymbol).some(symbol => helper(symbol))) problems.push("helper export");
+    function visit(node: ts.Node) {
+      if (ts.isImportDeclaration(node)) {
+        const moduleSymbol = checker.getSymbolAtLocation(node.moduleSpecifier);
+        const bindings = node.importClause?.namedBindings;
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (const field of bindings.elements) {
+            if ((helpers.has(field.name.text) || helpers.has((field.propertyName ?? field.name).text) ||
+                helper(checker.getSymbolAtLocation(field.name))) && !canonical(moduleSymbol)) problems.push("alternate import");
           }
-        }
-      } else if (bindings && ts.isNamespaceImport(bindings)) {
-        imports.set(bindings.name.text, specifier);
-        if (specifier.includes("collision-snapshot")) problems.push("non-explicit import");
+        } else if (bindings && ts.isNamespaceImport(bindings) && canonical(moduleSymbol)) problems.push("non-explicit import");
       }
-      if (specifier.includes("collision-snapshot") && !canonical(specifier)) problems.push("alternate module");
+      if (ts.isExportDeclaration(node)) {
+        // Unresolved imports still fail closed by their public or imported identity.
+        if (node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.some(
+          field => helpers.has(field.name.text) || helpers.has((field.propertyName ?? field.name).text),
+        )) problems.push("helper re-export");
+        if (node.moduleSpecifier && canonical(checker.getSymbolAtLocation(node.moduleSpecifier))) problems.push("re-export");
+      }
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const moduleSymbol = node.arguments[0] && checker.getSymbolAtLocation(node.arguments[0]);
+        if (moduleSymbol && (canonical(moduleSymbol) || checker.getExportsOfModule(moduleSymbol).some(symbol => helper(symbol)))) problems.push("dynamic helper import");
+      }
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+        const type = ts.isElementAccessExpression(node) ? checker.getTypeAtLocation(key) : undefined;
+        const name = ts.isPropertyAccessExpression(node) ? node.name.text : type?.isStringLiteral() ? type.value : undefined;
+        if ((name && helpers.has(name)) || helper(checker.getSymbolAtLocation(node))) problems.push("non-explicit helper access");
+      }
+      ts.forEachChild(node, visit);
     }
+    visit(file);
   }
-  function visit(node: ts.Node) {
-    if (ts.isExportDeclaration(node)) {
-      if (node.moduleSpecifier?.getText(file).includes("collision-snapshot")) problems.push("re-export");
-      if (node.exportClause && ts.isNamedExports(node.exportClause)) {
-        for (const field of node.exportClause.elements) {
-          if (aliases.has((field.propertyName ?? field.name).text)) problems.push("helper re-export");
-        }
-      }
-    }
-    if (ts.isPropertyAccessExpression(node) && helpers.has(node.name.text)) {
-      if (!canonical(imports.get(node.expression.getText(file)) ?? "")) problems.push("alternate namespace import");
-    }
-    if (ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
-      if (ts.isFunctionDeclaration(node) && node.name && helpers.has(node.name.text)) problems.push("duplicate authority");
-      if (ts.isVariableStatement(node)) {
-        for (const declaration of node.declarationList.declarations) {
-          if (aliases.has(declaration.name.getText(file)) || (declaration.initializer && aliases.has(declaration.initializer.getText(file)))) problems.push("exported helper alias");
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(file);
-  return problems;
+  return result;
+}
+function authorityProblems(name: string, source: string, fixtures: Record<string, string> = {}) {
+  const sources = new Map(Object.entries(fixtures));
+  sources.set(path, [...helpers].map(name => `export const ${name} = () => undefined;`).join("\n"));
+  sources.set(name, source);
+  return scanAuthorities(sources).get(resolve(name)) ?? [];
 }
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -93,10 +131,9 @@ function sourceFiles(directory: string): string[] {
   });
 }
 it("keeps collision-snapshot the only export and import authority for snapshot helpers", () => {
-  for (const name of sourceFiles("src")) {
-    expect(authorityProblems(name, readFileSync(name, "utf8")), name).toEqual([]);
-  }
-});
+  const sources = new Map(sourceFiles("src").map(name => [name, readFileSync(name, "utf8")]));
+  for (const [name, problems] of scanAuthorities(sources)) expect(problems, name).toEqual([]);
+}, 120_000);
 it("rejects re-exports and alternate imports from nested CRM and app modules", () => {
   for (const name of ["src/lib/crm/nested/barrel.ts", "src/app/review/page.tsx"]) {
     for (const source of [
@@ -143,20 +180,72 @@ it("rejects additions and omissions in every field consumer at compile time", ()
   function errors(source: string) {
     const host = ts.createCompilerHost(options);
     const read = host.readFile;
-    host.readFile = file => file.endsWith(path) ? source : read(file);
+    host.readFile = file => file.endsWith(path) ? source + `
+const fixture: CrmCollisionSnapshot = {
+  incomingEmail: "", incomingFirstName: null, incomingLastName: null,
+  incomingCompanyName: null, incomingJobTitle: null, incomingPhone: null, incomingEventId: null,
+  incomingTags: [], incomingRoleHints: [], existingFirstName: null, existingLastName: null,
+  source: "", sourceLabel: null,
+};` : read(file);
     const program = ts.createProgram([path], options, host);
+    expect(program.getSyntacticDiagnostics()).toEqual([]);
     return program.getSemanticDiagnostics(program.getSourceFile(path)).map(d => ts.flattenDiagnosticMessageText(d.messageText, " "));
   }
   expect(errors(original)).toEqual([]);
-  for (const [before, after] of [
-    ["incomingEmail: true,", "incomingEmail: true, id: true,"],
-    ["incomingEmail: true,", ""],
-    ["incomingEmail: snapshot.incomingEmail,", "incomingEmail: snapshot.incomingEmail, id: snapshot.incomingEmail,"],
-    ["incomingEmail: snapshot.incomingEmail,", ""],
-    ["incomingEmail: z.string(),", "incomingEmail: z.string(), id: z.string(),"],
-    ["incomingEmail: z.string(),", ""],
+  function selection(source: string, change: string) {
+    return source.replace("= z.record(snapshotSchema.keyof()", "= { ...z.record(snapshotSchema.keyof()")
+      .replace(") satisfies { [Field", `), ${change} } satisfies { [Field`);
+  }
+  for (const mutated of [
+    selection(original, "id: true"), selection(original, "incomingEmail: undefined"),
+    original.replace("return snapshotSchema.parse(snapshot) satisfies", "return { ...snapshotSchema.parse(snapshot), id: 'extra' } satisfies"),
+    original.replace("return snapshotSchema.parse(snapshot) satisfies", "return { ...snapshotSchema.parse(snapshot), incomingEmail: undefined } satisfies"),
+    original.replace("incomingEmail: z.string(),", "incomingEmail: z.string(), id: z.string(),"),
+    original.replace("incomingEmail: z.string(),", ""),
+    original.replace("incomingTags: exactList,", "incomingTags: z.string(),"),
+    original.replace("incomingEmail: z.string(),", "incomingEmail: z.number(),"),
   ]) {
-    expect(original.includes(before)).toBe(true);
-    expect(errors(original.replace(before, after)).length, before + " -> " + after).toBeGreaterThan(0);
+    expect(mutated).not.toBe(original);
+    expect(errors(mutated).length).toBeGreaterThan(0);
   }
 }, 120_000);
+
+it("rejects canonical identities through exported aliases and dynamic computed namespaces", () => {
+  for (const source of [
+    'export { localFingerprint as crmCollisionSnapshotFingerprint } from "./other";',
+    'export { localVersion as SNAPSHOT_VERSION } from "./other";',
+    'import { crmCollisionSnapshotFingerprint as token } from "@/lib/crm/collision-snapshot"; const assigned = token; export { assigned };',
+    'import { crmCollisionSnapshotFingerprint as token } from "@/lib/crm/collision-snapshot"; const assigned = token; export const published = assigned;',
+    'const core = await import("./nested/other"); core["crmCollisionSnapshotFingerprint"](row);',
+    '(await import("./nested/other"))["crmCollisionSnapshotFingerprint"](row);',
+    'import * as core from "./nested/other"; const key = "crmCollisionSnapshotFingerprint"; core[key](row);',
+  ]) expect(authorityProblems("src/lib/crm/nested/barrel.ts", source), source).not.toEqual([]);
+});
+
+it("resolves renamed re-export bindings and dynamic modules without matching source text", () => {
+  const fixtures = {
+    "src/lib/crm/nested/other.ts": 'const localFingerprint = () => "alternate"; export { localFingerprint as crmCollisionSnapshotFingerprint };',
+    "src/lib/crm/nested/bridge.ts": 'export { crmCollisionSnapshotFingerprint as hidden } from "./other";',
+  };
+  for (const source of [
+    'export { hidden as published } from "./bridge";',
+    'import { hidden as local } from "./bridge"; export { local as published };',
+    'export * from "./bridge";',
+    'const moduleSymbol = await import("./bridge");',
+    'import { hidden as local } from "./bridge"; const assigned = local; export { assigned };',
+  ]) expect(authorityProblems("src/lib/crm/nested/barrel.ts", source, fixtures), source).not.toEqual([]);
+  expect(authorityProblems("src/lib/crm/nested/barrel.ts", 'export { ordinary } from "./other";', {
+    "src/lib/crm/nested/other.ts": 'export const ordinary = "collision-snapshot";',
+  })).toEqual([]);
+});
+
+it("declares each snapshot field once for validation selection fingerprint and predicate", () => {
+  const file = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  let declarations = 0;
+  function visit(node: ts.Node) {
+    if (ts.isPropertyAssignment(node) && node.name.getText(file) === "incomingEmail") declarations++;
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  expect(declarations).toBe(1);
+});

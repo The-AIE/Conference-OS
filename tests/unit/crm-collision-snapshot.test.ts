@@ -165,3 +165,19 @@ it("unsupported future review token versions require a reload", () => {
     ok: false, error: "This review token version is unsupported — reload the collision queue and try again.",
   });
 });
+
+it("classifies review token syntax with canonical unpadded versions", () => {
+  const digest = "a".repeat(64);
+  for (const [input, error] of [
+    ["", "Missing snapshot fingerprint — refresh and try again."],
+    ["v2:malformed", "Invalid snapshot fingerprint — refresh and try again."],
+    [digest, "This review token is old — reload the collision queue and try again."],
+    [`v1:${digest}`, "This review token is old — reload the collision queue and try again."],
+    [`v2:${digest}\n`, "Invalid snapshot fingerprint — refresh and try again."],
+    [`v01:${digest}`, "Invalid snapshot fingerprint — refresh and try again."],
+    [`v02:${digest}`, "Invalid snapshot fingerprint — refresh and try again."],
+    [`v0:${digest}`, "Invalid snapshot fingerprint — refresh and try again."],
+    [`v3:${digest}`, "This review token version is unsupported — reload the collision queue and try again."],
+  ]) expect(validateCrmCollisionReviewToken(input)).toEqual({ ok: false, error });
+  expect(validateCrmCollisionReviewToken(`v2:${digest}`)).toEqual({ ok: true, fingerprint: `v2:${digest}` });
+});

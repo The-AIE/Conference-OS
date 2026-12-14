@@ -161,7 +161,7 @@ describe('acceptCrmContactCollisionAction (#1313)', () => {
     const result = await acceptCrmContactCollisionAction('example-conf', 'col-1', fingerprint);
     expect(result.success).toBe(true);
     expect(mocks.acceptCrmContactCollision).toHaveBeenCalledWith({
-      collisionId: 'col-1',
+      collisionId: 'col-1', organizationId: 'org-1',
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: fingerprint,
     });

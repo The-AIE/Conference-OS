@@ -146,6 +146,56 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
   it("reject refuses every unversioned token even for an unchanged row", () => legacyToken(decisions[1]));
   it("skip refuses every unversioned token even for an unchanged row", () => legacyToken(decisions[2]));
 
+  async function organizationBoundary(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const other = await db.organization.create({ data: { name: "Other collision organization" } });
+    await db.crmContactCollision.update({ where: { id: row.id }, data: { organizationId: other.id } });
+    const before = await snapshot();
+    vi.mocked(enrichCrmContactSafe).mockClear();
+    vi.mocked(revalidatePath).mockClear();
+    const queue = await actions.listCrmContactCollisionsAction(event.slug);
+    expect(queue.success && queue.rows.some(candidate => candidate.id === row.id)).toBe(false);
+    for (const id of [row.id, randomUUID()]) {
+      expect(await decision.action(event.slug, id, row.snapshotFingerprint)).toEqual({ success: false, error: "Collision not found" });
+      expect(await snapshot()).toEqual(before);
+    }
+    expect(state.log).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  }
+  it("accept binds the authorized site organization without exposing other collisions", () => organizationBoundary(decisions[0]));
+  it("reject binds the authorized site organization without exposing other collisions", () => organizationBoundary(decisions[1]));
+  it("skip binds the authorized site organization without exposing other collisions", () => organizationBoundary(decisions[2]));
+
+  async function organizationRace(decision: typeof decisions[number]) {
+    const { db, event, collision } = await fixture();
+    const row = await listed(event.slug, collision.id);
+    const other = await db.organization.create({ data: { name: "Concurrent collision organization" } });
+    let before: Awaited<ReturnType<typeof snapshot>> | undefined;
+    state.client = db.$extends({ query: { crmContactCollision: {
+      async findUnique({ args, query }) {
+        const selected = await query(args);
+        await db.crmContactCollision.update({ where: { id: row.id }, data: { organizationId: other.id } });
+        before = await snapshot();
+        return selected;
+      },
+    } } });
+    vi.mocked(enrichCrmContactSafe).mockClear();
+    vi.mocked(revalidatePath).mockClear();
+    expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({
+      success: false, error: "Collision was resolved or changed by someone else just now — refresh and try again.",
+    });
+    expect(before).toBeDefined();
+    expect(await snapshot()).toEqual(before);
+    expect(state.log).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  }
+  it("accept atomically binds the authorized organization", () => organizationRace(decisions[0]));
+  it("reject atomically binds the authorized organization", () => organizationRace(decisions[1]));
+  it("skip atomically binds the authorized organization", () => organizationRace(decisions[2]));
+
   async function singleValidation(decision: typeof decisions[number]) {
     const { db, event, collision } = await fixture();
     const row = await listed(event.slug, collision.id);
@@ -206,7 +256,7 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     } } });
     vi.mocked(enrichCrmContactSafe).mockClear();
     vi.mocked(revalidatePath).mockClear();
-    for (const token of [undefined, null, "", " ", 123, {}, [], "v2:malformed", `v3:${row.snapshotFingerprint.slice(3)}`, row.snapshotFingerprint.slice(3)]) {
+    for (const token of [undefined, null, "", " ", 123, {}, [], "v2:malformed", `v02:${row.snapshotFingerprint.slice(3)}`, `v3:${row.snapshotFingerprint.slice(3)}`, row.snapshotFingerprint.slice(3)]) {
       const error = token == null || token === "" || token === " "
         ? "Missing snapshot fingerprint — refresh and try again."
         : token === row.snapshotFingerprint.slice(3)

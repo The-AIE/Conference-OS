@@ -242,13 +242,14 @@ vi.mock('@/lib/db', () => {
           }: {
             where: {
               id?: string;
+              organizationId?: string;
               organizationId_sourceFingerprint?: {
                 organizationId: string;
                 sourceFingerprint: string;
               };
             };
           }) => {
-            if (where.id) return store.collisions.find((c) => c.id === where.id) ?? null;
+            if (where.id) return store.collisions.find((c) => c.id === where.id && (!where.organizationId || c.organizationId === where.organizationId)) ?? null;
             const key = where.organizationId_sourceFingerprint;
             if (!key) return null;
             return (
@@ -506,6 +507,7 @@ describe('collision persistence + accept (#1313 Step C/4.7)', () => {
       existingLastName: 'Lovelace',
     });
     const accepted = await acceptCrmContactCollision({
+      organizationId: 'org-1',
       collisionId: store.collisions[0].id,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: crmCollisionSnapshotFingerprint(store.collisions[0]),
@@ -573,9 +575,43 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
     return { contactId: contact.contactId, collisionId: store.collisions[0].id, fingerprint };
   }
 
+  async function invalidServiceTokens(decide: typeof rejectCrmContactCollision) {
+    const { collisionId } = await seedOpenCollision();
+    const { prisma } = await import('@/lib/db');
+    const { enrichCrmContactSafe } = await import('@/lib/crm/enrichment');
+    const before = structuredClone({ contacts: store.contacts, links: store.links, collisions: store.collisions });
+    vi.clearAllMocks();
+    const invalid: [unknown, string][] = [
+      [undefined, 'Missing snapshot fingerprint — refresh and try again.'],
+      [null, 'Missing snapshot fingerprint — refresh and try again.'],
+      [123, 'Invalid snapshot fingerprint — refresh and try again.'],
+      [{}, 'Invalid snapshot fingerprint — refresh and try again.'],
+      [[], 'Invalid snapshot fingerprint — refresh and try again.'],
+      ['', 'Missing snapshot fingerprint — refresh and try again.'],
+      [' ', 'Missing snapshot fingerprint — refresh and try again.'],
+      ['malformed', 'Invalid snapshot fingerprint — refresh and try again.'],
+      ['a'.repeat(64), 'This review token is old — reload the collision queue and try again.'],
+      [`v1:${'a'.repeat(64)}`, 'This review token is old — reload the collision queue and try again.'],
+      [`v02:${'a'.repeat(64)}`, 'Invalid snapshot fingerprint — refresh and try again.'],
+      [`v3:${'a'.repeat(64)}`, 'This review token version is unsupported — reload the collision queue and try again.'],
+    ];
+    for (const [expectedSnapshotFingerprint, error] of invalid) {
+      expect(await decide({ organizationId: 'org-1', collisionId, resolvedByUserId: 'user-1', expectedSnapshotFingerprint })).toEqual({ ok: false, error });
+      expect({ contacts: store.contacts, links: store.links, collisions: store.collisions }).toEqual(before);
+    }
+    expect(prisma.crmContactCollision.findUnique).not.toHaveBeenCalled();
+    expect(prisma.crmContactCollision.updateMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+  }
+  it('accept validates tokens at the service boundary before any collision access', () => invalidServiceTokens(acceptCrmContactCollision));
+  it('reject validates tokens at the service boundary before any collision access', () => invalidServiceTokens(rejectCrmContactCollision));
+  it('skip validates tokens at the service boundary before any collision access', () => invalidServiceTokens(skipCrmContactCollision));
+
   it('never merges or links on skip — only stamps who deferred and when', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();
     const result = await skipCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: fingerprint,
@@ -590,6 +626,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('leaves the collision resolvable — skip is not a terminal state like accept/reject', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();
     await skipCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: fingerprint,
@@ -598,6 +635,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
     // Skip only changes status, not the reviewable fields, so the fingerprint
     // is unchanged.
     const accepted = await acceptCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-2',
       expectedSnapshotFingerprint: fingerprint,
@@ -609,11 +647,13 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('rejects skipping an already-decided (accepted) collision', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();
     await acceptCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: fingerprint,
     });
     const result = await skipCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-2',
       expectedSnapshotFingerprint: fingerprint,
@@ -624,11 +664,13 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('rejects skipping an already-decided (rejected) collision', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();
     await rejectCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: fingerprint,
     });
     const result = await skipCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-2',
       expectedSnapshotFingerprint: fingerprint,
@@ -642,6 +684,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       const { collisionId, fingerprint } = await seedOpenCollision();
 
       const accepted = await acceptCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-1',
         expectedSnapshotFingerprint: fingerprint,
@@ -655,6 +698,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       // exactly this: a status guard evaluated against a stale read must
       // not be trusted for the actual write.
       const skipped = await skipCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-2',
         expectedSnapshotFingerprint: fingerprint,
@@ -669,6 +713,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('refuses to accept when the reviewed snapshot no longer matches the stored row (#1598 review round 1, Codex High #2)', async () => {
     const { collisionId } = await seedOpenCollision();
     const result = await acceptCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: 'not-the-real-fingerprint',
@@ -682,6 +727,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
   it('accepts normally when the passed snapshot fingerprint still matches the stored row', async () => {
     const { collisionId, fingerprint } = await seedOpenCollision();
     const result = await acceptCrmContactCollision({
+      organizationId: 'org-1',
       collisionId,
       resolvedByUserId: 'user-1',
       expectedSnapshotFingerprint: fingerprint,
@@ -696,6 +742,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       const { collisionId, fingerprint } = await seedOpenCollision();
 
       const rejected = await rejectCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-1',
         expectedSnapshotFingerprint: fingerprint,
@@ -706,6 +753,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       // Accept's own read/fingerprint predate the reject above.
       const linksBefore = store.links.length;
       const accepted = await acceptCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-2',
         expectedSnapshotFingerprint: fingerprint,
@@ -730,6 +778,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       store.collisions[0].incomingFirstName = 'SomeoneElse';
 
       const result = await acceptCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-1',
         expectedSnapshotFingerprint: fingerprint, // the now-stale fingerprint
@@ -755,6 +804,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       store.collisions[0].incomingPhone = '+15559999999';
 
       const result = await acceptCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-1',
         expectedSnapshotFingerprint: fingerprintWithPhone,
@@ -779,6 +829,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       store.collisions[0].incomingEventId = 'evt-2';
 
       const result = await acceptCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-1',
         expectedSnapshotFingerprint: fingerprintWithEvent,
@@ -798,6 +849,7 @@ describe('collision "skip for now" — third explicit choice (#1598)', () => {
       // @ts-expect-error — deliberately bypassing the TS type to exercise
       // the runtime guard a loosely-typed/older caller could still hit.
       const result = await acceptCrmContactCollision({
+      organizationId: 'org-1',
         collisionId,
         resolvedByUserId: 'user-1',
       });

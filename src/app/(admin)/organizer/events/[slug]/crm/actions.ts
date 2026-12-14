@@ -827,7 +827,7 @@ export async function acceptCrmContactCollisionAction(
     const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
     if (!token.ok) return { success: false, error: token.error };
     const result = await acceptCrmContactCollision({
-      collisionId,
+      collisionId, organizationId: await getSiteOrganizationId(),
       resolvedByUserId: userId,
       expectedSnapshotFingerprint: token.fingerprint,
     });
@@ -869,7 +869,7 @@ export async function rejectCrmContactCollisionAction(
     const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
     if (!token.ok) return { success: false, error: token.error };
     const result = await rejectCrmContactCollision({
-      collisionId,
+      collisionId, organizationId: await getSiteOrganizationId(),
       resolvedByUserId: userId,
       expectedSnapshotFingerprint: token.fingerprint,
     });
@@ -904,7 +904,7 @@ export async function skipCrmContactCollisionAction(
     const token = validateCrmCollisionReviewToken(expectedSnapshotFingerprint);
     if (!token.ok) return { success: false, error: token.error };
     const result = await skipCrmContactCollision({
-      collisionId,
+      collisionId, organizationId: await getSiteOrganizationId(),
       resolvedByUserId: userId,
       expectedSnapshotFingerprint: token.fingerprint,
     });

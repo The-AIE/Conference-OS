@@ -10,10 +10,13 @@ import { createLogger } from "@/lib/logger";
 
 const log = createLogger("crm-collision-snapshot");
 
-// The schema is the field authority: its inferred keys exhaustively constrain both projections.
-// Check exact keys separately from Prisma so extra Prisma fields cannot escape fingerprinting.
-// The browser projection is a separate explicit allowlist in collision-review-row.ts.
-// Required nullable fields must never become Prisma's undefined (unconstrained) predicates.
+// Each field declares its exact storage-to-predicate codec once. Scalars are identity
+// codecs; ordered lists become Prisma equals predicates without normalization.
+const exactList = z.codec(z.array(z.string()), z.object({ equals: z.array(z.string()) }), {
+  decode: equals => ({ equals }), encode: predicate => predicate.equals,
+});
+type SnapshotField = z.ZodString | z.ZodNullable<z.ZodString> | typeof exactList;
+
 const snapshotSchema = z.object({
   incomingEmail: z.string(),
   incomingFirstName: z.string().nullable(),
@@ -22,99 +25,69 @@ const snapshotSchema = z.object({
   incomingJobTitle: z.string().nullable(),
   incomingPhone: z.string().nullable(),
   incomingEventId: z.string().nullable(),
-  incomingTags: z.array(z.string()),
-  incomingRoleHints: z.array(z.string()),
+  incomingTags: exactList,
+  incomingRoleHints: exactList,
   existingFirstName: z.string().nullable(),
   existingLastName: z.string().nullable(),
   source: z.string(),
   sourceLabel: z.string().nullable(),
-});
-export type CrmCollisionSnapshot = z.infer<typeof snapshotSchema>;
+} satisfies Record<string, SnapshotField>);
+export type CrmCollisionSnapshot = z.input<typeof snapshotSchema>;
 
-export const CRM_COLLISION_SNAPSHOT_SELECT = {
-  incomingEmail: true,
-  incomingFirstName: true,
-  incomingLastName: true,
-  incomingCompanyName: true,
-  incomingJobTitle: true,
-  incomingPhone: true,
-  incomingEventId: true,
-  incomingTags: true,
-  incomingRoleHints: true,
-  existingFirstName: true,
-  existingLastName: true,
-  source: true,
-  sourceLabel: true,
-} satisfies { [Field in keyof CrmCollisionSnapshot]: true } satisfies Prisma.CrmContactCollisionSelect;
+// The enum record validates all generated keys and values at runtime, and its inferred
+// exhaustive type is checked against Prisma. No assertion can conceal a missing field.
+export const CRM_COLLISION_SNAPSHOT_SELECT = z.record(snapshotSchema.keyof(), z.literal(true)).parse(
+  Object.assign({}, ...snapshotSchema.keyof().options.map(field => ({ [field]: true }))),
+) satisfies { [Field in keyof CrmCollisionSnapshot]: true } satisfies Prisma.CrmContactCollisionSelect;
 
 function parseSnapshot(input: unknown): CrmCollisionSnapshot {
   const parsed = snapshotSchema.safeParse(input);
   if (!parsed.success) throw new Error("Invalid collision snapshot — refresh and try again.");
-  return parsed.data;
+  return z.encode(snapshotSchema, parsed.data);
 }
 
 const SNAPSHOT_VERSION = "v2";
-const reviewTokenSchema = z.string().regex(/^(?:v[0-9]+:)?[a-f0-9]{64}$/).brand<"CrmCollisionReviewToken">();
+const reviewTokenSchema = z.string().brand<"CrmCollisionReviewToken">();
 
-/** The action boundary owns token validation, after authorization and before collision reads. */
+export type CrmCollisionReviewToken = z.infer<typeof reviewTokenSchema>;
+
+/** Canonical validation at every public decision boundary, before collision access. */
 export function validateCrmCollisionReviewToken(input: unknown):
   | { ok: true; fingerprint: z.infer<typeof reviewTokenSchema> }
   | { ok: false; error: string } {
   if (input == null || (typeof input === "string" && !input.trim())) {
     return { ok: false, error: "Missing snapshot fingerprint — refresh and try again." };
   }
-  const parsed = reviewTokenSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "Invalid snapshot fingerprint — refresh and try again." };
+  const match = typeof input === "string" ? /^(?:v([1-9][0-9]*):)?[a-f0-9]{64}$/.exec(input) : null;
+  if (!match || match[0] !== input) return { ok: false, error: "Invalid snapshot fingerprint — refresh and try again." };
   // Unversioned tokens and v1 belong to the old review protocol. No compatibility path.
-  const version = /^(v[0-9]+):/.exec(parsed.data)?.[1];
+  const version = match[1] ? `v${match[1]}` : undefined;
   if (!version || version === "v1") {
     return { ok: false, error: "This review token is old — reload the collision queue and try again." };
   }
   if (version !== SNAPSHOT_VERSION) {
     return { ok: false, error: "This review token version is unsupported — reload the collision queue and try again." };
   }
-  return { ok: true, fingerprint: parsed.data };
+  return { ok: true, fingerprint: reviewTokenSchema.parse(input) };
 }
 
-function snapshotToken(snapshot: CrmCollisionSnapshot): string {
+function snapshotToken(snapshot: CrmCollisionSnapshot): CrmCollisionReviewToken {
   // Schema order canonicalizes keys; JSON preserves null and ordered list multiplicity.
-  return `${SNAPSHOT_VERSION}:${createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")}`;
+  return reviewTokenSchema.parse(`${SNAPSHOT_VERSION}:${createHash("sha256").update(JSON.stringify(snapshot)).digest("hex")}`);
 }
 
-export function crmCollisionSnapshotFingerprint(input: unknown): string {
+export function crmCollisionSnapshotFingerprint(input: unknown): CrmCollisionReviewToken {
   return snapshotToken(parseSnapshot(input));
 }
 
-// Every schema field must have an explicit exact predicate. Unsupported future field types
-// (including JSON objects) become never and require a deliberate contract change.
-type ExactSnapshotWhere = {
-  [Field in keyof CrmCollisionSnapshot]: CrmCollisionSnapshot[Field] extends string | null
-    ? CrmCollisionSnapshot[Field]
-    : CrmCollisionSnapshot[Field] extends string[] ? { equals: CrmCollisionSnapshot[Field] } : never;
-};
-
 export function crmCollisionSnapshotWhere(snapshot: CrmCollisionSnapshot) {
-  return {
-    incomingEmail: snapshot.incomingEmail,
-    incomingFirstName: snapshot.incomingFirstName,
-    incomingLastName: snapshot.incomingLastName,
-    incomingCompanyName: snapshot.incomingCompanyName,
-    incomingJobTitle: snapshot.incomingJobTitle,
-    incomingPhone: snapshot.incomingPhone,
-    incomingEventId: snapshot.incomingEventId,
-    incomingTags: { equals: snapshot.incomingTags },
-    incomingRoleHints: { equals: snapshot.incomingRoleHints },
-    existingFirstName: snapshot.existingFirstName,
-    existingLastName: snapshot.existingLastName,
-    source: snapshot.source,
-    sourceLabel: snapshot.sourceLabel,
-  } satisfies ExactSnapshotWhere satisfies Prisma.CrmContactCollisionWhereInput;
+  return snapshotSchema.parse(snapshot) satisfies z.output<typeof snapshotSchema> satisfies Prisma.CrmContactCollisionWhereInput;
 }
 
 /** Validate once; carry the same typed snapshot into the atomic compare-and-claim. */
 export function checkCrmCollisionSnapshotFreshness(
   row: CrmCollisionSnapshot & { id: string },
-  expectedSnapshotFingerprint: string,
+  expectedSnapshotFingerprint: CrmCollisionReviewToken,
 ): { ok: true; snapshot: CrmCollisionSnapshot } | { ok: false; error: string } {
   const stale = { ok: false, error: "This collision's details changed since you loaded it — refresh and try again." } satisfies { ok: false; error: string };
   let snapshot: CrmCollisionSnapshot;
