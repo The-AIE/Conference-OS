@@ -807,13 +807,6 @@ export async function applyProspectCsvAction(
   }
 }
 
-/** Resolve the authorized organization once per action and keep it non-null downstream. */
-async function collisionDecisionContext() {
-  const organizationId = await getSiteOrganizationId();
-  if (!organizationId) throw new Error("Collision not found");
-  return { organizationId };
-}
-
 /**
  * Accept a stored collision by recording its accepted status before updating the contact and
  * creating the link in one transaction; all three changes commit or roll back together. This
@@ -831,9 +824,10 @@ export async function acceptCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) return { success: false, error: "Collision not found" };
     const result = await acceptCrmContactCollision({
-      ...await collisionDecisionContext(),
-      collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
+      organizationId, collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -870,9 +864,10 @@ export async function rejectCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) return { success: false, error: "Collision not found" };
     const result = await rejectCrmContactCollision({
-      ...await collisionDecisionContext(),
-      collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
+      organizationId, collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);
@@ -902,9 +897,10 @@ export async function skipCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
+    const organizationId = await getSiteOrganizationId();
+    if (!organizationId) return { success: false, error: "Collision not found" };
     const result = await skipCrmContactCollision({
-      ...await collisionDecisionContext(),
-      collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
+      organizationId, collisionId, resolvedByUserId: userId, expectedSnapshotFingerprint,
     });
     if (!result.ok) return { success: false, error: result.error };
     refreshCrm(slug);

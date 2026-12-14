@@ -175,13 +175,24 @@ describeWithPostgres("CRM collision snapshot production actions (#471)", getDb =
     const row = await listed(event.slug, collision.id);
     const before = await snapshot();
     let collisionReads = 0;
+    const writes: string[] = [];
+    vi.mocked(enrichCrmContactSafe).mockClear();
+    vi.mocked(revalidatePath).mockClear();
     state.client = db.$extends({ query: {
       organization: { async findFirst() { return null; } },
-      crmContactCollision: { async findUnique({ args, query }) { collisionReads++; return query(args); } },
+      $allModels: { async $allOperations({ model, operation, args, query }) {
+        if (model === "CrmContactCollision" && /^(find|count|aggregate|groupBy)/.test(operation)) collisionReads++;
+        if (/^(create|update|delete|upsert)/.test(operation)) writes.push(`${model}.${operation}`);
+        return query(args);
+      } },
     } });
     expect(await decision.action(event.slug, row.id, row.snapshotFingerprint)).toEqual({ success: false, error: "Collision not found" });
     expect(collisionReads).toBe(0);
+    expect(writes).toEqual([]);
     expect(await snapshot()).toEqual(before);
+    expect(state.log).not.toHaveBeenCalled();
+    expect(enrichCrmContactSafe).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   }
   it("accept refuses a missing authorized organization", () => missingOrganization(decisions[0]));
   it("reject refuses a missing authorized organization", () => missingOrganization(decisions[1]));

@@ -72,27 +72,27 @@ function scanAuthorities(sources: Map<string, string>) {
     }
     return checker.getSymbolAtLocation(node);
   }
-  function helper(symbol: ts.Symbol | undefined, seen = new Set<ts.Symbol>()): boolean {
+  function helper(symbol: ts.Symbol | undefined, canonicalOnly = false, seen = new Set<ts.Symbol>()): boolean {
     if (!symbol || seen.has(symbol)) return false;
     seen.add(symbol);
-    if (helpers.has(symbol.name)) return true;
+    if (helpers.has(symbol.name) && (!canonicalOnly || canonical(symbol))) return true;
     for (const declaration of symbol.declarations ?? []) {
       if (ts.isImportSpecifier(declaration) || ts.isExportSpecifier(declaration)) {
         const imported = (declaration.propertyName ?? declaration.name).text;
-        if (helpers.has(declaration.name.text) || helpers.has(imported)) return true;
+        if (!canonicalOnly && (helpers.has(declaration.name.text) || helpers.has(imported))) return true;
         const parent = declaration.parent.parent;
         const moduleSpecifier = ts.isExportDeclaration(parent) ? parent.moduleSpecifier :
           ts.isImportClause(parent) && ts.isImportDeclaration(parent.parent) ? parent.parent.moduleSpecifier : undefined;
         if (moduleSpecifier) {
           const moduleSymbol = checker.getSymbolAtLocation(moduleSpecifier);
-          if (moduleSymbol && helper(checker.getExportsOfModule(moduleSymbol).find(exported => exported.name === imported), seen)) return true;
-        } else if (ts.isExportSpecifier(declaration) && helper(checker.getExportSpecifierLocalTargetSymbol(declaration), seen)) return true;
+          if (moduleSymbol && helper(checker.getExportsOfModule(moduleSymbol).find(exported => exported.name === imported), canonicalOnly, seen)) return true;
+        } else if (ts.isExportSpecifier(declaration) && helper(checker.getExportSpecifierLocalTargetSymbol(declaration), canonicalOnly, seen)) return true;
       }
     }
-    if (symbol.flags & ts.SymbolFlags.Alias) return helper(checker.getAliasedSymbol(symbol), seen);
+    if (symbol.flags & ts.SymbolFlags.Alias) return helper(checker.getAliasedSymbol(symbol), canonicalOnly, seen);
     return symbol.declarations?.some(declaration =>
       ts.isVariableDeclaration(declaration) && !!declaration.initializer &&
-      helper(expressionSymbol(declaration.initializer), seen),
+      helper(expressionSymbol(declaration.initializer), canonicalOnly, seen),
     ) ?? false;
   }
   for (const file of program.getSourceFiles()) {
@@ -130,11 +130,17 @@ function scanAuthorities(sources: Map<string, string>) {
           (importedFile && checker.getSymbolAtLocation(importedFile)));
         if (moduleSymbol && (canonical(moduleSymbol) || checker.getExportsOfModule(moduleSymbol).some(symbol => helper(symbol)))) problems.push("dynamic helper import");
       }
-      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-        const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
-        const type = ts.isElementAccessExpression(node) ? checker.getTypeAtLocation(key) : undefined;
-        const name = ts.isPropertyAccessExpression(node) ? node.name.text : type?.isStringLiteral() ? type.value : undefined;
-        if ((name && helpers.has(name)) || helper(expressionSymbol(node))) problems.push("non-explicit helper access");
+      if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+          helper(expressionSymbol(node), true)) problems.push("non-explicit helper access");
+      if (ts.isVariableDeclaration(node) && node.initializer && helper(expressionSymbol(node.initializer), true)) {
+        problems.push("local helper alias");
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = unwrap(node.expression);
+        const symbol = expressionSymbol(callee);
+        if (ts.isIdentifier(callee) && symbol?.declarations?.some(ts.isVariableDeclaration) && helper(symbol, true)) {
+          problems.push("aliased helper call");
+        }
       }
       ts.forEachChild(node, visit);
     }
@@ -168,7 +174,9 @@ it("rejects re-exports and alternate imports from nested CRM and app modules", (
       'import { crmCollisionSnapshotFingerprint } from "./collision-snapshot";',
       'import * as core from "@/lib/crm/local-core"; core.crmCollisionSnapshotFingerprint(row);',
       'import { crmCollisionSnapshotFingerprint as token } from "@/lib/crm/collision-snapshot"; export const another = token;',
-    ]) expect(authorityProblems(name, source).length).toBeGreaterThan(0);
+    ]) expect(authorityProblems(name, source, {
+      "src/lib/crm/local-core.ts": 'export { crmCollisionSnapshotFingerprint } from "@/lib/crm/collision-snapshot";',
+    }).length).toBeGreaterThan(0);
     expect(authorityProblems(name, 'import { crmCollisionSnapshotFingerprint } from "@/lib/crm/collision-snapshot";')).toEqual([]);
   }
 });
@@ -243,7 +251,10 @@ it("rejects canonical identities through exported aliases and dynamic computed n
     'const core = await import("./nested/other"); core["crmCollisionSnapshotFingerprint"](row);',
     '(await import("./nested/other"))["crmCollisionSnapshotFingerprint"](row);',
     'import * as core from "./nested/other"; const key = "crmCollisionSnapshotFingerprint"; core[key](row);',
-  ]) expect(authorityProblems("src/lib/crm/nested/barrel.ts", source), source).not.toEqual([]);
+  ]) expect(authorityProblems("src/lib/crm/nested/barrel.ts", source, {
+    // Property access must have a resolved canonical binding, not just a helper-shaped name.
+    "src/lib/crm/nested/nested/other.ts": 'export { crmCollisionSnapshotFingerprint } from "@/lib/crm/collision-snapshot";',
+  }), source).not.toEqual([]);
 });
 
 it("resolves renamed re-export bindings and dynamic modules without matching source text", () => {
@@ -292,6 +303,24 @@ it("resolves renamed namespace element access and wrapped dynamic import specifi
     'import * as bridge from "./bridge"; const key = "hidden"; bridge[key](row);',
     'await import(("./bridge"));',
   ]) expect(authorityProblems("src/lib/crm/nested/consumer.ts", source, fixtures), source).not.toEqual([]);
+});
+
+it("allows unrelated helper property names while resolving canonical computed access", () => {
+  const name = "src/lib/crm/nested/consumer.ts";
+  expect(authorityProblems(name, 'const row = { CRM_COLLISION_UNUSABLE: "local message" }; row.CRM_COLLISION_UNUSABLE; row["CRM_COLLISION_UNUSABLE"];')).toEqual([]);
+  expect(authorityProblems(name, 'import * as bridge from "./bridge"; const key = "hidden"; bridge[key](row);', {
+    "src/lib/crm/nested/bridge.ts": 'export { crmCollisionSnapshotFingerprint as hidden } from "@/lib/crm/collision-snapshot";',
+  })).toContain("non-explicit helper access");
+});
+
+it("rejects comma-wrapped local helper aliases and nested wrappers while permitting direct use", () => {
+  const name = "src/lib/crm/nested/consumer.ts";
+  const imported = 'import { crmCollisionSnapshotFingerprint as token } from "@/lib/crm/collision-snapshot"; ';
+  expect(authorityProblems(name, imported + 'token(row);')).toEqual([]);
+  for (const expression of ["(0, token)", "(((0, token) as typeof token)!)", "((0, (token satisfies Function)))"]) {
+    expect(authorityProblems(name, imported + `const assigned = ${expression}; assigned(row);`), expression).toContain("local helper alias");
+    expect(authorityProblems(name, imported + `const assigned = ${expression}; const nested = assigned; nested(row);`), expression).toContain("aliased helper call");
+  }
 });
 
 it("parses the snapshot schema once without codec round trips", () => {
