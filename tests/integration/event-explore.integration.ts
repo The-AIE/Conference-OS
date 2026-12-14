@@ -390,6 +390,31 @@ describeWithPostgres(
         expect(tour(await render())).toBeNull();
       },
     );
+    it("never restores a legacy native ticket alias when adopted homepage sales are paused", async () => {
+      const { db, event } = await fixture();
+      await db.eventPageConfig.create({
+        data: {
+          eventId: event.id,
+          heroCtaLabel: "Saved registration",
+          heroCtaHref: "/events/explore-gathering/tickets",
+        },
+      });
+      const org = await db.organization.create({
+        data: { name: "Test organization", featuredEventId: event.id },
+      });
+      await db.homepageSection.create({
+        data: {
+          organizationId: org.id,
+          key: "hero",
+          type: "HERO",
+          orderIndex: 0,
+        },
+      });
+
+      const html = await render();
+      expect(html).not.toContain('href="/events/explore-gathering/tickets"');
+      expect(html).not.toContain('href="/events/explore-gathering/register"');
+    });
     it.each([
       "javascript:alert(1)",
       "//evil.example/path",

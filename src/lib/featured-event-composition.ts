@@ -9,6 +9,7 @@
  * adopted plan, and demo views retain standard allowlisted sections.
  */
 import { readPublicCtaHref } from '@/lib/external-ticket';
+import { mapCustomDomainPath, normalizeHostHeader } from '@/lib/custom-domain-core';
 
 export interface FeaturedEventCompositionInput {
   readonly adopted: boolean;
@@ -34,6 +35,7 @@ export function resolveComposedHeroCta(input: {
   readonly ticketCta: { readonly kind: 'hidden' } | { readonly kind: 'native' | 'external'; readonly href: string };
   readonly heroCtaLabel: string | null | undefined;
   readonly heroCtaHref: string | null | undefined;
+  readonly eventSlug: string;
   readonly nativeOrigins?: readonly string[];
 }): ComposedHeroCta | null {
   if (input.showRegister && input.ticketCta.kind !== 'hidden') {
@@ -48,20 +50,34 @@ export function resolveComposedHeroCta(input: {
   if (href) {
     const isSiteRelative = href.startsWith('/');
     const parsed = new URL(href, 'https://site.example');
-    const nativeOrigins = new Set(
+    const nativeHosts = new Set(
       (input.nativeOrigins ?? []).flatMap((candidate) => {
         try {
-          return [new URL(candidate).origin];
+          const host = normalizeHostHeader(new URL(candidate).hostname);
+          return host ? [host] : [];
         } catch {
           return [];
         }
       }),
     );
-    const targetsNativeOrigin = isSiteRelative || nativeOrigins.has(parsed.origin);
-    const targetsNativeRegistration =
-      /^\/register(?:\/|$)/.test(parsed.pathname) ||
-      /\/events\/[^/]+\/register(?:\/|$)/.test(parsed.pathname);
-    if (targetsNativeOrigin && targetsNativeRegistration) return null;
+    const parsedHost = normalizeHostHeader(parsed.hostname);
+    const targetsNativeHost = isSiteRelative || (parsedHost !== null && nativeHosts.has(parsedHost));
+    if (targetsNativeHost) {
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(parsed.pathname);
+      } catch {
+        return null;
+      }
+      const nativePath = mapCustomDomainPath(decodedPath, input.eventSlug);
+      const eventPath = `/events/${input.eventSlug}`;
+      const targetsNativeRegistration =
+        nativePath === `${eventPath}/register` ||
+        nativePath.startsWith(`${eventPath}/register/`) ||
+        nativePath === `${eventPath}/ticket` ||
+        nativePath === `${eventPath}/tickets`;
+      if (targetsNativeRegistration) return null;
+    }
   }
   if (label && href) {
     return { href, external: /^https?:\/\//i.test(href), label };
