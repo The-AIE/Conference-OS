@@ -24,7 +24,7 @@ no others:
 | Route tree | Repository-root traversal of `src/app/`; filesystem access is through an injected adapter whose directory reads explicitly report either a complete listing or an incomplete/error result | App Router route owners |
 | Coverage manifest | Raw bytes of future `docs/mcp-coverage.json`: one JSON object whose keys are normalized route keys and whose values have exactly one of the `tools`, `exempt`, `redirect`, or `gap` shapes defined below | route owners |
 | Reviewed bindings | Future `docs/mcp-coverage-bindings.json`, an independently written literal policy record keyed by route, plus independent issue-evidence records | MCP/route reviewers |
-| Tool authority | `BY_NAME` descriptors from `src/lib/mcp-tools/registry.ts`; deny, tier/role, scope, and principal-callability policy from `src/lib/mcp-acl.ts` | MCP registry/ACL owners |
+| Tool authority | Raw bytes of future `src/lib/mcp-tools/coverage-descriptors.ts`, the side-effect-free literal descriptor authority shared by the runtime registry and this guard; runtime list/call gates continue to enforce the matching policy in `src/lib/mcp-acl.ts` | MCP registry/ACL owners |
 
 The future guard is deterministic, offline, and side-effect-free: it reads
 bytes and filesystem metadata only. It must not import or call
@@ -32,11 +32,28 @@ bytes and filesystem metadata only. It must not import or call
 file, any route module, or `src/lib/page-extensions.ts`. It must not run Git,
 consult environment variables (including
 `__NEXT_PRIVATE_STANDALONE_CONFIG`), load plugins, call the network, or evaluate
-JavaScript or TypeScript. It parses the two TypeScript sources with the public
+JavaScript or TypeScript. It parses the config, extension-authority, and
+descriptor TypeScript sources with the public
 compiler API already used by the repository. A parse/read/symbol-resolution
 failure produces the stable diagnostic `unreadable extension authority:
 <repository-relative-path>: <reason>` and a nonzero command exit; defaults are
 never substituted.
+
+`src/lib/mcp-tools/coverage-descriptors.ts` is the sole authority for every
+field the guard uses: tool name, denied status, tier, write mode, minimum role,
+required permission and scopes, and event-targeting/principal restrictions.
+Its only executable declaration is exported readonly literal data; it may also
+export types, but it has no imports, calls, spreads, computed values, or
+environment reads. The guard obtains the records by AST parsing its raw bytes,
+never by importing the module. The runtime registry and list/call gates must
+import those same descriptor objects and attach handlers separately; they must
+not restate or override a covered field. A focused static binding check proves
+that attachment without loading either consumer. The guard must not import
+`src/lib/mcp-tools/registry.ts`, whose current handler graph reaches database
+code, or `src/lib/mcp-acl.ts`; it receives only the literal descriptor policy
+and its own pure principal comparison inputs. An unknown, duplicated, or
+runtime-only registry entry is not usable coverage; descriptor/consumer drift
+fails rather than being repaired by loading handlers in the guard process.
 
 `src/lib/page-extensions.ts` is the single literal authority for the effective
 `pageExtensions` contract. Its only accepted declaration is an exported `const`
@@ -129,22 +146,35 @@ cannot be substituted between routes, and a tool set cannot be changed without
 changing reviewed policy.
 
 Placeholder rejection is deterministic and normalization happens before any
-acceptance decision. Apply Unicode 16.0.0 `NFKC_Casefold` (the closed operation
-defined by that version's `DerivedNormalizationProps.txt`, not one NFKC pass
-followed by case folding), remove every Unicode format character
-(`General_Category=Format`), replace each maximal run of Unicode punctuation or
-whitespace with one ASCII space, and trim leading and trailing spaces, in that
-order. Apply that complete pipeline to both rationale and deny entries; a
-one-pass `normalize("NFKC").casefold()` substitute is not conforming.
+acceptance decision. The implementation must vendor the Unicode 16.0.0
+`NFKC_CF` mapping from `DerivedNormalizationProps.txt`, plus the Unicode 16.0.0
+`UnicodeData.txt`, `CompositionExclusions.txt`, and `PropList.txt` data needed
+for trailing NFC and the category/property decisions below. Missing, malformed,
+mixed-version, or incomplete tables fail closed. It must not use Node's current
+Unicode tables as an authority.
+
+Apply the vendored `NFKC_CF` mapping per code point (identity when the property
+is absent, as that file specifies), then perform the mapping's required trailing
+NFC with the vendored Unicode 16.0.0 normalization data and algorithmic Hangul
+rules.
+Next remove every code point whose Unicode 16.0.0 general category is `Cf`
+(`Format`). Replace each maximal run of code points whose Unicode 16.0.0
+general category is one of `Pc`, `Pd`, `Pe`, `Pf`, `Pi`, `Po`, or `Ps`, or
+whose Unicode 16.0.0 `White_Space` property is true, with one ASCII space.
+Finally trim leading and trailing ASCII spaces. Apply this complete pipeline to
+both rationale and deny entries. In particular, U+002F SOLIDUS is `Po`, so it
+collapses to a space. `normalize("NFKC").toLowerCase()` is not a substitute:
+for example, it leaves U+00DF as `ß`, while Unicode 16.0.0 `NFKC_CF` maps it to
+`ss`.
 
 Reject first when the normalized rationale is empty. This includes raw empty or
 whitespace-only text, punctuation-only values such as `—` or `...`, a lone
 zero-width character such as `\u200b`, and compatibility-only punctuation such
 as `﹣` (U+FE63 SMALL HYPHEN-MINUS) that normalizes away, even when the reviewed
 binding contains the exact same raw placeholder. Then reject only an exact
-full-string match in this closed deny
-set: `n/a`, `na`, `todo`, `tbd`, `later`, `future`, `pending`, `none`,
-`coming soon`, `not yet`, `not currently exposed`, `n/a add later`, and
+full-string match in this closed normalized deny set: `n a`, `na`, `todo`,
+`tbd`, `later`, `future`, `pending`, `none`,
+`coming soon`, `not yet`, `not currently exposed`, `n a add later`, and
 `not currently exposed waiting`. There is no prefix or substring rejection.
 Consequently reviewed explanations such as `None of this page's controls mutate
 state; it renders a static help panel`, `Future-dated events only display a
@@ -159,7 +189,8 @@ key with `role: "event_admin"`, the event being organized as `eventId`, and
 exactly `DEFAULT_SCOPES_FOR_ROLE.event_admin`. This pins the ordinary organizer
 authority instead of assuming a system-wide, Clerk-only, or specially minted
 principal. `tools` is truthful only when every reviewed operation is assigned
-to a `BY_NAME` descriptor that all MCP list/call gates expose to that principal:
+to an authoritative coverage descriptor that all MCP list/call gates expose to
+that principal:
 the name is not denied; `roleCanReach("event_admin", tool.tier)` is true; the
 descriptor ACL's `minRole` agrees with its tier and is no higher than
 `event_admin`; `requiredPermission` is `mcp`; every `requiredScopes` entry is in
@@ -201,11 +232,12 @@ manifest key; `/organizer` is `.`. Thus `(ops)/organizer/payouts/page.tsx` and
 Normalization follows the pinned App Router rules:
 
 1. Prune any filesystem directory whose name starts with `_` and its entire
-   subtree before any decoding. For every retained segment, replace `%5F` and
-   `%5f` with `_`; percent escapes are case-insensitive. Because manifest keys
-   are already decoded normalized route keys, a key containing either spelling
-   (matched case-insensitively) is noncanonical and fails rather than being
-   decoded. Remove route-group segments such as `(admin)` and named
+   subtree before any decoding. For every retained segment, replace only the
+   exact uppercase escape `%5F` with `_`; lowercase `%5f` remains literal.
+   Because manifest keys are already normalized route keys, a key that still
+   contains exact uppercase `%5F` is noncanonical and fails rather than being
+   decoded, while lowercase `%5f` is canonical. Remove route-group segments
+   such as `(admin)` and named
    parallel-slot segments such as `@modal` from the URL; neither consumes an
    interception level.
 2. Preserve repository-relative source provenance, including route-group and
@@ -213,10 +245,12 @@ Normalization follows the pinned App Router rules:
    slots may share a URL and become one manifest key without a false collision.
    The implicit children slot and `@children` are the same slot, so two sources
    there conflict. Distinct canonical sources such as `(admin)/organizer/x` and
-   `(ops)/organizer/x`, escape aliases such as `%5Fprivate` and `%5fprivate`, or
+   `(ops)/organizer/x`, two exact uppercase `%5F` aliases, or
    distinct ordinary sources in one slot that derive one URL conflict and fail
    with all source paths. A physical `_private` directory remains pruned before
-   decoding; the literal normalized key `_private` from either escape is not.
+   decoding; the normalized key `_private` from uppercase `%5Fprivate` is not.
+   A lowercase `%5fprivate` directory is also not pruned and retains the
+   distinct literal key `%5fprivate`.
 3. On the group/slot-normalized app path, recognize interception markers in
    Next's order: `(..)(..)`, `(.)`, `(..)`, `(...)`. Apply only the first marker.
    Later different marker-looking text stays literal. If that same marker text
@@ -243,6 +277,12 @@ and `node_modules/next/dist/docs/app/api-reference/file-conventions/dynamic-rout
 The first-marker rule is independently pinned to
 `node_modules/next/dist/shared/lib/router/utils/interception-routes.js` without
 importing a private Next module into repository code.
+Exact uppercase underscore decoding and pre-decode private-directory pruning
+are independently pinned to
+`node_modules/next/dist/shared/lib/router/utils/app-paths.js`,
+`node_modules/next/dist/server/normalizers/underscore-normalizer.js`, and
+`node_modules/next/dist/build/route-discovery.js`, also without importing those
+private modules.
 
 ### Filesystem containment
 
@@ -276,6 +316,7 @@ bounds are guard constants covered by tests, not configurable escape hatches.
 | Condition | Required result |
 |---|---|
 | Package/lock Next versions are absent, ranged, mismatched, or unsupported; config or authority is missing/unreadable; shared export is not a direct readonly literal; or final config override does not bind exactly to it | Fail without executing config; equality with Next defaults or an independent literal is not proof, and defaults are never substituted |
+| Descriptor authority is missing, unreadable, nonliteral, executable, or not statically shared by registry/list/call consumers | Fail without importing a consumer, handler, ACL, database, or environment-reading module |
 | Manifest or reviewed policy cannot be read/parsed | Fail; report the input, not partial coverage |
 | Traversal is empty, explicitly incomplete, unreadable, cyclic, over budget, or encounters an unsupported entry | Fail; never accept a vacuous inventory or entries from an incomplete read |
 | Route or manifest keys are duplicate, missing, stale, noncanonical, or collide | Fail with all deterministic key diagnostics |
@@ -299,8 +340,11 @@ The implementation should keep I/O at the edge:
   the rules above.
 - `parseCoverage(rawManifest, rawBindings)` is pure, duplicate-aware, and
   returns typed data only after complete schema validation.
-- `validateCoverage(inventory, manifest, bindings, byName, acl, principal)` is
-  pure and returns every deterministic policy and callability diagnostic.
+- `validateCoverage(inventory, manifest, bindings, descriptors, principal)` is
+  pure and receives the statically parsed side-effect-free descriptor
+  authority, never live `BY_NAME`, ACL, or handler modules; it returns every
+  deterministic policy and
+  callability diagnostic.
 - the command only composes these seams and sets the exit code.
 
 Tests are written red before each seam. Mutation cases must change the real
@@ -308,7 +352,8 @@ consumer or input, not merely test a helper or search for a call-site string.
 
 | Red-first acceptance or mutation | Required proof |
 |---|---|
-| Guard runs with different environment values, a Git executable that would fail, and wrapper modules that throw when imported | Same inventory and diagnostics in every run because config, wrappers, Git, and environment are never executed or consulted |
+| The plain-Node public command runs once with `DATABASE_URL` unset and once with a production-shaped value, with a Git executable that would fail and wrapper modules that throw when imported | Inventory and diagnostics are byte-for-byte identical; no `server-only` or database-safety throw occurs because config, wrappers, handlers, registry, Git, and environment are never executed or consulted |
+| Descriptor authority contains an import, call, spread, computed value, or environment read; or runtime registry/list/call attachment restates or overrides guarded metadata | AST/static-binding check fails; the command never loads a consumer or forbidden module to recover coverage |
 | `next.config.ts` or authority is missing/unreadable, or only Next's default extensions remain | Stable `unreadable extension authority: <path>: <reason>` or binding diagnostic; defaults never make the guard pass |
 | Manifest dependency, root lock dependency, and resolved lock package all pin `16.5.0`; one changes independently, becomes a range, or upgrades without a contract change | Exact triple passes compatibility; every mismatch or unsupported version fails with the pinned compatibility diagnostic |
 | Shared `PAGE_EXTENSIONS` is `[...] as const` with only string-literal elements and the final default-export object ends in `pageExtensions: PAGE_EXTENSIONS` | Static syntax, value, and symbol-binding validation pass without importing either file |
@@ -318,9 +363,10 @@ consumer or input, not merely test a helper or search for a call-site string.
 | Shared literal changes without changing any guard constant | Discovered extensions change from the parsed authority; there is no duplicated runtime/default array to update |
 | Configured `jsx`, `tsx`, and `mdx` | `page.*` and `route.*` for all three enter inventory; omitting each manifest key fails |
 | `_private/page.tsx` and `_private/child/page.tsx` | The directory and subtree are pruned; neither produces an inventory key |
-| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx`, each alone | Both spellings produce exact literal key `_private`; neither filesystem directory is pruned, and manifest key `_private` covers either case |
-| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx` together | Fail closed as two canonical sources colliding on literal `_private`, with both source paths in the diagnostic |
-| `events/%5Fagenda/page.tsx`, plus manifest keys `events/_agenda`, `events/%5Fagenda`, and `events/%5fagenda` in separate cases | Exact inventory key is `events/_agenda`; the literal underscore key is canonical and both escape spellings fail as noncanonical |
+| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx`, each alone | Uppercase source inventories exact key `_private`; lowercase source inventories exact key `%5fprivate`. Neither filesystem directory is pruned |
+| `%5Fprivate/page.tsx` and `%5fprivate/page.tsx` together | Both distinct keys coexist without collision: `_private` and `%5fprivate` |
+| `events/%5Fagenda/page.tsx`, plus manifest keys `events/_agenda` and `events/%5Fagenda` in separate cases | Exact inventory key is `events/_agenda`; literal underscore is canonical, while the uppercase escape is rejected as noncanonical |
+| `events/%5fagenda/page.tsx` plus manifest key `events/%5fagenda` | Lowercase source and manifest spelling remain literal and canonical; exact inventory key is `events/%5fagenda` |
 | Route groups, `[id]`, `[...slug]`, and `[[...slug]]` | Groups disappear and dynamic spelling is preserved exactly |
 | `(ops)/organizer/payouts/page.tsx` outside `(admin)` | Repository-root traversal derives `/organizer/payouts`, inventories `payouts`, and a manifest without it fails |
 | `@modal/(...)organizer/x/page.tsx` outside every physical organizer subtree | Root interception derives `/organizer/x`, inventories `x` with slot/interceptor provenance, and a manifest without it fails |
@@ -342,9 +388,8 @@ consumer or input, not merely test a helper or search for a call-site string.
 | Gap issue number/URL/title/state/revision or route binding changed independently | Missing, closed, substituted, and stale evidence each fail without time or network |
 | Redirect record gains a read/write operation; `.` destination changes from `events`; `events/[slug]` destination changes from `events/[slug]/analytics`; redirect rationale is placed in a tool or gap record | Every case fails through the public command seam |
 | Empty, whitespace, `—`, `...`, `\u200b`, and `﹣` (compatibility punctuation), with identical raw reviewed bindings | All normalize first to empty and fail; exact binding cannot bless an empty rationale |
-| Placeholder inputs `todo\u200b`, `NA`, `n/a - add later`, and `not currently exposed: waiting` | All become exact members of the closed normalized deny set and fail |
-| Compatibility spelling `ᴺ/ₐ` (modifier capital N, slash, subscript a) | Unicode 16.0.0 `NFKC_Casefold` yields `n/a`, so the disguised placeholder fails |
-| U+01F0 LATIN SMALL LETTER J WITH CARON in a normalization fixture | Closed normalization is stable (`ǰ`), rather than leaving the one-pass decomposed `j` + combining caron result |
+| Full-pipeline fixtures `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are respectively `n a`, `n a add later`, `not currently exposed waiting`, and `n a`; a separate assertion proves each output is an exact member of the closed normalized deny set |
+| Unicode closure fixtures U+00DF, U+0130, and U+01F0 | Exact outputs after the full pipeline are respectively `ss`, U+0069 plus U+0307, and U+01F0; the fixture also proves `normalize("NFKC").toLowerCase()` on U+00DF yields a nonconforming result |
 | Rationales beginning `None of this page's controls...`, `Future-dated events...`, `Pending invoices...`, `Later sessions...`, and `Not yet finalized sessions...` | All pass placeholder screening because only exact full-string deny entries fail |
 | Unrelated rationale `Navigation is handled by the event index` | Passes placeholder screening; there is no prefix or substring denial |
 | Padded exemption or redirect rationale/destination substitution | Exact reviewed exemption failure |
@@ -354,8 +399,9 @@ consumer or input, not merely test a helper or search for a call-site string.
 
 The acceptance table is self-contained review evidence. Framework behavior is
 anchored to the repository-pinned version and the Next documentation paths at
-lines above; ACL behavior is anchored to `src/lib/mcp-acl.ts` and
-`src/lib/mcp-tools/registry.ts`. The later implementation must put these cases
+lines above; ACL behavior is anchored to `src/lib/mcp-acl.ts`, and descriptor
+behavior is anchored to the future side-effect-free authority shared with the
+runtime registry. The later implementation must put these cases
 in focused tests and make them pass through the public command seam.
 
 ## One later implementation PR
@@ -368,7 +414,8 @@ design-only PR forbids creating, and it does not claim that route coverage or
 issue evidence already exists.
 
 After that design checkpoint, one small single-vendor implementation PR may add
-the literal extension module and its `next.config.ts` binding, the manifest,
+the literal extension module and its `next.config.ts` binding, the
+side-effect-free descriptor authority and runtime attachment proof, the manifest,
 the reviewed bindings and issue-evidence records, one guard module plus thin
 command, focused tests and portable fixtures, the package gate, and the short
 contributor rule. Sequence it as red tests, pure seams, composition, then the
