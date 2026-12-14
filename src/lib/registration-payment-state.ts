@@ -18,6 +18,7 @@ import {
   buildActivityPayload,
   capturedPaymentRejectedSummary,
 } from '@/lib/activity-write';
+import { disputeTransition } from '@/lib/payments/dispute-state';
 import { resolveRefundActivity, findDisputedInvoiceRegistrations } from '@/lib/payments/invoice-lifecycle';
 import { prisma } from '@/lib/db';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
@@ -352,6 +353,11 @@ export function createMemoryPaymentStateStore(
       const current = registrations.find((row) => row.id === id);
       if (!current) return null;
       const previous = current.status;
+      if (audit.action.startsWith('registration.dispute_')) {
+        const next = disputeTransition(previous, audit, audits.filter(row => row.entityId === id));
+        if (!next) return null;
+        status = next; audit.diff.status = next; audit.diff.previousStatus = previous;
+      }
       await this.createAudit(audit);
       await this.updateStatus(id, status);
       return previous;
@@ -459,8 +465,16 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
     async applyTransition({ id, status, audit }) {
       return runInventoryTransactionWithClient(prisma, async (tx) => {
         const current = await tx.registration.findUniqueOrThrow({ where: { id } });
+        const dispute = audit.action.startsWith('registration.dispute_');
+        if (dispute) {
+          if (!LIVE_PAID.has(current.status)) return null;
+          const history = await tx.auditLog.findMany({ where: { entityType: 'Registration', entityId: id } });
+          const next = disputeTransition(current.status, audit, history.map(row => ({ ...row, diff: row.diff as Record<string, unknown> })));
+          if (!next) return null;
+          status = next; audit.diff.status = next; audit.diff.previousStatus = current.status;
+        }
         const restoring = audit.action === 'registration.refund_failed' ||
-          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won');
+          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won' && status !== 'DISPUTED');
         let restore: Record<string, unknown> | undefined;
         if (restoring) {
           // A later organizer cancellation or payment transition takes precedence.
@@ -477,11 +491,11 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
           if (!latest || latest.id !== audit.diff.restoresAuditId ||
               current.status !== audit.diff.previousStatus) return null;
           restore = latest.diff as Record<string, unknown>;
-        } else if (!LIVE_PAID.has(current.status) || current.status === status) {
+        } else if (!LIVE_PAID.has(current.status) || (!dispute && current.status === status)) {
           return null;
         }
-        await tx.registration.update({ where: { id }, data: { status } });
-        const groupEvidence = await syncGroupSeatStatus(tx, id, status, restore);
+        if (current.status !== status) await tx.registration.update({ where: { id }, data: { status } });
+        const groupEvidence = current.status !== status ? await syncGroupSeatStatus(tx, id, status, restore) : {};
         await tx.auditLog.create({ data: auditLogCreateData({
           ...audit, diff: { ...audit.diff, previousStatus: current.status, ...groupEvidence },
         }) });
@@ -623,16 +637,15 @@ async function transition(
   action: string,
   extra?: Record<string, unknown>
 ): Promise<void> {
-  if (registration.status === to) {
+  if (registration.status === to && !action.startsWith('registration.dispute_')) {
     return;
   }
-  const from = await ctx.store.applyTransition({
-    id: registration.id,
-    status: to,
-    audit: auditRecord(ctx, { action, registration, to, extra }),
-  });
+  const audit = auditRecord(ctx, { action, registration, to, extra });
+  const from = await ctx.store.applyTransition({ id: registration.id, status: to, audit });
   if (from === null) return;
+  to = audit.diff.status as RegistrationStatus;
   registration.status = to;
+  if (from === to) return;
   ctx.transitions.push({
     registrationId: registration.id,
     from,
@@ -975,7 +988,7 @@ async function applyDisputeState(
       registrationIds: registrations.map((row) => row.id),
     });
     for (const row of registrations) {
-      if (!LIVE_PAID.has(row.status) || row.status === 'DISPUTED') continue;
+      if (!LIVE_PAID.has(row.status)) continue;
       await transition(ctx, row, 'DISPUTED', 'registration.dispute_opened', {
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,
@@ -991,23 +1004,7 @@ async function applyDisputeState(
     if (row.status === 'CANCELLED') continue;
     if (restore) {
       if (row.status !== 'DISPUTED') continue;
-      const opened = await ctx.store.findAudits({
-        entityId: row.id,
-        stripeDisputeId: dispute.id,
-      });
-      const openedRow = opened.find(
-        (entry) => entry.action === 'registration.dispute_opened'
-      );
-      const previous =
-        typeof openedRow?.diff.previousStatus === 'string'
-          ? (openedRow.diff.previousStatus as RegistrationStatus)
-          : 'CONFIRMED';
-      const restoreTo =
-        previous === 'DISPUTED' || previous === 'CANCELLED'
-          ? 'CONFIRMED'
-          : previous;
-      await transition(ctx, row, restoreTo, 'registration.dispute_closed', {
-        restoresAuditId: openedRow?.id,
+      await transition(ctx, row, 'CONFIRMED', 'registration.dispute_closed', {
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,
         disputeStatus: dispute.status,

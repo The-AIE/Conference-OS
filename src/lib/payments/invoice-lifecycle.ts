@@ -31,7 +31,7 @@ export async function resolveRefundActivity(
     }
     const state = activity.payload as Record<string, unknown>;
     // Old attempts may close their own tracking row, but cannot overwrite a newer capture attempt.
-    if (state.stripeRefundId !== stripeRefundId || state.refundStatus === 'succeeded') return true;
+    if ((typeof state.stripeRefundId === 'string' && state.stripeRefundId !== stripeRefundId) || state.refundStatus === 'succeeded') return true;
     const attempt = typeof state.refundAttempt === 'number' ? state.refundAttempt : 0;
     const refundStatus = status === 'SUCCEEDED' ? 'succeeded' : 'failed';
     await reconcileActivityRow({ id, eventId: pending.eventId, name, actorType: 'SYSTEM', dispatchedAt: resolvedAt, payload: {

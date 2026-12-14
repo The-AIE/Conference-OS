@@ -434,4 +434,150 @@ describeWithPostgres('invoice settlement foundation (#665)', getDb => {
     expect(rows).toHaveLength(2); expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'SUCCEEDED' }), other]));
     await f.deliver(); expect(seam.create).toHaveBeenCalledTimes(calls); expect(effects.size).toBe(1);
   });
+
+  it.each(['missing', 'matching', 'newer'].flatMap(identity => ['succeeded', 'failed'].map(status => ({ identity, status }))))('checkout capture terminal identity $identity / $status survives replay', async ({ identity, status }) => {
+    const f = await fixture(true, true); refundStatus = 'pending'; await f.deliver();
+    const activity = (await f.activities())[0], payload = activity.payload as Record<string, unknown>, refund = [...effects.values()][0];
+    delete payload.refundIdempotencyScope; delete payload.refundAttempt;
+    if (identity === 'missing') delete payload.stripeRefundId;
+    if (identity === 'newer') payload.stripeRefundId = 're_newer_attempt';
+    await f.db.domainEvent.update({ where: { id: activity.id }, data: { payload: JSON.parse(JSON.stringify(payload)) } });
+    refund.status = status as Stripe.Refund['status']; await terminal(refund);
+    expect((await f.activities())[0].payload).toMatchObject({ refundStatus: identity === 'newer' ? 'pending' : status });
+    expect(await f.db.pendingRefund.findUnique({ where: { stripeRefundId: refund.id } })).toMatchObject({ status: status.toUpperCase() });
+    const after = await f.activities(); await terminal(refund); expect(await f.activities()).toEqual(after);
+  });
+
+  it.each(['failed', 'pending'].flatMap(status => [-1, 0, 1].flatMap(offset => ['empty', 'throw'].map(read => ({ status, offset, read })))))('tracked $status survives unavailable provider evidence at deadline $offset / $read', async ({ status, offset, read }) => {
+    const f = await fixture(true, true); refundStatus = status as Stripe.Refund['status']; await f.deliver();
+    // A failed attempt is not due until the cutoff: the durable provider row remains authoritative.
+    const activity = (await f.activities())[0];
+    await f.db.domainEvent.update({ where: { id: activity.id }, data: { payload: { ...activity.payload as object, retryAt: now.getTime() + 7 * 24 * hour } } });
+    vi.setSystemTime(now.getTime() + 7 * 24 * hour + offset);
+    if (read === 'throw') seam.list.mockRejectedValue(new Error('private provider response')); else seam.list.mockResolvedValue({ has_more: false, data: [] });
+    await f.deliver(); await f.deliver(); expect(effects.size).toBe(1); expect(seam.create).toHaveBeenCalledTimes(1);
+    const payload = (await f.activities())[0].payload;
+    expect(payload).toMatchObject({ refundStatus: status });
+    if (status === 'failed' && offset >= 0) expect(payload).toHaveProperty('disposition', 'manual_review');
+    if (status === 'pending') expect(payload).not.toHaveProperty('disposition');
+    expect(await f.db.pendingRefund.findMany({ where: { eventId: f.event.id } })).toEqual([expect.objectContaining({ status: status.toUpperCase() })]);
+    expect(JSON.stringify(payload)).not.toContain('private provider response');
+  });
+
+  it('sweep recovers a death after claim commit with the same attempt and one create', async () => {
+    const f = await fixture(true, true); refundStatus = 'failed'; await f.deliver(); const before = await f.state();
+    await f.db.domainEvent.deleteMany({ where: { eventId: { not: f.event.id } } });
+    vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.setSystemTime(now.getTime() + hour); refundStatus = 'succeeded';
+    let claimed: Record<string, unknown> = {};
+    seam.list.mockImplementationOnce(async () => {
+      claimed = (await f.activities())[0].payload as Record<string, unknown>;
+      // Simulate process loss: no finalization transaction can commit after the provider read fails.
+      seam.db = new Proxy(f.db, { get(target, key) { if (key === '$transaction') return async () => { throw new Error('synthetic worker death'); }; const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value; } });
+      throw new Error('private provider read failure');
+    });
+    await expect(retryDueInvoiceRefunds()).resolves.toEqual({ attempted: 1 }); seam.db = f.db;
+    expect(claimed).toMatchObject({ refundStatus: 'pending', refundAttempt: 1, refundIdempotencyScope: `ticket-invoice-${invoice.id}-pi_cover-attempt-1`, retryAt: expect.any(Number) });
+    expect(effects.size).toBe(1); vi.setSystemTime(now.getTime() + hour + 5 * 60_000);
+    await retryDueInvoiceRefunds(); expect(effects.size).toBe(2);
+    expect([...effects.keys()][1]).toBe(`conference-os-refund-${claimed.refundIdempotencyScope}`);
+    const calls = seam.create.mock.calls.length; await retryDueInvoiceRefunds(); await f.deliver();
+    expect(seam.create).toHaveBeenCalledTimes(calls); expect(await f.state()).toEqual(before);
+    expect((await f.activities())[0].payload).toMatchObject({ refundStatus: 'succeeded', refundAttempt: 1 });
+  });
+
+  it('sweep does not reclaim a genuinely pending provider refund', async () => {
+    const f = await fixture(true, true); refundStatus = 'pending'; await f.deliver();
+    await f.db.domainEvent.deleteMany({ where: { eventId: { not: f.event.id } } });
+    vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.setSystemTime(now.getTime() + 2 * hour);
+    seam.list.mockClear(); await retryDueInvoiceRefunds(); expect(seam.list).not.toHaveBeenCalled(); expect(effects.size).toBe(1);
+  });
+
+  it.each(['missing time', 'incomplete', 'currency', 'unsafe amount', 'provider read', 'serialization'])('sweep isolates a lower-ID poison row: %s', async mode => {
+    const f = await fixture(true, true); refundStatus = 'failed'; await f.deliver();
+    await f.db.domainEvent.deleteMany({ where: { eventId: { not: f.event.id } } });
+    const healthyInvoice = structuredClone(invoice), healthyId = (await f.activities())[0].id, before = await f.state();
+    const poison = await fixture(true, true); await poison.deliver(); const badInvoice = structuredClone(invoice);
+    invoice = healthyInvoice; const bad = (await poison.activities())[0], payload = bad.payload as Record<string, unknown>;
+    delete payload.capturedAt;
+    await poison.db.domainEvent.update({ where: { id: bad.id }, data: { id: `000-${bad.id}`, payload: JSON.parse(JSON.stringify(payload)) } });
+    expect(`000-${bad.id}` < healthyId).toBe(true);
+    if (mode === 'missing time') badInvoice.payments!.data[0].status_transitions.paid_at = null;
+    if (mode === 'incomplete') badInvoice.payments!.has_more = true;
+    if (mode === 'currency') Reflect.deleteProperty(badInvoice, 'currency');
+    if (mode === 'unsafe amount') badInvoice.amount_paid = Number.MAX_SAFE_INTEGER + 1;
+    seam.retrieve.mockImplementation(async id => { if (id !== badInvoice.id) return healthyInvoice; if (mode === 'provider read') throw new Error('private provider response'); return badInvoice; });
+    if (mode === 'serialization') {
+      const original = f.db.$transaction.bind(f.db); let failures = 0;
+      seam.db = new Proxy(f.db, { get(target, key) { if (key === '$transaction') return (...args: Parameters<typeof original>) => { if (failures++ < 4) return Promise.reject(Object.assign(new Error('synthetic serialization'), { code: 'P2034' })); return Reflect.apply(original, target, args); }; const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value; } });
+    }
+    vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.setSystemTime(now.getTime() + hour); refundStatus = 'succeeded';
+    await expect(retryDueInvoiceRefunds()).resolves.toEqual({ attempted: 2 });
+    expect((await f.activities())[0].payload).toMatchObject({ refundStatus: 'succeeded', refundAttempt: 1 });
+    expect(await f.state()).toEqual(before);
+    if (mode !== 'missing time') expect(await f.db.domainEvent.findUnique({ where: { id: `000-${bad.id}` } })).toMatchObject({ payload: { retryReason: 'invoice_refund_sweep_retry' } });
+    else expect(await poison.activities()).toEqual(expect.arrayContaining([expect.objectContaining({ payload: expect.objectContaining({ disposition: 'manual_review' }) })]));
+    expect(JSON.stringify([seam.warn.mock.calls, await poison.activities()])).not.toContain('private provider response');
+  });
+
+  it.each(['missing', 'recent', 'expired'])('sold-out invoice validates capture time before cancelling seats: %s', async mode => {
+    const f = await fixture(false);
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { inventoryExpiresAt: new Date(now.getTime() - 1) } });
+    await f.db.registration.createMany({ data: [0, 1].map(() => ({ eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, firstName: 'Other', lastName: 'Buyer', email: 'other@example.com', status: 'CONFIRMED' as const })) });
+    invoice.payments!.data[0].status_transitions.paid_at = mode === 'missing' ? null : now.getTime() / 1000 - (mode === 'expired' ? 8 * 86400 : 0);
+    const before = await f.state(); await f.deliver(); const after = await f.state();
+    if (mode === 'missing') expect(after).toEqual(before); else expect(after.seats.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
+    expect(effects.size).toBe(mode === 'recent' ? 1 : 0);
+    if (mode !== 'recent') expect((await f.activities())[0].payload).toHaveProperty('disposition', 'manual_review');
+    await f.deliver(); expect(await f.state()).toEqual(after);
+  });
+
+  it.each([false, true].flatMap(reverse => [false, true].map(cancel => ({ reverse, cancel }))))('two capture disputes restore only after the last blocker: reverse=$reverse cancel=$cancel', async ({ reverse, cancel }) => {
+    const f = await fixture(); invoice.payments!.data = [payment('pi_first', 800), payment('pi_second', 1200)]; await f.deliver();
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CHECKED_IN', checkInAt: now } });
+    const store = createPrismaPaymentStateStore(), idempotencyStore = createMemoryIdempotencyStore();
+    const deliver = async (id: string, status: string) => {
+      const event = { id: `evt_${randomUUID()}`, type: status === 'won' ? 'charge.dispute.closed' : 'charge.dispute.created', data: { object: { id } } };
+      const stripe = { retrieveDispute: async () => ({ id, status, payment_intent: id === 'dp_first' ? 'pi_first' : 'pi_second', amount: id === 'dp_first' ? 800 : 1200 }) } as unknown as StripeCanonicalReader;
+      await handlePaymentLifecycleEvent({ event, store, stripe, idempotencyStore }); const after = await f.state();
+      await handlePaymentLifecycleEvent({ event, store, stripe, idempotencyStore }); expect(await f.state()).toEqual(after);
+      await handlePaymentLifecycleEvent({ event: { ...event, id: `evt_${randomUUID()}` }, store, stripe, idempotencyStore }); expect(await f.state()).toEqual(after);
+    };
+    const blocked = async () => {
+      const seats = (await f.state()).seats; expect(seats.map(row => row.status)).toEqual(['DISPUTED', 'DISPUTED']);
+      for (const seat of seats) {
+        expect(await reconcileCheckInScan(f.event.id, { clientScanId: randomUUID(), scannedAt: now.toISOString(), registrationId: seat.id }, now)).toMatchObject({ status: 'conflict', code: 'REGISTRATION_DISPUTED' });
+        expect(transferUnavailableReason({ transfersEnabled: true, cutoffAt: new Date(now.getTime() + hour), status: seat.status, checkInAt: null, now })).toBe('Only confirmed tickets can be transferred');
+        expect(registrationGrantsWorkshopAccess('fixture-user', seat.status)).toBe(false);
+      }
+    };
+    await deliver('dp_first', 'needs_response'); await blocked(); await deliver('dp_second', 'needs_response'); await blocked();
+    expect(await f.db.auditLog.count({ where: { entityId: { in: f.order.registrations.map(row => row.id) }, action: 'registration.dispute_opened' } })).toBe(4);
+    await deliver(reverse ? 'dp_second' : 'dp_first', 'won'); await blocked();
+    if (cancel) await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CANCELLED' } });
+    await deliver(reverse ? 'dp_first' : 'dp_second', 'won');
+    expect((await f.state()).seats.map(row => row.status)).toEqual(Array(2).fill(cancel ? 'CANCELLED' : 'CHECKED_IN'));
+  });
+
+  it.each([false, true])('unconfirmed provider reads recover on the five-minute boundary; legacy claim=%s', async legacy => {
+    const f = await fixture(true, true); refundStatus = 'failed'; await f.deliver();
+    await f.db.domainEvent.deleteMany({ where: { eventId: { not: f.event.id } } });
+    vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.setSystemTime(now.getTime() + hour); refundStatus = 'succeeded';
+    seam.list.mockRejectedValueOnce(new Error('private provider response')); await retryDueInvoiceRefunds();
+    const activity = (await f.activities())[0], payload = activity.payload as Record<string, unknown>;
+    expect(payload).toMatchObject({ refundStatus: 'failed', refundAttempt: 1, retryAt: now.getTime() + hour + 5 * 60_000 });
+    if (legacy) await f.db.domainEvent.update({ where: { id: activity.id }, data: { payload: { ...activity.payload as object, refundStatus: 'pending', retryAt: null } } });
+    else { vi.setSystemTime(now.getTime() + hour + 5 * 60_000 - 1); await retryDueInvoiceRefunds(); expect(effects.size).toBe(1); }
+    vi.setSystemTime(now.getTime() + hour + 5 * 60_000); await retryDueInvoiceRefunds();
+    expect(effects.size).toBe(2); expect([...effects.keys()][1]).toBe(`conference-os-refund-${payload.refundIdempotencyScope}`);
+    const calls = seam.create.mock.calls.length; await retryDueInvoiceRefunds(); await f.deliver(); expect(seam.create).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each(['FAILED', 'missing'])('a stale pending claim cannot override provider tracking: %s', async status => {
+    const f = await fixture(true, true); refundStatus = 'pending'; await f.deliver();
+    if (status === 'missing') await f.db.pendingRefund.deleteMany({ where: { eventId: f.event.id } });
+    else await f.db.pendingRefund.updateMany({ where: { eventId: f.event.id }, data: { status: 'FAILED' } });
+    vi.setSystemTime(now.getTime() + 7 * 24 * hour); seam.list.mockRejectedValue(new Error('private provider response'));
+    await f.deliver(); expect((await f.activities())[0].payload).toMatchObject({ refundStatus: 'failed', disposition: 'manual_review' });
+    const after = await f.activities(); await f.deliver(); expect(await f.activities()).toEqual(after); expect(effects.size).toBe(1);
+  });
 }, { runChild: createSetsidPostgresRunner() });
