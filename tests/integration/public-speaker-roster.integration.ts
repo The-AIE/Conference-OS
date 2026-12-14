@@ -313,6 +313,40 @@ describeWithPostgres("bounded public speaker roster production contract (#726)",
     }
   });
 
+  it("includes matching row-backed appearances from both session IDs and the slug while excluding stale flat labels in SQL", async () => {
+    const { db, event } = await fixture();
+    const flat = await db.session.create({ data: session(event.id, "Ada Lovelace", {
+      id: "matching-first", speakerTitle: "Flat-owned title",
+    }) });
+    const mixed = await db.session.create({ data: { ...session(event.id, "  ada\tLOVELACE ", {
+      id: "matching-second", speakerTitle: "Flat fallback title",
+    }), speakers: { create: [
+      { name: "\u00a0ADA  Lovelace\ufeff", displayOrder: 0, title: "Row-owned title" },
+      { name: "Grace Hopper", displayOrder: 1, title: "Unrelated title" },
+    ] } } });
+    await db.session.create({ data: { ...session(event.id, "Ada Lovelace", { id: "stale-flat" }),
+      speakers: { create: { name: "Grace Hopper" } },
+    } });
+    await db.session.create({ data: { ...session(event.id, "Ada Lovelace", { id: "different-row" }),
+      speakers: { create: { name: "Ada Lovelace Jr" } },
+    } });
+    for (const [key, title] of [
+      [flat.id, "Flat-owned title"], [mixed.id, "Row-owned title"], ["ada-lovelace", "Flat-owned title"],
+    ]) {
+      reads.length = 0;
+      const profile = await findPublicEventSpeaker(event.slug, key);
+      expect(profile?.sessions.map((row) => row.id)).toEqual([flat.id, mixed.id]);
+      expect(profile?.display.jobTitle).toBe(title);
+      if (key === flat.id) {
+        // SQL must include the matching row and exclude both stale labels before hydration.
+        expect(reads).toEqual([
+          { operation: "findFirst", rows: 1 }, { operation: "$queryRaw", rows: 2 },
+          { operation: "findMany", rows: 2 },
+        ]);
+      }
+    }
+  });
+
   it("pages canonical flat peers with bounded SQL and hydration while returning the complete ordered profile", async () => {
     const { db, event } = await fixture();
     const ids = Array.from({ length: 105 }, (_, i) => `peer-${String(i).padStart(3, "0")}`);

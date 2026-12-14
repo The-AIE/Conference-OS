@@ -229,7 +229,7 @@ async function resolvePersonDisplay(
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
 }
 
-/** Match flat identities in PostgreSQL; hydrate at most 100 eligible peers per read. */
+/** Match a flat entry's identity against named rows or the flat fallback; hydrate at most 100 peers per read. */
 async function findFlatSpeakerPeers(eventId: string, name: string | null) {
   const batchSize = 100;
   const nameKey = publicSpeakerNameKey(name);
@@ -243,9 +243,11 @@ WHERE s."eventId" = ${eventId} AND s."isPublished" = true
  AND (e."scheduleStatus" IS NULL OR e."scheduleStatus" = 'PUBLISHED')
  AND s."sessionType" NOT IN ('BREAK', 'LUNCH', 'NETWORKING')
  AND s."startTime" >= e."startDate" AND s."endTime" <= e."endDate" AND s."endTime" > s."startTime"
- AND NOT EXISTS (SELECT 1 FROM "SessionSpeaker" p WHERE p."sessionId" = s.id AND p.name COLLATE "C" ~ '[A-Za-z0-9]')
- AND translate(regexp_replace(btrim(coalesce(s."speakerName", ''), ${SPEAKER_WHITESPACE}),
-   ${`[${SPEAKER_WHITESPACE}]+`}, ' ', 'g'), ${SPEAKER_KEY_UPPER}, ${SPEAKER_KEY_LOWER}) COLLATE "C" = ${nameKey}
+ AND EXISTS (SELECT 1 FROM (
+   SELECT p.name FROM "SessionSpeaker" p WHERE p."sessionId" = s.id AND p.name COLLATE "C" ~ '[A-Za-z0-9]'
+   UNION ALL SELECT s."speakerName" WHERE NOT EXISTS (SELECT 1 FROM "SessionSpeaker" p WHERE p."sessionId" = s.id AND p.name COLLATE "C" ~ '[A-Za-z0-9]')
+ ) person WHERE translate(regexp_replace(btrim(coalesce(person.name, ''), ${SPEAKER_WHITESPACE}),
+   ${`[${SPEAKER_WHITESPACE}]+`}, ' ', 'g'), ${SPEAKER_KEY_UPPER}, ${SPEAKER_KEY_LOWER}) COLLATE "C" = ${nameKey})
  ${cursor === undefined ? Prisma.empty : Prisma.sql`AND s.id COLLATE "C" > ${cursor}`}
 ORDER BY s.id COLLATE "C" LIMIT ${batchSize}`);
     if (!ids.length) break;
@@ -258,8 +260,7 @@ ORDER BY s.id COLLATE "C" LIMIT ${batchSize}`);
     });
     // Recheck after hydration: publication or speaker rows may have changed since the ID read.
     sessions.push(...peers.filter((session) => publicSpeakerEvent(session.event) &&
-      sessionInEventWindow(session, session.event) && !sessionHasSpeakerRows(session) &&
-      publicSpeakerNameKey(session.speakerName) === nameKey));
+      sessionInEventWindow(session, session.event) && personOnSession(session, nameKey)));
     if (ids.length < batchSize) break;
     cursor = ids[ids.length - 1]!.id;
   }

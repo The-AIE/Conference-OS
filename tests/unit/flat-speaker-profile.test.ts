@@ -6,10 +6,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { findPublicEventSpeaker } from '@/lib/public-speaker-session';
 
-const mocks = vi.hoisted(() => ({ first: vi.fn(), many: vi.fn(), raw: vi.fn(), profile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ first: vi.fn(), many: vi.fn(), raw: vi.fn(), profile: vi.fn(), event: vi.fn() }));
 vi.mock('@/lib/db', () => ({ prisma: {
   session: { findFirst: mocks.first, findMany: mocks.many },
   $queryRaw: mocks.raw, userProfile: { findMany: mocks.profile },
+  event: { findUnique: mocks.event },
 } }));
 const start = new Date('2099-06-01T10:00:00Z');
 const end = new Date('2099-06-01T11:00:00Z');
@@ -60,5 +61,30 @@ it('rechecks changed names, named rows, event privacy and eligibility after hydr
   const result = await findPublicEventSpeaker(event.slug, own.id);
   expect(result?.sessions.map(({ id }) => id)).toEqual(['first']);
   expect(result?.display.jobTitle).toBe('Owned first');
+  expect(mocks.profile).not.toHaveBeenCalled();
+});
+
+it('keeps matching named rows through both session IDs and the slug while rejecting stale hydrated identities', async () => {
+  const flat = session('first');
+  const mixed = { ...session('second', '  ada\tLOVELACE '), speakers: [
+    { name: '\u00a0ADA  Lovelace\ufeff', displayOrder: 0, title: 'Row-owned title' },
+    { name: 'Grace Hopper', displayOrder: 1, title: 'Unrelated title' },
+  ] };
+  const stale = { ...session('stale'), speakers: [{ name: 'Grace Hopper', displayOrder: 0 }] };
+  const different = session('different', 'Ada Lovelace Jr');
+  // Simulate candidates that acquired unrelated identities after the SQL read.
+  mocks.raw.mockResolvedValue([flat, mixed, stale, different].map(({ id }) => ({ id })));
+  mocks.many.mockResolvedValue([flat, mixed, stale, different]);
+  mocks.event.mockResolvedValue(event);
+  for (const [key, own, title] of [
+    [flat.id, flat, flat.speakerTitle],
+    [mixed.id, mixed, 'Row-owned title'],
+    ['ada-lovelace', null, flat.speakerTitle],
+  ] as const) {
+    mocks.first.mockResolvedValue(own);
+    const result = await findPublicEventSpeaker(event.slug, key);
+    expect(result?.sessions.map(({ id }) => id)).toEqual(['first', 'second']);
+    expect(result?.display.jobTitle).toBe(title);
+  }
   expect(mocks.profile).not.toHaveBeenCalled();
 });

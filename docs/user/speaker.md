@@ -103,6 +103,9 @@ events do not contribute to public speaker previews or profiles.
 
 For sessions without named speaker rows, case and whitespace variants of the
 same name share the complete eligible session list on the speaker profile.
+That list also includes appearances with a named speaker row matching the same
+identity. A stale flat name cannot include a session whose named speakers are
+all different people.
 Opening that profile through a session link still uses that session's own
 snapshot fields.
 
