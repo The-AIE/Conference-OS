@@ -17,6 +17,7 @@ these inputs and no others:
 | Input | Exact repository authority | Owner |
 |---|---|---|
 | Framework compatibility | Raw bytes of root `package.json`, `package-lock.json`, and future checked-in `docs/design/fixtures/mcp-coverage/next-16.5.0.json`; all identify the same supported exact Next version | dependency owners |
+| Unicode normalization evidence | Raw bytes of future checked-in Unicode 16.0.0 files under `docs/design/fixtures/mcp-coverage/unicode-16.0.0/`: `DerivedNormalizationProps.txt`, `UnicodeData.txt`, `CompositionExclusions.txt`, and `PropList.txt` | normalization reviewers |
 | Extension/config authority | Raw bytes of future `src/lib/page-extensions.ts` and root `next.config.ts` | routing/configuration owners |
 | Route tree | Complete repository-root traversal of `src/app/` through the closed filesystem adapter below | App Router route owners |
 | Coverage manifest | Raw bytes of future `docs/mcp-coverage.json` | route owners |
@@ -42,7 +43,8 @@ stable authority-specific prefix and exit nonzero:
 - `unreadable coverage manifest: docs/mcp-coverage.json: <reason>`;
 - `unreadable reviewed bindings: docs/mcp-coverage-bindings.json: <reason>`;
 - `unreadable issue evidence: docs/mcp-coverage-issue-evidence.json: <reason>`;
-- `unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.0.json: <reason>`.
+- `unreadable framework evidence: docs/design/fixtures/mcp-coverage/next-16.5.0.json: <reason>`;
+- `unreadable Unicode evidence: docs/design/fixtures/mcp-coverage/unicode-16.0.0: <reason>`.
 
 A descriptor syntax failure never reports `unreadable extension authority`,
 and a Next config failure never reports a descriptor diagnostic. Defaults are
@@ -76,21 +78,27 @@ object literal must have the direct property
 shorthand, second property, mutation, computed property, spread-supplied value,
 post-wrapper override, or separately written equal array.
 
-Wrapper composition is a closed, statically traced flow of local `const`
-identifiers. Starting at the base config, each next value is either the prior
-identifier, a wrapper call whose first argument is the prior identifier, or a
-conditional whose branches are those two forms. The default export is exactly
-the final identifier or final wrapper call. It may not spread, await, clone, or
-reconstruct wrapper output. Thus Sentry, BotID, and every other wrapper receive
-the real extensions before they compute their settings, while an object,
-function config, or Promise config returned by the outer wrapper is exported
-unchanged. A skipped value, a branch that does not carry the prior identifier,
-post-wrapper spread, later property write, alternate export, or unresolved flow
-fails `unreadable Next config authority`.
+Wrapper composition is closed to the repository's exact export chain. The file
+must import unaliased `withSentryConfig` from `@sentry/nextjs/config` and
+unaliased `withBotId` from `botid/next/config`. Exactly one local `const`
+identifier is initialized by the base `NextConfig` object literal containing
+`pageExtensions: PAGE_EXTENSIONS`. A second local `const` is initialized by
+the repository's Sentry-first conditional: the true branch is
+`withSentryConfig(baseIdentifier, optionsObject)` and the false branch is that
+same base identifier. A third local `const` is initialized by
+`withBotId(sentryIdentifier)`, and the default export is exactly that third
+identifier.
 
-The guard proves this limited AST dataflow and symbol identity without calling
-a wrapper. Comments, plugin output, and environment-sensitive selection are not
-extension authorities.
+Within this traced export composition, any other callee or call, reversed or
+repeated wrapper, skipped prior identifier, Promise input, spread, `await`,
+clone, reconstruction, later property write, alternate export, or unresolved
+flow fails `unreadable Next config authority`. In particular, a local helper
+such as `drop(baseIdentifier)` is not a wrapper authority. The guard proves
+only the exact AST chain and bound import identities without calling either
+wrapper; it makes no general claim that arbitrary calls or either wrapper
+preserve object, function, or Promise inputs. Unrelated base-config expressions,
+comments, plugin output, and environment-sensitive settings are not extension
+authorities and are never executed.
 
 The first implementation supports exactly Next `16.5.0`. The dependency in
 `package.json`, `package-lock.json`'s
@@ -124,7 +132,7 @@ implementation must add
     "uppercaseUnderscoreEscape": "%5F -> _; %5f remains literal",
     "privateDirectoryOrder": "prune a raw leading-underscore directory before decoding",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
-    "interceptionSplit": "select the first marker by segment/order, then split the complete path on that marker substring with limit 2"
+    "interceptionSplit": "select and validate the first marker on the raw app path by segment/order, split the complete raw path on that marker substring with limit 2, then strip groups and slots only from the intercepting side"
   }
 }
 ```
@@ -181,15 +189,41 @@ guard reads its raw bytes and accepts only these current AST shapes:
 - `CAP_RANK`: closed `read`/`speaker`/`event`/`system` numeric-literal object;
 - `ROLE_RANK`: closed `speaker_admin`/`event_admin`/`cos_admin` object whose
   values directly reference `CAP_RANK` properties;
-- `roleRank`, `roleCanReach`, and `minRoleForTier`: the current direct
-  conditional/comparison/return-chain AST shapes connecting those objects to
-  tier reachability and minimum roles.
+- `roleRank`, `roleCanReach`, and `minRoleForTier`: exact current function-body
+  AST matches, including these named calls and element accesses:
 
-Only after every selected declaration and reference matches does the parser
-derive the event-admin scope set and tier/minimum-role matrix. Aliases, calls,
-spreads, computed properties, imports, duplicate keys, missing/extra members,
-changed control flow, or any unsupported syntax fail `unreadable ACL
-authority`. Unrelated declarations are not evaluated.
+```ts
+function roleRank(role: McpRole | null): number {
+  return role ? ROLE_RANK[role] : CAP_RANK.read;
+}
+
+export function roleCanReach(role: McpRole | null, tier: McpToolTier): boolean {
+  return roleRank(role) >= CAP_RANK[tier];
+}
+
+function minRoleForTier(tier: McpToolTier): McpMinRole {
+  if (tier === "system") return "cos_admin";
+  if (tier === "event") return "event_admin";
+  if (tier === "speaker") return "speaker_admin";
+  return "read_only";
+}
+```
+
+The parser matches only those named data declarations and three function
+bodies, then interprets their literals, `CAP_RANK`/`ROLE_RANK` references,
+`ROLE_RANK[role]` and `CAP_RANK[tier]` element accesses, and the named
+`roleRank(role)` call without executing the module. Alias, call, spread, or
+computed-property bans apply to deviations in those selected declarations and
+bodies; the two specified element accesses and one specified call are required,
+not deviations. Duplicate keys, missing/extra members, an equivalent rewritten
+`if`, changed reachability control flow, or any other unsupported selected
+syntax fails `unreadable ACL authority`. Imports and unrelated declarations,
+including the unrelated `SITE_ADMIN_ROLE` import, are ignored rather than
+evaluated.
+
+The unmodified authority therefore derives that `event_admin` reaches the
+`event` threshold (above `read` and `speaker`) but not `system`, and that its
+default scope set includes `checkin:write`.
 
 Effective denial is descriptor `denied: true` OR exact name membership in raw
 `MCP_TOOL_DENYLIST`. Descriptor `denied: false` cannot override the denylist.
@@ -301,10 +335,11 @@ still verifies that route source performs the pinned redirect.
 
 ## Rationale normalization and placeholder rejection
 
-Normalization precedes every acceptance decision. The implementation vendors
-Unicode 16.0.0 `NFKC_CF` mappings from `DerivedNormalizationProps.txt`, plus
-the Unicode 16.0.0 `UnicodeData.txt`, `CompositionExclusions.txt`, and
-`PropList.txt` data needed for trailing NFC, category, and property decisions.
+Normalization precedes every acceptance decision. The implementation reads
+only the four checked-in Unicode 16.0.0 evidence files named in the input table.
+It vendors `NFKC_CF` mappings from `DerivedNormalizationProps.txt`, plus
+`UnicodeData.txt`, `CompositionExclusions.txt`, and `PropList.txt` data needed
+for trailing NFC, category, and property decisions.
 Missing, malformed, mixed-version, or incomplete tables fail closed. Node's
 current Unicode tables are not an authority.
 
@@ -319,15 +354,19 @@ rationales and deny entries.
 
 Reject first when the normalized result is empty. This includes raw empty or
 whitespace, punctuation-only `—` and `...`, lone `\u200b`, compatibility
-punctuation `﹣`, symbol-only `~`, `+`, `|`, `^`, `=`, `$`, `™`, `☃`, and
-mixed punctuation/symbol `-->`; every listed value normalizes exactly to `""`
-and belongs to the empty-output rejection class. Exact raw binding cannot bless
-an empty result.
+punctuation `﹣`, symbol-only `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and mixed
+punctuation/symbol `-->`; every listed value normalizes exactly to `""` and
+belongs to the empty-output rejection class. Exact raw binding cannot bless an
+empty result. Unicode 16.0.0 `NFKC_CF` instead maps compatibility symbols
+U+2122 TRADE MARK SIGN `™` to `tm` and U+2120 SERVICE MARK `℠` to `sm` before
+the symbol-removal step; those letter images survive the complete pipeline.
 
 Then reject only an exact full-string member of this closed normalized deny
 set: `n a`, `na`, `todo`, `tbd`, `later`, `future`, `pending`, `none`,
-`coming soon`, `not yet`, `not currently exposed`, `n a add later`, and
-`not currently exposed waiting`. There is no prefix or substring rejection.
+`coming soon`, `not yet`, `not currently exposed`, `n a add later`,
+`not currently exposed waiting`, `tm`, and `sm`. There is no prefix or
+substring rejection. The exact `tm` and `sm` entries reject trademark-only and
+service-mark-only rationales after their nonempty compatibility mappings.
 
 Full-pipeline outputs are pinned: `n/a` -> `n a`; `n/a - add later` ->
 `n a add later`; `not currently exposed: waiting` ->
@@ -363,17 +402,25 @@ Normalization follows the checked-in Next evidence:
    with `_`; lowercase `%5f` remains literal. A manifest key containing exact
    uppercase `%5F` is noncanonical; a literal underscore or lowercase `%5f`
    may be canonical.
-2. Remove route-group segments and named parallel-slot segments from the URL;
-   neither consumes an interception climb. Preserve full source provenance,
-   including group and slot lineage, before the organizer filter.
-3. On the group/slot-normalized app path, scan segments in order and select the
-   first marker by Next's order `(..)(..)`, `(.)`, `(..)`, `(...)` when a
-   segment starts with it. Then split the complete path at the first occurrence
-   of that exact marker substring, as Next's `path.split(marker, 2)` does.
-   The marker substring must occur exactly once in the complete path. A repeat,
-   including one embedded in overlapping later marker text, fails closed.
-   Later marker-looking text may remain literal only when it does not contain
-   the selected marker substring and the result is otherwise modeled.
+2. Before removing any route group or parallel slot, scan the raw retained
+`src/app` path segments in order and select the first marker by Next's order
+`(..)(..)`, `(.)`, `(..)`, `(...)` when a segment starts with it. Validate and
+split the complete raw path at the first occurrence of that exact marker
+substring, as Next's `path.split(marker, 2)` does. The selected marker substring
+must occur exactly once in the complete path. A repeat, including one embedded
+in overlapping later marker text, fails closed. Later marker-looking text may
+remain literal only when it does not contain the selected marker substring and
+the result is otherwise modeled.
+3. A raw route-group candidate starts with `(` and ends with `)`. It is a
+removable route group only when it does not start with any interception-marker
+prefix. A raw segment that is both a route-group candidate and starts with a
+marker, including bare `(.)`, `(..)`, `(..)(..)`, or `(...)`, fails
+`invalid-interception`; it is never silently stripped as a group. For an
+interception path, remove route groups and named parallel slots only from the
+intercepting side after marker selection and splitting. For a marker-free path,
+remove them from the ordinary URL path. Neither consumes an interception climb.
+Preserve full source provenance, including group and slot lineage, before the
+organizer filter.
 4. `(.)` starts from the intercepting route, `(..)` climbs one URL segment,
    `(..)(..)` climbs two, and `(...)` starts at the `src/app` URL root. Groups
    and slots consume no climb. Resolve the full target before filtering for
@@ -447,9 +494,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | Red-first acceptance or mutation | Required proof |
 |---|---|
 | Public command runs with `DATABASE_URL` unset and production-shaped, a failing Git executable, and throwing wrapper/server modules | Byte-identical inventory/diagnostics; no forbidden code executes |
-| Syntax errors are introduced separately in extension, config, descriptor, ACL, manifest, bindings, issue evidence, and framework evidence | Each fails with only its authority-specific stable prefix; descriptor failure never says extension |
-| Base config has `pageExtensions: PAGE_EXTENSIONS`, Sentry receives base, BotID receives Sentry result, and final export is BotID result | Passes static flow without wrapper execution; every wrapper sees extensions and output shape is preserved |
-| Extension value is separately written, assigned only after wrapping, or final export spreads wrapper result; wrapper is typed as object/function/Promise in focused fixtures | Each fails; no spread can discard function/Promise output |
+| Syntax errors are introduced separately in extension, config, descriptor, ACL, manifest, bindings, issue evidence, framework evidence, and checked-in Unicode evidence | Each fails with only its authority-specific stable prefix; descriptor failure never says extension |
+| Exact repository chain has one base object literal with `pageExtensions: PAGE_EXTENSIONS`, imported Sentry receives base conditionally, imported BotID receives Sentry result, and final export is that exact BotID-result identifier | Passes static composition proof without wrapper execution |
+| Extension value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails `unreadable Next config authority`; only the exact repository chain is supported |
 | Import is aliased/duplicated, base property is shorthand/computed/duplicated, branch skips prior config, or a property/spread follows authority | Static config binding fails |
 | Manifest, root-lock, resolved-lock, and framework evidence versions/integrity match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails compatibility/evidence binding |
 | Framework fixture omits/duplicates an excerpt ID, changes literal case or excerpt/hash, or claims upgrade with only installed/network docs | Closed evidence check fails; checked-in evidence is sufficient offline |
@@ -465,6 +512,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | `@modal/(...)organizer/(..)secret/page.tsx` | Exact key `(..)secret`; later text is literal because it lacks selected `(...)` substring |
 | `(admin)/organizer/events/@modal/(...)organizer/events/(.)settings/page.tsx` | Exact key `events/(.)settings`; classifying only `events/settings` fails |
 | `(admin)/organizer/events/[slug]/(.)photo/(..)detail/page.tsx` beside `(admin)/organizer/events/[slug]/detail/page.tsx` | Positive first-marker case yields distinct exact key `events/[slug]/photo/(..)detail` |
+| `(admin)/organizer/feed/(.)/photo/page.tsx` | Bare marker overlaps route-group form and fails `invalid-interception`; it never inventories as `feed/photo` |
 | `(admin)/organizer/a/(.)b/(.)c/page.tsx` | Repeated selected substring fails invalid interception; never yields `a/b/c` |
 | `(admin)/organizer/x/(..)y/(..)(..)z/page.tsx` | Overlapping later text contains selected `(..)` substring and fails invalid interception; no truncated or invented key |
 | `(admin)/organizer/a/b/(..)(..)c/page.tsx` with a valid target | Single two-level marker is positive and resolves exact key `c` |
@@ -474,7 +522,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | Descriptor is event-tier read, `denied:false`, no extra scopes, matching min role, event target | Valid event-tier read passes every parsed ACL/descriptor/list/call check |
 | Same descriptor name is `exec_command`, still `denied:false` | Fails because raw `MCP_TOOL_DENYLIST` wins |
 | Remove `checkin:write` from raw `DEFAULT_SCOPES_FOR_ROLE.event_admin` while assigned tool requires it | Fails required-scope compatibility without a guard constant update |
-| Change `CAP_RANK`, `ROLE_RANK`, `roleCanReach`, or `minRoleForTier`; or assign system/cos-admin tool | Unsupported drift or tier/min-role mismatch fails closed |
+| Parse unmodified ACL, then rewrite `roleCanReach` as an equivalent `if`, alter reachability, or change `CAP_RANK`, `ROLE_RANK`, or `minRoleForTier`; also assign a system/cos-admin tool | Unmodified authority derives event-admin at/above `event` and below `system` plus `checkin:write`; every body/data drift or tier/min-role mismatch fails closed |
 | Event-tier write with only parsed default scopes; then mark read-only or add `expenses:write` | First passes; each mutation fails mode/scope compatibility |
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
@@ -483,7 +531,8 @@ not merely a helper or call-site string. All route paths below are relative to
 | Add `title` or `url` to issue evidence; derive canonical URL for issue 190 | Unknown fields fail; derivation is exactly `https://github.com/The-AIE/Conference-OS/issues/190` |
 | Lower/reuse revision while changing binding to same value | Offline positive/equality check is transparent; mandatory independent history checkpoint rejects it |
 | Redirect gains operation, `.` destination changes from `events`, or `events/[slug]` changes from `events/[slug]/analytics` | Each fails through public command |
-| `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `|`, `^`, `=`, `$`, `™`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by empty-output rule |
+| Checked-in Unicode 16 evidence normalizes `™`, `℠`, and `☃` | Exact full-pipeline outputs are `tm`, `sm`, and `""`; `tm` and `sm` are exact deny members, while `☃` is rejected by the empty-output rule |
+| `—`, `...`, `\u200b`, `﹣`, `~`, `+`, `|`, `^`, `=`, `$`, `☃`, and `-->` | Every exact normalized output is `""` and is rejected by the empty-output rule |
 | `n/a`, `n/a - add later`, `not currently exposed: waiting`, and `ᴺ/ₐ` | Exact outputs are `n a`, `n a add later`, `not currently exposed waiting`, `n a`; each is an exact deny member |
 | U+00DF, U+0130, U+01F0 | Exact full-pipeline outputs are `ss`, U+0069 U+0307, U+01F0; NFKC+lowercase counterexample is pinned |
 | Longer `None...`, `Future-dated...`, `Pending invoices...`, `Later sessions...`, `Not yet finalized...`, and navigation rationale | Pass because denial is exact full-string only |
