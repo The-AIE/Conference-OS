@@ -382,7 +382,7 @@ implementation must add
     "optionalCatchAllZeroSegments": "a canonical route and an optional catch-all child at that route have the same specificity and fail",
     "requiredOptionalCatchAllSiblings": "a required and optional catch-all at one parent fail in either insertion order",
     "interceptionMarkerOrder": ["(..)(..)", "(.)", "(..)", "(...)"] ,
-    "interceptionSplit": "select and validate the first marker on the raw app path by segment/order, split the complete raw path on that marker substring with limit 2, resolve the target, then app-path-normalize groups and slots across the entire resolved target"
+    "interceptionSplit": "reject an exact bare-marker segment, classify every other isGroupSegment-shaped segment as a group before marker selection, then select and validate the first marker on the remaining raw app path by segment/order, split the complete raw path on that marker substring with limit 2, resolve the target, and app-path-normalize groups and slots across the entire resolved target"
   }
 }
 ```
@@ -402,6 +402,7 @@ and contains exactly these IDs and package paths:
 | `route-discovery` | `dist/build/route-discovery.js` | raw private-directory pruning behavior |
 | `route-groups` | `dist/docs/app/api-reference/file-conventions/route-groups.md` | route groups omitted from URL paths |
 | `route-sorter` | `dist/shared/lib/router/utils/sorted-routes.js` | optional catch-all zero-segment same-specificity rejection and required/optional catch-all sibling rejection in either insertion order |
+| `segment-classifier` | `dist/shared/lib/segment.js` | `isGroupSegment` classifies every segment whose first character is `(` and final character is `)`, including `(...)(admin)` |
 | `underscore-normalizer` | `dist/server/normalizers/underscore-normalizer.js` | exact uppercase `%5F` decoding |
 
 These are the exact paths verified in the Next 16.5.1 package artifact; the
@@ -488,13 +489,15 @@ every covered field from this object alone.
 
 The reviewed current registry is the migration input, not an AST shape that the
 future guard may falsely claim already conforms. At this head it has exactly
-ten imported registry spreads, 28 direct `makeDef(...)` calls,
+11 top-level `REGISTRY` spread elements over 12 imported `MCP_*_TOOLS` arrays,
+including the separately imported and preserved `MCP_TRACK_WRITE_TOOLS`, and 28
+direct `makeDef(...)` calls,
 `export const BY_NAME = new Map(REGISTRY.map(...))`, and
 `export const MCP_TOOLS: readonly McpToolDefinition[] = REGISTRY.map(...)`.
 The later implementation is expressly authorized to refactor that construction
 into the closed attachment form below, remove the mutable exports, remove the
 server's `toProtocolTools` default, and add only direct handler-export plumbing
-needed to replace the ten array imports. It may not change a handler body, tool
+needed to replace the 12 array imports. It may not change a handler body, tool
 name, tool order, description, input schema, behavior summary, tier, write
 mode, ACL field, or runtime dispatch result. This bounded structural migration
 is the only exception to the later non-goal against changing MCP runtime files.
@@ -502,15 +505,22 @@ is the only exception to the later non-goal against changing MCP runtime files.
 Before that refactor, a mandatory real-current-shape fixture imports the current
 registry in an isolated test and captures, in order, every protocol definition,
 every attachment's handler identity, and all ACL/descriptor fields. It must
-assert the stated census of ten spreads, 28 `makeDef` calls, the `new Map`
+observe and assert all 11 top-level spreads, all 12 imported `MCP_*_TOOLS`
+arrays including `MCP_TRACK_WRITE_TOOLS`, 28 `makeDef` calls, the `new Map`
 export, and the mapped `MCP_TOOLS` export. The post-refactor positive runs the
 same observations and requires byte-identical definitions, the same order and
 handler identities, and identical list/call results for the pinned principals.
 This is a migration-equivalence fixture; the pre-refactor source is not a
-positive for the final consumer-authority AST. Omitting or duplicating one
-current entry, retaining one imported definition spread or `makeDef` result,
+positive for the final consumer-authority AST. Two independent current-shape
+mutants are mandatory: removing one top-level spread fails both the exact
+census and the byte-identical definition snapshot, while omitting one entry
+from one spread's observed array retains the exact 11-spread/12-array census
+but fails the byte-identical definition snapshot. Duplicating one current
+entry, retaining one imported definition spread or `makeDef` result,
 reintroducing either mutable export, or changing one definition/handler/ACL
-field is a mandatory negative.
+field is also a mandatory negative. The removed-spread and omit-one-entry
+mutants are separate fixtures, so neither census failure can mask the
+equivalence assertion required of the other.
 
 In the final form the registry may import handler functions from existing
 modules, but its descriptor input is closed: it has exactly one bound descriptor
@@ -1204,25 +1214,24 @@ Normalization follows the checked-in Next evidence:
    with `_`; lowercase `%5f` remains literal. A manifest key containing exact
    uppercase `%5F` is noncanonical; a literal underscore or lowercase `%5f`
    may be canonical.
-2. Before removing any route group or parallel slot, scan the raw retained
-`src/app` path segments in order and select the first marker by Next's order
-`(..)(..)`, `(.)`, `(..)`, `(...)` when a segment starts with it. Validate and
-split the complete raw path at the first occurrence of that exact marker
-substring, as Next's `path.split(marker, 2)` does. The selected marker substring
-must occur exactly once in the complete path. A repeat, including one embedded
-in overlapping later marker text, fails closed. Later marker-looking text may
-remain literal only when it does not contain the selected marker substring and
-the result is otherwise modeled.
-3. A raw segment fails `invalid-interception` as a bare marker only when its
-entire text is exactly `(.)`, `(..)`, `(..)(..)`, or `(...)`; it is never
-silently stripped as a route group. A longer segment beginning with the
-selected marker, including `(...)(admin)`, is the interception segment, not a
-route-group candidate: split on the marker as required by step 2 and
-app-path-normalize the entire resolved target. Any other raw route-group
-candidate starts with `(` and ends with `)` and is removable. For an
-interception path, preserve raw split boundaries, remove route groups and named
-parallel slots from the intercepting base before counting climbs, resolve the
-target, and then normalize the entire resolved target as Next's app-path
+2. Before marker selection or removing groups and slots, classify every raw
+retained segment in this order: an entire segment exactly equal to `(.)`,
+`(..)`, `(..)(..)`, or `(...)` fails `invalid-interception`; any other segment
+whose first character is `(` and final character is `)` satisfies Next
+16.5.1's `isGroupSegment` and is a removable group; only remaining segments
+are eligible for interception-marker selection. Thus `(...)(admin)` is one
+group-shaped segment, not a marker followed by an `(admin)` target segment.
+3. Scan the remaining raw `src/app` path segments in order and select the first
+marker by Next's order `(..)(..)`, `(.)`, `(..)`, `(...)` for which a segment
+starts with it. Validate and split the complete raw path on the first occurrence
+of that exact marker substring, as Next's `path.split(marker, 2)` does. The
+selected marker substring must occur exactly once in the complete path. A
+repeat, including one embedded in overlapping later marker text, fails closed.
+Later marker-looking text may remain literal only when it does not contain the
+selected marker substring and the result is otherwise modeled. For an
+interception path, preserve the raw split boundaries, remove route groups and
+named parallel slots from the intercepting base before counting climbs, resolve
+the target, and then normalize the entire resolved target as Next's app-path
 normalization does. That final normalization removes route-group and named-slot
 segments on the intercepted side too; neither side's groups or slots consume an
 interception climb. For a marker-free path, apply the same app-path
@@ -1235,10 +1244,12 @@ including group and slot lineage on both sides, before the organizer filter.
    and slots consume no climb. Resolve and app-path-normalize the full target
    before filtering for `/organizer`. Thus
    `@modal/(...)(admin)/organizer/x/page.tsx` inventories `/organizer/x`, key
-   `x`, because `(admin)` is a group on the resolved target. The discriminating
-   `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` also inventories
-   key `x`, never `organizer/x`; normalizing only the physical path would produce
-   the forbidden latter key. Conversely,
+   `x`, because `(...)(admin)` is a group-shaped segment removed before marker
+   selection; this source is a `slot`, not an `interceptor`. The discriminating
+   `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` has no selected
+   marker and app-path-normalizes to `/organizer/organizer/x`, exact organizer key
+   `organizer/x`, also with `slot` provenance. Emitting key `x` for this source
+   must fail the exact inventory/manifest join. Conversely,
    `(admin)/organizer/feed/(.)/photo/page.tsx` contains an entire bare-marker
    segment and fails rather than silently becoming `feed/photo`. Over-climb, absent
    target, repeated/overlapping marker, ambiguous boundary, or another unmodeled
@@ -1407,9 +1418,9 @@ not merely a helper or call-site string. All route paths below are relative to
 | `(admin)/organizer/events/%5Fagenda/page.tsx` with manifest `events/_agenda`, then `events/%5Fagenda` | First passes exact key; uppercase escape spelling is noncanonical and fails |
 | `(admin)/organizer/events/%5fagenda/page.tsx` | Exact key `events/%5fagenda` passes |
 | `(ops)/organizer/payouts/page.tsx` outside physical admin subtree | Root traversal yields exact key `payouts`; omission fails |
-| `@modal/(...)organizer/x/page.tsx` outside physical organizer subtree | Root interception yields exact key `x` with slot/interceptor provenance |
-| `@modal/(...)(admin)/organizer/x/page.tsx` | Entire resolved target is app-path-normalized; `(admin)` is removed and exact organizer key `x` is inventoried, while an ambiguous target boundary fails closed |
-| `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Discriminating target-side normalization inventories exact key `x`, never the physical-path artifact `organizer/x` |
+| `@modal/(...)organizer/x/page.tsx` outside physical organizer subtree | Valid root interception yields exact key `x` with slot/interceptor provenance |
+| `@modal/(...)(admin)/organizer/x/page.tsx` | `(...)(admin)` is group-shaped and removed before marker selection; marker-free normalization inventories exact key `x` with slot provenance, not interceptor provenance |
+| `(admin)/organizer/@modal/(...)(admin)/organizer/x/page.tsx` | Group-first normalization inventories exact key `organizer/x` with slot provenance. A run emitting key `x` fails the exact inventory/manifest join. |
 | `(ops)/organizer/events/[id]/page.tsx`, `[...slug]`, and `[[...slug]]` variants | Group disappears; exact dynamic spelling is preserved in organizer keys |
 | `organizer/events/[slug]/edit/page.tsx` and `organizer/events/[id]/view/page.tsx`; separately pair same-position `[id]` with `[...rest]`, then `[id]` with `[[...rest]]` | Different static tails pass; each ordinary-dynamic/catch-all pair follows pinned Next and passes when otherwise unique. This row does not combine required and optional catch-all siblings. |
 | `organizer/events/@modal/[slug]/page.tsx` beside `organizer/events/@drawer/[id]/page.tsx`; repeat with `[...slug]`/`[...id]` and `[[...slug]]`/`[[...id]]` | The ordinary pair emits exactly `organizer route URL-shape collision: {"shape":"events/[]","sources":[{"exactKey":"events/[id]","kind":"slot","slot":"drawer","sourcePath":"organizer/events/@drawer/[id]/page.tsx"},{"exactKey":"events/[slug]","kind":"slot","slot":"modal","sourcePath":"organizer/events/@modal/[slug]/page.tsx"}]}`; catch-all pairs use their canonical shapes and the same field/source order. None emits `slug-name-conflict`. |
@@ -1442,7 +1453,7 @@ not merely a helper or call-site string. All route paths below are relative to
 | Tool requires `noEventTarget` or content-only principal | Fails event-scoped API-key targeting/principal proof |
 | Unknown, denied, misspelled, unattached, or wrong assigned tool | Exact route/operation diagnostic |
 | Add a tool to the registry without an authority entry; change a valid event descriptor's tier to `system`, add required scope `expenses:write`, or set `noEventTarget: true`; import a new descriptor module or spread it into the registry; remove an authority descriptor while its attachment remains | Each mutation deterministically fails the registry consumer proof or the pinned event-admin coverage policy before route binding; no unlisted descriptor contributor is accepted |
-| Capture the real current registry with exactly ten imported spreads, 28 `makeDef(...)` calls, exported `new Map(...)` `BY_NAME`, and mapped `MCP_TOOLS`; then perform only the bounded attachment/facade refactor | The baseline census is exact; post-refactor definitions, order, handler identities, ACL fields, and list/call results are byte-identical and the closed final AST passes. Omitting/duplicating one item or retaining one spread, factory result, mutable map, mapped export, or second registry fails `unreadable MCP registry consumer authority`. |
+| Capture the real current registry with exactly 11 top-level `REGISTRY` spreads over all 12 imported `MCP_*_TOOLS` arrays, including `MCP_TRACK_WRITE_TOOLS`, 28 `makeDef(...)` calls, exported `new Map(...)` `BY_NAME`, and mapped `MCP_TOOLS`; then perform only the bounded attachment/facade refactor. Independently remove one top-level spread, and omit one entry while preserving every spread and imported array. | The baseline census and byte-identical definition snapshot pass before refactor; post-refactor definitions, order, handler identities, ACL fields, and list/call results are byte-identical and the closed final AST passes. The removed-spread mutant fails both the census and definition snapshot. The omit-one-entry mutant retains the 11-spread/12-array census and fails the definition snapshot. Duplicating one item or retaining one spread, factory result, mutable map, mapped export, or second registry fails `unreadable MCP registry consumer authority`. |
 | Add `import "./extra-tools"` to the server; separately export mutable `BY_NAME = new Map(...)` from the registry while importing a handler module | The first fails `unreadable MCP server consumer authority`; the second fails `unreadable MCP registry consumer authority`; uninspected modules cannot gain a side-effect or mutable-export descriptor admission path |
 | Build a shallow-frozen attachment with copied `requiredScopes`, a shallow-copied descriptor, mutable nested `def`/input-schema data, `def: makeDef(...)`, `def: deepFreeze(makeDef(...))`, or an outer `Object.freeze` around an attachment containing one of those unresolved calls | Each fails `unreadable MCP registry consumer authority`; every lookup-reachable data value must be canonical or proven recursively frozen by the closed inline grammar before insertion |
 | Build `def` and every nested schema object/array with the accepted inline recursive `Object.freeze` grammar; a synthetic allowlisted handler executes `BY_NAME.get(otherName).def.inputSchema.properties.eventId.type = "object"`, then `tools/list` runs again | The attempted write throws, the later protocol output retains the original schema and the same canonical `inputSchema` identity, and the fully frozen construction passes consumer proof |
@@ -1513,9 +1524,11 @@ the reordered positive. The authority unit adds size/depth preflight,
 canonical structured diagnostics, the externally pinned Unicode integrity
 manifest, exact NFD-map-NFC traces, deep lookup immutability, the content-only
 gate, and the exact `tools/list` consumer before any coverage claim. The
-route-normalization unit includes the retained root
-fixture, the discriminating in-organizer `(...)(admin)` fixture, and the bare
-`(.)` negative before implementing the exact-bare-marker rule.
+route-normalization unit includes the retained root fixture, the valid
+`@modal/(...)organizer/x/page.tsx` interceptor with key `x`, the discriminating
+in-organizer `(...)(admin)` group-shaped fixture with key `organizer/x` and a
+key-`x` failure, and the bare `(.)` negative before implementing the ordered
+bare-marker, group, and interception classification rule.
 
 The implementation review compares actual artifacts with current route source,
 registered/exposed tools, repository ACL authority, and live issues. It rejects
