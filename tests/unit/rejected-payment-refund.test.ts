@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { INVOICE_REFUND_REASONS, invoiceRefundReason } from '@/lib/payments/invoice-lifecycle';
 import { prisma } from '@/lib/db';
 import type Stripe from 'stripe';
 import { refundCapturedPayment } from '@/lib/payments/rejected-payment-refund';
@@ -281,4 +282,10 @@ describe('refundCapturedPayment', () => {
       { idempotencyKey: 'conference-os-refund-group-order-9' }
     );
   });
+});
+
+it('pins every privacy-safe invoice rejection reason and the untrusted fallback', () => {
+  expect(INVOICE_REFUND_REASONS).toEqual(['invoice_capture_rejected', 'invoice_local_evidence_changed', 'invoice_capture_time_missing', 'invoice_seats_not_pending']);
+  for (const reason of INVOICE_REFUND_REASONS) expect(invoiceRefundReason.parse(reason)).toBe(reason);
+  for (const value of [null, undefined, 42, {}, 'provider@example.com', 'invoice_not_allowed']) expect(invoiceRefundReason.parse(value)).toBe('invoice_capture_rejected');
 });

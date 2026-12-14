@@ -13,7 +13,7 @@ function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'settlement-selection-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const path of ['tests/integration', 'src/lib/payments', 'bin']) mkdirSync(join(root, path), { recursive: true });
-  for (const path of ['tests/integration/invoice-settlement-mutations.mjs', ...['invoice-identity', 'ticket-invoice', 'rejected-payment-refund'].map(name => `src/lib/payments/${name}.ts`)]) cpSync(new URL(`../${path}`, import.meta.url), join(root, path));
+  for (const path of ['tests/integration/invoice-settlement-mutations.mjs', ...['invoice-identity', 'ticket-invoice', 'rejected-payment-refund', 'invoice-capture-refund', 'invoice-lifecycle'].map(name => `src/lib/payments/${name}.ts`)]) cpSync(new URL(`../${path}`, import.meta.url), join(root, path));
   // Simulate the child test protocol only. The real mutation run proves production assertions.
   writeFileSync(join(root, 'bin/npx'), `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -39,7 +39,7 @@ test('unknown explicit mutation fails before baseline, including an empty name',
 test('no mutation argument executes all cases and both baselines', t => {
   const f = fixture(t), result = f.run([]);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.split('\n').filter(line => line.startsWith('KILLED ')).length, 15);
+  assert.equal(result.stdout.split('\n').filter(line => line.startsWith('KILLED ')).length, 19);
   assert.match(result.stdout, /All settlement mutations killed; restored source passed/);
-  assert.equal(readFileSync(join(f.root, 'baseline-started'), 'utf8').trim().split('\n').length, 17);
+  assert.equal(readFileSync(join(f.root, 'baseline-started'), 'utf8').trim().split('\n').length, 21);
 });

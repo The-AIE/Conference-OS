@@ -8,6 +8,7 @@ import { createLogger } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { stripe, getStripe } from '@/lib/stripe';
 import { deliveredInvoiceIdentity, validateInvoiceIdentity } from './invoice-identity';
+import { validInvoiceCaptureTime } from './invoice-lifecycle';
 import { refundCapturedPayment } from './rejected-payment-refund';
 import type { Prisma } from '@prisma/client';
 import { assertDiscountUsable } from '@/lib/discount-usage';
@@ -299,7 +300,7 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
         return { rejected: capturedInvoice, rejectionReason: 'invoice_local_evidence_changed' };
       }
       // Capture time must be authoritative before settlement can release or cancel any seat.
-      if (captures.some(capture => !Number.isSafeInteger(capturedAt.get(capture.id)) || capturedAt.get(capture.id)! <= 0 || capturedAt.get(capture.id)! * 1000 > Date.now())) {
+      if (captures.some(capture => !validInvoiceCaptureTime(capturedAt.get(capture.id)!))) {
         if (captures.length > 1) return { reconciliation: true };
         return { rejected: current, rejectionReason: 'invoice_capture_time_missing' };
       }

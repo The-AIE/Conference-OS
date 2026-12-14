@@ -1,0 +1,78 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import type { Prisma, RegistrationStatus } from '@prisma/client';
+import type { CanonicalCharge, CanonicalRefund, StripeEventLike, PaymentLifecycleResult } from '@/lib/registration-payment-state';
+import { prisma } from '@/lib/db';
+import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
+
+/** Receipts identify order funding, never a fictional per-seat PaymentIntent allocation. */
+export async function invoiceCaptureReceipts(invoiceId: string, db: Pick<Prisma.TransactionClient, 'auditLog'> = prisma) {
+  const rows = await db.auditLog.findMany({ where: { action: 'invoice.payment_applied', entityType: 'StripeInvoice', entityId: invoiceId } });
+  return rows.flatMap(row => {
+    const prefix = `stripe-invoice-reconciliation:${invoiceId}:`, paymentIntent = row.id.slice(prefix.length), diff = row.diff as Prisma.JsonObject | null;
+    return row.id.startsWith(prefix) && /^pi_[A-Za-z0-9_]{1,240}$/.test(paymentIntent) && typeof diff?.amountCents === 'number' && Number.isSafeInteger(diff.amountCents) && diff.amountCents > 0
+      ? [{ paymentIntent, amount: diff.amountCents }] : [];
+  });
+}
+
+/** Whole-capture refunds revoke the funded order; partial captures require manual allocation. */
+export async function applyInvoiceCaptureRefund(paymentIntent: string, refund: CanonicalRefund | null, charge: CanonicalCharge | null, event: StripeEventLike) {
+  return runInventoryTransactionWithClient(prisma, async tx => {
+    const transitions: PaymentLifecycleResult['transitions'] = [];
+    const receipts = await tx.auditLog.findMany({ where: { action: 'invoice.payment_applied', entityType: 'StripeInvoice', id: { endsWith: `:${paymentIntent}` } } });
+    const receipt = receipts.filter(row => row.id === `stripe-invoice-reconciliation:${row.entityId}:${paymentIntent}`);
+    if (!receipt.length) return null;
+    // Ambiguous ownership is not authority to change seats.
+    if (receipt.length !== 1) return transitions;
+    const invoiceId = receipt[0].entityId;
+    const orders = await tx.ticketOrder.findMany({ where: { stripeInvoiceId: invoiceId, paymentStatus: 'PAID' }, include: { registrations: true } });
+    if (orders.length !== 1) return transitions;
+    const captures = await invoiceCaptureReceipts(invoiceId, tx), capture = captures.find(row => row.paymentIntent === paymentIntent);
+    if (!capture) return transitions;
+    const fullCharge = charge?.refunded && charge.amount === capture.amount && charge.amount_refunded >= capture.amount;
+    const failed = !fullCharge && (refund?.status === 'failed' || refund?.status === 'canceled');
+    const full = fullCharge || (refund?.status === 'succeeded' && refund.amount === capture.amount);
+    if (!failed && !full) {
+      if (refund?.status === 'succeeded') await tx.auditLog.upsert({ where: { id: `invoice-capture-refund-review:${invoiceId}:${refund.id}` }, update: {}, create: {
+        id: `invoice-capture-refund-review:${invoiceId}:${refund.id}`, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.capture_refund_reconciliation', entityType: 'StripeInvoice', entityId: invoiceId,
+        diff: { reason: 'capture_refund_requires_allocation', disposition: 'manual_review' } } });
+      return transitions;
+    }
+    const id = `invoice-capture-refund:${invoiceId}:${paymentIntent}`, status = failed ? 'failed' : 'succeeded';
+    const previous = await tx.auditLog.findUnique({ where: { id } });
+    if (failed && !charge && (previous?.diff as Prisma.JsonObject | null)?.stripeRefundId !== refund?.id) return transitions;
+    const previousState = previous?.diff as Prisma.JsonObject | null;
+    if ((previousState?.refundStatus === status && (!refund || previousState.stripeRefundId === refund.id)) || (failed && !previous)) return transitions;
+    await tx.auditLog.upsert({ where: { id }, create: { id, actorType: 'SYSTEM', actorId: 'stripe', action: 'invoice.capture_refund', entityType: 'StripeInvoice', entityId: invoiceId,
+      diff: { refundStatus: status, stripePaymentId: paymentIntent, stripeRefundId: refund?.id ?? null } }, update: { diff: { refundStatus: status, stripePaymentId: paymentIntent, stripeRefundId: refund?.id ?? null } } });
+    const blockers = await tx.auditLog.count({ where: { action: 'invoice.capture_refund', entityType: 'StripeInvoice', entityId: invoiceId, diff: { path: ['refundStatus'], equals: 'succeeded' } } });
+    for (const seat of orders[0].registrations) {
+      let restore: Prisma.JsonObject | undefined, next: RegistrationStatus = 'CANCELLED';
+      if (failed) {
+        if (blockers || seat.status !== 'CANCELLED') continue;
+        const history = await tx.auditLog.findMany({ where: { entityType: 'Registration', entityId: seat.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+        const latest = history.find(row => { const diff = row.diff as Prisma.JsonObject | null; return diff?.status !== diff?.previousStatus || row.action === 'registration.cancel'; });
+        restore = latest?.diff as Prisma.JsonObject | undefined;
+        if (latest?.action !== 'registration.external_refund' || restore?.invoiceId !== invoiceId || !['CONFIRMED', 'CHECKED_IN', 'GROUP_RESERVED'].includes(String(restore.previousStatus))) continue;
+        next = restore.previousStatus as RegistrationStatus;
+      } else if (!['CONFIRMED', 'CHECKED_IN', 'GROUP_RESERVED'].includes(seat.status)) continue;
+      await tx.registration.update({ where: { id: seat.id }, data: { status: next } });
+      transitions.push({ registrationId: seat.id, from: seat.status, to: next });
+      const group = await syncGroupSeatStatus(tx, seat.id, next, restore);
+      await tx.auditLog.create({ data: { actorType: 'SYSTEM', actorId: 'stripe', entityType: 'Registration', entityId: seat.id,
+        action: failed ? 'registration.refund_failed' : 'registration.external_refund', diff: { invoiceId, stripeEventId: event.id, stripeRefundId: refund?.id, stripeChargeId: charge?.id,
+          previousStatus: seat.status, status: next, ...group } as Prisma.InputJsonObject } });
+    }
+    return transitions;
+  });
+}
+
+/** Refunded order funding cannot be restored by an unrelated dispute closure. */
+export async function invoiceRefundBlocksRestoration(tx: Prisma.TransactionClient, ticketOrderId: string | null) {
+  if (!ticketOrderId) return false;
+  const order = await tx.ticketOrder.findUnique({ where: { id: ticketOrderId } });
+  return !!order?.stripeInvoiceId && await tx.auditLog.count({ where: { action: 'invoice.capture_refund', entityType: 'StripeInvoice', entityId: order.stripeInvoiceId, diff: { path: ['refundStatus'], equals: 'succeeded' } } }) > 0;
+}

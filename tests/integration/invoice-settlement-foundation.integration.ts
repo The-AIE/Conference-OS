@@ -21,7 +21,7 @@ import { reconcileCheckInScan } from '@/lib/checkin-reconciliation';
 import { transferUnavailableReason } from '@/lib/ticket-transfer';
 import { registrationGrantsWorkshopAccess } from '@/lib/workshop-access';
 import { createMemoryIdempotencyStore } from '@/lib/idempotency';
-import { retryDueInvoiceRefunds } from '@/lib/payments/rejected-payment-refund';
+import { refundCapturedPayment, retryDueInvoiceRefunds } from '@/lib/payments/rejected-payment-refund';
 import { handleTicketInvoiceEvent } from '@/lib/payments/ticket-invoice';
 
 describeWithPostgres('invoice settlement foundation (#665)', getDb => {
@@ -69,6 +69,167 @@ describeWithPostgres('invoice settlement foundation (#665)', getDb => {
     return handlePaymentLifecycleEvent({ event: { id: `evt_${randomUUID()}`, type: 'refund.updated', data: { object: { id: refund.id } } },
       stripe: { retrieveRefund: async () => refund } as unknown as StripeCanonicalReader, idempotencyStore: createMemoryIdempotencyStore() });
   }
+
+  it.each(['pi_first', 'pi_second'])('funded capture refund and restoration use durable order identity: %s', async captureName => {
+    const suffix = randomUUID().replaceAll('-', ''), paymentIntent = `${captureName}_${suffix}`;
+    const f = await fixture(); invoice.payments!.data = [payment(`pi_first_${suffix}`, 800), payment(`pi_second_${suffix}`, 1200)]; await f.deliver();
+    const funded = await f.state(); expect(funded.seats.map(row => row.stripePaymentId)).toEqual([null, null]);
+    const unrelated = await fixture(); await unrelated.deliver(); const untouched = await unrelated.state();
+    const refund = { id: 're_funded', payment_intent: paymentIntent, amount: captures.get(paymentIntent)!.amount_received, status: 'succeeded' } as Stripe.Refund;
+    const outcomes = await Promise.all([terminal(refund), terminal(refund)]); const cancelled = await f.state();
+    expect(outcomes.flatMap(row => row.transitions)).toEqual(expect.arrayContaining(funded.seats.map(row => ({ registrationId: row.id, from: 'CONFIRMED', to: 'CANCELLED' }))));
+    expect(outcomes.flatMap(row => row.transitions)).toHaveLength(2);
+    expect(cancelled.seats.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']); expect(cancelled.occupied).toBe(0);
+    expect(cancelled.order).toEqual(funded.order); expect(cancelled.invoice).toEqual(funded.invoice);
+    await terminal(refund); expect(await f.state()).toEqual(cancelled);
+    refund.status = 'failed'; const restored = await Promise.all([terminal(refund), terminal(refund)]); expect(await f.state()).toEqual(funded);
+    expect(restored.flatMap(row => row.transitions)).toEqual(expect.arrayContaining(funded.seats.map(row => ({ registrationId: row.id, from: 'CANCELLED', to: 'CONFIRMED' }))));
+    expect(restored.flatMap(row => row.transitions)).toHaveLength(2);
+    await terminal(refund); expect(await f.state()).toEqual(funded); expect(await unrelated.state()).toEqual(untouched);
+    expect(await f.db.auditLog.count({ where: { entityId: { in: funded.seats.map(row => row.id) }, action: 'registration.external_refund' } })).toBe(2);
+    expect(await f.db.auditLog.count({ where: { entityId: { in: funded.seats.map(row => row.id) }, action: 'registration.refund_failed' } })).toBe(2);
+  });
+
+  it.each([false, true])('multi-capture refund blockers preserve later cancellation; cancelled=%s', async cancelled => {
+    const f = await fixture(), suffix = randomUUID().replaceAll('-', '');
+    const first = `pi_first_${suffix}`, second = `pi_second_${suffix}`;
+    invoice.payments!.data = [payment(first, 800), payment(second, 1200)]; await f.deliver(); const funded = await f.state();
+    const refunds = [first, second].map((id, index) => ({ id: `re_${index}`, payment_intent: id, amount: captures.get(id)!.amount_received, status: 'succeeded' } as Stripe.Refund));
+    await terminal(refunds[0]); await terminal(refunds[1]);
+    refunds[0].status = 'failed'; await terminal(refunds[0]); expect((await f.state()).seats.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
+    if (cancelled) {
+      vi.setSystemTime(now.getTime() + 1);
+      await f.db.auditLog.createMany({ data: funded.seats.map(row => ({ actorType: 'SYSTEM' as const, actorId: 'fixture', action: 'registration.cancel', entityType: 'Registration', entityId: row.id, diff: { status: 'CANCELLED', previousStatus: 'CANCELLED' } })) });
+    }
+    refunds[1].status = 'failed'; await terminal(refunds[1]);
+    expect((await f.state()).seats.map(row => row.status)).toEqual(Array(2).fill(cancelled ? 'CANCELLED' : 'CONFIRMED'));
+    const state = await f.state(); await terminal(refunds[1]); expect(await f.state()).toEqual(state);
+  });
+
+  it.each(['partial', 'rebound', 'disputed'])('capture refunds cannot invent seat attribution or bypass %s evidence', async mode => {
+    const f = await fixture(), suffix = randomUUID().replaceAll('-', ''), paymentIntent = `pi_second_${suffix}`;
+    invoice.payments!.data = [payment(`pi_first_${suffix}`, 800), payment(paymentIntent, 1200)]; await f.deliver();
+    if (mode === 'rebound') await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: 'in_other' } });
+    if (mode === 'disputed') await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'DISPUTED' } });
+    const before = await f.state();
+    await terminal({ id: `re_${mode}`, payment_intent: paymentIntent, amount: mode === 'partial' ? 1000 : 1200, status: 'succeeded', metadata: { registrationId: f.order.registrations[0].id } } as unknown as Stripe.Refund);
+    expect(await f.state()).toEqual(before);
+    if (mode === 'partial') expect(await f.db.auditLog.findMany({ where: { action: 'invoice.capture_refund_reconciliation', entityId: invoice.id } })).toEqual([expect.objectContaining({ diff: { reason: 'capture_refund_requires_allocation', disposition: 'manual_review' } })]);
+  });
+
+  it.each(['pi_first', 'pi_second'])('charge refund then failed refund restores the same capture: %s', async name => {
+    const f = await fixture(), suffix = randomUUID().replaceAll('-', ''), paymentIntent = `${name}_${suffix}`;
+    invoice.payments!.data = [payment(`pi_first_${suffix}`, 800), payment(`pi_second_${suffix}`, 1200)]; await f.deliver();
+    await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { status: 'CHECKED_IN', checkInAt: now } }); const before = await f.state();
+    const amount = captures.get(paymentIntent)!.amount_received, refund = { id: 're_charge', payment_intent: paymentIntent, amount, status: 'succeeded' } as Stripe.Refund;
+    await handlePaymentLifecycleEvent({ event: { id: `evt_${randomUUID()}`, type: 'charge.refunded', data: { object: { id: 'ch_funded' } } }, stripe: { retrieveCharge: async () => ({ id: 'ch_funded', payment_intent: paymentIntent, amount, amount_refunded: amount, refunded: true }) } as unknown as StripeCanonicalReader, idempotencyStore: createMemoryIdempotencyStore() });
+    expect((await f.state()).seats.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
+    await terminal(refund); refund.status = 'failed'; await terminal(refund); expect(await f.state()).toEqual(before);
+    await terminal(refund); expect(await f.state()).toEqual(before);
+  });
+
+  it('multi-capture group refund restores only its revoked reserved seats', async () => {
+    const f = await fixture(), suffix = randomUUID().replaceAll('-', ''), paymentIntent = `pi_group_${suffix}`;
+    const group = await f.db.groupOrder.create({ data: { requestKey: randomUUID(), eventId: f.event.id, ticketTypeId: f.event.ticketTypes[0].id, ticketOrderId: f.order.id, purchaserFirstName: 'Test', purchaserLastName: 'Buyer', purchaserEmail: 'test@example.com', quantity: 2, unitPriceCents: 1000, amountCents: 2000, paymentMethod: 'INVOICE', claimExpiresAt: new Date(now.getTime() + hour), seats: { create: f.order.registrations.map(row => ({ registrationId: row.id })) } } });
+    invoice.payments!.data = [payment(paymentIntent, 800), payment(`pi_other_${suffix}`, 1200)]; await f.deliver();
+    const read = () => f.db.groupOrder.findUnique({ where: { id: group.id }, include: { seats: { orderBy: { id: 'asc' } } } });
+    const before = await read(), funded = await f.state();
+    const refund = { id: 're_group', payment_intent: paymentIntent, amount: 800, status: 'succeeded' } as Stripe.Refund;
+    await terminal(refund); expect(await read()).toMatchObject({ status: 'CANCELLED', seats: [expect.objectContaining({ revokedAt: now }), expect.objectContaining({ revokedAt: now })] });
+    refund.status = 'failed'; await terminal(refund); expect(await read()).toEqual(before); expect(await f.state()).toEqual(funded);
+  });
+
+  it('a refunded capture keeps disputed seats blocked when the dispute closes', async () => {
+    const f = await fixture(), suffix = randomUUID().replaceAll('-', ''), paymentIntent = `pi_disputed_${suffix}`;
+    invoice.payments!.data = [payment(paymentIntent, 800), payment(`pi_other_${suffix}`, 1200)]; await f.deliver();
+    const deliver = (status: string) => handlePaymentLifecycleEvent({ event: { id: `evt_${randomUUID()}`, type: status === 'won' ? 'charge.dispute.closed' : 'charge.dispute.created', data: { object: { id: 'dp_refunded' } } }, stripe: { retrieveDispute: async () => ({ id: 'dp_refunded', payment_intent: paymentIntent, status, amount: 800 }) } as unknown as StripeCanonicalReader, idempotencyStore: createMemoryIdempotencyStore() });
+    await deliver('needs_response'); await terminal({ id: 're_disputed', payment_intent: paymentIntent, amount: 800, status: 'succeeded' } as Stripe.Refund);
+    await deliver('won'); const state = await f.state(); expect(state.seats.map(row => row.status)).toEqual(['DISPUTED', 'DISPUTED']);
+    await deliver('won'); expect(await f.state()).toEqual(state);
+  });
+
+  it.each([1, 60, 0, -604799, -604800, -604801, 61, null, Number.MAX_SAFE_INTEGER, 0.5])('capture clock boundary preserves authoritative time: %s', async offset => {
+    const f = await fixture(true, true), before = await f.state();
+    const capturedAt = offset === null ? 0 : now.getTime() / 1000 + offset;
+    invoice.payments!.data[0].status_transitions.paid_at = capturedAt;
+    await f.deliver(); const valid = offset !== null && Number.isSafeInteger(capturedAt) && offset >= -604799 && offset <= 60;
+    expect(effects.size).toBe(valid ? 1 : 0); expect((await f.state()).seats).toEqual(before.seats);
+    const payload = (await f.activities())[0].payload;
+    expect(payload).toMatchObject({ capturedAt, refundStatus: valid ? 'succeeded' : 'failed' });
+    if (!valid) expect(payload).toHaveProperty('disposition', 'manual_review');
+    await f.deliver(); expect(effects.size).toBe(valid ? 1 : 0);
+  });
+
+  it.each([1, 60])('small future capture can settle without shifting its refund ceiling: %s', async skew => {
+    const f = await fixture(); invoice.payments!.data[0].status_transitions.paid_at = now.getTime() / 1000 + skew;
+    await f.deliver(); expect((await f.state()).seats.map(row => row.status)).toEqual(['CONFIRMED', 'CONFIRMED']);
+    const rejected = await fixture(true, true); invoice.payments!.data[0].status_transitions.paid_at = now.getTime() / 1000 + skew;
+    vi.setSystemTime(now.getTime() + skew * 1000 + 7 * 24 * hour);
+    await rejected.deliver(); expect(effects.size).toBe(0); expect((await rejected.activities())[0].payload).toHaveProperty('disposition', 'manual_review');
+  });
+
+  it.each(['invoice_local_evidence_changed', 'invoice_capture_time_missing', 'invoice_seats_not_pending'])('ticket rejection persists its actual reason: %s', async reason => {
+    const f = await fixture(true, reason === 'invoice_seats_not_pending'); refundStatus = 'pending';
+    if (reason === 'invoice_local_evidence_changed') {
+      const retrieve = seam.intents.getMockImplementation()!;
+      seam.intents.mockImplementationOnce(async (...args) => { await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: 'in_rebound' } }); return retrieve(...args); });
+    }
+    if (reason === 'invoice_capture_time_missing') invoice.payments!.data[0].status_transitions.paid_at = null;
+    await f.deliver(); expect((await f.activities())[0].payload).toHaveProperty('reason', reason);
+    for (const refund of effects.values()) { refund.status = 'failed'; await terminal(refund); }
+    expect((await f.activities())[0].payload).toHaveProperty('reason', reason);
+    await f.deliver(); expect((await f.activities())[0].payload).toHaveProperty('reason', reason);
+  });
+
+  it.each(['paid-unbound', 'paid-receipt', 'other-intent'])('each local-evidence rejection branch preserves its reason: %s', async mode => {
+    const f = await fixture();
+    if (mode === 'paid-unbound') {
+      await f.db.ticketOrder.update({ where: { id: f.order.id }, data: { stripeInvoiceId: null } });
+      await f.db.ticketInvoice.update({ where: { id: f.order.invoice!.id }, data: { status: 'PAID' } });
+    } else if (mode === 'paid-receipt') {
+      invoice.payments!.data = [payment('pi_partialA', 800), payment('pi_partialB', 1200)]; await f.deliver();
+      invoice.payments!.data = [payment('pi_late')];
+    } else await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { stripePaymentId: 'pi_prior' } });
+    const before = await f.state(); await f.deliver();
+    expect((await f.activities())[0].payload).toMatchObject({ reason: 'invoice_local_evidence_changed', refundStatus: 'succeeded' });
+    expect(await f.state()).toEqual(before); await f.deliver(); expect(effects.size).toBe(1);
+  });
+
+  it.each(['invoice_capture_rejected', 'invoice_local_evidence_changed', 'invoice_capture_time_missing', 'invoice_seats_not_pending', 'private@example.com provider error', 'invoice_unknown', undefined])('invoice reason allowlist survives claims, sweep, terminal and manual review: %s', async reason => {
+    const f = await fixture(true, true), before = await f.state(); refundStatus = 'pending';
+    await f.db.domainEvent.deleteMany({ where: { eventId: { not: f.event.id } } });
+    await refundCapturedPayment({ id: invoice.id, payment_intent: 'pi_cover', amount_total: 2000 } as Stripe.Checkout.Session, 'unused',
+      { kind: 'REGISTRATION', id: f.order.registrations[0].id, eventId: f.event.id, reason }, { capturedAt: now.getTime() / 1000 });
+    const expected = reason?.startsWith('invoice_') && reason !== 'invoice_unknown' ? reason : 'invoice_capture_rejected';
+    expect((await f.activities())[0].payload).toHaveProperty('reason', expected);
+    const refund = [...effects.values()][0]; refund.status = 'failed'; await terminal(refund);
+    expect((await f.activities())[0].payload).toHaveProperty('reason', expected);
+    vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); vi.setSystemTime(now.getTime() + hour); refundStatus = 'failed'; await retryDueInvoiceRefunds();
+    expect((await f.activities())[0].payload).toHaveProperty('reason', expected);
+    vi.setSystemTime(now.getTime() + 7 * 24 * hour); await retryDueInvoiceRefunds(); const rows = await f.activities();
+    expect(rows[0].payload).toMatchObject({ reason: expected, disposition: 'manual_review' });
+    await retryDueInvoiceRefunds(); expect(await f.activities()).toEqual(rows); expect(await f.state()).toEqual(before);
+    expect(JSON.stringify(rows)).not.toContain('private@example.com');
+  });
+
+  it.each([false, true])('transport recovery starts fresh 1h/6h/24h failure deadlines; stale deadline=%s', async stale => {
+    const f = await fixture(true, true); refundStatus = 'failed';
+    await f.db.domainEvent.deleteMany({ where: { eventId: { not: f.event.id } } });
+    seam.create.mockRejectedValueOnce(new Error('private transport')); await f.deliver(); const before = await f.state();
+    const activity = (await f.activities())[0];
+    expect(activity.payload).toMatchObject({ refundAttempt: 0, retryAt: now.getTime() + 5 * 60_000 }); expect(effects.size).toBe(0);
+    if (stale) await f.db.domainEvent.update({ where: { id: activity.id }, data: { payload: { ...activity.payload as object, retryAt: now.getTime() - hour } } });
+    vi.stubEnv('STRIPE_SECRET_KEY', 'synthetic'); let at = now.getTime() + 5 * 60_000;
+    vi.setSystemTime(at); await retryDueInvoiceRefunds(); expect(effects.size).toBe(1);
+    for (const [attempt, delay] of [1, 6, 24].entries()) {
+      expect((await f.activities())[0].payload).toMatchObject({ refundAttempt: attempt, retryAt: at + delay * hour });
+      at += delay * hour; vi.setSystemTime(at - 1); await retryDueInvoiceRefunds(); expect(effects.size).toBe(attempt + 1);
+      vi.setSystemTime(at); await retryDueInvoiceRefunds(); expect(effects.size).toBe(attempt + 2);
+      const calls = seam.create.mock.calls.length; await f.deliver(); await retryDueInvoiceRefunds(); expect(seam.create).toHaveBeenCalledTimes(calls);
+    }
+    expect((await f.activities())[0].payload).toMatchObject({ refundAttempt: 3, disposition: 'manual_review' });
+    vi.setSystemTime(now.getTime() + 8 * 24 * hour); await retryDueInvoiceRefunds(); expect(effects.size).toBe(4); expect(await f.state()).toEqual(before);
+  });
 
   it.each(['succeeded', 'failed'] as const)('terminal webhook updates only its capture activity: %s', async status => {
     const f = await fixture(true, true); refundStatus = 'pending'; await f.deliver();
@@ -400,7 +561,7 @@ describeWithPostgres('invoice settlement foundation (#665)', getDb => {
       expect(state.invoice?.status).toBe('PAID'); expect(state.order?.paymentStatus).toBe('PAID');
       expect(state.seats.map(row => [row.status, row.stripePaymentId, row.paidAmountCents])).toEqual(Array(2).fill(['CONFIRMED', covering, 1000]));
       expect(seam.create).toHaveBeenCalledExactlyOnceWith({ payment_intent: surplus }, { idempotencyKey: `conference-os-refund-ticket-invoice-${invoice.id}-${surplus}-attempt-0` });
-      expect(await f.activities()).toEqual([expect.objectContaining({ payload: expect.objectContaining({ sessionId: invoice.id, stripePaymentId: surplus, paidAmountCents: 500, refundStatus: 'succeeded', registrationId: state.seats[0].id }) })]);
+      expect(await f.activities()).toEqual([expect.objectContaining({ payload: expect.objectContaining({ sessionId: invoice.id, stripePaymentId: surplus, paidAmountCents: 500, refundStatus: 'succeeded', reason: 'invoice_local_evidence_changed', registrationId: state.seats[0].id }) })]);
     } else { expect(state).toEqual(before); expect(seam.create).not.toHaveBeenCalled(); }
     const calls = seam.create.mock.calls.length, outcomes = await f.audits();
     if (!['valid', 'cancelled'].includes(mode)) expect(outcomes).toHaveLength(2);
@@ -527,6 +688,7 @@ describeWithPostgres('invoice settlement foundation (#665)', getDb => {
     const before = await f.state(); await f.deliver(); const after = await f.state();
     if (mode === 'missing') expect(after).toEqual(before); else expect(after.seats.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
     expect(effects.size).toBe(mode === 'recent' ? 1 : 0);
+    expect((await f.activities())[0].payload).toHaveProperty('reason', mode === 'missing' ? 'invoice_capture_time_missing' : 'invoice_seats_not_pending');
     if (mode !== 'recent') expect((await f.activities())[0].payload).toHaveProperty('disposition', 'manual_review');
     await f.deliver(); expect(await f.state()).toEqual(after);
   });

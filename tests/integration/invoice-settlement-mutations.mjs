@@ -13,6 +13,10 @@ const identity = 'src/lib/payments/invoice-identity.ts';
 const refund = 'src/lib/payments/rejected-payment-refund.ts';
 const suite = 'tests/integration/invoice-settlement-foundation.integration.ts';
 const cases = [
+  ['capture receipt refunds', 'src/lib/payments/invoice-capture-refund.ts', 'const invoiceId = receipt[0].entityId;', 'return []; const invoiceId = receipt[0].entityId;', 'funded capture refund'],
+  ['bounded capture skew', 'src/lib/payments/invoice-lifecycle.ts', 'Date.now() + 60_000', 'Date.now()', 'small future capture|capture clock boundary'],
+  ['rejection reason', refund, 'invoiceRefundReason.parse(state.reason ?? subject.reason)', "'invoice_capture_rejected'", 'actual reason|invoice reason allowlist'],
+  ['fresh failure deadline', refund, "state.stripeRefundId === refund.id && state.refundStatus === 'failed' && typeof state.retryAt === 'number'", "typeof state.retryAt === 'number'", 'transport recovery starts'],
   ['identity consumers', invoice, 'if (identityFailure)', 'if (false)', 'identity authority'],
   ['provider identity', identity, 'current.data.id !== incoming.data.id', 'false', 'identity authority'],
   ['collection method', identity, "current.data.collection_method !== 'send_invoice'", 'false', 'identity authority'],

@@ -18,6 +18,7 @@ import {
   buildActivityPayload,
   capturedPaymentRejectedSummary,
 } from '@/lib/activity-write';
+import { applyInvoiceCaptureRefund, invoiceRefundBlocksRestoration } from '@/lib/payments/invoice-capture-refund';
 import { disputeTransition } from '@/lib/payments/dispute-state';
 import { resolveRefundActivity, findDisputedInvoiceRegistrations } from '@/lib/payments/invoice-lifecycle';
 import { prisma } from '@/lib/db';
@@ -131,6 +132,7 @@ export type PaymentAuditRecord = {
 };
 
 export type PaymentStateStore = {
+  applyInvoiceRefund?: typeof applyInvoiceCaptureRefund;
   findByDisputedPaymentIntent?(paymentIntentId: string): Promise<LiveRegistration[]>;
   findByPaymentIntent(paymentIntentId: string): Promise<LiveRegistration[]>;
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
@@ -439,18 +441,8 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       return resolveRefundActivity({ stripeRefundId, status, lastError }, buildPendingRefundTerminalActivity);
     },
     findByDisputedPaymentIntent: findDisputedInvoiceRegistrations,
-    async findByPaymentIntent(paymentIntentId) {
-      return prisma.registration.findMany({
-        where: { stripePaymentId: paymentIntentId },
-        select: {
-          id: true,
-          eventId: true,
-          status: true,
-          stripePaymentId: true,
-          paidAmountCents: true,
-        },
-      });
-    },
+    applyInvoiceRefund: applyInvoiceCaptureRefund,
+    findByPaymentIntent: findDisputedInvoiceRegistrations,
     async updateStatus(id, status) {
       await prisma.registration.update({
         where: { id },
@@ -477,6 +469,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
           (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won' && status !== 'DISPUTED');
         let restore: Record<string, unknown> | undefined;
         if (restoring) {
+          if (await invoiceRefundBlocksRestoration(tx, current.ticketOrderId)) return null;
           // A later organizer cancellation or payment transition takes precedence.
           const history = await tx.auditLog.findMany({
             where: { entityType: 'Registration', entityId: id },
@@ -801,6 +794,8 @@ async function applyRefundState(
   }
 
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
+  const invoiceTransitions = registrations.some(row => row.stripePaymentId === null) ? await ctx.store.applyInvoiceRefund?.(paymentIntentId, refund, charge, ctx.event) : null;
+  if (invoiceTransitions) { ctx.transitions.push(...invoiceTransitions); return; }
   if (registrations.length === 0) {
     log.warn('No registrations for Stripe payment intent', {
       code: 'PAY_EXTERNAL_REFUND',

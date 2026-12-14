@@ -6,6 +6,7 @@
  */
 import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import { DiscountNotUsableError } from '@/lib/discount-usage';
+import { invoiceCaptureReceipts } from '@/lib/payments/invoice-capture-refund';
 import { prisma } from "@/lib/db";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
@@ -353,6 +354,7 @@ export async function bulkRefundRegistrations(input: {
         id: true,
         status: true,
         stripePaymentId: true,
+        ticketOrder: { select: { stripeInvoiceId: true, paymentStatus: true } },
         paidAmountCents: true,
         email: true,
         groupSeat: {
@@ -427,10 +429,12 @@ export async function bulkRefundRegistrations(input: {
         continue;
       }
       if (!registration.stripePaymentId) {
+        const invoiceId = registration.ticketOrder?.paymentStatus === 'PAID' ? registration.ticketOrder.stripeInvoiceId : null;
+        const captures = invoiceId ? await invoiceCaptureReceipts(invoiceId) : [];
         results.push({
           registrationId,
           ok: false,
-          error: 'No Stripe payment intent on this registration',
+          error: captures.length > 1 ? 'This invoice has multiple captures. Refund its captures in Stripe; a per-seat refund cannot be safely attributed.' : 'No Stripe payment intent on this registration',
         });
         continue;
       }

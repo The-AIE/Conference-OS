@@ -4,7 +4,7 @@
  */
 import type Stripe from 'stripe';
 import { z } from 'zod';
-import { INVOICE_REFUND_DELAYS } from '@/lib/payments/invoice-lifecycle';
+import { INVOICE_REFUND_DELAYS, invoiceRefundReason, validInvoiceCaptureTime } from '@/lib/payments/invoice-lifecycle';
 import type { Prisma } from '@prisma/client';
 import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
@@ -306,7 +306,7 @@ async function refundInvoiceCapture(session: Stripe.Checkout.Session, subject: R
   const id = activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey);
   const delays = INVOICE_REFUND_DELAYS;
   const retryLimit = 3;
-  const expired = () => !Number.isSafeInteger(capturedAt) || capturedAt <= 0 || Date.now() >= (capturedAt + 7 * 86400) * 1000 || capturedAt * 1000 > Date.now();
+  const expired = () => !validInvoiceCaptureTime(capturedAt) || Date.now() >= (capturedAt + 7 * 86400) * 1000;
   const uncertainMarkers = { eventId: subject.eventId, subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, stripeRefundId: { startsWith: 'uncreated:' } };
   const object = (value: Prisma.JsonValue | undefined) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   // No raw provider response or metadata enters operational evidence. The subject identity is the
@@ -317,7 +317,7 @@ async function refundInvoiceCapture(session: Stripe.Checkout.Session, subject: R
         idempotencyKey: activityKey, eventId: subject.eventId, sessionId: session.id, stripePaymentId: paymentIntent,
         subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
         ...(subject.kind === 'REGISTRATION' ? { registrationId: subject.id, paidAmountCents: session.amount_total } : { groupOrderId: subject.id }),
-        reason: 'invoice_capture_rejected', capturedAt, captureAmountCents: session.amount_total, ...state,
+        capturedAt, captureAmountCents: session.amount_total, ...state, reason: invoiceRefundReason.parse(state.reason ?? subject.reason),
         code: state.refundStatus === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
         summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', state.refundStatus as RefundOutcome),
       },
@@ -414,7 +414,7 @@ async function refundInvoiceCapture(session: Stripe.Checkout.Session, subject: R
 
 const retryState = z.object({
   sessionId: z.string().regex(/^in_[A-Za-z0-9_]+$/), stripePaymentId: z.string().regex(/^pi_[A-Za-z0-9_]+$/),
-  subjectKind: z.enum(['registration', 'group_order']), subjectId: z.string().min(1),
+  subjectKind: z.enum(['registration', 'group_order']), subjectId: z.string().min(1), reason: invoiceRefundReason,
   capturedAt: z.number().optional(), captureAmountCents: z.number().int().positive().optional(),
   refundStatus: z.enum(['failed', 'pending']), refundIdempotencyScope: z.string().startsWith('ticket-invoice-'),
   disposition: z.string().optional(), retryAt: z.number().nullable().optional(), stripeRefundId: z.string().nullable().optional(),
@@ -447,7 +447,7 @@ export async function retryDueInvoiceRefunds() {
           continue;
         }
         await refundInvoiceCapture({ id: state.sessionId, payment_intent: state.stripePaymentId, amount_total: state.captureAmountCents } as Stripe.Checkout.Session,
-          { kind: state.subjectKind === 'group_order' ? 'GROUP_ORDER' : 'REGISTRATION', id: state.subjectId, eventId: row.eventId }, state.capturedAt);
+          { kind: state.subjectKind === 'group_order' ? 'GROUP_ORDER' : 'REGISTRATION', id: state.subjectId, eventId: row.eventId, reason: state.reason }, state.capturedAt);
       } catch {
         // Keep the committed deadline for another sweep; never emit provider text or identities.
         try {

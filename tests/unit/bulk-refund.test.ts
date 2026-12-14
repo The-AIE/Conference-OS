@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   registrationFindMany: vi.fn(),
   registrationUpdate: vi.fn(),
   auditLogCreate: vi.fn(),
+  auditLogFindMany: vi.fn(),
   transaction: vi.fn(),
   refundsCreate: vi.fn(),
   revalidatePath: vi.fn(),
@@ -46,7 +47,7 @@ vi.mock('@/lib/db', () => ({
       findMany: mocks.registrationFindMany,
       update: mocks.registrationUpdate,
     },
-    auditLog: { create: mocks.auditLogCreate },
+    auditLog: { create: mocks.auditLogCreate, findMany: mocks.auditLogFindMany },
     $transaction: mocks.transaction,
   },
 }));
@@ -185,7 +186,7 @@ beforeEach(() => {
   mocks.transaction.mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
-        auditLog: { create: mocks.auditLogCreate },
+        auditLog: { create: mocks.auditLogCreate, findMany: mocks.auditLogFindMany },
         registration: { update: mocks.registrationUpdate },
       })
   );
@@ -700,4 +701,12 @@ describe('bulkRefundRegistrations (#20)', () => {
       expect.any(Object)
     );
   });
+});
+
+it('multi-capture bulk refunds identify the invoice but refuse invented seat attribution', async () => {
+  registrationTable.push({ id: 'reg-capture', eventId: 'evt-1', status: 'CONFIRMED', stripePaymentId: null, paidAmountCents: 1000, groupSeat: null, ticketOrder: { stripeInvoiceId: 'in_bulk', paymentStatus: 'PAID' } });
+  mocks.auditLogFindMany.mockResolvedValue(['pi_first', 'pi_second'].map(id => ({ id: `stripe-invoice-reconciliation:in_bulk:${id}`, diff: { amountCents: 1000 } })));
+  const result = await bulkRefundRegistrations({ eventId: 'evt-1', registrationIds: ['reg-capture'], reason: 'Requested' });
+  expect(result).toEqual({ data: { results: [{ registrationId: 'reg-capture', ok: false, error: 'This invoice has multiple captures. Refund its captures in Stripe; a per-seat refund cannot be safely attributed.' }] } });
+  expect(mocks.refundsCreate).not.toHaveBeenCalled(); expect(registrationTable[0].status).toBe('CONFIRMED'); expect(auditTable).toEqual([]);
 });

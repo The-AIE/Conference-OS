@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { describeWithPostgres } from "../helpers/postgres-harness";
+import { createSetsidPostgresRunner, describeWithPostgres } from "../helpers/postgres-harness";
 
 const seam = vi.hoisted(() => ({
   client: undefined as PrismaClient | undefined,
@@ -588,4 +588,4 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
       await claimGroupSeat(f.seats[0].claimToken, claimant),
     ).toHaveProperty("data");
   });
-});
+}, { runChild: createSetsidPostgresRunner() });
