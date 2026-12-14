@@ -19,8 +19,8 @@ no others:
 | Input | Exact contract | Owner |
 |---|---|---|
 | Next configuration | The object returned by normal `loadConfig(PHASE_PRODUCTION_BUILD, repositoryRoot)`, with no `rawConfig` option, and that object's own `configOrigin` and `pageExtensions` values | `next.config.ts` owners |
-| Extension authority | The syntax and runtime value of one readonly literal string array named `PAGE_EXTENSIONS`, exported by future `src/lib/page-extensions.ts` and imported by both `next.config.ts` and the guard | routing/configuration owners |
-| Route tree | `src/app/(admin)/organizer/`, interpreted relative to `src/app/`; filesystem access is through an injected adapter | organizer route owners |
+| Extension authority | The syntax and runtime value of one readonly literal string array named `PAGE_EXTENSIONS`, exported by future `src/lib/page-extensions.ts`; the guard imports it and proves with TypeScript AST symbol resolution that production `next.config.ts` consumes that exact named export | routing/configuration owners |
+| Route tree | `src/app/(admin)/organizer/`, interpreted relative to `src/app/`; filesystem access is through an injected adapter whose directory reads explicitly report either a complete listing or an incomplete/error result | organizer route owners |
 | Coverage manifest | Raw bytes of future `docs/mcp-coverage.json`: one JSON object whose keys are normalized route keys and whose values have exactly one of the `tools`, `exempt`, `redirect`, or `gap` shapes defined below | route owners |
 | Reviewed bindings | Future `docs/mcp-coverage-bindings.json`, an independently written literal policy record keyed by route, plus independent issue-evidence records | MCP/route reviewers |
 | Tool authority | `BY_NAME` tool descriptors from `src/lib/mcp-tools/registry.ts` and exposure policy from `src/lib/mcp-acl.ts` | MCP registry/ACL owners |
@@ -28,12 +28,14 @@ no others:
 Normal `loadConfig` returns the finalized configuration object itself; it does
 not return `{ config }`, a namespace wrapper, or the imported module. The guard
 must consume that returned object, `config.configOrigin`, and
-`config.pageExtensions`. It must not scan
-`next.config.ts`, parse comments, infer assignments, or inspect `.default` on a
-wrapper. Next's `rawConfig` branch can return a module-shaped value, so the guard
-must not use it. This follows `node_modules/next/dist/server/config.js` and
-avoids the comment, alias, wrapper, and late-assignment failures found in
-reviews 735f–735i.
+`config.pageExtensions`. It must not scan raw config text, parse comments,
+infer a config value from an assignment, or inspect `.default` on a wrapper.
+The sole source-level config check is the TypeScript AST symbol proof specified
+below; runtime truth still comes from the normally loaded object. Next's
+`rawConfig` branch can return a module-shaped value, so the guard must not use
+it. This follows `node_modules/next/dist/server/config.js` and avoids the
+comment, alias, wrapper, and late-assignment failures found in reviews
+735f–735i.
 
 Before loading configuration, the guard must reject a present
 `__NEXT_PRIVATE_STANDALONE_CONFIG`, including the empty string. It must require
@@ -53,15 +55,28 @@ Next's defaults. Type annotations and alternate assertions are not substitutes
 for the direct readonly literal. Comments and the copyright header do not
 affect this syntax check.
 
-`next.config.ts` must set `pageExtensions` from that export. The guard validates
-the syntactic literal and imported runtime value, validates the loaded
-configuration's own value, and requires both arrays to be nonempty with unique
-extension tokens that have no leading dot and to match in exact order and
-value. Equality with Next's default extensions, an environment fallback, or a
-defaulting expression is not proof of the shared literal. An unreadable or
-missing config or extension module, a load or validation error, an absent or
-malformed own property, an unacceptable origin or syntax, or any mismatch
-fails. There is no fallback to Next's defaults after any attempted read.
+`next.config.ts` must set `pageExtensions` from that export. Using the TypeScript
+AST and checker, the guard requires exactly one named `PAGE_EXTENSIONS` import
+whose resolved declaration is the export in `src/lib/page-extensions.ts`; the
+initializer of the production config object's sole `pageExtensions` property
+must resolve to that imported symbol. The object may reach the default export
+through local identifiers, conditionals, and wrapper calls only when every
+config-valued branch carries that same property-bearing object; another
+`pageExtensions` property, assignment, spread that can supply the property, or
+an unresolved or ambiguous flow fails. This proof inspects binding identity,
+not spelling: a separately written array literal fails even when its strings
+equal `PAGE_EXTENSIONS` exactly.
+
+The guard then validates the shared declaration's literal syntax and imported
+runtime value, validates the normally loaded configuration's own value, and
+requires both arrays to be nonempty with unique extension tokens that have no
+leading dot and to match in exact order and value. Equality with Next's default
+extensions, an independent equal-valued literal, an environment fallback, or a
+defaulting expression is not proof of the shared export dependency. An
+unreadable or missing config or extension module, a load or validation error,
+an absent or malformed own property, an unacceptable origin or syntax, an
+unproved config binding, or any mismatch fails. There is no fallback to Next's
+defaults after any attempted read.
 
 The pure result is `{ inventory, diagnostics }`. `inventory` is the
 code-unit-sorted list of normalized route keys with source provenance;
@@ -205,6 +220,18 @@ even if a later hop returns inside; a final outside target, broken link,
 permission error, unsupported special file, or unreadable directory also
 fails. Nothing outside the root is traversed.
 
+Every adapter directory read returns a closed result: either
+`{ status: "complete", entries }`, produced only after the underlying listing
+finishes without error, or `{ status: "incomplete", entries, error }`. The
+production adapter must translate an interrupted, partial, or failed underlying
+read into the incomplete result and must never expose accumulated entries as
+complete.
+The walker reports the path and fails on an incomplete result, including one
+that carries some entries. A complete result is the walker's authoritative view
+of that directory: an apparently complete listing alone cannot prove that an
+unreported directory existed, so neither the guard nor its tests may claim to
+detect a silent omission by an adapter that violates this contract.
+
 Retain lexical source paths while resolving targets. Bound traversal by both a
 visited `(device,inode)` or canonical-path set and explicit limits of 40
 symlink hops per path and 10,000 visited entries. A cycle, exhausted bound,
@@ -215,9 +242,9 @@ bounds are guard constants covered by tests, not configurable escape hatches.
 
 | Condition | Required result |
 |---|---|
-| Standalone-config environment is present; config file or shared module is missing; `configOrigin` is `default` or not `next.config.ts`; shared export is not a direct readonly literal; config cannot load/validate; or configured and shared extensions differ | Fail; equality with defaults or a fallback expression is not proof and defaults are never substituted |
+| Standalone-config environment is present; config file or shared module is missing; `configOrigin` is `default` or not `next.config.ts`; shared export is not a direct readonly literal; production config's exact binding to that export is unproved; config cannot load/validate; or configured and shared extensions differ | Fail; equality with defaults or an independent literal is not proof and defaults are never substituted |
 | Manifest or reviewed policy cannot be read/parsed | Fail; report the input, not partial coverage |
-| Traversal is empty, partial, unreadable, cyclic, over budget, or encounters an unsupported entry | Fail; never accept a vacuous inventory |
+| Traversal is empty, explicitly incomplete, unreadable, cyclic, over budget, or encounters an unsupported entry | Fail; never accept a vacuous inventory or entries from an incomplete read |
 | Route or manifest keys are duplicate, missing, stale, noncanonical, or collide | Fail with all deterministic key diagnostics |
 | Tool is unknown, denied, unregistered, wrong for the reviewed binding, or read-only for a write | Fail that route and operation |
 | Exemption is free text, padded, placeholder-like, not the exact reviewed route rationale, or a redirect record has operations or a changed/noncanonical destination | Fail; exemptions never erase reviewed tools/gaps and redirects never claim operations |
@@ -229,11 +256,13 @@ bounds are guard constants covered by tests, not configurable escape hatches.
 
 The implementation should keep I/O at the edge:
 
-- `loadCoverageConfig` rejects standalone input, proves the config origin and
-  shared-export syntax, loads normal Next config, and validates it against the
-  shared extension export.
+- `loadCoverageConfig` rejects standalone input, proves the config origin,
+  shared-export syntax, and exact AST symbol binding from the production config,
+  loads normal Next config, and validates it against the shared extension
+  export.
 - `walkOrganizer(fs, roots, extensions)` uses an injected filesystem interface
-  and returns provenance-rich candidates or typed traversal errors.
+  with closed complete/incomplete directory-read results and returns
+  provenance-rich candidates or typed traversal errors.
 - `normalizeRoute(candidate, appRoot, organizerPrefix)` is pure and implements
   the rules above.
 - `parseCoverage(rawManifest, rawBindings)` is pure, duplicate-aware, and
@@ -250,8 +279,9 @@ consumer or input, not merely test a helper or search for a call-site string.
 | `__NEXT_PRIVATE_STANDALONE_CONFIG` is present as an empty string or matching JSON | Rejected before `loadConfig`; standalone input is never configuration proof |
 | `next.config.ts` is missing, or load returns `configOrigin: "default"` with default `pageExtensions` | Both fail; a returned default object is not proof that repository configuration exists |
 | Shared `PAGE_EXTENSIONS` is `[...] as const` with only string-literal elements | Syntax and runtime validation pass when the loaded config has the same own value and `configOrigin: "next.config.ts"` |
-| Shared export uses any syntax other than the direct readonly literal, including an alias, spread, wrapper, `Object.freeze`, environment fallback, conditional, `||`, `??`, or another defaulting expression whose value equals the literal or Next defaults | Syntax validation fails; runtime equality is insufficient |
-| Config source contains misleading `pageExtensions` comments; config reaches its value through an alias/wrapper | Normal loaded object wins only after origin and shared-literal proof; matching shared value passes, mismatch or load error fails with no default fallback |
+| Shared export uses any syntax other than the direct readonly literal, including an alias, spread, wrapper, `Object.freeze`, environment fallback, conditional, `\|\|`, `??`, or another defaulting expression whose value equals the literal or Next defaults | Syntax validation fails; runtime equality is insufficient |
+| Config source contains misleading `pageExtensions` comments; config reaches its value through an alias/wrapper | Normal loaded object wins only after origin, shared-literal, and exact symbol-binding proof; matching shared value passes, mismatch or load error fails with no default fallback |
+| Production config replaces its imported `PAGE_EXTENSIONS` initializer with a separately written array literal containing the exact same strings | AST symbol-binding proof fails before value comparison; equal values cannot substitute for dependency on the shared export |
 | Shared literal changes | Both loaded production config and guard expectation change; an independently changed config fails |
 | Configured `jsx`, `tsx`, and `mdx` | `page.*` and `route.*` for all three enter inventory; omitting each manifest key fails |
 | `_private/page.tsx` and `_private/child/page.tsx` | The directory and subtree are pruned; neither produces an inventory key |
@@ -273,7 +303,9 @@ consumer or input, not merely test a helper or search for a call-site string.
 | Placeholder inputs `todo\u200b`, `NA`, `n/a - add later`, and `not currently exposed: waiting` | All fail after deterministic normalization and whole-phrase boundary matching |
 | Unrelated rationale `navigation is handled by the event index` | Passes placeholder screening because the `na` characters are inside a larger token, not a whole-token or prefix boundary |
 | Padded exemption or redirect rationale/destination substitution | Exact reviewed exemption failure |
-| Walker returns zero or an I/O adapter omits a directory | Empty/partial traversal failure; no manifest can make it green |
+| Walker returns zero | Empty traversal failure; no manifest can make it green |
+| Adapter reports `{ status: "incomplete", entries, error }`, including after accumulating some directory entries or encountering an underlying listing error | Typed path-specific traversal failure; no accumulated entries or manifest can make it green |
+| Adapter returns an apparently complete listing that does not mention a directory | The listing alone cannot prove the directory existed; this is an adapter-contract violation, not a detectable walker omission, and no test may claim otherwise |
 
 The four nested-interception rows are the final blocker from
 `review-735j.grok.md`. Reviews 735a–735i additionally motivate the symlink-hop,
