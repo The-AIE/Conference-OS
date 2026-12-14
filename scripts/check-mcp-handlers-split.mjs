@@ -55,6 +55,8 @@ export const MODULE_LINE_CAP = 500;
 // #142 and #105: only these complete before/after declarations are accepted.
 // Further cache, write, permission, or directive changes still fail closed.
 const APPROVED_DECLARATION_EDITS = new Map([
+  // #726: only pass the stored CTA to validation; scope, writes, concurrency and audit remain pinned.
+  ["updateEventPageConfigTool", { before: "b39971979ad8f26b4a2c813ac04cc4aa49c19864f1ec35efdb141365fd62ff37", after: "b664262e135e80bd7ec1b8c57eb8699afe93e588efbf32834af023586aa43e08" }],
   // #483: only the event-scoped decision adapter; no new declarations or exports.
   ["setCfpStatus", { before: "369d9be957a38b947ae0e841675ebedd36e4737671b6277587e7f2469a3694a8", after: "51b8dd30bb0faae5a61080ec92698c8462162a06363509ecfa7df3c6c15fa0b2" }],
   // #224: exact shared invalidator success/failure result; paths and rename behavior stay pinned.
