@@ -182,7 +182,7 @@ jobs:
     name: Neon schema rehearsal
     needs: detect-prisma-paths
     if: needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@4045280c36ce1f080a55cf70aef9a1e39fabebc4
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@a089aa48413b1654476eb5d7f2d11ae4c86d249a
     with:
       operation: create
     secrets:
@@ -194,7 +194,7 @@ jobs:
     name: Delete Neon rehearsal branch
     needs: [detect-prisma-paths, neon-schema-rehearsal]
     if: always() && needs.detect-prisma-paths.outputs.schema == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@4045280c36ce1f080a55cf70aef9a1e39fabebc4
+    uses: The-AIE/conference-os/.github/workflows/neon-rehearsal-cow-complete.yml@a089aa48413b1654476eb5d7f2d11ae4c86d249a
     with:
       operation: delete
     secrets:
