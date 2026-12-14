@@ -11,6 +11,7 @@
  * with its Stripe event ID.
  */
 
+import { applyInvoiceCaptureRefund, type CaptureRefundResult } from '@/lib/payments/invoice-capture-refund';
 import type { Prisma, RegistrationStatus } from '@prisma/client';
 import {
   ACTIVITY_EVENT_NAMES,
@@ -130,6 +131,7 @@ export type PaymentAuditRecord = {
 };
 
 export type PaymentStateStore = {
+  applyInvoiceRefund?: typeof applyInvoiceCaptureRefund;
   findByPaymentIntent(paymentIntentId: string): Promise<LiveRegistration[]>;
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
   createAudit(entry: PaymentAuditRecord): Promise<void>;
@@ -415,6 +417,7 @@ function auditLogCreateData(entry: PaymentAuditRecord) {
 
 export function createPrismaPaymentStateStore(): PaymentStateStore {
   return {
+    applyInvoiceRefund: applyInvoiceCaptureRefund,
     async findPendingRefund(stripeRefundId) {
       const row = await prisma.pendingRefund.findUnique({
         where: { stripeRefundId },
@@ -532,6 +535,8 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       const rows = await prisma.auditLog.findMany({
         where: {
           entityType: 'Registration',
+          AND: Object.entries(query).filter(([key, value]) => key !== 'entityId' && value)
+            .map(([key, value]) => ({ diff: { path: [key], equals: value } })),
           ...(query.entityId ? { entityId: query.entityId } : {}),
           action: {
             in: [
@@ -555,28 +560,7 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
             row.diff && typeof row.diff === 'object' && !Array.isArray(row.diff)
               ? (row.diff as Record<string, unknown>)
               : {},
-        }))
-        .filter((entry) => {
-          if (
-            query.stripeEventId &&
-            entry.diff.stripeEventId !== query.stripeEventId
-          ) {
-            return false;
-          }
-          if (
-            query.stripeRefundId &&
-            entry.diff.stripeRefundId !== query.stripeRefundId
-          ) {
-            return false;
-          }
-          if (
-            query.stripeDisputeId &&
-            entry.diff.stripeDisputeId !== query.stripeDisputeId
-          ) {
-            return false;
-          }
-          return true;
-        });
+        }));
     },
   };
 }
@@ -813,12 +797,11 @@ async function applyRefundState(
   charge: CanonicalCharge | null,
   refund: CanonicalRefund | null
 ): Promise<void> {
-  if (refund && (await resolvePendingRefundIfNeeded(ctx, refund))) return;
-
   const paymentIntentId =
     stripeObjectId(charge?.payment_intent) ??
     stripeObjectId(refund?.payment_intent);
   if (!paymentIntentId) {
+    if (refund && (await resolvePendingRefundIfNeeded(ctx, refund))) return;
     log.warn('Refund/charge event missing payment_intent', {
       stripeEventId: ctx.event.id,
       chargeId: charge?.id,
@@ -826,6 +809,13 @@ async function applyRefundState(
     });
     return;
   }
+
+  const invoice: CaptureRefundResult | undefined = await ctx.store.applyInvoiceRefund?.(paymentIntentId, refund, charge, ctx.event);
+  if (invoice && invoice.kind !== 'not_invoice') {
+    if (invoice.kind === 'applied') ctx.transitions.push(...invoice.transitions);
+    return;
+  }
+  if (refund && (await resolvePendingRefundIfNeeded(ctx, refund))) return;
 
   const registrations = await ctx.store.findByPaymentIntent(paymentIntentId);
   if (registrations.length === 0) {

@@ -293,6 +293,38 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     expect(closed).toBe(true);
     expect(await f.db.groupOrder.findUnique({ where: { id: f.order.id } })).toMatchObject({ status: 'EXPIRED' });
     expect(await f.db.registration.count({ where: { eventId: f.event.id, status: 'CANCELLED' } })).toBe(2); });
+  it.each([false, true])('buyer expiry refusal preserves paid-before-webhook recovery: %s (#665)', async paid => {
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', 'true');
+    try {
+      const f = await fixture(2);
+      const sessionId = `cs_${f.order.id}`;
+      await f.db.groupOrder.update({
+        where: { id: f.order.id }, data: { stripeCheckoutSessionId: sessionId },
+      });
+      seam.retrieveSession.mockResolvedValue({
+        status: paid ? 'complete' : 'expired', payment_status: paid ? 'paid' : 'unpaid',
+      });
+      const before = await f.db.registration.findMany({ where: { eventId: f.event.id } });
+      const response = await GET(new NextRequest(
+        `http://localhost/api/checkout/group?order=${f.order.accessToken}&eventSlug=${f.event.slug}`,
+      ));
+      const location = new URL(response.headers.get('location')!);
+      expect(response.status).toBe(307);
+      expect(location.searchParams.get('error')).toBe(paid ? null : 'The group seat hold expired; create a new order');
+      expect(location.searchParams.get('order')).toBe(paid ? f.order.accessToken : null);
+      if (paid) {
+        expect(await f.db.registration.findMany({ where: { eventId: f.event.id } })).toEqual(before);
+        expect((await f.webhook()).status).toBe(200);
+        await assertSettlement(f, true);
+      } else {
+        expect(await f.db.registration.count({ where: { eventId: f.event.id, status: 'CANCELLED' } })).toBe(2);
+      }
+      expect(seam.createSession).not.toHaveBeenCalled();
+      expect(seam.refundCalls).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('keeps all seats paid when capture wins the provider expiration race (#524)', async () => {
     const f = await fixture(2);
     await f.db.groupOrder.update({ where: { id: f.order.id }, data: { stripeCheckoutSessionId: `cs_${f.order.id}` } });

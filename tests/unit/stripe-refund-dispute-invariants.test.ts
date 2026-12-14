@@ -985,6 +985,29 @@ describe('I8 — #1584 pending-refund reconciliation closes out a reject-and-ref
     };
   }
 
+  it('preserves refund tracking without provider payment identity when the invoice flag is unset', async () => {
+    vi.stubEnv('STRIPE_INVOICE_DUE_DATE_HOLDS', undefined);
+    try {
+      const refund = refundFixture({
+        status: 'succeeded',
+        payment_intent: null,
+        charge: null,
+      });
+      const { store } = await apply(
+        eventFixture('refund.updated', { id: 're_1' }),
+        [],
+        reader({ refunds: { re_1: refund } }),
+        createMemoryIdempotencyStore(),
+        [pendingRefundFixture()]
+      );
+      expect((await store.findPendingRefund('re_1'))?.status).toBe('SUCCEEDED');
+      expect(store.refundActivities).toHaveLength(1);
+      expect(store.registrations).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('resolves a matching PendingRefund to SUCCEEDED on refund.updated, and does NOT touch the LIVE_PAID path (the registration stays CANCELLED, no audit written)', async () => {
     // The registration is already CANCELLED by #1583 -- not in LIVE_PAID --
     // so without the #1584 branch this event would be silently ignored by

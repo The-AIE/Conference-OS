@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
+import { captureReview, claimCapture, readCapture, recordCapture, validCaptureTime } from './invoice-capture-evidence';
 import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
 import type Stripe from 'stripe';
 import { createLogger } from '@/lib/logger';
@@ -187,25 +189,68 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     });
     return;
   }
+  const enabled = invoiceDueDateHoldsEnabled();
+  const captureId = invoice.payments?.data.length === 1 && invoice.payments.data[0].payment.type === 'payment_intent'
+    ? invoice.payments.data[0].payment.payment_intent : null;
+  const exactPaymentId = typeof captureId === 'string' ? captureId : captureId?.id;
+  const review = async (reason: string) => {
+    rejectEvidence(reason);
+    if (enabled && exactPaymentId) await runInventoryTransaction(async tx => {
+      await claimCapture(tx, exactPaymentId, { invoiceId: invoice.id, ticketInvoiceId: local.id, orderId: local.ticketOrderId, eventId: local.ticketOrder.eventId });
+      await captureReview(tx, invoice.id, exactPaymentId, reason);
+    });
+  };
   if (invoice.currency !== local.currency || invoice.amount_paid !== local.amountCents ||
-    invoice.amount_paid !== invoice.amount_due) return rejectEvidence('invoice_amount_or_currency');
+    invoice.amount_paid !== invoice.amount_due) return review('invoice_amount_or_currency');
   const payments = invoice.payments;
   if (!payments || payments.has_more !== false || payments.data.length !== 1) return rejectEvidence('payment_count');
   const payment = payments.data[0];
   if (payment.status !== 'paid' || payment.amount_paid !== local.amountCents || payment.currency !== local.currency ||
-    payment.payment.type !== 'payment_intent' || !payment.payment.payment_intent) return rejectEvidence('payment_evidence');
+    payment.payment.type !== 'payment_intent' || !payment.payment.payment_intent) return review('payment_evidence');
   const paymentId = typeof payment.payment.payment_intent === 'string' ? payment.payment.payment_intent : payment.payment.payment_intent.id;
   const intent = await stripe.paymentIntents.retrieve(paymentId);
   if (intent.id !== paymentId || intent.status !== 'succeeded' || intent.amount !== local.amountCents ||
-    intent.amount_received !== local.amountCents || intent.currency !== local.currency) return rejectEvidence('intent_evidence');
+    intent.amount_received !== local.amountCents || intent.currency !== local.currency) return review('intent_evidence');
+  const owner = { invoiceId: invoice.id, ticketInvoiceId: local.id, orderId: local.ticketOrderId, eventId: local.ticketOrder.eventId };
   const result = await runInventoryTransaction(async tx => {
     const current = await tx.ticketInvoice.findUnique({ where: { id: local.id }, include: { ticketOrder: { include: { registrations: true } } } });
     if (!current || current.ticketOrder.stripeInvoiceId !== invoice.id || current.amountCents !== invoice.amount_paid ||
-      current.currency !== invoice.currency) { rejectEvidence('local_evidence_changed'); return null; }
-    if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
-      rejectEvidence('payment_identity'); return null;
+      current.currency !== invoice.currency || (enabled && current.ticketOrder.eventId !== local.ticketOrder.eventId)) {
+      if (enabled) await captureReview(tx, invoice.id, intent.id, 'local_evidence_changed');
+      else rejectEvidence('local_evidence_changed');
+      return null;
     }
-    return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+    if (current.ticketOrder.registrations.some(row => row.stripePaymentId && row.stripePaymentId !== intent.id)) {
+      if (enabled) await captureReview(tx, invoice.id, intent.id, 'payment_identity');
+      else rejectEvidence('payment_identity');
+      return null;
+    }
+    if (!enabled) return markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+    if (current.ticketOrder.currency !== current.currency || current.ticketOrder.amountCents !== current.amountCents) {
+      await captureReview(tx, invoice.id, intent.id, 'invoice_amount_or_currency');
+      return null;
+    }
+    const bindings = await tx.ticketOrder.findMany({ where: { stripeInvoiceId: invoice.id }, select: { id: true }, take: 2 });
+    if (bindings.length !== 1) {
+      await captureReview(tx, invoice.id, intent.id, 'invoice_binding_ambiguous');
+      return null;
+    }
+    if (!await claimCapture(tx, intent.id, owner)) {
+      await captureReview(tx, invoice.id, intent.id, 'capture_owner_invalid');
+      return null;
+    }
+    const evidence = await readCapture(tx, intent.id);
+    const paidAt = [payment.status_transitions?.paid_at, invoice.status_transitions?.paid_at].find(validCaptureTime);
+    const capturedAt = validCaptureTime(paidAt) ? paidAt : evidence.kind === 'applied' ? evidence.receipt.capturedAt : null;
+    if (!capturedAt) {
+      await captureReview(tx, invoice.id, intent.id, 'invoice_capture_time_missing');
+      return null;
+    }
+    const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
+    if (!('rejected' in settled) && !('error' in settled) && evidence.kind !== 'applied') {
+      await recordCapture(tx, intent.id, owner, intent.amount_received, intent.currency, capturedAt);
+    }
+    return settled;
   });
   if (!result) return;
   if ('rejected' in result && result.rejected) {
