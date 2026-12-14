@@ -37,41 +37,23 @@ const receiptData = identity.extend({
 });
 type Db = Pick<Prisma.TransactionClient, "auditLog">;
 
-export async function captureReview(
-  db: Db,
-  invoiceId: string,
-  paymentId: string,
-  reason: string,
+/** Capture records share one immutable identity envelope and explicit update policy. */
+export function writeCaptureAudit(
+  tx: Db, id: string | null, action: string, entityType: string, entityId: string,
+  diff: Prisma.InputJsonObject, update: Prisma.AuditLogUpdateInput = {},
 ) {
+  const data = { actorId: "stripe", action, entityType, entityId, diff };
+  return id === null ? tx.auditLog.create({ data: { ...data, actorType: "SYSTEM" } }) : tx.auditLog.upsert({ where: { id }, update, create: { id, ...data, actorType: "SYSTEM" } });
+}
+const ownerRecord = z.object({ action: z.literal("invoice.capture_identity"),
+  entityType: z.literal("StripeCapture"), entityId: z.string(), diff: identity });
+
+export async function captureReview(db: Db, invoiceId: string, paymentId: string, reason: string) {
   const id = captureReceiptId(invoiceId, paymentId);
   const previous = await db.auditLog.findUnique({ where: { id } });
-  if (previous?.action === "invoice.payment_applied") {
-    await db.auditLog.update({
-      where: { id },
-      data: {
-        diff: {
-          ...(previous.diff as Prisma.JsonObject),
-          reason,
-          disposition: "manual_review",
-        },
-      },
-    });
-    log.warn("Invoice capture requires manual review", { reason });
-    return;
-  }
-  await db.auditLog.upsert({
-    where: { id },
-    update: {},
-    create: {
-      id,
-      actorType: "SYSTEM",
-      actorId: "stripe",
-      action: "invoice.payment_reconciliation",
-      entityType: "StripeInvoice",
-      entityId: invoiceId,
-      diff: { reason, disposition: "manual_review" },
-    },
-  });
+  const diff = { reason, disposition: "manual_review" };
+  await writeCaptureAudit(db, id, "invoice.payment_reconciliation", "StripeInvoice", invoiceId, diff,
+    previous?.action === "invoice.payment_applied" ? { diff: { ...(previous.diff as Prisma.JsonObject), ...diff } } : {});
   log.warn("Invoice capture requires manual review", { reason });
 }
 
@@ -81,15 +63,9 @@ export async function readCapture(db: Db, paymentId: string) {
     where: { id: captureOwnerId(paymentId) },
   });
   if (!row) return { kind: "absent" } as const;
-  const parsed = identity.safeParse(row.diff);
-  if (
-    row.action !== "invoice.capture_identity" ||
-    row.entityType !== "StripeCapture" ||
-    row.entityId !== paymentId ||
-    !parsed.success
-  )
-    return { kind: "corrupt" } as const;
-  const owner = parsed.data;
+  const parsed = ownerRecord.safeParse(row);
+  if (!parsed.success || parsed.data.entityId !== paymentId) return { kind: "corrupt" } as const;
+  const owner = parsed.data.diff;
   const receipt = await db.auditLog.findUnique({
     where: { id: captureReceiptId(owner.invoiceId, paymentId) },
   });
@@ -116,29 +92,10 @@ export async function claimCapture(
   paymentId: string,
   owner: CaptureOwner,
 ) {
-  const id = captureOwnerId(paymentId);
-  const row = await db.auditLog.upsert({
-    where: { id },
-    update: {},
-    create: {
-      id,
-      actorType: "SYSTEM",
-      actorId: "stripe",
-      action: "invoice.capture_identity",
-      entityType: "StripeCapture",
-      entityId: paymentId,
-      diff: owner,
-    },
-  });
-  const parsed = identity.safeParse(row.diff);
-  return (
-    row.action === "invoice.capture_identity" &&
-    row.entityType === "StripeCapture" &&
-    row.entityId === paymentId &&
-    parsed.success &&
-    Object.entries(owner).every(
-      ([key, value]) => parsed.data[key as keyof CaptureOwner] === value,
-    )
+  const row = await writeCaptureAudit(db, captureOwnerId(paymentId), "invoice.capture_identity", "StripeCapture", paymentId, owner);
+  const parsed = ownerRecord.safeParse(row);
+  return parsed.success && parsed.data.entityId === paymentId && Object.entries(owner).every(
+    ([key, value]) => parsed.data.diff[key as keyof CaptureOwner] === value,
   );
 }
 
@@ -164,17 +121,6 @@ export async function recordCapture(
       ? { reconciledReason: priorReason }
       : {}),
   };
-  await db.auditLog.upsert({
-    where: { id },
-    update: { action: "invoice.payment_applied", diff },
-    create: {
-      id,
-      actorType: "SYSTEM",
-      actorId: "stripe",
-      action: "invoice.payment_applied",
-      entityType: "StripeInvoice",
-      entityId: owner.invoiceId,
-      diff,
-    },
-  });
+  await writeCaptureAudit(db, id, "invoice.payment_applied", "StripeInvoice", owner.invoiceId, diff,
+    { action: "invoice.payment_applied", diff });
 }

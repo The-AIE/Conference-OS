@@ -16,10 +16,12 @@ import { createLogger } from "@/lib/logger";
 import { runInventoryTransactionWithClient } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { invoiceDueDateHoldsEnabled } from "@/lib/ticketing/invoice-due-holds";
-import { captureOwnerId, readCapture, type CaptureOwner } from "./invoice-capture-evidence";
+import { captureOwnerId, readCapture, writeCaptureAudit, type CaptureOwner } from "./invoice-capture-evidence";
 
 const log = createLogger("invoice-capture-refund");
 type Transitions = PaymentLifecycleResult["transitions"];
+type HistoricalCapture = { owner: CaptureOwner;
+  receipt: { amountCents: number; currency: string; stripeChargeId: string } };
 export type CaptureRefundResult =
   | { kind: "not_invoice" }
   | { kind: "manual_review" | "pending" | "non_success" }
@@ -74,11 +76,8 @@ export async function retainCaptureRefund(
       (!prior.stripeChargeId || objectId(refund.charge) === prior.stripeChargeId)
       ? { ...prior, stripeRefundId: refund.id } : prior;
   }
-  if (JSON.stringify(state) !== JSON.stringify(prior)) await tx.auditLog.upsert({
-    where: { id }, update: { diff: state },
-    create: { id, actorType: "SYSTEM", actorId: "stripe", action: "invoice.capture_refund",
-      entityType: "StripeCapture", entityId: paymentId, diff: state },
-  });
+  if (JSON.stringify(state) !== JSON.stringify(prior))
+    await writeCaptureAudit(tx, id, "invoice.capture_refund", "StripeCapture", paymentId, state, { diff: state });
   return { kind: "valid", state } as const;
 }
 
@@ -97,8 +96,7 @@ export async function applyInvoiceCaptureRefund(
   }
   // Classify by exact keys before opening an inventory transaction or retaining evidence.
   const classified = await prisma.auditLog.findUnique({ where: { id: captureOwnerId(paymentId) }, select: { id: true } });
-  let historical: { owner: CaptureOwner;
-    receipt: { amountCents: number; currency: string; stripeChargeId: string } } | null = null;
+  let historical: HistoricalCapture | null = null;
   let invalid = false;
   try {
     if (!classified) {
@@ -142,122 +140,112 @@ export async function applyInvoiceCaptureRefund(
   } catch {
     throw new Error("Invoice refund verification unavailable");
   }
-  return runInventoryTransactionWithClient(prisma, async (tx) => {
-    const current = await readCapture(tx, paymentId);
-    const capture = current.kind === "absent" && historical ? { kind: "historical" as const, ...historical } : current;
-    const signal = async (
-      reason: string,
-      invoiceId?: string,
-    ): Promise<CaptureRefundResult> => {
-      const id = `invoice-capture-refund-review:${paymentId}`;
-      await tx.auditLog.upsert({
-        where: { id },
-        update: {},
-        create: {
-          id,
-          actorType: "SYSTEM",
-          actorId: "stripe",
-          action: "invoice.capture_refund_reconciliation",
-          entityType: "StripeInvoice",
-          entityId: invoiceId ?? paymentId,
-          diff: { reason, disposition: "manual_review" },
-        },
-      });
-      log.warn("Invoice capture refund requires manual review", { reason });
-      return { kind: "manual_review" };
-    };
-    if (invalid) return signal("capture_owner_invalid");
-    if ((capture.kind === "applied" || capture.kind === "review" || capture.kind === "historical") &&
-      ((charge && (charge.amount !== capture.receipt.amountCents ||
-        (capture.receipt.stripeChargeId && charge.id !== capture.receipt.stripeChargeId) ||
-        (charge.currency !== undefined && charge.currency !== capture.receipt.currency))) ||
-        (refund?.charge && objectId(refund.charge) !== capture.receipt.stripeChargeId) ||
-        (refund?.currency !== undefined && refund.currency !== capture.receipt.currency)))
-      return signal("capture_provider_mismatch", capture.owner.invoiceId);
-    const canonical = await retainCaptureRefund(tx, paymentId, refund, charge);
-    if (canonical.kind === "invalid") return signal("capture_provider_mismatch");
-    if (capture.kind === "absent") return signal("capture_owner_missing");
-    if (capture.kind === "corrupt") return signal("capture_owner_invalid");
-    const { owner } = capture;
-    if (capture.kind !== "applied" && capture.kind !== "historical")
-      return signal("capture_receipt_invalid", owner.invoiceId);
-    const order = await tx.ticketOrder.findFirst({
-      where: {
-        id: owner.orderId,
-        eventId: owner.eventId,
-        stripeInvoiceId: owner.invoiceId,
-        paymentStatus: "PAID",
-        invoice: { id: owner.ticketInvoiceId, status: "PAID", amountCents: capture.receipt.amountCents, currency: capture.receipt.currency },
-      },
-      include: { registrations: true },
-    });
-    const bindings = await tx.ticketOrder.findMany({ where: { stripeInvoiceId: owner.invoiceId }, select: { id: true }, take: 2 });
-    if (
-      bindings.length !== 1 || !order ||
-      !order.registrations.length ||
-      order.currency !== capture.receipt.currency ||
-      order.amountCents !== capture.receipt.amountCents ||
-      order.registrations.some(
-        (row) =>
-          row.eventId !== owner.eventId ||
-          (row.stripePaymentId !== paymentId && (capture.kind === "historical" || row.stripePaymentId !== null)),
-      )
-    ) {
-      return signal("capture_order_unavailable", owner.invoiceId);
-    }
-    if (
-      refund &&
-      (await tx.pendingRefund.findUnique({
-        where: { stripeRefundId: refund.id },
-      }))
-    ) {
-      return signal("capture_refund_tracked", owner.invoiceId);
-    }
-    const amount = capture.receipt.amountCents;
-    const state = canonical.state;
-    if (charge && charge.amount_refunded > 0 &&
-      (charge.amount_refunded !== amount || !charge.refunded) && state?.refundStatus !== "succeeded")
-      return signal("capture_refund_requires_allocation", owner.invoiceId);
-    if (!state || state.amountCents !== amount || state.refundStatus !== "succeeded") {
-      if (state && state.amountCents === amount) {
-        if (["failed", "canceled"].includes(state.refundStatus)) return { kind: "non_success" };
-        if (["pending", "requires_action"].includes(state.refundStatus)) return { kind: "pending" };
-      }
-      return signal("capture_refund_requires_allocation", owner.invoiceId);
-    }
-    const diff = state;
-    const transitions: Transitions = [];
-    for (const seat of order.registrations) {
-      // Checked-in attendees and disputed seats require an organizer decision.
-      if (!["CONFIRMED", "GROUP_RESERVED"].includes(seat.status)) continue;
-      await tx.registration.update({
-        where: { id: seat.id },
-        data: { status: "CANCELLED" },
-      });
-      const group = await syncGroupSeatStatus(tx, seat.id, "CANCELLED");
-      await tx.auditLog.create({
-        data: {
-          actorType: "SYSTEM",
-          actorId: "stripe",
-          action: "registration.external_refund",
-          entityType: "Registration",
-          entityId: seat.id,
-          diff: {
-            stripeEventId: event.id,
-            invoiceId: owner.invoiceId,
-            stripeRefundId: diff.stripeRefundId,
-            previousStatus: seat.status,
-            status: "CANCELLED",
-            ...group,
-          } as Prisma.InputJsonObject,
-        },
-      });
-      transitions.push({
-        registrationId: seat.id,
-        from: seat.status,
-        to: "CANCELLED",
-      });
-    }
-    return { kind: capture.kind === "historical" ? "compatibility_handled" : "applied", transitions };
+  return runInventoryTransactionWithClient(prisma, tx =>
+    applyInvoiceCaptureRefundInTransaction(tx, paymentId, refund, charge, event, historical, invalid));
+}
+
+/** Reuse settlement's serializable transaction; provider evidence is already loaded. */
+export async function applyInvoiceCaptureRefundInTransaction(
+  tx: Prisma.TransactionClient, paymentId: string, refund: CanonicalRefund | null,
+  charge: Omit<CanonicalCharge, "refunds"> | null, event: { id?: string },
+  historical: HistoricalCapture | null = null, invalid = false,
+): Promise<CaptureRefundResult> {
+  const current = await readCapture(tx, paymentId);
+  const capture = current.kind === "absent" && historical ? { kind: "historical" as const, ...historical } : current;
+  const signal = async (
+    reason: string,
+    invoiceId?: string,
+  ): Promise<CaptureRefundResult> => {
+    await writeCaptureAudit(tx, `invoice-capture-refund-review:${paymentId}`, "invoice.capture_refund_reconciliation", "StripeInvoice", invoiceId ?? paymentId,
+      { reason, disposition: "manual_review" });
+    log.warn("Invoice capture refund requires manual review", { reason });
+    return { kind: "manual_review" };
+  };
+  if (invalid) return signal("capture_owner_invalid");
+  if ((capture.kind === "applied" || capture.kind === "review" || capture.kind === "historical") &&
+    ((charge && (charge.amount !== capture.receipt.amountCents ||
+      (capture.receipt.stripeChargeId && charge.id !== capture.receipt.stripeChargeId) ||
+      (charge.currency !== undefined && charge.currency !== capture.receipt.currency))) ||
+      (refund?.charge && objectId(refund.charge) !== capture.receipt.stripeChargeId) ||
+      (refund?.currency !== undefined && refund.currency !== capture.receipt.currency)))
+    return signal("capture_provider_mismatch", capture.owner.invoiceId);
+  const canonical = await retainCaptureRefund(tx, paymentId, refund, charge);
+  if (canonical.kind === "invalid") return signal("capture_provider_mismatch");
+  if (capture.kind === "absent") return signal("capture_owner_missing");
+  if (capture.kind === "corrupt") return signal("capture_owner_invalid");
+  const { owner } = capture;
+  if (capture.kind !== "applied" && capture.kind !== "historical")
+    return signal("capture_receipt_invalid", owner.invoiceId);
+  const state = canonical.state;
+  if ((state?.currency && state.currency !== capture.receipt.currency) ||
+    (state?.stripeChargeId && state.stripeChargeId !== capture.receipt.stripeChargeId))
+    return signal("capture_provider_mismatch", owner.invoiceId);
+  const order = await tx.ticketOrder.findFirst({
+    where: {
+      id: owner.orderId,
+      eventId: owner.eventId,
+      stripeInvoiceId: owner.invoiceId,
+      paymentStatus: "PAID",
+      invoice: { id: owner.ticketInvoiceId, status: "PAID", amountCents: capture.receipt.amountCents, currency: capture.receipt.currency },
+    },
+    include: { registrations: true },
   });
+  const bindings = await tx.ticketOrder.findMany({ where: { stripeInvoiceId: owner.invoiceId }, select: { id: true }, take: 2 });
+  if (
+    bindings.length !== 1 || !order ||
+    !order.registrations.length ||
+    order.currency !== capture.receipt.currency ||
+    order.amountCents !== capture.receipt.amountCents ||
+    order.registrations.some(
+      (row) =>
+        row.eventId !== owner.eventId ||
+        (row.stripePaymentId !== paymentId && (capture.kind === "historical" || row.stripePaymentId !== null)),
+    )
+  ) {
+    return signal("capture_order_unavailable", owner.invoiceId);
+  }
+  if (
+    canonical.state?.stripeRefundId &&
+    (await tx.pendingRefund.findUnique({
+      where: { stripeRefundId: canonical.state.stripeRefundId },
+    }))
+  ) {
+    return signal("capture_refund_tracked", owner.invoiceId);
+  }
+  if (!canonical.state && !refund && !charge?.amount_refunded) return { kind: "non_success" };
+  const amount = capture.receipt.amountCents;
+  if (charge && charge.amount_refunded > 0 &&
+    (charge.amount_refunded !== amount || !charge.refunded) && state?.refundStatus !== "succeeded")
+    return signal("capture_refund_requires_allocation", owner.invoiceId);
+  if (!state || state.amountCents !== amount || state.refundStatus !== "succeeded") {
+    if (state && state.amountCents === amount) {
+      if (["failed", "canceled"].includes(state.refundStatus)) return { kind: "non_success" };
+      if (["pending", "requires_action"].includes(state.refundStatus)) return { kind: "pending" };
+    }
+    return signal("capture_refund_requires_allocation", owner.invoiceId);
+  }
+  const transitions: Transitions = [];
+  for (const seat of order.registrations) {
+    // Checked-in attendees and disputed seats require an organizer decision.
+    if (!["CONFIRMED", "GROUP_RESERVED"].includes(seat.status)) continue;
+    await tx.registration.update({
+      where: { id: seat.id },
+      data: { status: "CANCELLED" },
+    });
+    const group = await syncGroupSeatStatus(tx, seat.id, "CANCELLED");
+    await writeCaptureAudit(tx, null, "registration.external_refund", "Registration", seat.id, {
+      stripeEventId: event.id,
+      invoiceId: owner.invoiceId,
+      stripeRefundId: state.stripeRefundId,
+      previousStatus: seat.status,
+      status: "CANCELLED",
+      ...group,
+    } as Prisma.InputJsonObject);
+    transitions.push({
+      registrationId: seat.id,
+      from: seat.status,
+      to: "CANCELLED",
+    });
+  }
+  return { kind: capture.kind === "historical" ? "compatibility_handled" : "applied", transitions };
 }

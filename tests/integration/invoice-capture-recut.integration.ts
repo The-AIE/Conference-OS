@@ -1014,10 +1014,12 @@ describeWithPostgres(
             ) =>
               target.$transaction(async (tx) => {
                 inTransaction = true;
+                const providerCalls = () => [seam.invoice, seam.invoicePayments, seam.intent, seam.charge, seam.readRefund, seam.refund, seam.dispute].map(mock => mock.mock.calls.length), beforeCalls = providerCalls();
                 try {
                   return await callback(tx);
                 } finally {
                   inTransaction = false;
+                  expect(providerCalls()).toEqual(beforeCalls);
                 }
               }, options as never);
           if (inTransaction) throw new Error("Root query inside transaction");
@@ -1054,7 +1056,14 @@ describeWithPostgres(
         "CONFIRMED",
       ]);
       vi.stubEnv("STRIPE_INVOICE_DUE_DATE_HOLDS", "true");
+      if (!historical) { f.invoice.amount_paid = 1999; await f.deliver(); }
       await refundEvent(f);
+      if (!historical) {
+        expect((await f.snapshot()).seats.every(row => row.status === "CONFIRMED")).toBe(true);
+        f.invoice.amount_paid = 2000;
+        expect((await f.deliver()).status).toBe(200);
+        expect((await f.snapshot()).seats.every(row => row.status === "CANCELLED")).toBe(true);
+      }
       await refundEvent(f);
       expect(seam.readRefund).toHaveBeenCalledTimes(2);
       expect(seam.refund).not.toHaveBeenCalled();
@@ -1236,6 +1245,60 @@ describeWithPostgres(
         expect(seam.refund).not.toHaveBeenCalled();
       },
     );
+    it.each([false, true].flatMap(group => ["clean", "currency-drift", "still-marked", "partial", "pending", "failed", "canceled", "CHECKED_IN", "DISPUTED", "CANCELLED", "owner", "event", "payment", "foreign-refund", "refund-currency", "refund-charge", "tracked", "rollback"].map(mode => ({ group, mode })) ))(
+      "retained refund settles without redelivery: group=$group / $mode", async ({ group, mode }) => {
+        const f = await rolloutFixture(group, false), refundId = `re_${randomUUID()}`;
+        const protectedStatus = ["CHECKED_IN", "DISPUTED", "CANCELLED"].includes(mode);
+        if (protectedStatus) await f.db.registration.update({ where: { id: f.order.registrations[0].id }, data: { status: mode as "CHECKED_IN" | "DISPUTED" | "CANCELLED" } });
+        const before = await f.snapshot(), receipt = { id: `stripe-invoice-reconciliation:${f.invoice.id}:${f.paymentId}` };
+        f.invoice.amount_paid = mode === "currency-drift" ? 2000 : 1999;
+        if (mode === "currency-drift") f.invoice.currency = "eur";
+        expect((await f.deliver()).status).toBe(200);
+        expect(await f.db.auditLog.findUnique({ where: receipt })).toMatchObject({ diff: { disposition: "manual_review" } });
+        const status = ["pending", "failed", "canceled"].includes(mode) ? mode : "succeeded";
+        expect((await refundEvent(f, status, mode === "partial" ? 1000 : 2000, refundId)).status).toBe(200);
+        expect(await f.db.auditLog.findUnique({ where: { id: `invoice-capture-refund:${f.paymentId}` } })).toMatchObject({ diff: { refundStatus: status } });
+        expect((await f.deliver()).status).toBe(200);
+        expect(await f.snapshot()).toEqual(before);
+        if (mode !== "still-marked") { f.invoice.amount_paid = 2000; f.invoice.currency = "usd"; }
+        if (mode === "owner") await f.db.auditLog.update({ where: { id: `stripe-invoice-capture:${f.paymentId}` }, data: { entityId: "foreign" } });
+        if (mode === "event") await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { eventId: (await f.db.event.create({ data: { name: "Foreign", slug: randomUUID(), startDate: now, endDate: now } })).id } });
+        if (mode === "payment") await f.db.registration.updateMany({ where: { ticketOrderId: f.order.id }, data: { stripePaymentId: "pi_foreign" } });
+        if (mode === "foreign-refund") await f.db.auditLog.update({ where: { id: `invoice-capture-refund:${f.paymentId}` }, data: { entityId: "pi_foreign" } });
+        if (["refund-currency", "refund-charge"].includes(mode)) {
+          const where = { id: `invoice-capture-refund:${f.paymentId}` }, row = await f.db.auditLog.findUniqueOrThrow({ where });
+          await f.db.auditLog.update({ where, data: { diff: { ...(row.diff as Record<string, string>), [mode === "refund-currency" ? "currency" : "stripeChargeId"]: mode === "refund-currency" ? "eur" : "ch_foreign" } } });
+        }
+        if (mode === "tracked") await f.db.pendingRefund.create({ data: { stripeRefundId: refundId, paymentIntentId: f.paymentId, status: "PENDING", subjectKind: "REGISTRATION", subjectId: f.order.registrations[0].id, eventId: f.order.eventId } });
+        const blocked = ["still-marked", "partial", "pending", "failed", "canceled", "owner", "event", "payment", "foreign-refund", "refund-currency", "refund-charge", "tracked"].includes(mode);
+        const expected = (await f.snapshot()).seats.map(row => blocked || !["CONFIRMED", "GROUP_RESERVED"].includes(row.status) ? row.status : "CANCELLED");
+        const transaction = f.db.$transaction.bind(f.db);
+        const calls = vi.spyOn(f.db, "$transaction");
+        if (mode === "rollback") calls.mockImplementationOnce(((callback: (tx: unknown) => Promise<unknown>, options: unknown) => transaction(async tx => { await callback(tx); throw new Error("Injected settlement rollback"); }, options as never)) as unknown as typeof f.db.$transaction);
+        expect((await f.deliver()).status).toBe(mode === "rollback" ? 500 : 200);
+        if (mode === "rollback") {
+          expect(await f.snapshot()).toEqual(before);
+          expect(await f.db.auditLog.findUnique({ where: receipt })).toMatchObject({ diff: { disposition: "manual_review" } });
+          expect(await f.db.auditLog.count({ where: { action: "registration.external_refund", entityId: { in: before.seats.map(row => row.id) } } })).toBe(0);
+          expect((await f.deliver()).status).toBe(200);
+        }
+        expect(calls.mock.calls.every(([, options]) => (options as { isolationLevel?: string })?.isolationLevel === "Serializable")).toBe(true);
+        expect((await f.snapshot()).seats.map(row => row.status)).toEqual(expected);
+        const audits = await f.db.auditLog.findMany({ where: { action: "registration.external_refund", entityId: { in: before.seats.map(row => row.id) } } });
+        expect(audits).toHaveLength(blocked ? 0 : before.seats.filter(row => ["CONFIRMED", "GROUP_RESERVED"].includes(row.status)).length);
+        const seats = await f.db.groupSeat.findMany({ where: { registrationId: { in: before.seats.map(row => row.id) } } });
+        expect(seats.filter(row => row.revokedAt)).toHaveLength(group ? audits.length : 0);
+        if (group) expect(await f.db.groupOrder.findUnique({ where: { ticketOrderId: f.order.id } })).toMatchObject({ status: expected.every(status => status === "CANCELLED") ? "CANCELLED" : "ACTIVE" });
+        const terminal = await f.snapshot();
+        await f.deliver();
+        await refundEvent(f, "pending", mode === "partial" ? 1000 : 2000, refundId);
+        await f.deliver();
+        expect(await f.snapshot()).toEqual(terminal);
+        expect(await f.db.auditLog.findMany({ where: { action: "registration.external_refund", entityId: { in: before.seats.map(row => row.id) } } })).toEqual(audits);
+        expect(await f.db.groupSeat.findMany({ where: { registrationId: { in: before.seats.map(row => row.id) } } })).toEqual(seats);
+        expect(seam.refund).not.toHaveBeenCalled();
+      },
+    );
     it("post-settlement drift requires review before refunds can use a receipt", async () => {
       const f = await paidFixture(),
         before = await f.snapshot();
@@ -1247,6 +1310,7 @@ describeWithPostgres(
       f.invoice.amount_paid = 2000;
       Object.assign(f.invoice.payments.data[0], { status_transitions: { paid_at: null } });
       await f.deliver();
+      expect((await f.snapshot()).seats.map((row) => row.status)).toEqual(["CANCELLED", "CANCELLED"]);
       await refundEvent(f);
       expect((await f.snapshot()).seats.map((row) => row.status)).toEqual([
         "CANCELLED",

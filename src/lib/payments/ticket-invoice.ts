@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { retainCaptureRefund } from './invoice-capture-refund';
+import { applyInvoiceCaptureRefundInTransaction, retainCaptureRefund } from './invoice-capture-refund';
 import { invoiceDueDateHoldsEnabled } from '@/lib/ticketing/invoice-due-holds';
 import { captureReview, claimCapture, readCapture, recordCapture, validCaptureTime } from './invoice-capture-evidence';
 import { INVENTORY_RESERVATION_SELECT } from '@/lib/ticketing/inventory-policy';
@@ -169,7 +169,7 @@ function rejectEvidence(reason: string) {
   log.warn('Ticket invoice evidence rejected', { reason });
 }
 
-export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
+export async function handleTicketInvoiceEvent(event: { id?: string; type: Stripe.Event.Type; data: { object: { id: string; metadata?: Record<string, string> } } }) {
   const delivered = event.data.object;
   const local = await prisma.ticketInvoice.findFirst({
     where: { ticketOrder: { stripeInvoiceId: delivered.id } }, include: { ticketOrder: true },
@@ -267,14 +267,17 @@ export async function handleTicketInvoiceEvent(event: { type: Stripe.Event.Type;
     if (current.status === 'PAID' && evidence.kind === 'review')
       await recordCapture(tx, intent.id, owner, intent.amount_received, intent.currency, capturedAt, chargeId ?? null);
     const latestRefund = charge?.refunds?.data[0];
-    const refund = await retainCaptureRefund(tx, intent.id, latestRefund ? {
-      ...latestRefund, status: latestRefund.status ?? 'unknown',
-    } : null, charge);
+    const canonicalRefund = latestRefund ? { ...latestRefund, status: latestRefund.status ?? 'unknown' } : null;
+    if (current.status === 'PAID') {
+      await applyInvoiceCaptureRefundInTransaction(tx, intent.id, canonicalRefund, charge, event);
+      return null;
+    }
+    const refund = await retainCaptureRefund(tx, intent.id, canonicalRefund, charge);
     if (refund.kind === 'invalid' || (charge && charge.amount_refunded > 0) || (refund.state &&
       (!['failed', 'canceled'].includes(refund.state.refundStatus) ||
         (refund.state.stripeChargeId && refund.state.stripeChargeId !== chargeId) ||
         (refund.state.currency && refund.state.currency !== intent.currency)))) {
-      if (current.status !== 'PAID') await captureReview(tx, invoice.id, intent.id, 'capture_refund_before_settlement');
+      await captureReview(tx, invoice.id, intent.id, 'capture_refund_before_settlement');
       return null;
     }
     const settled = await markInvoicePaidInTransaction(tx, current.id, current.ticketOrder.eventId, intent.id);
