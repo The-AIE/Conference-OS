@@ -206,7 +206,7 @@ export default async function SpeakersPage({
   // never deep-link to #session-/* targets that the schedule omits.
   const publicSessions = isSchedulePublished(event.scheduleStatus) &&
     ['PUBLISHED', 'COMPLETED'].includes(event.status) &&
-    (event.visibility == null || ['PUBLIC', 'UNLISTED'].includes(event.visibility))
+    (event.visibility == null || event.visibility === 'PUBLIC')
     ? event.sessions.filter((session) =>
         isSessionWithinEventWindow(
           session.startTime,

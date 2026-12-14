@@ -4,7 +4,10 @@
  */
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { findPublicSpeakerSession } from '@/lib/public-speaker-session';
+import { cache } from 'react';
+import { cookies } from 'next/headers';
+import { eventAccessCookieName } from '@/lib/event-access/cookie';
+import { findAccessibleSpeakerSessionUncached } from '@/lib/public-speaker-session';
 import {
   buildSpeakerShareUrls,
   configuredPublicOrigin,
@@ -24,13 +27,18 @@ import ShareKitClient from './share-kit-client';
  * page URL is shared on social.
  */
 
+const findSpeakerSessionForViewer = cache(async (eventSlug: string, sessionId: string) => {
+  const token = (await cookies()).get(eventAccessCookieName(eventSlug))?.value;
+  return findAccessibleSpeakerSessionUncached(eventSlug, sessionId, token);
+});
+
 interface Props {
   params: Promise<{ eventSlug: string; speakerId: string }>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { eventSlug, speakerId } = await params;
-  const session = await findPublicSpeakerSession(eventSlug, speakerId);
+  const session = await findSpeakerSessionForViewer(eventSlug, speakerId);
 
   if (!session) return { title: 'Speaker Kit' };
 
@@ -66,7 +74,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function SpeakerSharePage({ params }: Props) {
   const { eventSlug, speakerId } = await params;
-  const session = await findPublicSpeakerSession(eventSlug, speakerId);
+  const session = await findSpeakerSessionForViewer(eventSlug, speakerId);
 
   if (!session) notFound();
 

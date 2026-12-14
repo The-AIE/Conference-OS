@@ -100,3 +100,8 @@ as missing. A different person's or event's fields are not a fallback. Identity
 keys collapse whitespace and fold ASCII and Latin-1 uppercase letters; other
 Unicode characters and accents remain distinct. Private, draft, and cancelled
 events do not contribute to public speaker previews or profiles.
+
+For a private event, unlock the event before opening a session's speaker share
+kit or downloading its card. The unlock applies only to that event. Cards and
+share kits require a published session on a published schedule within the event
+dates; sharing their URLs does not unlock the event for another visitor.

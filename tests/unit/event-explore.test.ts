@@ -25,7 +25,7 @@ beforeEach(() => {
   mocks.faq.mockResolvedValue([{ question: "Q", answer: "A" }]);
   mocks.sponsors.mockResolvedValue([]);
 });
-it.each(["PUBLIC", "UNLISTED"])("loads directly reachable %s content with renamed navigation labels", async (visibility) => {
+it.each(["PUBLIC", null])("loads directly reachable %s content with renamed navigation labels", async (visibility) => {
   const cards = await loadEventExplore({ ...input, event: { ...event, visibility } });
   expect(cards.map((card) => card.href)).toEqual(["/events/current/schedule", "/events/current/speakers", "/events/current/venue", "/events/current/faq"]);
   expect(mocks.event).not.toHaveBeenCalled();

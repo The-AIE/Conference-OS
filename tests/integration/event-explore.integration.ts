@@ -831,10 +831,13 @@ describeWithPostgres(
       expect(cards.length > 0).toBe(visible);
       expect(Boolean(tour(await render()))).toBe(visible);
     });
-    it("supports an UNLISTED page projection over bounded PostgreSQL content", async () => {
+    it("supports persisted public content and excludes private content from bounded Explore", async () => {
       const { db, event } = await fixture();
       const current = await db.event.findUniqueOrThrow({ where: { id: event.id }, include: { venue: true } });
-      expect(await loadEventExplore({ event: { ...current, visibility: "UNLISTED" }, ticketCta: { kind: "hidden" }, showTickets: false })).toHaveLength(4);
+      expect(current.visibility).toBe("PUBLIC");
+      expect(await loadEventExplore({ event: current, ticketCta: { kind: "hidden" }, showTickets: false })).toHaveLength(4);
+      const privateEvent = await db.event.update({ where: { id: event.id }, data: { visibility: "PRIVATE" }, include: { venue: true } });
+      expect(await loadEventExplore({ event: privateEvent, ticketCta: { kind: "hidden" }, showTickets: false })).toEqual([]);
     });
     it("preserves a legacy HTTP CTA through public reads and an unrelated organizer save", async () => {
       const { db, event } = await fixture();

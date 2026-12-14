@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,6 +31,8 @@ function publicEventAccessRow(slug = 'event-one') {
     accessPasswordHash: null,
   };
 }
+
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 vi.mock('next/og', () => ({
   ImageResponse: class extends Response {
@@ -302,6 +305,7 @@ describe('speaker share page and metadata', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.NEXT_PUBLIC_APP_URL = 'https://self-hosted.example/';
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { slug: string } }) => publicEventAccessRow(where.slug));
   });
 
   afterEach(restoreEnv);
@@ -312,6 +316,7 @@ describe('speaker share page and metadata', () => {
       params: Promise.resolve({ eventSlug: 'event-one', speakerId: 'session-one' }),
     })) as ReactElement<Record<string, unknown>>;
 
+    expect(renderToStaticMarkup(result)).toContain('View your session →');
     expect(result.props.cardImageUrl).toBe(
       'https://self-hosted.example/api/og/speaker-card?eventSlug=event-one&sessionId=session-one',
     );

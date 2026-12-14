@@ -5,6 +5,8 @@
 import 'server-only';
 
 import { cache } from 'react';
+import type { NextRequest } from 'next/server';
+import { resolvePublicEventAccess } from '@/lib/public-event-access';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { isSessionWithinEventWindow } from '@/lib/schedule-editor';
@@ -75,10 +77,11 @@ const publicSpeakerSessionSelect = {
   },
 } satisfies Prisma.SessionSelect;
 
-export async function findPublicSpeakerSessionUncached(eventSlug: string, sessionId: string) {
+async function findSpeakerSessionUncached(eventSlug: string, sessionId: string, authorizedEventId?: string) {
   const session = await prisma.session.findFirst({
     where: {
       id: sessionId,
+      ...(authorizedEventId ? { eventId: authorizedEventId } : {}),
       isPublished: true,
       OR: [{ speakerName: { not: null } }, { speakers: { some: {} } }],
       sessionType: { notIn: [...PUBLIC_SPEAKER_EXCLUDED_SESSION_TYPES] },
@@ -87,10 +90,31 @@ export async function findPublicSpeakerSessionUncached(eventSlug: string, sessio
     select: publicSpeakerSessionSelect,
   });
 
-  return session && publicSpeakerEvent(session.event) && sessionInEventWindow(session, session.event) && peopleOnSession(session).length ? session : null;
+  return session &&
+    (authorizedEventId
+      ? session.eventId === authorizedEventId && session.event.slug === eventSlug && publishedSpeakerEvent(session.event)
+      : publicSpeakerEvent(session.event)) &&
+    sessionInEventWindow(session, session.event) && peopleOnSession(session).length ? session : null;
+}
+
+export async function findPublicSpeakerSessionUncached(eventSlug: string, sessionId: string) {
+  return findSpeakerSessionUncached(eventSlug, sessionId);
 }
 
 export const findPublicSpeakerSession = cache(findPublicSpeakerSessionUncached);
+
+/** Verify the credential on the server; only that event's exact eligible session may be read. */
+export async function findAccessibleSpeakerSessionUncached(
+  eventSlug: string,
+  sessionId: string,
+  cookieToken: string | undefined,
+  request?: NextRequest,
+) {
+  const access = await resolvePublicEventAccess(eventSlug, cookieToken, { request });
+  if (!access.ok) return null;
+  if (access.event.visibility !== 'PRIVATE') return findPublicSpeakerSessionUncached(eventSlug, sessionId);
+  return findSpeakerSessionUncached(eventSlug, sessionId, access.event.id);
+}
 
 type SpeakerSnapshotRow = PublicSpeakerSessionSource & {
   speakerTitle: string | null;
@@ -128,10 +152,13 @@ async function resolvePublicSpeakerDisplay(
   return resolveSpeakerDisplay(snapshot, linkedSpeakerProfile(profiles, linkedId));
 }
 
-function publicSpeakerEvent(event: { status?: string; visibility?: string | null; scheduleStatus?: string | null }): boolean {
+function publishedSpeakerEvent(event: { status?: string; scheduleStatus?: string | null }): boolean {
   return (event.status == null || ['PUBLISHED', 'COMPLETED'].includes(event.status)) &&
-    (event.visibility == null || ['PUBLIC', 'UNLISTED'].includes(event.visibility)) &&
     isSchedulePublished(event.scheduleStatus as 'PUBLISHED' | 'DRAFT' | null);
+}
+
+function publicSpeakerEvent(event: { status?: string; visibility?: string | null; scheduleStatus?: string | null }): boolean {
+  return publishedSpeakerEvent(event) && (event.visibility == null || event.visibility === 'PUBLIC');
 }
 
 type WindowedEvent = {

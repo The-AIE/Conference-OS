@@ -36,7 +36,7 @@ export async function loadEventExplore(input: {
   const { event } = input;
   // Direct event pages may be unlisted; discovery eligibility is not page access.
   if (!["PUBLISHED", "COMPLETED"].includes(event.status) ||
-      (event.visibility != null && !["PUBLIC", "UNLISTED"].includes(event.visibility))) return [];
+      (event.visibility != null && event.visibility !== "PUBLIC")) return [];
   const typeCapabilities = getEventTypeCapabilities(event.eventType);
   const [sessions, speakers, faqItems, sponsors, showTickets] = await Promise.all([
     isSchedulePublished(event.scheduleStatus)
