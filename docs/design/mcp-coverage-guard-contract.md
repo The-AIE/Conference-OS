@@ -60,11 +60,23 @@ rewrites no manifest, calls no network, and grants no MCP access.
 
 `src/lib/page-extensions.ts` is the single literal authority for effective
 `pageExtensions`. Its only executable declaration is an exported `const` named
-`PAGE_EXTENSIONS` whose initializer is an `as const` assertion directly around
-an array literal of string-literal elements. Values must be nonempty, unique,
-and have no leading dot. Parentheses or other wrappers, spreads, identifiers,
-`Object.freeze`, calls, conditionals, environment reads, `||`, `??`, and other
-defaulting expressions fail. The guard never imports the module.
+`PAGE_EXTENSIONS` whose initializer is directly an array literal of
+string-literal elements. The declaration may have no type annotation or the
+exact type annotation `string[]`; `as const`, `satisfies`, other annotations,
+and assertions fail. The array and its values must be nonempty, the values must
+be unique, and no value may have a leading dot. Parentheses or other wrappers,
+spreads, identifiers, `Object.freeze`, calls, conditionals, environment reads,
+`||`, `??`, and other defaulting expressions fail. Any reassignment, indexed
+write, mutating method call, alias used to mutate the array, or other executable
+statement fails. The guard never imports the module.
+
+The required form is type-correct with this repository's `strict: true`
+configuration and Next 16.5.0's mutable
+`NextConfig.pageExtensions?: string[]`:
+
+```ts
+export const PAGE_EXTENSIONS: string[] = ["js", "jsx", "ts", "tsx"];
+```
 
 `next.config.ts` must contain exactly this one named import for the symbol:
 
@@ -76,7 +88,8 @@ Exactly one `pageExtensions` assignment is permitted. The base `NextConfig`
 object literal must have the direct property
 `pageExtensions: PAGE_EXTENSIONS`, bound to that import. There may be no alias,
 shorthand, second property, mutation, computed property, spread-supplied value,
-post-wrapper override, or separately written equal array.
+post-wrapper override, or separately written equal array. The guard rejects a
+same-named import from any other module and any local shadow of the import.
 
 Wrapper composition is closed to the repository's exact export chain. The file
 must import unaliased `withSentryConfig` from `@sentry/nextjs/config` and
@@ -495,9 +508,12 @@ not merely a helper or call-site string. All route paths below are relative to
 |---|---|
 | Public command runs with `DATABASE_URL` unset and production-shaped, a failing Git executable, and throwing wrapper/server modules | Byte-identical inventory/diagnostics; no forbidden code executes |
 | Syntax errors are introduced separately in extension, config, descriptor, ACL, manifest, bindings, issue evidence, framework evidence, and checked-in Unicode evidence | Each fails with only its authority-specific stable prefix; descriptor failure never says extension |
-| Exact repository chain has one base object literal with `pageExtensions: PAGE_EXTENSIONS`, imported Sentry receives base conditionally, imported BotID receives Sentry result, and final export is that exact BotID-result identifier | Passes static composition proof without wrapper execution |
-| Extension value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails `unreadable Next config authority`; only the exact repository chain is supported |
-| Import is aliased/duplicated, base property is shorthand/computed/duplicated, branch skips prior config, or a property/spread follows authority | Static config binding fails |
+| Exact repository chain has a direct literal `PAGE_EXTENSIONS` declaration, one base object literal with `pageExtensions: PAGE_EXTENSIONS`, imported Sentry receives base conditionally, imported BotID receives Sentry result, and final export is the exact BotID-result identifier | Passes static composition proof without wrapper execution |
+| Compile the accepted declaration and exact Sentry-then-BotID chain with repository `tsconfig.json` (`strict: true`), Next 16.5.0 `NextConfig`, and installed `withBotId` input type | `PAGE_EXTENSIONS: string[]` and the unannotated literal form assign directly to `NextConfig.pageExtensions`; the Sentry conditional result is accepted by `withBotId`; the test fails if the required form does not typecheck |
+| Extension array is empty, contains a nonliteral, duplicate, empty string, or leading-dot value, or uses `as const`, an assertion, identifier, computed value, or untrusted spread | Each fails `unreadable extension authority`; no inferred or asserted readonly tuple is accepted authority |
+| Extension binding or an alias is reassigned, indexed, or mutated by a method; the value is separately written or assigned after wrapping; final export spreads a wrapper result; local `drop()` replaces either wrapper; callees are reversed; or a Promise is passed to BotID | Each fails its authority-specific diagnostic; only the literal declaration and exact repository chain are supported |
+| Import is aliased/duplicated, imported from the wrong module, locally shadowed, base property is shorthand/computed/duplicated, branch skips prior config, or a property/spread follows authority | Static config binding fails |
+| Run the static authority checks against readonly `as const`, empty, nonliteral, duplicate, leading-dot, aliased, computed, dynamically mutated, untrusted-spread, and wrong-import fixtures; separately compile the readonly direct-assignment fixture | Every fixture is rejected by the static checks; TypeScript also rejects the readonly direct assignment, so it is not an accepted workaround |
 | Manifest, root-lock, resolved-lock, and framework evidence versions/integrity match `16.5.0`; each changes independently | Exact tuple passes; every mutation fails compatibility/evidence binding |
 | Framework fixture omits/duplicates an excerpt ID, changes literal case or excerpt/hash, or claims upgrade with only installed/network docs | Closed evidence check fails; checked-in evidence is sufficient offline |
 | Configured `jsx`, `tsx`, and `mdx` with `organizer/a/page.*` and `organizer/b/route.*` | Exact keys enter inventory for each extension; omission fails |
